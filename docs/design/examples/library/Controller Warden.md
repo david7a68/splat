@@ -174,7 +174,7 @@ shared Concentration and separate target records. It is not an official spell.
 >         until: resolution_end
 >         of: event.resolution
 >       modifiers:
->       - stat: armor_class
+>       - selector: {stat: armor_class}
 >         operation: add
 >         value: 2
 >         scope: event.resolution

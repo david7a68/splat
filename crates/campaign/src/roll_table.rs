@@ -103,8 +103,11 @@ impl Per {
         match word {
             "day" => Self::Day,
             "watch" => Self::Watch,
-            _ => match word.strip_suffix('h').and_then(|hours| hours.parse().ok()) {
-                Some(hours) if hours > 0 => Self::Hours(hours),
+            _ => match word
+                .strip_suffix('h')
+                .and_then(|hours| hours.parse::<u32>().ok())
+            {
+                Some(hours) if hours > 0 => Self::Hours(u64::from(hours)),
                 _ => Self::NotRead(word.to_owned()),
             },
         }

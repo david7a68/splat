@@ -82,10 +82,8 @@ pub(super) struct RulesDraft {
     inspiration: Field<Option<Uuid>>,
     in_play: BTreeMap<Uuid, Field<bool>>,
     weigh_for: Field<Option<crate::difficulty::Stated>>,
-    #[serde(default)]
     pub(super) rejected: super::RejectedNumbers,
     /// The pair hidden by the checkbox, until Save or Discard replaces this draft.
-    #[serde(default)]
     pub(super) previous_party: Option<crate::difficulty::Stated>,
 }
 
@@ -206,10 +204,9 @@ impl RulesDraft {
 }
 
 /// A folder's edit and its results belong to this field through every reload.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct FolderState {
     pub(super) draft: Field<FolderValue>,
-    #[serde(skip)]
     pub(super) result: FolderResult,
 }
 
@@ -261,6 +258,7 @@ impl FolderState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct SettingsDrafts {
+    #[serde(skip)]
     folders: [FolderState; CombatFolder::ALL.len()],
     pub(super) rules: RulesDraft,
     #[serde(skip)]
@@ -283,13 +281,11 @@ impl super::Encounters {
             if let Some(snapshot) = &self.snapshot {
                 restored.read(&snapshot.saved_options);
             }
-            self.settings = restored;
+            self.settings.rules = restored.rules;
         }
         // Unchecking the fallback hides the pair. It can be the only work
         // to recover even when the rules once again match the campaign.
-        let keep = self.settings_unsaved()
-            || self.settings.rules.previous_party.is_some()
-            || self.edited_folder().is_some();
+        let keep = self.settings_unsaved() || self.settings.rules.previous_party.is_some();
         draft.changes(drafts, keep, || &self.settings);
     }
 }
@@ -334,8 +330,7 @@ mod tests {
         assert!(!draft.conflict(&changed));
         // The same rule changed outside to another value: a conflict.
         draft.set_grouping(&changed, Grouping::BySide);
-        // A restart between the edit and the next read preserves its original value,
-        // including independent incomplete folder edits.
+        // A restart preserves the rule and its original value. Folder edits last one window.
         let campaign = crate::persistence::Campaign::local(note, "Table", "Table");
         let mut work = splat_content::recovery::Drafts::new(Some(campaign.id));
         let mut page = super::super::Encounters {
@@ -363,15 +358,10 @@ mod tests {
                 .draft
                 .shown(&file_folder)
                 .as_str(),
-            ""
+            "Runs"
         );
         let mut draft = std::mem::take(&mut reopened.settings.rules);
-        assert!(reopened.folder_unsaved(folder));
-        reopened
-            .settings
-            .folder_mut(folder)
-            .draft
-            .set(&file_folder, file_folder.clone());
+        assert!(!reopened.folder_unsaved(folder));
         reopened.recover_settings(&mut work);
         assert!(work.is_empty());
         // No folder or other rule keeps this draft alive.

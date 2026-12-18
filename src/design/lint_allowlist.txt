@@ -49,10 +49,10 @@ src/library.rs ban-allow 3
 src/library/catalogue.rs ban-allow 2
 src/library/model.rs ban-allow 1
 src/link_rename.rs ban-allow 1
-src/note_draft.rs ban-allow 3
+src/note_draft.rs ban-allow 2
 src/party.rs ban-allow 1
 src/party_support/members.rs ban-allow 1
-src/processing/settings.rs ban-allow 2
+src/processing/settings.rs ban-allow 1
 src/sessions.rs ban-allow 3
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
@@ -78,7 +78,6 @@ crates/character/src/character/cache.rs raw-write 4
 src/gui/harness.rs raw-write 3
 src/gui/harness/capture.rs raw-write 1
 src/hermetic.rs raw-write 1
-src/processing/settings.rs raw-write 1
 src/ui_state.rs raw-write 2
 # Focus places inside a page (`page-focus`): none is around a page's content; each is a control's
 # own place of the keyboard, so the keyboard there is with that control, not with the page.
@@ -186,36 +185,3 @@ src/gui/pages/encounters/loot/items.rs list-row-by-hand 1
 src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 4
-# The old entry points of the kept-results store (`old-undo-path`): each act moves to
-# `design::results::undo`, and its count goes when the file's last caller moves.
-src/campaign_content.rs old-undo-path 2
-src/campaigns.rs old-undo-path 3
-src/content_ui/src/file_act.rs old-undo-path 1
-src/copy_dialog.rs old-undo-path 1
-src/dndbeyond/view.rs old-undo-path 1
-src/encounters.rs old-undo-path 9
-src/encounters/forms.rs old-undo-path 3
-src/gui/draft_review.rs old-undo-path 1
-src/gui/pages/canvas/controls.rs old-undo-path 1
-src/gui/pages/screen/tiles/test_rows.rs old-undo-path 1
-src/gui/pages/world/threads.rs old-undo-path 1
-src/library.rs old-undo-path 9
-src/library/kept.rs old-undo-path 10
-src/party_support/members.rs old-undo-path 2
-src/rests.rs old-undo-path 2
-src/screen/write.rs old-undo-path 1
-src/session_records/src/encounter_run.rs old-undo-path 1
-src/sessions/carry.rs old-undo-path 1
-src/sessions/kept.rs old-undo-path 1
-src/sessions/page.rs old-undo-path 12
-src/sessions/plan.rs old-undo-path 3
-src/sessions/plan_order.rs old-undo-path 1
-src/sessions/threads.rs old-undo-path 1
-src/trackers/history.rs old-undo-path 1
-src/world.rs old-undo-path 1
-src/world/creation.rs old-undo-path 2
-src/world/edit.rs old-undo-path 1
-src/world/files.rs old-undo-path 2
-src/world/kept.rs old-undo-path 2
-src/world/page.rs old-undo-path 4
-src/world/repair.rs old-undo-path 1

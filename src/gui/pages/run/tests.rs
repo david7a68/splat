@@ -1683,7 +1683,7 @@ fn run_end_undo_and_close() {
     blocked.show_page(crate::Page::Timeline);
     blocked.press("ctrl-q");
     blocked.expect_unclipped(&format!("Fight · DM note for {participant}"));
-    blocked.expect_no_target("Keep drafts and close", "the local write failed");
+    blocked.expect_unclipped("Close and lose changes");
     blocked.capture("run-pause-draft__02-quit__1200x800");
     blocked.click(&format!("Fight · DM note for {second}"));
     blocked.press("end");
@@ -1699,70 +1699,38 @@ fn run_end_undo_and_close() {
     blocked.click_through(&["Pause fight", "Pause and lose changes"]);
     assert!(!blocked.read_app(|app| app.encounters.has_run()));
 
-    // The same recovery choice in both dialogs writes one copy. Read its
-    // warning before closing, without offering another copy of it.
+    // Quit can keep the pending changes in a new file and close at once.
     drop(blocked);
-    let mut copies = Shell::new("run-copy-warning", Seed::Campaign);
+    let mut copies = Shell::new("run-close-copy", Seed::Campaign);
     open_saved(&mut copies, RUN);
-    let changed = |shell: &mut Shell| {
-        shell.update_and_notify(|root| {
-            let run = root.app.encounters.run_mut().unwrap();
-            run.changed();
-            run.fixture_disk_conflict(true);
-        });
+    let path = copies.read_run(|run| run.path().unwrap().to_path_buf());
+    let campaign = copies.campaign().id;
+    let files = || {
+        std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<std::collections::BTreeSet<_>>()
     };
-    // The page footer behind the dialog also shows the warning.
-    let warning = |shell: &mut Shell, choice: &str| {
-        shell.bounds(choice).is_some_and(|button| {
-            shell.texts().iter().any(|(line, bounds)| {
-                bounds.bottom() <= button.top() && line.contains("the system did not confirm it")
-            })
-        })
-    };
-    changed(&mut copies);
-    copies.click("Pause fight");
-    splat_campaign::file_batch::fail_folder_sync(true);
-    copies.click("id:run-close-save-new");
-    splat_campaign::file_batch::fail_folder_sync(false);
-    let pause = closing(&mut copies)
-        && warning(&mut copies, "Pause now")
-        && !copies.has_target("id:run-close-save-new");
-    copies.capture("run-copy-warning__01-pause__1200x800");
-    copies.press("escape");
-    changed(&mut copies);
-    let ask = !copies.close_window() && warning(&mut copies, "id:close-save-new");
-    splat_campaign::file_batch::fail_folder_sync(true);
-    let stayed = !copies.click_to_close("id:close-save-new");
-    splat_campaign::file_batch::fail_folder_sync(false);
-    let mut close = false;
-    if stayed {
-        copies.settle();
-        copies.capture("run-copy-warning__02-close__1200x800");
-        close = warning(&mut copies, "Keep running")
-            && !copies.has_target("id:close-save-new")
-            && copies.click_to_close("Close now");
-    }
-    assert_eq!(
-        [pause, ask, close],
-        [true; 3],
-        "pause and window close show the written copy warning"
-    );
+    let before = files();
+    let first_turn = copies.read_run(crate::encounter_run::Run::current);
+    let outside = std::fs::read_to_string(&path).unwrap() + "\n";
+    splat_campaign::file_batch::outside::write(&path, &outside).unwrap();
+    copies.click("Next turn");
+    assert!(copies.poll_until(100, |shell| {
+        shell.read_run(crate::encounter_run::Run::has_disk_conflict)
+    }));
+    let turn = copies.read_run(crate::encounter_run::Run::current);
+    assert_ne!(turn, first_turn, "the pending change moves the turn");
+    assert!(!copies.close_window());
+    copies.capture("run-close-copy__01-changed-file__1200x800");
+    assert!(copies.click_to_close("id:close-save-new"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    let after = files();
+    let mut new = after.difference(&before);
+    let copy = crate::encounter_run::Run::open(new.next().expect("saved copy"), campaign).unwrap();
+    assert_eq!(copy.current(), turn, "the copy holds the new turn");
+    assert!(new.next().is_none(), "quit writes only one copy");
     drop(copies);
-
-    // Retry uses the same checked save even without another edit.
-    let mut retry = Shell::new("run-retry-folder", Seed::Campaign);
-    open_saved(&mut retry, RUN);
-    splat_campaign::file_batch::fail_folder_sync(true);
-    retry.update_and_notify(|root| {
-        let run = root.app.encounters.run_mut().unwrap();
-        run.changed();
-        run.save().unwrap();
-    });
-    retry.click("Retry save");
-    splat_campaign::file_batch::fail_folder_sync(false);
-    retry.click("Retry save");
-    retry.expect_no_target("Retry save", "confirmed retry clears the folder warning");
-    drop(retry);
 
     // Only Lookup has work for this fresh setup. Its form needs the copy's ID.
     let mut setup = Shell::new("run-close-pending-join", Seed::Campaign);
@@ -1789,17 +1757,16 @@ fn run_end_undo_and_close() {
     setup.click("Close Lookup");
     setup.click("Close fight");
     setup.click("Save as a new file and close");
-    let kept = setup.update_app(|app| {
-        let campaign = app.campaigns.active_campaign().unwrap();
-        app.encounters
-            .refresh_now(&campaign, app.campaigns.modules());
-        !app.encounters.has_run()
-            && app
-                .encounters
-                .saved_runs()
-                .iter()
-                .any(|run| run.setup && run.label.starts_with("Copy 1") && run.path != path)
-    });
+    let kept =
+        setup.update_app(|app| {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters
+                .refresh_now(&campaign, app.campaigns.modules());
+            !app.encounters.has_run()
+                && app.encounters.saved_runs().iter().any(|run| {
+                    run.round == 0 && run.label.starts_with("Copy 1") && run.path != path
+                })
+        });
     assert!(kept, "the pending reader form keeps the fresh setup copy");
     open_saved(&mut setup, "Copy 1");
     setup.press("ctrl-k");

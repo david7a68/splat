@@ -383,15 +383,10 @@ impl CombatSync {
         else {
             return;
         };
-        self.keep_rest(
-            drafts,
-            splat_content::recovery::Kind::rest(owner, sheet.id),
-            None,
-        );
+        self.keep_rest(drafts, splat_content::recovery::Kind::rest(owner, sheet.id));
     }
 
-    /// A stopped Party sheet still owns its draft. Older drafts name only
-    /// the character. Claim one once, after reading that character here.
+    /// A stopped Party sheet still owns its draft for this campaign.
     pub(crate) fn recover_party_rest(
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
@@ -403,7 +398,6 @@ impl CombatSync {
             self.keep_rest(
                 drafts,
                 splat_content::recovery::Kind::rest(&format!("party/{campaign}"), id),
-                live.then_some(id),
             );
         }
     }
@@ -412,17 +406,10 @@ impl CombatSync {
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
         key: splat_content::recovery::Kind,
-        legacy_character: Option<u64>,
     ) {
         let (rest, saved) = drafts.claim(&self.draft_editor, key);
         if self.rest_form.is_none() {
-            self.rest_form = saved.or_else(|| {
-                let old = splat_content::recovery::Kind::rest("party", legacy_character?);
-                let (legacy, form) = drafts.claim(&self.draft_editor, old);
-                let form = form?;
-                legacy.resolved(drafts);
-                Some(form)
-            });
+            self.rest_form = saved;
         }
         rest.changes(drafts, self.preparing_rest(), || &self.rest_form);
     }
@@ -996,12 +983,12 @@ mod tests {
             sync.preparing_rest(),
             "an unfinished rest stays with its sheet"
         );
-        sync.recover_rest(&mut drafts, "party");
+        sync.recover_party_rest(&mut drafts, 11, 7);
         drafts.restart();
         sync = read(true);
         sync.recover_rest(&mut drafts, "run");
         assert!(matches!(sync.rest(), Rest::Choose { .. }));
-        // A different character and a stopped sync cannot claim the old form.
+        // A different character and a stopped sync cannot claim the saved form.
         let mut other = read(true);
         other.remote.as_mut().unwrap().id = 8;
         other.recover_party_rest(&mut drafts, 11, 8);
@@ -1011,7 +998,6 @@ mod tests {
         assert!(!sync.preparing_rest());
         sync = read(true);
         sync.recover_party_rest(&mut drafts, 11, 7);
-        assert!(drafts.keys("party/rest/").is_empty());
         assert!(matches!(sync.action, super::super::ActionState::Idle));
         let Rest::Short {
             dice,

@@ -8,6 +8,7 @@ use splat::content::{Entry, formats};
 pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     use super::properties::Properties;
     const UNSAFE: &str = "Check the aliases in Obsidian before keeping the old name.";
+    let text = &*splat_content::normalise_line_endings(text);
     let split = crate::session_notes::split_note(text);
     let mut fields = match Properties::read(split.map(|(front, _)| front)) {
         Properties::Read(map) => map,
@@ -33,7 +34,6 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
         return Ok(text.to_owned());
     }
     names.push(Value::String(old.to_owned()));
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let name = serde_json::to_string(old).map_err(|e| e.to_string())?;
     let next = if let Some((front, _)) = split {
         if let Some(previous) = fields.get(key).and_then(Value::as_sequence)
@@ -53,24 +53,20 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
             let start = raw.as_ptr() as usize - text.as_ptr() as usize;
             let end = start + raw.len();
             let updated = if current.is_string() {
-                format!("{newline}- {}- {name}{newline}", raw.trim_start())
+                format!("\n- {}- {name}\n", raw.trim_start())
             } else {
                 let comment = raw.find('#').map_or("", |at| raw[at..].trim_end());
-                format!(" [{name}] {comment}{newline}")
+                format!(" [{name}] {comment}\n")
             };
             format!("{}{updated}{}", &text[..start], &text[end..])
         } else {
             let start = front.find('\n').ok_or(UNSAFE)? + 1;
-            format!(
-                "{}{key}: [{name}]{newline}{}",
-                &text[..start],
-                &text[start..]
-            )
+            format!("{}{key}: [{name}]\n{}", &text[..start], &text[start..])
         }
     } else {
         let body = text.trim_start_matches('\u{feff}');
         let bom = &text[..text.len() - body.len()];
-        format!("{bom}---{newline}{key}: [{name}]{newline}---{newline}{body}")
+        format!("{bom}---\n{key}: [{name}]\n---\n{body}")
     };
     fields.insert(key.into(), Value::Sequence(names));
     let (front, _) = crate::session_notes::split_note(&next).ok_or(UNSAFE)?;
@@ -112,6 +108,7 @@ fn refused(entry: &Entry, key: &str) -> Option<String> {
 }
 
 pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
+    let text = &*splat_content::normalise_line_endings(text);
     let entry = Entry::parse("World.md", text)?;
     if let Some(reason) = refused(&entry, key) {
         return Err(reason);
@@ -225,7 +222,6 @@ fn patch_list(
     {
         return Ok(None);
     }
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     loop {
         value_start += raw[value_start..].len() - raw[value_start..].trim_start().len();
         if raw[value_start..].starts_with('#')
@@ -334,9 +330,9 @@ fn patch_list(
             } else {
                 let scalar = serde_yaml_ng::to_string(item).map_err(|e| e.to_string())?;
                 format!(
-                    "{}- {}{newline}",
+                    "{}- {}\n",
                     originals[0].split('-').next().unwrap_or(""),
-                    scalar.trim_end().replace('\n', &format!("{newline}  "))
+                    scalar.trim_end().replace('\n', "\n  ")
                 )
             });
         }

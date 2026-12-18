@@ -285,7 +285,7 @@ fn write_module(root: &Path) -> Result<Module, String> {
     let id = stable_id("visual:module");
     write_model(
         root,
-        "Module.md",
+        "Package.md",
         &format!(
             "splat_id: {id}\nsplat_kind: package\nsplat_name: {MODULE}\nsplat_namespace: ashen_marches\n"
         ),
@@ -788,6 +788,7 @@ fn write_groups(campaign: &Campaign, module: &Path, party: &Party) -> Result<(),
         campaign.id,
         &root.join("Encounter Runs"),
         RUN_ARENA,
+        stable_id("visual:encounter:arena"),
         participants,
     )
 }
@@ -832,6 +833,7 @@ fn write_loot(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), S
         campaign.id,
         &campaign.path.join("Encounter Runs"),
         RUN_VAULT,
+        stable_id(&format!("visual:encounter:{RUN_VAULT}")),
         participants,
         &format!(
             "# {RUN_VAULT}\n\nWater to the knees.\n\n## Loot\n\n- 120 gp in a locked coffer\n- [[Veilglass Lantern]]\n- Roll 2× gems\n"
@@ -875,6 +877,7 @@ fn write_run(
         campaign.id,
         &campaign.path.join("Encounter Runs"),
         name,
+        stable_id(&format!("visual:encounter:{name}")),
         participants,
     )
 }
@@ -907,7 +910,7 @@ fn write_history(campaign: &Campaign, module: &Path) -> Result<(), String> {
         campaign.id,
         &directory,
         RUN_PAST,
-        Some(id),
+        id,
         "Party won",
         wolf("actor_past")?,
     )?;
@@ -915,7 +918,7 @@ fn write_history(campaign: &Campaign, module: &Path) -> Result<(), String> {
         campaign.id,
         &directory,
         RUN_OLD,
-        None,
+        stable_id(&format!("visual:encounter:{RUN_OLD}")),
         "Party fled",
         wolf("actor_old")?,
     )?;
@@ -1025,7 +1028,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), 
         campaign.id,
         &root.join("Encounter Runs"),
         PLAIN_OLDER,
-        None,
+        stable_id(&format!("visual:encounter:{PLAIN_OLDER}")),
         "Party won",
         brawl,
         &format!("# {PLAIN_OLDER}"),
@@ -1034,7 +1037,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), 
         campaign.id,
         &root.join("Encounter Runs"),
         PLAIN_PLAYED,
-        Some(encounter),
+        encounter,
         "Party won",
         played,
         &format!("# {PLAIN_PLAYED}\n\n{loot}"),
@@ -1075,6 +1078,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), 
         campaign.id,
         &root.join("Encounter Runs"),
         PLAIN_RUN,
+        stable_id(&format!("visual:encounter:{PLAIN_RUN}")),
         twelve,
         &format!("# {PLAIN_RUN}\n\nThe ferry ropes are cut at dusk."),
         &[(0, "Bless 10 rounds"), (5, "Hexed until the hag dies")],
@@ -1290,9 +1294,9 @@ fn cached_art_is_byte_identical_and_world_files_remain_independent() {
     );
 }
 
-/// Seed version 2 timelines and schema-2 lists.
+/// Seed version 3 timelines and schema-2 lists.
 fn seed_list_layouts(active: &Campaign, quiet: &Campaign, seed: Seed) -> Result<(), String> {
-    // Quiet campaigns also use version 2 timelines.
+    // Quiet campaigns also use version 3 timelines.
     let quiet_folder = crate::sessions::open_folder(quiet)?;
     splat_campaign::file_batch::outside::write(
         quiet_folder.join(crate::timeline::FILE),

@@ -177,7 +177,7 @@ impl CampaignContent {
                 if note_path(&active.path, &path)
                     .ok()
                     .and_then(|file| std::fs::read_to_string(file).ok())
-                    .is_some_and(|text| text.replace("\r\n", "\n") == words)
+                    .is_some_and(|text| splat_content::normalise_line_endings(&text) == words)
                 {
                     continue;
                 }

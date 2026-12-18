@@ -135,13 +135,12 @@ mod with_member_ids {
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         de: D,
     ) -> Result<GroupSetup, D::Error> {
-        #[derive(Deserialize)]
-        struct Saved(
+        type Saved = (
             GroupSetup,
             Vec<Uuid>,
-            #[serde(default)] BTreeMap<Uuid, super::super::RejectedNumbers>,
+            BTreeMap<Uuid, super::super::RejectedNumbers>,
         );
-        let Saved(mut setup, keys, mut numbers) = Saved::deserialize(de)?;
+        let (mut setup, keys, mut numbers) = Saved::deserialize(de)?;
         for (member, key) in setup.members.iter_mut().zip(keys) {
             member.id = MemberId(key);
             member.rejected = numbers.remove(&key).unwrap_or_default();
@@ -1174,17 +1173,14 @@ impl GroupDraft {
         }
     }
     /// Write the group: `Refused` when its check against a read made now finds a fault.
-    fn save(
-        &mut self,
-        campaign: &Campaign,
-        modules: &[Module],
-    ) -> Result<Option<String>, ActFault<Refusal>> {
+    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault<Refusal>> {
         let snapshot = self.check_now(campaign, modules)?;
         let files = super::disk::Files::for_save(&campaign.path, &snapshot)?;
         self.prepare_path(campaign, &snapshot, &files, &Default::default())?;
         let text = self.text_to_save(&snapshot, campaign)?;
         CampaignDocument::load(campaign)?;
-        Ok(self.write(campaign, &text)?)
+        self.write(campaign, &text)?;
+        Ok(())
     }
     /// A saved group follows one move. A new group must have its own id and a free path.
     pub(super) fn prepare_path(
@@ -1254,11 +1250,7 @@ impl GroupDraft {
         }
         Ok(Some(group))
     }
-    pub(super) fn write(
-        &mut self,
-        campaign: &Campaign,
-        text: &str,
-    ) -> Result<Option<String>, String> {
+    fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing group folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
@@ -1266,14 +1258,14 @@ impl GroupDraft {
             clippy::disallowed_methods,
             reason = "the encounter group editor owns this draft"
         )]
-        let (_, wrote) = splat_content_ui::file_act::save_entry(
+        splat_content_ui::file_act::save_entry(
             &campaign.path,
             &self.path,
             self.baseline.as_deref(),
             text,
         )?;
         self.saved_text(text);
-        Ok(wrote.unsynced().map(str::to_owned))
+        Ok(())
     }
     pub(super) fn change(
         &self,
@@ -2016,13 +2008,12 @@ impl Encounters {
         let was_linkable = draft.saved_setup.encounter.is_none();
         let path = draft.path.clone();
         match draft.save(active, modules) {
-            Ok(warning) => {
+            Ok(()) => {
                 let name = draft.name.trim().to_owned();
                 let linkable = draft.setup.encounter.is_none();
                 let saved_path = draft.path.clone();
                 self.saved = true;
                 self.error = None;
-                self.write_warning = warning;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
@@ -3054,22 +3045,6 @@ mod tests {
             Some(("Ash Pack".to_owned(), "Cinder Pack".to_owned()))
         );
         assert!(!encounters.group_open_in_plan());
-
-        encounters.open_group_in_plan(&path, &campaign);
-        encounters.group_draft.as_mut().unwrap().name = "Night Pack".into();
-        crate::file_batch::fail_folder_sync(true);
-        encounters.save_group_draft(&ctx, &campaign, &[]);
-        crate::file_batch::fail_folder_sync(false);
-        assert!(
-            encounters
-                .write_warning
-                .as_deref()
-                .is_some_and(|w| w.contains("did not confirm"))
-                && encounters.renamed_group.take()
-                    == Some(("Cinder Pack".into(), "Night Pack".into()))
-                && !encounters.group_open_in_plan(),
-            "a group warning follows the rename back to the plan"
-        );
     }
 
     #[test]
@@ -3221,8 +3196,9 @@ mod tests {
         // The saved runs: Bridge's unfinished run, listed with the snapshot's revision kept.
         let run = crate::encounter_run::SavedRunInfo {
             id: Some(Uuid::new_v4()),
-            source: Some(bridge),
+            source: bridge,
             label: "Round 2".into(),
+            round: 2,
             ..crate::encounter_run::SavedRunInfo::fixture(
                 "bridge.json",
                 "Bridge",
@@ -3263,7 +3239,7 @@ mod tests {
             runs.push(crate::encounter_run::SavedRunInfo {
                 path: format!("fight-{n}.json").into(),
                 id: Some(Uuid::new_v4()),
-                source: Some(id),
+                source: id,
                 encounter: format!("Fight {n}"),
                 ..run.clone()
             });

@@ -11,9 +11,8 @@
 //!   bytes its Undo puts back hold the DM's words. A failed save stops the act. The change takes
 //!   the plain path (read, patch, write while the file holds what was read), and the draft then
 //!   takes the file's new words.
-//! - **Line endings.** The words hold `\n` endings (`NoteBody`), and a file whose text Splat
-//!   saves has `\n` endings throughout (`FileDraft::save`). The byte guard compares the raw
-//!   bytes, and a note the DM only reads, or changes only by a value, keeps its bytes.
+//! - **Line endings.** Reading a note leaves its bytes untouched. Text and property edits save
+//!   `\n` throughout. The byte guard and file Undo use the original bytes.
 //! - **Saved work stays saved.** Typed words are saved `SAVE_AFTER` after the DM stops
 //!   (`Texts::poll`), at Ctrl+S and on the way to anything that can lose them. The file is
 //!   replaced only while it holds the bytes Splat read (`FileDraft::save`); other bytes make a
@@ -132,7 +131,6 @@ pub struct TextView {
     pub read_only: Option<&'static str>,
     /// Only a confirmed file write earns this receipt. A recovery copy is independent.
     pub saved: bool,
-    pub choice_warning: Option<String>,
 }
 
 /// One note's text draft.
@@ -219,7 +217,6 @@ impl Text {
                 }
             }),
             saved: self.draft.state == DraftState::Saved,
-            choice_warning: self.draft.choice_warning(),
         }
     }
 
@@ -347,19 +344,13 @@ impl Written {
 }
 
 #[derive(Default)]
-struct Names {
-    by_note: std::collections::HashMap<Uuid, String>,
-    changed: bool,
-}
-
-#[derive(Default)]
 struct Store {
     draft_editor: splat_content::recovery::Editor,
     checkpoint: splat_content::recovery::Checkpoint<Vec<TextStamp>>,
     texts: Vec<Text>,
     recent: std::collections::VecDeque<Text>,
     /// A pending rename follows the note's identity in both readers.
-    names: std::collections::HashMap<Uuid, Names>,
+    names: std::collections::HashMap<(Uuid, Uuid), String>,
     /// More than one unfinished question can depend on the same note ID.
     answer_sources: std::collections::HashMap<(Uuid, Uuid), usize>,
     /// The draw now going on (`Texts::begin_draw`): the facts "shown" and "has the keyboard"
@@ -367,9 +358,6 @@ struct Store {
     draw: u64,
     /// When the shown drafts last looked at their files.
     checked: Option<Instant>,
-    // File actions can outlive the reader that started them. A later confirmed
-    // write clears only that file's warning. Open prose drafts have a save row.
-    warnings: std::collections::BTreeMap<std::path::PathBuf, String>,
     /// How many times this store wrote a note's file (`Texts::writes`).
     writes: u64,
 }
@@ -422,7 +410,7 @@ impl ExternalEdit {
         let text = store.texts.iter().find(|text| {
             text.campaign == self.campaign && text.id == self.id && text.draft.path == path
         })?;
-        let mut message = match &text.draft.state {
+        match &text.draft.state {
             DraftState::Conflict { .. } => {
                 Some("Splat kept your draft because the file changed outside Splat.".into())
             }
@@ -431,17 +419,12 @@ impl ExternalEdit {
             }
             // Keep the writer’s complete diagnosis, including both file names
             // when a displaced file could not be restored.
-            _ if text.draft.has_unwritten_changes() => text
+            _ if text.draft.unsaved() => text
                 .draft
                 .problem()
                 .map(|reason| format!("Splat could not save before opening Obsidian.\n{reason}")),
             _ => None,
-        }?;
-        if let Some(previous) = text.draft.choice_warning() {
-            message.push('\n');
-            message.push_str(&previous);
         }
-        Some(message)
     }
 }
 
@@ -522,20 +505,6 @@ impl Texts {
     pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
         use std::collections::BTreeMap;
         let mut store = self.store.borrow_mut();
-        let (renames, saved_names) = drafts.claim::<std::collections::HashMap<Uuid, String>>(
-            &store.draft_editor,
-            splat_content::recovery::Kind::WORLD_RENAMES,
-        );
-        let names = store.names.entry(campaign.id).or_default();
-        if !names.changed && renames.is_open(drafts) {
-            renames.unchanged(drafts);
-        } else {
-            if let Some(kept) = saved_names {
-                names.by_note.extend(kept);
-            }
-            renames.changes(drafts, !names.by_note.is_empty(), || &names.by_note);
-            names.changed = false;
-        }
         let (texts, texts_work) = drafts.claim::<BTreeMap<Uuid, SavedText>>(
             &store.draft_editor,
             splat_content::recovery::Kind::WORLD_TEXT,
@@ -849,7 +818,7 @@ impl Texts {
             store.writes += 1;
             return None;
         }
-        text.draft.has_unwritten_changes().then_some(ExternalEdit {
+        text.draft.unsaved().then_some(ExternalEdit {
             campaign: text.campaign,
             id: text.id,
         })
@@ -1053,32 +1022,20 @@ impl Texts {
     }
 
     pub fn has_name_draft(&self, campaign: Uuid, note: Uuid) -> bool {
-        self.store
-            .borrow()
-            .names
-            .get(&campaign)
-            .is_some_and(|names| names.by_note.contains_key(&note))
+        self.store.borrow().names.contains_key(&(campaign, note))
     }
 
     pub(super) fn rename_draft(&self, campaign: Uuid, note: Uuid) -> Option<String> {
-        self.store
-            .borrow()
-            .names
-            .get(&campaign)?
-            .by_note
-            .get(&note)
-            .cloned()
+        self.store.borrow().names.get(&(campaign, note)).cloned()
     }
 
     pub(super) fn set_rename(&self, campaign: Uuid, note: Uuid, words: Option<String>) {
         let mut store = self.store.borrow_mut();
-        let names = store.names.entry(campaign).or_default();
         if let Some(words) = words {
-            names.by_note.insert(note, words);
+            store.names.insert((campaign, note), words);
         } else {
-            names.by_note.remove(&note);
+            store.names.remove(&(campaign, note));
         }
-        names.changed = true;
     }
 
     pub fn answer_source(&self, campaign: Uuid, note: Uuid) -> AnswerSource {
@@ -1303,24 +1260,11 @@ impl Texts {
         Ok(())
     }
 
-    pub(super) fn file_written(&self, path: &Path, warning: Option<&str>) {
-        let mut store = self.store.borrow_mut();
-        store.recent.retain(|text| text.draft.path != path);
-        if let Some(words) = warning {
-            store
-                .warnings
-                .insert(path.to_owned(), format!("{} — {words}", path.display()));
-        } else {
-            store.warnings.remove(path);
-        }
-    }
-
-    pub fn write_warning(&self) -> Option<String> {
-        self.store.borrow().warnings.values().next().cloned()
-    }
-
-    pub fn dismiss_write_warning(&self) {
-        self.store.borrow_mut().warnings.pop_first();
+    pub(super) fn file_written(&self, path: &Path) {
+        self.store
+            .borrow_mut()
+            .recent
+            .retain(|text| text.draft.path != path);
     }
 
     /// The one World write to a note's file (see the module). The unsaved words of the note's
@@ -1386,7 +1330,7 @@ impl Texts {
             )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
-            self.file_written(&campaign.path.join(relative), wrote.unsynced());
+            self.file_written(&campaign.path.join(relative));
             undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
         }
@@ -1417,7 +1361,7 @@ impl Texts {
             // then restore the file through the guarded file operation below.
             for id in note.into_iter().chain(restored) {
                 if let Some(text) = store.for_undo(campaign.id, id, &path)
-                    && text.draft.has_unwritten_changes()
+                    && text.draft.unsaved()
                 {
                     return Err(crate::note_draft::UndoRefused::Unsaved.words().to_owned());
                 }
@@ -1439,18 +1383,16 @@ impl Texts {
                     .unwrap_or_else(|| CHOOSE_FIRST.to_owned()));
             }
             text.stale = true;
-            store.warnings.remove(&path);
             store.writes += 1;
             return Ok(());
         }
         drop(store);
         use crate::file_act::Restore;
         Restore::Entry(undo, &campaign.path, relative)
-            .put_back(|error| error.note_words(relative))
-            .map(|warning| {
-                self.file_written(&path, warning.as_deref());
-                self.store.borrow_mut().writes += 1;
-            })
+            .put_back(|error| error.note_words(relative))?;
+        self.file_written(&path);
+        self.store.borrow_mut().writes += 1;
+        Ok(())
     }
 
     /// The note's file at `relative`, whole, for an act that is made from it (a list change, the
@@ -1486,9 +1428,7 @@ impl Texts {
             return Ok(());
         };
         match &text.draft.state {
-            DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
-                Err(text.draft.problem().unwrap_or_default())
-            }
+            DraftState::Failed(_) => Err(text.draft.problem().unwrap_or_default()),
             DraftState::Conflict { .. } => Err(CHOOSE_FIRST.to_owned()),
             // The file went: its read says so.
             _ => Ok(()),
@@ -1764,15 +1704,12 @@ mod tests {
         }
         fs::write(&path, &outside).unwrap();
 
-        // A warned replacement still reaches the index. A refusal after more
-        // typing leaves both the saved copy and its warning alone.
+        // A refusal after more typing leaves the saved copy alone.
         let pending = Texts::new();
         pending.begin_draw();
         pending.view(&campaign, item, Place::World).unwrap();
         pending.edited(campaign.id, id, Place::World, "Published.");
-        splat_campaign::file_batch::fail_folder_sync(true);
         pending.save_pending();
-        splat_campaign::file_batch::fail_folder_sync(false);
         let event = || (pending.writes(), pending.poll(Instant::now()));
         let first = event();
         pending.edited(campaign.id, id, Place::Lookup, "Unwritten.");
@@ -1787,7 +1724,6 @@ mod tests {
             (
                 first,
                 refused,
-                reason.contains("did not confirm"),
                 reason.contains("Disk is full"),
                 event(),
                 fs::read_to_string(&path).unwrap(),
@@ -1800,12 +1736,11 @@ mod tests {
                     format!("{head}Published.")
                 ),
                 true,
-                true,
                 (2, changed),
                 format!("{head}Unwritten."),
                 None
             ),
-            "only published words reach the index and only a successful retry clears both warnings"
+            "only published words reach the index and only a successful retry clears the error"
         );
 
         // The first save already contains the title and blanks the DM typed.
@@ -1840,23 +1775,6 @@ mod tests {
             root: dir.path().to_owned(),
             name: "Ash Cove".into(),
         };
-        let saved = serde_json::json!({
-            "source": "# Ash Cove\n\nOld",
-            "displaced": false,
-            "words": "Edited"
-        });
-        let earlier = FileDraft::recover(
-            &path,
-            file.clone(),
-            Some(id),
-            serde_json::from_value(saved).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            earlier.text(),
-            "# Ash Cove\n\nEdited",
-            "a draft without a saved boundary still keeps its original header"
-        );
         for mark in ["", "\u{feff}"] {
             let prose = "---\nLocation: Coast\n---\nPlan\n";
             let joined = file.join(mark, prose);

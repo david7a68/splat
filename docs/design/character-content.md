@@ -135,7 +135,9 @@ ritual, duration, casting-time amount/unit, range and readable description. A
 referenced spell does not imply that its action is implemented.
 
 Characters share one definition when their source definitions generate the same note.
-A different version of a provider item is a different definition, so independently
+For items and spells, the source facts and prose determine the local identity. Editing
+the export report alone leaves that identity intact. A different version of a provider
+item is a different definition, so independently
 refreshed characters cannot conflict. Repeated instances of the same definition within
 a sheet share a definition but retain separate inventory row/instance identities.
 Matching SRD definitions are not routed. Item rows keep their separate instance
@@ -155,16 +157,10 @@ A route stores the source IDs of one generated note in `sources`. A feature and 
 that produce one rule travel together. Separate rules can use the same species note. They keep
 their own routes and can return to separate campaign notes.
 
-Saved formats advance once (`AGENTS.md`). On first read Splat converts the manifest in place
-to `splat_import_form: 3`. Form 2 keeps its recorded paths. A manifest without a form gets
-each missing campaign path from the note with that ID, preferring the expected name, then the
-first path in order. With no readable match Splat uses the expected name. A broken file at
-another path can therefore leave two copies when repaired. The conversion keeps pending moves
-and links and removes an empty move record. Each old package route starts with its
-recorded provider ID. A sheet save supplies
-the other IDs of the generated note. Splat never infers a group from a shared package entry.
-If the same rule already has conflicting routes, the save names them and stops before writing
-or clearing an outstanding move. An unknown form stops conversion and names the file.
+An existing manifest must have `splat_import_form: 3`. If the form is missing or
+unsupported, Splat names the file and leaves it unchanged. A sheet save supplies the
+other IDs of the generated note. Splat never infers a group from a shared package entry.
+If the same rule already has conflicting routes, the save names them and stops before writing.
 
 A package note says which D&D Beyond definitions it holds:
 
@@ -186,10 +182,8 @@ A definition with no route takes one when a sheet is saved:
 
 1. Exactly one selected note across enabled packages lists any of its IDs. The route goes
    to that note and Splat adds the remaining IDs.
-2. Otherwise, or if it already has a note in the former `Definitions/<character UUID>/` folder,
-   the route goes to the campaign package. The former folder's notes retire as other former
-   copies do. Characters share a campaign package note when their definitions generate the same
-   note.
+2. Otherwise, the route goes to the campaign package. Characters share a campaign
+   package note when their definitions generate the same note.
 
 When different package notes list IDs of the same generated note, one blocked row names
 the IDs. List them together on one note to allow the move. A save keeps the route’s destination.
@@ -199,50 +193,39 @@ saved, when Campaign > Packages reloads, and every five minutes. The sidebar sho
 changes wait in Campaign > Packages. For a definition that no note lists, the check suggests a
 note by its words: the source text of an item or spell must end with them, and a rule's words
 must be in the character's species note, or in exactly one other note. Words never move
-anything by themselves. `campaign_package::apply` carries out the ticked changes:
+anything by themselves. `campaign_package::apply` carries out the ticked changes.
 
-- **To a package**: the note gets all the IDs, the route changes, and each sheet that carries the
-  definition saves again. The campaign package note goes to an archive once no sheet uses it.
-- **Back to the campaign package**: the route changes, and each sheet that carries it saves
-  again. The package note keeps its ID and data, because other campaigns can use them. Another
-  package that lists the ID stays a choice, so the check offers it.
-- **Remove**: no entry refers to the definition. The note goes to an archive, then the route
-  goes. A removal names one file by its path and ID: two notes with the same ID block it. A campaign
-  route's note is the note at the route's path with the route's ID, and nothing else: a move whose
-  note is somewhere else, or whose path holds another note, is blocked and says where it is. A
-  removal whose note is not at its path removes only the route. A path in the manifest that is not
-  a note in the campaign package refuses the save and names `Package.md` and the route.
+- **To a package.** Splat adds all the IDs to the destination note, changes the routes,
+  and saves each affected sheet. One move covers all campaign notes that hold those IDs.
+  The old campaign notes stay in place until the DM approves their removal.
+- **Back to the campaign package.** Splat writes the campaign definition before it changes
+  the route and saves the sheets. It keeps the shared note and its IDs for other campaigns.
+  A different package that lists the ID stays a choice for the next review.
+- **Update a sheet.** Splat compares the approved routes for the sheet's saved D&D Beyond
+  data with the references in its file. A sheet that still needs an approved definition can
+  be saved again. An approved destination stays in use while a sheet still needs it.
+- **Remove.** A complete read must show that nothing uses the note. Splat archives an
+  unchanged generated note with no personal notes and removes its route, if any. If the
+  route's file is absent, only the route goes. Two files with one ID block removal.
 
-Apply is one recoverable operation. **Plan**: a fresh check under the save lock, and a dry run of
-every sheet save against the new routes; a choice that changed since the review is stale, and a
-sheet that cannot save refuses its moves, before any write. **Commit**: one guarded replace of
-`Package.md` writes the new routes and a record of each move (`splat_import_moves`: the old
-route, the old note, and the sheets that still owe a save). **Finish**: each sheet that owes a
-save saves (any later save of that sheet also pays), the old note goes to its archive, and the
-record goes. A failure or a crash after the commit leaves the record, and every later check
-shows one row, "finish its move", for it and nothing else for what it names. A removal that
-stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
-Review checks a waiting sheet once per check, outside the save lock. Apply repeats the check
-under the lock. A folder at a sheet’s path record blocks its save and names the path. A
-failed removal reports the archive it already made. The last completed move removes the
-move record field from the manifest.
+Apply checks the choices again under the save lock. A changed choice is stale. Before it
+writes, Splat checks that each affected sheet can save with the new routes. This includes
+sheets that still refer to the old definition even if their saved data no longer includes it.
+A sheet that cannot save blocks its moves. A sheet with no file stays absent.
 
-One move takes every campaign note that holds its ID, and each old note's route goes only when
-that note went to its archive. A move back to the campaign package gives the route its new id
-and its note's path, once. A move whose package note is not available when it finishes (its
-package is not enabled, the note is gone from it, or two files there have its ID) ends, but keeps
-its old notes; the next check offers the move back and the removal. A note that Splat cannot
-parse is an ordinary state, but it may use anything, or be any note or sheet: while one does
-not parse, no move, removal or payment of a sheet that has no file runs, and each such row names
-the first file that cannot be read. A move's holders come from the routes, so one shared move
-row stands for all of them, and a holder has no row of its own while it stands. A route that
-notes use, whose own note is not found while a file cannot be read, and that no shared move takes
-in, is one row, "cannot be checked". A note that parses but whose references cannot be read
-still stops every clean-up and removal. Recovery touches no file outside the campaign package,
-and none through a linked folder. Apply saves the sheets that carry a moved definition
-or still use its old place. Those saves write only the package notes of its moves and leave
-former copies for the next refresh. The result says, for each choice, what happened: moved,
-removed, stale, unfinished or not done.
+Splat writes the destinations, then `Package.md`, then the sheets. Each write checks the
+file it replaces. A failure can leave some of those changes in place. The result names the
+failure and any archive made before a removal stopped. Undo covers the files that Apply
+actually changed. After an interruption, review the package again to see which changes
+remain. Splat does not resume a move automatically. Finish any moves recorded in
+`splat_import_moves` with the version that started them before updating the package.
+
+A campaign route identifies its note by both path and ID. If a different file has that ID
+or a different note occupies the path, Splat blocks the move and names the file.
+Paths must stay inside the campaign package and cannot pass through a linked folder.
+An unreadable file may refer to any note. It blocks moves and removals until Splat can
+check the references. A note whose fields are readable but fail validation blocks only
+the checks that depend on it.
 
 A package whose
 manifest is not the one registered takes no routes or writes, and a route's note takes no writes
@@ -259,13 +242,21 @@ uses it has no saved D&D Beyond data.
 
 ## Coverage and publication
 
-`splat_import` version 2 records incomplete conversion, unavailable engine adapters,
-and required inputs separately, with a fingerprint of the converted mechanics.
-Version 1 (`{version: 1, gaps: [{path, reason}]}`) remains readable. Gaps record incomplete conversion
-at specific fields. It is valid on creatures, spells and items, and is separate
-from the SRD catalogue's source-specific `splat_conversion` contract.
-Unknown import versions or malformed gap records fail parsing. Import metadata
-cannot enable execution; the current proof compiler rejects it.
+Splat writes and reads only `splat_import` version 2. Each report lists missing
+conversions, unavailable engine adapters and required inputs separately. An item
+or spell without converted mechanics still has a fingerprint of its imported
+facts and a gap that names what remains to convert. When a package keeps some
+of its own facts, the fingerprint covers the merged result. Splat rejects a
+missing or stale fingerprint, a malformed gap or an unsupported version.
+
+Refresh does not convert old reports. A definition keyed by its contents can get
+a new path on the first export. If this would leave behind an unreadable definition
+that the sheet still references, refresh stops and names the file. Keep the original
+file and its personal notes when rebuilding that definition. Check links in other
+sheets before removing an old file.
+
+The report is separate from the SRD catalogue's `splat_conversion` field.
+Import metadata cannot enable execution. The proof compiler rejects it.
 
 All generated entries are parsed and their references validated against local
 definitions plus the shared catalogue before publication. The app already loads
@@ -276,24 +267,14 @@ replacement. Dependencies publish before the creature, with atomic replacement
 per file. Personal notes survive refresh, and edited generated content blocks the
 whole character's publication. A disk failure or an editor racing the writes can
 still leave some updated dependencies; this is not a multi-file transaction.
-The importer retires the former per-character definitions, SRD copies, and matched
-item/spell wrappers by saving their exact
-bytes as `.md.splat-archive` files, which the content reader does not index.
-It keeps copies with personal annotations or references from other current
-campaign entries at their original paths, including dependencies of retained
-copies. Edited generated content or conflicting archives block publication.
-All retirement checks run before writes; archives are created only after the
-replacement creature has been saved. This migration never edits shared SRD files.
-**Force read** uses the same checks and order. It archives each edited note before it
-replaces that note. It archives an edited former copy, unless another entry needs that
-copy or the copy has personal notes. Such a copy stays, and its edits become its
-generated content. A conflicting archive never changes: the new bytes take the next
-unused name, `.md.splat-archive.1` and so on.
 
-A cached record creates the current content on its next publication, and the offline
-export example does this without fetching source data. Splat does not read a record
-that an earlier version wrote: sync that character once first. Existing creature UUIDs
-and note paths stay unchanged.
+**Force read** uses the same checks and order. It saves each edited note as an
+`.md.splat-archive` file before replacing it. The content reader skips these files.
+If an archive already holds the same words, Splat reuses it. For different words,
+Splat uses the next free name, `.md.splat-archive.1` and so on.
+
+The offline export example can publish a current cached record without fetching
+source data. Move aside an unsupported cache file and sync that character again.
 
 ## Sheet presentation
 

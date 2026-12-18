@@ -349,8 +349,8 @@ impl Reader {
             self.held
                 .results
                 .disk_changed_in(campaign.id, |result| match result {
-                    ReaderResult::Change(owner, change) => {
-                        unchanged(campaign.path.join(&owner.path), change.after())
+                    ReaderResult::Change(_, change) | ReaderResult::Identity(change) => {
+                        unchanged(campaign.path.join(&change.path), change.after())
                     }
                     ReaderResult::Reloaded(_, id) => {
                         let Some((path, expected)) = self
@@ -824,9 +824,7 @@ impl Reader {
     pub fn separate(&mut self, campaign: &Campaign, copy: &DuplicateCopy) -> Option<Nav> {
         match new_identity(&self.held.texts, campaign, copy) {
             Ok((undo, id)) => {
-                self.held
-                    .results
-                    .record(ReaderResult::Identity(campaign.id, undo));
+                self.held.results.record(ReaderResult::Identity(undo));
                 self.settle(Go::Reload(id))
             }
             Err(error) => {
@@ -1823,7 +1821,7 @@ impl Reader {
                 None
             }
             FooterAct::UndoDismiss => {
-                self.undo_dismiss(press.ticket?);
+                self.undo_dismiss(campaign.id, press.ticket?);
                 None
             }
             FooterAct::LostDiscard(id) => {

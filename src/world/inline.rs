@@ -9,12 +9,10 @@ use std::{
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct InlineDraft {
-    #[serde(default)]
     pub(super) field: InlineField,
     #[serde(skip, default = "crate::note_draft::next_revision")]
     pub(super) revision: u64,
     pub(super) start: String,
-    #[serde(default)]
     pub(super) was_unread: bool,
     pub(super) words: String,
     pub(super) name: String,

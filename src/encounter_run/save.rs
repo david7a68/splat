@@ -5,8 +5,6 @@ use splat_campaign::file_batch::{self, Written};
 
 pub(in crate::encounter_run) struct Saving {
     state: Save,
-    // The last write can still need confirmation after a different write fails.
-    warning: Option<String>,
     // The file beside this run still needs comparison, even during a replacement.
     // Keep its name until this destination is written or the run takes a new file.
     displaced: Option<Arc<DisplacedFile>>,
@@ -26,7 +24,6 @@ pub(in crate::encounter_run) enum SaveMove {
     Edit,
     Dismiss,
     Replace(Option<Bytes>),
-    DismissWarning,
     Written {
         receipt: Receipt,
         pending: bool,
@@ -40,9 +37,15 @@ pub(in crate::encounter_run) enum SaveMove {
     Read(Vec<u8>),
 }
 
-pub(in crate::encounter_run) struct Receipt {
-    pub(in crate::encounter_run) bytes: Bytes,
-    warning: Option<String>,
+/// Only a successful write supplies bytes for a new baseline.
+pub(in crate::encounter_run) struct Receipt(Bytes);
+
+impl Receipt {
+    /// A move that put back its exact bytes is saved. A new serialization can
+    /// already differ if publishing the step also changed the run.
+    pub(in crate::encounter_run) fn pending(&self, run: &Run) -> bool {
+        !matches!(self.0, Bytes::Kept(_)) && !run.is_held_in(&self.0)
+    }
 }
 
 pub(in crate::encounter_run) struct DisplacedFile {
@@ -116,14 +119,9 @@ impl WriteFault {
 }
 
 impl Saving {
-    pub(in crate::encounter_run) fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
-    }
-
     pub(in crate::encounter_run) fn new() -> Self {
         Self {
             state: Save::Dirty,
-            warning: None,
             displaced: None,
         }
     }
@@ -173,15 +171,10 @@ impl Fight {
             SaveMove::Open(storage) => {
                 let saved = storage.baseline().is_some();
                 self.storage = Some(storage);
-                self.saving.warning = None;
                 self.saving.displaced = None;
                 self.plan_join = None;
                 self.undo_refused = None;
                 if saved { Saved } else { Dirty }
-            }
-            SaveMove::DismissWarning => {
-                self.saving.warning = None;
-                return;
             }
             SaveMove::Dismiss => match self.saving.state {
                 Failed(_) => Dirty,
@@ -201,11 +194,10 @@ impl Fight {
                 Dirty
             }
             SaveMove::Written { receipt, pending } => {
-                baseline(Some(receipt.bytes));
+                baseline(Some(receipt.0));
                 if self.saving.displaced.take().is_some() || self.saving.blocked() {
                     self.undo_refused = None;
                 }
-                self.saving.warning = receipt.warning;
                 if pending { Dirty } else { Saved }
             }
             SaveMove::Refused(fault) => match fault {
@@ -286,18 +278,17 @@ impl Fight {
         let result = self.writes.pop_front().flatten().unwrap_or_else(write);
         #[cfg(not(test))]
         let result = write();
-        let warning = Self::check_write(path, result)?;
-        Ok(Receipt { bytes, warning })
+        Self::check_write(path, result)?;
+        Ok(Receipt(bytes))
     }
 
     pub(in crate::encounter_run) fn check_write(
         path: &Path,
         result: Written<()>,
-    ) -> Result<Option<String>, WriteFault> {
+    ) -> Result<(), WriteFault> {
         use file_batch::Refusal as FileRefusal;
         match result {
-            Written::Done(()) => Ok(None),
-            outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),
+            Written::Done(()) => Ok(()),
             Written::Refused(FileRefusal::Changed | FileRefusal::Exists) => {
                 Err(WriteFault::Changed)
             }
@@ -346,7 +337,7 @@ mod tests {
         })
     }
 
-    fn snapshot(case: Case, warning: Option<&str>, kept: Option<Arc<DisplacedFile>>) -> Saving {
+    fn snapshot(case: Case, kept: Option<Arc<DisplacedFile>>) -> Saving {
         use Case::*;
         let state = match case {
             Saved => Save::Saved,
@@ -359,7 +350,6 @@ mod tests {
         };
         Saving {
             state,
-            warning: warning.map(str::to_owned),
             displaced: kept,
         }
     }
@@ -396,162 +386,105 @@ mod tests {
                 bytes,
             ))
         };
-        let written = |pending, warning| SaveMove::Written {
-            receipt: Receipt {
-                bytes: Bytes::New(vec![1]),
-                warning,
-            },
+        let written = |pending| SaveMove::Written {
+            receipt: Receipt(Bytes::New(vec![1])),
             pending,
         };
         let new = file("New.json");
         let mut failures = Vec::new();
         for (column, start) in columns.into_iter().enumerate() {
             for old in [None, Some(file("Old.json"))] {
-                for warning in [None, Some("Earlier warning.")] {
-                    let keep = old.as_deref();
-                    let mut check = |name: &str,
-                                     change: Option<SaveMove>,
-                                     row: [Case; 6],
-                                     kept: Option<&DisplacedFile>,
-                                     after: Option<&str>| {
-                        let mut run = crate::encounter_run::tests::run();
-                        run.fight.save_step(open(None));
-                        run.fight.saving = snapshot(start, warning, old.clone());
-                        if let Some(change) = change {
-                            run.fight.save_step(change);
-                        } else {
-                            run.fight
-                                .writes
-                                .push_back(Some(Written::Refused(file_batch::Refusal::Exists)));
-                            if run.write_recovery_copy().is_ok() {
-                                failures.push("refused copy published".to_owned());
-                            }
+                let keep = old.as_deref();
+                let mut check = |name: &str,
+                                 change: Option<SaveMove>,
+                                 row: [Case; 6],
+                                 kept: Option<&DisplacedFile>| {
+                    let mut run = crate::encounter_run::tests::run();
+                    run.fight.save_step(open(None));
+                    run.fight.saving = snapshot(start, old.clone());
+                    if let Some(change) = change {
+                        run.fight.save_step(change);
+                    } else {
+                        run.fight
+                            .writes
+                            .push_back(Some(Written::Refused(file_batch::Refusal::Exists)));
+                        if run.write_recovery_copy().is_ok() {
+                            failures.push("refused copy published".to_owned());
                         }
-                        let saving = &run.fight.saving;
-                        let actual = match &saving.state {
-                            Save::Saved => s,
-                            Save::Dirty => d,
-                            Save::Failed(SaveFailure::Other(_)) => i,
-                            Save::Failed(SaveFailure::FolderGone(_)) => f,
-                            Save::Conflict { pending: false } => c,
-                            Save::Conflict { pending: true } => p,
-                        };
-                        let frame = crate::design::outcome::PaneFrame::new();
-                        let words = run
-                            .run_messages(&frame, false)
-                            .into_plain()
-                            .into_iter()
-                            .map(|line| line.words)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let expected = row[column];
-                        let pending = matches!(expected, Dirty | Io | Folder | PendingConflict);
-                        let got = (
-                            actual,
-                            saving.pending(),
-                            saving.displaced.as_ref().map(|file| &file.kept),
-                            words,
-                        );
-                        let want = (
-                            expected,
-                            pending,
-                            kept.map(|file| &file.kept),
-                            [
-                                Some(footer(expected, kept)),
-                                after.map(|warning| format!("“Ambush” · {warning}")),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                        );
-                        if got != want {
-                            failures.push(format!(
-                                "{start:?} displaced={} warning={warning:?} -> {name}: expected {want:?}, got {got:?}",
-                                old.is_some()
-                            ));
-                        }
+                    }
+                    let saving = &run.fight.saving;
+                    let actual = match &saving.state {
+                        Save::Saved => s,
+                        Save::Dirty => d,
+                        Save::Failed(SaveFailure::Other(_)) => i,
+                        Save::Failed(SaveFailure::FolderGone(_)) => f,
+                        Save::Conflict { pending: false } => c,
+                        Save::Conflict { pending: true } => p,
                     };
-                    check("open saved", Some(open(Some(vec![1]))), [s; 6], None, None);
-                    check("open new", Some(open(None)), [d; 6], None, None);
-                    check(
-                        "dismiss",
-                        Some(SaveMove::Dismiss),
-                        [s, d, d, d, c, p],
-                        keep,
-                        warning,
+                    let frame = crate::design::outcome::PaneFrame::new();
+                    let words = run
+                        .run_messages(&frame, false)
+                        .into_plain()
+                        .into_iter()
+                        .map(|line| line.words)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let expected = row[column];
+                    let pending = matches!(expected, Dirty | Io | Folder | PendingConflict);
+                    let got = (
+                        actual,
+                        saving.pending(),
+                        saving.displaced.as_ref().map(|file| &file.kept),
+                        words,
                     );
-                    check(
-                        "dismiss warning",
-                        Some(SaveMove::DismissWarning),
-                        columns,
-                        keep,
-                        None,
+                    let want = (
+                        expected,
+                        pending,
+                        kept.map(|file| &file.kept),
+                        footer(expected, kept),
                     );
-                    check(
-                        "edit",
-                        Some(SaveMove::Edit),
-                        [d, d, i, f, p, p],
-                        keep,
-                        warning,
-                    );
-                    for bytes in [None, Some(Bytes::New(vec![1]))] {
-                        check(
-                            "replace",
-                            Some(SaveMove::Replace(bytes)),
-                            [d; 6],
-                            keep,
-                            warning,
-                        );
+                    if got != want {
+                        failures.push(format!(
+                            "{start:?} displaced={} -> {name}: expected {want:?}, got {got:?}",
+                            old.is_some()
+                        ));
                     }
-                    check("refused copy", None, columns, keep, warning);
-                    for next in [None, Some("New warning.")] {
-                        check(
-                            "written",
-                            Some(written(false, next.map(str::to_owned))),
-                            [s; 6],
-                            None,
-                            next,
-                        );
-                        check(
-                            "written pending",
-                            Some(written(true, next.map(str::to_owned))),
-                            [d; 6],
-                            None,
-                            next,
-                        );
-                    }
-                    let refused = |fault| Some(SaveMove::Refused(fault));
-                    check(
-                        "changed",
-                        refused(WriteFault::Changed),
-                        [c, p, p, p, c, p],
-                        keep,
-                        warning,
-                    );
-                    check(
-                        "not restored",
-                        refused(WriteFault::NotRestored(new.clone())),
-                        [c, p, p, p, c, p],
-                        Some(&new),
-                        warning,
-                    );
-                    check(
-                        "I/O",
-                        refused(WriteFault::failed("Write failed.".into())),
-                        [s, i, i, i, c, p],
-                        keep,
-                        warning,
-                    );
-                    check(
-                        "missing folder",
-                        refused(WriteFault::Failed(SaveFailure::FolderGone("Runs".into()))),
-                        [s, f, f, f, c, p],
-                        keep,
-                        warning,
-                    );
+                };
+                check("open saved", Some(open(Some(vec![1]))), [s; 6], None);
+                check("open new", Some(open(None)), [d; 6], None);
+                check("dismiss", Some(SaveMove::Dismiss), [s, d, d, d, c, p], keep);
+                check("edit", Some(SaveMove::Edit), [d, d, i, f, p, p], keep);
+                for bytes in [None, Some(Bytes::New(vec![1]))] {
+                    check("replace", Some(SaveMove::Replace(bytes)), [d; 6], keep);
                 }
+                check("refused copy", None, columns, keep);
+                check("written", Some(written(false)), [s; 6], None);
+                check("written pending", Some(written(true)), [d; 6], None);
+                let refused = |fault| Some(SaveMove::Refused(fault));
+                check(
+                    "changed",
+                    refused(WriteFault::Changed),
+                    [c, p, p, p, c, p],
+                    keep,
+                );
+                check(
+                    "not restored",
+                    refused(WriteFault::NotRestored(new.clone())),
+                    [c, p, p, p, c, p],
+                    Some(&new),
+                );
+                check(
+                    "I/O",
+                    refused(WriteFault::failed("Write failed.".into())),
+                    [s, i, i, i, c, p],
+                    keep,
+                );
+                check(
+                    "missing folder",
+                    refused(WriteFault::Failed(SaveFailure::FolderGone("Runs".into()))),
+                    [s, f, f, f, c, p],
+                    keep,
+                );
             }
         }
         assert!(

@@ -1,7 +1,5 @@
 //! Every write of the campaign writers (`campaign.rs`, `campaign_package.rs`) goes through these
-//! helpers. Each one first passes a fault point. In test builds a schedule on this thread can make
-//! the Nth fault point fail (an I/O error) or panic (the process died there), so a test can stop
-//! Apply at each write in turn (`faults`). In other builds a fault point is nothing.
+//! helpers. Tests can make the Nth write on this thread fail with an I/O error (`faults`).
 //!
 //! A raw write call outside this module fails the test `every_write_passes_a_fault_point`.
 //!
@@ -30,31 +28,19 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Writt
     written
 }
 
-/// What keeps the words of a file that [`remove`] takes away: the archive that holds its exact
-/// bytes (only `campaign::archive_copy` makes one), or why the file is Splat's own.
-pub(super) enum Kept<'a> {
-    Archive(&'a super::campaign::Archive),
-    Own(file_batch::OwnFile),
-}
-
-/// Removes `path` only while it holds `expected` (`file_batch::remove_read`). The caller says
-/// what keeps its words ([`Kept`]). While Apply's record is open, the removed bytes go to it,
-/// for Apply's Undo; with no record open, the archive or the file's own reason stands for them.
-pub(super) fn remove(path: &Path, expected: &[u8], kept: Kept<'_>) -> Written {
+/// Remove only a note whose exact bytes were archived and are still on disk.
+pub(super) fn remove(path: &Path, expected: &[u8], archive: &super::campaign::Archive) -> Written {
     if let Err(error) = point() {
         return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(error)));
     }
     // The archive must hold the words now, or the removal waits: the next read archives again.
-    if let Kept::Archive(archive) = &kept
-        && !archive.holds(expected)
-    {
+    if !archive.holds(expected) {
         return Written::Refused(Refusal::Changed);
     }
     let (written, removed) = match file_batch::remove_read(path, expected) {
         Written::Done(removed) => (Written::Done(()), Some(removed)),
-        Written::Unsynced(removed, error) => (Written::Unsynced((), error), Some(removed)),
         Written::Refused(refusal) => (Written::Refused(refusal), None),
         Written::NotRestored { kept, error } => (Written::NotRestored { kept, error }, None),
     };
@@ -64,10 +50,7 @@ pub(super) fn remove(path: &Path, expected: &[u8], kept: Kept<'_>) -> Written {
                 let bytes = removed.into_undo();
                 noted(path, &written, || Before::Bytes(bytes), None);
             }
-            false => removed.forget_own(match kept {
-                Kept::Archive(_) => file_batch::OwnFile::Archived,
-                Kept::Own(why) => why,
-            }),
+            false => removed.forget_own(file_batch::OwnFile::Archived),
         }
     } else {
         noted(path, &written, || Before::Absent, None);
@@ -78,7 +61,7 @@ pub(super) fn remove(path: &Path, expected: &[u8], kept: Kept<'_>) -> Written {
 /// Adds a write's outcome to the open record.
 fn noted(path: &Path, written: &Written, before: impl FnOnce() -> Before, after: Option<&[u8]>) {
     match written {
-        Written::Done(()) | Written::Unsynced((), _) => {
+        Written::Done(()) => {
             let before = before();
             record(|writes| writes.note(path, before, after, Made::File));
         }
@@ -98,8 +81,6 @@ pub(super) fn owned(
 ) -> io::Result<()> {
     point()?;
     let path = file.path();
-    #[cfg(test)]
-    faults::before_write(file);
     // The record's bytes before, read only while a record is open: what is there now.
     let before = recording_open().then(|| Before::read(&path));
     splat_campaign::file_batch::owned::write(file, bytes)?;
@@ -118,22 +99,10 @@ pub(super) fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// A second name for `from`. Fails when `to` exists, so it never overwrites
-/// (`file_batch::link_new`).
-pub(super) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
-    point()?;
-    splat_campaign::file_batch::link_new(from, to)?;
-    if recording_open() {
-        let after = std::fs::read(to).ok();
-        record(|writes| writes.note(to, Before::Absent, after.as_deref(), Made::File));
-    }
-    Ok(())
-}
-
 /// What a recorded write made at its path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Made {
-    /// A note, a manifest, a path record or a holding name.
+    /// A note, a manifest, or a path record.
     File,
     /// A new archive (`archive_copy`): a spare copy that may be deleted at any time.
     Archive,
@@ -204,7 +173,7 @@ struct Net {
 /// What one Apply wrote, file by file: what each file held before Apply first wrote it and its
 /// bytes after Apply last wrote it. Only the helpers of this module add to it (`recording`), as
 /// they write, so it holds every write of its Apply, whole or not, and nothing else. A file that
-/// ends as it was (a holding name made and dropped) is not in it.
+/// ends as it was does not need Undo.
 ///
 /// Cost: the bytes of each changed file twice (before and after), once for each file however
 /// often Apply wrote it. A page keeps one record (the last Apply's), and the next Apply's
@@ -314,7 +283,6 @@ impl Writes {
         let mut faults = Vec::new();
         match file_batch::apply(&changes) {
             file_batch::Applied::Done => {}
-            file_batch::Applied::Unsynced(words) => faults.push(words),
             // The batch found a file changed at its own swap, after the look: the same answer
             // as the look's, by that file. Another refusal changed nothing, and the Undo stays.
             file_batch::Applied::Refused(words) => {
@@ -382,8 +350,7 @@ impl Writes {
 #[derive(Debug)]
 pub enum Undone {
     /// Every file holds what it held before the Apply. `kept`: archives the Apply made that
-    /// changed since, so they stay. `faults`: the words of a folder sync that failed, or of an
-    /// archive that could not go.
+    /// changed since, so they stay. `faults` lists archives Splat could not remove.
     Done {
         kept: Vec<PathBuf>,
         faults: Vec<String>,
@@ -470,67 +437,23 @@ fn point() -> io::Result<()> {
 pub(super) mod faults {
     use std::cell::Cell;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-    pub enum Kind {
-        /// The write returns an I/O error.
-        Error,
-        /// The process dies at the write: it unwinds with a `Died` payload.
-        Panic,
-    }
-
-    /// The payload of a fault point's unwind.
-    pub struct Died;
-
     thread_local! {
-        static BLOCK: Cell<Option<std::path::PathBuf>> = const { Cell::new(None) };
-        static AT: Cell<Option<(usize, Kind)>> = const { Cell::new(None) };
-        static SEEN: Cell<usize> = const { Cell::new(0) };
+        static AT: Cell<Option<usize>> = const { Cell::new(None) };
     }
-
-    /// A folder appears after preflight, just as the writer reaches this path.
-    pub fn block_on_write(path: &std::path::Path) {
-        BLOCK.set(Some(path.to_owned()));
+    /// Fail one write after `at` successful attempts.
+    pub fn arm(at: usize) {
+        AT.set(Some(at));
     }
-
-    pub(super) fn before_write(file: splat_campaign::file_batch::owned::Owned<'_>) {
-        let Some(block) = BLOCK.take() else { return };
-        if block != file.path() {
-            BLOCK.set(Some(block));
-            return;
-        }
-        splat_campaign::file_batch::owned::remove(file).unwrap();
-        std::fs::create_dir_all(block.join("in the way")).unwrap();
+    pub fn disarm() {
+        AT.set(None);
     }
-
-    /// From now on, fault point `at` (0 is the next one) fails in this way.
-    pub fn arm(at: usize, kind: Kind) {
-        AT.with(|cell| cell.set(Some((at, kind))));
-        SEEN.set(0);
-    }
-
-    /// Ends the schedule. Returns how many fault points were passed since `arm`.
-    pub fn disarm() -> usize {
-        AT.with(|cell| cell.set(None));
-        SEEN.with(Cell::take)
-    }
-
     pub(super) fn point() -> std::io::Result<()> {
-        let Some((at, kind)) = AT.get() else {
-            return Ok(());
-        };
-        let seen = SEEN.with(|cell| {
-            let seen = cell.get();
-            cell.set(seen + 1);
-            seen
-        });
-        if seen != at {
-            return Ok(());
+        match AT.take() {
+            Some(0) => return Err(std::io::Error::other("Write failed")),
+            Some(n) => AT.set(Some(n - 1)),
+            None => {}
         }
-        match kind {
-            Kind::Error => Err(std::io::Error::other(format!("fault point {at}"))),
-            // No panic hook: the sweep stops Apply at many points, quietly.
-            Kind::Panic => std::panic::resume_unwind(Box::new(Died)),
-        }
+        Ok(())
     }
 }
 
@@ -604,15 +527,12 @@ mod tests {
         std::fs::write(&two, "B").unwrap();
         std::fs::write(&record, "old place").unwrap();
         let done = |written: Written| assert!(matches!(written, Written::Done(())));
+        let gone_copy = super::super::campaign::archive_copy(&gone, "held").unwrap();
         let ((), outer) = recording(|| {
             done(write(&one, Some(b"A"), b"X"));
             done(write(&one, Some(b"X"), b"Y"));
             done(write(&gone, None, b"held"));
-            done(super::remove(
-                &gone,
-                b"held",
-                super::Kept::Own(splat_campaign::file_batch::OwnFile::Generated),
-            ));
+            done(super::remove(&gone, b"held", &gone_copy));
             owned(path_record(), b"new place").unwrap();
             create(&archive, b"A").unwrap();
             let ((), inner) = recording(|| done(write(&two, Some(b"B"), b"P")));
@@ -715,10 +635,6 @@ mod tests {
         for (name, source) in [
             ("campaign.rs", include_str!("campaign.rs")),
             ("campaign_package.rs", include_str!("campaign_package.rs")),
-            (
-                "campaign_package_former.rs",
-                include_str!("campaign_package_former.rs"),
-            ),
         ] {
             // The writers' own code: their tests write fixtures as they like.
             let code = source

@@ -63,7 +63,8 @@ pub fn write(file: Owned<'_>, bytes: &[u8]) -> io::Result<()> {
         .and_then(|()| temp.as_file().sync_all())?;
     temp.persist(&path).map_err(|e| e.error)?;
     super::counted(&path, Side::Unknown, Side::Bytes(bytes));
-    super::sync_folder(parent)
+    let _ = super::sync_folder(parent);
+    Ok(())
 }
 
 /// Removes the file, with no compare. A file that is not there is no fault.

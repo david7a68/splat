@@ -159,7 +159,6 @@ pub enum Provider {
 
 /// What the DM chose. It holds no secret: keys stay in the desktop keyring.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Config {
     /// The recorder's input, by its system name. None is the system's default.
     pub input: Option<String>,
@@ -168,10 +167,6 @@ pub struct Config {
     pub provider: Provider,
     pub llm_url: String,
     pub llm_model: String,
-    /// The addresses of the last keys submitted with the form. Only the keyring entry can
-    /// tell us which service owns the key that actually made it to disk.
-    pub speech_key_for: String,
-    pub llm_key_for: String,
     pub clean_prompt: String,
     pub review_prompt: String,
 }
@@ -209,8 +204,6 @@ impl Default for Config {
             provider: Provider::CodexCli,
             llm_url: String::new(),
             llm_model: CODEX_MODEL.to_owned(),
-            speech_key_for: String::new(),
-            llm_key_for: String::new(),
             clean_prompt: default_clean_prompt(),
             review_prompt: default_review_prompt(),
         }
@@ -317,15 +310,6 @@ impl Config {
             address: address.to_owned(),
         }
         .normalized()
-    }
-
-    /// These compare settings only. They cannot authorize use of a secret.
-    pub fn speech_key_fits(&self) -> bool {
-        same_service(&self.speech_key_for, &self.speech_url)
-    }
-
-    pub fn llm_key_fits(&self) -> bool {
-        same_service(&self.llm_key_for, &self.llm_url)
     }
 
     /// The first thing that stops Process, in the words the DM reads.
@@ -632,11 +616,7 @@ impl Output {
             },
         };
         self.base = match written {
-            // A folder the system did not confirm is not shown: a result file has no notice
-            // for a done write, and the next write meets the same folder.
-            Written::Done(()) | Written::Unsynced((), _) => {
-                after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec()))
-            }
+            Written::Done(()) => after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec())),
             Written::Refused(Refusal::Changed) => Base::Kept(Kept::Changed),
             Written::Refused(Refusal::Exists) => Base::Kept(Kept::There),
             outcome => Base::Kept(Kept::Fault(outcome.words(&self.path).unwrap_or_default())),
@@ -781,10 +761,8 @@ impl Transcript {
         // The one conditional write: it checks the very file it replaces (`file_batch`).
         use splat_campaign::file_batch::{Action, Written, write};
         match write(path, baseline, text.as_bytes()) {
-            // On disk: the next part's baseline is these bytes. A folder the system did not
-            // confirm is not shown: a transcript part has no notice for a done write (a gap
-            // the PR names), and the next part's write meets the same folder.
-            Written::Done(()) | Written::Unsynced((), _) => Ok(text.into_bytes()),
+            // The next part must still find these bytes before writing.
+            Written::Done(()) => Ok(text.into_bytes()),
             Written::Refused(reason) => Err(reason.explain(path, Action::Process)),
             outcome => Err(outcome.words(path).unwrap_or_default()),
         }
@@ -1893,8 +1871,6 @@ mod tests {
                 clean_prompt: "Clean it.".into(),
                 review_prompt: "Check it.".into(),
                 input: None,
-                speech_key_for: speech.into(),
-                llm_key_for: llm.into(),
             },
             context: "Session 12. The Bridge.".into(),
             speech_hint: "A D&D session in the Emberfall Marches.".into(),
@@ -2653,21 +2629,15 @@ mod tests {
 
     #[test]
     fn a_key_fits_only_the_service_it_was_saved_for() {
-        let config = Config {
-            speech_url: "https://api.openai.com/v1".into(),
-            speech_key_for: "https://api.openai.com/v1/".into(),
-            llm_url: "https://openrouter.ai/api/v1".into(),
-            llm_key_for: "https://api.anthropic.com".into(),
-            ..Config::default()
-        };
-        assert!(config.speech_key_fits());
-        assert!(!config.llm_key_fits());
-        assert!(!Config::default().speech_key_fits());
+        let saved = "https://api.openai.com/v1/";
+        assert!(same_service(saved, "https://api.openai.com/v1"));
         for other in [
+            "",
+            "https://openrouter.ai/api/v1",
             "https://api.openai.com:8443/v1",
             "https://api.openai.com/other",
         ] {
-            assert!(!same_service(&config.speech_key_for, other), "{other}");
+            assert!(!same_service(saved, other), "{other}");
         }
         assert!(!same_service("http://localhost:1", "http://localhost:2"));
         assert!(!same_service("localhost", "http://localhost"));
@@ -2753,17 +2723,10 @@ mod tests {
     }
 
     #[test]
-    fn config_reads_an_old_file_and_keeps_no_secret() {
-        let config: Config = serde_json::from_str(r#"{"llm_model": "mine"}"#).unwrap();
-        assert_eq!(config.llm_model, "mine");
-        assert_eq!(config.clean_prompt, default_clean_prompt());
-        // The only fields about keys say which service one is for, never the key.
+    fn config_keeps_no_key() {
         let value = serde_json::to_value(Config::default()).unwrap();
         for name in value.as_object().unwrap().keys() {
-            assert!(
-                !name.contains("key") || name.ends_with("_key_for"),
-                "{name}"
-            );
+            assert!(!name.contains("key"), "{name}");
         }
     }
 

@@ -131,17 +131,8 @@ fn link_and_folder() {
     // The open, unchanged details form does not take Ctrl+S from the folder the DM edits: the
     // folder's Save shows the key, and the key leaves the details form open.
     shell.type_in("id:session_folder", " more");
-    // The folder is a registered form: the rail names its draft, closing asks first, and Keep
-    // editing comes back to this tab from another.
-    assert!(shell.shows_text("Session folder draft"));
-    shell.click("Packages");
-    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    let line = format!(
-        "The session folder for {} has unsaved changes.",
-        active.name
-    );
-    assert!(shell.texts().iter().any(|(text, _)| *text == line));
-    shell.click("Keep editing");
+    // The rail can return to a folder edit while the window stays open.
+    shell.click_through(&["Packages", "Session folder draft"]);
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(
@@ -1341,13 +1332,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Rules and runs");
     held(&mut shell, true);
     shell.click("Save run settings");
-    assert!(
-        asks(
-            &mut shell,
-            &format!("The run folder for {name} has unsaved changes.")
-        ),
-        "closing during the rules' save asks for the folder draft"
-    );
+    assert!(shell.read(|root| root.app.encounters.folder_unsaved(CombatFolder::Runs)));
     held(&mut shell, false);
     run_settings_read(&mut shell);
     assert!(!shell.read(|root| root.app.encounters.settings_unsaved()));
@@ -1636,7 +1621,7 @@ fn packages_review_and_apply() {
             splat::content::formats::fixture(
                 "Campaign Package/Package.md",
                 &format!(
-                    "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\n",
+                    "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\nsplat_import_form: 3\n",
                     uuid::Uuid::from_u128(0x5e1f)
                 ),
                 "",
@@ -1761,6 +1746,7 @@ fn packages_review_and_apply() {
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     // Unticked, Apply has nothing to do; ticked again, it has one change.
     shell.click("Old Rod (item): remove; no current entry uses it");
+    shell.expect_unclipped(&format!("Open {KEPT} in Library"));
     shell.click(&format!("Open {KEPT} in Library"));
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert!(shell.read_app(|app| app.library.open_name() == Some("Kept Rod")));
@@ -1835,7 +1821,7 @@ fn packages_review_and_apply() {
     let lines = toned(&mut shell);
     let (tone, failed) = lines
         .iter()
-        .find(|(_, words)| words.starts_with("Old Rod was not changed: "))
+        .find(|(_, words)| words.starts_with("Splat could not finish the change to Old Rod. "))
         .cloned()
         .expect("the footer says the choice was not done");
     // R11: nothing was applied, so no success line stands over it: a warning alone.
@@ -2001,115 +1987,22 @@ fn packages_review_and_apply() {
         "the change applied again: {:?}",
         footer(&mut shell)
     );
-    // Issue 953: a move that an Apply committed and did not finish is a row of its own, read
-    // from the record in the manifest. One waits only for its clean-up; one waits for a sheet
-    // that has no saved D&D Beyond data, so it is blocked.
-    const GONE: &str = "Campaign Package/Items/Gone Rod.md";
-    const ASH: &str = "Characters/Ash.md";
-    std::fs::write(
-        active.path.join(GONE),
-        generated_note(GONE, uuid::Uuid::from_u128(0x9a1), "Gone Rod", personal),
-    )
-    .unwrap();
-    std::fs::create_dir_all(active.path.join("Characters")).unwrap();
-    std::fs::write(
-        active.path.join(ASH),
-        generated_note(ASH, uuid::Uuid::from_u128(0xa5), "Ash", personal),
-    )
-    .unwrap();
-    let journal = format!(
-        "splat_import_routes:\n  moved:\n    name: Moved Rod\n    kind: item\n    id: {}\n  waiting:\n    name: Waiting Rod\n    kind: item\n    id: {}\nsplat_import_moves:\n  moved:\n    from:\n    - route: moved\n      entry: {}\n      note: {GONE}\n  waiting:\n    from:\n    - route: waiting\n      entry: {}\n    owed:\n    - {}\n",
-        uuid::Uuid::from_u128(0x9a2),
-        uuid::Uuid::from_u128(0x9b2),
-        uuid::Uuid::from_u128(0x9a1),
-        uuid::Uuid::from_u128(0x9b1),
-        uuid::Uuid::from_u128(0xa5),
-    );
-    std::fs::write(
-        &manifest,
-        splat::content::formats::fixture(
-            "Campaign Package/Package.md",
-            &format!(
-                "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\n{journal}",
-                uuid::Uuid::from_u128(0x5e1f)
-            ),
-            "",
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
-    let (rows, apply, refusal) = review(&mut shell);
-    const FINISH: &str = "Moved Rod (item): finish its move";
-    const WAITING: &str = "Waiting Rod (item): finish its move; Ash must be saved again";
-    assert_eq!(
-        rows.iter()
-            .filter(|(words, ..)| words.contains("finish its move"))
-            .cloned()
-            .collect::<Vec<_>>(),
-        [
-            (FINISH.to_owned(), None, true),
-            (
-                WAITING.to_owned(),
-                Some("Ash has no saved D&D Beyond data. Read the sheet first.".to_owned()),
-                false
-            ),
-        ]
-    );
-    assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
-    shell.expect_bounds(FINISH, "the Finish row has its box");
-    assert!(
-        !shell.has_target(WAITING)
-            && shell.has_target(
-                "Waiting Rod · On hold · Ash has no saved D&D Beyond data. Read the sheet first."
-            ),
-        "the unavailable Finish row names the item, its status and its reason"
-    );
-    shell.expect_unclipped(&format!("Open {ASH} in Library"));
-    shell.capture("campaign-content__21-package-finish-rows__1200x800");
-    // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
-    shell.click("Apply 1 change");
-    checked(&mut shell);
-    shell.expect_campaign_content();
-    assert!(!active.path.join(GONE).exists());
-    assert!(
-        active
-            .path
-            .join("Campaign Package/Items/Gone Rod.md.splat-archive")
-            .exists()
-    );
-    let (rows, ..) = review(&mut shell);
-    assert!(
-        rows.iter().any(|(words, ..)| words == WAITING)
-            && !rows.iter().any(|(words, ..)| words == FINISH),
-        "only the blocked Finish row stays: {rows:?}"
-    );
-    assert!(
-        footer(&mut shell)
-            .iter()
-            .any(|words| words == "1 change applied. The old note is archived beside its path."),
-        "{:?}",
-        footer(&mut shell)
-    );
     // A mixed report draws separate success and warning lines after reload.
     {
-        use splat::character::campaign_package::{Applied, Left, Line, Move, Outcome, Proposal};
+        use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
         let line = |name: &str, outcome: Outcome| Line {
             proposal: Proposal::for_tests("key", name, "item", Move::Forget, None),
             outcome,
         };
         let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
         held.finish_with(Applied::of_lines(vec![
-            line("Orb", Outcome::Removed { archived: None }),
+            line("Orb", Outcome::Moved),
             line(
                 "Staff",
-                Outcome::Unfinished {
-                    left: Left::Sheets(vec!["Ash".into()]),
-                    error: "Could not save campaign copy.".into(),
+                Outcome::NotDone {
+                    reason: "Splat could not save Ash.md.".into(),
+                    added: Some("Items/Staff.md".into()),
+                    archived: None,
                 },
             ),
         ]));
@@ -2118,8 +2011,8 @@ fn packages_review_and_apply() {
         shell.frame_cost(3);
         // R11: the kept line says what was applied; a warning under it says the rest.
         let done = "1 change applied.";
-        let mixed = "Staff moved, but Ash must be saved again: Could not save campaign copy. \
-                     Fix the problem and select Apply again.";
+        let mixed = "Splat could not finish the change to Staff. Splat could not save Ash.md. \
+                     Splat added the D&D Beyond data to Staff.md.";
         let lines = toned(&mut shell);
         let at = |words: &str| lines.iter().position(|(_, said)| said == words);
         assert_eq!(lines[at(done).unwrap()].0, crate::design::Tone::Success);
@@ -2200,9 +2093,6 @@ fn packages_review_and_apply() {
             toned(&mut shell)
         );
     }
-    // The journal goes, so the review below holds the Spare Rods and Kept Rod only.
-    std::fs::write(&manifest, &kept_manifest).unwrap();
-    std::fs::remove_file(active.path.join(ASH)).unwrap();
     // Review finding 7: a long review is worded once, not on each redraw, and builds only the
     // rows in view; a tick words it again and changes the count.
     let spare_rods = |root: &std::path::Path| {

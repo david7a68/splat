@@ -396,10 +396,6 @@ fn world_list_and_new_npc() {
         shell.capture(&format!("world-first__01-note-type__{label}"));
         shell.type_text("The guild");
         shell.type_in("Type (optional)", "quest");
-        let mut shell = shell.reopen("world-first");
-        shell.show_page(Page::World);
-        shell.expect_index();
-        shell.click("Type (optional)");
         shell.press("escape");
         assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
         shell.click_through(&["New ▾", "Note…"]);
@@ -3553,21 +3549,9 @@ fn world_text_is_written_where_it_is_read() {
         ),
         "only Edit on the exact file saves once per press and opens it even on failure"
     );
-    // A folder sync warning after replacement is not a missing edit.
     shell.click("Text");
     shell.press("ctrl-end");
     shell.type_text(" Aboard.");
-    splat_campaign::file_batch::fail_folder_sync(true);
-    edit(&mut shell, &path);
-    splat_campaign::file_batch::fail_folder_sync(false);
-    assert!(
-        std::fs::read_to_string(&path)
-            .unwrap()
-            .ends_with(" Aboard.")
-            && !shell.has_target("Dismiss file warning")
-            && unsaved(&mut shell),
-        "a folder sync warning does not tell the DM the file lacks the written edits"
-    );
     edit(&mut shell, &path);
     // Undo can put every byte back without ending the pending edit.
     let aboard = std::fs::read_to_string(&path).unwrap();
@@ -6276,7 +6260,7 @@ fn the_world_draft_link_opens_its_reader() {
             |app| app.lookup.reader.unsaved(watch) && app.world_page.reader.unsaved(ferry)
         ));
 
-        // Clear resets Lookup's view. Its saved Log cannot protect a conflicting prose edit.
+        // Clear resets Lookup's view. The Log and conflicting prose must both survive.
         shell.click("Library");
         look_up(&mut shell, "Garrow Watch");
         shell.click("Discard status");
@@ -6286,14 +6270,29 @@ fn the_world_draft_link_opens_its_reader() {
         shell.type_text(" The bridge is closed.");
         let path = shell.campaign().path.join("Factions/Garrow Watch.md");
         let outside = std::fs::read_to_string(&path).unwrap() + "\nOutside edit.\n";
-        std::fs::write(path, outside).unwrap();
+        std::fs::write(&path, &outside).unwrap();
         shell.update_app(|app| app.lookup.reader.texts().save_pending());
         shell.click("Clear");
-        assert!(
-            !shell.close_window()
-                && shell.has_text(|line| line.contains("Edits to “Garrow Watch” are not saved.")),
-            "Lookup keeps the prose conflict after Clear"
-        );
+        let mut shell = shell.reopen("world-rail");
+        shell.show_page(Page::World);
+        shell.expect_index();
+        let campaign = shell.campaign();
+        shell.read_app(|app| {
+            let reader = &app.lookup.reader;
+            assert!(
+                reader
+                    .texts()
+                    .words_of(campaign.id, watch)
+                    .is_some_and(|text| text.contains(" The bridge is closed."))
+            );
+            let index = app.lookup.index().unwrap();
+            let item = &index.items[index.position(watch).unwrap()];
+            assert_eq!(
+                reader.log_view(item, &index, &campaign).unwrap().words,
+                "The watch has returned."
+            );
+        });
+        assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
 }
 

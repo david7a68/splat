@@ -6,7 +6,6 @@ use super::{
     OPENAI_COMPATIBLE, OTHER_SERVICE, Preset, ProcessingKey, ProcessingSettings, Provider,
     RecordingDestination, SPEECH_CHOICES, ServiceDraft, SettingsFault, key_service_name, key_task,
 };
-use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
 use crate::design::results::{
     File,
@@ -136,26 +135,10 @@ pub enum Recorder {
     },
 }
 
-#[derive(Clone, PartialEq, Eq)]
-enum KeyTarget {
-    Service(KeyService),
-    Unbound(credentials::UnboundKey),
-}
-
-impl KeyTarget {
-    fn service(&self) -> Option<&KeyService> {
-        match self {
-            Self::Service(owner) => Some(owner),
-            Self::Unbound(_) => None,
-        }
-    }
-}
-
 /// Confirmation belongs to this particular key, even after a replacement for the same service.
 #[derive(Clone, PartialEq, Eq)]
 pub struct KeyRemoval {
-    slot: KeySlot,
-    target: KeyTarget,
+    target: KeyService,
     revision: u64,
     pub label: String,
     pub description: String,
@@ -631,7 +614,7 @@ impl ProcessingSettings {
         for slot in [KeySlot::Speech, KeySlot::Llm] {
             if self.key(slot).pasted()
                 && let Some(owner) = self.draft.key_service(slot)
-                && let Some(existing) = self.removal(slot, Some(&owner))
+                && let Some(existing) = self.removal(&owner)
             {
                 keys.push(existing);
             }
@@ -674,13 +657,12 @@ impl ProcessingSettings {
     }
 
     fn commit_form(&mut self, action: FormWrite) {
-        let Ok(config) = self.write_settings(action) else {
+        if self.write_settings(action).is_err() {
             return;
-        };
-        self.saved = config.clone();
+        }
+        self.saved.clone_from(&self.draft);
         self.choices.clear();
         self.clear_focus();
-        self.swap_draft(config);
         self.just_saved = true;
         self.discards.end(&RecordingForm);
         for slot in [KeySlot::Speech, KeySlot::Llm] {
@@ -729,75 +711,49 @@ impl ProcessingSettings {
         }
     }
 
-    fn removal(&self, slot: KeySlot, owner: Option<&KeyService>) -> Option<KeyRemoval> {
-        let field = self.key(slot);
-        let entry = match owner {
-            Some(owner) => Some(field.find(owner)?),
-            None => None,
-        };
-        self.key_action(slot, entry, field.writing())
+    fn removal(&self, owner: &KeyService) -> Option<KeyRemoval> {
+        let field = self.key(owner.slot);
+        self.key_action(field.find(owner)?, field.writing())
     }
 
-    fn key_action(
-        &self,
-        slot: KeySlot,
-        state: Option<&KeyState>,
-        busy: bool,
-    ) -> Option<KeyRemoval> {
-        let field = self.key(slot);
+    fn key_action(&self, state: &KeyState, busy: bool) -> Option<KeyRemoval> {
+        let owner = state.service();
+        let slot = owner.slot;
         let (purpose, heading) = match slot {
             KeySlot::Speech => ("speech", "Speech"),
             KeySlot::Llm => ("transcript and summary", "Transcript and summary"),
         };
-        let (name, target, detail, key) = match state {
-            Some(state) => {
-                let owner = state.service();
-                let name = key_service_name(owner.provider, &owner.address);
-                let provider = match owner.provider {
-                    Provider::Anthropic => "Anthropic",
-                    Provider::OpenAiCompatible => "OpenAI-compatible service",
-                    Provider::CodexCli => return None,
-                };
-                let address = super::display_address(&owner.address);
-                let (title, target, detail) = if name == address {
-                    (
-                        provider,
-                        format!("{provider}, {address}"),
-                        address.to_owned(),
-                    )
-                } else if name == provider {
-                    (name, name.to_owned(), address.to_owned())
-                } else {
-                    (name, name.to_owned(), format!("{provider} · {address}"))
-                };
-                (title, target, detail, KeyTarget::Service(owner.clone()))
-            }
-            None => {
-                let Directory::Unbound(key) = field.directory else {
-                    return None;
-                };
-                (
-                    "unknown service",
-                    "unknown service".to_owned(),
-                    "Older key with no known service".to_owned(),
-                    KeyTarget::Unbound(key),
-                )
-            }
+        let name = key_service_name(owner.provider, &owner.address);
+        let provider = match owner.provider {
+            Provider::Anthropic => "Anthropic",
+            Provider::OpenAiCompatible => "OpenAI-compatible service",
+            Provider::CodexCli => return None,
+        };
+        let address = super::display_address(&owner.address);
+        let (title, target, detail) = if name == address {
+            (
+                provider,
+                format!("{provider}, {address}"),
+                address.to_owned(),
+            )
+        } else if name == provider {
+            (name, name.to_owned(), address.to_owned())
+        } else {
+            (name, name.to_owned(), format!("{provider} · {address}"))
         };
         let pending = state
-            .and_then(KeyState::progress)
+            .progress()
             .or(busy.then_some("Wait for the previous key change to finish."));
-        let error = state.and_then(KeyState::fault);
+        let error = state.fault();
         Some(KeyRemoval {
             pending,
             error,
-            slot,
-            target: key,
-            revision: field.edits,
+            target: owner.clone(),
+            revision: self.key(slot).edits,
             label: format!("Remove {purpose} key ({target})"),
-            description: format!("{heading} key ({name})"),
+            description: format!("{heading} key ({title})"),
             detail,
-            temporary: matches!(state, Some(KeyState::Held(..))),
+            temporary: matches!(state, KeyState::Held(..)),
         })
     }
 
@@ -809,9 +765,8 @@ impl ProcessingSettings {
             let field = self.key(slot);
             let busy = field.writing();
             for entry in &field.services {
-                rows.extend(self.key_action(slot, Some(entry), busy));
+                rows.extend(self.key_action(entry, busy));
             }
-            rows.extend(self.key_action(slot, None, busy));
         }
         rows
     }
@@ -823,14 +778,12 @@ impl ProcessingSettings {
         self.saved_services()
             .into_iter()
             .filter(|row| {
-                let current = match row.slot {
+                let current = match row.target.slot {
                     KeySlot::Speech => &speech,
                     KeySlot::Llm if self.uses_codex() => return true,
                     KeySlot::Llm => &text,
                 };
-                row.target
-                    .service()
-                    .is_some_and(|owner| Some(owner) != current.as_ref())
+                Some(&row.target) != current.as_ref()
             })
             .collect()
     }
@@ -839,9 +792,7 @@ impl ProcessingSettings {
         match &self.key(slot).directory {
             Directory::Ready => ServiceCheck::Ready,
             Directory::Checking(_) => ServiceCheck::Busy("Checking saved keys…"),
-            Directory::RemovingUnbound(_) => ServiceCheck::Busy("Removing the key…"),
             Directory::Unavailable(error) => ServiceCheck::Unavailable(error),
-            Directory::Unbound(_) => ServiceCheck::Unavailable(credentials::UNBOUND),
         }
     }
 
@@ -875,9 +826,8 @@ impl ProcessingSettings {
                 state.and_then(KeyState::fault),
             ),
         };
-        let remove = self
-            .removal(slot, owner.as_ref())
-            .or_else(|| self.removal(slot, None))
+        let remove = state
+            .and_then(|entry| self.key_action(entry, field.writing()))
             .filter(|row| row.pending.is_none());
         KeyView {
             typing: field.typing.clone(),
@@ -978,7 +928,7 @@ impl ProcessingSettings {
     }
 
     fn current_key_action(&self, row: &KeyRemoval) -> bool {
-        row.pending.is_none() && self.removal(row.slot, row.target.service()).as_ref() == Some(row)
+        row.pending.is_none() && self.removal(&row.target).as_ref() == Some(row)
     }
 
     pub fn retry_key(&mut self, retry: &KeyRetry) {
@@ -991,11 +941,11 @@ impl ProcessingSettings {
             }
             KeyRetry::Save(row) => {
                 if self.current_key_action(row)
-                    && let Some(owner) = row.target.service()
-                    && let Some(KeyState::Held(_, key, _)) = self.key(row.slot).find(owner)
+                    && let Some(KeyState::Held(_, key, _)) =
+                        self.key(row.target.slot).find(&row.target)
                 {
                     let key = key.clone();
-                    self.field(row.slot).edits += 1;
+                    self.field(row.target.slot).edits += 1;
                     self.start_saving(key);
                 }
             }
@@ -1003,23 +953,13 @@ impl ProcessingSettings {
     }
 
     pub fn confirm_removal(&mut self, removal: &KeyRemoval) {
-        let slot = removal.slot;
+        let slot = removal.target.slot;
         if !self.current_key_action(removal) {
             return;
         }
         let vault = self.vault.clone();
         self.field(slot).edits += 1;
-        let owner = match &removal.target {
-            KeyTarget::Service(owner) => owner,
-            KeyTarget::Unbound(key) => {
-                let key = *key;
-                self.field(slot).directory =
-                    Directory::RemovingUnbound(key_task(&self.wake, move || {
-                        vault.forget_unbound(key)
-                    }));
-                return;
-            }
-        };
+        let owner = &removal.target;
         let field = self.field(slot);
         if field.submitted.as_ref() == Some(owner) {
             field.submitted = None;

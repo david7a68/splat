@@ -1,4 +1,4 @@
-//! Timeline version 2. `Story` holds the file as pieces: each event keeps the lines the DM
+//! Timeline version 3. `Story` holds the file as pieces: each event keeps the lines the DM
 //! wrote, and an edit writes only the lines of the fields it changed.
 use super::*;
 use crate::{
@@ -14,9 +14,6 @@ use std::{
     ops::Range,
     sync::Arc,
 };
-
-const NEW_FILE: &str =
-    "---\ntimeline_version: 2\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n";
 
 /// What a line of an event holds, in the order Splat writes them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,22 +79,7 @@ impl Field {
             Self::Place => words("Place", &event.place),
             Self::Duration => words("Duration", &event.duration),
             Self::Notes => words("Notes", &event.notes),
-            Self::Result if event.result.is_empty() => String::new(),
-            Self::Result => {
-                let mut terms = Vec::new();
-                if event.played_order > 0 {
-                    terms.push(format!("order={}", event.played_order));
-                }
-                terms.extend(continued_in(event, bad));
-                if let Some(run) = event.run {
-                    if event.continued_in.is_empty() && bad.is_empty() {
-                        terms.push("continued_in=none".into());
-                    }
-                    terms.push(format!("run={run}"));
-                }
-                let line = format!("  - Result: {} {}", clean(&event.result), comment(&terms));
-                line.trim_end().to_owned() + "\n"
-            }
+            Self::Result => words("Result", &clean(&event.result)),
             Self::Restores => (if event.restores {
                 "  - Restores: yes\n"
             } else {
@@ -119,7 +101,12 @@ impl Field {
                 for (key, id) in [("session", event.session), ("run", event.run)] {
                     terms.extend(id.map(|id| format!("{key}={id}")));
                 }
-                terms.extend(continued_in(event, bad));
+                // Keep IDs that the DM still needs to fix.
+                let ids = event.continued_in.iter().map(Uuid::to_string);
+                let ids: Vec<_> = ids.chain(bad.iter().cloned()).collect();
+                if !ids.is_empty() {
+                    terms.push(format!("continued_in={}", ids.join(",")));
+                }
                 for (key, order) in [("order", event.played_order), ("hp_order", event.hp_order)] {
                     if order > 0 {
                         terms.push(format!("{key}={order}"));
@@ -131,28 +118,14 @@ impl Field {
                 if !event.marker.is_empty() {
                     terms.push(format!("marker={}", URL_SAFE_NO_PAD.encode(&event.marker)));
                 }
-                let indent = if event.kind == Kind::Day { "" } else { "  " };
-                match comment(&terms) {
-                    empty if empty.is_empty() => empty,
-                    comment => format!("{indent}{comment}\n"),
+                if terms.is_empty() {
+                    return String::new();
                 }
+                let indent = if event.kind == Kind::Day { "" } else { "  " };
+                format!("{indent}%% splat {} %%\n", terms.join(" "))
             }
         }
     }
-}
-
-fn comment(terms: &[String]) -> String {
-    if terms.is_empty() {
-        return String::new();
-    }
-    format!("%% splat {} %%", terms.join(" "))
-}
-
-/// The list as the file holds it, with the IDs that were not read: the DM can still fix them.
-fn continued_in(event: &Event, bad: &[String]) -> Option<String> {
-    let ids = event.continued_in.iter().map(Uuid::to_string);
-    let ids: Vec<_> = ids.chain(bad.iter().cloned()).collect();
-    (!ids.is_empty()).then(|| format!("continued_in={}", ids.join(",")))
 }
 
 fn other_line((key, value): (&serde_yaml_ng::Value, &serde_yaml_ng::Value)) -> Option<String> {
@@ -235,7 +208,14 @@ impl Row {
         let mut words = text[self.range()].to_owned();
         let end = self.head.value.len();
         if self.missing_id && self.event.kind == Kind::Day {
-            words.insert_str(end, &format!("\n%% splat id={} %%", self.event.id));
+            if let Some(line) = self.owned(Field::Machine).next() {
+                let at = line.range.start - self.head.range.start + line.value.len()
+                    - line.value.trim_start().len()
+                    + "%% splat ".len();
+                words.insert_str(at, &format!("id={} ", self.event.id));
+            } else {
+                words.insert_str(end, &format!("\n%% splat id={} %%", self.event.id));
+            }
         } else if self.missing_id {
             words.insert_str(end, &format!(" ^{}", self.event.id));
         }
@@ -282,28 +262,26 @@ fn written_day(head: &str) -> Option<(u64, Range<usize>)> {
 /// The values in a line's comment. `bad`: the session IDs that were not read.
 fn meta(event: &mut Event, line: &Cell, bad: &mut (usize, Vec<String>)) {
     let text = &line.value;
-    let number = |key| machine(text, key).and_then(|raw| raw.parse().ok());
+    let number = |key| machine(text, key)?.parse::<u32>().ok().map(u64::from);
     let decoded = |key| {
         let bytes = URL_SAFE_NO_PAD.decode(machine(text, key)?).ok()?;
         String::from_utf8(bytes).ok()
     };
     for (key, target) in [("session", &mut event.session), ("run", &mut event.run)] {
-        let id = machine(text, key).and_then(|raw| Uuid::parse_str(&raw).ok());
-        *target = id.or(*target);
+        *target = machine(text, key).and_then(|raw| Uuid::parse_str(&raw).ok());
     }
     if let Some(raw) = machine(text, "continued_in") {
-        event.continued_in.clear();
-        *bad = (line.line, Vec::new());
-        for id in raw.split(',').filter(|_| raw != "none") {
+        bad.0 = line.line;
+        for id in raw.split(',') {
             match Uuid::parse_str(id) {
                 Ok(id) => drop(event.continued_in.insert(id)),
                 Err(_) => bad.1.push(id.to_owned()),
             }
         }
     }
-    event.played_order = number("order").unwrap_or(event.played_order);
-    event.hp_order = number("hp_order").unwrap_or(event.hp_order);
-    event.marker = decoded("marker").unwrap_or(std::mem::take(&mut event.marker));
+    event.played_order = number("order").unwrap_or_default();
+    event.hp_order = number("hp_order").unwrap_or_default();
+    event.marker = decoded("marker").unwrap_or_default();
     if let (Some(journey), Some(at)) = (machine(text, "journey"), number("at")) {
         event.within = Some(Within { journey, at });
     }
@@ -323,12 +301,11 @@ fn scalar(value: &str) -> String {
     }
 }
 
-/// A labelled field, without any trailing machine values, and where its value starts.
+/// A labelled field and where its value starts. Inline comments belong to the text.
 fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
     let (label, value) = raw.trim_start().strip_prefix("- ")?.split_once(':')?;
     let start = raw.len() - value.trim_start().len();
-    let words = value.split("%% splat ").next().unwrap_or(value);
-    Some((label, words.trim(), start))
+    Some((label, value.trim(), start))
 }
 
 /// Read each event's lines. A second event with the same id is the DM's text, not an event.
@@ -384,6 +361,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
                 event.id = id;
                 row.missing_id = false;
             }
+            meta(event, &line, &mut row.bad);
             Field::Machine
         } else if let Some((label, value, _)) = labelled(raw)
             && depth <= *indent.get_or_insert(depth)
@@ -422,15 +400,10 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             }
             continue;
         };
-        meta(event, &line, &mut row.bad);
         row.own(line, field);
     }
     let mut seen = HashSet::new();
     rows.retain_mut(|row| {
-        // A run's result line is read last, over an older comment below it.
-        for (line, _) in row.lines.iter().filter(|(_, of)| *of == Field::Result) {
-            meta(&mut row.event, line, &mut row.bad);
-        }
         // The run determines the kind. Keep the DM’s original heading on disk.
         if row.event.run.is_some() && row.event.kind != Kind::Encounter {
             let words = "This event links to a fight. Record a rest separately.";
@@ -438,7 +411,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             row.event.kind = Kind::Encounter;
         }
         if !row.bad.1.is_empty() {
-            flags.push(Flag::new(row.bad.0, "Fix continued_in in Timeline.md. Use session IDs separated by commas without spaces, or none.".into()));
+            flags.push(Flag::new(row.bad.0, "Fix continued_in in Timeline.md. Use session IDs separated by commas without spaces.".into()));
         }
         let first = seen.insert(row.event.id.clone());
         if !first {
@@ -489,12 +462,30 @@ pub struct Read {
     pub days: HashMap<String, u64>,
 }
 
+/// Check a complete Timeline on load and before replacing it. Drafts can still
+/// hold unfinished words that the file format cannot represent.
+pub fn read_file(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Result<Read, String> {
+    check_version(text)?;
+    let read = read(text, sessions);
+    if let Some(event) = read
+        .events
+        .iter()
+        .find(|event| event.run.is_some() && !event.result.is_empty() && event.played_order == 0)
+    {
+        return Err(format!(
+            "Give fight “{}” a positive order in its Splat comment.",
+            event.label(0)
+        ));
+    }
+    Ok(read)
+}
+
 /// Read the file's text. Line ends become `\n`, and the last line gets one. `sessions`: the
 /// session notes' names, when the links to them must be found.
 pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
-    let mut text = text.replace("\r\n", "\n");
+    let mut text = splat_content::normalise_line_endings(text);
     if !text.ends_with('\n') {
-        text.push('\n');
+        text.to_mut().push('\n');
     }
     let (mut rows, mut flags) = rows(&text);
     if let Some(sessions) = sessions {
@@ -554,7 +545,9 @@ pub struct Story {
 impl Default for Story {
     fn default() -> Self {
         Self {
-            pieces: Pieces::new(NEW_FILE),
+            pieces: Pieces::new(format!(
+                "---\ntimeline_version: {VERSION}\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n"
+            )),
             unsaved: HashSet::new(),
             in_file: HashMap::new(),
         }
@@ -598,7 +591,6 @@ impl Story {
         }
         self.unsaved.insert(event.id.clone());
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-        let mut played = false;
         for row in rows(&old.words).0.iter().take(1) {
             if (row.event.kind, &row.event.title) != (event.kind, &event.title) {
                 edits.push((row.head.range.clone(), head(Stored::of(event))));
@@ -610,13 +602,9 @@ impl Story {
                     Field::Session => &old.item,
                     _ => &row.event,
                 };
-                // An old comment below the result would show once the result's own is gone.
-                if lines == field.lines(before, &row.bad.1, sessions)
-                    && !(field == Field::Machine && played)
-                {
+                if lines == field.lines(before, &row.bad.1, sessions) {
                     continue;
                 }
-                played |= field == Field::Result;
                 let mut owned = row.owned(field).map(|line| line.range.clone());
                 if let Some(first) = owned.next() {
                     edits.push((first, lines));
@@ -841,9 +829,9 @@ mod tests {
     /// undone, or the file is read again in between, the DM's words are as they were.
     #[test]
     fn undo_of_any_item_in_any_order_gives_back_the_dms_words() {
-        let text = "---\n# Keep this comment\ntimeline_version: 2\n---\n\nThe road so far.\n\n\
+        let text = "---\n# Keep this comment\ntimeline_version: 3\n---\n\nThe road so far.\n\n\
             ## Day 01:   Begins\n  %% My words %%\n%% splat id=t-day %%\n\n\
-            - Encounter: **Bridge** ^t-fight\n  - Result: Round 1 %% splat order=1 %%\n\n  - weather: rain\n\n\
+            - Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  %% splat order=1 %%\n\n  - weather: rain\n\n\
             A paragraph from the DM.\n- Long rest ^t-rest\n- Travel: Road ^t-road\n  %% Keep this. %%\n  - Notes: Watch.\n    And listen.\n\n\
             ## Day 2\n%% splat id=t-two %%\n\n- Event: **Gate** ^t-gate\n%% Ask about the map. %%\n\nAfter the gate.\n";
         let sessions = none();
@@ -1030,6 +1018,13 @@ mod tests {
             ("Day", "Day 1")
         );
         assert!(crate::timeline::reference(day, 1).ends_with("|Day 1: Day]]"));
+
+        let missing = "## Day 1\n%% splat order=3 %%\n";
+        let id = &parse(missing).0[0].id;
+        assert_eq!(
+            edited(missing, &none(), |_| ()),
+            format!("## Day 1\n%% splat id={id} order=3 %%\n")
+        );
     }
 
     #[test]
@@ -1060,21 +1055,22 @@ mod tests {
 
     #[test]
     fn an_edit_changes_only_its_own_lines() {
-        let [second, third, stale] = [2, 3, 4].map(Uuid::from_u128);
+        let [second, third, run] = [2, 3, 4].map(Uuid::from_u128);
         let text = format!(
-            "- Encounter: **Bridge** ^t-fight\n  - Result: Round 1 %% splat order=1 continued_in={second},oops %%\n  - weather: rain\n\n  - Session: [[Old]]\n  %% splat continued_in={stale} %%\n\nProse.\n"
+            "- Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  - weather: rain\n\n  - Session: [[Old]]\n  %% splat run={run} continued_in={second},oops order=1 %%\n\nProse.\n"
         );
         let (events, flags) = parse(&text);
         assert_eq!(flags.len(), 1, "the ID that was not read is named");
-        assert!(events[0].is_in(Some(second)) && !events[0].is_in(Some(stale)));
+        assert!(events[0].is_in(Some(second)));
         let after = edited(&text, &none(), |events| {
             events[0].record_play(Some(third), 3);
             events[0].result = "Round 2".into();
         });
-        let line = format!("order=3 continued_in={second},{third},oops");
-        assert!(after.contains(&format!("  - Result: Round 2 %% splat {line} %%\n  - weather: rain\n\n  - Session: [[Old]]\n")), "{after}");
-        assert!(after.contains("oops order=3 %%\n\nProse.\n"), "{after}");
-        assert!(!after.contains(&stale.to_string()));
+        assert_eq!(
+            after,
+            text.replace("Round 1", "Round 2")
+                .replace("oops order=1", &format!("{third},oops order=3"))
+        );
         // An empty field has no line, and a field goes back in Splat's order.
         let text = "- Travel ^a\n  - Duration: 2 days\n  - Restores: maybe\n";
         let after = edited(text, &none(), |events| {
@@ -1130,13 +1126,16 @@ mod tests {
     fn words_the_file_cannot_hold_are_found_before_the_write() {
         let mut road = event(Kind::Travel, "t-road", "Road ");
         road.extra.insert("weather".into(), "rain".into());
-        road.notes = "One \n- Place: not a field\n  two".into();
+        road.notes = "One %% splat order=1 %% \n- Place: not a field\n  two".into();
         let read = |event: &Event| parse(&render(std::slice::from_ref(event), &none())).0;
         assert_eq!(
             not_read_back(std::slice::from_ref(&road), &read(&road)),
             None
         );
-        assert_eq!(read(&road)[0].notes, "One\n- Place: not a field\ntwo");
+        assert_eq!(
+            read(&road)[0].notes,
+            "One %% splat order=1 %%\n- Place: not a field\ntwo"
+        );
         road.title = "*Road*".into();
         assert_eq!(
             not_read_back(std::slice::from_ref(&road), &read(&road)),

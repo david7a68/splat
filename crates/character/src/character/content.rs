@@ -1,7 +1,7 @@
 //! Convert provider snapshots into ordinary campaign content, independently of execution.
 use super::*;
 use crate::content::character::{
-    Attack, CastingTotal, Check, Class, EntryRef, Feature, Gap, Import, KnownSpell, Sense, Sheet,
+    Attack, CastingTotal, Check, Class, EntryRef, Feature, Gap, KnownSpell, Sense, Sheet,
 };
 
 #[derive(Clone)]
@@ -92,7 +92,8 @@ pub(super) fn spell_identity(definition: &Value) -> String {
         .unwrap_or_else(|| string(&definition["name"]).to_owned());
     format!("spell:{source}")
 }
-fn note(fields: Value, body: &str) -> Result<String, String> {
+fn note(mut fields: Value, gaps: Vec<Gap>, body: &str) -> Result<String, String> {
+    super::rules::write_coverage(&mut fields, gaps, Vec::new(), Vec::new())?;
     super::rules::written("Import.md", &fields, body)
 }
 
@@ -121,16 +122,6 @@ pub(super) fn named_key(prefix: &str, value: &Value) -> String {
         .simple()
         .to_string())
     )
-}
-fn import(gaps: Vec<Gap>) -> Value {
-    serde_json::to_value(Import {
-        version: 1,
-        gaps,
-        engine_gaps: Vec::new(),
-        required_inputs: Vec::new(),
-        rule_fingerprint: None,
-    })
-    .expect("serializable import")
 }
 
 impl EntitySnapshot {
@@ -496,9 +487,12 @@ impl EntitySnapshot {
                 item_fields["splat_item"]["weapon"] = json!({"damage_dice":d["damage"]["diceString"].as_str(),"damage_modifier":d["damage"]["fixedValue"].as_i64(),"damage_fixed":d["fixedDamage"].as_i64(),"damage_type":string(&d["damageType"]).to_lowercase(),"range_feet":d["range"].as_u64(),"long_range_feet":d["longRange"].as_u64()});
             }
             item_fields["splat_item"]["properties"]=json!(list(&d["properties"]).iter().map(|p| json!({"name":string(&p["name"]),"description":prose(&p["description"])})).collect::<Vec<_>>());
-            item_fields["splat_import"]=import(vec![Gap{path:"splat_item".into(),reason:"Item description and equipment facts imported; granted mechanics and charge recovery require conversion.".into()}]);
             let markdown = note(
                 item_fields,
+                vec![Gap {
+                    path: "splat_item".into(),
+                    reason: "Item description and equipment facts imported; granted mechanics and charge recovery require conversion.".into(),
+                }],
                 &format!("# {}\n\n{}", item.name, prose(&d["description"])),
             )?;
             if let Some(previous) = definitions.insert(def_id, markdown.clone())
@@ -550,9 +544,15 @@ impl EntitySnapshot {
             if shared.is_some() {
                 continue;
             }
-            let spell_fields = json!({"splat_id":def_id,"splat_kind":"spell","splat_name":name,"splat_spell": spell_casting(d),"splat_import":import(vec![Gap{path:"splat_spell".into(),reason:format!("{name}: casting facts and description imported; spell resolution requires conversion.")}])});
+            let spell_fields = json!({"splat_id":def_id,"splat_kind":"spell","splat_name":name,"splat_spell": spell_casting(d)});
             let markdown = note(
                 spell_fields,
+                vec![Gap {
+                    path: "splat_spell".into(),
+                    reason: format!(
+                        "{name}: casting facts and description imported; spell resolution requires conversion."
+                    ),
+                }],
                 &format!(
                     "# {name}\n\n{}",
                     super::description_text(spell_description(d).unwrap_or_default())
@@ -585,7 +585,6 @@ impl EntitySnapshot {
                 gap(&mut gaps, "source", message);
             }
         }
-        fields["splat_import"] = import(gaps);
         let mut body = format!(
             "# {}\n\nLevel {} {} · {}. HP: {}; temporary HP: {}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{})\n\n",
             self.definition.splat_name,
@@ -778,7 +777,7 @@ impl EntitySnapshot {
         notes.push(ContentNote {
             sources: Vec::new(),
             relative_path: character_filename(&self.definition.splat_name),
-            markdown: note(fields, &body)?,
+            markdown: note(fields, gaps, &body)?,
         });
         // The conversion status follows this body.
         super::rules::complete(self, &mut notes, &body)?;

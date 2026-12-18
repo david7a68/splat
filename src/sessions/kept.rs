@@ -220,14 +220,6 @@ impl Kept for DeletedTemplate {
     }
 }
 
-impl crate::design::results::FileResult for DeletedTemplate {
-    type Before = Option<Vec<u8>>;
-    type After = Option<Vec<u8>>;
-    fn act(&self) -> &splat_campaign::file_batch::FileAct {
-        &self.act
-    }
-}
-
 /// `Deleted “<session>”.` and `Undo delete`: one session's note files with the exact words each
 /// held, which the Undo puts back at their own paths. The session (`OfSession`) owns it: a
 /// delete of another session keeps it, and a file that claims this session again ends it.
@@ -340,24 +332,12 @@ pub(super) enum LinkState {
 /// makes one, so a written update always has an Undo to do.
 pub(super) struct LinkWrites {
     notes: Vec<super::LinkWrite>,
-    warning: Option<String>,
 }
 
 impl LinkWrites {
     /// The writes, or `None` when there are none.
     pub fn new(writes: Vec<super::LinkWrite>) -> Option<Self> {
-        let warning = Self::warning(&writes);
-        (!writes.is_empty()).then_some(Self {
-            notes: writes,
-            warning,
-        })
-    }
-
-    fn warning(writes: &[super::LinkWrite]) -> Option<String> {
-        writes
-            .iter()
-            .find_map(|write| write.saved.act().warning())
-            .map(str::to_owned)
+        (!writes.is_empty()).then_some(Self { notes: writes })
     }
 
     pub fn as_slice(&self) -> &[super::LinkWrite] {
@@ -372,9 +352,6 @@ impl LinkUpdate {
             LinkState::Blocked(_) => true,
             LinkState::Written { writes, .. } => {
                 writes.notes.retain(|write| !write.saved.act().superseded());
-                if writes.warning.is_some() {
-                    writes.warning = LinkWrites::warning(&writes.notes);
-                }
                 !writes.notes.is_empty()
             }
         }
@@ -391,11 +368,8 @@ impl LinkUpdate {
     /// Why the update did not finish, while it says so.
     pub fn problem(&self) -> Option<&str> {
         match &self.state {
-            LinkState::Blocked(why)
-            | LinkState::Written {
-                partial: Some(why), ..
-            } => Some(why),
-            LinkState::Written { writes, .. } => writes.warning.as_deref(),
+            LinkState::Blocked(why) => Some(why),
+            LinkState::Written { partial, .. } => partial.as_deref(),
         }
     }
 }

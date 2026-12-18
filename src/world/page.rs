@@ -541,7 +541,7 @@ pub enum NewAction<'a> {
 }
 
 /// Each choice of New keeps its own fields while another form or card is open.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 struct NewForm {
     name: String,
     note_type: String,
@@ -1000,50 +1000,6 @@ impl WorldPage {
 
         self.answers
             .recover(&self.draft_editor, drafts, campaign.id, self.reader.texts());
-
-        let (kept, kept_work) = drafts.claim(
-            &self.draft_editor,
-            splat_content::recovery::Kind::WORLD_NEW_KEPT,
-        );
-        if let Some(forms) = kept_work
-            && self.kept_forms.is_empty()
-        {
-            self.kept_forms = forms;
-        }
-        kept.changes(drafts, !self.kept_forms.is_empty(), || &self.kept_forms);
-        let (place, place_work) = drafts.claim(
-            &self.draft_editor,
-            splat_content::recovery::Kind::WORLD_NEW_PLACE,
-        );
-        let (new_note, new_note_work) = drafts.claim::<(Option<String>, String, String)>(
-            &self.draft_editor,
-            splat_content::recovery::Kind::WORLD_NEW,
-        );
-        if let Some((kind, name, note_type)) = new_note_work
-            && self.new.as_ref().is_none_or(|open| !open.form.started())
-        {
-            // An older draft can have no kind, or a Type hidden by switching
-            // to a different kind. Open Note whenever it needs both fields.
-            let kind = crate::world::BUILTINS
-                .iter()
-                .find(|entry| note_type.is_empty() && Some(entry.key) == kind.as_deref())
-                .map_or("note", |entry| entry.key);
-            let form = NewForm {
-                name,
-                note_type,
-                place: place_work,
-            };
-            self.new = Some(OpenNew {
-                focus_name: false,
-                ..OpenNew::open(kind, form)
-            });
-        }
-        let creating = self.new.as_ref().filter(|open| open.form.started());
-        new_note.changes(drafts, creating.is_some(), || {
-            creating.map(|open| (Some(open.id.kind), &open.form.name, &open.form.note_type))
-        });
-        let current = creating.and_then(|open| open.form.place.as_ref());
-        place.changes(drafts, current.is_some(), || current);
 
         let (repair, repair_work) = drafts.claim::<BTreeMap<String, (String, String)>>(
             &self.draft_editor,
@@ -1706,7 +1662,7 @@ impl WorldPage {
         ticket: crate::design::results::Ticket,
     ) {
         let reader = &self.reader;
-        let result = self.ticks.undo_by(ticket, |tick| {
+        let result = self.ticks.undo(&ticket, &campaign.id).apply(|tick| {
             Self::write_tick(reader, campaign, index, tick, false)
                 .map_err(|error| (tick.note, error))
         });
@@ -3287,10 +3243,8 @@ impl WorldPage {
             crate::world::FooterAct::UndoAnswerDraft => {
                 if self.view != View::Answer
                     && let Some(ticket) = press.ticket
-                    && let Ok((DiscardedAnswer(answer), ())) =
-                        self.discarded_answers.undo_by(ticket, |draft| {
-                            (draft.0.campaign == campaign.id).then_some(()).ok_or(())
-                        })
+                    && let Some(DiscardedAnswer(answer)) =
+                        self.discarded_answers.undo(&ticket, &campaign.id).take()
                 {
                     self.start_answer(answer);
                 }
@@ -3298,10 +3252,8 @@ impl WorldPage {
             }
             crate::world::FooterAct::UndoNewForm => {
                 if let Some(ticket) = press.ticket
-                    && let Ok((DiscardedForm(slot, form), ())) =
-                        self.discarded_forms.undo_by(ticket, |dropped| {
-                            (dropped.0.campaign == campaign.id).then_some(()).ok_or(())
-                        })
+                    && let Some(DiscardedForm(slot, form)) =
+                        self.discarded_forms.undo(&ticket, &campaign.id).take()
                 {
                     self.begin_new(slot.kind, Some(index));
                     self.switch_form(form);
@@ -3312,7 +3264,8 @@ impl WorldPage {
                 if let Some(ticket) = press.ticket
                     && self
                         .results
-                        .undo_by(ticket, |kept| match kept.0 {
+                        .undo(&ticket, &())
+                        .apply(|kept| match kept.0 {
                             crate::world::PageResult::Discarded(_) => Ok(()),
                             crate::world::PageResult::Repaired => Err(()),
                         })
@@ -3837,10 +3790,7 @@ mod tests {
         drafts.restart();
         page = WorldPage::default();
         page.recover(&mut drafts, &campaign, Some(&index));
-        assert_eq!(page.new_fields(), ("Mill Crossing", ""));
-        assert_eq!(page.new_kind(), Some("location"));
-        assert_eq!(page.proposed_place(), Some("Harbor"));
-        page.cancel_new();
+        assert_eq!(page.new_kind(), None);
         assert_eq!(
             page.answer().map(AnswerDraft::words),
             Some(("Rook", "Who pays Rook?", "  The ferryman"))
@@ -3992,10 +3942,6 @@ mod tests {
         assert_eq!(page.new_fields(), ("", ""));
         page.set_new_name("The lost ferry");
         page.new_action(page.new_id().unwrap(), NewAction::ClearPlace);
-        page.recover(&mut drafts, &campaign, Some(&index));
-        drafts.restart();
-        page = WorldPage::default();
-        page.recover(&mut drafts, &campaign, Some(&index));
         assert_eq!(page.new_kind(), Some("storyline"));
         assert_eq!(page.proposed_place(), None);
         page.press_note(id_of("Harbor"));
@@ -4016,26 +3962,16 @@ mod tests {
         assert_eq!(page.take_reveal(&fresh), Some(story));
         assert_eq!(page.take_reveal(&fresh), None);
 
-        page.recover(&mut drafts, &campaign, Some(&index));
-        drafts.restart();
-        page = WorldPage::default();
-        page.recover(&mut drafts, &campaign, Some(&index));
         page.press_new("note", Some(&index));
         assert_eq!(page.new_fields(), ("", "Guild"));
         assert_eq!(page.proposed_place(), Some("Harbor"));
         page.cancel_new();
-        page.recover(&mut drafts, &campaign, Some(&index));
-        assert!(drafts.is_empty());
 
         // A new built-in has its own slot whether it is the open or the held form.
         for (kind, name) in [("organization", "The watch"), ("event", "The parade")] {
             page.press_new(kind, Some(&index));
             assert_eq!(page.new_fields(), ("", ""));
             page.set_new_name(name);
-            page.recover(&mut drafts, &campaign, Some(&index));
-            drafts.restart();
-            page = WorldPage::default();
-            page.recover(&mut drafts, &campaign, Some(&index));
             assert_eq!(page.new_kind(), Some(kind));
             assert_eq!(page.new_fields(), (name, ""));
         }
@@ -4043,11 +3979,8 @@ mod tests {
         page.press_new("organization", Some(&index));
         assert_eq!(page.new_fields(), ("The watch", ""));
         page.cancel_new();
-        page.recover(&mut drafts, &campaign, Some(&index));
-        assert!(drafts.is_empty());
 
-        // A second link opens its own name. Both unfinished forms survive a
-        // restart, including a type the DM supplied before leaving the first.
+        // Each link keeps its own name and type while another form is open.
         page.new_from_link("Court", &index);
         let court = page.new_id().unwrap();
         page.new_action(court, NewAction::Type("Guild"));
@@ -4056,11 +3989,6 @@ mod tests {
         page.new_action(court, NewAction::Name("Old name"));
         page.new_action(court, NewAction::Create(&campaign, &index));
         page.new_action(court, NewAction::Leave);
-        assert_eq!(page.new_fields(), ("Tower", ""));
-        page.recover(&mut drafts, &campaign, Some(&index));
-        drafts.restart();
-        page = WorldPage::default();
-        page.recover(&mut drafts, &campaign, Some(&index));
         assert_eq!(page.new_fields(), ("Tower", ""));
         page.new_from_link("Court", &index);
         assert_eq!(page.new_fields(), ("Court", "Guild"));

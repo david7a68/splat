@@ -137,8 +137,8 @@ impl ViewState {
             super::Op::Remove(entries) => (entries, true),
             super::Op::Restore(_) => return,
         };
-        for entry in entries.iter().filter(|e| e.done || e.dismissed) {
-            let Some(id) = &entry.notice else { continue };
+        for entry in entries {
+            let Some(id) = entry.ended() else { continue };
             if !removing {
                 self.resolutions
                     .insert(id.clone(), Resolution::Recorded(entry.id.clone()));
@@ -171,12 +171,7 @@ impl ViewState {
         if self.unticked.is_empty() && self.resolved.is_empty() {
             return;
         }
-        let ended: HashSet<_> = ledger
-            .changes
-            .iter()
-            .filter(|change| change.done || change.dismissed)
-            .filter_map(|change| change.notice.as_ref())
-            .collect();
+        let ended: HashSet<_> = ledger.changes.iter().filter_map(Entry::ended).collect();
         (self.resolved, self.unticked) = self
             .unticked
             .drain()
@@ -409,7 +404,9 @@ impl Trackers {
         if !enter {
             return;
         }
-        let Some(amount) = crate::design::parse_signed(&asking.typed) else {
+        let Some(amount) =
+            crate::design::parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok())
+        else {
             asking.invalid = true;
             self.view.asking = Some(asking);
             return;
@@ -751,7 +748,9 @@ fn change_words(rules: &Rules, key: &str, line: Option<&str>, change: &super::Ch
 }
 
 fn effects(rules: &Rules, action: &super::ActionRef) -> Option<String> {
-    let changes = &action.does.changes;
+    let super::Does::Changes { changes, .. } = &action.does else {
+        return None;
+    };
     (changes.len() > 1
         || changes.iter().any(|change| {
             change
@@ -927,23 +926,15 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
     rows
 }
 
-/// One quick action, as a view outside a tracker's line offers it: its reference (what a DM
-/// screen tile keeps and presses), whether it asks for an amount, the tracker's name, and whether
-/// its tracker and line have another action of its label (`marked`: its words then say what it
-/// does, `ActionRef::words`).
+/// A quick action offered outside its tracker, for example in a DM screen tile.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
     pub reference: super::ActionRef,
     pub asks: bool,
     pub tracker: String,
-    pub marked: bool,
     pub effects: Option<String>,
 }
 
-/// Every quick action of the trackers, in their order: each tracker in the notes' order, each of
-/// its lines once (a line that `per` names twice acts on one line), and each of its actions,
-/// also one the Trackers view leaves out of a line (`line_words`): what a reference names does
-/// not hang on what a view shows. None while the ledger or the definitions cannot be read.
 fn work_out_quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     let rules = &trackers.rules;
     if !trackers.in_play() || trackers.unreadable.is_some() || rules.unreadable.is_some() {
@@ -952,21 +943,14 @@ fn work_out_quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
     let mut actions = Vec::new();
     for tracker in &rules.trackers {
         let Ok(def) = &tracker.def else { continue };
-        let instances = def.instances();
-        let labels = def.repeated_labels();
-        for (at, &line) in instances.iter().enumerate() {
-            if instances[..at].contains(&line) {
-                continue;
-            }
+        for line in def.instances() {
             for quick in &def.quick {
-                let marked = labels.contains(quick.label.as_str());
                 let reference = super::ActionRef::of(&tracker.key, line, quick);
                 actions.push(QuickAction {
                     effects: effects(rules, &reference),
                     reference,
                     asks: quick.asks(),
                     tracker: def.name.clone(),
-                    marked,
                 });
             }
         }
@@ -1016,7 +1000,7 @@ impl Trackers {
     pub fn newest_on(&self) -> Option<ActOn> {
         let entries = self.last_press_entries();
         let first = entries.first()?;
-        if entries.iter().any(|entry| entry.notice.is_some()) {
+        if entries.iter().any(|entry| entry.notice().is_some()) {
             return Some(ActOn::Notice);
         }
         if let Some((made, key)) = &self.view.last_press
@@ -1024,8 +1008,9 @@ impl Trackers {
         {
             return Some(ActOn::Pressed(key.clone()));
         }
+        let first = first.change()?;
         Some(ActOn::Named {
-            tracker: first.tracker.clone()?,
+            tracker: first.tracker.clone(),
             line: first.instance.clone(),
             label: first.why.clone()?,
         })
@@ -1199,83 +1184,42 @@ fn finish_label(notice: &super::Notice) -> String {
     }
 }
 
-/// One line of a tracker as words, before any layout: its name (the instance's, or the
-/// tracker's), its value (with its goal), the actions it shows (by their place in `quick`, each
-/// with its accessible name, `Pay: Ann` on an instance's line), its instance with how many lines
-/// before it have the same one, and, of two amount fields with one owner (`Repeat`), the fault
-/// the line that leaves one out says under it, once for the tracker.
+/// Each line of a valid tracker owns one value and one button for each action.
 pub struct LineWords {
     pub name: String,
     pub goal: Option<i64>,
-    /// The line's value as a number: what its `Set value` field opens with.
     pub number: i64,
-    /// Each action's place in `quick` (for its element's id) and the reference that
-    /// supplies its label, accessible name, press and amount field.
-    pub actions: Vec<(usize, super::ActionRef, Option<String>)>,
+    pub actions: Vec<(super::ActionRef, Option<String>)>,
     pub instance: Option<String>,
-    pub twin: usize,
-    pub fault: Option<TrackerFault>,
 }
 
-/// Each line of a tracker as words (`LineWords`), in its order: one line, or one for each
-/// instance. The GPUI view lays them out and draws them.
 pub fn line_words(
     rules: &Rules,
     state: &State,
     key: &str,
     def: &super::Definition,
 ) -> Vec<LineWords> {
-    let repeat = def.repeat.as_ref();
-    let (mut word_seen, mut said) = (false, false);
-    let instances = def.instances();
-    let mut lines = Vec::with_capacity(instances.len());
-    for (line, &instance) in instances.iter().enumerate() {
-        // The line by its own identity: its instance, and how many lines before it have the same
-        // one (`per` can name a line twice).
-        let twin = instances[..line].iter().filter(|&&i| i == instance).count();
-        // The first line of a repeated name keeps its fields; a later one leaves them out.
-        let repeated_line = match repeat {
-            Some(super::Repeat::Line { word, .. }) if instance == Some(word.as_str()) => {
-                std::mem::replace(&mut word_seen, true)
+    def.instances()
+        .into_iter()
+        .map(|instance| {
+            let actions = def
+                .quick
+                .iter()
+                .map(|quick| {
+                    let action = super::ActionRef::of(key, instance, quick);
+                    let hint = effects(rules, &action);
+                    (action, hint)
+                })
+                .collect();
+            LineWords {
+                name: instance.unwrap_or(&def.name).to_owned(),
+                goal: def.goal,
+                number: state.value(rules, key, instance),
+                actions,
+                instance: instance.map(str::to_owned),
             }
-            _ => false,
-        };
-        let left_out = |at: usize| match repeat {
-            Some(super::Repeat::Line { asking, .. }) => repeated_line && asking.contains(&at),
-            Some(super::Repeat::Label { label, keep }) => {
-                at != *keep && def.quick[at].label == *label
-            }
-            None => false,
-        };
-        let leaves_out = match repeat {
-            Some(super::Repeat::Line { .. }) => repeated_line,
-            Some(super::Repeat::Label { .. }) => true,
-            None => false,
-        };
-        let fault = repeat
-            .filter(|_| leaves_out && !said)
-            .map(|repeat| TrackerFault::Problem(super::repeat_words(repeat)));
-        said |= fault.is_some();
-        let actions = (0..def.quick.len())
-            .filter(|at| !left_out(*at))
-            .map(|at| {
-                let action = super::ActionRef::of(key, instance, &def.quick[at]);
-                let hint = effects(rules, &action);
-                (at, action, hint)
-            })
-            .collect();
-        let number = state.value(rules, key, instance);
-        lines.push(LineWords {
-            name: instance.unwrap_or(&def.name).to_owned(),
-            goal: def.goal,
-            number,
-            actions,
-            instance: instance.map(str::to_owned),
-            twin,
-            fault,
-        });
-    }
-    lines
+        })
+        .collect()
 }
 
 /// Done can raise a new notice through a checked change. Follow only notices

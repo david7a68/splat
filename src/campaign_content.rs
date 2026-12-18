@@ -11,9 +11,7 @@ use crate::{
     library::note_path,
     persistence::{Campaign, Module},
 };
-use splat::character::campaign_package::{
-    self, Applied, Left, NotKnown, Outcome, Proposal, Undone,
-};
+use splat::character::campaign_package::{self, Applied, NotKnown, Outcome, Proposal, Undone};
 use splat::content::{Folder, uses::UseTarget};
 use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::{
@@ -795,7 +793,7 @@ pub(crate) struct AppliedReport {
     applied: Applied,
     /// `N changes applied.` and its archive sentence; None when nothing was applied.
     done: Option<design::outcome::Sentence>,
-    /// Every other sentence (an old note that stays, unfinished, stale, not done), in order.
+    /// Stale choices and failed changes, in order.
     left: Option<design::outcome::Sentence>,
     /// The words of the system's refusal of its Undo: nothing changed, and the Undo stays.
     undo_refused: Option<String>,
@@ -878,7 +876,7 @@ impl design::results::Kept for PageKept {
     // A newer action of another kind ends a plain result (`new_result!`), and the page
     // ends a result whose state went (`end_results`).
     // A reload checks each result against the files (`end_results` at the load).
-    // Its Undo leaves the store only when it works (`undo_by`).
+    // Its Undo leaves the store only when it works.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> PageOwner {
         PageOwner {
@@ -990,8 +988,6 @@ pub enum ContentPress {
 enum ContentFault<'a> {
     /// Save's or a load's error, or the change check's (the system's or the workspace's words).
     Error(&'a str),
-    /// The write completed, but the system did not confirm it.
-    Unsynced(&'a str),
     /// Campaign.md is missing: what Splat can write (the campaigns' preview words). A missing
     /// file is a warning (R41), as the missing manifests and folders are.
     MissingCampaign(&'a str),
@@ -1042,8 +1038,7 @@ impl design::outcome::Fault for ContentFault<'_> {
                 _ => Severity::NeedsFixing,
             },
             Self::Manifest { on_disk: true, .. } => Severity::CannotRead,
-            Self::Unsynced(_)
-            | Self::MissingCampaign(_)
+            Self::MissingCampaign(_)
             | Self::Manifest { on_disk: false, .. }
             | Self::Unavailable { .. }
             | Self::LeftWithout(_)
@@ -1079,7 +1074,7 @@ impl design::outcome::Fault for ContentFault<'_> {
             }
         };
         match self {
-            Self::Error(error) | Self::Unsynced(error) => {
+            Self::Error(error) => {
                 outside(error).unwrap_or(crate::sentence!("Something went wrong."))
             }
             Self::MissingCampaign(preview) => {
@@ -1194,8 +1189,7 @@ pub struct CampaignContent {
     repair_stamp: u64,
 }
 /// The last action's failure or warning leads the footer while its cause stands.
-/// The next action or a change of campaign ends it. A reload clears failures
-/// but keeps a completed write's warning through the refresh it requested.
+/// The next action, a reload or a change of campaign ends it.
 struct Answer {
     campaign: Uuid,
     cause: Cause,
@@ -1218,8 +1212,6 @@ enum Cause {
     Refused { package: String },
     /// An Undo, a write or a removal that failed.
     Failed,
-    /// A completed write, still shown after the refresh it requested.
-    Unsynced,
     /// A repair's Save that failed, by the repair's path; the repair keeps the failure as its
     /// state, and the footer says it here while this is the newest answer.
     NotSaved { path: String },
@@ -1430,22 +1422,16 @@ fn applied_words(
     use design::outcome::Sentence;
     #[cfg(any(test, feature = "test-support"))]
     APPLIED_WORDINGS.with(|count| count.set(count.get() + 1));
-    let file = |path: &std::path::Path| {
-        path.file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-    };
     let mut done: Vec<Sentence> = Vec::new();
     let mut left: Vec<Sentence> = Vec::new();
     let count = applied.done();
-    let archives: BTreeSet<&std::path::Path> = applied
+    let archives: BTreeSet<_> = applied
         .lines()
         .iter()
-        .flat_map(|line| match &line.outcome {
-            Outcome::Moved { archived, .. } => archived.iter().collect::<Vec<_>>(),
-            Outcome::Removed { archived } => archived.iter().collect(),
-            _ => Vec::new(),
+        .filter_map(|line| match &line.outcome {
+            Outcome::Removed { archived } => archived.as_deref(),
+            _ => None,
         })
-        .map(std::path::PathBuf::as_path)
         .collect();
     if count > 0 {
         done.push(crate::sentence!(
@@ -1462,51 +1448,16 @@ fn applied_words(
             )),
         }
     }
-    let name = |line: &campaign_package::Line| line.proposal.name.clone();
-    for line in applied.lines() {
-        if let Outcome::Moved {
-            kept: Some(reason), ..
-        } = &line.outcome
-        {
-            left.extend(Sentence::outside(format!(
-                "{} moved. Its old note stays: {}",
-                name(line),
-                ended(reason)
-            )));
-        }
-    }
-    for line in applied.lines() {
-        if let Outcome::Unfinished { left: step, error } = &line.outcome {
-            let words = match step {
-                Left::Sheets(sheets) => format!(
-                    "{} moved, but {} must be saved again: {} Fix the problem and select Apply again.",
-                    name(line),
-                    design::and_list(sheets),
-                    ended(error)
-                ),
-                Left::CleanUp => format!(
-                    "{} moved, but its move is not finished: {} Fix the problem and select Apply again.",
-                    name(line),
-                    ended(error)
-                ),
-            };
-            left.extend(Sentence::outside(words));
-        }
-    }
     let stale = applied
         .lines()
         .iter()
         .filter(|line| line.outcome == Outcome::Stale)
         .count();
-    match stale {
-        0 => {}
-        1 => left.push(crate::sentence!(
-            "1 change changed after the review and was not applied."
-        )),
-        _ => left.push(crate::sentence!(
-            "{} changed after the review and were not applied.",
+    if stale > 0 {
+        left.push(crate::sentence!(
+            "Splat skipped {} because the review is out of date.",
             design::count(stale, "change", "changes")
-        )),
+        ));
     }
     for line in applied.lines() {
         if let Outcome::NotDone {
@@ -1516,20 +1467,20 @@ fn applied_words(
         } = &line.outcome
         {
             left.extend(Sentence::outside(format!(
-                "{} was not changed: {}",
-                name(line),
+                "Splat could not finish the change to {}. {}",
+                line.proposal.name,
                 ended(reason)
             )));
             if let Some(added) = added {
                 left.extend(Sentence::outside(format!(
-                    "{} took its D&D Beyond data.",
-                    file(added)
+                    "Splat added the D&D Beyond data to {}.",
+                    file_name(added)
                 )));
             }
             if let Some(archived) = archived {
                 left.extend(Sentence::outside(format!(
                     "Its note is archived at {}.",
-                    file(archived)
+                    file_name(archived)
                 )));
             }
         }
@@ -1778,7 +1729,8 @@ impl CampaignContent {
                 module,
                 previous,
             } => {
-                let undo = self.results.undo_by(ticket, |_| {
+                let active = campaigns.active_id()?;
+                let undo = self.results.undo(&ticket, &active).apply(|_| {
                     if let Some(previous) = previous {
                         let path = previous.path.clone();
                         campaigns.restore_module(previous, Some(&module))?;
@@ -2146,7 +2098,9 @@ impl CampaignContent {
                 }
             }
             let _wake = Wake(ctx);
-            let destinations = crate::content_workspace::destinations(&campaign.path, &modules);
+            // Apply and Undo can change package notes. Read the destinations again
+            // before looking for a sheet to update or an unused note to remove.
+            let destinations = || crate::content_workspace::destinations(&campaign.path, &modules);
             let records = campaign.dndbeyond_campaign_id.as_ref().map_or_else(
                 || Ok(Vec::new()),
                 |remote| {
@@ -2157,7 +2111,7 @@ impl CampaignContent {
             let change = match act {
                 Some(Act::Apply(reviewed)) => {
                     FinishedAct::Applied(records.as_ref().map_err(Clone::clone).map(|records| {
-                        campaign_package::apply(&campaign.path, &destinations, records, &reviewed)
+                        campaign_package::apply(&campaign.path, &destinations(), records, &reviewed)
                     }))
                 }
                 Some(Act::Undo(report)) => {
@@ -2167,7 +2121,7 @@ impl CampaignContent {
                 None => FinishedAct::Review,
             };
             let proposals = records.and_then(|records| {
-                campaign_package::check(&campaign.path, &destinations, &records)
+                campaign_package::check(&campaign.path, &destinations(), &records)
             });
             let _ = tx.send(Checked { change, proposals });
         });
@@ -2316,10 +2270,7 @@ impl CampaignContent {
         self.active = Some(campaign.clone());
         self.snapshot = None;
         self.error = None;
-        self.answer = self
-            .answer
-            .take()
-            .filter(|answer| matches!(answer.cause, Cause::Unsynced));
+        self.answer = None;
         self.start_read(ctx, campaigns, campaign);
     }
 
@@ -2461,7 +2412,7 @@ impl CampaignContent {
                         .unavailable
                         .iter()
                         .any(|missing| missing.selection.package.label() == *package),
-                    Cause::Failed | Cause::Unsynced => true,
+                    Cause::Failed => true,
                     Cause::NotSaved { path } => self.repairs.iter().any(|repair| {
                         &repair.path == path && repair.failure.as_ref() == Some(&answer.words)
                     }),
@@ -2477,7 +2428,6 @@ impl CampaignContent {
                     path,
                     cause: &answer.words,
                 }),
-                Cause::Unsynced => FaultMessage::new(&ContentFault::Unsynced(&answer.words)),
                 Cause::Refused { .. } | Cause::Failed => {
                     FaultMessage::new(&ContentFault::Error(&answer.words))
                 }
@@ -2600,10 +2550,13 @@ impl CampaignContent {
             (ContentPress::Undo, Some(ticket)) => {
                 // A failed Undo keeps its result and its Undo; its failure is the footer's answer
                 // (`Messages::answer`), first in the footer.
+                let Some(active) = campaigns.active_id() else {
+                    return;
+                };
                 let mut results = std::mem::take(&mut self.results);
-                let _ = results.undo_with_ticket(ticket, |kept, ticket| {
-                    self.undo_result(ctx, campaigns, &kept.payload, ticket)
-                });
+                let _ = results
+                    .undo(&ticket, &active)
+                    .apply(|kept| self.undo_result(ctx, campaigns, &kept.payload, ticket));
                 self.results = results;
             }
             // An encounter opens in Lookup by its id, whatever the page holds now.
@@ -2640,8 +2593,8 @@ impl CampaignContent {
         match payload {
             Payload::CampaignWrite(write) | Payload::ManifestWrite { write, .. } => {
                 match write.undo() {
-                    Ok((_, warning)) => {
-                        self.manifest_changed(warning);
+                    Ok(_) => {
+                        self.manifest_changed();
                         return Ok(());
                     }
                     Err(error) => {
@@ -2750,18 +2703,17 @@ impl CampaignContent {
         self.removal_text_preparations
     }
 
-    fn manifest_changed(&mut self, warning: Option<String>) {
+    fn manifest_changed(&mut self) {
         self.refresh_pending = true;
-        self.answer = warning.and_then(|words| answer_in(&self.active, Cause::Unsynced, words));
+        self.answer = None;
     }
 
     /// Write Campaign.md again from the copy Splat last read.
     pub fn write_campaign_now(&mut self, campaigns: &Campaigns, active: &Campaign) {
         match campaigns.write_campaign_again(active) {
             Ok(write) => {
-                let warning = write.act().warning().map(str::to_owned);
                 new_result!(self, Payload::CampaignWrite(write));
-                self.manifest_changed(warning);
+                self.manifest_changed();
             }
             Err(error) => self.fail_or_content(error),
         }
@@ -3070,7 +3022,6 @@ impl CampaignContent {
                                 kind: PageResult::ManifestWrite(module.id),
                             });
                         }
-                        let warning = write.act().warning().map(str::to_owned);
                         new_result!(
                             self,
                             Payload::ManifestWrite {
@@ -3079,7 +3030,7 @@ impl CampaignContent {
                                 write,
                             }
                         );
-                        self.manifest_changed(warning);
+                        self.manifest_changed();
                     }
                     Err(error) => self.answer = answer_in(&self.active, Cause::Failed, error),
                 }

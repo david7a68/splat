@@ -59,7 +59,7 @@ pub fn repair_lengths<T>(
     let measured = len(&file).map_err(&reading)?;
     let (value, lengths) = measure(&mut Measured(&mut file))?;
     #[cfg(test)]
-    super::tests::at(super::tests::Moment::BeforeMove, path);
+    super::tests::before_move(path);
     let Some(lengths) = lengths else {
         return Ok(value);
     };

@@ -92,10 +92,6 @@ pub enum DraftState {
         /// save writes anywhere until the DM chooses again.
         save_again_error: Option<String>,
     },
-    /// The bytes reached disk, but confirming the folder needs an explicit retry.
-    Unconfirmed {
-        edited: bool,
-    },
     Failed(Failure),
 }
 
@@ -116,7 +112,7 @@ impl Failure {
     }
 }
 
-/// Only a publication has a receipt, even when confirming the folder failed.
+/// Only a publication has a receipt.
 #[must_use]
 pub enum Save {
     Skipped,
@@ -168,8 +164,6 @@ pub trait NoteFile: Clone {
         }
         if text.is_empty() || head.ends_with('\n') {
             format!("{head}{text}")
-        } else if head.contains("\r\n") {
-            format!("{head}\r\n{text}")
         } else {
             format!("{head}\n{text}")
         }
@@ -412,8 +406,6 @@ pub struct FileDraft<F: NoteFile> {
     pub revision: u64,
     /// The kind of note (`NoteFile`).
     pub file: F,
-    /// The last publication's receipt. Its warning survives a refused retry.
-    wrote: Option<Wrote>,
     /// The record the last write left (`Writer::Record`), while the file holds what it wrote:
     /// every other write, and every read of the file, ends it.
     record: Option<F::Record>,
@@ -443,15 +435,32 @@ pub struct BackupRevision(crate::note_editor::history::BodyRevision, u64, u64, b
 /// A draft keeps its original file, even when the DM edits over a conflict.
 /// A displaced note retains only the header that proves its identity.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct Backup {
+#[serde(try_from = "StoredBackup")]
+pub struct Backup(StoredBackup);
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct StoredBackup {
     source: String,
     displaced: bool,
     words: String,
-    // Older drafts have only the original file and the edited words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// A displaced source contains only its header. Every other source records where it ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
     head_end: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     proposed_header: Option<String>,
+}
+
+impl TryFrom<StoredBackup> for Backup {
+    type Error = &'static str;
+
+    fn try_from(saved: StoredBackup) -> Result<Self, Self::Error> {
+        // Reject an unreadable draft before the editor can claim and replace it.
+        match (saved.displaced, saved.head_end) {
+            (false, Some(end)) if saved.source.is_char_boundary(end) => Ok(Self(saved)),
+            (true, None) => Ok(Self(saved)),
+            _ => Err("The draft has no valid header boundary."),
+        }
+    }
 }
 
 impl<F: NoteFile> FileDraft<F> {
@@ -467,7 +476,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn backup(&self) -> Backup {
-        Backup {
+        Backup(StoredBackup {
             source: self
                 .file_text()
                 .unwrap_or_else(|| self.source.header())
@@ -476,7 +485,7 @@ impl<F: NoteFile> FileDraft<F> {
             words: self.body.as_str().to_owned(),
             head_end: self.based_on().map(|source| source.head_end),
             proposed_header: self.proposed_header.clone(),
-        }
+        })
     }
 
     /// Read the disk using the same identity and conflict checks as a live
@@ -485,17 +494,13 @@ impl<F: NoteFile> FileDraft<F> {
         path: &Path,
         file: F,
         owner: Option<Uuid>,
-        backup: Backup,
+        Backup(backup): Backup,
     ) -> Result<Self, String> {
         let mut source =
             Own::parse(&file, path, owner, backup.source, None).map_err(|error| error.words())?;
         // A World title typed into the body can look like part of the
         // header on a fresh read. Keep the boundary from the original save.
-        if let Some(end) = backup.head_end
-            && source.bytes.is_char_boundary(end)
-        {
-            source.head_end = end;
-        }
+        source.head_end = backup.head_end.unwrap_or(source.bytes.len());
         let mut draft = Self::of_own(path.to_owned(), file, source);
         if backup.displaced {
             draft.displaced();
@@ -503,7 +508,7 @@ impl<F: NoteFile> FileDraft<F> {
         draft.restore_words(&backup.words, backup.proposed_header);
         drop(draft.meet_file());
         if let DraftState::Conflict { disk, .. } = &draft.state
-            && disk.as_str() == normalise_line_endings(&draft.text())
+            && disk.as_str() == draft.text()
         {
             return Ok(Self::of_own(path.to_owned(), draft.file, disk.clone()));
         }
@@ -543,7 +548,6 @@ impl<F: NoteFile> FileDraft<F> {
             root: None,
             revision: next_revision(),
             file,
-            wrote: None,
             writes: 0,
             record: None,
             waiting: None,
@@ -625,18 +629,16 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn edited_at(&mut self, now: Instant) {
-        if let DraftState::Unconfirmed { edited } = &mut self.state {
-            *edited = true;
-        } else if !self.needs_attention() {
+        if !self.needs_attention() {
             self.state = DraftState::Unsaved;
         }
         self.timer = Some(SaveDeadline::edited(self.timer, now));
         self.revision = next_revision();
     }
 
-    /// The note's whole text in this draft: its head, then its words.
+    /// The note as an edit would save it. Only the baseline and Undo retain original bytes.
     pub fn text(&self) -> String {
-        self.file.join(self.header(), self.body.as_str())
+        self.encode(self.header())
     }
 
     /// The text this draft was read from or last wrote.
@@ -714,7 +716,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// The one place that meets another note at this draft's path: this note is gone from it.
     /// No bytes of the file are this note's, so the baseline goes (and with it a session act's
     /// Undo, `NoteUndo::live`), its record and an act's waiting write. The DM's
-    /// words and any folder warning stay. A save finds the note `Missing`.
+    /// words stay. A save finds the note `Missing`.
     fn displaced(&mut self) {
         self.source = DraftSource::Displaced(self.source.header().to_owned());
         self.record = None;
@@ -729,10 +731,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// Save can try these words now. A conflict or a missing file needs the DM's choice.
     pub fn can_save(&self) -> bool {
-        matches!(
-            self.state,
-            DraftState::Unsaved | DraftState::Unconfirmed { .. } | DraftState::Failed(_)
-        )
+        matches!(self.state, DraftState::Unsaved | DraftState::Failed(_))
     }
 
     /// Save the words when the file still holds the baseline; else `Conflict` or `Missing`, and
@@ -751,12 +750,16 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    /// Return only a baseline verified against the current file. A conflict
-    /// remains a choice even when sync puts the original bytes back.
+    /// A conflict remains a choice even if a sync puts the original bytes back.
+    fn matches_baseline(&self, disk: &Own) -> bool {
+        !self.state.is_conflict() && Some(disk.as_str()) == self.file_text()
+    }
+
+    /// Return only a baseline verified against the current file.
     pub fn meet_file(&mut self) -> Result<Own, Refused> {
         match self.read_file() {
             Err(error) => Err(self.read_failed(error)),
-            Ok(bytes) if !self.state.is_conflict() && Some(bytes.as_str()) == self.file_text() => {
+            Ok(bytes) if self.matches_baseline(&bytes) => {
                 if self.waits_for_file() {
                     self.state = DraftState::Unsaved;
                 }
@@ -858,11 +861,13 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn encode(&self, header: &str) -> String {
-        normalise_line_endings(&self.file.join(header, self.body.as_str())).into_owned()
+        // NoteBody already holds LF text. Only the header can still come from a CRLF file.
+        self.file
+            .join(&normalise_line_endings(header), self.body.as_str())
     }
 
     fn write_as(&mut self, expected: &Own, writer: Writer<F::Record>) -> Save {
-        let text = self.encode(self.header());
+        let text = self.text();
         let (text, writer) = match self.waiting.take() {
             Some(waiting) if normalise_line_endings(&waiting.bytes) == text => {
                 (waiting.bytes, waiting.writer)
@@ -903,8 +908,7 @@ impl<F: NoteFile> FileDraft<F> {
             writer: Writer::Record(record),
         }) = &self.waiting
         {
-            let words = normalise_line_endings(bytes.as_str());
-            return (*words == *normalise_line_endings(&self.text())).then_some(&**record);
+            return (normalise_line_endings(bytes) == self.text()).then_some(&**record);
         }
         self.record.as_ref().filter(|_| self.holds_file())
     }
@@ -916,46 +920,27 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// Whether the draft's words are exactly the words of an act's write that waits.
     fn holds_waiting(&self) -> bool {
-        self.waiting.as_ref().is_some_and(|waiting| {
-            normalise_line_endings(&waiting.bytes) == normalise_line_endings(&self.text())
-        })
+        self.waiting
+            .as_ref()
+            .is_some_and(|waiting| normalise_line_endings(&waiting.bytes) == self.text())
     }
 
     /// Whether the draft's words are the file's as Splat last read or wrote it, line endings
     /// aside: compared, not taken from the state, which stays `Unsaved` after typing that was
     /// undone.
     pub fn holds_file(&self) -> bool {
-        self.file_text().is_some_and(|file| {
-            normalise_line_endings(file) == normalise_line_endings(&self.text())
-        })
+        self.file_text()
+            .is_some_and(|file| normalise_line_endings(file) == self.text())
     }
 
-    /// Keep the last publication's warning through a refused retry. It
-    /// belongs to that receipt until a write or a reload replaces it.
     pub fn problem(&self) -> Option<String> {
-        let warning = self.wrote.as_ref().and_then(Wrote::unsynced);
-        let current = match &self.state {
-            DraftState::Failed(reason) => reason.words(),
-            DraftState::Unconfirmed { edited: true } => "New edits are not saved.".into(),
-            _ => return warning.map(str::to_owned),
-        };
-        Some(match warning {
-            Some(previous) => format!("{current}\nThe previous save had a warning. {previous}"),
-            None => current,
-        })
-    }
-
-    /// Keep a pending folder warning alongside a choice about the current file.
-    pub fn choice_warning(&self) -> Option<String> {
-        if self.state.is_conflict() || self.state.is_missing() {
-            return self
-                .problem()
-                .map(|previous| format!("The previous save had a warning. {previous}"));
+        match &self.state {
+            DraftState::Failed(reason) => Some(reason.words()),
+            _ => None,
         }
-        None
     }
 
-    /// A recorded act reports a warning even when the editor is closed.
+    /// A recorded act reports a failed save even when the editor is closed.
     pub fn save_notice(&self) -> Option<String> {
         match self.state {
             DraftState::Saved => None,
@@ -964,12 +949,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn published(&mut self, revision: Own, wrote: Wrote) -> Save {
-        self.state = if wrote.unsynced().is_some() {
-            DraftState::Unconfirmed { edited: false }
-        } else {
-            DraftState::Saved
-        };
-        self.wrote = Some(wrote.clone());
+        self.state = DraftState::Saved;
         self.writes += 1;
         self.owner = revision.id;
         self.source = DraftSource::Checked(revision);
@@ -977,6 +957,23 @@ impl<F: NoteFile> FileDraft<F> {
         self.timer = None;
         self.waiting = None;
         Save::Published(wrote)
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "save the open draft against its own baseline"
+    )]
+    fn replace_file(&self, expected: &Own, proposed: &Own) -> Result<Wrote, Refusal> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(code) = self.failing_write {
+            return Err(Refusal::failed(code));
+        }
+        write_guarded(
+            self.root.as_deref(),
+            &self.path,
+            Some(expected.as_str()),
+            proposed.as_str(),
+        )
     }
 
     /// Write `text` while the file holds `expected`, this note's bytes, through the one guarded
@@ -996,32 +993,7 @@ impl<F: NoteFile> FileDraft<F> {
                 return Save::Refused(Refused::Unreadable);
             }
         };
-        #[cfg(any(test, feature = "test-support"))]
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "save the open draft with its test fault hook"
-        )]
-        let written = match self.failing_write {
-            Some(code) => Err(Refusal::failed(code)),
-            None => write_guarded(
-                self.root.as_deref(),
-                &self.path,
-                Some(expected.as_str()),
-                proposed.as_str(),
-            ),
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "save the open draft against its own baseline"
-        )]
-        let written = write_guarded(
-            self.root.as_deref(),
-            &self.path,
-            Some(expected.as_str()),
-            proposed.as_str(),
-        );
-        let cause = match written {
+        let cause = match self.replace_file(expected, &proposed) {
             Ok(wrote) => {
                 // Each act that waited is written by this write: its Undo is this write's, when
                 // the words written are exactly the act's.
@@ -1072,23 +1044,11 @@ impl<F: NoteFile> FileDraft<F> {
         self.write_over(&disk.clone(), text, Writer::Other)
     }
 
-    /// A folder retry alone does not put the words ahead of the file.
-    pub fn has_unwritten_changes(&self) -> bool {
-        self.unsaved()
-            && !(matches!(
-                self.state,
-                DraftState::Failed(_) | DraftState::Unconfirmed { .. }
-            ) && self
-                .last_write()
-                .is_some_and(|wrote| wrote.unsynced().is_some())
-                && self.holds_file())
-    }
-
     /// Restore the outside file while keeping the DM's words in the editor. The draft
     /// remains based on what Overwrite wrote, so the restored file is a conflict even
     /// after a restart. A failed write leaves the draft and its history untouched.
-    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<Option<String>, OverwriteRefusal> {
-        if self.has_unwritten_changes() || self.file_text() != Some(undo.written()) {
+    pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<(), OverwriteRefusal> {
+        if self.unsaved() || self.file_text() != Some(undo.written()) {
             return Err(OverwriteRefusal::Changed);
         }
         let Ok(disk) = Own::parse(
@@ -1100,14 +1060,13 @@ impl<F: NoteFile> FileDraft<F> {
         ) else {
             return Err(OverwriteRefusal::Changed);
         };
-        let warning = crate::file_act::Restore::Draft(undo, self.root.as_deref(), &self.path)
+        crate::file_act::Restore::Draft(undo, self.root.as_deref(), &self.path)
             .put_back(|reason| reason.overwrite(&self.path))?;
         self.writes += 1;
-        self.wrote = None;
         self.record = None;
         self.edited();
         self.conflict(disk);
-        Ok(warning)
+        Ok(())
     }
 
     /// Keep the draft's original baseline. Undo must ask again before it can replace
@@ -1143,7 +1102,6 @@ impl<F: NoteFile> FileDraft<F> {
         // A read of the file ends a waiting act's write and the last write's record.
         self.waiting = None;
         self.acts_waiting.clear();
-        self.wrote = None;
         self.record = None;
         self.revision = next_revision();
     }
@@ -1152,8 +1110,13 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn follow_disk(&mut self) {
         if !self.unsaved()
             && let Ok(current) = self.read_file()
-            && Some(current.as_str()) != self.file_text()
         {
+            self.follow(current);
+        }
+    }
+
+    fn follow(&mut self, current: Own) {
+        if !self.matches_baseline(&current) {
             self.load(current);
         }
     }
@@ -1162,9 +1125,6 @@ impl<F: NoteFile> FileDraft<F> {
     /// this note (`note`), unchanged since Splat read it, and then the DM's unsaved words are
     /// saved first (`save_first`).
     pub fn check_for_act(&mut self, note: Uuid) -> Result<(), Refused> {
-        // An edit made elsewhere a moment ago is in the words that the act changes.
-        self.follow_disk();
-        // The act is for another note than this draft's.
         if self.owner != Some(note) {
             return Err(Refused::OtherNote);
         }
@@ -1173,14 +1133,14 @@ impl<F: NoteFile> FileDraft<F> {
             // Another note's bytes at the path: not this note.
             Err(ReadError::Other) => Err(Refused::OtherNote),
             Err(ReadError::Properties | ReadError::Inaccessible(_)) => Err(Refused::Unreadable),
-            // Unsaved words and a changed file: the conflict view decides first.
-            Ok(current)
-                if Some(current.as_str()) != self.file_text() || self.state.is_conflict() =>
-            {
-                Err(Refused::Changed)
+            Ok(current) if !self.unsaved() => {
+                self.follow(current);
+                Ok(())
             }
+            // An act may refuse a change but only a save opens the conflict view.
+            Ok(current) if !self.matches_baseline(&current) => Err(Refused::Changed),
             Ok(_) if self.state.is_missing() => Err(Refused::Missing),
-            Ok(_) => self.save_first(),
+            Ok(current) => self.save_first(&current),
         }
     }
 
@@ -1188,13 +1148,14 @@ impl<F: NoteFile> FileDraft<F> {
     /// draft. The act then writes over what that save wrote, so Splat makes no conflict with
     /// itself, and the act's write never carries typing: the bytes its Undo puts back hold the
     /// DM's words. A failed save stops the act, with the save's words.
-    fn save_first(&mut self) -> Result<(), Refused> {
+    fn save_first(&mut self, current: &Own) -> Result<(), Refused> {
         // Words that are the file's (typing undone), or exactly an act's write that waits, are
         // no typing: nothing to save first, and a write of them would end that act's record.
-        if !self.unsaved() || self.holds_file() || self.holds_waiting() {
+        if self.holds_file() || self.holds_waiting() {
             return Ok(());
         }
-        match self.save() {
+        // The guarded write compares the same bytes again immediately before replacement.
+        match self.write_as(current, Writer::Other) {
             Save::Published(_) => Ok(()),
             Save::Refused(reason) => Err(reason),
             Save::Skipped => Err(Refused::Changed),
@@ -1213,13 +1174,6 @@ impl<F: NoteFile> FileDraft<F> {
         self.writes
     }
 
-    /// Only a receipt for this baseline can show that the draft's words reached disk.
-    fn last_write(&self) -> Option<&Wrote> {
-        self.wrote
-            .as_ref()
-            .filter(|wrote| Some(wrote.written()) == self.file_text())
-    }
-
     /// The one Undo of a write (`WriteUndo`), with this note's draft. It looks at the file, never
     /// at the draft: only while the file holds exactly the bytes the write wrote, and only while
     /// the draft holds no unsaved words (typed after the write, or waiting for a choice), the
@@ -1236,7 +1190,7 @@ impl<F: NoteFile> FileDraft<F> {
         if current.as_str() != undo.written() {
             return Err(UndoRefused::Changed);
         }
-        if self.has_unwritten_changes() {
+        if self.unsaved() {
             return Err(UndoRefused::Unsaved);
         }
         let (prefix, words) = self.file.split(undo.replaced()).map_or_else(

@@ -99,11 +99,15 @@ impl Fields {
         id: Uuid,
         ticket: design::results::Ticket,
     ) -> bool {
-        if let Ok((draft, ())) = self.discarded.undo_by(ticket, |draft| {
-            ((draft.key.0, draft.key.1) == (campaign, id) && !self.drafts.contains_key(&draft.key))
-                .then_some(())
-                .ok_or(())
-        }) {
+        if let Ok((draft, ())) = self
+            .discarded
+            .undo(&ticket, &(campaign, id))
+            .apply(|draft| {
+                (!self.drafts.contains_key(&draft.key))
+                    .then_some(())
+                    .ok_or(())
+            })
+        {
             self.drafts.insert(draft.key, draft.words);
             self.copied = None;
             self.focus = Some(draft.key);

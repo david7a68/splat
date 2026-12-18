@@ -7,16 +7,12 @@ use super::{
 use crate::design::results::undo::Undos;
 use crate::state_context::{StateContext, Waker};
 use crate::{
-    credentials::{self, KeySlot, Keyring, Listing, ProcessingKey, Stamp, UnboundKey},
+    credentials::{self, KeySlot, Keyring, ProcessingKey, Stamp},
     design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
     recording::{self, Probe},
 };
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    sync::mpsc,
-};
+use splat_campaign::file_batch::{self, Written};
+use std::{fs, path::PathBuf, sync::mpsc};
 use zeroize::{Zeroize, Zeroizing};
 
 /// A fault of the recording settings, the recorder or a key, by kind. The kind decides its
@@ -165,10 +161,8 @@ enum Read {
 
 /// Why a save of the processing settings did not happen.
 enum NotWritten {
-    /// The file holds bytes Splat did not write: they stay.
+    /// Read again to distinguish an outside edit from a deletion.
     Outside,
-    /// The file Splat read or wrote is gone.
-    Gone,
     Failed(String),
 }
 
@@ -222,21 +216,6 @@ impl Store {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let now = match fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => {
-                return Err(NotWritten::Failed(
-                    splat_content::file_fault::on_read(path)(e),
-                ));
-            }
-        };
-        if now.is_none() && self.baseline.is_some() {
-            return Err(NotWritten::Gone);
-        }
-        if now != self.baseline {
-            return Err(NotWritten::Outside);
-        }
         let mut object = self
             .baseline
             .as_deref()
@@ -248,27 +227,20 @@ impl Store {
             ));
         };
         object.extend(fields);
-        self.baseline = Some(write(path, &object).map_err(NotWritten::Failed)?);
-        Ok(())
+        let bytes =
+            serde_json::to_vec_pretty(&object).map_err(|e| NotWritten::Failed(e.to_string()))?;
+        match file_batch::write(path, self.baseline.as_deref(), &bytes) {
+            Written::Done(()) => {
+                self.baseline = Some(bytes);
+                Ok(())
+            }
+            Written::Refused(reason) if reason.changed() => Err(NotWritten::Outside),
+            Written::Refused(reason) => Err(NotWritten::Failed(reason.words(path))),
+            Written::NotRestored { kept, error } => Err(NotWritten::Failed(
+                file_batch::not_restored_words(path, &kept, &error),
+            )),
+        }
     }
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the processing settings are in the user config folder, outside every campaign"
-)]
-fn write(
-    path: &Path,
-    object: &serde_json::Map<String, serde_json::Value>,
-) -> Result<Vec<u8>, String> {
-    let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
-    let bytes = serde_json::to_vec_pretty(object).map_err(|e| e.to_string())?;
-    let saving = splat_content::file_fault::on_write(path);
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&saving)?;
-    temp.write_all(&bytes).map_err(&saving)?;
-    temp.persist(path).map_err(|e| saving(e.error))?;
-    Ok(bytes)
 }
 
 /// The settings file against what Splat last read or wrote (`docs/design-system.md`, How
@@ -341,7 +313,6 @@ fn field_words(field: &str) -> &str {
         "provider" => "Transcript and summary service",
         "llm_url" => "Transcript and summary address",
         "llm_model" => "Transcript and summary model",
-        "speech_key_for" | "llm_key_for" => "Key service",
         "clean_prompt" => "First pass instructions",
         "review_prompt" => "Second pass instructions",
         other => other,
@@ -390,10 +361,8 @@ fn reply<T>(rx: &KeyReply<T>) -> Option<Result<T, String>> {
 enum Directory {
     #[default]
     Ready,
-    Checking(KeyReply<Listing<(KeyService, Stamp)>>),
-    Unbound(UnboundKey),
+    Checking(KeyReply<Vec<(KeyService, Stamp)>>),
     Unavailable(String),
-    RemovingUnbound(KeyReply<()>),
 }
 
 /// A failed save keeps a temporary key for exactly its own service, and remembers
@@ -475,8 +444,7 @@ impl KeyField {
     }
 
     fn writing(&self) -> bool {
-        matches!(self.directory, Directory::RemovingUnbound(_))
-            || self.services.iter().any(KeyState::writing)
+        self.services.iter().any(KeyState::writing)
     }
 
     fn find(&self, service: &KeyService) -> Option<&KeyState> {
@@ -498,31 +466,19 @@ impl KeyField {
     }
 
     fn poll(&mut self) {
-        match &self.directory {
-            Directory::Checking(rx) => {
-                if let Some(result) = reply(rx) {
-                    self.directory = match result {
-                        Ok(Listing::Services(items)) => {
-                            self.services = items
-                                .into_iter()
-                                .map(|(service, stamp)| KeyState::Saved(service, stamp))
-                                .collect();
-                            Directory::Ready
-                        }
-                        Ok(Listing::Unbound(key)) => Directory::Unbound(key),
-                        Err(error) => Directory::Unavailable(error),
-                    };
+        if let Directory::Checking(rx) = &self.directory
+            && let Some(result) = reply(rx)
+        {
+            self.directory = match result {
+                Ok(items) => {
+                    self.services = items
+                        .into_iter()
+                        .map(|(service, stamp)| KeyState::Saved(service, stamp))
+                        .collect();
+                    Directory::Ready
                 }
-            }
-            Directory::RemovingUnbound(rx) => {
-                if let Some(result) = reply(rx) {
-                    self.directory = match result {
-                        Ok(()) => Directory::Ready,
-                        Err(error) => Directory::Unavailable(error),
-                    };
-                }
-            }
-            _ => {}
+                Err(error) => Directory::Unavailable(error),
+            };
         }
         self.services.retain_mut(KeyState::keep);
     }
@@ -931,8 +887,6 @@ impl ProcessingSettings {
                 field.put(KeyState::Saved(service, stamp));
             }
         }
-        self.saved.speech_key_for = self.saved.speech_url.clone();
-        self.saved.llm_key_for = self.saved.llm_url.clone();
         self.replace_draft(self.saved.clone());
     }
 
@@ -1052,25 +1006,18 @@ impl ProcessingSettings {
 
     /// Write only over the bytes Splat read. Retry a merge only while every
     /// pasted key still belongs to the same input the DM saw at Save.
-    fn write_settings(&mut self, action: FormWrite) -> Result<Config, ()> {
+    fn write_settings(&mut self, action: FormWrite) -> Result<(), ()> {
         let slots = [KeySlot::Speech, KeySlot::Llm];
         let inputs = slots.map(|slot| self.key(slot).pasted().then(|| self.key_input(slot)));
         for _ in 0..2 {
             if !action.applies(&self.file) {
                 return Err(());
             }
-            let mut config = self.draft.clone();
-            if self.speech_key.pasted() {
-                config.speech_key_for = config.speech_url.clone();
-            }
-            if self.llm_key.pasted() {
-                config.llm_key_for = config.llm_url.clone();
-            }
-            match self.store.save(&config) {
+            match self.store.save(&self.draft) {
                 Ok(()) => {
                     self.save_error = None;
                     self.file = FileState::InStep;
-                    return Ok(config);
+                    return Ok(());
                 }
                 Err(NotWritten::Outside) => {
                     self.save_error = None;
@@ -1095,12 +1042,6 @@ impl ProcessingSettings {
                     } else {
                         format!("No keys changed. {retry}")
                     });
-                    return Err(());
-                }
-                Err(NotWritten::Gone) => {
-                    self.save_error = None;
-                    self.store.baseline = None;
-                    self.file = FileState::Gone;
                     return Err(());
                 }
                 Err(NotWritten::Failed(error)) => {
@@ -1164,8 +1105,13 @@ impl ProcessingSettings {
     /// differently waits for the DM's choice (`FileState::Conflict`). An instruction the file
     /// replaced ends its Reset's Undo, and any read ends Discard's Undo.
     fn read_file(&mut self) {
+        let had_file = self.store.baseline.is_some();
         let file = match self.store.load() {
             Read::Settings(file) => file,
+            Read::Missing if had_file => {
+                self.file = FileState::Gone;
+                return;
+            }
             Read::Missing => Config::default(),
             Read::Unreadable => {
                 self.file = FileState::Unreadable;
@@ -1195,10 +1141,6 @@ impl ProcessingSettings {
         }
         let mut conflicts = Vec::new();
         for (field, theirs) in &mut merged {
-            // Recovery cannot change the last address associated with a key submission.
-            if field.ends_with("_key_for") {
-                continue;
-            }
             if let Some(edit) = edits.remove(field)
                 && *theirs != edit.mine
             {
@@ -1481,6 +1423,7 @@ mod tests {
     )]
     use super::view::Prompt;
     use super::*;
+    use std::path::Path;
 
     /// The Undo of the newest Reset, as its footer line gives it.
     fn undo(settings: &mut ProcessingSettings, prompt: Prompt) {
@@ -1814,7 +1757,7 @@ mod tests {
             "the key in use is still A's, for A's service"
         );
         assert_eq!(settings.key_view(KeySlot::Speech).typing, "key-of-b");
-        assert_eq!(settings.in_use().speech_key_for, first_url);
+        assert_eq!(settings.in_use().speech_url, first_url);
         settings.discard_settings();
         assert!(
             settings.key_view(KeySlot::Speech).typing.is_empty(),
@@ -2135,9 +2078,7 @@ mod tests {
                 !settings.settings_state().can_save(),
                 "a late read cannot race a replacement"
             );
-            found
-                .send(Ok(Listing::Services(vec![(first.clone(), stamp)])))
-                .unwrap();
+            found.send(Ok(vec![(first.clone(), stamp)])).unwrap();
             finish(&mut settings, slot);
             settings
                 .vault

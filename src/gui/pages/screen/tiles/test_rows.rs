@@ -164,13 +164,8 @@ pub(super) fn footer_press(
     let (tile::TileAct::Undo, Some(ticket)) = (press.id, press.ticket) else {
         return;
     };
-    let undone = root
-        .pages
-        .screen
-        .test_rows
-        .0
-        .undo_by(ticket, |_| Ok::<_, ()>(()));
-    if let Ok((did, ())) = undone {
+    let undone = root.pages.screen.test_rows.0.undo(&ticket, &()).take();
+    if let Some(did) = undone {
         PRESSED.with(|pressed| pressed.borrow_mut().push(format!("undo {}", did.1)));
     }
 }

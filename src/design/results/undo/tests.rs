@@ -115,7 +115,6 @@ struct RowAct(ItemAct<Row>);
 impl Act for RowAct {
     type Object = &'static str;
     type World = Rows;
-    type Done = ();
     fn object(&self) -> &'static str {
         self.0.after.0
     }

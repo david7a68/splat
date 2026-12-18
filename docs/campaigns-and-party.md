@@ -183,15 +183,14 @@ about 10 minutes after the writer stops, if the clocks agree. If Splat warns
 that the writer note already belongs to another purpose, move that note to
 let automatic saves resume.
 
-## Repair old settings
+## Local settings
 
 Splat stores local settings in `$XDG_CONFIG_HOME/splat/settings.json`, or
 `~/.config/splat/settings.json` on Linux when that variable is unset.
 Credentials stay in the keyring and memory.
 
-Versions 1 and 2 can migrate to version 3. If Splat reports a conflict, leave
-at most one D&D Beyond ID per old entry and make each ID unique. Reload before
-saving. Splat keeps the original file until a save succeeds. If you edit the
-settings file outside Splat, reload before saving from the app.
+Splat reads settings version 3. It leaves invalid files and files with a
+different version untouched. If you edit the settings file outside Splat,
+reload before saving from the app.
 
 [Back to the user guide](user-guide.md).

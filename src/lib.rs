@@ -403,10 +403,6 @@ impl Page {
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        // The page's name until it became the place for tonight.
-        if name == "Sessions" {
-            return Some(Self::Sessions);
-        }
         [
             Self::Screen,
             Self::Encounters,
@@ -505,7 +501,7 @@ impl Splat {
     /// open run, the touchpad speed. The app calls it once before its first frame.
     fn restore(&mut self) -> ui_state::UiState {
         self.started = true;
-        let mut saved = self.ui_store.load();
+        let saved = self.ui_store.load();
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
@@ -517,7 +513,6 @@ impl Splat {
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.opened.clone_from(&saved.party_member);
-        saved.restore_notebooks(active.as_ref().map(|campaign| campaign.id));
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
         // With no page kept (a first launch), the app opens on Encounters, which with no
@@ -550,7 +545,6 @@ impl Splat {
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
             party_member: self.party.opened.clone(),
-            old_session_list_open: false,
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             // Each window's place is its root's (`SplatRoot::follow_window`).
@@ -566,21 +560,19 @@ impl Splat {
                 .to_owned(),
             ),
             session_places: self.ui_store.with_places(&self.sessions.places),
-            old_playing: None,
             open_run: self.encounters.run().and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: active.as_ref()?.id,
                     path: run.path()?.to_path_buf(),
-                    owner: Some((run.id(), self.sessions.run_destination())),
+                    owner: (run.id(), self.sessions.run_destination()),
                 })
             }),
         }
     }
 
-    fn road_fight(&mut self, fact: &timeline::RunFact) -> sessions::page::RoadFight {
+    fn road_fight(&mut self) -> sessions::page::RoadFight {
         sessions::page::RoadFight {
-            source: self.encounters.run().and_then(encounter_run::Run::source),
-            name: fact.name.clone(),
+            source: self.encounters.run().map(encounter_run::Run::source),
             targets: self.encounters.plan_kept().names,
             runs: self.encounters.saved_runs(),
         }
@@ -602,7 +594,7 @@ impl Splat {
             return None;
         }
         let session = self.sessions.current();
-        let fight = self.road_fight(fact);
+        let fight = self.road_fight();
         self.sessions
             .road_at_begin(&self.timeline, session, &fight)?
             .inspect_err(|why| self.tell_run(why.words()))
@@ -613,7 +605,7 @@ impl Splat {
     /// (`Sessions::confirm_road`).
     fn confirm_road(&mut self, fact: &timeline::RunFact, mark: &timeline::checks::RoadMark) {
         let session = self.sessions.current();
-        let fight = self.road_fight(fact);
+        let fight = self.road_fight();
         if let Some(why) =
             self.sessions
                 .confirm_road(&mut self.timeline, session, fact.id, &fight, mark)

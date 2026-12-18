@@ -19,10 +19,6 @@ fn version() -> u32 {
     VERSION
 }
 
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
 /// The whole file: a version, the acts in order, and one line of free text for a value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
@@ -48,52 +44,209 @@ impl Default for Ledger {
     }
 }
 
-/// One act: a tracker change, a roll on a notice, or the end of a notice.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A press may write several entries. Each entry records exactly one change or notice action.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Fields")]
 pub struct Entry {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tracker: Option<String>,
-    /// The instance of a tracker with `per`, or the name a notice's roll is for.
-    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub set: Option<i64>,
-    /// What a `set` replaced: the one value that cannot be worked out from the entries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub was: Option<i64>,
-    /// The quick action's label, so the result line and Undo name the act after a restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notice: Option<NoticeRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub roll: Option<Roll>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
-    /// The changes of one press share a `use`, and undo together.
-    #[serde(default, rename = "use", skip_serializing_if = "Option::is_none")]
+    #[serde(flatten)]
+    pub action: Action,
+    #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
     pub press: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub done: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub dismissed: bool,
-    /// The session being played when the act was made.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Action {
+    Change(ValueChange),
+    Notice {
+        notice: NoticeRef,
+        #[serde(flatten)]
+        act: NoticeAct,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ValueChange {
+    pub tracker: String,
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    #[serde(flatten)]
+    pub amount: Delta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+}
+
+/// A change fits a signed 32-bit number. The sum of changes uses 64 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Delta {
+    Add {
+        add: i32,
+    },
+    Set {
+        set: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        was: Option<i64>,
+    },
+}
+
+impl Delta {
+    pub(super) fn value_after(self, before: i64) -> Option<i64> {
+        match self {
+            Self::Add { add } => before.checked_add(i64::from(add)),
+            Self::Set { set, .. } => Some(i64::from(set)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoticeAct {
+    Roll(TableRoll),
+    Done,
+    Dismissed,
+}
+
+impl Serialize for NoticeAct {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(1))?;
+        match self {
+            Self::Roll(roll) => map.serialize_entry("roll", roll)?,
+            Self::Done => map.serialize_entry("done", &true)?,
+            Self::Dismissed => map.serialize_entry("dismissed", &true)?,
+        }
+        map.end()
+    }
+}
+
+/// The flat properties in Trackers.md. No partial or conflicting combination reaches replay.
+#[derive(Deserialize)]
+struct Fields {
+    id: String,
+    tracker: Option<String>,
+    #[serde(rename = "for")]
+    instance: Option<String>,
+    add: Option<i32>,
+    set: Option<i32>,
+    was: Option<i64>,
+    why: Option<String>,
+    notice: Option<NoticeRef>,
+    roll: Option<Roll>,
+    row: Option<String>,
+    #[serde(rename = "use")]
+    press: Option<String>,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    dismissed: bool,
+    session: Option<Uuid>,
+    event: Option<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+impl TryFrom<Fields> for Entry {
+    type Error = String;
+
+    fn try_from(fields: Fields) -> Result<Self, String> {
+        let Fields {
+            id,
+            tracker,
+            instance,
+            add,
+            set,
+            was,
+            why,
+            notice,
+            roll,
+            row,
+            press,
+            done,
+            dismissed,
+            session,
+            event,
+            extra,
+        } = fields;
+        let action = match (tracker, notice) {
+            (Some(tracker), None) if !done && !dismissed => {
+                let amount = match (add, set, was) {
+                    (Some(add), None, None) => Delta::Add { add },
+                    (None, Some(set), was) => Delta::Set { set, was },
+                    _ => {
+                        return Err(format!(
+                            "Entry {id} needs either add or set. Only set can have was."
+                        ));
+                    }
+                };
+                let roll = match roll {
+                    Some(Roll::Dice(text)) => Some(text),
+                    None => None,
+                    Some(Roll::Table(_)) => {
+                        return Err(format!("Entry {id} needs a notice for a table roll."));
+                    }
+                };
+                Action::Change(ValueChange {
+                    tracker,
+                    instance,
+                    amount,
+                    why,
+                    roll,
+                    row,
+                })
+            }
+            (None, Some(notice))
+                if instance.is_none()
+                    && add.is_none()
+                    && set.is_none()
+                    && was.is_none()
+                    && why.is_none()
+                    && row.is_none() =>
+            {
+                let act = match (roll, done, dismissed) {
+                    (Some(Roll::Table(roll)), false, false) => NoticeAct::Roll(roll),
+                    (None, true, false) => NoticeAct::Done,
+                    (None, false, true) => NoticeAct::Dismissed,
+                    _ => {
+                        return Err(format!(
+                            "Entry {id} needs one notice action. Choose roll, done or dismissed."
+                        ));
+                    }
+                };
+                Action::Notice { notice, act }
+            }
+            _ => {
+                return Err(format!(
+                    "Entry {id} must be a tracker change or a notice action."
+                ));
+            }
+        };
+        Ok(Entry {
+            id,
+            action,
+            press,
+            session,
+            event,
+            extra,
+        })
+    }
 }
 
 /// A notice's identity. A mark at a value: the change that crossed the mark, and the mark's
 /// value. A day mark: its key and the day it comes due on, so a notice is the same period
 /// whatever event moved the clock there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum NoticeRef {
     Value { change: String, at: i64 },
     Day { mark: String, day: u64 },
@@ -110,14 +263,15 @@ impl NoticeRef {
 }
 
 /// A quick action's dice (`"1d6: [4]"`), or a notice's roll on a table.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub enum Roll {
+enum Roll {
     Dice(String),
     Table(TableRoll),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TableRoll {
     pub table: String,
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
@@ -127,9 +281,78 @@ pub struct TableRoll {
 }
 
 impl Entry {
-    pub(super) fn value_after(&self, before: i64) -> Option<i64> {
-        self.set
-            .or_else(|| before.checked_add(self.add.unwrap_or(0)))
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_change(
+        id: impl Into<String>,
+        tracker: &str,
+        line: Option<&str>,
+        amount: Delta,
+        why: Option<String>,
+    ) -> Self {
+        Entry {
+            id: id.into(),
+            ..Self::new(Action::Change(ValueChange {
+                tracker: tracker.to_owned(),
+                instance: line.map(str::to_owned),
+                amount,
+                why,
+                roll: None,
+                row: None,
+            }))
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_notice(id: impl Into<String>, notice: NoticeRef, act: NoticeAct) -> Self {
+        Entry {
+            id: id.into(),
+            ..Self::new(Action::Notice { notice, act })
+        }
+    }
+
+    pub(super) fn new(action: Action) -> Self {
+        Self {
+            id: String::new(),
+            action,
+            press: None,
+            session: None,
+            event: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    pub fn change(&self) -> Option<&ValueChange> {
+        match &self.action {
+            Action::Change(change) => Some(change),
+            Action::Notice { .. } => None,
+        }
+    }
+
+    pub fn notice(&self) -> Option<&NoticeRef> {
+        match &self.action {
+            Action::Notice { notice, .. } => Some(notice),
+            Action::Change(_) => None,
+        }
+    }
+
+    pub fn ended(&self) -> Option<&NoticeRef> {
+        match &self.action {
+            Action::Notice {
+                notice,
+                act: NoticeAct::Done | NoticeAct::Dismissed,
+            } => Some(notice),
+            _ => None,
+        }
+    }
+
+    pub fn dismissed(&self) -> bool {
+        matches!(
+            self.action,
+            Action::Notice {
+                act: NoticeAct::Dismissed,
+                ..
+            }
+        )
     }
 
     /// The entries of one act: those that share its `use`, or itself.
@@ -352,9 +575,7 @@ pub fn commit(
     };
     use crate::file_batch::{Written, write};
     match write(path, before.as_deref(), text.as_bytes()) {
-        // The act is on disk either way. A folder sync that failed is not shown here: the
-        // ledger has no notice for a done act (a gap the PR names).
-        Written::Done(()) | Written::Unsynced((), _) => {}
+        Written::Done(()) => {}
         // Each act reads the file again (`read_bytes` above), so a refusal or a file kept
         // beside needs no baseline here.
         outcome @ (Written::Refused(_) | Written::NotRestored { .. }) => {
@@ -376,22 +597,24 @@ mod tests {
 
     #[test]
     fn the_designs_ledger_reads_and_writes_back_every_field() {
-        let ledger = Ledger::parse(DESIGN).unwrap();
+        let text = DESIGN.replace("tracker: seals", "tracker: seals\n  custom: [keep, this]");
+        let ledger = Ledger::parse(&text).unwrap();
         assert!(
             matches!(
-                ledger.changes.as_slice(),
+                ledger.changes.iter().map(|e| &e.action).collect::<Vec<_>>().as_slice(),
                 [
-                    Entry { instance: Some(line), .. },
-                    Entry { roll: Some(Roll::Dice(dice)), .. },
-                    Entry { roll: Some(Roll::Table(TableRoll { value: 4, name: Some(name), .. })), .. },
-                    Entry { done: true, .. },
-                    Entry { notice: Some(NoticeRef::Day { mark, day: 32 }), .. }
+                    Action::Change(ValueChange { instance: Some(line), .. }),
+                    Action::Change(ValueChange { roll: Some(dice), .. }),
+                    Action::Notice { act: NoticeAct::Roll(TableRoll { value: 4, name: Some(name), .. }), .. },
+                    Action::Notice { act: NoticeAct::Done, .. },
+                    Action::Notice { notice: NoticeRef::Day { mark, day: 32 }, act: NoticeAct::Dismissed }
                 ] if line == "Old Guard" && dice == "1d6: [4]" && name == "Old Guard" && mark == "month_end"
             ),
             "{:?}",
             ledger.changes
         );
-        let text = ledger.render(DESIGN).unwrap();
+        assert_eq!(ledger.changes[0].extra["custom"][1].as_str(), Some("this"));
+        let text = ledger.render(&text).unwrap();
         assert!(text.ends_with("---\n\nThe DM's own words.\n"), "{text}");
         assert_eq!(Ledger::parse(&text).unwrap(), ledger);
     }
@@ -399,18 +622,19 @@ mod tests {
     #[test]
     fn a_retry_adds_an_entry_once_and_undo_refuses_an_entry_changed_on_disk() {
         let ledger = Ledger::parse(DESIGN).unwrap();
-        let entry = Entry {
-            id: "c-00000001".into(),
-            tracker: Some("favor".into()),
-            add: Some(1),
-            ..Entry::default()
+        let entry = Entry::test_change("c-00000001", "favor", None, Delta::Add { add: 1 }, None);
+        let edit = |entry: &mut Entry, add| {
+            let Action::Change(change) = &mut entry.action else {
+                unreachable!()
+            };
+            change.amount = Delta::Add { add };
         };
         let once = ledger.apply(&Op::Append(vec![entry.clone()])).unwrap();
         let twice = once.apply(&Op::Append(vec![entry.clone()])).unwrap();
         assert_eq!(once, twice);
         assert_eq!(twice.changes.len(), 6);
         let mut edited = once.clone();
-        edited.changes[5].add = Some(2);
+        edit(&mut edited.changes[5], 2);
         assert!(edited.apply(&Op::Remove(vec![entry.clone()])).is_err());
         let undone = once.apply(&Op::Remove(vec![entry.clone()])).unwrap();
         assert_eq!(undone, ledger);
@@ -427,11 +651,11 @@ mod tests {
         let mut gone = removed.apply(&Op::Remove(vec![first])).unwrap();
         assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
         gone = once.clone();
-        gone.changes[1].add = Some(9);
+        edit(&mut gone.changes[1], 9);
         assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
         // The entry before it was edited on disk: the place it names is not the place read.
         let mut moved = removed.clone();
-        moved.changes[0].add = Some(20);
+        edit(&mut moved.changes[0], 20);
         assert_eq!(
             moved.apply(&Op::Restore(placed)),
             Err(crate::trackers::Refused::Changed(
@@ -456,6 +680,25 @@ mod tests {
             Err(Fault::NotRead(_))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), note);
+        for (was, invalid) in [
+            ("add: 1", "add: 1\n  set: 2"),
+            ("add: 1", "add: 1\n  was: 0"),
+            ("done: true", "done: true\n  dismissed: true"),
+            ("done: true", "done: true\n  tracker: seals\n  add: 1"),
+            ("done: true", "roll: 1d6"),
+            ("add: 1", "set: 3000000000"),
+        ] {
+            let text = DESIGN.replace(was, invalid);
+            fs::write(&path, &text).unwrap();
+            assert!(
+                matches!(
+                    commit(&path, |_| Ok(Op::Append(Vec::new()))),
+                    Err(Fault::NotRead(_))
+                ),
+                "{invalid}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
         fs::write(&path, DESIGN.replace("c-5e6f7a8b", "c-1a2b3c4d")).unwrap();
         assert!(matches!(
             commit(&path, |_| Ok(Op::Append(Vec::new()))),

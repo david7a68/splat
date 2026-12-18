@@ -1,4 +1,4 @@
-use super::{EntitySnapshot, VERSION};
+use super::EntitySnapshot;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use sha2::{Digest, Sha256};
 use std::{
@@ -52,10 +52,13 @@ impl Cache {
         if bytes.len() as u64 > MAX_CACHE {
             return Err("The character cache record is too large.".into());
         }
-        // A record the app cannot read must not be silently replaced. A record from an
-        // earlier Splat is the exception: this one holds newer data from the same source.
+        // Never replace a record that Splat cannot read.
         if path.exists() {
-            read(&path)?;
+            read(
+                &path,
+                &record.source.campaign_id,
+                &record.source.character_id,
+            )?;
         }
         let mut temp = tempfile::NamedTempFile::new_in(parent)
             .map_err(|_| "Could not stage the character cache.")?;
@@ -160,7 +163,18 @@ impl Cache {
         }
         Ok(path)
     }
+    /// Planning a package move needs every cached sheet.
     pub fn load_all(&self, campaign: Uuid, remote: &str) -> Result<Vec<EntitySnapshot>, String> {
+        self.load_with(campaign, remote, |_, error| Err(error))
+    }
+    /// Party can show the readable sheets and report each failed character by ID.
+    /// A directory or roster error still stops the whole read.
+    pub fn load_with(
+        &self,
+        campaign: Uuid,
+        remote: &str,
+        mut on_error: impl FnMut(&str, String) -> Result<(), String>,
+    ) -> Result<Vec<EntitySnapshot>, String> {
         let dir = self.directory(campaign, remote)?;
         if !dir.exists() {
             return Ok(Vec::new());
@@ -182,23 +196,19 @@ impl Cache {
             let path = item
                 .map_err(|_| "Could not list character cache files.")?
                 .path();
-            if path.extension().is_some_and(|s| s == "json") {
-                if ids.as_ref().is_some_and(|ids| {
-                    !ids.iter()
-                        .any(|id| path.file_stem().and_then(|s| s.to_str()) == Some(id))
-                }) {
-                    continue;
-                }
-                let Some(record) = read(&path)? else {
-                    continue;
-                };
-                if record.source.campaign_id != remote
-                    || path.file_stem().and_then(|s| s.to_str())
-                        != Some(&record.source.character_id)
-                {
-                    return Err("Cached character identity does not match its path.".into());
-                }
-                records.push(record);
+            if path.extension().is_none_or(|s| s != "json") {
+                continue;
+            }
+            let id = path.file_stem().unwrap_or_default().to_string_lossy();
+            if ids
+                .as_ref()
+                .is_some_and(|ids| !ids.iter().any(|s| s == id.as_ref()))
+            {
+                continue;
+            }
+            match read(&path, remote, &id) {
+                Ok(record) => records.push(record),
+                Err(error) => on_error(&id, error)?,
             }
         }
         records.sort_by(|a, b| a.definition.splat_name.cmp(&b.definition.splat_name));
@@ -226,31 +236,22 @@ fn decode_portrait(bytes: &[u8]) -> Result<DynamicImage, String> {
         .decode()
         .map_err(|_| "The portrait is not a usable image.".into())
 }
-/// The version of any record, read before the rest of it.
-#[derive(serde::Deserialize)]
-struct Header {
-    version: u32,
-}
-
-/// `None` is a record that an earlier Splat wrote. Splat does not read it; the next sync
-/// replaces it.
-fn read(path: &Path) -> Result<Option<EntitySnapshot>, String> {
-    let file = fs::File::open(path).map_err(|_| "Could not read a cached character.")?;
+fn read(path: &Path, remote: &str, id: &str) -> Result<EntitySnapshot, String> {
+    let kept = |error: &str| format!("{error} Kept {}.", path.display());
     let mut bytes = Vec::new();
-    file.take(MAX_CACHE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Could not read a cached character.")?;
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_CACHE + 1).read_to_end(&mut bytes))
+        .map_err(|_| kept("Could not read a cached character."))?;
     if bytes.len() as u64 > MAX_CACHE {
-        return Err("The cached character is too large.".into());
+        return Err(kept("The cached character is too large."));
     }
-    const UNREADABLE: &str = "Invalid or unsupported character cache. The file was kept.";
-    let header: Header = serde_json::from_slice(&bytes).map_err(|_| UNREADABLE)?;
-    if header.version < VERSION {
-        return Ok(None);
+    let record: EntitySnapshot = serde_json::from_slice(&bytes)
+        .map_err(|_| kept("Invalid or unsupported character cache."))?;
+    record.validate().map_err(|error| kept(&error))?;
+    if record.source.campaign_id != remote || record.source.character_id != id {
+        return Err(kept("Cached character identity does not match its path."));
     }
-    let record: EntitySnapshot = serde_json::from_slice(&bytes).map_err(|_| UNREADABLE)?;
-    record.validate()?;
-    Ok(Some(record))
+    Ok(record)
 }
 
 #[cfg(test)]

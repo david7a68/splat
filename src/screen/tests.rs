@@ -1,11 +1,12 @@
 //! The DM screen's model: the grid rule over sequences of changes, the mode's moves, the file's
-//! lenient load and the built-in DM screen.
+//! layout validation and the built-in DM screen.
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::file::{built_in, read};
 use super::grid::Refused;
+use super::pins::PinRef;
 use super::resolved::Resolved;
 use super::state::FILE;
 use super::write::{Shows, Undone};
@@ -191,7 +192,7 @@ fn first_free_place_is_in_reading_order() {
     assert_eq!(order, ["a", "b", "c"]);
 }
 
-/// A place is never outside the 12 columns: `new` refuses one, the lenient `inside` brings it in.
+/// A place is never outside the 12 columns: `new` refuses one, a drag preview stays inside.
 #[test]
 fn a_place_stays_inside_the_columns() {
     let span = |cols, rows| Span { cols, rows };
@@ -263,13 +264,13 @@ fn a_place_stays_inside_the_columns() {
 fn a_commit_changes_only_its_target_as_it_was_held() {
     use super::hold::Target;
     use super::mode::Release;
-    let first = br#"{ "version": 1, "grids": [
+    let first = br#"{ "version": 2, "grids": [
       { "id": "a", "name": "A", "tiles": [
-        { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-        { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" } ] },
+        { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+        { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] } ] },
       { "id": "b", "name": "B", "tiles": [
-        { "id": "fight", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "run" },
-        { "id": "notes", "col": 6, "row": 0, "cols": 2, "rows": 2, "kind": "section" } ] } ] }"#;
+        { "id": "fight", "col": 0, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] },
+        { "id": "notes", "col": 6, "row": 0, "cols": 2, "rows": 2, "tabs": [{ "id": "view", "kind": "section" }] } ] } ] }"#;
     /// A commit, checked against the file just before it.
     fn checked<T: Target + Clone>(
         screen: &mut DmScreen,
@@ -456,13 +457,13 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         grid.reading_order().first().map(|t| (*t).clone()),
                     ) {
                         (0, Some(tile)) => {
-                            let below = Place::new(
-                                tile.place.col(),
-                                tile.place.row() + 1 + dice.roll(3) as u32,
-                                tile.place.span(),
-                            )
-                            .expect("inside");
-                            let to = grid.free_below(below);
+                            let row = tile.place.row() + 1 + dice.roll(3) as u32;
+                            let to = (row..)
+                                .map_while(|row| {
+                                    Place::new(tile.place.col(), row, tile.place.span())
+                                })
+                                .find(|place| grid.is_free(*place, None))
+                                .expect("free rows");
                             let _ = grid.apply(Change::Place { tile: tile.id, to });
                         }
                         (1, Some(tile)) => {
@@ -783,48 +784,30 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
     );
 }
 
-/// The lenient load: a place outside the 12 columns comes inside them; a tile on another's cell
-/// moves down to the first free rows; a second id gets a new one; a kind this Splat does not know
-/// keeps its fields, and so does a second Lookup tile on one grid.
+/// Unknown settings and a second Lookup stay in their own tabs.
 #[test]
-fn the_file_loads_leniently() {
+fn a_valid_layout_keeps_tabs_that_cannot_be_shown() {
     let file = br#"{
-      "version": 1,
+      "version": 2,
       "grids": [
         { "id": "table", "name": "Table", "tiles": [
-          { "id": "a", "col": 10, "row": 0, "cols": 4, "rows": 2, "kind": "party" },
-          { "id": "b", "col": 9, "row": 1, "cols": 3, "rows": 1, "kind": "run" },
-          { "id": "a", "col": 0, "row": 0, "cols": 2, "rows": 1, "kind": "run" },
-          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "kind": "dice_tray",
-            "faces": [6, 20], "shown": null },
-          { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "kind": "section",
-            "heading": "Forced trips", "note": "World/Gate Mechanics.md" },
-          { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "kind": "section",
-            "heading": "NPCs" },
-          { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "kind": "section",
-            "heading": 3 },
-          { "id": "look", "col": 4, "row": 10, "cols": 4, "rows": 6, "kind": "lookup" },
-          { "id": "look-2", "col": 8, "row": 10, "cols": 4, "rows": 6, "kind": "lookup",
-            "note": 1 }
+          { "id": "c", "col": 0, "row": 5, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "dice_tray",
+            "faces": [6, 20], "shown": null }] },
+          { "id": "d", "col": 3, "row": 5, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+            "heading": "Forced trips", "note": "World/Gate Mechanics.md" }] },
+          { "id": "e", "col": 7, "row": 5, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+            "heading": "NPCs" }] },
+          { "id": "f", "col": 0, "row": 10, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+            "heading": 3 }] },
+          { "id": "look", "col": 4, "row": 10, "cols": 4, "rows": 6, "tabs": [{ "id": "view", "kind": "lookup" }] },
+          { "id": "look-2", "col": 8, "row": 10, "cols": 4, "rows": 6, "tabs": [{ "id": "view", "kind": "lookup",
+            "note": 1 }] }
         ] },
-        { "id": "table", "name": "Second", "tiles": [] }
+        { "id": "second", "name": "Second", "tiles": [] }
       ]
     }"#;
     let screen = read(file).expect("it reads");
     let grid = &screen.grids()[0];
-    let place = |id: &str| grid.tile(&TileId(id.into())).unwrap().place;
-    // `a` is 4 wide from column 10: it comes in to column 8.
-    assert_eq!(
-        place("a"),
-        Place::new(8, 0, Span { cols: 4, rows: 2 }).unwrap()
-    );
-    // `b` shares a cell with `a`: it goes down to the first free rows at its columns.
-    assert_eq!(
-        place("b"),
-        Place::new(9, 2, Span { cols: 3, rows: 1 }).unwrap()
-    );
-    // The second `a` keeps its place and gets an id of its own.
-    assert_eq!(place("a-2").col(), 0);
     let Kind::Unknown(unknown) = only_kind(grid.tile(&TileId("c".into())).unwrap()) else {
         panic!("a kind this Splat does not know");
     };
@@ -888,7 +871,12 @@ fn the_file_loads_leniently() {
         "a second Lookup tile keeps its fields"
     );
     assert_eq!(second.why(), &CannotShow::SecondLookup);
-    assert_eq!(screen.grids()[1].id, GridId("table-2".into()));
+    assert_eq!(
+        kind("look-2").spec().least,
+        Kind::Lookup.spec().least,
+        "the second Lookup must fit when the first one is removed"
+    );
+    assert_eq!(screen.grids()[1].id, GridId("second".into()));
     assert!(
         cells(grid).values().all(|count| *count == 1),
         "the load leaves no cell shared"
@@ -898,7 +886,7 @@ fn the_file_loads_leniently() {
 /// A file that does not parse says why and on which line; a file of another version is not read.
 #[test]
 fn a_file_that_does_not_parse_says_where() {
-    let error = read(b"{\n  \"version\": 1,\n  \"grids\": [ { \"id\": 3 ] }\n").unwrap_err();
+    let error = read(b"{\n  \"version\": 2,\n  \"grids\": [ { \"id\": 3 ] }\n").unwrap_err();
     assert_eq!(error.line, Some(3), "the parser's line is kept");
     assert!(error.reason.starts_with(char::is_uppercase), "{error:?}");
     assert!(error.reason.ends_with('.'), "{error:?}");
@@ -908,13 +896,35 @@ fn a_file_that_does_not_parse_says_where() {
     );
     assert!(error.reason.contains("“3”"), "curly quotes: {error:?}");
     assert!(error.words().starts_with("DM screen.json · line 3: "));
-    let newer = read(br#"{ "version": 3, "grids": [] }"#).unwrap_err();
-    assert_eq!(newer.line, None);
-    assert!(newer.reason.contains("version 3"));
-    // No grid at all: one empty grid.
-    let empty = read(br#"{ "version": 1, "grids": [] }"#).unwrap();
-    assert_eq!(empty.grids().len(), 1);
-    assert!(empty.grids()[0].tiles().is_empty());
+    for version in [1, 3] {
+        let file = format!(r#"{{ "version": {version}, "grids": [] }}"#);
+        let fault = read(file.as_bytes()).unwrap_err();
+        assert_eq!(fault.line, None);
+        assert!(fault.reason.contains(&format!("version {version}")));
+    }
+    let valid = r#"{ "version": 2, "grids": [
+        { "id": "table", "name": "Table", "tiles": [
+          { "id": "a", "col": 0, "row": 0, "cols": 4, "rows": 2, "tabs": [
+            { "id": "party", "kind": "party" }, { "id": "run", "kind": "run" }
+          ] },
+          { "id": "b", "col": 4, "row": 0, "cols": 4, "rows": 2, "tabs": [] }
+        ] },
+        { "id": "second", "name": "Table", "tiles": [] }
+    ] }"#;
+    read(valid.as_bytes()).unwrap();
+    for (from, to, reason) in [
+        (r#""col": 4"#, r#""col": 9"#, "invalid position"),
+        (r#""col": 4"#, r#""col": 3"#, "overlaps"),
+        (r#""rows": 2"#, r#""rows": 1"#, "too small"),
+        (r#""second""#, r#""table""#, "Two grids"),
+        (r#""b""#, r#""a""#, "same ID"),
+        (r#""id": "run""#, r#""id": "party""#, "two tabs"),
+    ] {
+        let broken = valid.replacen(from, to, 1);
+        let fault = read(broken.as_bytes()).unwrap_err();
+        assert!(fault.reason.contains(reason), "{fault:?}");
+    }
+    assert!(read(br#"{ "version": 2, "grids": [] }"#).is_err());
 }
 
 /// The built-in DM screen fills three columns with seven rows each. The same tabs and ids
@@ -994,7 +1004,7 @@ fn settings_come_from_one_place() {
     assert_eq!(settings(&kept(73)).row_height.px(), 72.0);
     assert_eq!(settings(&kept(75)).row_height.px(), 76.0);
     let screen = read(
-        br#"{ "version": 1, "grids": [ { "id": "a", "name": "A" }, { "id": "b", "name": "B" } ] }"#,
+        br#"{ "version": 2, "grids": [ { "id": "a", "name": "A" }, { "id": "b", "name": "B" } ] }"#,
     )
     .unwrap();
     let campaign = uuid::Uuid::from_u128(1);
@@ -1076,21 +1086,20 @@ fn tiles_keep_their_columns_in_a_narrow_viewport() {
     );
 }
 
-/// The entry tile's pins: read from the tile's JSON (a missing field is no pin, a field that is
-/// not a list of pins keeps the tile whole and says why), an entry pinned once, the tab shown
-/// found by its reference (a reference no longer pinned shows the first tab), the tabs round for
-/// Ctrl+Tab, the tab after a close, and the shown tab kept for each campaign, grid and tile.
+/// Each entry tab keeps its ID when another tab closes. A saved selection belongs
+/// to its campaign, grid and tile. A missing selection falls back to the first tab.
 #[test]
 fn pins_keep_their_order_and_the_tab_shown() {
     let screen = read(
-        br#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "e", "col": 0, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
-            "pins": [ { "entry": "srd:creature/goblin", "name": "Goblin" },
-                      { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" },
-                      { "entry": "srd:creature/goblin", "name": "Goblin again" } ] },
-          { "id": "none", "col": 4, "row": 0, "cols": 4, "rows": 6, "kind": "entries" },
-          { "id": "bad", "col": 8, "row": 0, "cols": 4, "rows": 6, "kind": "entries",
-            "pins": 3 } ] } ] }"#,
+        br#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "e", "col": 0, "row": 0, "cols": 4, "rows": 6, "tabs": [
+            { "id": "goblin", "kind": "entry", "pin": { "entry": "srd:creature/goblin", "name": "Goblin" } },
+            { "id": "mill", "kind": "entry", "pin": { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } }
+          ] },
+          { "id": "none", "col": 4, "row": 0, "cols": 4, "rows": 6, "tabs": [] },
+          { "id": "bad", "col": 8, "row": 0, "cols": 4, "rows": 6, "tabs": [
+            { "id": "bad", "kind": "entry", "pin": 3 }
+          ] } ] } ] }"#,
     )
     .unwrap();
     let grid = &screen.grids()[0];
@@ -1101,17 +1110,10 @@ fn pins_keep_their_order_and_the_tab_shown() {
         .iter()
         .map(|tab| tab.kind().title().to_string())
         .collect();
-    assert_eq!(
-        names,
-        ["Goblin", "Old Mill"],
-        "legacy pins migrate once in their original order"
-    );
-    assert!(
-        tile("none").tabs().as_slice().is_empty(),
-        "absent legacy pins leave an empty container"
-    );
+    assert_eq!(names, ["Goblin", "Old Mill"]);
+    assert!(tile("none").tabs().as_slice().is_empty());
     let Kind::Unknown(bad) = only_kind(tile("bad")) else {
-        panic!("pins that do not read keep the tile whole");
+        panic!("an unreadable pin keeps its tab whole");
     };
     assert!(
         matches!(bad.why(), CannotShow::Unreadable(_)),
@@ -1125,9 +1127,9 @@ fn pins_keep_their_order_and_the_tab_shown() {
         bad.words()
     );
     assert_eq!(
-        (bad.raw().get("kind"), bad.raw().get("pins")),
-        (Some(&"entries".into()), Some(&3.into())),
-        "pins that do not read: the tile is kept whole"
+        (bad.raw().get("kind"), bad.raw().get("pin")),
+        (Some(&"entry".into()), Some(&3.into())),
+        "an unreadable pin keeps its fields"
     );
     assert_eq!(tile("e").title(), Title::Kind("Entries".into()));
     let [goblin, mill] = entries.as_slice() else {
@@ -1175,13 +1177,13 @@ fn pins_keep_their_order_and_the_tab_shown() {
     let (a, b) = (GridId("a".into()), GridId("b".into()));
     let tile = TileId("e".into());
     let previous = serde_json::json!({ "tabs": { (campaign.to_string()): [
-        {"grid": "a", "tile": "e", "pin": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10"}
+        {"grid": "a", "tile": "e", "tab": "mill"}
     ] }});
     let mut kept: Kept = serde_json::from_value(previous).unwrap();
     assert_eq!(
         kept.tab(campaign, &a, &tile),
         Some(mill.id()),
-        "the saved legacy pin selects its migrated tab"
+        "the saved tab ID selects the mill"
     );
     kept.show_tab(campaign, &b, &tile, goblin.id().clone());
     assert_eq!(
@@ -1200,7 +1202,7 @@ fn pins_keep_their_order_and_the_tab_shown() {
         "another campaign has no saved selection"
     );
     let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
-    assert_eq!(saved, kept, "new IDs round-trip through the UI state");
+    assert_eq!(saved, kept, "tab IDs round-trip through the UI state");
     // One function resolves a reference: it counts the FILES that have the key or the id. A
     // key that two files have, or an id that two files have (a sync conflict's copy with other
     // numbers), names none of them; a pin of the entry is then by its own id while that is one
@@ -1317,9 +1319,9 @@ fn pins_keep_their_order_and_the_tab_shown() {
 /// rules, apart from what the built-in DM screen holds.
 fn two_tiles() -> Screen {
     read(
-        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+        br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] }
 ] } ] }"#,
     )
     .expect("the two tiles")
@@ -1329,11 +1331,11 @@ fn two_tiles() -> Screen {
 /// fixed grid, so a new built-in kind does not move these tests' tiles.
 fn three_tiles() -> Screen {
     read(
-        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" },
-  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "kind": "section",
-    "heading": "What happened" }
+        br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] },
+  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+    "heading": "What happened" }] }
 ] } ] }"#,
     )
     .expect("the three tiles")
@@ -1559,38 +1561,6 @@ fn each_tile_keeps_its_last_undo() {
     assert_eq!(fresh.undo(ticket), Undone::PutBack(Shows::Nothing));
     assert!(!file.exists(), "no file, as before the first act");
     assert_eq!(fresh.screen().unwrap().clone(), built_in());
-
-    // A warning belongs to the write that landed, including Undo's removal of the file.
-    let notices = |screen: &DmScreen| {
-        footer_of(screen)
-            .0
-            .join(" ")
-            .matches("did not confirm")
-            .count()
-    };
-    splat_campaign::file_batch::fail_folder_sync(true);
-    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
-    let saved = notices(&fresh);
-    let first = footer_of(&fresh).1.unwrap();
-    splat_campaign::file_batch::fail_folder_sync(false);
-    fresh.undo(first);
-    let cleared = notices(&fresh);
-    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
-    let second = footer_of(&fresh).1.unwrap();
-    splat_campaign::file_batch::fail_folder_sync(true);
-    fresh.undo(second);
-    splat_campaign::file_batch::fail_folder_sync(false);
-    assert_eq!(
-        (
-            saved,
-            cleared,
-            notices(&fresh),
-            footer_of(&fresh).1.is_none(),
-            file.exists()
-        ),
-        (1, 0, 1, true, false),
-        "Screen reports each completed write once and spends Undo"
-    );
 }
 
 /// A change from outside: a write over it refuses and keeps it, says so, and shows what the file
@@ -1784,7 +1754,7 @@ fn a_write_keeps_a_change_from_outside() {
     rename(&mut screen, "Night").unwrap();
     let good = fs::read(&path).unwrap();
     let held = screen.hold(shown_at(&screen, 0).grid_key()).unwrap();
-    fs::write(&path, br#"{ "version": 1, "grids": ["#).unwrap();
+    fs::write(&path, br#"{ "version": 2, "grids": ["#).unwrap();
     let Err(refused) = screen.commit(held, OnGrid::Rename("Dawn".into())) else {
         panic!("a commit over a file that does not parse is refused");
     };
@@ -1805,8 +1775,8 @@ fn a_write_keeps_a_change_from_outside() {
 }
 
 /// Every field this Splat does not know, at every level of generated files (the file's, a
-/// grid's, a known tile's, an entry tile's pin's, and every field of a tile of an unknown kind,
-/// also one whose id the load repaired), is still in the file with its value after any one act
+/// grid's, a known tile's, an entry tile's pin's, and every field of a tile of an unknown kind)
+/// is still in the file with its value after any one act
 /// and its write.
 #[test]
 fn a_write_keeps_every_field_this_splat_does_not_know() {
@@ -1814,30 +1784,22 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
     for seed in 1..=40_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let grids = 1 + dice.roll(3) as usize;
-        let mut file = json!({ "version": 1, "later_top": { "seed": seed }, "grids": [] });
+        let mut file = json!({ "version": 2, "later_top": { "seed": seed }, "grids": [] });
         for g in 0..grids {
             let mut tiles = Vec::new();
             for t in 0..1 + dice.roll(4) {
-                let kind = ["party", "run", "section", "due", "quick-actions", "entries"]
+                let kind = ["party", "run", "section", "due", "quick-actions", "entry"]
                     [dice.roll(6) as usize];
-                // Now and then two tiles of a grid share an id: the load repairs the second.
-                let id = if t == 0 || dice.roll(4) == 0 {
-                    "same".to_owned()
-                } else {
-                    format!("t{t}")
-                };
-                let mut tile = json!({
-                    "id": id, "col": (t % 3) * 4, "row": (t / 3) * 3, "cols": 4, "rows": 3,
-                    "kind": kind, "later_tile": format!("g{g}t{t}"),
-                });
+                let id = format!("t{t}");
+                let mut tab = json!({ "id": "view", "kind": kind, "later_tab": t });
                 if kind == "section" {
-                    tile["heading"] = json!(format!("H{g}{t}"));
-                    tile["later_list"] = json!([seed, t]);
+                    tab["heading"] = json!(format!("H{g}{t}"));
+                    tab["later_list"] = json!([seed, t]);
                 }
                 // A quick-action tile's chosen actions, in their order; now and then one that
                 // does not read, which keeps the whole tile as it is.
                 if kind == "quick-actions" {
-                    tile["actions"] = match dice.roll(4) {
+                    tab["actions"] = match dice.roll(4) {
                         0 => json!([{ "tracker": 3 }]),
                         _ => json!([
                             { "tracker": "seals", "for": format!("G{g}"), "label": "Take seal", "does": { "add": 1 } },
@@ -1845,13 +1807,16 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
                         ]),
                     };
                 }
-                if kind == "entries" {
-                    tile["pins"] = json!([{
+                if kind == "entry" {
+                    tab["pin"] = json!({
                         "entry": format!("srd:creature/c{g}{t}"), "name": "Goblin",
                         "later_pin": { "seed": seed },
-                    }]);
+                    });
                 }
-                tiles.push(tile);
+                tiles.push(json!({
+                    "id": id, "col": (t % 3) * 4, "row": (t / 3) * 3, "cols": 4, "rows": 3,
+                    "tabs": [tab], "later_tile": format!("g{g}t{t}"),
+                }));
             }
             file["grids"].as_array_mut().unwrap().push(json!({
                 "id": format!("g{g}"), "name": format!("Grid {g}"),
@@ -1881,9 +1846,7 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
             ),
             _ => {
                 let (key, tile) = shown.tiles().swap_remove(0);
-                let to = shown
-                    .grid
-                    .free_below(Place::new(0, 20, tile.place.span()).expect("inside"));
+                let to = Place::new(0, 20, tile.place.span()).expect("inside");
                 act(
                     &mut screen,
                     |_| key,
@@ -1924,38 +1887,14 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
             for tile in grid["tiles"].as_array().unwrap() {
                 let kept = tiles
                     .iter()
-                    .find(|kept| {
-                        kept["later_tile"] == tile["later_tile"]
-                            || kept["tabs"][0]["later_tile"] == tile["later_tile"]
-                    })
+                    .find(|kept| kept["later_tile"] == tile["later_tile"])
                     .unwrap_or_else(|| {
                         panic!("seed {seed}: the tile's field {}", tile["later_tile"])
                     });
-                let tabs = kept["tabs"]
-                    .as_array()
-                    .expect("the converted tile has a tab list");
-                let [content] = tabs.as_slice() else {
-                    panic!("seed {seed}: one converted tab");
-                };
-                if tile["kind"] == "entries" {
-                    assert_eq!(
-                        content["kind"], "entry",
-                        "each legacy pin has its own Entry tab"
-                    );
-                    assert_eq!(
-                        content["pin"], tile["pins"][0],
-                        "seed {seed}: the whole pin is preserved"
-                    );
-                } else {
-                    for field in ["kind", "heading", "later_list", "actions"] {
-                        assert_eq!(
-                            content.get(field),
-                            tile.get(field),
-                            "seed {seed}: preserved {field} of {}",
-                            tile["later_tile"]
-                        );
-                    }
-                }
+                assert_eq!(
+                    kept["tabs"], tile["tabs"],
+                    "seed {seed}: the whole tab survives, including its settings and pin"
+                );
             }
         }
     }
@@ -1986,9 +1925,9 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         .expect("a draft");
     fs::write(
         &path,
-        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "what-happened", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "section", "heading": "What happened", "later": 1 }
+        br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+          { "id": "what-happened", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "section", "heading": "What happened", "later": 1 }] }
         ] } ] }"#,
     )
     .unwrap();
@@ -2008,84 +1947,32 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     // Kept on, it holds the change: a second Save is the DM's knowing choice.
     assert!(draft.target_here());
     assert!(screen.commit_pending(&mut draft, unchanged()).is_ok());
-    // A hand edit that the lenient load repairs to the same tile (a row of `-1` loads at row 0)
-    // is still a change of what the file said: a draft begun before it is refused.
+    // An invalid edit blocks Save and keeps both the file and the open draft.
     let mut draft = screen
         .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
-    let before = screen.screen().unwrap().grids()[0].tiles().to_vec();
-    // The second Save above was the same settings, so the file is still the sync's text.
     let edited = fs::read_to_string(&path)
         .unwrap()
         .replace(r#""col": 4, "row": 0"#, r#""col": 4, "row": -1"#);
     fs::write(&path, &edited).unwrap();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        true,
-        &crate::state_context::StateContext::new(),
-    );
-    let places = |tiles: &[crate::screen::Tile]| {
-        tiles
-            .iter()
-            .map(|tile| (tile.id.clone(), tile.place))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        places(screen.screen().unwrap().grids()[0].tiles()),
-        places(&before),
-        "the load repairs the row to where it was"
-    );
+    screen.read_file();
     assert_eq!(
         screen.commit_pending(&mut draft, unchanged()),
-        Err(Reason::Changed),
-        "a draft begun before a repaired hand edit is refused"
+        Err(Reason::Unreadable)
     );
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        edited,
-        "and the edit stays"
-    );
-    // Splat's own write of the whole file puts the repaired tile in its own form: a draft of it
-    // begun before is not refused for that.
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
+    assert!(draft.target_here());
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    // After repair, moving a different tile does not invalidate the draft.
+    fs::write(&path, held).unwrap();
+    screen.read_file();
     let party = screen.hold(tile_key(&screen, "party")).expect("the party");
     assert_eq!(
         screen.commit(party, OnTile::Move { col: 0, row: 4 }).ok(),
         Some(Committed::Written)
     );
-    assert!(!fs::read_to_string(&path).unwrap().contains(r#""row": -1"#));
     assert_eq!(
         screen.commit_pending(&mut draft, unchanged()),
-        Ok(Committed::Unchanged),
-        "a draft is not refused for Splat's own write of its tile"
-    );
-    // A draft begun after that write, and a sync that puts the hand edit back before its Save:
-    // the file said other words for the tile, so the Save is refused and the edit stays.
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
-    let synced = fs::read_to_string(&path)
-        .unwrap()
-        .replace(r#""col":4,"row":0"#, r#""col":4,"row":-1"#);
-    fs::write(&path, &synced).unwrap();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        true,
-        &crate::state_context::StateContext::new(),
-    );
-    assert_eq!(
-        screen.commit_pending(&mut draft, unchanged()),
-        Err(Reason::Changed),
-        "a draft over words the file said again is refused"
-    );
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        synced,
-        "and the sync's words stay"
+        Ok(Committed::Unchanged)
     );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
     let mut draft = screen
@@ -2099,7 +1986,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     fs::write(
         &path,
-        br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [] } ] }"#,
+        br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [] } ] }"#,
     )
     .unwrap();
     screen.follow(
@@ -2212,69 +2099,6 @@ fn the_follow_asks_for_the_frame_that_reads() {
             &StateContext::new()
         ),
         "the window coming back reads at once"
-    );
-}
-
-#[test]
-fn opening_a_legacy_screen_advances_to_tab_ids() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(FILE);
-    fs::write(
-        &path,
-        br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
-        {"id":"pins","col":0,"row":0,"cols":4,"rows":4,"kind":"entries","pins":[
-            {"entry":"srd:creature/goblin","name":"Goblin"},
-            {"entry":"srd:creature/owl","name":"Owl"}]},
-        {"id":"bad","col":4,"row":0,"cols":4,"rows":4,"kind":"entries","pins":3,
-            "later":{"check":true}}]}]}"#,
-    )
-    .unwrap();
-    let mut screen = DmScreen::default();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        false,
-        &crate::state_context::StateContext::new(),
-    );
-    let mut written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(
-        written["version"], 2,
-        "opening the campaign advances its legacy file"
-    );
-    let ids: Vec<_> = written["grids"][0]["tiles"][0]["tabs"]
-        .as_array()
-        .expect("the converted tab list")
-        .iter()
-        .map(|tab| tab["id"].as_str().expect("a saved tab ID"))
-        .collect();
-    assert_eq!(
-        ids,
-        ["entry:srd:creature/goblin", "entry:srd:creature/owl"],
-        "legacy IDs encode the pin references in file order"
-    );
-    assert!(
-        matches!(
-            only_kind(screen.screen().unwrap().grids()[0].tile(&TileId("bad".into())).unwrap()),
-            Kind::Unknown(bad) if matches!(bad.why(), CannotShow::Unreadable(_))
-        ),
-        "a converted unreadable pin list keeps its parse error"
-    );
-    written["grids"][0]["tiles"][1]["tabs"][0]["pins"] = serde_json::json!([
-        {"entry":"srd:creature/wolf","name":"Wolf"}
-    ]);
-    fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
-    screen.read_file();
-    let repaired = screen.screen().unwrap().grids()[0]
-        .tile(&TileId("bad".into()))
-        .unwrap();
-    assert!(
-        matches!(only_kind(repaired), Kind::Entry(pin) if pin.name == "Wolf"),
-        "a corrected legacy pin list opens as entry tabs"
-    );
-    assert_eq!(
-        repaired.extra.get("later"),
-        Some(&serde_json::json!({"check":true})),
-        "a repaired entry tile keeps its other fields"
     );
 }
 

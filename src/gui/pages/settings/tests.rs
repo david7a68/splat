@@ -367,11 +367,9 @@ fn edit_details_discard_and_undo() {
     shell.press("end");
     shell.type_text(" Draft");
     assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
-    // The details form is a registered form: the rail names its draft, and closing asks first.
     assert!(shell.shows_text("Campaign details draft"));
-    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    assert!(shell.shows_text("Campaign details have unsaved changes."));
-    shell.click_through(&["Keep editing", "Discard"]);
+    assert!(shell.read_app(|app| app.unsaved_items().is_empty()));
+    shell.click("Discard");
     assert_eq!(
         shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
         first.name
@@ -586,33 +584,6 @@ fn remove_campaign_and_undo() {
     );
     assert_eq!(active(&mut shell), Some(third), "the later save stays");
     shell.update_app(|app| app.campaigns.open_campaign(first.id));
-    // Both the registration change and its exact-byte Undo can finish with a warning.
-    let warnings = |shell: &mut Shell| {
-        shell
-            .visible_words()
-            .filter(|line| line.contains("did not confirm"))
-            .count()
-    };
-    shell.click(&format!("id:campaign-more-{}", second.id));
-    splat_campaign::file_batch::fail_folder_sync(true);
-    shell.click("Remove from Splat");
-    splat_campaign::file_batch::fail_folder_sync(false);
-    let removed = warnings(&mut shell);
-    shell.click("Dismiss settings save warning");
-    let dismissed = warnings(&mut shell);
-    splat_campaign::file_batch::fail_folder_sync(true);
-    shell.click(&format!("Undo remove {}", second.name));
-    splat_campaign::file_batch::fail_folder_sync(false);
-    assert_eq!(
-        (
-            removed,
-            dismissed,
-            warnings(&mut shell),
-            order(&mut shell).contains(&second.id)
-        ),
-        (1, 0, 1, true),
-        "Settings reports each completed save once, including Undo"
-    );
     // A Campaign.md gone since the removal: Undo refuses, and makes no file.
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.click("Remove from Splat");
@@ -824,39 +795,10 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
         "local Add survives a missing remote"
     );
     shell.type_in("Campaign name", "Local work");
-    let mut shell = shell.reopen("local-first");
-    shell.click("id:rail-saved-drafts-trigger");
-    shell.press("end");
-    shell.capture("local-first__offline-imports__960x640");
-    shell.click("Review Import Salt Road · #9002");
-    shell.capture("local-first__review-import__960x640");
-    shell.click("Copy draft");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("Later import\nSea cliffs"),
-        "offline import keeps both fields"
-    );
-    shell.click("Discard draft");
-    shell.click("Close");
-    shell.click_through(&["id:rail-saved-drafts-trigger", "New campaign · Settings"]);
-    shell.replace_in("Campaign name", "Local work revised");
-    shell.click_through(&[
-        "id:rail-saved-drafts-trigger",
-        "Discarded drafts",
-        "Undo discard of Import Salt Road · #9002",
-    ]);
-    assert_eq!(
-        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
-        "Local work revised",
-        "import undo leaves local Add alone"
-    );
-    assert!(
-        shell.read_app(|app| app.campaigns.all().is_empty()),
-        "recovery never submits"
-    );
     shell.click("Clear");
-    remote_list(&mut shell);
-    shell.click_through(&["id:rail-saved-drafts-trigger", "Import Salt Road · #9002"]);
+    shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Road")]));
+    open_import_list(&mut shell);
+    shell.click("Add Salt Road from D&D Beyond");
     assert!(
         shell.read_app(|app| app.campaigns.form_words() == ("Later import", "Sea cliffs")),
         "matching remote resumes both words"
@@ -887,93 +829,6 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     assert!(shell.read_app(
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
-}
-
-/// An earlier Add and a remote import shared the global draft file with Library
-/// before their tuples gained the path origin and remote display name.
-#[test]
-fn older_campaign_drafts_keep_their_neighbours_without_an_open_campaign() {
-    const NAME: &str = "earlier-campaign-drafts";
-    let mut shell = Shell::small(NAME, Seed::Empty);
-    let size = shell.size();
-    let path = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
-    shell.update_app(|app| app.library.set_package_name("My maps"));
-    assert!(shell.close_window());
-    let mut file: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    file["entries"]["campaign-add"] = serde_json::json!(["The ford", "My local folder"]);
-    file["entries"]["campaign-import"] =
-        serde_json::json!({"9002": ["Salt Road", "Sea cliffs"], "42": ["", "Private path"]});
-    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
-
-    let mut shell = shell.restart_after_close(NAME, size);
-    shell.click("id:rail-saved-drafts-trigger");
-    shell.expect_unclipped("Review Import #42");
-    shell.click("Review Import Salt Road · #9002");
-    shell.click("Copy draft");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("Salt Road\nSea cliffs"),
-        "the earlier import keeps its name and folder"
-    );
-    shell.click_through(&[
-        "Discard draft",
-        "Close",
-        "id:rail-saved-drafts-trigger",
-        "Resume Package draft",
-    ]);
-    shell.click("id:library-package-name");
-    shell.press("ctrl-a ctrl-c");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("My maps"),
-        "import discard preserves the Library form"
-    );
-    shell.replace_in("id:library-package-name", "My maps revised");
-    shell.click_through(&["id:rail-saved-drafts-trigger", "New campaign · Settings"]);
-    shell.replace_in("Campaign name", "The west ford");
-    assert_eq!(
-        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
-        "My local folder",
-        "a folder with no recorded origin stays fixed"
-    );
-    shell.click_through(&[
-        "id:rail-saved-drafts-trigger",
-        "Discarded drafts",
-        "Undo discard of Import Salt Road · #9002",
-    ]);
-    let mut shell = shell.reopen(NAME);
-    assert_eq!(
-        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
-        "The west ford",
-        "import Undo preserves the local edit through restart"
-    );
-    assert_eq!(
-        shell.update_app(|app| app.library.package_form_view(&app.campaigns).name),
-        "My maps revised",
-        "import Undo preserves the new package name through restart"
-    );
-    shell.click_through(&[
-        "id:rail-saved-drafts-trigger",
-        "Review Import Salt Road · #9002",
-        "Copy draft",
-    ]);
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("Salt Road\nSea cliffs"),
-        "the restored import can still be reviewed after a restart"
-    );
-    shell.click_through(&[
-        "Close",
-        "id:rail-saved-drafts-trigger",
-        "Review Import #42",
-        "Copy draft",
-    ]);
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("\nPrivate path"),
-        "the other import keeps its empty name and original folder"
-    );
 }
 
 #[test]
@@ -1052,38 +907,6 @@ fn campaign_and_account_layout() {
     assert_eq!(
         sizes.desktop.1, sizes.full_4k.1,
         "the form stops at a readable width"
-    );
-}
-
-#[test]
-fn a_save_warning_leaves_room_for_the_page() {
-    let sizes = crate::gui::harness::layout(
-        "settings-save-warning",
-        Seed::Campaign,
-        |shell| {
-            shell.click("Settings");
-            splat_campaign::file_batch::fail_folder_sync(true);
-            shell.update_app(|app| app.campaigns.choose(None));
-            splat_campaign::file_batch::fail_folder_sync(false);
-        },
-        |shell| {
-            let top = shell
-                .expect_unclipped("Dismiss settings save warning")
-                .top();
-            shell.click("Retry save");
-            shell.expect_no_target(
-                "Dismiss settings save warning",
-                "retry confirmed this write",
-            );
-            top
-        },
-    );
-    assert!(
-        sizes.minimum < sizes.narrow
-            && sizes.compact < sizes.desktop
-            && sizes.desktop < sizes.tall
-            && sizes.tall <= sizes.full_4k,
-        "the page gains height above the save warning"
     );
 }
 

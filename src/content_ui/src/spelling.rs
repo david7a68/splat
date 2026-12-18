@@ -203,7 +203,7 @@ impl File {
         true
     }
 
-    /// None takes back the last addition. Return any refusal or sync warning for display.
+    /// None takes back the last addition. Return any refusal for display.
     pub fn change(&mut self, add: Option<&str>) -> Option<String> {
         let before = match &self.read {
             Ok(text) => text,
@@ -226,22 +226,21 @@ impl File {
             };
             match FileAct::write_with(vec![change], |_| file_batch::Action::Write) {
                 Ok(act) => {
-                    let warning = act.warning().map(str::to_owned);
                     self.undo = Some((word.to_owned(), act));
                     self.read = Ok(Some(text));
                     self.index();
-                    warning
+                    None
                 }
                 Err(reason) => Some(reason),
             }
         } else {
             let (_, act) = self.undo.as_ref()?;
             match act.undo() {
-                Ok(warning) => {
+                Ok(()) => {
                     self.read = Ok(act.files()[0].before.clone());
                     self.undo = None;
                     self.index();
-                    warning
+                    None
                 }
                 Err(reason) => Some(reason),
             }

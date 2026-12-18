@@ -1,7 +1,7 @@
 //! The views in a tile, in display order. Only this module can make a tab or resolve a
 //! selection. An old preference can survive a file change, but a selected tab is always a
 //! member of the current list.
-use super::{Kind, PinRef, Span};
+use super::{Kind, Span};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -13,11 +13,6 @@ pub struct TabId(String);
 impl TabId {
     pub(super) fn new() -> Self {
         Self(crate::hermetic::new_uuid().to_string())
-    }
-
-    // A machine can read an old selection after another machine synced the converted file.
-    pub(super) fn legacy_entry(reference: &PinRef) -> Self {
-        Self(format!("entry:{}", reference.as_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -80,17 +75,27 @@ pub enum TabMove {
 
 impl Tabs {
     pub(super) fn single(kind: Kind) -> Self {
-        Self::from_fields([("view".to_owned(), kind, Map::new())])
+        Self::from_fields([("view".to_owned(), kind, Map::new())]).expect("one tab")
     }
 
     pub(super) fn from_fields(
         tabs: impl IntoIterator<Item = (String, Kind, Map<String, Value>)>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let mut list = Self::default();
         for (id, kind, extra) in tabs {
-            list.push_named(id, kind, extra);
+            if id.trim().is_empty() {
+                return Err("has a tab without an ID.".to_owned());
+            }
+            if list.0.iter().any(|tab| tab.id.0 == id) {
+                return Err(format!("has two tabs with the ID “{id}”."));
+            }
+            Arc::make_mut(&mut list.0).push(Tab {
+                id: TabId(id),
+                kind,
+                extra,
+            });
         }
-        list
+        Ok(list)
     }
 
     pub fn as_slice(&self) -> &[Tab] {
@@ -111,18 +116,10 @@ impl Tabs {
     }
 
     pub(super) fn push(&mut self, id: TabId, kind: Kind) -> TabId {
-        self.push_named(id.0, kind, Map::new())
-    }
-
-    fn push_named(&mut self, id: String, kind: Kind, extra: Map<String, Value>) -> TabId {
-        let id = super::file::unique(id, self.0.len(), |id| {
-            self.0.iter().any(|tab| tab.id.0 == id)
-        });
-        let id = TabId(id);
         Arc::make_mut(&mut self.0).push(Tab {
             id: id.clone(),
             kind,
-            extra,
+            extra: Map::new(),
         });
         id
     }

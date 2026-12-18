@@ -28,6 +28,8 @@ file times and the path under `.devenv/` stays the same.
 
 ## Check a change
 
+Use [responsibility and data integrity](data-integrity.md) to choose what to test and where.
+
 Use the [dependency trace in AGENTS.md](../AGENTS.md#choose-code-checks) to
 select checks for the proposed merge source. For prose with no effect on code
 or its inputs, review the text, links and commands as applicable.

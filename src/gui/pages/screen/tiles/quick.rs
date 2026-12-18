@@ -1,7 +1,7 @@
 //! The quick-action tile, `Quick actions`: the quick actions chosen in its settings
 //! (`screen::QuickActions`, each by its `trackers::ActionRef`), in the settings' order, as
 //! secondary buttons that wrap. Each chosen reference resolves by one function
-//! (`QuickActions::resolve`) to one action, several, or none; only one action is a button. A
+//! (`QuickActions::resolve`) to a matching action or none. Only a match is a button. A
 //! press and a digit give the trackers the reference itself (`Trackers::press_quick`), never a
 //! place: an action that asks opens its amount field in the button's place, in this tile only
 //! (`AskedIn::Tile`), with the action's name before it; any other is pressed as Trackers presses
@@ -13,8 +13,7 @@
 //! digit then; a digit typed in a field is the field's (`keys::key_down`), and while any amount
 //! field is open no digit presses anything. A hidden tab parks a changed amount. Reopening
 //! that action resumes the field without recording a press. A chosen action no longer in play keeps its place as
-//! its name, muted, and its digit does nothing; one whose label now names two actions says so,
-//! and presses neither. The file keeps both references. With none chosen:
+//! its name, muted, and its digit does nothing. The file keeps the reference. With none chosen:
 //! `No quick actions chosen`.
 //!
 //! **Nine at most.** A tile holds nine actions, one for each digit key (`screen::Nine`), so a
@@ -34,7 +33,6 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::pages::trackers::{self, measure};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::resolved::Resolved;
 use crate::screen::{Nine, QUICK_FULL, QuickActions, TabKey};
 use crate::trackers::ActionRef;
 use crate::trackers::view::{ActOn, QuickAction};
@@ -63,11 +61,10 @@ pub(crate) struct Chosen {
     owns_newest: bool,
 }
 
-/// One chosen action: its reference, what it names now, and its words (with what it does when
-/// its label names two actions).
+/// A chosen action and the current definition, if it still matches.
 struct Slot {
     reference: ActionRef,
-    resolved: Resolved<QuickAction>,
+    resolved: Option<QuickAction>,
     words: String,
 }
 
@@ -139,11 +136,9 @@ fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chose
         .as_slice()
         .iter()
         .map(|reference| {
-            let resolved = owned(QuickActions::resolve(reference, &actions));
-            let action = resolved.one();
+            let action = QuickActions::resolve(reference, &actions);
             let asks = action.is_some_and(|action| action.asks);
-            let marked = same_label(&actions, reference).nth(1).is_some();
-            let mut words = reference.button_words(marked, asks);
+            let mut words = reference.button_words(asks);
             if let Some(action) = action
                 && quick.held().as_slice().iter().any(|other| {
                     other.tracker != reference.tracker && other.label == reference.label
@@ -153,61 +148,31 @@ fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chose
             }
             Slot {
                 reference: reference.clone(),
-                resolved,
+                resolved: action.cloned(),
                 words,
             }
         })
         .collect();
-    // The newest act is this tile's when its reference is one of the tile's that names one
-    // action; an act read from the ledger names its label only, so it is the tile's when that
-    // label names one action.
-    let newest = match trackers.newest_on() {
-        Some(ActOn::Pressed(reference)) => Some(reference),
-        Some(ActOn::Named {
-            tracker,
-            line,
-            label,
-        }) => {
-            let named = ActionRef {
-                tracker,
-                line,
-                label,
-                does: Default::default(),
-            };
-            let mut matches = same_label(&actions, &named);
-            match (matches.next(), matches.next()) {
-                (Some(one), None) => Some(one.reference.clone()),
-                _ => None,
+    // Only a live slot owns a result. A press in this window also knows its effect.
+    let newest = trackers.newest_on();
+    let owns_newest = slots.iter().any(|slot| {
+        let reference = &slot.reference;
+        slot.resolved.is_some()
+            && match &newest {
+                Some(ActOn::Pressed(pressed)) => reference == pressed,
+                Some(ActOn::Named {
+                    tracker,
+                    line,
+                    label,
+                }) => {
+                    &reference.tracker == tracker
+                        && &reference.line == line
+                        && &reference.label == label
+                }
+                Some(ActOn::Notice) | None => false,
             }
-        }
-        Some(ActOn::Notice) | None => None,
-    };
-    let owns_newest = newest.is_some_and(|newest| {
-        slots
-            .iter()
-            .any(|slot| slot.reference == newest && slot.resolved.one().is_some())
     });
     Chosen { slots, owns_newest }
-}
-
-/// The actions of `reference`'s tracker and line with its label, whatever they do.
-fn same_label<'a>(
-    actions: &'a [QuickAction],
-    reference: &'a ActionRef,
-) -> impl Iterator<Item = &'a QuickAction> + 'a {
-    actions.iter().filter(move |action| {
-        action.reference.tracker == reference.tracker
-            && action.reference.line == reference.line
-            && action.reference.label == reference.label
-    })
-}
-
-fn owned(resolved: Resolved<&QuickAction>) -> Resolved<QuickAction> {
-    match resolved {
-        Resolved::One(action) => Resolved::One(action.clone()),
-        Resolved::Many(actions) => Resolved::Many(actions.into_iter().cloned().collect()),
-        Resolved::None => Resolved::None,
-    }
 }
 
 #[cfg(test)]
@@ -227,8 +192,7 @@ pub(super) fn owns_newest(
     chosen(root, quick, key, cx).owns_newest
 }
 
-/// A chosen action that is no button now, by name, muted: no longer in play, or a label that
-/// names two actions.
+/// Show a missing action in its slot without a button.
 fn not_a_button(words: String) -> AnyElement {
     div()
         .min_h(Density::Read.control())
@@ -351,21 +315,12 @@ pub(super) fn view(
             ));
             continue;
         }
-        let reserved = match &slot.resolved {
-            Resolved::One(action) => action.asks.then(|| measure::amount_slot(window, &words)),
-            Resolved::Many(_) => {
-                wrong.push(format!("More than one action is named “{words}”."));
-                buttons.push(not_a_button(format!(
-                    "{words} (more than one action has this name)"
-                )));
-                continue;
-            }
-            Resolved::None => {
-                wrong.push(format!("“{words}” is not in play."));
-                buttons.push(not_a_button(format!("{words} (not in play)")));
-                continue;
-            }
+        let Some(action) = &slot.resolved else {
+            wrong.push(format!("“{words}” is not in play."));
+            buttons.push(not_a_button(format!("{words} (not in play)")));
+            continue;
         };
+        let reserved = action.asks.then(|| measure::amount_slot(window, &words));
         let words = if root.app.trackers.can_resume(&asker, &slot.reference) {
             format!("Resume {words}")
         } else {
@@ -376,11 +331,7 @@ pub(super) fn view(
             Some(digit) if !paused => format!("{words} ({digit})"),
             _ => words.clone(),
         };
-        if let Some(effect) = slot
-            .resolved
-            .one()
-            .and_then(|action| action.effects.as_ref())
-        {
+        if let Some(effect) = &action.effects {
             hint = format!("{hint} · {effect}");
         }
         let (pressed, by) = (slot.reference.clone(), asker.clone());
@@ -456,7 +407,7 @@ pub(super) fn view(
 }
 
 /// A digit 1 to 9 presses chosen action N while the tile has the keyboard. One that is no button
-/// now (not in play, or a label of two actions) does nothing, and so does every digit while an
+/// now does nothing, and so does every digit while an
 /// amount field is open in any view.
 pub(super) fn key(
     root: &mut SplatRoot,
@@ -475,7 +426,7 @@ pub(super) fn key(
     if let Some(slot) = chosen
         .slots
         .get(n - 1)
-        .filter(|slot| slot.resolved.one().is_some())
+        .filter(|slot| slot.resolved.is_some())
     {
         // A key acts on the page as it is at the key, as every key of the page does.
         let asker = root.app.trackers.asker(super::asked_in(held));
@@ -493,7 +444,7 @@ pub(super) fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    // The trackers keep their list of actions, with each one's mark, for each revision
+    // The trackers keep their list of actions for each revision
     // (`Trackers::quick_actions`); the chosen ones the DM ticked by hand are a small list.
     let actions = root.app.trackers.quick_actions();
     let mut boxes: Vec<(ActionRef, String, Option<String>)> = actions
@@ -503,7 +454,7 @@ pub(super) fn form(
                 action.reference.clone(),
                 format!(
                     "{} · {}",
-                    action.reference.button_words(action.marked, action.asks),
+                    action.reference.button_words(action.asks),
                     action.tracker
                 ),
                 action.effects.clone(),
@@ -511,23 +462,12 @@ pub(super) fn form(
         })
         .collect();
     for chosen in draft.chosen.as_slice() {
-        match QuickActions::resolve(chosen, &actions) {
-            Resolved::One(_) => {}
-            Resolved::Many(_) => boxes.push((
+        if QuickActions::resolve(chosen, &actions).is_none() {
+            boxes.push((
                 chosen.clone(),
-                format!(
-                    "{} (more than one action has this name)",
-                    chosen.words(true)
-                ),
+                format!("{} (not in play)", chosen.words()),
                 None,
-            )),
-            Resolved::None => {
-                boxes.push((
-                    chosen.clone(),
-                    format!("{} (not in play)", chosen.words(false)),
-                    None,
-                ));
-            }
+            ));
         }
     }
     let mut column = kit::v_flex().gap(XS).child(kit::help(

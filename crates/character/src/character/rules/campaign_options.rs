@@ -69,11 +69,12 @@ fn add_option(rules: &mut Rules<'_>, option_id: &str, spec: &OptionRule) -> Resu
             "outputs": ["grants", "state_changes"], "events": ["rule.invoked", "rule.completed"],
             "capabilities": ["declarative_rule_parameters", "character_grants"]}]
     });
-    let mut report = empty_report();
-    report.gaps = spec.conversion_gaps.clone();
-    report.engine_gaps.push(implementation);
-    report.required_inputs = spec.required_inputs.clone();
-    put_coverage(&mut fields, report)?;
+    write_coverage(
+        &mut fields,
+        spec.conversion_gaps.clone(),
+        vec![implementation],
+        spec.required_inputs.clone(),
+    )?;
     rules.notes.insert(id, note(
         format!("Definitions/{}/Rules/{id}.md", rules.record.definition.splat_id), fields,
         &format!("# {}\n\nSource option `{option_id}`; family `{}`, stage {}. Granted only while selected. Supplied character totals already include provider modifiers. Simulation support is separate.", spec.name, spec.family, spec.stage),

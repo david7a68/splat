@@ -1519,6 +1519,13 @@ fn the_switcher_changes_the_campaign() {
         [false, true, false, true, false, true],
         "the campaign switch waits for each unsent session field"
     );
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
+        Some("Winter".to_owned())
+    );
+    shell.click("Template name");
+    shell.press("ctrl-a backspace");
+    assert!(!locked(&mut shell));
     shell.update_and_notify(|root| root.checkpoint());
     shell.click_through(&["id:active-campaign", "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
@@ -1527,14 +1534,6 @@ fn the_switcher_changes_the_campaign() {
         shell.read_app(|app| app.campaigns.active_id()),
         Some(original)
     );
-    shell.click("Template draft");
-    assert_eq!(
-        shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
-        Some("Winter".to_owned())
-    );
-    shell.click("Template name");
-    shell.press("ctrl-a backspace");
-    assert!(!locked(&mut shell));
     shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");
     shell.click("Library");
@@ -3742,22 +3741,26 @@ fn discard_and_close_leaves_the_file() {
         "a reopened warning needs a fresh decision"
     );
     shell.press("escape");
-    // Saving the Library alone would lose the name typed on another page.
     shell.click("id:nav-Session");
-    shell.click("Templates");
-    shell.click("New template");
+    shell.click("New session");
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     // A pending edit arrives while the same warning is open. Only its contents change.
     let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.gv_set_new_template_name("A winter night"));
+    shell.update_and_notify(|root| {
+        use crate::sessions::page::gpui_facade::FormField;
+        root.app
+            .sessions
+            .gv_form_set(FormField::Title, "A winter night");
+        root.app.sessions.gv_form_set(FormField::Date, "2026-");
+    });
     assert!(
         !shell.update(|root, _, _| library_only.discard(root)),
-        "approval for the Library alone must not discard a later template"
+        "approval for the Library alone must not discard a later session"
     );
     assert!(
         shell.bounds("Save and close").is_none(),
-        "a Library save cannot also create a new template"
+        "a Library save cannot also create an incomplete session"
     );
     assert!(
         shell.click_to_close("Close and lose changes"),

@@ -32,10 +32,8 @@ required implementations. It is reserved for headings, vocabulary and advice
 without mechanical behavior. The engine-gap set equals
 `splat_requires_mechanics`; each declared implementation must occur in it.
 
-Legacy `splat_clauses` records `{key, text, sha256, status}` remain readable and
-validated when present. Generated notes omit this duplicated source text. The
-source excerpt appears once in the body; the inventory binds its file hash to
-the pinned source. Typed fields carry behavior, never source prose.
+The source excerpt appears once in the body. The inventory binds its file hash
+to the pinned source. Typed fields define the behavior.
 
 ## Typed rule interfaces
 

@@ -2461,7 +2461,12 @@ mod tests {
                 5
             );
             let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+            // In the second run the checkpoint records Combat sync off.
+            if first == b {
+                party.sync_off.insert(campaign.id);
+            }
             party.recover(&mut drafts);
+            party.sync_off.remove(&campaign.id);
             party.request_combat_sync(false);
             let review = party.stopping.as_ref().unwrap();
             assert_eq!(review.changes.len(), 2);
@@ -2541,18 +2546,6 @@ mod tests {
             // Reopen the snapshot from before either reply. Both sheets still
             // have their old values. Even a writable sheet needs a decision.
             drafts.restart();
-            if first == b {
-                // Older copies could stop just one sheet. Either stop becomes
-                // a stop for both, including the one chosen at startup.
-                let editor = splat_content::recovery::Editor::default();
-                let (claim, old) = drafts
-                    .claim::<Vec<Value>>(&editor, splat_content::recovery::Kind::PARTY_SHEET_EDITS);
-                let mut old = old.unwrap();
-                assert_eq!(old.len(), 2);
-                old[1]["stopped"] = true.into();
-                claim.update(&mut drafts, old);
-                drafts.restart();
-            }
             party.recover(&mut drafts);
             for id in [a, b] {
                 let remote = simulated_sheet(id.parse().unwrap(), 62, 2, id == a);
@@ -2820,7 +2813,7 @@ mod tests {
             bodies(mutations(&r, "conditions", &json!({"12":null,"4":2})).unwrap()),
             bodies(changes)
         );
-        // A run saved by an older build holds its fields in sorted order, not the sheet's.
+        // JSON field order does not affect the mutation.
         assert!(mutations(&r, "death", &json!({"failCount": 1, "successCount": 0})).is_ok());
         assert!(mutations(&r, "conditions", &json!({"4":7})).is_err());
     }
@@ -3240,7 +3233,7 @@ mod tests {
         );
         // The sheet works maximums out itself, so the stat block's numbers are not limits.
         assert!(mutations(&r, "item/8", &wand(1, 8)).is_ok());
-        // A run saved by an older build holds its fields in sorted order, not the sheet's.
+        // JSON field order does not affect the mutation.
         assert!(mutations(&r, "item/8", &json!({"charges": 8, "id": 8, "quantity": 1})).is_ok());
         let summon = json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0});
         assert!(mutations(&r, "creature/9", &summon).is_ok());

@@ -1726,7 +1726,7 @@ fn library_file_fault() {
 #[test]
 fn package_manifest_broken() {
     let mut shell = Shell::new("package-manifest-broken", Seed::Campaign);
-    let manifest = package_folder(&mut shell).join("Module.md");
+    let manifest = package_folder(&mut shell).join("Package.md");
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
@@ -1753,7 +1753,7 @@ fn package_manifest_broken() {
     scope(&mut shell, "All sources");
     shell.click("1 file needs fixing");
     let issue = crate::gui::kit::probe::unique_name(|name| {
-        name.contains("Module.md: Line ") && name.contains("opens a list")
+        name.contains("Package.md: Line ") && name.contains("opens a list")
     })
     .expect("the menu names the file and the correction");
     shell.click(&issue);
@@ -3222,7 +3222,7 @@ fn package_about() {
         "Save clears the mark"
     );
     shell.click("Read");
-    let path = folder.join("Module.md");
+    let path = folder.join("Package.md");
     let manifest = std::fs::read_to_string(&path).unwrap();
     assert!(
         manifest.contains("splat_name: Emberfall Watch")
@@ -3268,42 +3268,43 @@ fn package_about() {
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
-    shell.click("Replace with a basic Module.md");
+    shell.click("Replace with a basic Package.md");
     shell.expect_campaign_content();
     assert!(
-        shell.has_target("Undo write Module.md"),
+        shell.has_target("Undo write Package.md"),
         "{:?}",
         names_starting("Undo")
     );
     assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
-    assert!(
-        !folder.join("Package.md").exists(),
-        "the file keeps its name"
+    assert_eq!(
+        crate::library::local_module(&folder).unwrap().name,
+        "Emberfall Watch",
+        "the folder still has exactly one manifest"
     );
     assert!(
-        shell.has_text(|text| text.starts_with("Emberfall Watch: Module.md was written again.")),
+        shell.has_text(|text| text.starts_with("Emberfall Watch: Package.md was written again.")),
         "the campaign lays out the write's result"
     );
-    shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
+    shell.capture("package-about__06-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
-    shell.click("Undo write Module.md");
+    shell.click("Undo write Package.md");
     shell.expect_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     shell.click("Open in Library");
     loaded(&mut shell);
-    shell.click("Replace with a basic Module.md");
+    shell.click("Replace with a basic Package.md");
     loaded(&mut shell);
     assert!(
-        shell.has_target("Undo write Module.md"),
+        shell.has_target("Undo write Package.md"),
         "{:?}",
         names_starting("Undo")
     );
     assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
     assert!(
-        reader_shows(&mut shell, "Module.md was written again."),
+        reader_shows(&mut shell, "Package.md was written again."),
         "the Library lays out the write's result"
     );
-    shell.capture("package-about__07-legacy-manifest-replaced-in-library__1200x800");
+    shell.capture("package-about__07-manifest-replaced-in-library__1200x800");
     // 08: the write's Undo stays while Save refuses an invalid draft, beside its reason.
     if !shell.library_source_open() {
         shell.click("Edit Markdown");
@@ -3313,13 +3314,13 @@ fn package_about() {
     assert_ne!(invalid, written);
     shell.update_app(move |app| app.library.edit_draft(&invalid));
     assert!(shell.library_dirty());
-    assert!(shell.has_target("Undo write Module.md"));
+    assert!(shell.has_target("Undo write Package.md"));
     // The reason stays at the save row. The earlier write still has its own Undo below the editor.
     let editor = shell.expect_unclipped("Markdown editor");
     let seen = |shell: &mut Shell, words: &str| shell.text_bounds(|text| text == words);
     let written = seen(
         &mut shell,
-        "Module.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
+        "Package.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
     );
     let refusal = seen(&mut shell, "Line 4 opens a list with [ that never closes.");
     assert!(
@@ -3335,7 +3336,7 @@ fn package_about() {
     assert!(!shell.library_dirty());
     let undos = names_starting("Undo");
     assert!(
-        undos.iter().any(|name| name == "Undo write Module.md")
+        undos.iter().any(|name| name == "Undo write Package.md")
             && undos.iter().any(|name| name.starts_with("Undo discard")),
         "{undos:?}"
     );
@@ -5767,13 +5768,13 @@ fn copy_retries() {
     let chosen = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
     shell.click("Choose for this campaign");
     submit(&mut shell, &chosen);
-    let owner = package.join("Module.md");
+    let owner = package.join("Package.md");
     let valid = std::fs::read(&owner).unwrap();
     std::fs::write(&owner, invalid).unwrap();
     shell.click("Copy");
     assert!(!file.exists(), "a broken package manifest blocks Copy");
     assert!(
-        shell.has_text(|words| words.contains("Module.md")),
+        shell.has_text(|words| words.contains("Package.md")),
         "identify the damaged manifest"
     );
     std::fs::remove_file(&broken).unwrap();
@@ -6053,7 +6054,7 @@ fn package_folder_copied() {
             <= shell.expect_unclipped("Register as a new package").top()
     );
     shell.capture("package-folder-copied__01-copied-package-names-duplicate-identity__1200x800");
-    let before = std::fs::read(copied.join("Module.md")).unwrap();
+    let before = std::fs::read(copied.join("Package.md")).unwrap();
     let ids_of = |folder: &std::path::Path| {
         let (entries, _) = splat::content::read_directory(folder).unwrap();
         let mut ids: Vec<_> = entries
@@ -6091,7 +6092,7 @@ fn package_folder_copied() {
     assert!(shell.has_target("Register as a new package"));
     assert!(!shell.has_target("New package name"));
     assert_eq!(modules(&mut shell), 1);
-    assert_eq!(std::fs::read(copied.join("Module.md")).unwrap(), before);
+    assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     assert!(shown(&mut shell, "This folder is a copy of Ashen Marches."));
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
     // 06: registered, not chosen: Library lists both packages' wolves.
@@ -6278,7 +6279,7 @@ fn package_folder_copied() {
     shell.click("Undo package registration");
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1);
-    assert_eq!(std::fs::read(copied.join("Module.md")).unwrap(), before);
+    assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     assert!(!shell.has_target("Undo package registration"));
     // Every path and every byte, both ways: no file changed, lost or added.
     let back = notes();
@@ -6302,7 +6303,7 @@ fn package_folder_copied() {
         ],
     )
     .unwrap();
-    std::fs::write(copied.join("Module.md"), hand_edit).unwrap();
+    std::fs::write(copied.join("Package.md"), hand_edit).unwrap();
     let module = crate::library::local_module(&copied).unwrap();
     shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
     loaded(&mut shell);

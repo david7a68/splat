@@ -81,110 +81,100 @@ fn finished_in(content: &mut CampaignContent, checked: Checked, active: Option<U
 
 #[test]
 fn iter8_e_campaign_deleted_manifest_action_does_not_guess_a_filename() {
-    for filename in ["Package.md", "Module.md"] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("campaign");
-        fs::create_dir(&root).unwrap();
-        let active = campaign(&root);
-        let package = temp.path().join("package");
-        fs::create_dir(&package).unwrap();
-        fs::write(
-            package.join("Package.md"),
-            crate::library::note_text("Test", "package", Some("test")),
-        )
-        .unwrap();
-        let module = crate::library::local_module(&package).unwrap();
-        if filename == "Module.md" {
-            fs::rename(module.path.join("Package.md"), module.path.join(filename)).unwrap();
-        }
-        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
-        campaigns.register_module(module.clone()).unwrap();
-        let mut empty = CampaignContent {
-            active: Some(active.clone()),
-            snapshot: Some(
-                load_snapshot(&active, std::slice::from_ref(&module))
-                    .1
-                    .unwrap(),
-            ),
-            ..Default::default()
-        };
-        empty.select_package(module.id);
-        let row = |page: &CampaignContent| {
-            page.package_rows(&campaigns)
-                .into_iter()
-                .find(|row| row.id == module.id)
-                .unwrap()
-        };
-        assert_eq!(empty.package_view().unwrap().count, 0);
-        assert!(!row(&empty).checked);
-        empty.toggle_package(active.id, module.id, true);
-        assert!(row(&empty).checked);
-        assert_eq!(row(&empty).detail, "Future additions included");
-        empty.toggle_package(active.id, module.id, false);
-        assert!(!row(&empty).checked);
-        fs::remove_file(module.path.join(filename)).unwrap();
-        let malformed = temp.path().join("unreadable");
-        let bad = crate::library::create_module(&malformed, "Test", "malformed").unwrap();
-        campaigns.register_module(bad.clone()).unwrap();
-        fs::write(
-            malformed.join("Package.md"),
-            "---\nsplat_schema: 2\nsplat_id: [\n---\n",
-        )
-        .unwrap();
-        let missing = module.id;
-        let invalid = bad.id;
-        let content = CampaignContent {
-            snapshot: Some(load_snapshot(&active, &[module, bad]).1.unwrap()),
-            ..Default::default()
-        };
-        // Round 26 FD1: the page's footer says the warnings; the package list's rows follow.
-        let mut messages = design::outcome::Messages::new();
-        let unavailable = content.package_warnings_of(&campaigns).unavailable;
-        content.package_messages(&mut messages, &campaigns, &unavailable);
-        let lines = messages.into_plain();
-        let rows = content.package_rows(&campaigns);
-        let mark = |id| rows.iter().find(|row| row.id == id).unwrap().mark;
-        assert_eq!(
-            mark(missing),
-            Some((design::Tone::Warning, "Manifest deleted"))
-        );
-        assert_eq!(
-            mark(invalid),
-            Some((design::Tone::Error, "Manifest cannot be read"))
-        );
-        let rendered = lines
-            .iter()
-            .flat_map(|line| {
-                std::iter::once(line.words.clone())
-                    .chain(line.help.iter().cloned())
-                    .chain(line.choices.iter().map(|choice| choice.words.clone()))
-            })
-            .chain(rows.iter().flat_map(|row| {
-                [
-                    row.name.clone(),
-                    row.detail.clone(),
-                    row.mark
-                        .map(|(_, words)| words.to_owned())
-                        .unwrap_or_default(),
-                    row.note.clone().unwrap_or_default(),
-                ]
-            }))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(rendered.contains("Write the manifest again"), "{rendered}");
-        assert!(
-            rendered.contains("The package manifest was deleted."),
-            "{rendered}"
-        );
-        assert!(!rendered.contains("Missing YAML frontmatter"), "{rendered}");
-        for guess in [
-            "Package.md was deleted",
-            "Module.md was deleted",
-            "Write Package.md again",
-            "Write Module.md again",
-        ] {
-            assert!(!rendered.contains(guess), "{rendered}");
-        }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("campaign");
+    fs::create_dir(&root).unwrap();
+    let active = campaign(&root);
+    let package = temp.path().join("package");
+    fs::create_dir(&package).unwrap();
+    fs::write(
+        package.join("Package.md"),
+        crate::library::note_text("Test", "package", Some("test")),
+    )
+    .unwrap();
+    let module = crate::library::local_module(&package).unwrap();
+    let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+    campaigns.register_module(module.clone()).unwrap();
+    let mut empty = CampaignContent {
+        active: Some(active.clone()),
+        snapshot: Some(
+            load_snapshot(&active, std::slice::from_ref(&module))
+                .1
+                .unwrap(),
+        ),
+        ..Default::default()
+    };
+    empty.select_package(module.id);
+    let row = |page: &CampaignContent| {
+        page.package_rows(&campaigns)
+            .into_iter()
+            .find(|row| row.id == module.id)
+            .unwrap()
+    };
+    assert_eq!(empty.package_view().unwrap().count, 0);
+    assert!(!row(&empty).checked);
+    empty.toggle_package(active.id, module.id, true);
+    assert!(row(&empty).checked);
+    assert_eq!(row(&empty).detail, "Future additions included");
+    empty.toggle_package(active.id, module.id, false);
+    assert!(!row(&empty).checked);
+    fs::remove_file(module.path.join("Package.md")).unwrap();
+    let malformed = temp.path().join("unreadable");
+    let bad = crate::library::create_module(&malformed, "Test", "malformed").unwrap();
+    campaigns.register_module(bad.clone()).unwrap();
+    fs::write(
+        malformed.join("Package.md"),
+        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+    )
+    .unwrap();
+    let missing = module.id;
+    let invalid = bad.id;
+    let content = CampaignContent {
+        snapshot: Some(load_snapshot(&active, &[module, bad]).1.unwrap()),
+        ..Default::default()
+    };
+    // Round 26 FD1: the page's footer says the warnings; the package list's rows follow.
+    let mut messages = design::outcome::Messages::new();
+    let unavailable = content.package_warnings_of(&campaigns).unavailable;
+    content.package_messages(&mut messages, &campaigns, &unavailable);
+    let lines = messages.into_plain();
+    let rows = content.package_rows(&campaigns);
+    let mark = |id| rows.iter().find(|row| row.id == id).unwrap().mark;
+    assert_eq!(
+        mark(missing),
+        Some((design::Tone::Warning, "Manifest deleted"))
+    );
+    assert_eq!(
+        mark(invalid),
+        Some((design::Tone::Error, "Manifest cannot be read"))
+    );
+    let rendered = lines
+        .iter()
+        .flat_map(|line| {
+            std::iter::once(line.words.clone())
+                .chain(line.help.iter().cloned())
+                .chain(line.choices.iter().map(|choice| choice.words.clone()))
+        })
+        .chain(rows.iter().flat_map(|row| {
+            [
+                row.name.clone(),
+                row.detail.clone(),
+                row.mark
+                    .map(|(_, words)| words.to_owned())
+                    .unwrap_or_default(),
+                row.note.clone().unwrap_or_default(),
+            ]
+        }))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("Write the manifest again"), "{rendered}");
+    assert!(
+        rendered.contains("The package manifest was deleted."),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("Missing YAML frontmatter"), "{rendered}");
+    for guess in ["Package.md was deleted", "Write Package.md again"] {
+        assert!(!rendered.contains(guess), "{rendered}");
     }
 }
 
@@ -312,6 +302,12 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         ])),
     );
     assert_eq!(content.review_detail().as_deref(), Some("1 to review"));
+    let sheet = |path: &str| {
+        let mut proposal =
+            Proposal::for_tests(path, "Ash", "character sheet", Move::UpdateSheet, None);
+        proposal.review_file = Some((Uuid::new_v4(), path.to_owned()));
+        proposal
+    };
     // T2 (#968): a route that cannot be checked while a note cannot be read is its own row,
     // with its reason and no box.
     finished(
@@ -325,30 +321,39 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
                 Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
             ),
             Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
+            sheet("Characters/Ash.md"),
+            sheet("Characters/Ash 2.md"),
         ])),
     );
     let Some(view::Review::List { rows, .. }) = content.review() else {
         panic!("the review lists the row");
     };
-    // #1096: the kind in the DM's words (the one table of kinds), not the file's code word.
+    // Available choices name their kind in the DM's words. Two sheets with
+    // the same name need distinct targets. Only the blocked choice is unticked.
     assert_eq!(
         rows.rows
             .iter()
-            .map(|row| row.words.as_str())
-            .find(|words| words.starts_with("Hearth Rules")),
-        Some("Hearth Rules (rule group): remove; no current entry uses it")
+            .map(|row| (row.words.as_str(), row.chosen))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "Hearth Rules (rule group): remove; no current entry uses it",
+                true
+            ),
+            (
+                "Ash (character sheet): update links to the chosen definitions · Characters/Ash.md",
+                true
+            ),
+            (
+                "Ash (character sheet): update links to the chosen definitions · Characters/Ash 2.md",
+                true
+            ),
+            ("Wand (item): cannot be checked", false),
+        ]
     );
     assert_eq!(
-        (
-            rows.rows[1].words.as_str(),
-            rows.rows[1].blocked.as_deref(),
-            rows.rows[1].chosen
-        ),
-        (
-            "Wand (item): cannot be checked",
-            Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
-            false
-        )
+        rows.rows[3].blocked.as_deref(),
+        Some("Wand.md cannot be read, so Splat cannot tell whether it uses this.")
     );
     finished(
         &mut content,
@@ -1119,14 +1124,15 @@ fn undo_discard_stays_in_its_campaign() {
         campaign(&temp.path().join("a")),
         campaign(&temp.path().join("b")),
     );
-    let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+    fs::create_dir_all(&first.path).unwrap();
+    campaigns.open_for_test(&first);
     let ctx = StateContext::new();
     let mut content = CampaignContent {
         active: Some(first.clone()),
         ..Default::default()
     };
     let broken = "---\nsplat_id: [\n---\n";
-    fs::create_dir_all(&first.path).unwrap();
     fs::write(first.path.join("note.md"), broken).unwrap();
     content
         .repairs
@@ -1142,7 +1148,7 @@ fn undo_discard_stays_in_its_campaign() {
         Payload::Discarded {
             file: first.path.join("Campaign.md"),
             selections: Vec::new(),
-            baseline: None,
+            baseline: CampaignDocument::load(&first).unwrap().baseline,
             conflicting_choices: None,
         }
     );
@@ -1704,24 +1710,19 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         "the old folder no longer offers Undo"
     );
 
-    // The automatic read after each write must leave its own warning visible.
+    // A successful Undo removes the repaired manifest and spends its ticket.
     let manifest = replacement.path.join("Package.md");
     fs::remove_file(&manifest).unwrap();
     page.content.refresh_destination(&replacement.path);
     page.settle();
-    splat_content_ui::file_batch::fail_folder_sync(true);
     page.press_choice("Write the manifest again");
     page.settle();
-    let written = page.message("the system did not confirm it");
+    assert!(manifest.is_file());
     page.press_undo("Undo write Package.md");
     page.settle();
-    splat_content_ui::file_batch::fail_folder_sync(false);
     assert!(
-        written.is_some()
-            && page.message("the system did not confirm it").is_some()
-            && page.undo("Undo write Package.md").is_none()
-            && !manifest.exists(),
-        "Package manifest warnings survive refresh and Undo is spent"
+        page.undo("Undo write Package.md").is_none() && !manifest.exists(),
+        "Undo removed the new manifest and cannot run again"
     );
 }
 
@@ -1815,14 +1816,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     };
     let archive = std::path::PathBuf::from("/c/Campaign Package/Items/Rod.md.splat-archive");
     let report = Applied::of_lines(vec![
-        line(
-            "Rod",
-            Outcome::Moved {
-                archived: vec![archive.clone()],
-                kept: None,
-            },
-        ),
-        // Two removals of one file share its one archive: one archive in the words.
+        line("Rod", Outcome::Moved),
+        // Two removals of one file share its one archive.
         line(
             "Orb",
             Outcome::Removed {
@@ -1831,23 +1826,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         ),
         line(
             "Lamp",
-            Outcome::Moved {
-                archived: Vec::new(),
-                kept: Some("Ash still uses it.".into()),
-            },
-        ),
-        line(
-            "Staff",
-            Outcome::Unfinished {
-                left: Left::Sheets(vec!["Ash".into(), "Birch".into()]),
-                error: "Birch: Could not save campaign copy.".into(),
-            },
-        ),
-        line(
-            "Bell",
-            Outcome::Unfinished {
-                left: Left::CleanUp,
-                error: "Bell 1234.md changed during the save".into(),
+            Outcome::Removed {
+                archived: Some(archive.clone()),
             },
         ),
         line("Stray", Outcome::Stale),
@@ -1883,14 +1863,9 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         (
             Some("3 changes applied. The old note is archived beside its path.".to_owned()),
             Some(
-                "Lamp moved. Its old note stays: Ash still uses it. \
-                 Staff moved, but Ash and Birch must be saved again: Birch: Could not save campaign copy. \
-                 Fix the problem and select Apply again. \
-                 Bell moved, but its move is not finished: Bell 1234.md changed during the save. \
-                 Fix the problem and select Apply again. \
-                 2 changes changed after the review and were not applied. \
-                 Wand was not changed: Another note is at Rod.md. \
-                 Staff.md took its D&D Beyond data. \
+                "Splat skipped 2 changes because the review is out of date. \
+                 Splat could not finish the change to Wand. Another note is at Rod.md. \
+                 Splat added the D&D Beyond data to Staff.md. \
                  Its note is archived at Rod.md.splat-archive."
                     .to_owned()
             )
@@ -1901,7 +1876,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         words(&stale),
         (
             None,
-            Some("1 change changed after the review and was not applied.".to_owned())
+            Some("Splat skipped 1 change because the review is out of date.".to_owned())
         )
     );
     finished(

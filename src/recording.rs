@@ -1033,7 +1033,7 @@ impl Empty {
         use splat_campaign::file_batch::{OwnFile, Written, remove_read};
         matches!(
             remove_read(&self.path, &self.bytes).forget_own(OwnFile::EmptyRecording),
-            Written::Done(()) | Written::Unsynced((), _)
+            Written::Done(())
         )
     }
 }

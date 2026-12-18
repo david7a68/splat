@@ -91,9 +91,10 @@ Import metadata version 2 separates:
   attack bindings, stat policy and required mechanics. Changing those fields
   invalidates the old coverage declaration.
 
-Version-1 metadata remains readable. Neither version grants execution. Native
-source-specific parameters remain data; they do not register scripts or engine
-implementations. The proof executor continues to reject imported records.
+Only version 2 is valid. Every generated report must have a fingerprint,
+including reports with conversion gaps. Native source-specific parameters
+do not register scripts or engine implementations. The proof executor
+rejects imported records.
 
 ## Optional character systems
 

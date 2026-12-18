@@ -603,6 +603,7 @@ pub fn reopening(line: &str) -> bool {
 
 /// Return the current position only if the exact open task occurs once.
 pub fn unique_task(file: &str, question: &str) -> Option<usize> {
+    let file = &*splat_content::normalise_line_endings(file);
     let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
     let mut tasks = super::lines::lines(body, "", &Default::default())
         .into_iter()
@@ -640,21 +641,19 @@ pub fn decide_file(
     } else {
         (decided.as_str(), question)
     };
-    // Check the whole task in place, preserving each line's original ending.
-    let (front, body) = crate::session_notes::split_note(text).unwrap_or(("", text));
-    let mut lines = body.split_inclusive('\n');
-    let mut out = String::with_capacity(text.len() + answer.len() + 1);
-    out.push_str(front);
-    out.extend(lines.by_ref().take(at));
-    for (expected, replacement) in from.split('\n').zip(to.split('\n')) {
-        let line = lines.next()?;
-        if line.trim_end_matches(['\r', '\n']) != expected {
-            return None;
-        }
-        out.push_str(replacement);
-        out.push_str(&line[expected.len()..]);
+    // Match the whole task at its line before replacing it.
+    let text = splat_content::normalise_line_endings(text);
+    let (front, body) = crate::session_notes::split_note(&text).unwrap_or(("", &text));
+    let start = body
+        .split_inclusive('\n')
+        .take(at)
+        .map(str::len)
+        .sum::<usize>();
+    let rest = body[start..].strip_prefix(from)?;
+    if !rest.is_empty() && !rest.starts_with('\n') {
+        return None;
     }
-    out.extend(lines);
+    let out = format!("{front}{}{to}{rest}", &body[..start]);
     // The saved lines can still be the prefix of a longer task after an outside edit.
     // Check the original side for Tick, Answer, Reopen and all their Undos.
     let original = if done { body } else { &out[front.len()..] };
@@ -859,11 +858,11 @@ mod tests {
         let saved = decide_file(&mixed, at, &question, "The guild.", true).unwrap();
         assert_eq!(
             saved,
-            "---\rname: Gate\r\n---\n- [x] Who pays Rook\r\n  to open the gate? The guild. ^gate\n"
+            "---\nname: Gate\n---\n- [x] Who pays Rook\n  to open the gate? The guild. ^gate\n"
         );
         assert_eq!(
             decide_file(&saved, at, &question, "The guild.", false),
-            Some(mixed)
+            Some(format!("---\nname: Gate\n---\n{body}"))
         );
         // Kaun has no page, and two lines want it.
         assert_eq!(checks.wanted().len(), 1);

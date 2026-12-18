@@ -343,6 +343,7 @@ pub struct Notebook {
     template: Option<String>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Notebook {
     pub fn with_list() -> Self {
         Self {
@@ -1144,14 +1145,6 @@ pub struct SessionRemoval {
     bin: splat_campaign::file_batch::trash::Bin,
 }
 
-fn session_file_warning(action: &str, path: &Path, error: &std::io::Error) -> String {
-    format!(
-        "{action} {}. The system did not confirm the change to its folder. {}",
-        super::path_name(path),
-        splat_content::file_fault::cause(error)
-    )
-}
-
 impl SessionRemoval {
     /// A menu can see copies. Only a press can probe the disk for Trash support.
     fn reason(
@@ -1339,7 +1332,7 @@ pub struct Sessions {
     events_to: EventTarget,
     /// This window's last choices, by campaign.
     pub places: BTreeMap<Uuid, play::SessionPlace>,
-    /// The run that actually reopened and its saved owner, if this build knew it.
+    /// Where to find the destination of the fight that reopened.
     reopened_run: Option<play::ReopenedRun>,
     /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
@@ -2288,8 +2281,9 @@ impl Sessions {
         let event = design::results::FileEvent::Superseded;
         self.link_updates
             .disk_changed(kept::LinkUpdate::still_owned);
-        self.separate.sweep_files(&event);
-        self.deleted_templates.sweep_files(&event);
+        self.separate.files_changed(&event, |value| value.act());
+        self.deleted_templates
+            .files_changed(&event, |value| &value.act);
         self.overwrites.retain(|_, results| {
             results.disk_changed(|result| !result.write.act().superseded());
             !results.is_empty()
@@ -2878,9 +2872,9 @@ impl Sessions {
             )
         });
         self.separate
-            .sweep_files(&design::results::FileEvent::Reload);
+            .files_changed(&design::results::FileEvent::Reload, |value| value.act());
         self.deleted_templates
-            .sweep_files(&design::results::FileEvent::Reload);
+            .files_changed(&design::results::FileEvent::Reload, |value| &value.act);
         let Some(folder) = &self.folder else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
@@ -3015,10 +3009,10 @@ impl Sessions {
         let path = draft.path.clone();
         self.followed_write = Some((path.clone(), writes));
         if writes > 0 {
-            self.separate
-                .sweep_files(&design::results::FileEvent::Written(
-                    [path.as_path()].into(),
-                ));
+            self.separate.files_changed(
+                &design::results::FileEvent::Written([path.as_path()].into()),
+                |value| value.act(),
+            );
             self.read_file_again(&path);
         }
     }
@@ -3756,15 +3750,12 @@ impl Sessions {
     /// `undo_event_link_update`, and the typed refusal it kept on the result, if any.
     fn undo_link_update(&mut self, ticket: &design::results::Ticket) -> Option<LinkUndoRefused> {
         let page = self.page();
-        if self.link_updates.get_by(ticket).is_none_or(|shown| {
-            shown.value().owner.page != page || shown.value().writes().is_none()
-        }) {
-            return None;
-        }
+        self.link_updates.get_by(ticket)?.value().writes()?;
         let mut updates = std::mem::take(&mut self.link_updates);
         let mut left = None;
         updates
-            .undo_or_refuse_kept(ticket, |update| {
+            .undo(ticket, &page.root)
+            .report(|update| {
                 let Some(writes) = update.writes() else {
                     return Ok(());
                 };
@@ -3997,7 +3988,7 @@ impl Sessions {
             // is an error; an outside change, a missing file, another note or an edit since the
             // update is a warning.
             let by_state = |draft: &Draft| match &draft.state {
-                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
+                DraftState::Failed(_) => Some((
                     Cause::NotSaved(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
@@ -4025,9 +4016,7 @@ impl Sessions {
                     Cause::Gone(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Ok(draft) if draft.needs_attention() && draft.has_unwritten_changes() => {
-                    by_state(&draft)
-                }
+                Ok(draft) if draft.needs_attention() => by_state(&draft),
                 Ok(draft)
                     if draft
                         .file_text()
@@ -4062,7 +4051,7 @@ impl Sessions {
                         }
                     }
                     // A save that did not finish says why in the draft's state.
-                    let why = current.has_unwritten_changes().then(|| {
+                    let why = current.unsaved().then(|| {
                         by_state(&current).unwrap_or((
                             Cause::NotSaved(File::SessionNote),
                             Recovery::First(Step::Check(File::SessionNote)),
@@ -4095,7 +4084,6 @@ impl Sessions {
                 .iter()
                 .map(|write| write.before.path.as_path()),
         );
-        // The Undo ends the update's warning. Any refusal is on the result itself.
         refused.zip(kept::LinkWrites::new(remaining))
     }
 
@@ -4392,11 +4380,14 @@ impl Sessions {
         let Some(result) = self.discarded_forms.get_mut(&owner) else {
             return;
         };
-        let undone = result.undo_by(ticket, |discard| match discard.check_source() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(super::NOTE_CHANGED.to_owned()),
-            Err(error) => Err(error.message()),
-        });
+        let undone =
+            result
+                .undo(&ticket, &owner.root)
+                .apply(|discard| match discard.check_source() {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(super::NOTE_CHANGED.to_owned()),
+                    Err(error) => Err(error.message()),
+                });
         if let Err(ByTicket::Failed(error)) = undone {
             self.say(Tone::Error, error, session);
         } else if let Ok((discarded, ())) = undone {
@@ -4419,13 +4410,6 @@ impl Sessions {
             return;
         }
 
-        let (location, location_work) =
-            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_FOLDER);
-        if let Some(folder) = location_work {
-            self.set_folder_text(&folder);
-        }
-        location.changes(drafts, self.folder_unsaved(), || &self.folder_text);
-
         // A missing folder can only show its repair. Leave the other drafts
         // pending until there is a place to show them.
         let Some(folder) = self.folder.clone() else {
@@ -4444,13 +4428,6 @@ impl Sessions {
             }
             self.scene_drafts.restore(others, self.selected);
         }
-        let (new_template, new_template_work) =
-            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_TEMPLATE);
-        if let Some(name) = new_template_work {
-            self.new_template = Some(name);
-            self.keep_editing(CloseWork::NewTemplate);
-        }
-
         let (session, session_work) =
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = session_work {
@@ -4475,7 +4452,6 @@ impl Sessions {
             forms.session.is_some() || !self.other_forms.is_empty(),
             || (forms.session, &self.other_forms),
         );
-        new_template.changes(drafts, forms.template.is_some(), || forms.template);
         let lines = self.scene_drafts.backup();
         scenes.changes(drafts, lines.is_some(), || lines);
     }
@@ -4636,32 +4612,21 @@ impl Sessions {
                 (form.close_line(&label), CloseWork::Form(form.owner()), None)
             }),
         );
-        if forms.template.is_some() {
-            items.push((
-                "The new template is not made yet.".to_owned(),
-                CloseWork::NewTemplate,
-                None,
-            ));
-        }
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
-                format!("“{name}” needs a retry.")
-            } else if matches!(item, CloseWork::Note) {
+            let line = if matches!(item, CloseWork::Note) {
                 let label = self.note_name().unwrap_or_else(|| name.to_string());
                 format!("Notes in “{label}” are not saved.")
             } else {
                 format!("Template “{name}” is not saved.")
             };
             let remedy = match &draft.state {
-                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
-                    draft.problem().map(|error| {
-                        error
-                            .strip_prefix("Not saved. ")
-                            .unwrap_or(&error)
-                            .to_owned()
-                    })
-                }
+                DraftState::Failed(_) => draft.problem().map(|error| {
+                    error
+                        .strip_prefix("Not saved. ")
+                        .unwrap_or(&error)
+                        .to_owned()
+                }),
                 DraftState::Conflict { .. } => {
                     Some("The file changed on disk. Compare both copies before saving.".to_owned())
                 }
@@ -5161,15 +5126,6 @@ impl Sessions {
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
             DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.document.external),
-            DraftState::Unconfirmed { edited } => (
-                icons::WARN,
-                if *edited {
-                    SaveWord::Unsaved
-                } else {
-                    SaveWord::Saved
-                },
-                c.document.external,
-            ),
             DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
         Status {
@@ -5256,25 +5212,22 @@ impl Sessions {
             return;
         };
         if draft.dropped.is_some() {
-            self.dropped
-                .undo_by(ticket, |result| {
-                    if draft.path != result.file.path {
-                        return Err(());
-                    }
-                    draft.undo_dropped();
-                    Ok(())
-                })
-                .ok();
+            if self.dropped.undo(&ticket, &draft.path).take().is_some() {
+                draft.undo_dropped();
+            }
             return;
         }
         let Some(results) = self.overwrites.get_mut(&draft.path) else {
             return;
         };
         use splat_content_ui::file_act::OverwriteRefusal;
-        let error = match results.undo_by(ticket, |result| draft.undo_overwrite(&result.write)) {
-            Ok((_, warning)) => {
+        let error = match results
+            .undo(&ticket, &draft.path)
+            .apply(|result| draft.undo_overwrite(&result.write))
+        {
+            Ok((_, ())) => {
                 self.overwrites.remove(&draft.path);
-                warning
+                None
             }
             Err(ByTicket::Failed(OverwriteRefusal::Retry(error))) => Some(error),
             Err(ByTicket::Failed(OverwriteRefusal::Changed)) => {
@@ -6398,18 +6351,14 @@ impl Sessions {
                     let (open, parked) = self.separation_lock();
                     match self
                         .separate
-                        .undo_in(&self.page().root, ticket, |separate| {
+                        .undo(&ticket, &self.page().root)
+                        .apply(|separate| {
                             if let Some(reason) = separate.undo_lock([&open, parked.as_ref()]) {
                                 return Err(reason.as_str().to_owned());
                             }
                             separate.data.restore_session()
                         }) {
-                        Ok((_, warning)) => {
-                            self.refresh();
-                            if let Some(warning) = warning {
-                                self.say(Tone::Error, warning, None);
-                            }
-                        }
+                        Ok((_, ())) => self.refresh(),
                         // The result stays, with its Undo, beside the reason.
                         Err(ByTicket::Failed(error)) => {
                             self.say(Tone::Error, error, None);
@@ -6565,13 +6514,13 @@ impl Sessions {
         // Undo, beside the reason.
         match self
             .deleted_templates
-            .undo_in(&self.page().root, ticket, |deleted| {
-                super::restore_template(&deleted.act, &deleted.name)
-            }) {
-            Ok((deleted, warning)) => {
+            .undo(&ticket, &self.page().root)
+            .apply(|deleted| super::restore_template(&deleted.act, &deleted.name))
+        {
+            Ok((deleted, ())) => {
                 self.refresh();
                 self.select_template(&deleted.name);
-                self.template_error = warning;
+                self.template_error = None;
             }
             Err(ByTicket::Failed(error)) => self.template_error = Some(error),
             Err(ByTicket::Gone) => {}
@@ -6765,7 +6714,6 @@ impl Sessions {
         }
         use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
         let (mut trashed, mut gone) = (Vec::new(), 0);
-        let mut warnings = Vec::new();
         let mut error = None;
         for (path, print) in &ask.files {
             let seen = match (&self.draft, open && *path == note.path) {
@@ -6782,10 +6730,6 @@ impl Sessions {
             }
             let slot = match trash_seen(path, &seen, &ask.bin) {
                 Written::Done(slot) => slot,
-                Written::Unsynced(slot, warning) => {
-                    warnings.push(session_file_warning("Deleted", path, &warning));
-                    slot
-                }
                 Written::Refused(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
                     break;
@@ -6831,9 +6775,8 @@ impl Sessions {
             self.gv_end_play();
         }
         self.select(next);
-        warnings.extend(error);
-        if !warnings.is_empty() {
-            self.say(Tone::Error, warnings.join(" "), next);
+        if let Some(error) = error {
+            self.say(Tone::Error, error, next);
         }
     }
 
@@ -6842,17 +6785,13 @@ impl Sessions {
     /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
     /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
-        let mut warnings = Vec::new();
         let taken = self
             .deleted_sessions
-            .undo_in(&self.page().root, ticket, |deleted| {
+            .undo(&ticket, &self.page().root)
+            .apply(|deleted| {
                 for trashed in &deleted.trashed {
-                    let path = trashed.path();
-                    if let Some(warning) = splat_campaign::file_batch::take_back(trashed)
-                        .map_err(|refusal| super::not_put_back(path, &refusal))?
-                    {
-                        warnings.push(session_file_warning("Restored", path, &warning));
-                    }
+                    splat_campaign::file_batch::take_back(trashed)
+                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))?;
                 }
                 Ok(())
             });
@@ -6867,12 +6806,9 @@ impl Sessions {
             Err(ByTicket::Failed(error)) => {
                 // Some files may be back: the list shows them, and the Undo stays for the rest.
                 self.refresh();
-                warnings.push(error);
+                self.say(Tone::Error, error, self.selected);
             }
             Err(ByTicket::Gone) => {}
-        }
-        if !warnings.is_empty() {
-            self.say(Tone::Error, warnings.join(" "), self.selected);
         }
     }
 
@@ -7967,30 +7903,6 @@ mod tests {
         assert_eq!(restored.disk(), Some(outside));
         assert!(sessions.overwrites.is_empty());
 
-        // The rename succeeded, but the file system could not confirm the folder.
-        // The warning and the action's Undo are both needed.
-        let revision = restored.revision();
-        splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        sessions.end_dropped();
-        let replaced = sessions.template_draft.as_ref().unwrap();
-        assert!(
-            matches!(replaced.state, DraftState::Unconfirmed { edited: false })
-                && replaced
-                    .problem()
-                    .is_some_and(|why| why.contains("did not confirm")),
-            "a published Overwrite keeps its folder warning"
-        );
-        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
-        assert!(
-            sessions.overwrites.contains_key(&a),
-            "A folder sync error keeps Undo overwrite"
-        );
-        let restore = ticket(&sessions);
-        sessions.gv_draft_press(undo(restore), true);
-        assert_eq!(fs::read_to_string(&a).unwrap(), outside);
-
         // A sync between the footer and its press must keep the new file.
         let revision = sessions.template_draft.as_ref().unwrap().revision();
         sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
@@ -8140,7 +8052,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_partial_session_restore_checks_the_first_file_on_retry() {
-        use splat_campaign::file_batch::{fail_folder_sync, trash};
+        use splat_campaign::file_batch::trash;
         let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
         let mut sessions = Sessions::default();
         let mut book = Book::default();
@@ -8159,18 +8071,9 @@ mod tests {
         sessions.press_delete_session(&book);
         trash::set_test_trash(Default::default());
         let ask = sessions.delete_ask().unwrap().question;
-        fail_folder_sync(true);
         sessions.confirm_delete_session(&book, ask);
-        fail_folder_sync(false);
         let lines = sessions.gv_deleted_footer(&PaneFrame::new());
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.words.contains("did not confirm"))
-                && !first.exists()
-                && !second.exists(),
-            "The empty page reports an unconfirmed delete"
-        );
+        assert!(!first.exists() && !second.exists());
         let undo = || {
             lines
                 .iter()
@@ -8180,18 +8083,14 @@ mod tests {
                 .unwrap()
         };
         fs::write(second, "Occupied").unwrap();
-        fail_folder_sync(true);
         sessions.undo_delete_session(undo());
-        fail_folder_sync(false);
         assert!(
             sessions
                 .notice()
-                .is_some_and(|notice| notice.words.contains("Restored")
-                    && notice.words.contains("did not confirm")
-                    && notice.words.contains("in its place now"))
+                .is_some_and(|notice| notice.words.contains("in its place now"))
                 && fs::read_to_string(first).unwrap() == before
                 && fs::read(second).unwrap() == b"Occupied",
-            "The partial restore reports both the folder warning and the blocked file"
+            "The partial restore reports the blocked file"
         );
         fs::remove_file(second).unwrap();
         let edited = format!("\u{feff}{before}");
@@ -8208,15 +8107,9 @@ mod tests {
             "A byte edit at the restored name stops the retry"
         );
         fs::write(first, &before).unwrap();
-        fail_folder_sync(true);
         sessions.undo_delete_session(undo());
-        fail_folder_sync(false);
         assert!(
             fs::read_to_string(second).ok().as_ref() == Some(&before)
-                && sessions
-                    .notice()
-                    .is_some_and(|notice| notice.words.contains("did not confirm")
-                        && notice.words.contains(&super::super::path_name(second)))
                 && sessions.deleted_sessions.get_by(&undo()).is_none(),
             "The exact first file lets the retry finish"
         );
@@ -8443,20 +8336,12 @@ mod tests {
             lock_state(&sessions) == blocked,
             "Only the open session waits for its draft through another path"
         );
-        splat_campaign::file_batch::fail_folder_sync(true);
         let _ = sessions.kept_press(
             Press {
                 id: SessionAct::UndoIdentity,
                 ticket: Some(ticket),
             },
             &mut Book::default(),
-        );
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            sessions
-                .notice()
-                .is_some_and(|notice| notice.words.contains("the system did not confirm it")),
-            "Sessions reports a failed folder sync after Undo separate session"
         );
         assert_eq!(
             fs::read_to_string(first).unwrap(),
@@ -8793,27 +8678,6 @@ mod tests {
                 })
                 .collect()
         };
-        // The first write was published even if its folder could not be
-        // confirmed. Keep the warning and the exact Undo for every publication.
-        splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.update_event_link_notes(&id, prepare(), title());
-        splat_campaign::file_batch::fail_folder_sync(false);
-        let receipt = (
-            sessions.link_writes(),
-            sessions
-                .event_link_problem(&id)
-                .is_some_and(|why| why.contains("did not confirm")),
-        );
-        sessions.undo_links();
-        assert_eq!(
-            (
-                receipt,
-                fs::read(&notes[0].path).unwrap(),
-                fs::read(&notes[1].path).unwrap()
-            ),
-            ((Some(2), true), original[0].clone(), original[1].clone()),
-            "folder warnings keep the link update and its Undo"
-        );
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
@@ -9735,7 +9599,7 @@ mod tests {
 
         assert!(sessions.save_for_close(false));
         assert_eq!(sessions.gv_form().unwrap().title, "New session");
-        assert_eq!(sessions.gv_new_template_name(), Some("New template"));
+        assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(fs::read_to_string(note).unwrap(), outside);
         assert_eq!(fs::read_to_string(path).unwrap(), "Their template");
         sessions.recover(&mut drafts);
@@ -9877,8 +9741,8 @@ mod tests {
         sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
-        assert_eq!(sessions.folder_text(), "Elsewhere");
-        assert_eq!(sessions.gv_new_template_name(), Some("Riddles"));
+        assert!(!sessions.folder_unsaved());
+        assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(
             sessions.scene_drafts.line(),
             Some((second.id, "Cross the pass"))
@@ -9890,8 +9754,6 @@ mod tests {
         assert_eq!(fs::read(&second.path).unwrap(), outside);
 
         sessions.gv_form_cancel();
-        sessions.discard_folder();
-        sessions.gv_cancel_new_template();
         sessions.select(Some(first.id));
         assert_eq!(
             sessions.scene_drafts.line(),

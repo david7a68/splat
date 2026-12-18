@@ -4,7 +4,7 @@ use crate::processing::{Config, KeyService};
 #[path = "credentials/recording.rs"]
 mod recording;
 use crate::state_context::Waker;
-pub(crate) use recording::{Keyring, Listing, Stamp, UNBOUND, UnboundKey};
+pub(crate) use recording::{Keyring, Stamp};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -110,20 +110,12 @@ impl ProcessingKey {
         Zeroizing::new(format!("splat-key-v1\n{owner}\n{}", self.secret.as_str()))
     }
 
-    fn decode(slot: KeySlot, entry: &str) -> Result<Self, String> {
-        // A plain key may predate an interrupted change of service. There is
-        // no safe way to infer its owner from session-processing.json.
-        if let Some((owner, secret)) = entry
-            .strip_prefix("splat-key-v1\n")
-            .and_then(|s| s.split_once('\n'))
-            && let Ok(service) = serde_json::from_str::<KeyService>(owner)
-            && let Some(service) = service.normalized()
-            && service.slot == slot
-            && !secret.trim().is_empty()
-        {
-            return Ok(Self::new(service, secret));
-        }
-        Err(UNBOUND.into())
+    fn decode(slot: KeySlot, entry: &str) -> Option<Self> {
+        let (owner, secret) = entry.strip_prefix("splat-key-v1\n")?.split_once('\n')?;
+        let service = serde_json::from_str::<KeyService>(owner)
+            .ok()?
+            .normalized()?;
+        (service.slot == slot && !secret.trim().is_empty()).then(|| Self::new(service, secret))
     }
 }
 
@@ -249,9 +241,9 @@ mod tests {
             let entry = ProcessingKey::new(config.key_service(slot).unwrap(), "fixture").encode();
             let key = ProcessingKey::decode(slot, &entry).unwrap();
             assert_eq!(key.for_service(slot, &config).unwrap().as_str(), "fixture");
-            assert!(ProcessingKey::decode(other, &entry).is_err());
-            assert!(ProcessingKey::decode(slot, "old unbound secret").is_err());
-            assert!(ProcessingKey::decode(slot, "splat-key-v1\n{}\nfixture").is_err());
+            assert!(ProcessingKey::decode(other, &entry).is_none());
+            assert!(ProcessingKey::decode(slot, "unidentified secret").is_none());
+            assert!(ProcessingKey::decode(slot, "splat-key-v1\n{}\nfixture").is_none());
             let mut changed = config.clone();
             match slot {
                 KeySlot::Speech => changed.speech_url.push_str("/other"),

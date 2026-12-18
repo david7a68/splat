@@ -351,7 +351,7 @@ fn unchanged(made: &MadeImage) -> Result<(), String> {
 
 /// Undo of a saved image (or the take-back of one whose embed did not go in): the file goes only
 /// while it holds exactly the bytes Splat wrote; else it stays, and the reason says why.
-pub fn unmake(made: &MadeImage) -> Result<Option<String>, super::UnmakeError> {
+pub fn unmake(made: &MadeImage) -> Result<(), super::UnmakeError> {
     super::removed_creation(
         &made.path,
         batch::remove_seen_bytes(&made.path, &made.print),
@@ -496,7 +496,7 @@ mod tests {
             matches!(blocked, Err(super::super::UnmakeError::Retry(reason)) if reason.contains("no permission to read map 1.png")),
             "An unreadable image keeps Undo for another press"
         );
-        assert_eq!(unmake(&made), Ok(None));
+        assert_eq!(unmake(&made), Ok(()));
         assert!(!made.path.exists());
         let missing = |reason: &str| reason.starts_with("Splat cannot find map 1.png.");
         assert!(

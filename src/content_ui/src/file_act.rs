@@ -15,9 +15,6 @@ impl Wrote {
     pub fn act(&self) -> &FileAct<Option<String>, String> {
         &self.0
     }
-    pub fn unsynced(&self) -> Option<&str> {
-        self.0.warning()
-    }
 
     pub fn replaced(&self) -> Option<&str> {
         self.0.files()[0].before.as_deref()
@@ -41,7 +38,7 @@ impl WriteUndo {
         Some(Self(Arc::new(wrote.0.replacement()?)))
     }
 
-    pub fn restore_session(&self) -> Result<Option<String>, String> {
+    pub fn restore_session(&self) -> Result<(), String> {
         Restore::Draft(self, None, self.path())
             .put_back(|reason| reason.explain(self.path(), Action::RestoreSession))
     }
@@ -220,6 +217,10 @@ impl Separated for WriteUndo {
 }
 
 impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    pub fn act(&self) -> &FileAct<String, String> {
+        self.data.write()
+    }
+
     /// Check the same file when drawing Undo and when acting on a ticket from an earlier frame.
     pub fn undo_lock<'a>(
         &self,
@@ -296,17 +297,6 @@ where
     }
 }
 
-impl<S: Clone + Eq, T: Separated> crate::design::results::FileResult for Separation<S, T>
-where
-    SeparationOwner<S>: crate::design::results::Owner,
-{
-    type Before = String;
-    type After = String;
-    fn act(&self) -> &FileAct<String, String> {
-        self.data.write()
-    }
-}
-
 /// A draft follows its current file. A package note must still resolve inside its
 /// root. Ready can include other files in the same batch.
 pub enum Restore<'a> {
@@ -316,7 +306,7 @@ pub enum Restore<'a> {
 }
 
 impl Restore<'_> {
-    pub fn put_back<E>(self, words: impl FnOnce(Refusal) -> E) -> Result<Option<String>, E> {
+    pub fn put_back<E>(self, words: impl FnOnce(Refusal) -> E) -> Result<(), E> {
         let restore = || {
             let path;
             let (undo, root, target) = match self {
@@ -338,12 +328,7 @@ impl Restore<'_> {
                 .act()
                 .restore_at(target)
                 .expect("WriteUndo holds one replacement");
-            let warning = match &result {
-                Written::Unsynced(_, error) => Some(file_batch::unconfirmed(error)),
-                _ => None,
-            };
-            completed(target, result)?;
-            Ok(warning)
+            completed(target, result)
         };
         restore().map_err(words)
     }
@@ -469,15 +454,12 @@ fn save<B: file_batch::FileBytes>(
     after: &str,
 ) -> Result<FileAct<B, String>, Refusal> {
     writable(root, path)?;
-    completed(
-        path,
-        FileAct::save(path, expected, after, file_batch::unconfirmed),
-    )
+    completed(path, FileAct::save(path, expected, after))
 }
 
 fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
     let result = match outcome {
-        Written::Done(value) | Written::Unsynced(value, _) => value,
+        Written::Done(value) => value,
         Written::Refused(error) => return Err(Refusal::Disk(error)),
         Written::NotRestored { kept, error } => {
             return Err(Refusal::Reason(file_batch::not_restored_words(

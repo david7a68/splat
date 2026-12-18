@@ -15,8 +15,7 @@ use std::ops::Range;
 pub struct Flag {
     pub line: usize,
     /// The whole sentence a reader shows, line first: `Line 19: Hit Points “about twenty” was not
-    /// read. Start with a number, such as 22 (4d8 + 4).` It is made with the flag; no screen adds
-    /// the line, so a run saved with older words shows them as they were saved.
+    /// read. Start with a number, such as 22 (4d8 + 4).` A saved run keeps the whole sentence.
     pub message: String,
     /// What the flag is about, so a screen can find or repair it without reading the words.
     #[serde(default, skip_serializing_if = "FlagKind::is_unsaved")]
@@ -109,8 +108,7 @@ pub enum FlagKind {
     /// A `Rule choices` row without a readable id. Reading the row by its rule name replaces it.
     RuleChoiceId,
     /// A value that was not read, so the note uses no value for it.
-    // The kinds below are never saved: a run's saved entry copies keep their old JSON shape, and
-    // every one of them is set again when its note is read.
+    // These kinds come from the note on each read. A run only saves their message and line.
     #[serde(skip)]
     Unread(Field),
     /// A roster or member link that names no single creature. Resolving links makes it again.
@@ -119,16 +117,6 @@ pub enum FlagKind {
     /// A printed XP or PB that is not the challenge's own. The printed value is used.
     #[serde(skip)]
     PrintedValueUsed,
-    /// An encounter's Roster with the former header, without `Count`
-    /// (`list_formats::former`).
-    #[serde(skip)]
-    FormerRoster,
-    /// Custom sides written before the DM could choose hostility.
-    #[serde(skip)]
-    FormerSides,
-    /// A spell whose prose has no Description heading yet.
-    #[serde(skip)]
-    FormerSpell,
 }
 
 /// The value of an [`FlagKind::Unread`] flag, where a screen looks for that one value.

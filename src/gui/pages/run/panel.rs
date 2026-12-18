@@ -1939,7 +1939,8 @@ pub(super) fn prep(
 ) -> AnyElement {
     let (prep, technical) = run.prep();
     let mut column = kit::v_flex().gap(theme::XS);
-    let edit = run.source.map(|id| {
+    let edit = {
+        let id = run.source;
         kit::v_flex()
             .when(!prep.is_empty(), |column| column.pl(theme::S))
             .items_start()
@@ -1960,23 +1961,17 @@ pub(super) fn prep(
                     .map(|refusal| kit::secondary_text(refusal.reason().to_owned())),
             )
             .into_any_element()
-    });
+    };
     if prep.is_empty() {
-        let (heading, hint) = if edit.is_some() {
-            (
-                "No prep notes yet",
-                "Add read-aloud text or notes when you edit the encounter.",
-            )
-        } else {
-            (
-                "No prep notes",
-                "This fight did not start from a saved encounter, so it has no prep notes.",
-            )
-        };
-        column = column.child(kit::empty_state(icons::SESSIONS, heading, hint, edit));
+        column = column.child(kit::empty_state(
+            icons::SESSIONS,
+            "No prep notes yet",
+            "Add read-aloud text or notes when you edit the encounter.",
+            Some(edit),
+        ));
     } else {
         column = column
-            .children(edit)
+            .child(edit)
             .child(kit::text::group_label(view::READ_ALOUD, 0))
             .child(
                 kit::markdown::Markdown::new("run-prep", prep.to_owned())
@@ -2323,7 +2318,7 @@ fn group_row(
     let c = colors();
     let id = group.id;
     let name = run.arrival_offer.label(group);
-    let status = run.group_status(group, run.group_joined(group));
+    let status = run.group_status(group);
     let blocked = run.add_waits_words(group);
     let blank = run.group_blank_initiative(group);
     let total = run.group_totals.get(&id).cloned().unwrap_or_default();

@@ -15,7 +15,7 @@ use std::{
 };
 
 /// Only names produced by character::campaign::archive_copy, including its numbered
-/// alternatives. In particular a .splat-retiring file can still hold the only copy.
+/// alternatives.
 fn archive_name(path: &Path) -> Option<&str> {
     let name = path.file_name()?.to_str()?;
     let (note, suffix) = name.rsplit_once(".md.splat-archive")?;
@@ -252,7 +252,7 @@ impl Preview {
                 }
             }
             let written = file_batch::discard_seen(path, &archive.print, &archive.bin);
-            if matches!(written, Written::Done(()) | Written::Unsynced(..)) {
+            if matches!(written, Written::Done(())) {
                 report.deleted += 1;
                 report.trashed += usize::from(archive.bin.is_trash());
             }

@@ -1,6 +1,6 @@
 # Obsidian file layouts
 
-Splat reads `splat_schema: 2` and `timeline_version: 2`. It leaves files with
+Splat reads `splat_schema: 2` and `timeline_version: 3`. It leaves files with
 other versions on disk and reports the path and reason. The reader hides
 Splat's own front matter. A flagged row stays in its file with a line warning.
 
@@ -74,23 +74,7 @@ casting text there too. Use `###` for headings inside the description.
 A new `##` heading, such as `## Personal notes`, ends the description.
 Splat keeps the sources in the properties and the mechanics under `## Rule`.
 
-When a campaign opens, Splat adds the heading once to each old spell with a
-valid table. An old `## Source text` becomes `## Description`. Splat removes
-the repeated casting header only when that section matches the published
-spell. It keeps personal notes and checks the generated text of an imported
-spell before renewing its checksum. If that check fails or a file changes
-during conversion, Splat leaves the file alone.
-
-An external package stays unchanged when you open it. To convert the spells
-in a package you maintain, run this command from the Splat repository.
-
-```sh
-devenv shell -- cargo run --locked --bin convert-spells -- /path/to/package
-```
-
-The command updates spell files in place. It skips converted spells and names
-files that need attention. Exit status 1 means a file needs review. Exit status
-2 means the arguments were invalid or the folder could not be opened.
+Splat flags a missing `## Description` heading. It leaves the file unchanged.
 
 ## Campaign and World notes
 
@@ -173,11 +157,10 @@ Splat writes the file at the first saved change.
   its ordered `actions` with the same tracker references as the notes. A tab with an unknown kind
   or unreadable settings keeps its fields and shows the fault in its place.
 - The active grid and active tabs are kept on this computer. A tile has the minimum span needed
-  by every view it holds. On load, Splat brings places inside the columns,
-  grows short spans to the minimum, and moves overlapping tiles down to free rows.
-- When a campaign opens, Splat converts version 1 with a checked write. Each old kind becomes
-  one tab. Entries become one tab per pin in order, and the remembered pin follows its new ID.
-  A version 1 edit that arrives while the campaign is open advances on the next successful write.
+  by every view it holds. Use at least one grid. Give each grid, tile and tab a unique ID within
+  its parent. Tiles must fit inside the 12 columns and cannot overlap. Use a starting row from
+  0 to 9,999 and a height from 1 to 99. Splat leaves an invalid layout untouched for repair.
+- Splat reads and writes only version 2. It leaves any other version unchanged.
 - A file that does not parse stops only the DM screen, which names the line. A sync conflict's
   copy under another name is ignored.
 
@@ -187,16 +170,14 @@ Splat stores days and events in the Markdown body. The day ID goes in a
 `%% splat id=… %%` comment below its heading. The event ID goes at the end of
 its list item.
 
-For a fight, `session` is the first session. The `continued_in` field lists
-the other session IDs, separated by commas without spaces. A single ID
-already forms a list of one, so existing files need no rewrite. The value
-`none` means an empty list. The list on the Result line takes precedence
-over an older comment below it.
+Use one standalone `%% splat … %%` comment for each event's machine fields. Leave the Result
+line for prose. For a fight, `session` is the first session. If play continues later, list those
+session IDs in `continued_in`, separated by commas without spaces. Omit an empty list.
 
 The `order` value in a Splat comment gives the order of fights and live long
 rests. When the DM counts a recorded long rest for starting HP, `hp_order`
 gives its place for that calculation only. It has no effect on **Continue
-fight**. Existing events keep their order and need no rewrite.
+fight**. A recorded fight with a result needs a positive play order.
 
 ## Encounters and groups
 
@@ -204,6 +185,7 @@ Saved encounters use a roster table. Encounter groups use a member table.
 Splat names new files after their entries and preserves other tags, properties
 and prose when it saves.
 
+- Include a `Count` column in both tables. An empty cell means one creature.
 - Enter a unique name or `[[Name]]` in the Creature cell. Saving writes a
   named link. If a link contains a pipe, use `\|` in the table. Splat reads both
   escaped and unescaped pipes. The visible link takes precedence over the

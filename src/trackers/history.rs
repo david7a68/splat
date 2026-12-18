@@ -12,7 +12,7 @@ use super::{
 };
 use crate::design::outcome::{FaultMessage, Messages, Said, Sentence, UndoStep, Verb};
 use crate::design::{self};
-use ledger::{Entry, Ledger, Op, Placed};
+use ledger::{Action, Delta, Entry, Ledger, Op, Placed};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -113,26 +113,34 @@ pub fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Ve
         .collect();
     for entry in &ledger.changes {
         visit();
-        let key = match &entry.notice {
-            None => entry.tracker.as_ref(),
-            Some(NoticeRef::Value { change, .. }) => changes
-                .change(change)
-                .and_then(|raised| raised.tracker.as_ref()),
-            Some(NoticeRef::Day { mark, .. }) => Some(mark),
+        let one = std::slice::from_ref(entry);
+        let (key, words) = match &entry.action {
+            Action::Change(change) => {
+                let place = change
+                    .instance
+                    .as_ref()
+                    .map_or(String::new(), |name| format!("{name} "));
+                let label = label(rules, &changes, one);
+                (
+                    &change.tracker,
+                    format!("{label}: {place}{}", amount(change.amount)),
+                )
+            }
+            Action::Notice { notice, .. } => {
+                let key = match notice {
+                    NoticeRef::Value { change, .. } => {
+                        let Some(raised) = changes.change(change).and_then(Entry::change) else {
+                            continue;
+                        };
+                        &raised.tracker
+                    }
+                    NoticeRef::Day { mark, .. } => mark,
+                };
+                (key, result_words(rules, &changes, state, one).to_string())
+            }
         };
-        let Some(key) = key else { continue };
         let Some(&note) = notes.get(key) else {
             continue;
-        };
-        let one = std::slice::from_ref(entry);
-        let words = if entry.notice.is_some() {
-            result_words(rules, &changes, state, one).to_string()
-        } else {
-            let place = entry
-                .instance
-                .as_ref()
-                .map_or(String::new(), |name| format!("{name} "));
-            format!("{}: {place}{}", label(rules, &changes, one), amount(entry))
         };
         rows.entry(key.clone()).or_default().push(Row {
             note,
@@ -145,11 +153,10 @@ pub fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Ve
 }
 
 /// A change's amount as a row says it: `+1`, `-2` or `set to 4`.
-fn amount(entry: &Entry) -> String {
-    match (entry.set, entry.add) {
-        (Some(set), _) => format!("set to {set}"),
-        (None, Some(add)) => crate::design::signed(add),
-        (None, None) => String::new(),
+fn amount(delta: Delta) -> String {
+    match delta {
+        Delta::Set { set, .. } => format!("set to {set}"),
+        Delta::Add { add } => crate::design::signed(i64::from(add)),
     }
 }
 
@@ -160,15 +167,13 @@ fn removed_words(rules: &Rules, ledger: &impl ChangeLookup, press: &[Entry]) -> 
     let name = label(rules, ledger, press);
     let changes: Vec<String> = press
         .iter()
-        .filter(|entry| entry.notice.is_none())
+        .filter_map(Entry::change)
         .filter_map(|entry| {
             let line = match &entry.instance {
                 Some(line) => line.clone(),
-                None => rules
-                    .def(entry.tracker.as_deref()?)
-                    .map(|def| def.name.clone())?,
+                None => rules.def(&entry.tracker).map(|def| def.name.clone())?,
             };
-            Some(format!("{line} {}", amount(entry)))
+            Some(format!("{line} {}", amount(entry.amount)))
         })
         .collect();
     if changes.is_empty() {
@@ -603,7 +608,7 @@ impl Trackers {
         });
         match done {
             Ok(()) => {
-                let _ = self.removed.undo_by(ticket, |_| Ok::<(), ()>(()));
+                let _ = self.removed.undo(&ticket, &removed.owner.0).take();
             }
             Err(Some(reason)) => {
                 if stale {

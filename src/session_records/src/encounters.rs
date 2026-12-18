@@ -27,9 +27,6 @@ pub fn file_link(path: &str, name: &str) -> Result<String, String> {
 pub struct PlanFight {
     /// Its unfinished run, by the encounter the run's save names.
     pub saved: Option<crate::encounter_run::SavedRunInfo>,
-    /// With no `saved`: the unfinished run of a save that names no encounter, saved under this
-    /// fight's name, while no other fight of the plan has that name (`planned_saved_run`).
-    pub unsourced: Option<crate::encounter_run::SavedRunInfo>,
     /// The encounter's ID, which `Edit encounter` opens it by.
     pub id: uuid::Uuid,
     pub name: String,
@@ -50,27 +47,10 @@ impl PlanFight {
             name,
             path,
             saved: None,
-            unsourced: None,
             summary: Default::default(),
             revision: None,
             difficulty: Default::default(),
         }
-    }
-}
-
-/// The plan's name fallback, resolved once for each change of the runs: a fight with no run by
-/// its id takes the unfinished run of a save that names no encounter, saved under its name,
-/// while no other fight has that name (issue #1041). The names are counted once and each run is
-/// looked up, so this costs O(fights).
-pub fn resolve_unsourced(fights: &mut [PlanFight], runs: &crate::saved_runs::RunsNow<'_>) {
-    let mut named: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for fight in fights.iter() {
-        *named.entry(fight.name.clone()).or_default() += 1;
-    }
-    for fight in fights.iter_mut() {
-        fight.unsourced = (fight.saved.is_none() && named[&fight.name] == 1)
-            .then(|| runs.unsourced_unfinished(&fight.name).cloned())
-            .flatten();
     }
 }
 
@@ -269,19 +249,8 @@ impl PlanNames {
         )
     }
 
-    /// The ID of a played encounter. A run title is plain text, used only without a source.
-    pub fn run_id(&self, source: Option<Uuid>, title: &str) -> Option<Uuid> {
-        source.or_else(|| {
-            let [at] = self.fights.names.get(&fold(title))?.as_slice() else {
-                return None;
-            };
-            Some(self.fights.files[*at].2)
-        })
-    }
-
     /// Opening a fight requires one file, even if the ID of a played fight is known.
-    pub fn run_fight(&self, source: Option<Uuid>, title: &str) -> Option<usize> {
-        let id = self.run_id(source, title)?;
+    pub fn run_fight(&self, id: Uuid) -> Option<usize> {
         let [at] = self.fights.ids.get(&id)?.as_slice() else {
             return None;
         };
@@ -828,24 +797,14 @@ impl Templates {
         *self = Self::with_names(rows, Some(names));
     }
 
-    /// The template a run came from. A save with no record of it matches by name, but only
-    /// when one template has that name: entries can share a name, and a wrong match would hide
-    /// one.
+    /// The template a run came from.
     pub fn of(&self, run: &SavedRunInfo) -> Option<&Template> {
-        match run.source {
-            Some(source) => self.first_with_id(source),
-            None => self.named_once(crate::saved_runs::saved_name(&run.encounter)),
-        }
+        self.first_with_id(run.source)
     }
 
     /// The first row with the id `id`.
     pub fn first_with_id(&self, id: Uuid) -> Option<&Template> {
         self.at(self.by_id.get(&id).copied())
-    }
-
-    /// The row named `name`, while no other row has that name.
-    pub fn named_once(&self, name: &str) -> Option<&Template> {
-        self.at(self.by_name.get(name).copied().flatten())
     }
 
     fn at(&self, at: Option<usize>) -> Option<&Template> {
@@ -868,32 +827,6 @@ impl<'a> IntoIterator for &'a Templates {
     type IntoIter = Box<dyn Iterator<Item = &'a Template> + 'a>;
     fn into_iter(self) -> Self::IntoIter {
         Box::new(self.iter())
-    }
-}
-
-/// Read the state from old and current run labels without exposing round zero.
-pub fn run_state_word(run: &SavedRunInfo, paused: bool) -> String {
-    let round = run
-        .label
-        .split(" · ")
-        .find_map(|part| part.strip_prefix("Round "))
-        .and_then(|part| part.parse::<u32>().ok())
-        .unwrap_or(0);
-    let state = if run.standing == crate::encounter_run::Standing::Ended {
-        if round == 0 {
-            "Ended · Setup".to_owned()
-        } else {
-            format!("Ended · Round {round}")
-        }
-    } else if round == 0 {
-        "Setup".to_owned()
-    } else {
-        format!("Round {round}")
-    };
-    if paused && run.standing == crate::encounter_run::Standing::Unfinished {
-        format!("{state} · Paused")
-    } else {
-        state
     }
 }
 

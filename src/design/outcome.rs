@@ -2105,7 +2105,7 @@ fn kept_place(has_undo: bool) -> FooterRank {
 
 /// What the DM pressed in a pane's footer: the kind of action, as the caller's own id, and for
 /// a kept result the store's [`Ticket`] of that entry. The store acts by the ticket
-/// (`Results::undo_by`, `use_press_by`), so a press can only reach the entry its line showed;
+/// (`Results::undo`, `use_press_by`), so a press can only reach the entry its line showed;
 /// the id names only the kind, and two results with one id cannot be confused.
 #[must_use = "act on the press"]
 pub struct Press<A> {

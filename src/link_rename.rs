@@ -50,30 +50,21 @@ pub struct LinkEdits {
     left: Vec<Kept>,
 }
 
-/// A file we skipped and a completed write with a folder warning need different words.
+/// Files a link change or its Undo had to leave alone.
 #[derive(Default, Debug)]
 pub struct LinkReport {
     pub kept: Vec<Kept>,
-    warnings: Vec<String>,
 }
 
 impl LinkReport {
-    pub(crate) fn warn(&mut self, path: &str, warning: Option<&str>) {
-        if let Some(words) = warning {
-            self.warnings.push(format!("{path}: {words}"));
-        }
-    }
-
     pub(crate) fn len(&self) -> usize {
-        self.kept.len() + self.warnings.len()
+        self.kept.len()
     }
 
     pub(crate) fn details(&self) -> impl Iterator<Item = String> + '_ {
-        self.warnings.iter().cloned().chain(
-            self.kept
-                .iter()
-                .map(|file| format!("Kept {}: {}", file.path, file.reason)),
-        )
+        self.kept
+            .iter()
+            .map(|file| format!("Kept {}: {}", file.path, file.reason))
     }
 
     pub fn words(&self) -> String {
@@ -163,17 +154,13 @@ impl PlannedEdits {
         let mut edits = LinkEdits {
             written: Vec::new(),
             canvases: 0,
-            report: LinkReport {
-                kept: self.kept,
-                ..Default::default()
-            },
+            report: LinkReport { kept: self.kept },
             left: Vec::new(),
         };
         check()?;
         for change in self.changes {
             match write(&change.root, &change.path, &change.before, &change.after) {
                 Ok(undo) => {
-                    edits.report.warn(&change.path, undo.act().warning());
                     edits.canvases += usize::from(change.path.ends_with(".canvas"));
                     edits.written.push(Written {
                         root: change.root,
@@ -219,10 +206,11 @@ pub(crate) fn targets(text: &str) -> impl Iterator<Item = String> {
 
 /// `text` (the note at `path`) with each link that `renames` changes naming the moved note anew:
 /// in its words; in its properties, only when they still read after the change. A byte order
-/// mark and line ends stay as they are.
+/// mark stays in place. Saved lines end with LF.
 pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     #[cfg(any(test, feature = "test-support"))]
     PARSED.with(|count| count.set(count.get() + 1));
+    let text = &*splat_content::normalise_line_endings(text);
     let (bom, front, body) = parts(text);
     let (mut words, mut count) =
         crate::world::rename_links_with(body, |name| (renames.link)(path, name));
@@ -239,7 +227,7 @@ pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     use crate::world::properties::Properties;
     let properties_stay = in_properties > 0
         && matches!(
-            Properties::read(Some(&properties.replace("\r\n", "\n"))),
+            Properties::read(Some(&properties)),
             Properties::Unread { .. }
         );
     if properties_stay {
@@ -471,7 +459,6 @@ impl LinkEdits {
     pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {
         let mut report = LinkReport {
             kept: self.left.clone(),
-            ..Default::default()
         };
         let mut restored = Vec::new();
         for file in &self.written {
@@ -479,10 +466,7 @@ impl LinkEdits {
             match Restore::Entry(&file.undo, &file.root, &file.path)
                 .put_back(|error| error.link_words(&file.path))
             {
-                Ok(warning) => {
-                    restored.push(file.undo.path().to_owned());
-                    report.warn(&file.path, warning.as_deref());
-                }
+                Ok(()) => restored.push(file.undo.path().to_owned()),
                 Err(reason) => {
                     report.kept.push(Kept {
                         path: file.path.clone(),

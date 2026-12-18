@@ -14,7 +14,7 @@ pub enum SessionPlace {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
     pub session: Uuid,
-    /// Still names the note if it is missing. An old UI file held only its ID.
+    /// Still names the note if it is missing.
     pub label: String,
     pub section: Option<Section>,
 }
@@ -264,12 +264,13 @@ impl Sessions {
         }
     }
 
-    /// A run's ID is checked before accepting its saved destination. Older
-    /// builds kept only the path, so use the run's own event on first load.
-    pub fn restore_run(&mut self, id: Uuid, owner: Option<(Uuid, Option<Uuid>)>) {
-        self.reopened_run = Some(match owner {
-            Some((run, session)) if run == id => ReopenedRun::Saved(session),
-            _ => ReopenedRun::FromEvent(id),
+    /// A different fight can now occupy the saved path. Only its own event
+    /// can tell us where it belongs.
+    pub fn restore_run(&mut self, id: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
+        self.reopened_run = Some(if saved == id {
+            ReopenedRun::Saved(session)
+        } else {
+            ReopenedRun::FromEvent(id)
         });
     }
 

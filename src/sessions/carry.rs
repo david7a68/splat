@@ -122,11 +122,7 @@ fn units<'a>(
                     let text = &body[block.lines];
                     let text = text.strip_suffix('\n').unwrap_or(text);
                     let text = text.strip_suffix('\r').unwrap_or(text);
-                    vec![Unit::Code(if text.contains('\r') {
-                        text.replace("\r\n", "\n").into()
-                    } else {
-                        text.into()
-                    })]
+                    vec![Unit::Code(splat_content::normalise_line_endings(text))]
                 }
             };
             Some(lines)
@@ -202,13 +198,7 @@ impl Source {
         let text = fs::read_to_string(&note.path)
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
         let body = body_of(&text);
-        let played = super::plan::played_in(
-            book.events(),
-            Some(note.id),
-            &plan.targets,
-            plan.saved_runs,
-            true,
-        );
+        let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
         // The note's headings, read once for every section below.
         let found = headings(body);
         Ok(Self {
@@ -1112,12 +1102,7 @@ impl Sessions {
         let Some(ticket) = ticket else {
             return;
         };
-        if self
-            .carries
-            .marks
-            .undo_by(ticket, |_| Ok::<(), ()>(()))
-            .is_err()
-        {
+        if self.carries.marks.undo(&ticket, &()).take().is_none() {
             return;
         }
         let into = self
@@ -1500,7 +1485,10 @@ mod tests {
     /// `Shrine of Cinders` was not.
     fn played(session: Uuid) -> Book {
         let mut book = Book::default();
-        for (title, run) in [("Bridge Ambush", Uuid::nil()), ("Ford Ambush", FORD_RUN)] {
+        for (title, run) in [
+            ("Bridge Ambush", Uuid::from_u128(6)),
+            ("Ford Ambush", FORD_RUN),
+        ] {
             book.add(Kind::Encounter, Some(session));
             let event = book.events_mut().last_mut().unwrap();
             event.title = title.into();
@@ -1534,7 +1522,26 @@ mod tests {
                 crate::design::memo::Revised::new(()).revision();
         }
         let still = STILL.with(|still| *still);
-        let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
+        let mut runs = saved_runs.to_vec();
+        for (name, id) in [
+            ("Bridge Ambush", Uuid::from_u128(6)),
+            ("Ford Ambush", FORD_RUN),
+        ] {
+            if let Some(fight) = fights.iter().find(|fight| fight.name == name)
+                && !runs.iter().any(|run| run.id == Some(id))
+            {
+                runs.push(crate::encounter_run::SavedRunInfo {
+                    id: Some(id),
+                    source: fight.id,
+                    ..crate::encounter_run::SavedRunInfo::fixture(
+                        format!("{name}.json"),
+                        name,
+                        crate::encounter_run::Standing::Ended,
+                    )
+                });
+            }
+        }
+        let saved_runs = &crate::saved_runs::SavedRuns::new(runs);
         let plan = Plan {
             targets: super::super::plan::targets(fights, &[]),
             fights,

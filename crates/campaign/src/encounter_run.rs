@@ -121,13 +121,11 @@ pub struct Participant {
     pub failures: u8,
     pub notes: String,
     /// The last values D&D Beyond confirmed for this participant, never unsent ones: the next
-    /// first read compares the run with these. Older saves may hold unsent values here.
-    #[serde(default)]
+    /// first read compares the run with these.
     pub combat_values: BTreeMap<String, serde_json::Value>,
     /// What this participant began the run with. Until a first read there is no match, so a
-    /// difference from these is the DM's. Older saves do not have it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started: Option<SheetShadow>,
+    /// difference from these is the DM's.
+    pub started: SheetShadow,
     /// What the encounter or group changed, with the values they replaced. It is frozen here,
     /// so a later edit of the encounter file does not change this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,11 +134,10 @@ pub struct Participant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_from: Option<AddedFrom>,
     /// A short tag the DM gives this row during the run, such as a miniature's colour, shown
-    /// on the row. Saves from before tags do not have it.
+    /// on the row.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tag: String,
-    /// How this row took its initiative and its HP in Setup. Saves from before these choices
-    /// do not have them, and read as today's roll and average.
+    /// How this row took its initiative and its HP in Setup.
     #[serde(default, skip_serializing_if = "is_default")]
     pub initiative_by: InitiativeBy,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -156,10 +153,8 @@ pub struct AddedFrom {
     pub group: String,
     /// One addition. The same group added twice is two of these, each with its own roll.
     pub instance: String,
-    #[serde(default)]
     pub round: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_id: Option<Uuid>,
+    pub group_id: Uuid,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -199,7 +194,7 @@ impl SheetShadow {
 /// let _ = Concentration::On { spell: Some("Moonbeam".into()), saves: vec![] };
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "ConcentrationFile", into = "ConcentrationFile")]
+#[serde(try_from = "ConcentrationFile", into = "ConcentrationFile")]
 pub enum Concentration {
     #[default]
     Off,
@@ -212,10 +207,6 @@ pub enum Concentration {
         /// end of concentration clears them.
         saves: Vec<u32>,
     },
-    /// Read from a file that says the row does not concentrate, yet names a spell or owed
-    /// saves beside it. It reads as `Off`, and the values are not kept. No run
-    /// opens with it (`valid_state`, #1138), so Splat never writes it.
-    Leftover,
 }
 
 /// How a run file holds `Concentration`: three fields of the row. A file without the saves has
@@ -228,24 +219,29 @@ struct ConcentrationFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conc_spell: Option<String>,
 }
-impl From<ConcentrationFile> for Concentration {
-    fn from(file: ConcentrationFile) -> Self {
-        if file.concentration {
-            Self::On {
-                spell: file.conc_spell,
-                saves: file.conc_saves,
+impl TryFrom<ConcentrationFile> for Concentration {
+    type Error = &'static str;
+
+    fn try_from(file: ConcentrationFile) -> Result<Self, Self::Error> {
+        if !file.concentration {
+            if file.conc_saves.is_empty() && file.conc_spell.is_none() {
+                return Ok(Self::Off);
             }
-        } else if file.conc_saves.is_empty() && file.conc_spell.is_none() {
-            Self::Off
-        } else {
-            Self::Leftover
+            return Err("A spell or pending save needs concentration.");
         }
+        if file.conc_saves.iter().any(|dc| !(10..=30).contains(dc)) {
+            return Err("A concentration save needs a DC from 10 to 30.");
+        }
+        Ok(Self::On {
+            spell: file.conc_spell,
+            saves: file.conc_saves,
+        })
     }
 }
 impl From<Concentration> for ConcentrationFile {
     fn from(concentration: Concentration) -> Self {
         match concentration {
-            Concentration::Off | Concentration::Leftover => Self {
+            Concentration::Off => Self {
                 concentration: false,
                 conc_saves: Vec::new(),
                 conc_spell: None,
@@ -281,7 +277,7 @@ impl Participant {
     pub fn conc_spell(&self) -> Option<&str> {
         match &self.concentration {
             Concentration::On { spell, .. } => spell.as_deref(),
-            Concentration::Off | Concentration::Leftover => None,
+            Concentration::Off => None,
         }
     }
 
@@ -289,7 +285,7 @@ impl Participant {
     pub fn conc_saves(&self) -> &[u32] {
         match &self.concentration {
             Concentration::On { saves, .. } => saves,
-            Concentration::Off | Concentration::Leftover => &[],
+            Concentration::Off => &[],
         }
     }
 
@@ -330,7 +326,7 @@ impl Participant {
     fn conc_saves_mut(&mut self) -> Option<&mut Vec<u32>> {
         match &mut self.concentration {
             Concentration::On { saves, .. } => Some(saves),
-            Concentration::Off | Concentration::Leftover => None,
+            Concentration::Off => None,
         }
     }
 
@@ -480,13 +476,13 @@ impl Participant {
             failures: counter("failures"),
             notes: String::new(),
             combat_values: BTreeMap::new(),
-            started: Some(SheetShadow {
+            started: SheetShadow {
                 hp,
                 temp: temporary_hp,
                 successes: counter("successes"),
                 failures: counter("failures"),
                 conditions,
-            }),
+            },
             changes: (!overrides.is_empty()).then(|| Changes {
                 base,
                 overrides: overrides.clone(),
@@ -522,11 +518,9 @@ impl Participant {
         // After a fight, what it began with, so that sync reads this as the start and not as the
         // DM's edit: a first read takes the sheet's value, as it does for any value left alone.
         // Full HP from a rest is the DM's ruling, so a sheet that differs is a conflict to settle.
-        if from_a_fight.is_some()
-            && let Some(started) = &mut self.started
-        {
-            started.hp = Some(hp);
-            started.temp = temp;
+        if from_a_fight.is_some() {
+            self.started.hp = Some(hp);
+            self.started.temp = temp;
         }
         Some(sheet)
     }
@@ -670,10 +664,9 @@ pub struct State {
     pub round: u64,
     pub phase: Phase,
     pub log: Vec<String>,
-    #[serde(default)]
     pub last_change: Option<String>,
     pub random: Random,
-    /// What each loot line rolled, by its place: `loot::place`. Saves from before loot have none.
+    /// What each loot line rolled, by its place: `loot::place`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub loot: BTreeMap<String, Vec<Found>>,
     /// What a save's damage step gave each target row, such as `Failed · 3 damage`. It
@@ -944,7 +937,7 @@ impl State {
         }
         // The rows still to come in this round start after the current one.
         let mut from = state.cursor + 1;
-        let original_order = (state.round == u64::MAX).then(|| state.order.clone());
+        let next_round = state.round.checked_add(1).ok_or("Round limit reached.")?;
         if let Some(moved) = Self::moves_after_turn(state) {
             state.order.remove(state.cursor);
             let place = state
@@ -966,11 +959,7 @@ impl State {
         {
             Some(at) => from + at,
             None => {
-                let Some(round) = state.round.checked_add(1) else {
-                    state.order = original_order.expect("order kept at the round limit");
-                    return Err("Round limit reached.".into());
-                };
-                state.round = round;
+                state.round = next_round;
                 state.order.iter().position(present).ok_or(NOBODY_PRESENT)?
             }
         };
@@ -996,54 +985,28 @@ pub fn roll_initiative(random: &mut Random, bonus: i64, mode: i8) -> Result<(i64
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Recovery {
-    #[serde(default)]
     pub closed_order: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied_from: Option<Uuid>,
-    #[serde(default)]
     pub copy_number: u64,
 }
 
-impl Recovery {
-    pub fn number(&self, name: &str) -> u64 {
-        let legacy = name
-            .split_once(" · saved ")
-            .map(|(_, suffix)| {
-                suffix
-                    .strip_suffix(')')
-                    .and_then(|suffix| suffix.rsplit_once(" ("))
-                    .and_then(|(_, number)| number.parse().ok())
-                    .unwrap_or(1)
-            })
-            .unwrap_or(0);
-        self.copy_number.max(legacy)
-    }
-}
-
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SavedRun {
-    #[serde(default)]
     pub rest_order: u64,
     pub version: u32,
-    #[serde(default)]
     pub recovery: Recovery,
     pub campaign: Uuid,
     pub id: Uuid,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Uuid>,
+    pub source: Uuid,
     pub initiative: Initiative,
-    /// Saves from before this have none, and offer no inspiration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspiration: Option<Inspiration>,
     pub state: State,
     pub setup_details: String,
-    /// Saves from before this choice load with it off. The DM can start sync from the run.
-    #[serde(default)]
     pub keep_party_synced: bool,
-    /// A stop on any older sheet becomes one stop for the fight when it opens.
-    #[serde(default, skip_serializing)]
-    pub stopped_players: Vec<String>,
     /// Participants whose spent inspiration their sheet does not show yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spent_inspiration: BTreeSet<String>,
@@ -1054,14 +1017,7 @@ impl SavedRun {
     /// A run file's text as a run: of this campaign, or of any campaign when a folder is
     /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let mut saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
-        // An individual stop used to override the fight default. Respect it
-        // even when another operation copies this run before the DM opens it.
-        if !saved.stopped_players.is_empty() {
-            saved.keep_party_synced = false;
-            saved.stopped_players.clear();
-        }
-        saved.state.keep_sides();
+        let saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
         if campaign.is_none() && saved.version != 1 {
             return Err("Unsupported run version.".into());
         }
@@ -1097,12 +1053,11 @@ fn valid_state(state: &State) -> bool {
                 && p.successes <= 3
                 && p.failures <= 3
                 && (-1..=1).contains(&p.initiative_mode)
-                // Concentration saves are owed only while the row concentrates, each DC as
-                // `take_damage` gives it.
-                && p.concentration != Concentration::Leftover
-                && p.conc_saves().iter().all(|dc| (10..=30).contains(dc))
         })
-        && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))
+        && match state.phase {
+            Phase::Setup => state.round == 0,
+            _ => state.round > 0 && state.unfit_for_combat().is_none(),
+        }
 }
 
 /// Where the party stands between fights in one session.

@@ -222,7 +222,7 @@ seals:
 | `start` | The first value. A number, or a map from `per` word to number |
 | `min` | A hard limit. A quick action that would pass it is blocked, and it says why |
 | `goal` | Draws progress and blocks nothing, so the race clock can pass 120 |
-| `per` | A list of words: one value for each. With no list, there is one value |
+| `per` | Give each line a different name. Each line has its own value. With no list, there is one value |
 | `pin` | Show under **Pinned** in the Trackers view. The others wait under **More trackers** |
 | `quick` | Named actions, so the DM clicks a meaning and not an amount |
 | `marks` | Values that raise a notice |
@@ -231,6 +231,10 @@ Every value also has one line of free text beside it, with no field needed: "Com
 Rohan, missed 1", "Mirror Maze, Library". The DM changes it, and no rule reads it.
 
 **Quick actions.**
+
+Give each action a different label within its tracker. A repeated line name or label blocks
+only that tracker until you rename the duplicate. Use exactly one of `add`, `set` or `changes`.
+A `changes` list needs at least one entry. Other trackers can use the same line names and labels.
 
 | Field | Meaning |
 |---|---|
@@ -333,8 +337,12 @@ A day notice's entries name the day mark and the day: `notice: {mark: month_end,
 an entry ends it. So removing an entry gives back what it replaced. An entry holds the old value only where
 that cannot be worked out: `was` on a `set`.
 
-A tracker change has `add` or `set`, and it can also have `for`, `why`, `roll`, `row`, `use`, `session` and `event`. `why`
-is the quick action's label, so the result line and Undo can name the act after a restart. `use` joins the changes of
+A tracker change has exactly one of `add` and `set`. Each amount must fit between −2,147,483,648 and
+2,147,483,647. The running total uses 64 bits. A notice entry has exactly one table roll, `done: true`
+or `dismissed: true`. Splat refuses to write a ledger with conflicting actions. It keeps extra properties
+on the ledger and its entries.
+
+A change can also have `for`, `why`, `roll`, `row`, `use`, `session` and `event`. `why` is the quick action's label, so the result line and Undo can name the act after a restart. `use` joins the changes of
 one press, which undo together. `event`
 is the latest Timeline event when the change was written, once the clock exists. If that event is gone, the
 row shows no time.
@@ -397,7 +405,7 @@ event_types:
 whole file unreadable (`src/timeline.rs:380`), and this design never writes one. An unknown type shows its raw
 word on a working row.
 
-**The version.** Splat reads and writes `timeline_version: 2` only. A custom type does not change the version.
+**The version.** Splat reads and writes `timeline_version: 3` only. A custom type does not change the version.
 
 **The page.** Custom types are under **More…** in the Add row, so the row stays short. They count as Major events
 in the filters, and search finds them by name. **More… → New event type** asks for a name and an icon, and it

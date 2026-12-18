@@ -183,9 +183,8 @@ impl History {
         undo: &ScreenUndo,
         mut screen: Screen,
     ) -> Result<Option<Vec<u8>>, Said> {
-        // The original bytes can carry hand edits that the lenient reader displays
-        // differently (for example a duplicate Lookup tab). Restore those bytes
-        // directly when no independent action remains to preserve.
+        // Restore the original bytes, including hand formatting, when no
+        // independent action remains to preserve.
         if let Some(bytes) = &self.original
             && self.results.newest_first(&undo.owner.file).nth(1).is_none()
         {

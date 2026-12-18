@@ -4,7 +4,6 @@ use crate::lookup::ContentIndex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use splat_content::content::Reference;
-use std::collections::HashSet;
 use uuid::Uuid;
 
 /// An entry's reference as a pin keeps it.
@@ -109,16 +108,4 @@ impl Pin {
             later: Map::new(),
         }
     }
-}
-
-/// The v1 migration keeps the first pin for each saved reference.
-pub(super) fn read_legacy(field: Option<&Value>) -> Result<Vec<Pin>, String> {
-    let Some(field) = field else {
-        return Ok(Vec::new());
-    };
-    let mut pins: Vec<Pin> =
-        serde_json::from_value(field.clone()).map_err(|error| error.to_string())?;
-    let mut seen = HashSet::new();
-    pins.retain(|pin| seen.insert(pin.entry.clone()));
-    Ok(pins)
 }

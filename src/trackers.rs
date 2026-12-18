@@ -10,7 +10,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::outcome::Sentence;
-use ledger::{Entry, Fault, Ledger, NoticeRef, Op, Roll};
+use ledger::{Action, Entry, Fault, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
 use splat_content::content::Entry as Note;
@@ -128,22 +128,6 @@ pub fn today(book: &Clock<'_>) -> Today {
     }
 }
 
-/// The problem's words, at the line that leaves the actions out.
-pub fn repeat_words(repeat: &Repeat) -> String {
-    match repeat {
-        Repeat::Line { word, .. } => crate::sentence!(
-            "Two lines are named “{}”, and an action asks for an amount. Give each line its own name.",
-            word
-        )
-        .to_string(),
-        Repeat::Label { label, .. } => crate::sentence!(
-            "Two actions are named “{}”, and one asks for an amount. Give each action its own name.",
-            label
-        )
-        .to_string(),
-    }
-}
-
 /// `"1d6: [4]"` reads as `Rolled 4 on 1d6`.
 fn rolled(text: &str) -> String {
     match text.split_once(": [") {
@@ -171,13 +155,11 @@ pub fn result_words(
     // Every way a notice leaves the Due list by a fall says so once: a press, a linked change,
     // or a ticked change of `Done`.
     for entry in entries {
+        let Some(change) = entry.change() else {
+            continue;
+        };
         for at in state.lowered(&entry.id) {
-            let name = short_name(
-                rules,
-                entry.tracker.as_deref().unwrap_or_default(),
-                entry.instance.as_deref(),
-                *at,
-            );
+            let name = short_name(rules, &change.tracker, change.instance.as_deref(), *at);
             words = words.then(crate::sentence!("{} is no longer due.", name));
         }
     }
@@ -198,44 +180,47 @@ fn act_words(
     let label = label(rules, ledger, entries);
     let mut done = None;
     // An act on a notice says what happened in a sentence; `Undo: <label>` keeps the label.
-    if let Some(entry) = head(entries).filter(|e| e.notice.is_some())
-        && let Some(notice) = &entry.notice
-    {
+    if let Some(Action::Notice { notice, act }) = head(entries).map(|entry| &entry.action) {
         let short = notice_name(rules, ledger, notice);
-        let ends = entries.iter().filter(|e| e.dismissed).count();
-        if let (NoticeRef::Day { mark, .. }, true) = (notice, entry.dismissed && ends > 1) {
-            return crate::sentence!("{} is dismissed for {ends} days.", rules.day_title(mark));
-        }
-        if entry.done {
-            done = Some(crate::sentence!("{} is done.", short));
-        }
-        if entry.dismissed {
-            return crate::sentence!("{} is dismissed.", short);
-        }
-        if let Some(Roll::Table(roll)) = &entry.roll {
-            let name = roll
-                .name
-                .as_ref()
-                .map_or(String::new(), |n| format!(" for {n}"));
-            // The row's words are the DM's own table text.
-            let table = rules.table_name(&roll.table);
-            return Sentence::outside(format!(
-                "Rolled {} on {table}{name}: {}",
-                roll.value,
-                roll.row.trim()
-            ))
-            .unwrap_or_else(|| crate::sentence!("Rolled {} on {table}{name}.", roll.value));
+        match act {
+            NoticeAct::Done => done = Some(crate::sentence!("{} is done.", short)),
+            NoticeAct::Dismissed => {
+                let ends = entries.iter().filter(|e| e.dismissed()).count();
+                if let NoticeRef::Day { mark, .. } = notice
+                    && ends > 1
+                {
+                    return crate::sentence!(
+                        "{} is dismissed for {ends} days.",
+                        rules.day_title(mark)
+                    );
+                }
+                return crate::sentence!("{} is dismissed.", short);
+            }
+            NoticeAct::Roll(roll) => {
+                let name = roll
+                    .name
+                    .as_ref()
+                    .map_or(String::new(), |n| format!(" for {n}"));
+                // The row's words are the DM's own table text.
+                let table = rules.table_name(&roll.table);
+                return Sentence::outside(format!(
+                    "Rolled {} on {table}{name}: {}",
+                    roll.value,
+                    roll.row.trim()
+                ))
+                .unwrap_or_else(|| crate::sentence!("Rolled {} on {table}{name}.", roll.value));
+            }
         }
     }
     // Each value it left is a sentence of its own; `Undo: <label>` below names the act.
     let values = entries
         .iter()
-        .filter(|entry| entry.notice.is_none())
         .filter_map(|entry| {
+            let change = entry.change()?;
             let after = state.value_after(&entry.id)?;
             Some(crate::sentence!(
                 "{} changed to {after}.",
-                line_name(rules, entry.tracker.as_deref()?, entry.instance.as_deref())
+                line_name(rules, &change.tracker, change.instance.as_deref())
             ))
         })
         .reduce(Sentence::then);
@@ -244,8 +229,8 @@ fn act_words(
         .chain(values)
         .reduce(Sentence::then)
         .unwrap_or_else(|| crate::sentence!("{}.", label));
-    for entry in entries {
-        if let Some(Roll::Dice(text)) = &entry.roll {
+    for entry in entries.iter().filter_map(Entry::change) {
+        if let Some(text) = &entry.roll {
             words = words.then(match &entry.row {
                 // The row's words are the DM's own table text.
                 Some(row) => Sentence::outside(format!("{}: {row}", rolled(text)))
@@ -256,14 +241,10 @@ fn act_words(
     }
     let raised: Vec<(String, i64)> = entries
         .iter()
-        .flat_map(|entry| {
-            state.raised_by(&entry.id).iter().map(|at| {
-                let name = short_name(
-                    rules,
-                    entry.tracker.as_deref().unwrap_or_default(),
-                    entry.instance.as_deref(),
-                    *at,
-                );
+        .filter_map(|entry| Some((&entry.id, entry.change()?)))
+        .flat_map(|(id, change)| {
+            state.raised_by(id).iter().map(move |at| {
+                let name = short_name(rules, &change.tracker, change.instance.as_deref(), *at);
                 (name, *at)
             })
         })
@@ -372,10 +353,8 @@ fn latest(ledger: &Ledger) -> Latest<'_> {
         .changes
         .iter()
         .filter_map(|entry| {
-            Some((
-                (entry.tracker.as_deref()?, entry.instance.as_deref()),
-                entry,
-            ))
+            let change = entry.change()?;
+            Some(((change.tracker.as_str(), change.instance.as_deref()), entry))
         })
         .collect()
 }

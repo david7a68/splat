@@ -98,10 +98,10 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
         assert_eq!(fs::read(copied.join(path)).unwrap(), text.as_bytes());
     }
     let copy = PackageCopy::write(&copied, "New Marches").unwrap();
-    fs::write(copied.join("Module.md"), "A later edit").unwrap();
+    fs::write(copied.join("Package.md"), "A later edit").unwrap();
     assert!(copy.undo().is_err());
     for (_, path, _, after) in copy.edits.entries() {
-        if path != "Module.md" {
+        if path != "Package.md" {
             assert_eq!(fs::read_to_string(copied.join(path)).unwrap(), after);
         }
     }

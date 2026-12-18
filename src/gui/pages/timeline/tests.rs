@@ -606,7 +606,7 @@ fn a_copy_disappears_before_its_file_links_are_pressed() {
         let mut shell = Shell::sized("timeline-copy", Seed::Campaign, width as f32, height as f32);
         shell.click("Timeline");
         let copy = shell.read_app(|app| app.timeline.path().unwrap().with_file_name("A & B.md"));
-        let marker = "timeline_version: 2";
+        let marker = "timeline_version: 3";
         fs::write(&copy, marker).unwrap();
         shell.update_app(|app| app.timeline.reload());
         let show = "Show file: A & B.md";
@@ -1637,26 +1637,20 @@ fn a_journeys_checks() {
         ("[[Ash Tower]]".to_owned(), Some(bytes), true),
         "an unreadable target keeps the event, file and Undo together"
     );
-    splat_campaign::file_batch::fail_folder_sync(true);
     shell.click("Undo add “Ash Tower”");
-    splat_campaign::file_batch::fail_folder_sync(false);
     assert_eq!(event(&mut shell).notes, "[[Ash Tower");
-    let warned = shell
-        .visible_words()
-        .any(|words| words.contains("did not confirm"));
     shell.click("Notes on this event");
     shell.press("ctrl-z");
     let undo = event(&mut shell).notes;
     shell.press("ctrl-shift-z");
     assert_eq!(
         (
-            warned,
             target.exists(),
             undo.as_str(),
             event(&mut shell).notes.as_str()
         ),
-        (true, false, "[[Ash Tower", "[[Ash Tower"),
-        "a folder warning still commits the removal and closes both typing histories"
+        (false, "[[Ash Tower", "[[Ash Tower"),
+        "Undo removes the file and closes both typing histories"
     );
 
     // Close while the journey's last edit is still inside the autosave pause.

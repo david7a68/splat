@@ -59,9 +59,7 @@ pub enum Kind {
     Unknown(Unknown),
 }
 
-/// A tile this Splat cannot show: the whole tile as the file holds it, every field with its
-/// value, and why it cannot show it. Only a repair of its id or its place, or a move, may change
-/// it (`file::write`).
+/// The fields of a tab this Splat cannot show, and why it cannot show them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unknown {
     raw: Map<String, Value>,
@@ -216,19 +214,12 @@ impl QuickActions {
         self.held.0.iter().chain(&self.beyond).collect()
     }
 
-    /// What the chosen action `reference` names among all the trackers' quick actions
-    /// (`Trackers::quick_actions`, before any view leaves one out): those whose reference is
-    /// its own, by tracker, line, label and what it does. Two equal actions are `Many`, and the
-    /// tile presses neither: it never guesses, and never takes an action by its place.
+    /// Tracker keys, lines and action labels are unique. Check the saved effect too.
     pub fn resolve<'a>(
         reference: &crate::trackers::ActionRef,
         actions: &'a [crate::trackers::view::QuickAction],
-    ) -> super::resolved::Resolved<&'a crate::trackers::view::QuickAction> {
-        super::resolved::Resolved::from_matches(
-            actions
-                .iter()
-                .filter(|action| action.reference == *reference),
-        )
+    ) -> Option<&'a crate::trackers::view::QuickAction> {
+        actions.iter().find(|action| action.reference == *reference)
     }
 }
 
@@ -404,7 +395,12 @@ impl Kind {
                 default: span(4, 5),
             },
             Self::Entry(_) => ENTRY,
-            Self::Lookup => Spec {
+            // Removing the first Lookup makes the next one live on the next read.
+            Self::Lookup
+            | Self::Unknown(Unknown {
+                why: CannotShow::SecondLookup,
+                ..
+            }) => Spec {
                 title: "Lookup",
                 about: "Search notes and entries in the grid.",
                 least: span(4, 6),
@@ -475,12 +471,9 @@ impl Kind {
         }
     }
 
-    /// The kind a tile names (`"kind": "party"`), from the whole tile as the file holds it,
-    /// with the tile's fields that this Splat does not know (a newer Splat's), which the tile
-    /// keeps (`Tile::extra`). A kind it does not know, or whose settings do not read, keeps the
-    /// whole tile ([`Kind::Unknown`]). A kind with settings takes its own fields out of what it
-    /// leaves.
-    pub fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
+    /// Read the tab's kind and settings, leaving all other fields on the tab.
+    /// An unknown kind or unreadable settings keep every field in [`Kind::Unknown`].
+    pub(super) fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
         let known = match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
             Some("encounters") => Self::Encounters,
@@ -531,14 +524,7 @@ impl Kind {
                     }
                 }
             }
-            _ => {
-                let why = if tile.contains_key("tabs") {
-                    CannotShow::Unreadable("The tabs field must be a list.".to_owned())
-                } else {
-                    CannotShow::Newer
-                };
-                return (Self::kept(tile, why), Map::new());
-            }
+            _ => return (Self::kept(tile, CannotShow::Newer), Map::new()),
         };
         tile.remove("kind");
         // A kind's own settings leave what it keeps as unknown.
@@ -594,7 +580,7 @@ impl Kind {
 }
 
 /// A reader's words as a sentence: a capital and an end mark.
-pub(super) fn sentence(words: &str) -> String {
+fn sentence(words: &str) -> String {
     let mut letters = words.trim().chars();
     let mut sentence: String = letters
         .next()

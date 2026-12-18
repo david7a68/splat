@@ -1,7 +1,7 @@
 //! The run list and Pause share each file's last read. An editor or sync
 //! tool can replace any file, so check metadata at the action. Never use
 //! this cache to authorize a write, Delete, or Undo.
-use super::{RunFile, RunFolder, RunFolderFault, Standing, UnreadRunFile};
+use super::{RunFile, RunFolder, RunFolderFault, UnreadRunFile};
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -34,12 +34,9 @@ pub(crate) struct Files {
     rows: HashMap<PathBuf, Row>,
     identities: HashMap<Uuid, Claims>,
     // Several edits in a scan can change the same warning. Publish only
-    // the final state of each affected identity and age.
+    // the final state of each affected identity.
     warnings: HashSet<Uuid>,
     labels: HashSet<PathBuf>,
-    older: usize,
-    show_recent: bool,
-    clock: u64,
     #[cfg(test)]
     reads: usize,
 }
@@ -72,15 +69,6 @@ struct Row {
     id: Uuid,
     copy: u64,
     original: Option<Uuid>,
-    saved_at: Option<u64>,
-    unfinished: bool,
-    next_age: Option<u64>,
-}
-
-impl Row {
-    fn older(&self) -> bool {
-        self.unfinished && self.next_age != Some(60)
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -103,13 +91,6 @@ fn count(_at: usize) {
     }
 }
 
-pub(super) fn append_age(label: &mut String, saved_at: Option<u64>, now: u64) {
-    if let Some(at) = saved_at {
-        let age = crate::party::fetch_age(now.saturating_sub(at));
-        label.push_str(&format!(" · Saved {age}"));
-    }
-}
-
 impl Files {
     pub(crate) fn refresh(
         &mut self,
@@ -125,7 +106,7 @@ impl Files {
         directory: &Path,
         campaign: Uuid,
         now: SystemTime,
-        copy_for: Option<&str>,
+        copy_for: Option<Uuid>,
     ) -> Result<u64, RunFolderFault> {
         self.folder_checked = false;
         count(0);
@@ -139,7 +120,6 @@ impl Files {
         }
         let mut present = HashSet::with_capacity(self.paths.len());
         let mut copy = 0;
-        self.clock = crate::hermetic::now();
         for file in entries {
             let path = match file {
                 Ok(file) => file.path(),
@@ -152,28 +132,16 @@ impl Files {
                 continue;
             }
             self.update(&path, campaign, now);
-            if let Some(row) = self.rows.get_mut(&path) {
-                // Check the age bucket during the required metadata pass.
-                // Only format a label if its actual words can change.
-                let age = row
-                    .saved_at
-                    .map(|at| super::next_age(self.clock.saturating_sub(at)));
-                if row.next_age != age {
-                    self.older -= usize::from(row.older());
-                    row.next_age = age;
-                    self.older += usize::from(row.older());
-                    self.labels.insert(path.clone());
-                }
-                if row.copy > copy
-                    && copy_for.is_some_and(|name| {
-                        self.listing
-                            .runs
-                            .at(&path)
-                            .is_some_and(|run| run.encounter == name)
-                    })
-                {
-                    copy = row.copy;
-                }
+            if let Some(row) = self.rows.get(&path)
+                && row.copy > copy
+                && copy_for.is_some_and(|source| {
+                    self.listing
+                        .runs
+                        .at(&path)
+                        .is_some_and(|run| run.source == source)
+                })
+            {
+                copy = row.copy;
             }
             self.paths.remove(&path);
             present.insert(path);
@@ -200,7 +168,6 @@ impl Files {
         self.listing.runs.forget(path);
         if let Some(row) = self.rows.remove(path) {
             self.changed = true;
-            self.older -= usize::from(row.older());
             self.warnings.insert(row.id);
             if let Some(claims) = self.identities.get_mut(&row.id) {
                 claims.paths.remove(path);
@@ -279,8 +246,8 @@ impl Files {
         match RunFile::read(path, campaign) {
             RunFile::Read(run) => {
                 let path = path.to_owned();
-                let mut info = run.info(path.clone(), None, true);
-                info.saved_at = meta.as_ref().and_then(crate::hermetic::modified_time);
+                let saved_at = meta.as_ref().and_then(crate::hermetic::modified_time);
+                let info = run.info(path.clone(), saved_at, true);
                 self.listing.runs.observe(
                     path.clone(),
                     Observation {
@@ -308,15 +275,9 @@ impl Files {
                 }
                 let row = Row {
                     id: run.id,
-                    copy: run.recovery.number(&run.name),
+                    copy: run.recovery.copy_number,
                     original: run.recovery.copied_from,
-                    saved_at: info.saved_at,
-                    unfinished: info.standing == Standing::Unfinished,
-                    next_age: info
-                        .saved_at
-                        .map(|at| super::next_age(self.clock.saturating_sub(at))),
                 };
-                self.older += usize::from(row.older());
                 self.rows.insert(path, row);
                 count(3);
                 self.listing.runs.insert(info, run.recovery.closed_order);
@@ -346,7 +307,7 @@ impl Files {
         &mut self,
         directory: &Path,
         campaign: Uuid,
-        encounter: &str,
+        encounter: Uuid,
     ) -> Result<u64, RunFolderFault> {
         let copy = self.scan(directory, campaign, SystemTime::now(), Some(encounter))?;
         self.folder_checked = true;
@@ -403,20 +364,12 @@ impl Files {
                 self.labels.extend(claims.paths.iter().cloned());
             }
         }
-        if self.show_recent != (self.older > 0) {
-            self.show_recent = self.older > 0;
-            self.labels
-                .extend(self.listing.runs.unfinished_paths().cloned());
-        }
         for path in std::mem::take(&mut self.labels) {
             let Some(row) = self.rows.get(&path) else {
                 continue;
             };
             let claims = &self.identities[&row.id];
             self.listing.runs.relabel(&path, |label| {
-                if !row.unfinished || self.show_recent {
-                    append_age(label, row.saved_at, self.clock);
-                }
                 if claims.changed_on_disk {
                     let offset = if row.copy == 0 {
                         0

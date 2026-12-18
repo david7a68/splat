@@ -7,7 +7,7 @@ use super::{ReaderResult, Slot};
 use crate::design::{
     memo::{Changed, Revised},
     outcome::PaneFrame,
-    results::{ByTicket, FooterIndex, Results, Shown, Ticket},
+    results::{ByTicket, FooterIndex, Owner, Results, Shown, Ticket},
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -96,7 +96,7 @@ impl Kept {
         self.stores.retain(|_, store| {
             store.disk_changed(|value| match value {
                 ReaderResult::Change(_, change)
-                | ReaderResult::Identity(_, change)
+                | ReaderResult::Identity(change)
                 | ReaderResult::Name(_, change)
                 | ReaderResult::TextOverwritten(_, _, change) => {
                     !change.act().superseded()
@@ -124,7 +124,7 @@ impl Kept {
             .stores
             .iter()
             .filter(|(slot, store)| {
-                slot.campaign() == Some(campaign)
+                slot.scope() == &campaign
                     && store.get(slot).is_some_and(|shown| ends(shown.value()))
             })
             .map(|(slot, _)| slot.clone())
@@ -132,16 +132,6 @@ impl Kept {
         for slot in gone {
             self.end(&slot);
         }
-    }
-
-    /// The Undo of the result its line showed, by its ticket. A press is rare: it finds the
-    /// ticket's owner among the stores.
-    pub(super) fn undo_by<R, E>(
-        &mut self,
-        ticket: Ticket,
-        run: impl FnOnce(&ReaderResult) -> Result<R, E>,
-    ) -> Result<(ReaderResult, R), ByTicket<E>> {
-        self.undo_with_ticket(ticket, |result, _| run(result))
     }
 
     pub(super) fn refuse_links(&mut self, ticket: &Ticket, why: String) {
@@ -158,25 +148,22 @@ impl Kept {
         }
     }
 
-    pub(super) fn undo_with_ticket<R, E>(
+    /// A press is rare. Find the ticket's owner, then let its store check the campaign.
+    pub(super) fn undo<R, E>(
         &mut self,
-        ticket: Ticket,
-        run: impl FnOnce(&ReaderResult, Ticket) -> Result<R, E>,
+        ticket: &Ticket,
+        campaign: Uuid,
+        run: impl FnOnce(&ReaderResult) -> Result<R, E>,
     ) -> Result<(ReaderResult, R), ByTicket<E>> {
-        let Some(slot) = self
+        let Some((slot, store)) = self
             .stores
-            .iter()
-            .find(|(_, store)| store.get_by(&ticket).is_some())
-            .map(|(slot, _)| slot.clone())
+            .iter_mut()
+            .find(|(_, store)| store.get_by(ticket).is_some())
         else {
             return Err(ByTicket::Gone);
         };
-        let done = self
-            .stores
-            .get_mut(&slot)
-            .map_or(Err(ByTicket::Gone), |store| {
-                store.undo_with_ticket(ticket, run)
-            });
+        let slot = slot.clone();
+        let done = store.undo(ticket, &campaign).apply(run);
         self.prune(&slot);
         done
     }
@@ -192,7 +179,7 @@ impl Kept {
         let read: Vec<Slot> = self
             .stores
             .keys()
-            .filter(|slot| slot.campaign() == Some(campaign))
+            .filter(|slot| slot.scope() == &campaign)
             .cloned()
             .collect();
         for slot in read {

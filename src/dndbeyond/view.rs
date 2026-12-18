@@ -199,7 +199,7 @@ impl DndBeyond {
     /// `Undo link campaign`, by the ticket of the line pressed: the campaign's earlier link
     /// comes back while it still has the one saved. A refusal keeps the result, with its reason.
     pub fn undo_link(&mut self, local: &mut Campaigns, ticket: crate::design::results::Ticket) {
-        let undone = self.message.undo_by(ticket, |saved| {
+        let undone = self.message.undo(&ticket, &()).apply(|saved| {
             local.put_link_back(
                 saved.campaign,
                 saved.saved.as_deref(),

@@ -783,15 +783,16 @@ fn quick_actions_notices_and_amounts() {
     assert_eq!(shell.due_count(), 2);
 
     // Last week's wrong press, from another session: the Keyring's seal.
-    use crate::trackers::ledger::{self, Entry, Op};
+    use crate::trackers::ledger::{self, Delta, Entry, Op};
     let wrong = Entry {
-        id: "c-01de5ea1".into(),
-        tracker: Some("seals".into()),
-        instance: Some("Keyring".into()),
-        add: Some(1),
-        why: Some("Take seal".into()),
         session: Some(uuid::Uuid::from_u128(7)),
-        ..Entry::default()
+        ..Entry::test_change(
+            "c-01de5ea1",
+            "seals",
+            Some("Keyring"),
+            Delta::Add { add: 1 },
+            Some("Take seal".into()),
+        )
     };
     let ledger_path = note.with_file_name(ledger::FILE);
     ledger::commit(&ledger_path, |_| Ok(Op::Restore(vec![(None, wrong)]))).unwrap();
@@ -873,13 +874,14 @@ fn quick_actions_notices_and_amounts() {
             (
                 None,
                 Entry {
-                    id: format!("c-long{at:04}"),
-                    tracker: Some("seals".into()),
-                    instance: Some("Keyring".into()),
-                    add: Some(1),
-                    why: Some(format!("Seal {at:04}")),
                     session: Some(uuid::Uuid::from_u128(7)),
-                    ..Entry::default()
+                    ..Entry::test_change(
+                        format!("c-long{at:04}"),
+                        "seals",
+                        Some("Keyring"),
+                        Delta::Add { add: 1 },
+                        Some(format!("Seal {at:04}")),
+                    )
                 },
             )
         })
@@ -1206,20 +1208,22 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Set value: Rations");
         },
         |shell| {
-            use crate::trackers::ledger::{self, Entry, Op};
+            use crate::trackers::ledger::{self, Delta, Entry, Op};
             let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
             let size = shell.size();
             let suffix = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             // The last resupply changed two stores. Either row exposes the same deletion.
             let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
             let supply = |id: &str, tracker: &str| Entry {
-                id: id.to_owned(),
-                tracker: Some(tracker.into()),
-                why: Some("Resupply".into()),
-                add: Some(1),
                 press: Some("u-10000001".into()),
                 session: Some(uuid::Uuid::from_u128(7)),
-                ..Entry::default()
+                ..Entry::test_change(
+                    id,
+                    tracker,
+                    None,
+                    Delta::Add { add: 1 },
+                    Some("Resupply".into()),
+                )
             };
             ledger::commit(&ledger, |_| {
                 Ok(Op::Append(vec![
@@ -1277,7 +1281,7 @@ fn tracker_panel_layout() {
 fn history_work_follows_the_number_of_changes() {
     use crate::trackers::{
         history::VISITS,
-        ledger::{Entry, NoticeRef},
+        ledger::{Delta, Entry, NoticeAct, NoticeRef},
     };
     let mut shell = Shell::new("tracker-visits", Seed::Campaign);
     race_in_play(&mut shell);
@@ -1292,24 +1296,25 @@ fn history_work_follows_the_number_of_changes() {
                     .flat_map(|i| {
                         let id = format!("raise-{i}");
                         [
-                            Entry {
-                                id: id.clone(),
-                                tracker: Some("race_clock".into()),
-                                set: Some(20),
-                                ..Entry::default()
-                            },
-                            Entry {
-                                id: format!("done-{i}"),
-                                notice: Some(NoticeRef::Value { change: id, at: 20 }),
-                                done: true,
-                                ..Entry::default()
-                            },
-                            Entry {
-                                id: format!("reset-{i}"),
-                                tracker: Some("race_clock".into()),
-                                set: Some(0),
-                                ..Entry::default()
-                            },
+                            Entry::test_change(
+                                id.clone(),
+                                "race_clock",
+                                None,
+                                Delta::Set { set: 20, was: None },
+                                None,
+                            ),
+                            Entry::test_notice(
+                                format!("done-{i}"),
+                                NoticeRef::Value { change: id, at: 20 },
+                                NoticeAct::Done,
+                            ),
+                            Entry::test_change(
+                                format!("reset-{i}"),
+                                "race_clock",
+                                None,
+                                Delta::Set { set: 0, was: None },
+                                None,
+                            ),
                         ]
                     })
                     .collect();
@@ -1330,7 +1335,7 @@ fn history_work_follows_the_number_of_changes() {
 /// A Bell raised before play gets a physical roll in the active session.
 #[test]
 fn a_physical_roll_and_its_history_review() {
-    use crate::trackers::ledger::{self, Entry, NoticeRef, Op};
+    use crate::trackers::ledger::{self, Delta, Entry, NoticeAct, NoticeRef, Op};
     let sizes = crate::gui::harness::layout(
         "tracker-roll",
         Seed::Campaign,
@@ -1338,25 +1343,26 @@ fn a_physical_roll_and_its_history_review() {
             race_in_play(shell);
             the_race_session(shell);
             let path = shell.read_app(|app| app.trackers.ledger_path().unwrap());
-            let bell = |id: &str| Entry {
-                id: id.into(),
-                tracker: Some("race_clock".into()),
-                add: Some(20),
-                why: Some("Advance".into()),
-                ..Entry::default()
+            let bell = |id: &str| {
+                Entry::test_change(
+                    id,
+                    "race_clock",
+                    None,
+                    Delta::Add { add: 20 },
+                    Some("Advance".into()),
+                )
             };
             ledger::commit(&path, |_| {
                 Ok(Op::Append(vec![
                     bell("c-10000001"),
-                    Entry {
-                        id: "c-10000002".into(),
-                        notice: Some(NoticeRef::Value {
+                    Entry::test_notice(
+                        "c-10000002",
+                        NoticeRef::Value {
                             change: "c-10000001".into(),
                             at: 20,
-                        }),
-                        done: true,
-                        ..Entry::default()
-                    },
+                        },
+                        NoticeAct::Done,
+                    ),
                     bell("c-10000003"),
                 ]))
             })

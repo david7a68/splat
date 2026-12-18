@@ -252,9 +252,7 @@ fn form(
     let base = field.saved(state);
     let conflict = field.conflict(state);
     let can_submit = conflict.is_none() && !missing;
-    let placeholder = if words.is_empty()
-        && (conflict.is_some() || missing)
-        && matches!(field, Input::Arrow { edge: Some(_), .. })
+    let placeholder = if words.is_empty() && (conflict.is_some() || missing) && field.edits_label()
     {
         "Clear label"
     } else {
@@ -280,7 +278,7 @@ fn form(
                         pending.remove(field);
                     } else {
                         let draft = pending.entry(field.clone()).or_insert_with(|| {
-                            if matches!(field, Input::Arrow { edge: Some(_), .. }) {
+                            if field.edits_label() {
                                 Proposal::Label {
                                     words: String::new(),
                                     base: base.clone(),
@@ -925,7 +923,7 @@ pub(super) fn footer(
         kit::messages::handler(cx, |root, press, _, cx| {
             let state = &mut root.pages.canvas;
             if let Some(ticket) = press.ticket
-                && let Ok((draft, ())) = state.active.discarded.undo_by(ticket, |draft| {
+                && let Ok((draft, ())) = state.active.discarded.undo(&ticket, &()).apply(|draft| {
                     (!state.pending.contains_key(&draft.field))
                         .then_some(())
                         .ok_or(())

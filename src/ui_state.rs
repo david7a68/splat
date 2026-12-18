@@ -1,7 +1,7 @@
 //! Where the app was when it closed: the page, the open run, and the participants
 //! with sync on. This is convenience state, so a bad file is ignored, never fatal.
 //! It lives beside the settings file. Test builds name a temporary file or none.
-use crate::sessions::page::play::{Resume, SessionPlace};
+use crate::sessions::page::play::SessionPlace;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -47,27 +47,18 @@ pub struct OpenRun {
     pub campaign: Uuid,
     pub path: PathBuf,
     /// The open run's ID and its destination (including an explicit No session).
-    #[serde(default, deserialize_with = "or_none")]
-    pub owner: Option<(Uuid, Option<Uuid>)>,
+    pub owner: (Uuid, Option<Uuid>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiState {
     #[serde(default)]
     pub page: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     pub open_run: Option<OpenRun>,
     /// A window has one session choice per campaign.
     #[serde(default, deserialize_with = "session_places")]
     pub session_places: Places,
-    /// Older builds used one field for both Play and Add to.
-    #[serde(
-        default,
-        skip_serializing,
-        rename = "playing",
-        deserialize_with = "or_none"
-    )]
-    pub old_playing: Option<(Uuid, Option<Uuid>)>,
     /// The widths the DM dragged columns to, by column.
     #[serde(default)]
     pub column_widths: BTreeMap<String, f32>,
@@ -83,9 +74,6 @@ pub struct UiState {
     /// Last character opened from the roster, Session bar or DM screen, per campaign.
     #[serde(default)]
     pub party_member: BTreeMap<Uuid, String>,
-    /// A single list preference used to apply to every campaign.
-    #[serde(default, skip_serializing, rename = "session_list_open")]
-    pub old_session_list_open: bool,
     #[serde(default, deserialize_with = "notebooks")]
     pub notebooks: BTreeMap<Uuid, crate::sessions::page::Notebook>,
     /// The DM screen's row height on this computer and the grid shown in each campaign.
@@ -95,20 +83,6 @@ pub struct UiState {
     /// without it opens the window at its default size, centred.
     #[serde(default)]
     pub windows: BTreeMap<String, WindowPlace>,
-}
-
-impl UiState {
-    /// The old list switch had no campaign ID. Assign it once to the campaign
-    /// that opens on upgrade, leaving every other campaign on its own defaults.
-    pub fn restore_notebooks(&mut self, active: Option<Uuid>) {
-        if std::mem::take(&mut self.old_session_list_open)
-            && let Some(id) = active
-        {
-            self.notebooks
-                .entry(id)
-                .or_insert_with(crate::sessions::page::Notebook::with_list);
-        }
-    }
 }
 
 fn notebooks<'de, D: serde::Deserializer<'de>>(
@@ -154,12 +128,12 @@ pub const MAIN_WINDOW: &str = "main";
 /// Where a window was and how large, in the screen's logical pixels: its size as a window (its
 /// size to go back to while maximized or full screen), and how it was shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(from = "SavedPlace")]
 pub struct WindowPlace {
     pub x: f32,
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    #[serde(default, deserialize_with = "window_state")]
     pub state: WindowState,
 }
 
@@ -173,18 +147,8 @@ pub enum WindowState {
     FullScreen,
 }
 
-/// A window's place as a file holds it. A file saved before `state` holds `maximized` in its
-/// place: read once into `state` (true is `Maximized`), and the next save writes `state` only.
-#[derive(Deserialize)]
-struct SavedPlace {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    #[serde(default, deserialize_with = "or_none")]
-    state: Option<WindowState>,
-    #[serde(default, deserialize_with = "or_none")]
-    maximized: Option<bool>,
+fn window_state<'de, D: serde::Deserializer<'de>>(input: D) -> Result<WindowState, D::Error> {
+    Ok(or_none(input)?.unwrap_or_default())
 }
 
 /// A field whose value is not one this build reads (a state from another build, a wrong type)
@@ -196,23 +160,6 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).ok())
-}
-
-impl From<SavedPlace> for WindowPlace {
-    fn from(saved: SavedPlace) -> Self {
-        let state = saved.state.unwrap_or(if saved.maximized == Some(true) {
-            WindowState::Maximized
-        } else {
-            WindowState::Normal
-        });
-        Self {
-            x: saved.x,
-            y: saved.y,
-            width: saved.width,
-            height: saved.height,
-            state,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -260,25 +207,7 @@ impl Store {
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let mut state = self.saved.clone();
-        // The old ID could mean Play. Offer it without taking over new events.
-        // Keep the unconverted value in self.saved so the first save always converts it.
-        if let Some((campaign, session)) = state.old_playing.take() {
-            state
-                .session_places
-                .entry(MAIN_WINDOW.to_owned())
-                .or_default()
-                .entry(campaign)
-                .or_insert_with(|| match session {
-                    None => SessionPlace::AddTo(None),
-                    Some(session) => SessionPlace::Resume(Resume {
-                        session,
-                        label: format!("Session {session}"),
-                        section: None,
-                    }),
-                });
-        }
-        state
+        self.saved.clone()
     }
 
     pub fn with_places(&self, main: &BTreeMap<Uuid, SessionPlace>) -> Places {
@@ -347,20 +276,18 @@ mod tests {
         let mut store = Store::at(path.clone());
         assert_eq!(store.load(), UiState::default());
         let state = UiState {
-            old_playing: None,
             session_places: Places::new(),
             page: Some("Run".into()),
             open_run: Some(OpenRun {
                 campaign: Uuid::new_v4(),
                 path: "/tmp/run.json".into(),
-                owner: Some((Uuid::new_v4(), Some(Uuid::new_v4()))),
+                owner: (Uuid::new_v4(), Some(Uuid::new_v4())),
             }),
             column_widths: BTreeMap::from([("navigation".to_owned(), 240.0)]),
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
             party_sync_off: [Uuid::new_v4()].into(),
             party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),
-            old_session_list_open: false,
             notebooks: [(Uuid::new_v4(), crate::sessions::page::Notebook::with_list())].into(),
             dm_screen: {
                 let mut kept = crate::screen::Kept::showing(
@@ -368,12 +295,12 @@ mod tests {
                     &crate::screen::GridId("notes".to_owned()),
                 );
                 kept.keep_row_height(crate::screen::RowHeight::new(96));
-                // The tab shown in an entry tile, by its pin's reference.
+                // The tab shown in an entry tile, by its ID.
                 kept.tabs = BTreeMap::from([(
                     Uuid::from_u128(7),
                     vec![
                         serde_json::from_value(serde_json::json!({
-                            "grid": "notes", "tile": "pins", "pin": "srd:creature/goblin"
+                            "grid": "notes", "tile": "pins", "tab": "goblin"
                         }))
                         .unwrap(),
                     ],
@@ -404,35 +331,8 @@ mod tests {
         fs::remove_dir(&path).unwrap();
         assert!(store.save(&state), "retry the same window state");
         assert_eq!(Store::at(path.clone()).load(), state);
-        // An old Add to and an old explicit Play looked alike. Keep the rest of the
-        // file, preserve No session and never silently resume an ID.
         let campaign = Uuid::new_v4();
         let session = Uuid::new_v4();
-        for old in [Some(session), None] {
-            let mut file = serde_json::to_value(&state).unwrap();
-            file.as_object_mut().unwrap().remove("session_places");
-            file["playing"] = serde_json::json!([campaign, old]);
-            fs::write(&path, file.to_string()).unwrap();
-            let mut store = Store::at(path.clone());
-            let read = store.load();
-            match (&read.session_places[MAIN_WINDOW][&campaign], old) {
-                (SessionPlace::Resume(offer), Some(id)) => assert_eq!(offer.session, id),
-                (SessionPlace::AddTo(None), None) => {}
-                _ => panic!("an old choice could start play without a decision"),
-            }
-            assert_eq!(
-                UiState {
-                    session_places: Places::new(),
-                    ..read.clone()
-                },
-                state
-            );
-            store.save(&read);
-            let saved: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            assert!(saved.get("playing").is_none(), "convert on the first save");
-            assert_eq!(Store::at(path.clone()).load(), read);
-        }
         let mut file = serde_json::to_value(&state).unwrap();
         let other = Uuid::new_v4();
         file["session_places"] = serde_json::json!({
@@ -451,44 +351,12 @@ mod tests {
             store.with_places(&BTreeMap::new())["second"][&campaign],
             SessionPlace::AddTo(Some(session))
         );
-        fs::write(&path, r#"{"session_list_open":true}"#).unwrap();
-        let mut store = Store::at(path.clone());
-        let mut read = store.load();
-        read.restore_notebooks(Some(campaign));
-        assert_eq!(
-            read.notebooks,
-            BTreeMap::from([(campaign, crate::sessions::page::Notebook::with_list())])
-        );
-        assert!(store.save(&read));
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(
-            saved.get("session_list_open").is_none(),
-            "save the campaign preference once"
-        );
-        let mut next = store.load();
-        next.restore_notebooks(Some(other));
-        assert_eq!(next, read, "the other campaign keeps its own panel");
-        // A file from before columns could be dragged still opens.
-        fs::write(&path, r#"{"page":"Party"}"#).unwrap();
-        assert_eq!(
-            Store::at(path.clone()).load().page.as_deref(),
-            Some("Party")
-        );
         // A speed of the wrong type costs only the speed.
         fs::write(&path, r#"{"page":"Party","touchpad_speed":4}"#).unwrap();
         let read = Store::at(path.clone()).load();
         assert_eq!(read.page.as_deref(), Some("Party"));
         assert!(read.windows.is_empty(), "no place kept: the default size");
         assert_eq!(read.touchpad_speed, crate::touchpad::TouchpadSpeed::Four);
-        // A place saved with `maximized` (before `state`) reads as Maximized, once: the next save
-        // writes `state`.
-        fs::write(
-            &path,
-            r#"{"windows":{"main":{"x":1,"y":2,"width":1000,"height":800,"maximized":true}}}"#,
-        )
-        .unwrap();
-        let read = Store::at(path.clone()).load();
-        assert_eq!(read.windows[MAIN_WINDOW].state, WindowState::Maximized);
         // A state this build does not know reads as Normal and costs nothing else: the page, the
         // open run, the widths and the window's place stay.
         let mut known = serde_json::to_value(&state).unwrap();
@@ -508,20 +376,6 @@ mod tests {
                 ..state.clone()
             },
             "an unknown window state costs only itself"
-        );
-        fs::write(
-            &path,
-            r#"{"windows":{"main":{"x":1,"y":2,"width":1000,"height":800,"maximized":true}}}"#,
-        )
-        .unwrap();
-        let read = Store::at(path.clone()).load();
-        Store::at(path.clone()).save(&read);
-        let text = fs::read_to_string(&path).unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let place = &saved["windows"][MAIN_WINDOW];
-        assert!(
-            place["state"] == "maximized" && place.get("maximized").is_none(),
-            "the place is saved in its new form: {text}"
         );
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());

@@ -17,12 +17,9 @@ pub(super) struct ReaderStamp {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
-    #[serde(alias = "statuses", deserialize_with = "read_fields")]
     fields: Vec<(Uuid, InlineDraft)>,
-    #[serde(default)]
     creations: Vec<(Uuid, String, super::model::FieldCreation)>,
     logs: BTreeMap<Uuid, SavedLog>,
-    #[serde(default)]
     parked: Vec<(Uuid, SavedLog)>,
     gone: Vec<(super::GoneField, String, String)>,
     types: BTreeMap<Uuid, String>,
@@ -61,23 +58,6 @@ impl LogCheck {
                 .filter(|row| row.strip_prefix("- ") == Some(line))
                 .count(),
         )
-    }
-}
-
-// Convert the one-field checkpoint on its first read. Every subsequent
-// checkpoint stores all the drafts, with each field's original value.
-fn read_fields<'de, D: serde::Deserializer<'de>>(
-    data: D,
-) -> Result<Vec<(Uuid, InlineDraft)>, D::Error> {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        Fields(Vec<(Uuid, InlineDraft)>),
-        ByNote(BTreeMap<Uuid, InlineDraft>),
-    }
-    match serde::Deserialize::deserialize(data)? {
-        Saved::Fields(fields) => Ok(fields),
-        Saved::ByNote(fields) => Ok(fields.into_iter().collect()),
     }
 }
 

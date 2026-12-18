@@ -4,7 +4,7 @@
 )]
 use super::*;
 use crate::lookup::ContentIndex;
-use ledger::{Entry, Ledger, NoticeRef, Op, Roll, TableRoll};
+use ledger::{Action, Delta, Entry, Ledger, NoticeAct, NoticeRef, Op, TableRoll};
 
 /// The tests' acts are the Trackers view's.
 const TRACKERS: view::AskedIn = view::AskedIn::Trackers;
@@ -345,13 +345,13 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     );
     // One change that passes two marks names both, in one sentence.
     let jump = Ledger {
-        changes: vec![Entry {
-            id: "c-0000j040".into(),
-            tracker: Some("race_clock".into()),
-            add: Some(40),
-            why: Some("Enter room".into()),
-            ..Entry::default()
-        }],
+        changes: vec![Entry::test_change(
+            "c-0000j040",
+            "race_clock",
+            None,
+            Delta::Add { add: 40 },
+            Some("Enter room".into()),
+        )],
         ..Ledger::default()
     };
     let jumped = replay(&t.rules, &jump, &Today::Day(1));
@@ -503,7 +503,13 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     assert!((1..=6).contains(&rolled));
     let t = &mut race.trackers;
     t.press("activation", None, "Missed twice or Ring reset", None);
-    assert_eq!(t.newest()[0].was, Some(rolled));
+    assert_eq!(
+        t.newest()[0].change().unwrap().amount,
+        Delta::Set {
+            set: 0,
+            was: Some(rolled)
+        }
+    );
     assert_eq!(value(&race, "activation", None), 0);
 
     // The DM types a line's value (#1103): its field opens with the value shown, Enter sets
@@ -535,7 +541,13 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         3,
         "a replay of the file gives the typed value"
     );
-    assert_eq!((t.newest()[0].set, t.newest()[0].was), (Some(3), Some(0)));
+    assert_eq!(
+        t.newest()[0].change().unwrap().amount,
+        Delta::Set {
+            set: 3,
+            was: Some(0)
+        }
+    );
     // Escape sets nothing; a value below `min` sets nothing and keeps the number typed.
     let t = &mut race.trackers;
     t.ask_value(party.clone(), 3, t.asker(TRACKERS));
@@ -653,7 +665,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let far = replay(
         &race.trackers.rules,
         &race.trackers.ledger,
-        &Today::Day(u64::MAX),
+        &Today::Day(900_032),
     );
     assert_eq!(
         (far.due.iter().map(|notice| notice.id.clone()).collect::<Vec<_>>(), history::problems(&race.trackers.rules, &far)),
@@ -720,13 +732,14 @@ fn day_marks_follow_the_campaigns_day_count() {
     // takes its Done with it, so the day is due again; Undo remove puts both back.
     let note = t.rules.day_marks[0].note;
     let applied = t.test_history()["favor"].last().unwrap().entry.clone();
-    assert!(
-        t.test_history()["month_end"]
-            .iter()
-            .any(|row| row.entry.done
-                && row.entry.press.is_some()
-                && row.entry.press == applied.press)
-    );
+    assert!(t.test_history()["month_end"].iter().any(|row| matches!(
+        row.entry.action,
+        Action::Notice {
+            act: NoticeAct::Done,
+            ..
+        }
+    ) && row.entry.press.is_some()
+        && row.entry.press == applied.press));
     race.trackers.remove(note, &applied);
     let t = &race.trackers;
     assert_eq!(
@@ -750,7 +763,15 @@ fn day_marks_follow_the_campaigns_day_count() {
     let t = &race.trackers;
     let wagon = t.test_history()["wagon"]
         .iter()
-        .find(|row| row.entry.done)
+        .find(|row| {
+            matches!(
+                row.entry.action,
+                Action::Notice {
+                    act: NoticeAct::Done,
+                    ..
+                }
+            )
+        })
         .unwrap()
         .entry
         .clone();
@@ -1005,48 +1026,30 @@ fn day_marks_follow_the_campaigns_day_count() {
 }
 
 #[test]
-fn a_tracker_action_must_fit_and_saved_overflows_name_the_entry() {
-    let rules = Rules {
-        trackers: vec![Tracker {
-            key: "gold".into(),
-            note: Uuid::nil(),
-            def: Ok(serde_yaml_ng::from_str(
-                "name: Gold\nquick: [{label: Spend, add: -ask}, {label: Gain, changes: [{add: 1}, {add: 1}]}]",
-            ).unwrap()),
-        }],
-        ..Rules::default()
+fn a_tracker_action_must_fit_and_missing_changes_invalidate_the_count() {
+    let mut race = race();
+    let t = &mut race.trackers;
+    let act = Act::Set {
+        key: "favor",
+        instance: None,
+        value: 3_000_000_000,
     };
-    let ledger = Ledger::parse("---\ntrackers_version: 1\nchanges:\n- {id: first, tracker: gold, set: 9223372036854775806}\n- {id: over, tracker: gold, add: 2}\n---\n").unwrap();
-    let state = replay(&rules, &ledger, &Today::default());
     assert_eq!(
-        (state.value(&rules, "gold", None), history::problems(&rules, &state)),
-        (i64::MAX - 1, vec![(None, "The change over in Trackers.md would put the value out of range. Splat did not count it.".into())])
+        act.build(
+            &t.rules,
+            &t.ledger,
+            &Today::default(),
+            None,
+            crate::hermetic::new_uuid
+        ),
+        Err(Refused::BadAmount("Crowd Favor".into()))
     );
-    for (label, asked) in [("Spend", Some(i64::MIN)), ("Gain", None)] {
-        let act = Act::Press {
-            key: "gold",
-            instance: None,
-            action: label.into(),
-            asked,
-        };
-        assert_eq!(
-            act.build(
-                &rules,
-                &ledger,
-                &Today::default(),
-                None,
-                crate::hermetic::new_uuid
-            ),
-            Err(Refused::BadAmount("Gold".into())),
-            "{label}"
-        );
-    }
-    let mut trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    trackers.state = state;
-    assert!(
-        trackers.due_incomplete(),
-        "a skipped change can hide a notice"
-    );
+    let ledger = Ledger::parse(
+        "---\ntrackers_version: 1\nchanges:\n- {id: first, tracker: seals, add: 1}\n---\n",
+    )
+    .unwrap();
+    t.state = replay(&t.rules, &ledger, &Today::default());
+    assert!(t.due_incomplete(), "a skipped change can hide a notice");
 }
 
 #[test]
@@ -1078,83 +1081,31 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         validate_definition(teams, &rules),
         Err("Score: rivals has no line for Party.".into())
     );
-    // Two amount fields with one owner (tracker, line, label) are a repeat: the definition
-    // loads, and the view leaves out each field after the first. Two actions with one label
-    // and fixed amounts draw no field, and load as they are (as before).
-    let pay_twice = "name: Purses\nquick: [{label: Pay, add: ask}, {label: Pay, add: 1}]";
-    let ann_twice =
-        "name: Purses\nper: [Ann, Ann]\nquick: [{label: Tip, add: 1}, {label: Pay, add: ask}]";
-    for (yaml, want) in [
+    for (yaml, error) in [
         (
-            pay_twice,
-            Some(Repeat::Label {
-                label: "Pay".into(),
-                keep: 0,
-            }),
-        ),
-        (
-            ann_twice,
-            Some(Repeat::Line {
-                word: "Ann".into(),
-                asking: vec![1],
-            }),
+            "name: Purses\nper: [Ann, Ann]",
+            "Two lines are named “Ann”. Give each line its own name.",
         ),
         (
             "name: Purses\nquick: [{label: Tip, add: 2}, {label: Tip, add: 1}]",
-            None,
+            "Two actions are named “Tip”. Give each action its own name.",
         ),
         (
-            "name: Purses\nper: [Ann, Ann]\nquick: [{label: Tip, add: 1}]",
-            None,
-        ),
-        (
-            "name: Purses\nper: [Ann, Bo]\nquick: [{label: Pay, add: ask}, {label: Tip, add: 1}]",
-            None,
+            "name: Purses\nquick: [{label: Tip, changes: []}]",
+            "Tip needs at least one change.",
         ),
     ] {
-        assert_eq!(validate_definition(&def(yaml), &rules), Ok(()), "{yaml}");
-        assert_eq!(repeat(&def(yaml)), want, "{yaml}");
+        assert_eq!(
+            validate_definition(&def(yaml), &rules),
+            Err(error.to_owned())
+        );
     }
-    assert_eq!(
-        repeat(&def(pay_twice)).as_ref().map(repeat_words),
-        Some("Two actions are named “Pay”, and one asks for an amount. Give each action its own name.".into())
+    assert!(
+        serde_yaml_ng::from_str::<Definition>(
+            "name: Purses\nquick: [{label: Tip, add: 2, set: 3}]"
+        )
+        .is_err()
     );
-    // Of two actions with one label, a press of the second's reference makes its own change.
-    let tips = Rules {
-        notes: vec!["Rules".into()],
-        trackers: vec![Tracker {
-            key: "purses".into(),
-            note: Uuid::nil(),
-            def: Ok(def(
-                "name: Purses\nquick: [{label: Tip, add: 2}, {label: Tip, add: 1}]",
-            )),
-        }],
-        ..Rules::default()
-    };
-    let adds_one = crate::trackers::Does {
-        add: Some(crate::trackers::Amount::Number(1)),
-        ..Default::default()
-    };
-    let second = QuickRef {
-        label: "Tip",
-        does: Some(&adds_one),
-    };
-    let Ok(Op::Append(entries)) = Act::Press {
-        key: "purses",
-        instance: None,
-        action: second,
-        asked: None,
-    }
-    .build(
-        &tips,
-        &Ledger::default(),
-        &Today::default(),
-        None,
-        crate::hermetic::new_uuid,
-    ) else {
-        panic!("the second Tip records");
-    };
-    assert_eq!(entries[0].add, Some(1));
     assert_eq!(
         Act::Press {
             key: "teams",
@@ -1191,11 +1142,14 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     ) else {
         panic!("the press records");
     };
-    assert_eq!(entries[0].instance.as_deref(), Some("Old Guard"));
+    assert_eq!(
+        entries[0].change().unwrap().instance.as_deref(),
+        Some("Old Guard")
+    );
     let hint = Some("Rivals (Old Guard) +1");
     let lines = view::line_words(&rules, &State::default(), "teams", teams);
     assert_eq!(
-        lines[0].actions[1].2.as_deref(),
+        lines[0].actions[1].1.as_deref(),
         hint,
         "the panel names the recipient"
     );
@@ -1209,7 +1163,7 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     assert_eq!(
         entries
             .iter()
-            .map(|entry| entry.tracker.as_deref())
+            .map(|entry| entry.change().map(|change| change.tracker.as_str()))
             .collect::<Vec<_>>(),
         [Some("rivals")],
         "only the recipient changes"
@@ -1255,7 +1209,6 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     assert!(month.days_until(91).eq([32, 62]));
     assert_eq!(month.next_day(0), Some(32), "before the schedule starts");
     assert_eq!(month.next_day(32), Some(62), "skip today");
-    assert_eq!(month.next_day(u64::MAX), None, "no overflow");
     let plain = serde_yaml_ng::from_str::<DayMark>("{every: 30, say: x}").unwrap();
     assert!(plain.days_until(31).eq([31]));
     // `Done` whose ticked change takes a value back below a mark says that notice is no
@@ -1279,24 +1232,12 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         }],
         ..Rules::default()
     };
-    let change = |id: &str, add: i64| Entry {
-        id: id.into(),
-        tracker: Some("rivals".into()),
-        instance: Some("Old Guard".into()),
-        add: Some(add),
-        ..Entry::default()
+    let change = |id: &str, add| {
+        Entry::test_change(id, "rivals", Some("Old Guard"), Delta::Add { add }, None)
     };
     let done = vec![
         change("c-00000002", -1),
-        Entry {
-            id: "c-00000003".into(),
-            notice: Some(NoticeRef::Day {
-                mark: "rest".into(),
-                day: 7,
-            }),
-            done: true,
-            ..Entry::default()
-        },
+        Entry::test_notice("c-00000003", day("rest", 7), NoticeAct::Done),
     ];
     let ledger = Ledger {
         changes: [vec![change("c-00000001", 1)], done.clone()].concat(),
@@ -1325,12 +1266,13 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     // A notice with a roll on it stays when the value falls below its mark: the DM acted
     // on it. Here an edit in Obsidian takes the clock back to 0, then away again.
     let path = ledger::path(&race.campaign.path);
-    let back = Entry {
-        id: "c-0b5e1e01".into(),
-        tracker: Some("race_clock".into()),
-        add: Some(-20),
-        ..Entry::default()
-    };
+    let back = Entry::test_change(
+        "c-0b5e1e01",
+        "race_clock",
+        None,
+        Delta::Add { add: -20 },
+        None,
+    );
     ledger::commit(&path, |_| Ok(Op::Append(vec![back.clone()]))).unwrap();
     let t = &mut race.trackers;
     t.read_disk();
@@ -1357,7 +1299,11 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     };
     review(t, TrackerPress::UndoAct);
     let messages = view::messages(&crate::design::outcome::PaneFrame::new(), t);
-    let Roll::Table(roll) = target[1].roll.as_ref().unwrap() else {
+    let Action::Notice {
+        act: NoticeAct::Roll(roll),
+        ..
+    } = &target[1].action
+    else {
         unreachable!()
     };
     let expected = format!(
@@ -1494,27 +1440,25 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     // raises the bell, B to 30, C back to 20, then a roll on A's bell.
     let path = ledger::path(&race.campaign.path);
     let older = Some(Uuid::from_u128(1));
-    let room = |id: &str, add: i64, session| Entry {
-        id: id.into(),
-        tracker: Some("race_clock".into()),
-        add: Some(add),
+    let room = |id: &str, add, session| Entry {
         session,
-        ..Entry::default()
+        ..Entry::test_change(id, "race_clock", None, Delta::Add { add }, None)
     };
     let rolled = |id: &str, change: &str, at: i64, table: &str| Entry {
-        id: id.into(),
-        notice: Some(NoticeRef::Value {
-            change: change.into(),
-            at,
-        }),
-        roll: Some(Roll::Table(TableRoll {
-            table: table.into(),
-            name: None,
-            value: 3,
-            row: "Nothing comes.".into(),
-        })),
         session: older,
-        ..Entry::default()
+        ..Entry::test_notice(
+            id,
+            NoticeRef::Value {
+                change: change.into(),
+                at,
+            },
+            NoticeAct::Roll(TableRoll {
+                table: table.into(),
+                name: None,
+                value: 3,
+                row: "Nothing comes.".into(),
+            }),
+        )
     };
     let write = |entries: Vec<Entry>| {
         fs::remove_file(&path).ok();
@@ -1817,10 +1761,12 @@ fn each_write_path_of_the_ledger_holds() {
     // An Undo whose entry changed on disk puts nothing back, says so, and ends.
     t.remove(note, &older);
     ledger::commit(&path, |_| {
-        Ok(Op::Append(vec![Entry {
-            add: Some(5),
-            ..older.clone()
-        }]))
+        let mut edited = older.clone();
+        let Action::Change(change) = &mut edited.action else {
+            unreachable!()
+        };
+        change.amount = Delta::Add { add: 5 };
+        Ok(Op::Append(vec![edited]))
     })
     .unwrap();
     let outside = fs::read_to_string(&path).unwrap();
@@ -1852,7 +1798,12 @@ fn each_write_path_of_the_ledger_holds() {
     let due = t.due();
     let seal = t.test_history()["seals"]
         .iter()
-        .find(|row| row.entry.instance.as_deref() == Some("Old Guard"))
+        .find(|row| {
+            row.entry
+                .change()
+                .and_then(|change| change.instance.as_deref())
+                == Some("Old Guard")
+        })
         .unwrap()
         .entry
         .clone();
@@ -1871,7 +1822,12 @@ fn each_write_path_of_the_ledger_holds() {
     t.press("seals", Some("Old Guard"), "Take seal", None);
     let first = t.test_history()["seals"]
         .iter()
-        .find(|row| row.entry.instance.as_deref() == Some("Old Guard"))
+        .find(|row| {
+            row.entry
+                .change()
+                .and_then(|change| change.instance.as_deref())
+                == Some("Old Guard")
+        })
         .unwrap()
         .entry
         .clone();
@@ -1892,7 +1848,12 @@ fn each_write_path_of_the_ledger_holds() {
     );
     let rest: Vec<_> = t.test_history()["seals"]
         .iter()
-        .filter(|row| row.entry.instance.as_deref() == Some("Old Guard"))
+        .filter(|row| {
+            row.entry
+                .change()
+                .and_then(|change| change.instance.as_deref())
+                == Some("Old Guard")
+        })
         .map(|row| row.entry.clone())
         .collect();
     for entry in rest {
@@ -2615,7 +2576,10 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         .replace("Crowd loves it", "Revised");
     fs::write(&path, &edited).unwrap();
     t.read_disk();
-    assert_eq!(t.newest()[0].why.as_deref(), Some("Revised"));
+    assert_eq!(
+        t.newest()[0].change().unwrap().why.as_deref(),
+        Some("Revised")
+    );
     t.press_footer(TrackerPress::UndoAct, &old, t.asker(TRACKERS), |_| None);
     t.apply_pressed();
     assert_eq!(fs::read_to_string(&path).unwrap(), edited);

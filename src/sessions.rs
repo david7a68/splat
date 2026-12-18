@@ -441,11 +441,6 @@ pub(crate) enum TransferFault {
         target: PathBuf,
         error: std::io::Error,
     },
-    /// The file moved to `target`, but writing its folder through to the disk failed.
-    Moved {
-        target: PathBuf,
-        error: std::io::Error,
-    },
     /// The original changed while it was copied: both files were kept.
     Changed { source: PathBuf, target: PathBuf },
     /// The original is gone (moved or deleted outside Splat after the scan): it is no longer in
@@ -500,12 +495,6 @@ impl TransferFault {
                 folder(source),
                 fault(false, error)
             ),
-            Self::Moved { target, error } => format!(
-                "{} is now in {}, but Splat could not finish writing that folder. {}",
-                name(target),
-                folder(target),
-                fault(false, error)
-            ),
             Self::Changed { source, target } => format!(
                 "{} changed during the move. Both files were kept, in {} and {}.",
                 source.display(),
@@ -536,8 +525,6 @@ impl TransferFault {
 pub(crate) enum FailAt {
     /// Before anything moves.
     Start,
-    /// After the file moved, at the folder's sync.
-    Sync,
     /// After the copy is written, at the removal of the original.
     Remove,
 }
@@ -556,7 +543,7 @@ fn failing_transfer(at: &str) -> Option<std::io::Error> {
     let (left, code, step) = FAILING_TRANSFERS.with(std::cell::Cell::get)?;
     let here = matches!(
         (step, at),
-        (FailAt::Start, "start") | (FailAt::Sync, "sync") | (FailAt::Remove, "remove")
+        (FailAt::Start, "start") | (FailAt::Remove, "remove")
     );
     if !here {
         return None;
@@ -602,31 +589,21 @@ fn transfer_file(
         source: source.to_owned(),
         copy: Some(target.to_owned()),
     };
-    let moved = || {
-        let target = target.to_owned();
-        move |error| TransferFault::Moved { target, error }
-    };
     #[cfg(test)]
     if let Some(error) = failing_transfer("start") {
         return Err(refused_source(false)(error));
     }
     let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    let source_folder = source.parent().ok_or_else(gone).map_err(refused(false))?;
     let target_folder = target.parent().ok_or_else(gone).map_err(refused(false))?;
-    let sync = |folder: &Path| {
-        #[cfg(test)]
-        if let Some(error) = failing_transfer("sync") {
-            return Err(error);
-        }
-        sync_folder_io(folder)
-    };
     #[cfg(target_os = "linux")]
     if !force_copy {
         // RENAME_NOREPLACE protects an arriving sync file.
         match file_batch::move_new(source, target) {
             Ok(()) => {
-                sync(source_folder).map_err(moved())?;
-                sync(target_folder).map_err(moved())?;
+                if let Some(source_folder) = source.parent() {
+                    drop(sync_folder_io(source_folder));
+                }
+                drop(sync_folder_io(target_folder));
                 return Ok(());
             }
             Err(error) if error.raw_os_error() != Some(libc::EXDEV) => {
@@ -643,7 +620,8 @@ fn transfer_file(
         target: target.to_owned(),
         error,
     };
-    sync(target_folder).map_err(both)?;
+    // Before deleting the original, confirm the copy on its own disk.
+    sync_folder_io(target_folder).map_err(both)?;
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
@@ -661,34 +639,28 @@ fn transfer_file(
         remove_read(source, &bytes).forget_own(OwnFile::Moved)
     };
     match removed {
-        Written::Done(()) => {}
-        // The source is gone; the folder syncs below report their own fault.
-        Written::Unsynced((), error) => return Err(moved()(error)),
+        Written::Done(()) => Ok(()),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
             if !source.exists() =>
         {
-            return Err(gone_after_copy());
+            Err(gone_after_copy())
         }
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
-            return Err(TransferFault::Changed {
+            Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
-            });
+            })
         }
         Written::Refused(Refusal::Io(failed))
             if failed.error.kind() == std::io::ErrorKind::NotFound =>
         {
-            return Err(gone_after_copy());
+            Err(gone_after_copy())
         }
-        Written::Refused(Refusal::Io(failed)) => return Err(both(failed.error)),
-        Written::NotRestored { kept, error } => {
-            return Err(both(std::io::Error::other(
-                splat_campaign::file_batch::not_restored_words(source, &kept, &error),
-            )));
-        }
+        Written::Refused(Refusal::Io(failed)) => Err(both(failed.error)),
+        Written::NotRestored { kept, error } => Err(both(std::io::Error::other(
+            splat_campaign::file_batch::not_restored_words(source, &kept, &error),
+        ))),
     }
-    sync(source_folder).map_err(moved())?;
-    sync(target_folder).map_err(moved())
 }
 
 fn require_folder(folder: &Path) -> Result<(), String> {
@@ -732,7 +704,8 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
         .parent()
         .ok_or_else(|| std::io::Error::other("Invalid location."))?;
     file_batch::create(path, text.as_bytes())?;
-    sync_folder_io(parent)
+    drop(sync_folder_io(parent));
+    Ok(())
 }
 
 /// Change a note's title or date, and leave any other property the DM added.
@@ -969,7 +942,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 
 /// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
 /// never replaces a file: one there now keeps its words, and the Undo says why.
-fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<Option<String>, String> {
+fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
@@ -1301,7 +1274,7 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
         };
         match removed {
-            Written::Done(()) | Written::Unsynced((), _) => put(&mut result.gone, path),
+            Written::Done(()) => put(&mut result.gone, path),
             // Changed since the ask: it keeps its words. Gone since the ask: named.
             Written::Refused(Refusal::Changed | Refusal::Exists) if path.exists() => {
                 put(&mut result.kept, path);
@@ -2786,7 +2759,7 @@ impl Draft {
                 // Words that are the file's keep its exact bytes.
                 base: match self.file_text() {
                     Some(file) if self.holds_file() => file.to_owned(),
-                    _ => normalise_line_endings(&self.text()).into_owned(),
+                    _ => self.text(),
                 },
                 live: Vec::new(),
             });
@@ -3716,10 +3689,7 @@ mod tests {
         reverted.edited();
         reverted.body.undo().unwrap();
         reverted.edited();
-        assert_eq!(
-            normalise_line_endings(&original),
-            normalise_line_endings(&reverted.text())
-        );
+        assert_eq!(normalise_line_endings(&original), reverted.text());
         reverted.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
         assert_eq!(reverted.undo_rewards(note.id, &ra.id), Ok(None));
         assert_eq!(
@@ -4079,17 +4049,6 @@ mod tests {
         let (from, to) = (dir.path().join("From"), dir.path().join("To"));
         fs::create_dir_all(&from).unwrap();
         fs::create_dir_all(&to).unwrap();
-        // The move is done, and writing the folder through fails: the file is in To.
-        fs::write(from.join("a.md"), "A").unwrap();
-        fail(Some((0, 28, FailAt::Sync)));
-        let late = transfer_file(&from.join("a.md"), &to.join("a.md"), false, || {}).unwrap_err();
-        fail(None);
-        assert_eq!(
-            late.words(false),
-            "a.md is now in To, but Splat could not finish writing that folder. Disk is full. \
-             Free some space on the disk, then try again."
-        );
-        assert!(to.join("a.md").exists() && !from.join("a.md").exists());
         // The copy is written, and the original cannot be removed: it is in both folders.
         fs::write(from.join("b.md"), "B").unwrap();
         fail(Some((0, 13, FailAt::Remove)));

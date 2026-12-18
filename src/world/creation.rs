@@ -507,18 +507,14 @@ impl Reader {
         checked: Result<Checked<Vec<Target>>, String>,
     ) -> Option<super::Go> {
         let texts = &self.held.texts;
-        let result = self
-            .held
-            .results
-            .undo_with_ticket(ticket, |result, ticket| {
-                let ReaderResult::Change(_, change) = result else {
-                    return Err((ticket, CHANGED.into()));
-                };
-                checked
-                    .and_then(|mut checked| checked.unchanged(&campaign.path))
-                    .and_then(|_| super::owned(change, campaign)?.undo(texts))
-                    .map_err(|why| (ticket, why))
-            });
+        let result = self.held.results.undo(&ticket, campaign.id, |result| {
+            let ReaderResult::Change(_, change) = result else {
+                return Err(CHANGED.into());
+            };
+            checked
+                .and_then(|mut checked| checked.unchanged(&campaign.path))
+                .and_then(|_| super::owned(change, campaign)?.undo(texts))
+        });
         match result {
             Ok((result, ())) => {
                 self.record_files(&result);
@@ -527,7 +523,7 @@ impl Reader {
                 }
                 Some(super::Go::Reload(note))
             }
-            Err(results::ByTicket::Failed((ticket, why))) => {
+            Err(results::ByTicket::Failed(why)) => {
                 self.held.results.refuse_links(&ticket, why);
                 None
             }
@@ -665,7 +661,6 @@ impl Creations {
             && shown.value().belongs_to(campaign)
             && shown.value().made.relative == item.entry.path
         {
-            let warning = shown.value().made.act.warning();
             messages.kept(shown.outcome(frame, |creation| {
                 let detail = if creation.placement().is_some() {
                     crate::sentence!("Undo removes the note and its card.")
@@ -682,9 +677,6 @@ impl Creations {
                     done.into()
                 }
             }));
-            if let Some(words) = warning {
-                messages.outcome(FaultMessage::new(&ReaderFault::Action(words.to_owned())));
-            }
             if let Some(words) = &slot.error {
                 messages.outcome(FaultMessage::new(&ReaderFault::Action(words.clone())));
             }
@@ -809,13 +801,11 @@ impl Creations {
             reader.undo_links(ticket, active, owner.note, checked);
             return None;
         }
+        let campaign = active?;
         let slot = self.by_note.get_mut(&owner)?;
-        match slot.result.undo_by(ticket, |creation| {
+        match slot.result.undo(&ticket, &campaign.id).apply(|creation| {
             let mut checked = checked?;
-            let campaign = active
-                .filter(|campaign| creation.belongs_to(campaign))
-                .ok_or_else(|| super::made_changed(&creation.made))?;
-            if !creation.unchanged()? {
+            if creation.root != campaign.path || !creation.unchanged()? {
                 return Err(super::made_changed(&creation.made));
             }
             if let Some(card) = &creation.card {
@@ -828,13 +818,12 @@ impl Creations {
                 &readers[0].held.texts,
                 checked.placement,
             )
-            .map(|warning| {
-                readers[0].held.texts.file_written(
-                    &creation.root.join(&creation.made.relative),
-                    warning.as_deref(),
-                );
-            })
-            .map_err(super::UnmakeError::reason)
+            .map_err(super::UnmakeError::reason)?;
+            readers[0]
+                .held
+                .texts
+                .file_written(&creation.root.join(&creation.made.relative));
+            Ok(())
         }) {
             Ok((creation, ())) => {
                 self.by_note.remove(&owner);

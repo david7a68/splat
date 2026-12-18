@@ -319,7 +319,7 @@ impl TestLinks {
                         ))
                     })?;
                 created.remove(at);
-                Ok(None)
+                Ok(())
             }),
         }
     }

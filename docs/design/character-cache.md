@@ -71,10 +71,11 @@ $XDG_DATA_HOME/splat/characters/<local-campaign-uuid>/<remote-campaign-id>/<char
 
 On Linux, the default root is `~/.local/share/splat/characters`. Each JSON file is
 a versioned snapshot envelope containing the shared creature definition and its
-current state, details, and source records. The envelope's `version` is 2. Splat does
-not read a record with a lower version, and does not check the rest of it: it leaves the
-file alone, shows no sheet for it, and the next sync writes a current record over it. A record with a higher version, or one
-that Splat cannot parse, is kept and never replaced. The app also writes a campaign Markdown copy as described below. Neither form
+current state, details, and source records. The envelope's `version` must be 2.
+Party names each unreadable, unsupported or misplaced record, keeps the file and
+loads the other sheets. Move the file aside and sync again to fetch a fresh copy.
+Package moves need all the cached sheets, so a bad record stops the move.
+The app also writes a campaign Markdown copy as described below. Neither form
 introduces a second authoritative inventory table.
 A `roster-index` records the most recently fetched membership; removed members
 remain on disk but no longer appear when that roster is loaded offline.
@@ -113,8 +114,9 @@ devenv shell -- cargo run --locked -p splat-party --example live-party
 
 ## User-side campaign copies
 
-Cache loads and successful sheet reads publish `Characters/D&D Beyond/<creature UUID>.md`
-in the configured campaign folder. Filenames stay stable across character renames.
+Cache loads and successful sheet reads create `Characters/D&D Beyond/<character name>.md`
+in the campaign folder. Later writes follow the sheet's ID, even after a move or rename.
+If two files share the ID, Splat names both and waits for the DM to keep one.
 The note's model uses the existing creature definition, `splat_initial`, and
 `splat_external`. The body includes readable attacks, features, spells and authoritative inventory
 tables. Separate item and spell notes supply referenced definitions. Typed
@@ -128,13 +130,10 @@ Refreshes preserve everything after the checksum. A file that fails its checksum
 unmanaged file, blocks replacement and produces a visible warning. A copy that Splat cannot
 read follows the same checksum, and its properties say which note it is. When they name the note
 that the refresh writes there and the generated text is unchanged, the refresh writes it again.
-Any other file that Splat cannot read counts as edited, whatever its checksum. An unchanged former
-copy that Splat cannot read, without personal notes, goes to its archive. One case stops **Force read** too: a file
-that Splat cannot read and that mentions the character, when its properties do not name the
-character. Move it aside or repair it. A file that only
-changed during a save is not a conflict: the save reads it again. This covers two Splat
-writers at the same time. To resume updates, move the edited file aside or use
-**Force read** on the warning. Force read fetches the character again, keeps each edited
+Any other file that Splat cannot read counts as edited, whatever its checksum. A
+mention in the body never identifies a sheet. If a file changes during a save,
+Splat reads it again. To resume updates, move the edited file aside or choose
+**Replace with D&D Beyond sheet**. Splat fetches the character again, keeps each edited
 file's exact bytes in an archive, and then replaces it. Personal notes carry over when
 the checksum line is still readable. Files without edits do not change their personal
 notes, and nothing is written until every check passes. Writes use a temporary file

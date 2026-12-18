@@ -105,7 +105,7 @@ type OpenRunKey = (
     String,
     String,
     crate::encounter_run::Standing,
-    bool,
+    u64,
     Option<u64>,
     Vec<String>,
 );
@@ -117,7 +117,7 @@ fn open_run_key(run: &SavedRunInfo) -> OpenRunKey {
         run.encounter.clone(),
         run.label.clone(),
         run.standing,
-        run.setup,
+        run.round,
         run.saved_at,
         run.unsent.clone(),
     )
@@ -276,9 +276,7 @@ pub(crate) fn with_plan<R>(
     let group_open = encounters.group_open_in_plan();
     let arrivals_open = encounters.run_takes_arrivals();
     let run_directory = encounters.run_directory(&campaign);
-    let open_state = live
-        .map(|run| crate::encounters::run_state_word(&run, false))
-        .unwrap_or_default();
+    let open_state = live.map(|run| run.state_words(false)).unwrap_or_default();
     // The group editor in the plan is the Encounters page area's view; the GPUI plan draws its
     // own place for it (`plan::group_editor`), so this one draws nothing.
     let group_discard: &crate::sessions::page::GroupDiscardLine<'_> =
@@ -299,16 +297,14 @@ pub(crate) fn with_plan<R>(
         group_open,
         group_discard,
         arrivals_open,
-        arrivals_source: encounters.run().and_then(crate::encounter_run::Run::source),
+        arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
         blocked,
         run_directory,
         open_run: app.run_fact.as_ref().map(|fact| fact.id),
         open_state,
-        open_encounter: app.run_fact.as_ref().and_then(|fact| {
-            let source = encounters.run().and_then(crate::encounter_run::Run::source);
-            kept.names
-                .run_fight(source, &fact.name)
-                .map(|at| fights[at].id)
+        open_encounter: app.run_fact.as_ref().and_then(|_| {
+            let source = encounters.run()?.source();
+            kept.names.run_fight(source).map(|at| fights[at].id)
         }),
     };
     Some(act(

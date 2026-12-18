@@ -1,6 +1,6 @@
 //! The DM screen in Play: both tiles while a fight is open, the empty state, two grids with the
 //! band's dots and preview, the keys of the tile contract, a narrow grid, an unreadable file,
-//! a change from outside, a kind that needs a newer Splat and the lenient load; the Lookup tile
+//! a change from outside, a kind that needs a newer Splat and an invalid layout; the Lookup tile
 //! as the window's one Lookup (`screen__*` captures at 960×1080 and 1920×1080).
 #![allow(
     clippy::disallowed_methods,
@@ -159,32 +159,32 @@ fn apart(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 /// Two grids: `Table` with the party and the fight, and `Notes` with an entry tile this Splat
 /// has not built, beside the party.
 const TWO_GRIDS: &str = r#"{
-  "version": 1,
+  "version": 2,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
-      { "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "kind": "party" },
-      { "id": "fight", "col": 5, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+      { "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+      { "id": "fight", "col": 5, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] }
     ] },
     { "id": "notes", "name": "Notes", "tiles": [
-      { "id": "tray", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "dice_tray",
-        "faces": [6, 20] },
-      { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 1, "kind": "party" }
+      { "id": "tray", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "dice_tray",
+        "faces": [6, 20] }] },
+      { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 2, "tabs": [{ "id": "view", "kind": "party" }] }
     ] }
   ]
 }"#;
 
 /// Party and fight, with no Lookup tile: Lookup is the side panel beside this grid.
-const NO_LOOKUP: &str = r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" } ] } ] }"#;
+const NO_LOOKUP: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] } ] } ] }"#;
 
 /// Two grids: `Table` with the party and the Lookup tile, and `Notes` with the party only.
-const LOOKUP_GRIDS: &str = r#"{ "version": 1, "grids": [
+const LOOKUP_GRIDS: &str = r#"{ "version": 2, "grids": [
   { "id": "table", "name": "Table", "tiles": [
-    { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-    { "id": "look", "col": 4, "row": 0, "cols": 5, "rows": 8, "kind": "lookup" } ] },
+    { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+    { "id": "look", "col": 4, "row": 0, "cols": 5, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] } ] },
   { "id": "notes", "name": "Notes", "tiles": [
-    { "id": "party", "col": 0, "row": 0, "cols": 6, "rows": 3, "kind": "party" } ] } ] }"#;
+    { "id": "party", "col": 0, "row": 0, "cols": 6, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
 
 /// Where Lookup is drawn.
 fn lookup_place(shell: &mut Shell) -> crate::lookup::Place {
@@ -533,7 +533,7 @@ fn no_session_played_is_the_empty_state() {
             // for it with its reason in words.
             write_screen(
                 &mut shell,
-                "{\n  \"version\": 1,\n  \"grids\": [ { \"id\": 3 ] }\n",
+                "{\n  \"version\": 2,\n  \"grids\": [ { \"id\": 3 ] }\n",
             );
             let words = painted(&mut shell);
             assert!(
@@ -1056,7 +1056,7 @@ fn two_grids_show_dots_and_a_preview() {
             write_screen(
                 &mut shell,
                 &TWO_GRIDS.replace(
-                    r#"{ "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "kind": "party" },"#,
+                    r#"{ "id": "party", "col": 0, "row": 0, "cols": 5, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },"#,
                     "",
                 ),
             );
@@ -1524,9 +1524,9 @@ fn combat_tiles_layout() {
             playing(shell);
             write_screen(
                 shell,
-                r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 7, "kind": "party" },
-              { "id": "fight", "col": 4, "row": 0, "cols": 4, "rows": 3, "kind": "run" }
+                r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 7, "tabs": [{ "id": "view", "kind": "party" }] },
+              { "id": "fight", "col": 4, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "run" }] }
             ] } ] }"#,
             );
         },
@@ -1956,7 +1956,7 @@ fn an_unreadable_file_stops_only_the_page() {
         let mut shell = playing_screen(
             &name,
             window,
-            "{\n  \"version\": 1,\n  \"grids\": [ { \"id\": 3 ] }\n",
+            "{\n  \"version\": 2,\n  \"grids\": [ { \"id\": 3 ] }\n",
         );
         let words = painted(&mut shell);
         assert!(
@@ -2028,39 +2028,33 @@ fn an_outside_change_is_read_when_it_lands() {
     );
 }
 
-/// The lenient load on the page: a place outside the 12 columns is brought inside them, and a
-/// tile on another's cell moves down; no tile covers another or leaves the grid.
+/// A layout outside the grid stays untouched. A valid layout can replace it.
 #[test]
-fn a_lenient_load_keeps_tiles_apart_and_inside() {
-    let mut shell = playing_screen(
-        "screen-lenient",
-        SIZES[1],
-        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "party", "col": 10, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fight", "col": 9, "row": 1, "cols": 3, "rows": 2, "kind": "run" }
-        ] } ] }"#,
-    );
-    let (party, fight) = (tile(&mut shell, "Party"), tile(&mut shell, "Fight"));
-    let grid = shell.expect_bounds("screen-grid", "the grid");
-    assert!(apart(party, fight), "{party:?} {fight:?}");
+fn an_invalid_layout_waits_for_repair() {
+    let invalid = r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 10, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] }
+        ] } ] }"#;
+    let mut shell = playing_screen("screen-invalid", SIZES[1], invalid);
+    let words = painted(&mut shell);
     assert!(
-        party.right()
-            <= grid.right() - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::L + px(0.5),
-        "inside the columns, the grid's gap clear of the scroll lane: {party:?} {grid:?}"
+        words.contains("Tile “party” in grid “t” has an invalid position or size."),
+        "{words}"
     );
-    assert!(fight.top() >= party.bottom(), "the fight moved down");
-    shell.capture("screen-lenient__01-inside__1920x1080");
+    shell.expect_unclipped("Use the built-in screen for now");
+    let file = shell.read_app(|app| app.screen.file().unwrap());
+    assert_eq!(file.read().unwrap(), invalid.as_bytes());
+    shell.capture("screen-invalid__01-position__1920x1080");
     // A tile on the last row a place may start on: Arrange draws the cells under it too.
     write_screen(
         &mut shell,
-        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "deep", "col": 0, "row": 9999, "cols": 2, "rows": 2, "kind": "run" }
+        r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+          { "id": "deep", "col": 0, "row": 9999, "cols": 2, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] }
         ] } ] }"#,
     );
     shell.click("Arrange");
     assert!(arranging(&mut shell), "Arrange opens on a tile at row 9999");
-    shell.capture("screen-lenient__02-arrange-deep__1920x1080");
+    shell.capture("screen-invalid__02-arrange-deep__1920x1080");
 }
 
 /// The second fight of tonight's plan (the first is the fixture's `Bridge Ambush`).
@@ -2254,8 +2248,8 @@ fn encounter_actions_layout() {
             shell.click("DM screen");
             write_screen(
                 shell,
-                r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-              { "id": "plan", "col": 0, "row": 0, "cols": 3, "rows": 5, "kind": "encounters" }
+                r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "plan", "col": 0, "row": 0, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "encounters" }] }
             ] } ] }"#,
             );
         },
@@ -2726,9 +2720,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         add_to_plan(&mut shell, &[GROUP_GOBLINS]);
         write_screen(
             &mut shell,
-            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "least", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "encounters" },
-  { "id": "tall", "col": 4, "row": 0, "cols": 4, "rows": 10, "kind": "encounters" }
+            r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "least", "col": 0, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "encounters" }] },
+  { "id": "tall", "col": 4, "row": 0, "cols": 4, "rows": 10, "tabs": [{ "id": "view", "kind": "encounters" }] }
 ] } ] }"#,
         );
         for id in ["least", "tall"] {
@@ -2953,8 +2947,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         });
         write_screen(
             &mut shell,
-            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "encounters" }
+            r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] }
 ] } ] }"#,
         );
         let rows = encounter_rows(&mut shell, "fights-and-groups");
@@ -2993,10 +2987,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         refuse(&mut shell);
         write_screen(
             &mut shell,
-            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 4, "kind": "encounters" }
+            r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] }
 ] }, { "id": "party", "name": "Party", "tiles": [
-  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] }
 ] } ] }"#,
         );
         assert!(
@@ -4096,9 +4090,9 @@ fn lookup_tile_spans_and_a_second_one() {
         let mut shell = playing_screen(
             &sized("screen-lookup-spans", window),
             window,
-            r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-              { "id": "look", "col": 0, "row": 0, "cols": 4, "rows": 6, "kind": "lookup" },
-              { "id": "tall", "col": 4, "row": 0, "cols": 8, "rows": 12, "kind": "lookup" }
+            r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+              { "id": "look", "col": 0, "row": 0, "cols": 4, "rows": 6, "tabs": [{ "id": "view", "kind": "lookup" }] },
+              { "id": "tall", "col": 4, "row": 0, "cols": 8, "rows": 12, "tabs": [{ "id": "view", "kind": "lookup" }] }
             ] } ] }"#,
         );
         shell.expect_index();
@@ -4176,9 +4170,9 @@ fn lookup_tile_spans_and_a_second_one() {
         }
         write_screen(
             &mut shell,
-            r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-              { "id": "tall", "col": 0, "row": 0, "cols": 4, "rows": 14, "kind": "lookup" },
-              { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 3, "kind": "party" }
+            r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+              { "id": "tall", "col": 0, "row": 0, "cols": 4, "rows": 14, "tabs": [{ "id": "view", "kind": "lookup" }] },
+              { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] }
             ] } ] }"#,
         );
         assert!(shell.lookup_entry_name().is_some(), "the entry stays");
@@ -4242,12 +4236,20 @@ fn link_named(shell: &mut Shell, id: &str, words: &str) -> gpui::Point<Pixels> {
         .center()
 }
 
+fn entry_tabs(pins: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    pins.iter()
+        .map(|pin| {
+            let id = pin["entry"].as_str().expect("an entry reference");
+            serde_json::json!({ "id": id, "kind": "entry", "pin": pin })
+        })
+        .collect()
+}
+
 /// A grid with an entry tile of `pins` at `cols` × `rows`, and the Lookup tile beside it.
 fn entries_screen(pins: &[serde_json::Value], cols: u16, rows: u32) -> String {
-    serde_json::json!({ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "pins", "col": 0, "row": 0, "cols": cols, "rows": rows, "kind": "entries",
-          "pins": pins },
-        { "id": "look", "col": 6, "row": 0, "cols": 6, "rows": 10, "kind": "lookup" } ] } ] })
+    serde_json::json!({ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "pins", "col": 0, "row": 0, "cols": cols, "rows": rows, "tabs": entry_tabs(pins) },
+        { "id": "look", "col": 6, "row": 0, "cols": 6, "rows": 10, "tabs": [{ "id": "view", "kind": "lookup" }] } ] } ] })
     .to_string()
 }
 
@@ -4302,11 +4304,11 @@ fn pinned_prose_layout() {
                 let col = if name == "The seal" { 0 } else { 6 };
                 serde_json::json!({
                     "id": format!("pin-{col}"), "col": col, "row": 0, "cols": 6, "rows": 26,
-                    "kind": "entries", "pins": [pin_of(shell, name)]
+                    "tabs": entry_tabs(&[pin_of(shell, name)])
                 })
             });
             let grid = serde_json::json!({ "id": "table", "name": "Table", "tiles": tiles });
-            let screen = serde_json::json!({ "version": 1, "grids": [grid] });
+            let screen = serde_json::json!({ "version": 2, "grids": [grid] });
             write_screen(shell, &screen.to_string());
         },
         |shell| {
@@ -4549,7 +4551,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             (kept[0].grid.as_str(), kept[0].tile.as_str()),
             ("table", "pins")
         );
-        assert_eq!(kept[0].tab.as_str(), "entry:gone:thing/lost-lantern");
+        assert_eq!(kept[0].tab.as_str(), "gone:thing/lost-lantern");
         shell.click_through(&["tab Setting", "Open in Lookup"]);
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
@@ -4955,9 +4957,8 @@ fn entry_tile_links_open_in_lookup() {
     let rolled = result().expect("Trip A keeps its own typed roll");
     assert!(rolled.contains("17"), "{rolled}");
     // On a grid without the Lookup tile, a plain press opens the side panel.
-    let no_lookup = serde_json::json!({ "version": 1, "grids": [ { "id": "table", "name": "Table",
-        "tiles": [ { "id": "pins", "col": 0, "row": 0, "cols": 6, "rows": 8, "kind": "entries",
-                     "pins": pins } ] } ] });
+    let no_lookup = serde_json::json!({ "version": 2, "grids": [ { "id": "table", "name": "Table",
+        "tiles": [ { "id": "pins", "col": 0, "row": 0, "cols": 6, "rows": 8, "tabs": entry_tabs(&pins) } ] } ] });
     write_screen(&mut shell, &no_lookup.to_string());
     shell.expect_index();
     shell.click("tab Setting");
@@ -5731,7 +5732,7 @@ fn entry_tile_search() {
     assert_eq!(path.read().unwrap(), before);
 }
 
-/// A singleton's settings in either an outside legacy fixture or a saved tab.
+/// The settings of a tile with one tab.
 fn settings_in_file<'a>(file: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
     let tiles = file["grids"][0]["tiles"]
         .as_array()
@@ -5740,17 +5741,11 @@ fn settings_in_file<'a>(file: &'a serde_json::Value, id: &str) -> &'a serde_json
         .iter()
         .find(|tile| tile["id"] == id)
         .expect("the test tile");
-    match file["version"].as_u64() {
-        Some(1) => tile,
-        Some(2) => {
-            let tabs = tile["tabs"].as_array().expect("the saved tab list");
-            let [settings] = tabs.as_slice() else {
-                panic!("one tab for {id}");
-            };
-            settings
-        }
-        other => panic!("unexpected DM screen version {other:?}"),
-    }
+    let tabs = tile["tabs"].as_array().expect("the saved tab list");
+    let [settings] = tabs.as_slice() else {
+        panic!("one tab for {id}");
+    };
+    settings
 }
 
 /// The names of the entry tile `pins`' pins in `DM screen.json`, as the file holds them.
@@ -5763,32 +5758,17 @@ fn pins_in_file(path: &crate::screen::ScreenFile) -> Vec<String> {
         .flat_map(|grid| grid["tiles"].as_array().unwrap())
         .find(|tile| tile["id"] == "pins")
         .expect("the entries tile");
-    if let Some(tabs) = data["tabs"].as_array() {
-        tabs.iter()
-            .map(|tab| {
-                tab["pin"]["name"]
-                    .as_str()
-                    .expect("the pin's name")
-                    .to_owned()
-            })
-            .collect()
-    } else {
-        assert_eq!(
-            file["version"], 1,
-            "only the legacy format stores pins directly"
-        );
-        data["pins"]
-            .as_array()
-            .expect("the legacy fixture's pins")
-            .iter()
-            .map(|pin| {
-                pin["name"]
-                    .as_str()
-                    .expect("the legacy pin's name")
-                    .to_owned()
-            })
-            .collect()
-    }
+    data["tabs"]
+        .as_array()
+        .expect("the saved tab list")
+        .iter()
+        .map(|tab| {
+            tab["pin"]["name"]
+                .as_str()
+                .expect("the pin's name")
+                .to_owned()
+        })
+        .collect()
 }
 
 /// The names of the Undo actions laid out now.
@@ -5824,14 +5804,14 @@ fn sections_file(tiles: &[(&str, u16, u32, u16, u32, &str)]) -> String {
         .iter()
         .map(|(id, col, row, cols, rows, settings)| {
             format!(
-                r#"{{ "id": "{id}", "col": {col}, "row": {row}, "cols": {cols}, "rows": {rows}, "kind": "section", {settings} }}"#
+                r#"{{ "id": "{id}", "col": {col}, "row": {row}, "cols": {cols}, "rows": {rows}, "tabs": [{{ "id": "view", "kind": "section", {settings} }}] }}"#
             )
         })
         .collect();
     format!(
-        r#"{{ "version": 1, "grids": [ {{ "id": "notes", "name": "Notes", "tiles": [ {} ] }},
+        r#"{{ "version": 2, "grids": [ {{ "id": "notes", "name": "Notes", "tiles": [ {} ] }},
           {{ "id": "party", "name": "Party", "tiles": [
-            {{ "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" }} ] }} ] }}"#,
+            {{ "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "party" }}] }} ] }} ] }}"#,
         tiles.join(",\n")
     )
 }
@@ -7330,7 +7310,7 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
                 .unwrap()
                 .push(serde_json::json!({
                     "id": "far", "col": 0, "row": 30, "cols": 6, "rows": 6,
-                    "kind": "lookup"
+                    "tabs": [{"id": "view", "kind": "lookup"}]
                 }));
             write_screen(&mut shell, &screen.to_string());
             shell.click(choice);
@@ -8073,11 +8053,11 @@ fn arrange_results_layout() {
 /// back and says why.
 #[test]
 fn arrange_mode_moves_a_tile_by_the_pointer() {
-    const PLACES: &str = r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" },
-  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "kind": "section",
-    "heading": "What happened" }
+    const PLACES: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] },
+  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+    "heading": "What happened" }] }
 ] } ] }"#;
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = Modifiers::default();
@@ -8835,9 +8815,9 @@ fn arrange_mode_grids_tiles_and_row_height() {
     // A grid without the Lookup tile, so Lookup is the side panel.
     write_screen(
         &mut narrow,
-        r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+        r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+          { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] }
         ] } ] }"#,
     );
     narrow.click("Arrange");
@@ -8885,9 +8865,9 @@ fn arrange_mode_grids_tiles_and_row_height() {
         let mut wide = playing_screen(
             "screen-arrange-remeasured",
             SIZES[1],
-            r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-              { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+            r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+              { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] }
             ] } ] }"#,
         );
         wide.click("Arrange");
@@ -9094,16 +9074,16 @@ const RACE_ACTIONS: &str = r#"[
 fn tracker_tiles() -> String {
     format!(
         r#"{{
-  "version": 1,
+  "version": 2,
   "grids": [
     {{ "id": "table", "name": "Table", "tiles": [
-      {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "quick-actions",
-        "actions": {RACE_ACTIONS} }},
-      {{ "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "due" }},
-      {{ "id": "narrow", "col": 8, "row": 0, "cols": 2, "rows": 1, "kind": "quick-actions",
-        "actions": {RACE_ACTIONS} }},
-      {{ "id": "small", "col": 9, "row": 2, "cols": 3, "rows": 2, "kind": "due" }},
-      {{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }}
+      {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }}] }},
+      {{ "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{{ "id": "view", "kind": "due" }}] }},
+      {{ "id": "narrow", "col": 8, "row": 0, "cols": 2, "rows": 1, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }}] }},
+      {{ "id": "small", "col": 9, "row": 2, "cols": 3, "rows": 2, "tabs": [{{ "id": "view", "kind": "due" }}] }},
+      {{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "tabs": [{{ "id": "view", "kind": "quick-actions" }}] }}
     ] }}
   ]
 }}"#
@@ -9489,12 +9469,12 @@ fn race_clock(shell: &mut Shell) -> i64 {
 
 /// The trackers' newest entries as a press made them, without what tells two presses apart
 /// (ids, the session, the press's own id).
-fn newest_change(shell: &mut Shell) -> Vec<(Option<String>, Option<i64>, Option<String>)> {
+fn newest_change(shell: &mut Shell) -> Vec<crate::trackers::ledger::Action> {
     shell.read_app(|app| {
         app.trackers
             .newest()
             .iter()
-            .map(|entry| (entry.tracker.clone(), entry.add, entry.why.clone()))
+            .map(|entry| entry.action.clone())
             .collect()
     })
 }
@@ -9853,9 +9833,9 @@ fn trackers_in_the_lookup_tile() {
         write_screen(
             &mut shell,
             r#"{
-          "version": 1,
+          "version": 2,
           "grids": [{ "id": "table", "name": "Table", "tiles": [
-            { "id": "lookup", "col": 0, "row": 0, "cols": 4, "rows": 8, "kind": "lookup" }
+            { "id": "lookup", "col": 0, "row": 0, "cols": 4, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] }
           ] }]
         }"#,
         );
@@ -9959,10 +9939,8 @@ fn words_at(shell: &mut Shell, id: &str, words: &str) -> Bounds<Pixels> {
 /// draws its button, and Trackers' blur does not close it); an action taken out of play by an
 /// outside edit of the note shows as missing in its own slot while the later ones keep their
 /// digits; the settings' Save writes the tile's actions in the order they were ticked, with the
-/// page's Undo, and a Save after an outside change of the tile says so. Two actions with one
-/// label: the tile's reference names both and presses neither, and the settings tell them apart
-/// by what they do (`does`), so a tile presses the one it names, also after an edit swaps the
-/// two, and shows that act's result only. Captures:
+/// page's Undo, and a Save after an outside change of the tile says so. A repeated label
+/// stops its tracker alone. Reordering actions preserves their references. Captures include
 /// content and least span, focused with a footer line, the amount field and its refusal, a
 /// missing action, the settings dialog, and the result of an act that recorded nothing.
 #[test]
@@ -10119,7 +10097,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         if window == SIZES[0] {
             crate::gui::pages::trackers::tests::press_in_view(
                 &mut shell,
-                "id:trackers-action-race_clock--0-4",
+                "id:trackers-action-race_clock--4",
             );
             shell.type_text("7");
             shell.press("ctrl-t alt-1 1");
@@ -10149,7 +10127,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "one field, in the tile"
         );
         shell.expect_bounds(
-            "id:trackers-action-race_clock--0-4",
+            "id:trackers-action-race_clock--4",
             "Trackers draws its button",
         );
         // Trackers' own blur closes only a field opened on Trackers.
@@ -10543,7 +10521,6 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(path.read().unwrap(), before, "Undo: the bytes from before");
         // A Save after an outside change of the tile: the dialog stays, and says so.
         shell.click_through(&["Change actions…", "Enter room · Elapsed race time"]);
-        // Edit the current format, so startup does not convert a legacy fixture under the test.
         none["tabs"][0]["actions"] = serde_json::from_str(RACE_ACTIONS).unwrap();
         write_screen(&mut shell, &written.to_string());
         shell.click("Save actions");
@@ -10590,9 +10567,9 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         write_screen(
             &mut shell,
             &tracker_tiles().replace(
-                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "quick-actions" }] }"#,
                 &format!(
-                    r#"{{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 5, "kind": "quick-actions", "actions": [{}] }}"#,
+                    r#"{{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 5, "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": [{}] }}] }}"#,
                     ten.join(", ")
                 ),
             ),
@@ -10668,52 +10645,20 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.click("Done");
         write_screen(&mut shell, &tracker_tiles());
-        // Two equal actions: an edit makes `Cistern or Sands` an `Enter room` that adds 10 too.
-        // The tile's `Enter room` names both: it says so, and presses neither.
-        let cistern = ">     - label: Cistern or Sands\n>       add: 20";
-        let equal = text.replace(cistern, ">     - label: Enter room\n>       add: 10");
-        tournament_changed(&mut shell, equal.as_bytes());
-        assert!(
-            words_in(&mut shell, "quick")
-                .contains("Enter room (+10) (more than one action has this name)"),
-            "{}",
-            words_in(&mut shell, "quick")
-        );
-        assert!(!shell.has_target("id:screen-quick-table-5:quick-view-0"));
-        let clock = race_clock(&mut shell);
+        // A duplicate label stops only its tracker. Its old digit can no longer write.
+        let duplicate = text.replace("label: Cistern or Sands", "label: Enter room");
+        tournament_changed(&mut shell, duplicate.as_bytes());
+        assert!(words_in(&mut shell, "quick").contains("Enter room (not in play)"));
+        shell.expect_no_target("id:screen-quick-table-5:quick-view-0", "unavailable action");
+        shell.expect_bounds("id:screen-quick-table-5:quick-view-3", "Seals still works");
+        let before = fs::read(&ledger).unwrap();
         shell.press("alt-1 1");
-        assert_eq!(race_clock(&mut shell), clock, "1 presses neither");
-        // An `Enter room` that asks beside it, which Trackers leaves out, and a sync that puts
-        // it first: the tile's `Enter room` is still the one that adds 10, and its digit opens
-        // no amount field.
-        let asks = text.replace(cistern, ">     - label: Enter room\n>       add: ask");
-        let asks_first = asks.replacen(
-            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: ask",
-            ">     - label: Enter room\n>       add: ask\n>     - label: Enter room\n>       add: 10",
-            1,
-        );
-        assert_ne!(asks_first, asks, "the edit puts the asking one first");
-        tournament_changed(&mut shell, asks_first.as_bytes());
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        tournament_changed(&mut shell, text.as_bytes());
+        let before = race_clock(&mut shell);
         shell.press("alt-1 1");
-        assert_eq!(
-            (
-                race_clock(&mut shell),
-                shell.read_app(|app| app.trackers.asking_open())
-            ),
-            (clock + 10, false),
-            "1 is still the Enter room that adds 10, and asks for nothing"
-        );
-        // Two actions with one label that do different things: `Cistern or Sands` (+20) is an
-        // `Enter room` too. The tile's `Enter room` still names the one that adds 10.
-        let twice = text.replace("label: Cistern or Sands", "label: Enter room");
-        tournament_changed(&mut shell, twice.as_bytes());
-        assert!(
-            shell.has_target("Enter room (+10)"),
-            "the tile's button says which: {}",
-            painted(&mut shell)
-        );
         let clock = race_clock(&mut shell);
-        // The settings tell them apart: the tile with none takes the second.
+        assert_eq!(clock, before + 10, "the repaired action works again");
         shell.click("Arrange");
         assert_eq!(
             crate::gui::kit::probe::find_all("Undo: Enter room").len(),
@@ -10729,7 +10674,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // The result belongs to Trackers. Adding a grid writes the screen file and hides the
         // originating tab, while both results remain available.
         shell.click("Done");
-        click_in(&mut shell, "quick", "Enter room (+10)");
+        click_in(&mut shell, "quick", "Enter room");
         assert_eq!(race_clock(&mut shell), clock, "the action records again");
         shell.click_through(&["Arrange", "Add grid", "Keep Grid 2"]);
         assert_eq!(grid_shown(&mut shell), "Grid 2", "the new grid is shown");
@@ -10750,8 +10695,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.click(&undo_grid);
         shell.click("id:screen-settings-table-none");
         let clock = race_clock(&mut shell);
-        shell.capture(&format!("screen-quick__07-two-of-one-label__{suffix}"));
-        shell.click_through(&["Enter room (+20) · Elapsed race time", "Save actions"]);
+        shell.capture(&format!("screen-quick__07-choose-an-action__{suffix}"));
+        shell.click_through(&["Cistern or Sands · Elapsed race time", "Save actions"]);
         let written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
         let none = written["grids"][0]["tiles"]
             .as_array()
@@ -10762,24 +10707,24 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             .clone();
         assert_eq!(
             none["tabs"][0]["actions"],
-            serde_json::json!([{ "tracker": "race_clock", "label": "Enter room", "does": { "add": 20 } }]),
-            "the reference names the second by what it does"
+            serde_json::json!([{ "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } }]),
+            "the reference records its effect"
         );
         shell.click("Done");
         // An edit swaps the two: the reference still names the one that adds 20.
-        let swapped = twice.replacen(
-            ">     - label: Enter room\n>       add: 10\n>     - label: Enter room\n>       add: 20",
-            ">     - label: Enter room\n>       add: 20\n>     - label: Enter room\n>       add: 10",
+        let swapped = text.replacen(
+            ">     - label: Enter room\n>       add: 10\n>     - label: Cistern or Sands\n>       add: 20",
+            ">     - label: Cistern or Sands\n>       add: 20\n>     - label: Enter room\n>       add: 10",
             1,
         );
-        assert_ne!(swapped, twice, "the edit swaps them");
+        assert_ne!(swapped, text, "the edit swaps them");
         tournament_changed(&mut shell, swapped.as_bytes());
         shell.click("id:screen-quick-table-4:none-view-0");
         assert_eq!(race_clock(&mut shell), clock + 20, "the second: +20");
-        result_at_footer(&mut shell, "Undo: Enter room");
+        result_at_footer(&mut shell, "Undo: Cistern or Sands");
         // The other, pressed on Trackers (second now), is not this tile's act.
         shell.press("ctrl-t");
-        for name in ["Enter room (+10)", "Enter room (+20)"] {
+        for name in ["Enter room", "Cistern or Sands"] {
             assert!(
                 crate::gui::kit::probe::find_all(name).len() > 1,
                 "the panel and tile distinguish {name}"
@@ -10787,12 +10732,12 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         }
         crate::gui::pages::trackers::tests::press_in_view(
             &mut shell,
-            "id:trackers-action-race_clock--0-1",
+            "id:trackers-action-race_clock--1",
         );
         assert_eq!(race_clock(&mut shell), clock + 30, "the other: +10");
         result_at_footer(&mut shell, "Undo: Enter room");
         // After a sync the result still shows once in the shared footer for its action.
-        tournament_changed(&mut shell, twice.as_bytes());
+        tournament_changed(&mut shell, text.as_bytes());
         result_at_footer(&mut shell, "Undo: Enter room");
         shell.press("ctrl-t");
         // Identical labels from different trackers must name their destinations.
@@ -10817,13 +10762,13 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "the field keeps the name",
         );
         shell.press("escape");
-        tournament_changed(&mut shell, twice.as_bytes());
+        tournament_changed(&mut shell, text.as_bytes());
         // A digit typed in a section tile's note editor is the note's: no quick action presses.
         write_screen(
             &mut shell,
             &tracker_tiles().replace(
-                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
-                r#"{ "id": "happened", "col": 0, "row": 3, "cols": 4, "rows": 3, "kind": "section", "heading": "What happened" }"#,
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "quick-actions" }] }"#,
+                r#"{ "id": "happened", "col": 0, "row": 3, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "section", "heading": "What happened" }] }"#,
             ),
         );
         shell.press("alt-5 enter");
@@ -10847,15 +10792,14 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         write_screen(
             &mut shell,
             &tracker_tiles().replace(
-                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
-                r#"{ "id": "lookup", "col": 0, "row": 4, "cols": 8, "rows": 8, "kind": "lookup" }"#,
+                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "quick-actions" }] }"#,
+                r#"{ "id": "lookup", "col": 0, "row": 4, "cols": 8, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] }"#,
             ),
         );
         shell.press("ctrl-t");
         assert!(shell.trackers_open(), "Trackers in the Lookup tile");
         let arrange = shell.expect_bounds("Arrange", "the band's Arrange");
-        let action =
-            shell.expect_bounds("id:trackers-action-race_clock--0-0", "a tracker's action");
+        let action = shell.expect_bounds("id:trackers-action-race_clock--0", "a tracker's action");
         assert!(
             tile_box(&mut shell, "lookup").contains(&action.center()),
             "the action is in the Lookup tile"
@@ -10873,7 +10817,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             clock,
             "a tracker's action painted in Play does nothing once Arrange began"
         );
-        shell.click_through(&["Done", "id:trackers-action-race_clock--0-0"]);
+        shell.click_through(&["Done", "id:trackers-action-race_clock--0"]);
         assert_ne!(race_clock(&mut shell), clock, "and acts in Play");
     }
 }
@@ -10885,12 +10829,12 @@ fn set_rows(shell: &mut Shell, rows: &[(&str, super::tile::RowParts)]) {
 }
 
 const ROWS_SCREEN: &str = r#"{
-  "version": 1,
+  "version": 2,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
-      { "id": "narrow", "col": 0, "row": 0, "cols": 3, "rows": 4, "kind": "test-rows" },
-      { "id": "wide", "col": 3, "row": 0, "cols": 7, "rows": 4, "kind": "test-rows" },
-      { "id": "fight", "col": 10, "row": 0, "cols": 2, "rows": 1, "kind": "run" }
+      { "id": "narrow", "col": 0, "row": 0, "cols": 3, "rows": 4, "tabs": [{ "id": "view", "kind": "test-rows" }] },
+      { "id": "wide", "col": 3, "row": 0, "cols": 7, "rows": 4, "tabs": [{ "id": "view", "kind": "test-rows" }] },
+      { "id": "fight", "col": 10, "row": 0, "cols": 2, "rows": 1, "tabs": [{ "id": "view", "kind": "run" }] }
     ] }
   ]
 }"#;
@@ -11105,12 +11049,12 @@ fn rows_follow_their_items_in_a_tile() {
 /// A short tile, a tile with no room for a footer line and a narrow tall tile, all of the test
 /// kind.
 const FOOTER_SCREEN: &str = r#"{
-  "version": 1,
+  "version": 2,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
-      { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "kind": "test-rows" },
-      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "kind": "test-rows" },
-      { "id": "tall", "col": 7, "row": 0, "cols": 3, "rows": 5, "kind": "test-rows" }
+      { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "test-rows" }] },
+      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "tabs": [{ "id": "view", "kind": "test-rows" }] },
+      { "id": "tall", "col": 7, "row": 0, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "test-rows" }] }
     ] }
   ]
 }"#;
@@ -11592,9 +11536,9 @@ fn prepare_resting(shell: &mut Shell) {
 }
 
 /// A wide party tile (its rests beside each row) and a narrow one under it (no room for them).
-const REST_SCREEN: &str = r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-  { "id": "wide", "col": 0, "row": 0, "cols": 12, "rows": 4, "kind": "party" },
-  { "id": "narrow", "col": 0, "row": 4, "cols": 3, "rows": 5, "kind": "party" } ] } ] }"#;
+const REST_SCREEN: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "wide", "col": 0, "row": 0, "cols": 12, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "narrow", "col": 0, "row": 4, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
 
 /// A built-in tile's one tab as its rows' element ids name it: `4:wide-view`.
 fn tab_of(tile: &str) -> String {
@@ -11807,9 +11751,9 @@ fn a_party_tile_row_rests_one_player() {
             prepare_resting(shell);
             write_screen(
                 shell,
-                r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
-              { "id": "wide", "col": 0, "row": 0, "cols": 9, "rows": 5, "kind": "party" },
-              { "id": "narrow", "col": 9, "row": 0, "cols": 3, "rows": 5, "kind": "party" }
+                r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+              { "id": "wide", "col": 0, "row": 0, "cols": 9, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] },
+              { "id": "narrow", "col": 9, "row": 0, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] }
             ] } ] }"#,
             );
             shell.press("alt-1 down tab");

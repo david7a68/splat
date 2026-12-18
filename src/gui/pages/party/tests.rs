@@ -2902,14 +2902,8 @@ fn keep_a_conflict_and_unsent_sheet_together() {
     let mine = note_words(&mut shell);
     let size = shell.size();
     shell.press("ctrl-q");
-    assert!(
-        shell.has_target("Keep drafts and close"),
-        "keep the note and unsent sheet together"
-    );
-    assert!(
-        shell.click_to_close("Keep drafts and close"),
-        "close with both backups"
-    );
+    shell.expect_unclipped("Review sheet changes");
+    assert!(shell.click_to_close("Close now"));
     let mut shell = shell.restart_after_close(name, size);
     shell.show_page(Page::Sessions);
     assert_eq!(note_words(&mut shell), mine, "restore the conflict");
@@ -2925,7 +2919,7 @@ fn keep_a_conflict_and_unsent_sheet_together() {
     )]
     std::fs::write(local, "outside").unwrap();
     assert!(
-        !shell.click_to_close("Keep drafts and close"),
+        !shell.click_to_close("Close now"),
         "refuse a replaced backup with a sheet"
     );
 }
@@ -3014,8 +3008,8 @@ fn party_sheet_review() {
         );
         assert_eq!(hold(&mut shell, &c), None);
         shell.outside_change(
-            br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
-          {"id":"party","col":0,"row":0,"cols":12,"rows":6,"kind":"party"}]}]}"#,
+            br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+          {"id":"party","col":0,"row":0,"cols":12,"rows":6,"tabs":[{"id":"view","kind":"party"}]}]}]}"#,
         );
         shell.expect_unclipped("tile Party");
         shell.press("alt-1 down enter");

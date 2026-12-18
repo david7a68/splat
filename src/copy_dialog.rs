@@ -272,7 +272,7 @@ impl CopyDrafts {
         use crate::design::results::Kept;
         if !dialog.changed()
             && dialog.saved().is_none()
-            && let Ok((draft, ())) = self.discarded.undo_by(ticket, |old| {
+            && let Ok((draft, ())) = self.discarded.undo(&ticket, &()).apply(|old| {
                 (old.owner() == dialog.file() && old.text == dialog.source.text)
                     .then_some(())
                     .ok_or(())

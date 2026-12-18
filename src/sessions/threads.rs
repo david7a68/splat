@@ -371,9 +371,10 @@ impl Sessions {
         let Some(session) = change.owner.session else {
             return;
         };
-        if !change.subjects.contains(&subject)
-            || self.thread_owner(session).as_ref() != Some(&change.owner)
-        {
+        let Some(owner) = self.thread_owner(session) else {
+            return;
+        };
+        if !change.subjects.contains(&subject) || owner != change.owner {
             return;
         }
         let undo = change.undo.clone();
@@ -382,8 +383,9 @@ impl Sessions {
                 if self
                     .threads
                     .results
-                    .undo_by(ticket, |_| Ok::<(), ()>(()))
-                    .is_ok()
+                    .undo(&ticket, &owner.root)
+                    .take()
+                    .is_some()
                 {
                     self.threads.error = None;
                 }

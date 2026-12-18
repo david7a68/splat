@@ -25,7 +25,7 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-/// The version of a cached record. Version 1 also held a note schema number in its definition.
+/// The version of a cached record.
 pub const VERSION: u32 = 2;
 
 fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {

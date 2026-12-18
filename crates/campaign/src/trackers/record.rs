@@ -1,10 +1,9 @@
 //! Check a tracker act against the current ledger before it writes.
 use super::*;
+use ledger::{Delta, ValueChange};
 use splat_content::dice::Random;
 
-/// A quick action as a press names it: its label, and what it does when the press came from an
-/// action's reference (`ActionRef`), so of two actions with one label each press makes its own
-/// changes, and a press never takes an action by its place (`find_quick`).
+/// A view supplies the effect it showed so a stale press cannot run a changed action.
 #[derive(Clone, Copy, Debug)]
 pub struct QuickRef<'a> {
     pub label: &'a str,
@@ -34,7 +33,7 @@ impl ActionRef {
             tracker: tracker.to_owned(),
             line: line.map(str::to_owned),
             label: quick.label.clone(),
-            does: quick.does(),
+            does: quick.does.clone(),
         }
     }
 
@@ -46,26 +45,18 @@ impl ActionRef {
         }
     }
 
-    /// The button distinguishes repeated labels and shows whether it opens a prompt.
-    pub fn button_words(&self, marked: bool, asks: bool) -> String {
-        let mut words = self.words(marked);
+    pub fn button_words(&self, asks: bool) -> String {
+        let mut words = self.words();
         if asks {
             words.push('…');
         }
         words
     }
 
-    /// Its name: `Take seal: Party` on a line of a tracker with `per`, else the label alone.
-    /// `marked`: `Tip (+2)`, what it does after the label, for a label that names two actions.
-    pub fn words(&self, marked: bool) -> String {
-        let label = if marked {
-            format!("{} ({})", self.label, self.does.words())
-        } else {
-            self.label.clone()
-        };
+    pub fn words(&self) -> String {
         match &self.line {
-            Some(line) => format!("{label}: {line}"),
-            None => label,
+            Some(line) => format!("{}: {line}", self.label),
+            None => self.label.clone(),
         }
     }
 }
@@ -76,16 +67,14 @@ impl<'a> From<&'a str> for QuickRef<'a> {
     }
 }
 
-/// The one action of `def` that `action` names: its label, and what it does when it says. None,
-/// or two that match, is `Changed(Action)`: a press never guesses and never takes a place.
+/// Labels are unique in a validated tracker. A changed effect invalidates the press.
 pub fn find_quick<'d>(def: &'d Definition, action: QuickRef<'_>) -> Result<&'d Quick, Refused> {
-    let mut matches = def.quick.iter().filter(|quick| {
-        quick.label == action.label && action.does.is_none_or(|does| *does == quick.does())
-    });
-    match (matches.next(), matches.next()) {
-        (Some(quick), None) => Ok(quick),
-        _ => Err(Refused::Changed(Part::Action)),
-    }
+    def.quick
+        .iter()
+        .find(|quick| {
+            quick.label == action.label && action.does.is_none_or(|does| *does == quick.does)
+        })
+        .ok_or(Refused::Changed(Part::Action))
 }
 
 /// A tracker act, with its inputs and the identity of the row that offered it.
@@ -169,7 +158,7 @@ impl Act<'_> {
                 };
                 let entry =
                     change_entry(record, &mut HashMap::new(), key, instance, &change, None)?;
-                vec![entry]
+                vec![Entry::new(Action::Change(entry))]
             }
             Act::Roll {
                 drawn,
@@ -201,16 +190,15 @@ impl Act<'_> {
                     return Err(Refused::Changed(Part::Notice));
                 }
                 let (_, value, row) = roll_table(rules, table, typed, new_id)?;
-                vec![Entry {
-                    notice: Some(open.id.clone()),
-                    roll: Some(Roll::Table(TableRoll {
+                vec![Entry::new(Action::Notice {
+                    notice: open.id.clone(),
+                    act: NoticeAct::Roll(TableRoll {
                         table: table.to_owned(),
                         name,
                         value,
                         row,
-                    })),
-                    ..Entry::default()
-                }]
+                    }),
+                })]
             }
             Act::Done { drawn, ticked } => {
                 let open = open_as_drawn(state, drawn)?;
@@ -225,13 +213,16 @@ impl Act<'_> {
                     .iter()
                     .zip(ticked)
                     .filter_map(|(change, on)| on.then_some(change));
-                let mut entries =
-                    record.changes(changes, &open.key, open.instance.as_deref(), &why, None)?;
-                entries.push(Entry {
-                    notice: Some(open.id.clone()),
-                    done: true,
-                    ..Entry::default()
-                });
+                let mut entries: Vec<_> = record
+                    .changes(changes, &open.key, open.instance.as_deref(), &why, None)?
+                    .into_iter()
+                    .map(Action::Change)
+                    .map(Entry::new)
+                    .collect();
+                entries.push(Entry::new(Action::Notice {
+                    notice: open.id.clone(),
+                    act: NoticeAct::Done,
+                }));
                 entries
             }
             Act::Dismiss { drawn } => {
@@ -262,11 +253,10 @@ impl Act<'_> {
 }
 
 fn dismissed(id: NoticeRef) -> Entry {
-    Entry {
-        notice: Some(id),
-        dismissed: true,
-        ..Entry::default()
-    }
+    Entry::new(Action::Notice {
+        notice: id,
+        act: NoticeAct::Dismissed,
+    })
 }
 
 /// The total and faces of `dice`; `None` when Splat cannot roll them.
@@ -340,7 +330,7 @@ fn change_entry(
     instance: Option<&str>,
     change: &Change,
     asked: Option<i64>,
-) -> Result<Entry, Refused> {
+) -> Result<ValueChange, Refused> {
     let Record {
         rules,
         state,
@@ -362,13 +352,10 @@ fn change_entry(
         .get(&place)
         .copied()
         .unwrap_or_else(|| state.value(rules, key, instance));
-    let mut entry = Entry {
-        tracker: Some(key.to_owned()),
-        instance: place.1.clone(),
-        ..Entry::default()
-    };
     let bad_amount = || Refused::BadAmount(target.name.clone());
-    match (
+    let number = |value| i32::try_from(value).map_err(|_| bad_amount());
+    let mut roll = None;
+    let amount = match (
         change.set,
         change
             .add
@@ -377,27 +364,32 @@ fn change_entry(
             .transpose()
             .map_err(|_| bad_amount())?,
     ) {
-        (Some(set), _) => {
-            entry.set = Some(set);
-            entry.was = Some(before);
-        }
-        (None, Some(Add::Number(n))) => entry.add = Some(n),
+        (Some(set), None) => Delta::Set {
+            set: number(set)?,
+            was: Some(before),
+        },
+        (None, Some(Add::Number(n))) => Delta::Add { add: number(n)? },
         (None, Some(Add::Dice(dice))) => {
             let (total, faces) = roll_dice(&dice, new_id).ok_or_else(bad_amount)?;
-            entry.add = Some(total);
-            entry.roll = Some(Roll::Dice(faces_text(&dice, &faces)));
+            roll = Some(faces_text(&dice, &faces));
+            Delta::Add {
+                add: number(total)?,
+            }
         }
         (None, Some(Add::Ask { minus })) => {
             let typed = asked.ok_or(Refused::NoNumber)?;
-            entry.add = Some(if minus {
+            let value = if minus {
                 typed.checked_neg().ok_or_else(bad_amount)?
             } else {
                 typed
-            });
+            };
+            Delta::Add {
+                add: number(value)?,
+            }
         }
-        (None, None) => return Err(Refused::NoAmount(target.name.clone())),
-    }
-    let after = entry.value_after(before).ok_or_else(bad_amount)?;
+        _ => return Err(Refused::NoAmount(target.name.clone())),
+    };
+    let after = amount.value_after(before).ok_or_else(bad_amount)?;
     if let Some(min) = target.min
         && after < min
         && after < before
@@ -407,8 +399,15 @@ fn change_entry(
             min,
         });
     }
-    values.insert(place, after);
-    Ok(entry)
+    values.insert(place.clone(), after);
+    Ok(ValueChange {
+        tracker: place.0,
+        instance: place.1,
+        amount,
+        why: None,
+        roll,
+        row: None,
+    })
 }
 
 /// IDs, the session's stamp, and one `use` for a press of several entries.
@@ -432,7 +431,7 @@ impl Record<'_> {
         instance: Option<&str>,
         label: &str,
         asked: Option<i64>,
-    ) -> Result<Vec<Entry>, Refused> {
+    ) -> Result<Vec<ValueChange>, Refused> {
         let mut values = HashMap::new();
         changes
             .into_iter()
@@ -463,18 +462,16 @@ fn press_entries(
         return Err(Refused::Changed(Part::Name));
     }
     let quick = find_quick(def, action)?;
-    let one;
-    let changes = if quick.changes.is_empty() {
-        one = quick.one_change();
-        std::slice::from_ref(&one)
-    } else {
-        &quick.changes
-    };
-    let mut entries = context.changes(changes, key, instance, action.label, asked)?;
-    if let Some(table) = &quick.table {
+    let changes = quick.does.changes();
+    let mut entries = context.changes(changes.iter(), key, instance, action.label, asked)?;
+    if let Some(table) = quick.does.table() {
         let (dice, _, row) = roll_table(rules, table, None, new_id)?;
-        entries[0].roll = Some(Roll::Dice(dice));
+        entries[0].roll = Some(dice);
         entries[0].row = Some(row);
     }
-    Ok(entries)
+    Ok(entries
+        .into_iter()
+        .map(Action::Change)
+        .map(Entry::new)
+        .collect())
 }
