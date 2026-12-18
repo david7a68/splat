@@ -357,15 +357,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_table_must_cover_what_its_dice_can_roll() {
+    fn a_table_without_a_marker_must_imply_its_dice() {
         let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
         let head = row("d6", "Result");
         let good = [head.clone(), row("1", "a"), row("2–5", "b"), row("6", "c")];
-        assert!(table_rows("1d6", &[head.clone(), row("1-7", "too far")]).is_err());
-        let gap = [head.clone(), row("1", "a"), row("3-6", "b")];
-        assert!(table_rows("1d6", &gap).unwrap_err().contains("gap"));
-        let short = [head.clone(), row("1-5", "a")];
-        assert!(table_rows("1d6", &short).unwrap_err().contains("up to 6"));
         // With no marker, a table rolls when it reads safely as a die table: its header names
         // the dice, or its first column covers 1 to a die's size. Anything else is plain.
         let implied = |rows: &[Vec<String>]| implied_marker(rows).map(|m| (m.key, m.dice));

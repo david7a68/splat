@@ -900,7 +900,7 @@ mod tests {
             [Add, Edit, Delete],
             [Add, Delete, Edit],
         ];
-        const INTRO: &str = "---\ntimeline_version: 2\n---\n\nThe road so far.\n\n";
+        const INTRO: &str = "---\ntimeline_version: 3\n---\n\nThe road so far.\n\n";
         const TORCH: &str = "- Major event: **Torch** ^t-torch\n\n";
         const BRIDGE: &str = "- Encounter: Bridge ^t-bridge\n  - weather: rain\n";
         const BEFORE_GATE: &str = "\nA paragraph before the gate.\n";
