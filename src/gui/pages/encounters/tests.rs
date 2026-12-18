@@ -4888,7 +4888,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let key = shell.read_app(|app| app.encounters.roster_slots().last().unwrap().0.clone());
     shell.click(&format!("id:roster-menu:{key}-button"));
     shell.click("Duplicate");
-    shell.click("Undo make creature Ash Wight");
+    shell.click_through(&["1 older result", "Undo make creature Ash Wight"]);
     assert!(
         file.exists(),
         "a creature that a row of the DM's names stays"
