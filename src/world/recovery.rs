@@ -65,9 +65,6 @@ impl Reader {
     /// An inline draft whose field vanished must not keep the campaign locked.
     fn missing_statuses(&mut self, campaign: Uuid, index: &ContentIndex) {
         let gone: Vec<_> = self
-            .held
-            .fields
-            .read()
             .inline
             .drafts
             .keys()
@@ -75,15 +72,7 @@ impl Reader {
             .filter(|id| index.position(*id).is_none())
             .collect();
         for id in gone {
-            for status in self
-                .held
-                .fields
-                .write()
-                .inline
-                .gone(id)
-                .into_iter()
-                .filter(InlineDraft::dirty)
-            {
+            for status in self.inline.gone(id).into_iter().filter(InlineDraft::dirty) {
                 self.held.gone_log_lines.push(super::GoneLog {
                     field: match status.field {
                         super::InlineField::Status => super::GoneField::Status,
@@ -117,12 +106,12 @@ impl Reader {
         let (draft, draft_work) = drafts.claim::<ReaderDraft>(&self.draft_editor, key);
         if let Some(saved) = draft_work {
             for (id, edit) in saved.forms {
-                if edit.campaign == campaign && !self.held.fields.read().forms.contains_key(&id) {
+                if edit.campaign == campaign && !self.held.inputs.borrow().forms.contains_key(&id) {
                     self.start_review(id, edit);
                 }
             }
             for (id, field) in saved.fields {
-                self.held.fields.write().inline.insert(id, field);
+                self.inline.insert(id, field);
             }
             for (id, key, draft) in saved.creations {
                 if let Some(&key) = super::CREATION_FIELDS.iter().find(|&&field| field == key) {
@@ -167,9 +156,10 @@ impl Reader {
                     ..Default::default()
                 };
                 restored.field.words = words;
-                let logs = &mut self.held.fields.write().logs;
-                if logs.open(key).field.words.is_empty() {
-                    *logs.open(key) = restored;
+                let logs = &mut self.held.inputs.borrow_mut().logs;
+                let open = logs.open(key);
+                if open.field.words.is_empty() {
+                    *open = restored;
                 } else {
                     logs.parked.entry(key).or_default().push(restored);
                 }
@@ -204,7 +194,7 @@ impl Reader {
         let mut logs = BTreeMap::new();
         let mut parked = Vec::new();
         {
-            let fields = &mut self.held.fields.write().logs;
+            let fields = &mut self.held.inputs.borrow_mut().logs;
             for (&(owner, id), open) in fields.all_mut() {
                 let words = open.field.words.trim();
                 if owner != campaign || words.is_empty() {
@@ -246,7 +236,7 @@ impl Reader {
                 }
             }
         }
-        let inputs = self.held.fields.read();
+        let inputs = self.held.inputs.borrow();
         let mut work = ReaderDraft {
             forms: inputs
                 .forms
@@ -283,7 +273,7 @@ impl Reader {
             || !work.gone.is_empty()
             || !work.types.is_empty()
             || !work.adding.is_empty();
-        let fields: Vec<_> = inputs.inline.unsaved().collect();
+        let fields: Vec<_> = self.inline.unsaved().collect();
         if fields.is_empty() {
             draft.changes(drafts, other, || work);
             return;

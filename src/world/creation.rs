@@ -754,7 +754,7 @@ impl Creations {
                 campaign: campaign.id,
                 note: source.id,
             },
-            reader: Some(reader.held.fields.number),
+            reader: Some(reader.held.number),
             ticket,
             answer: ctx.background(move || {
                 let fresh = index.checked()?;
@@ -797,9 +797,7 @@ impl Creations {
         });
         if let Some(number) = reader {
             let active = active.filter(|c| c.id == owner.campaign)?;
-            let reader = readers
-                .into_iter()
-                .find(|r| r.held.fields.number == number)?;
+            let reader = readers.into_iter().find(|r| r.held.number == number)?;
             reader.undo_links(ticket, active, owner.note, checked);
             return None;
         }
