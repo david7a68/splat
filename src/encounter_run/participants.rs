@@ -297,31 +297,31 @@ impl Fight {
         // No file's bytes from before hold the sheet's values.
         self.rebuild_all(Rebuilt::Changed);
         let mut dropped = Vec::new();
-        // A multi-target step is atomic. If it also touched another participant, its
-        // older steps cannot safely cross this boundary either. Say which steps were lost.
+        // Compute each step's edits once. A participant who joined or left
+        // is absent on one side of the step and has no edit to compare.
+        let edits: Vec<BTreeSet<usize>> = self
+            .history
+            .iter()
+            .enumerate()
+            .map(|(at, step)| {
+                let next = self.history.get(at + 1).map_or(before, |next| &next.before);
+                step.before
+                    .participants
+                    .iter()
+                    .zip(&next.participants)
+                    .enumerate()
+                    .filter(|(_, (a, b))| Self::participant_edit(a) != Self::participant_edit(b))
+                    .map(|(index, _)| index)
+                    .collect()
+            })
+            .collect();
+        // A multi-target step is atomic. Its other participants' older steps
+        // cannot safely cross this boundary either.
         let mut affected: BTreeSet<usize> = indices.iter().copied().collect();
         loop {
             let old = affected.len();
-            for (at, previous) in self.history.iter().enumerate() {
-                let previous = &previous.before;
-                let next = self.history.get(at + 1).map_or(before, |next| &next.before);
-                let changed: Vec<_> = (0..next.participants.len().max(previous.participants.len()))
-                    .filter(|index| {
-                        match (
-                            previous.participants.get(*index),
-                            next.participants.get(*index),
-                        ) {
-                            (Some(a), Some(b)) => {
-                                Self::participant_edit(a) != Self::participant_edit(b)
-                            }
-                            // A row that joins (or leaves) is a change of who is in the
-                            // fight, not an edit of that row: a late arrival's sheet does not
-                            // reach steps from before it was here.
-                            _ => false,
-                        }
-                    })
-                    .collect();
-                if changed.iter().any(|index| affected.contains(index)) {
+            for changed in &edits {
+                if !changed.is_disjoint(&affected) {
                     affected.extend(changed);
                 }
             }
@@ -329,27 +329,8 @@ impl Fight {
                 break;
             }
         }
-        let indices: Vec<_> = affected.into_iter().collect();
-        let touched: Vec<bool> = (0..self.history.len())
-            .map(|at| {
-                let previous = &self.history[at].before;
-                let next = self.history.get(at + 1).map_or(before, |next| &next.before);
-                indices.iter().any(|index| {
-                    match (
-                        previous.participants.get(*index),
-                        next.participants.get(*index),
-                    ) {
-                        (Some(a), Some(b)) => {
-                            Self::participant_edit(a) != Self::participant_edit(b)
-                        }
-                        // Not in this snapshot, or joined in this step: a membership change.
-                        _ => false,
-                    }
-                })
-            })
-            .collect();
-        for (mut step, touches) in std::mem::take(&mut self.history).into_iter().zip(touched) {
-            if touches {
+        for (mut step, changed) in std::mem::take(&mut self.history).into_iter().zip(edits) {
+            if !changed.is_disjoint(&affected) {
                 self.step_results.owner_changed(&StepOwner {
                     run: self.results_scope,
                     step: step.id,
@@ -358,7 +339,7 @@ impl Fight {
                 continue;
             }
             // The sheet's values go only to the snapshots that hold the row.
-            for index in &indices {
+            for index in &affected {
                 if let Some(row) = step.before.participants.get_mut(*index) {
                     *row = self.state.participants[*index].clone();
                 }
@@ -374,7 +355,7 @@ impl Fight {
         }
         let choice = (!choices.is_empty()).then(|| {
             let mut previous = before.clone();
-            for index in &indices {
+            for index in &affected {
                 previous.participants[*index] = self.state.participants[*index].clone();
             }
             let label = if let [index] = choices {

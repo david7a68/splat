@@ -7441,15 +7441,15 @@ mod tests {
         assert!(!run.closes_without_asking());
         assert_eq!(run.unsent_only_here_names(), std::slice::from_ref(&name));
         read_full_sheet(&mut run, max, &sheet(5, &[]));
-        assert_eq!(run.fight.syncs()[&0].conflict_keys(), vec!["slots"]);
+        assert_eq!(run.syncs()[&0].conflict_keys(), vec!["slots"]);
         assert_eq!(run.unsent_only_here_names(), [name], "an active conflict");
-        assert_eq!(run.fight.syncs()[&0].values()["slots"]["level1"], 2);
+        assert_eq!(run.syncs()[&0].values()["slots"]["level1"], 2);
         // Losing write permission cannot turn a slot edit into a saved value.
         let mut read_only = sheet(5, &[]);
         read_only["canEdit"] = false.into();
         read_full_sheet(&mut run, max, &read_only);
-        assert!(run.fight.syncs()[&0].read_only());
-        assert_eq!(run.fight.syncs()[&0].values()["slots"]["level1"], 2);
+        assert!(run.syncs()[&0].read_only());
+        assert_eq!(run.syncs()[&0].values()["slots"]["level1"], 2);
         assert!(run.sync_loss().is_some(), "the slot would still be lost");
         assert!(!run.closes_without_asking());
         // A reopened run has no such value, and no claim is made for it.
@@ -7466,19 +7466,19 @@ mod tests {
             "still here, so a roll is due"
         );
         assert_eq!(
-            run.fight.state().order,
+            run.state().order,
             vec![1, 2, 0],
             "setup keeps the order sorted"
         );
         run.play(Command::Presence(0, false));
         run.play(Command::Begin);
         // Last in the order, and no turn is theirs while they are away.
-        assert_eq!(run.fight.state().order, vec![1, 2, 0]);
+        assert_eq!(run.state().order, vec![1, 2, 0]);
         assert_eq!(run.current(), Some(1));
         run.play(Command::Next);
         run.play(Command::Next);
         assert_eq!(run.current(), Some(1));
-        assert_eq!(run.fight.state().round, 2);
+        assert_eq!(run.state().round, 2);
     }
     #[test]
     fn someone_back_with_no_initiative_is_last_until_the_dm_sets_it() {
@@ -7490,18 +7490,11 @@ mod tests {
         run.play(Command::Begin);
         run.play(Command::Next);
         run.play(Command::Presence(0, true));
-        assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("no initiative")
-        );
+        assert!(run.last_log().contains("no initiative"));
         // A run in this state saves and opens.
         let campaign = stored(&mut run, dir.path());
         let mut run = close_and_reopen(&mut run, campaign);
-        assert_eq!(run.fight.state().participants[0].initiative, None);
+        assert_eq!(run.row(0).initiative, None);
         // Their turn comes last, with no ruling on where they should be.
         run.play(Command::Next);
         assert_eq!(run.current(), Some(0));
@@ -7509,40 +7502,39 @@ mod tests {
         assert_eq!(run.current(), Some(1));
         // The DM sets it: they take their place, and the current turn stays current.
         run.play(Command::Initiative(0, Some(12)));
-        assert_eq!(run.fight.state().order, vec![1, 0, 2]);
+        assert_eq!(run.state().order, vec![1, 0, 2]);
         assert_eq!(run.current(), Some(1));
         // Once only, and a named step.
         assert!(run.apply(Command::Initiative(0, None)).is_err());
         assert!(run.undo_label().contains("initiative"));
         run.undo();
-        assert_eq!(run.fight.state().order, vec![1, 2, 0]);
-        assert_eq!(run.fight.state().participants[0].initiative, None);
+        assert_eq!(run.state().order, vec![1, 2, 0]);
+        assert_eq!(run.row(0).initiative, None);
     }
     #[test]
     fn a_maximum_the_sheet_decides_is_refused_with_the_reason_not_replaced() {
         let (mut run, _, max) = matched_with_sheet(5);
-        let hp = run.fight.state().participants[0].hp();
+        let hp = run.row(0).hp();
         let refused = run
             .apply(Command::Health(0, hp, Some(max + 8)))
             .unwrap_err();
         assert_eq!(refused, MAX_FROM_SHEET);
-        assert_eq!(run.fight.state().participants[0].max_hp, Some(max));
+        assert_eq!(run.row(0).max_hp, Some(max));
         // Current HP can still be corrected, and it goes out as an edit.
         run.play(Command::Health(0, Some(max - 7), Some(max)));
         connected_tick(&mut run);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 7));
-        assert_eq!(run.fight.syncs()[&0].values()["hp"]["removedHitPoints"], 7);
+        assert_eq!(run.row(0).hp(), Some(max - 7));
+        assert_eq!(run.syncs()[&0].values()["hp"]["removedHitPoints"], 7);
         // In Setup, a creature's HP choice reaches a row whose sheet decides its maximum: the
         // menu's reason and the step's refusal are the same, and no row changes.
         let mut run = super::tests::run();
         linked(&mut run, 0, "11");
-        run.fight.fixture_state().participants[0].npc = true;
+        run.fixture_row(0).npc = true;
         run.fight.fixture_syncs().entry(0).or_default().start();
         connected_tick(&mut run);
         read_sheet(&mut run, 30, 0);
         let rows = |run: &Run| {
-            run.fight
-                .state()
+            run.state()
                 .participants
                 .iter()
                 .map(|p| (p.hp(), p.max_hp, p.hp_by))
@@ -7571,17 +7563,13 @@ mod tests {
         connected_tick(&mut run);
         run.play(Command::Health(0, Some(max + 3), Some(max + 8)));
         connected_tick(&mut run);
-        assert_eq!(
-            run.fight.state().participants[0].max_hp,
-            Some(max + 8),
-            "kept while off"
-        );
+        assert_eq!(run.row(0).max_hp, Some(max + 8), "kept while off");
         reconnect(&mut run);
         read_sheet(&mut run, max, 0);
         // The sheet cannot hold it, so nothing is sent: it stands, and the words say what went.
-        assert_eq!(run.fight.state().participants[0].max_hp, Some(max));
-        assert!(run.fight.syncs()[&0].conflict_keys().is_empty());
-        assert_eq!(run.fight.syncs()[&0].values()["hp"]["removedHitPoints"], 0);
+        assert_eq!(run.row(0).max_hp, Some(max));
+        assert!(run.syncs()[&0].conflict_keys().is_empty());
+        assert_eq!(run.syncs()[&0].values()["hp"]["removedHitPoints"], 0);
         let notice = run.notice.clone().unwrap();
         assert!(
             notice.contains(&format!("maximum HP {} → {max}", max + 8)),
@@ -7592,8 +7580,7 @@ mod tests {
             "{notice}"
         );
         assert!(
-            run.fight
-                .state()
+            run.state()
                 .log
                 .iter()
                 .any(|line| line.contains("maximum HP"))
@@ -7609,7 +7596,7 @@ mod tests {
         connected_tick(&mut run);
         reconnect(&mut run);
         read_sheet(&mut run, max, 0);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max));
+        assert_eq!(run.row(0).hp(), Some(max));
         let notice = run.notice.clone().unwrap();
         assert!(
             notice.contains(&format!("maximum HP {} → {max}", max + 8)),
@@ -7623,7 +7610,7 @@ mod tests {
         );
         while !run.fight.history().is_empty() {
             run.undo();
-            assert_eq!(run.fight.state().participants[0].max_hp, Some(max));
+            assert_eq!(run.row(0).max_hp, Some(max));
         }
     }
     #[test]
@@ -7631,9 +7618,9 @@ mod tests {
         let (mut run, _, max) = matched_with_sheet(5);
         connected_tick(&mut run);
         // However it got there: an older step, for one.
-        run.fight.fixture_state().participants[0].set_hp(Some(max + 3));
+        run.fixture_row(0).set_hp(Some(max + 3));
         connected_tick(&mut run);
-        let removed = run.fight.syncs()[&0].values()["hp"]["removedHitPoints"]
+        let removed = run.syncs()[&0].values()["hp"]["removedHitPoints"]
             .as_i64()
             .unwrap();
         assert_eq!(removed, 0);
@@ -7641,11 +7628,11 @@ mod tests {
         let (mut run, _, max) = matched_with_sheet(5);
         run.fight.fixture_syncs().get_mut(&0).unwrap().stop();
         connected_tick(&mut run);
-        run.fight.fixture_state().participants[0].set_hp(Some(max + 3));
-        run.fight.fixture_state().participants[0].max_hp = Some(max + 3);
+        run.fixture_row(0).set_hp(Some(max + 3));
+        run.fixture_row(0).max_hp = Some(max + 3);
         reconnect(&mut run);
         read_sheet(&mut run, max, 5);
-        for group in run.fight.syncs()[&0].values().values() {
+        for group in run.syncs()[&0].values().values() {
             assert!(
                 group["removedHitPoints"].as_i64().unwrap_or(0) >= 0,
                 "{group}"
@@ -7662,8 +7649,7 @@ mod tests {
             "plain Undo gives this reason on hover"
         );
         assert!(
-            run.empty_undo_reason()
-                .contains(&run.state().participants[0].name),
+            run.empty_undo_reason().contains(&run.row(0).name),
             "the boundary names the sheet"
         );
         run.next_turn();
@@ -7685,12 +7671,9 @@ mod tests {
             .unwrap()
             .keep_local("hp");
         connected_tick(&mut run);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 9));
-        assert!(run.fight.syncs()[&0].conflict_keys().is_empty());
-        assert!(
-            run.fight.syncs()[&0].dirty(),
-            "it still has to go to the sheet"
-        );
+        assert_eq!(run.row(0).hp(), Some(max - 9));
+        assert!(run.syncs()[&0].conflict_keys().is_empty());
+        assert!(run.syncs()[&0].dirty(), "it still has to go to the sheet");
         assert_eq!(run.sync_word(0), Some(SyncState::Pending));
 
         // Use D&D Beyond values: the sheet's number replaces it, because the DM said so.
@@ -7703,8 +7686,8 @@ mod tests {
             .unwrap()
             .use_remote("hp");
         connected_tick(&mut run);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 2));
-        assert!(!run.fight.syncs()[&0].dirty());
+        assert_eq!(run.row(0).hp(), Some(max - 2));
+        assert!(!run.syncs()[&0].dirty());
     }
     #[test]
     fn with_no_change_since_the_last_match_the_first_read_is_ordinary() {
@@ -7713,9 +7696,9 @@ mod tests {
         assert!(run.stranded_names().is_empty(), "nothing to warn about");
         reconnect(&mut run);
         read_sheet(&mut run, max, 8);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 8));
+        assert_eq!(run.row(0).hp(), Some(max - 8));
         assert_ne!(run.sync_word(0), Some(SyncState::Conflict));
-        assert!(run.fight.syncs()[&0].conflict_keys().is_empty());
+        assert!(run.syncs()[&0].conflict_keys().is_empty());
         let notice = run.notice.clone().unwrap();
         assert!(
             notice.contains("From D&D Beyond")
@@ -7729,8 +7712,8 @@ mod tests {
         let (mut run, _, max) = matched_with_sheet(5);
         damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 9);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 9));
-        assert!(run.fight.syncs()[&0].conflict_keys().is_empty());
+        assert_eq!(run.row(0).hp(), Some(max - 9));
+        assert!(run.syncs()[&0].conflict_keys().is_empty());
     }
     #[test]
     fn a_change_made_after_stopping_sync_by_hand_is_kept_too() {
@@ -7741,13 +7724,13 @@ mod tests {
         connected_tick(&mut run);
         reconnect(&mut run);
         read_sheet(&mut run, max, 5);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 9));
-        assert_eq!(run.fight.syncs()[&0].conflict_keys(), vec!["hp"]);
+        assert_eq!(run.row(0).hp(), Some(max - 9));
+        assert_eq!(run.syncs()[&0].conflict_keys(), vec!["hp"]);
     }
     #[test]
     fn after_a_restart_a_change_since_the_saved_values_is_kept() {
         let (mut run, _, max) = matched_with_sheet(5);
-        let values = run.fight.state().participants[0].combat_values.clone();
+        let values = run.row(0).combat_values.clone();
         assert!(!values.is_empty(), "the run saves what it last matched");
         // As a saved run comes back: no sync yet, and it waits for a session.
         run.fight.fixture_syncs().clear();
@@ -7757,8 +7740,8 @@ mod tests {
         offline_tick(&mut run);
         connected_tick(&mut run);
         read_sheet(&mut run, max, 5);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 9));
-        assert_eq!(run.fight.syncs()[&0].conflict_keys(), vec!["hp"]);
+        assert_eq!(run.row(0).hp(), Some(max - 9));
+        assert_eq!(run.syncs()[&0].conflict_keys(), vec!["hp"]);
 
         // No change while it was away: the read is the ordinary one.
         let (mut run, _, max) = matched_with_sheet(5);
@@ -7766,8 +7749,8 @@ mod tests {
         run.keep_party_synced();
         connected_tick(&mut run);
         read_sheet(&mut run, max, 8);
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 8));
-        assert!(run.fight.syncs()[&0].conflict_keys().is_empty());
+        assert_eq!(run.row(0).hp(), Some(max - 8));
+        assert!(run.syncs()[&0].conflict_keys().is_empty());
     }
     #[test]
     fn a_sync_stopped_as_a_duplicate_does_not_hide_stop_sync() {
@@ -7788,15 +7771,12 @@ mod tests {
     #[test]
     fn shared_rolls_are_quiet_but_an_independent_equal_total_needs_a_ruling() {
         let mut run = run();
-        run.fight.fixture_state().participants[0].npc = false;
+        run.fixture_row(0).npc = false;
         run.play(Command::Initiative(0, Some(19)));
         run.fight.fixture_state().random = Random::controlled([10]);
         run.play(Command::RollNpcs(Grouping::Identical));
         assert_eq!(run.tied_count(), 0);
-        assert_eq!(
-            run.fight.state().participants[1].shared_roll,
-            run.fight.state().participants[2].shared_roll
-        );
+        assert_eq!(run.row(1).shared_roll, run.row(2).shared_roll);
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         run.configure_storage(campaign, dir.path(), Initiative::default())
@@ -7812,9 +7792,9 @@ mod tests {
             "the first tied row can move down"
         );
         reopened.play(Command::Initiative(1, Some(12)));
-        assert!(reopened.fight.state().participants[1].shared_roll.is_none());
+        assert!(reopened.row(1).shared_roll.is_none());
         reopened.undo();
-        assert!(reopened.fight.state().participants[1].shared_roll.is_some());
+        assert!(reopened.row(1).shared_roll.is_some());
     }
 
     #[test]
@@ -7877,15 +7857,12 @@ mod tests {
                     Command::Condition(0, format!("Exhaustion ({new})")),
                 ])
             };
-            let expected = format!(
-                "exhaustion {old} → {new} on {}",
-                run.fight.state().participants[0].name
-            );
+            let expected = format!("exhaustion {old} → {new} on {}", run.row(0).name);
             assert_eq!(run.fight.describe_named(&command).0, expected);
             run.apply(command).unwrap();
             run.undo();
             assert_eq!(
-                run.fight.state().participants[0].conditions,
+                run.row(0).conditions,
                 vec!["Poisoned".to_owned(), format!("Exhaustion ({old})")]
             );
             if new > 0 {
@@ -7960,13 +7937,12 @@ mod tests {
         // A creature group by its score: 10 + its bonus for every row of it, and Roll NPCs
         // keeps the score; by roll again, one roll for the group.
         let mut run = super::tests::run();
-        run.fight.fixture_state().participants[0].npc = false;
-        run.fight.fixture_state().participants[0].initiative = Some(19);
+        run.fixture_row(0).npc = false;
+        run.fixture_row(0).initiative = Some(19);
         run.fight.fixture_state().random = Random::controlled([3, 3, 3, 15]);
         run.play(Command::InitiativeBy(1, start::InitiativeBy::Score));
         let rows = |run: &Run| {
-            run.fight
-                .state()
+            run.state()
                 .participants
                 .iter()
                 .map(|p| (p.initiative, p.initiative_by))
@@ -7993,7 +7969,7 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([1, 2, 3, 8, 8, 8]);
         run.play(Command::HpBy(1, start::HpBy::Rolled));
         let hp = |run: &Run| {
-            run.fight.state().participants[1..]
+            run.state().participants[1..]
                 .iter()
                 .map(|p| (p.hp(), p.max_hp, p.hp_by))
                 .collect::<Vec<_>>()
@@ -8005,18 +7981,13 @@ mod tests {
             "each row rolls 3d8 + 7"
         );
         assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("HP rolled from 3d8 + 7"),
+            run.last_log().contains("HP rolled from 3d8 + 7"),
             "{:?}",
-            run.fight.state().log.last()
+            run.state().log.last()
         );
         // The run keeps the tag and the choices.
         run.play(Command::Tag(1, "  red   base ".into()));
-        assert_eq!(run.fight.state().participants[1].tag, "red base");
+        assert_eq!(run.row(1).tag, "red base");
         assert!(
             run.apply(Command::Tag(1, "x".repeat(start::TAG_LIMIT + 1)))
                 .is_err()
@@ -8042,11 +8013,7 @@ mod tests {
             [score, score],
             "the saved score stays the score"
         );
-        assert_eq!(
-            reopened.fight.state().participants[1].tag,
-            "red base",
-            "the tag is saved"
-        );
+        assert_eq!(reopened.row(1).tag, "red base", "the tag is saved");
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(r#""hp_by": "rolled""#) && text.contains(r#""tag": "red base""#));
         // A value Splat does not know stops only that file, which stays as it is, and the
@@ -8057,7 +8024,7 @@ mod tests {
         let typo = serde_json::to_vec_pretty(&typo).unwrap();
         fs::write(&typo_path, &typo).unwrap();
         let why = Run::open(&typo_path, campaign).err().unwrap_or_default();
-        let name = &run.fight.state().participants[1].name;
+        let name = &run.row(1).name;
         assert!(
             ["Scroe.json", name.as_str(), "initiative_by", "\"scroe\""]
                 .iter()
@@ -8085,21 +8052,14 @@ mod tests {
     #[test]
     fn one_npc_roll_can_use_another_rule_and_the_campaign_rule_stays() {
         let mut run = run();
-        run.fight.fixture_state().participants[0].npc = false;
+        run.fixture_row(0).npc = false;
         run.fight.fixture_state().random = Random::controlled([10, 7]);
-        assert_eq!(run.fight.initiative().grouping, Grouping::Identical);
+        assert_eq!(run.initiative().grouping, Grouping::Identical);
         run.play(Command::RollNpcs(Grouping::Individual));
-        assert_eq!(run.fight.state().participants[1].initiative, Some(12));
-        assert_eq!(run.fight.state().participants[2].initiative, Some(9));
-        assert_eq!(run.fight.initiative().grouping, Grouping::Identical);
-        assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("Individually")
-        );
+        assert_eq!(run.row(1).initiative, Some(12));
+        assert_eq!(run.row(2).initiative, Some(9));
+        assert_eq!(run.initiative().grouping, Grouping::Identical);
+        assert!(run.last_log().contains("Individually"));
     }
     #[test]
     fn one_amount_on_several_targets_is_one_step_and_half_rounds_down() {
@@ -8109,37 +8069,25 @@ mod tests {
             .participants
             .iter_mut()
             .for_each(|p| p.temporary_hp = 0);
-        let hp: Vec<_> = run
-            .fight
-            .state()
-            .participants
-            .iter()
-            .map(|p| p.hp())
-            .collect();
+        let hp: Vec<_> = run.state().participants.iter().map(|p| p.hp()).collect();
         run.page.select_row(0);
         run.page.add_target(1);
         run.page.mark_half(1, true);
-        let steps = run.fight.history().len();
-        let lines = run.fight.state().log.len();
+        let steps = run.step_count();
+        let lines = run.log_len();
         run.apply(run.amount_command(5, super::dock::Act::Damage))
             .unwrap();
-        assert_eq!(run.fight.history().len(), steps + 1);
-        assert_eq!(run.fight.state().log.len(), lines + 2);
-        assert_eq!(
-            run.fight.state().participants[0].hp(),
-            hp[0].map(|n| (n - 5).max(0))
-        );
-        assert_eq!(
-            run.fight.state().participants[1].hp(),
-            hp[1].map(|n| (n - 2).max(0))
-        );
+        assert_eq!(run.step_count(), steps + 1);
+        assert_eq!(run.log_len(), lines + 2);
+        assert_eq!(run.row(0).hp(), hp[0].map(|n| (n - 5).max(0)));
+        assert_eq!(run.row(1).hp(), hp[1].map(|n| (n - 2).max(0)));
         assert_eq!(
             run.undo_label(),
             "Undo: 5 damage to 2 participants, half for 1"
         );
         run.undo();
-        assert_eq!(run.fight.state().participants[0].hp(), hp[0]);
-        assert_eq!(run.fight.state().participants[1].hp(), hp[1]);
+        assert_eq!(run.row(0).hp(), hp[0]);
+        assert_eq!(run.row(1).hp(), hp[1]);
         // Half is for a save. Healing goes to every target in full.
         run.page.add_target(1);
         run.page.mark_half(1, true);
@@ -8163,7 +8111,7 @@ mod tests {
         run.step_key_row(-1);
         run.edit_amount("5".into());
         assert_eq!(run.keyboard_mark(), Some(0));
-        run.apply(Command::Next).unwrap();
+        run.play(Command::Next);
         assert_eq!(run.current(), Some(2));
         assert_eq!(run.key_row(), 2);
         assert!(run.dock.amount.is_empty());
@@ -8204,7 +8152,7 @@ mod tests {
 
     /// The order by participant, and whose turn it is.
     fn turns(run: &Run) -> (Vec<usize>, Option<usize>) {
-        (run.fight.state().order.clone(), run.current())
+        (run.state().order.clone(), run.current())
     }
 
     #[test]
@@ -8216,7 +8164,7 @@ mod tests {
         assert_eq!(turns(&run), (vec![0, 2, 1], Some(1)));
         assert!(run.notice.as_deref().unwrap().contains("acts next round"));
         run.play(Command::Next);
-        assert_eq!((run.current(), run.fight.state().round), (Some(0), 2));
+        assert_eq!((run.current(), run.state().round), (Some(0), 2));
         // One undo step takes it back.
         let mut run = self::run();
         begin(&mut run);
@@ -8234,25 +8182,25 @@ mod tests {
             run.play(Command::Initiative(0, Some(20)));
             run.play(Command::Initiative(2, Some(10)));
             assert_eq!(
-                run.fight.state().order[0],
+                run.state().order[0],
                 first,
                 "preview the same winner as Begin"
             );
-            let preview = run.fight.state().order.clone();
+            let preview = run.state().order.clone();
             run.play(Command::Begin);
             assert_eq!(run.current(), Some(first));
-            assert_eq!(run.fight.state().order, preview);
+            assert_eq!(run.state().order, preview);
         }
         for (roster_ties, order) in [(false, vec![0, 2, 1]), (true, vec![0, 1, 2])] {
             let mut run = run();
             run.fight.fixture_initiative().roster_ties = roster_ties;
             begin(&mut run);
             // The DM put the later roster row first in a tie of their own.
-            run.fight.fixture_state().participants[1].initiative = Some(12);
+            run.fixture_row(1).initiative = Some(12);
             run.fight.fixture_state().order = vec![0, 2, 1];
-            run.fight.fixture_state().participants[2].initiative = Some(12);
+            run.fixture_row(2).initiative = Some(12);
             run.play(Command::Initiative(2, Some(12)));
-            assert_eq!(run.fight.state().order, order, "roster ties: {roster_ties}");
+            assert_eq!(run.state().order, order, "roster ties: {roster_ties}");
             assert_eq!(run.current(), Some(0));
         }
     }
@@ -8270,7 +8218,7 @@ mod tests {
         assert!(notice.contains("acts next round"), "{notice}");
         run.play(Command::Next);
         assert_eq!(turns(&run), (vec![0, 2, 1], Some(0)));
-        assert_eq!(run.fight.state().round, 2);
+        assert_eq!(run.state().round, 2);
         // Down, as a delay: the next row acts, and then this one.
         let mut run = self::run();
         begin(&mut run);
@@ -8281,7 +8229,7 @@ mod tests {
         run.play(Command::Next);
         assert_eq!(turns(&run), (vec![1, 0, 2], Some(1)));
         run.play(Command::Next);
-        assert_eq!((run.current(), run.fight.state().round), (Some(0), 1));
+        assert_eq!((run.current(), run.state().round), (Some(0), 1));
         // To the top from the last place: it opens the next round.
         let mut run = self::run();
         begin(&mut run);
@@ -8290,7 +8238,7 @@ mod tests {
         run.play(Command::Initiative(2, Some(25)));
         run.play(Command::Next);
         assert_eq!(turns(&run), (vec![2, 0, 1], Some(2)));
-        assert_eq!(run.fight.state().round, 2);
+        assert_eq!(run.state().round, 2);
         // A total that keeps its place keeps the turn, and says so.
         let mut run = self::run();
         begin(&mut run);
@@ -8305,7 +8253,7 @@ mod tests {
         (0..count)
             .map(|_| {
                 run.play(Command::Next);
-                (run.fight.state().round, run.current().unwrap())
+                (run.state().round, run.current().unwrap())
             })
             .collect()
     }
@@ -8326,7 +8274,7 @@ mod tests {
         assert_eq!(run.current(), None);
         assert_eq!(run.strip().next, None);
         assert_eq!(run.apply(Command::Next), Err(NOBODY_PRESENT.into()));
-        let at = run.fight.state().order[run.fight.state().cursor];
+        let at = run.state().order[run.state().cursor];
         run.play(Command::Presence(at, true));
         assert_eq!(run.current(), Some(at));
     }
@@ -8336,7 +8284,7 @@ mod tests {
         // An arrival moved within a tie, or a tie set by hand before the campaign chose
         // roster order. Each row still acts once a round.
         let mut run = started();
-        run.fight.fixture_state().participants[2].initiative = Some(15);
+        run.fixture_row(2).initiative = Some(15);
         run.fight.fixture_state().order = vec![0, 2, 1];
         run.fight.fixture_initiative().roster_ties = true;
         assert_eq!(
@@ -8354,7 +8302,7 @@ mod tests {
         let notice = run.notice.clone().unwrap();
         assert!(notice.contains("acts later this round"), "{notice}");
         assert_eq!(next_turns(&mut run, 3), vec![(1, 0), (1, 2), (2, 0)]);
-        assert_eq!(run.fight.state().order, vec![1, 0, 2]);
+        assert_eq!(run.state().order, vec![1, 0, 2]);
     }
 
     #[test]
@@ -8371,7 +8319,7 @@ mod tests {
         run.play(Command::Next);
         assert_eq!(turns(&run), (vec![2, 0, 1], Some(0)));
         run.play(Command::Next);
-        assert_eq!((run.current(), run.fight.state().round), (Some(1), 1));
+        assert_eq!((run.current(), run.state().round), (Some(1), 1));
     }
 
     /// An arrival's words never break after `·` or after `at` before its number: both are
@@ -8389,11 +8337,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
         run.play(Command::Damage(0, 3));
-        let expected = Fight::change_with_result(
-            run.fight.state(),
-            run.last_step().unwrap(),
-            run.undo_target(),
-        );
+        let expected =
+            Fight::change_with_result(run.state(), run.last_step().unwrap(), run.undo_target());
         let campaign = stored(&mut run, dir.path());
         let reopened = close_and_reopen(&mut run, campaign);
         let info = reopened.info(PathBuf::new(), None, true);
@@ -8408,26 +8353,26 @@ mod tests {
     #[test]
     fn panel_choice_does_not_claim_the_sheet_changed() {
         let mut run = run();
-        let line = format!("{}: HP 20 → 18", run.fight.state().participants[0].name);
+        let line = format!("{}: HP 20 → 18", run.row(0).name);
         run.note_sync_changes(&[], std::slice::from_ref(&line));
         assert!(run.notice.is_none());
         assert!(run.notice_summary.is_none());
-        assert!(run.fight.state().log.last().unwrap().contains(&line));
+        assert!(run.last_log().contains(&line));
     }
 
     #[test]
     fn a_wrong_initiative_moves_its_row_and_the_turn_stays_with_one_step_back() {
         let mut run = started();
         let current = run.current().unwrap();
-        let other = (0..run.fight.state().participants.len())
+        let other = (0..run.participant_count())
             .find(|index| *index != current)
             .unwrap();
-        let order = run.fight.state().order.clone();
+        let order = run.state().order.clone();
         run.play(Command::Initiative(other, Some(100)));
-        assert_eq!(run.fight.state().order[0], other);
+        assert_eq!(run.state().order[0], other);
         assert_eq!(run.current(), Some(current));
         run.undo();
-        assert_eq!(run.fight.state().order, order);
+        assert_eq!(run.state().order, order);
         assert!(run.apply(Command::Initiative(other, None)).is_err());
     }
     #[test]
@@ -8490,10 +8435,10 @@ mod tests {
         run.play(Command::Damage(0, 3));
         run.play(Command::Condition(0, "Prone".into()));
         let state = (
-            run.fight.state().participants[0].hp(),
-            run.fight.state().participants[0].conditions.clone(),
-            run.fight.state().round,
-            run.fight.state().phase.clone(),
+            run.row(0).hp(),
+            run.row(0).conditions.clone(),
+            run.state().round,
+            run.state().phase.clone(),
         );
         assert!(state.0.is_some() && state.1.contains(&Condition::from("Prone")));
         run.fight.save_step(SaveMove::Clean);
@@ -8510,10 +8455,10 @@ mod tests {
         );
         assert_eq!(
             (
-                run.fight.state().participants[0].hp(),
-                run.fight.state().participants[0].conditions.clone(),
-                run.fight.state().round,
-                run.fight.state().phase.clone(),
+                run.row(0).hp(),
+                run.row(0).conditions.clone(),
+                run.state().round,
+                run.state().phase.clone(),
             ),
             state
         );
@@ -8525,50 +8470,37 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut setup = run();
         linked(&mut setup, 0, "42");
-        setup.fight.fixture_state().participants[0].set_hp(Some(3));
-        setup.fight.fixture_state().participants[0].temporary_hp = 2;
+        setup.fixture_row(0).set_hp(Some(3));
+        setup.fixture_row(0).temporary_hp = 2;
         let campaign = stored(&mut setup, folder.path());
         let mut resumed = close_and_reopen(&mut setup, campaign);
         resumed.rest_saved_setup(1);
-        assert_eq!(
-            resumed.fight.state().participants[0].hp(),
-            resumed.fight.state().participants[0].max_hp
-        );
-        assert_eq!(resumed.fight.state().participants[0].temporary_hp, 0);
+        assert_eq!(resumed.row(0).hp(), resumed.row(0).max_hp);
+        assert_eq!(resumed.row(0).temporary_hp, 0);
         // FM1: Splat made the fill, so it is no Undo step. `Use the saved HP` is the way back.
-        assert_eq!(resumed.fight.history().len(), 0);
+        assert_eq!(resumed.step_count(), 0);
         assert_eq!(resumed.undo_label(), "Undo");
         assert_eq!(resumed.saved_hp(), SavedHp::Offered);
-        assert_eq!(
-            resumed.fight.state().log.last().unwrap(),
-            "Party HP is full after the long rest."
-        );
+        assert_eq!(resumed.last_log(), "Party HP is full after the long rest.");
         resumed.use_saved_hp().unwrap();
         assert_eq!(
-            (
-                resumed.fight.state().participants[0].hp(),
-                resumed.fight.state().participants[0].temporary_hp
-            ),
+            (resumed.row(0).hp(), resumed.row(0).temporary_hp),
             (Some(3), 2)
         );
         // The rest's order is saved, so a reopened run does not take the same rest again.
         let mut again = close_and_reopen(&mut resumed, campaign);
         again.rest_saved_setup(1);
-        assert_eq!(again.fight.state().participants[0].hp(), Some(3));
+        assert_eq!(again.row(0).hp(), Some(3));
         let mut reopened = resumed;
         reopened.rest_saved_setup(1);
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(3));
+        assert_eq!(reopened.row(0).hp(), Some(3));
         reopened.rest_saved_setup(2);
-        assert_eq!(
-            reopened.fight.history().len(),
-            1,
-            "only Use the saved HP is a step"
-        );
+        assert_eq!(reopened.step_count(), 1, "only Use the saved HP is a step");
         // The rest came after that step, so its kept state has the rest's full HP too: Undo
         // of the older step does not take the rest away with it.
         assert_eq!(
             reopened.fight.history()[0].before.participants[0].hp(),
-            reopened.fight.state().participants[0].max_hp
+            reopened.row(0).max_hp
         );
         // Astra 1: the newest Undo step is still the first rest's `Use the saved HP`, but this
         // rest has an offer of its own: it shows, it puts back this Setup's saved HP, and its
@@ -8579,59 +8511,43 @@ mod tests {
             "the second rest offers its saved HP"
         );
         reopened.use_saved_hp().unwrap();
-        let first = |run: &Run| {
-            (
-                run.fight.state().participants[0].hp(),
-                run.fight.state().participants[0].temporary_hp,
-            )
-        };
+        let first = |run: &Run| (run.row(0).hp(), run.row(0).temporary_hp);
         assert_eq!(first(&reopened), (Some(3), 2));
         assert_eq!(reopened.saved_hp(), SavedHp::Used);
         reopened.undo();
-        assert_eq!(
-            first(&reopened),
-            (reopened.fight.state().participants[0].max_hp, 0)
-        );
+        assert_eq!(first(&reopened), (reopened.row(0).max_hp, 0));
         assert_eq!(reopened.saved_hp(), SavedHp::Offered);
         begin(&mut reopened);
-        reopened.fight.fixture_state().participants[0].set_hp(Some(4));
+        reopened.fixture_row(0).set_hp(Some(4));
         let mut combat = reopened;
-        let steps = combat.fight.history().len();
+        let steps = combat.step_count();
         assert_eq!(
             steps, 5,
             "Use the saved HP, and the four steps that began the fight"
         );
         combat.rest_saved_setup(3);
-        assert_eq!(combat.fight.state().participants[0].hp(), Some(4));
-        assert_eq!(
-            combat.fight.history().len(),
-            steps,
-            "a rest is no step in combat"
-        );
+        assert_eq!(combat.row(0).hp(), Some(4));
+        assert_eq!(combat.step_count(), steps, "a rest is no step in combat");
         let mut setup = run();
         linked(&mut setup, 0, "42");
-        setup.fight.fixture_state().participants[0].set_hp(Some(3));
+        setup.fixture_row(0).set_hp(Some(3));
         setup.remember_rest(3);
         setup.rest_saved_setup(3);
-        assert_eq!(setup.fight.state().participants[0].hp(), Some(3));
+        assert_eq!(setup.row(0).hp(), Some(3));
         // A hero at 0 HP with death saves: the rest's full HP clears them in the run and in
         // each kept state, so Undo of an older step does not bring them back.
         let mut down = run();
         linked(&mut down, 0, "42");
-        down.fight.fixture_state().participants[0].set_hp(Some(0));
-        down.fight.fixture_state().participants[0].successes = 1;
-        down.fight.fixture_state().participants[0].failures = 2;
+        down.fixture_row(0).set_hp(Some(0));
+        down.fixture_row(0).successes = 1;
+        down.fixture_row(0).failures = 2;
         down.play(Command::Initiative(1, Some(10)));
         down.rest_saved_setup(1);
         let saves = |p: &Participant| (p.hp(), p.successes, p.failures);
-        let full = (down.fight.state().participants[0].max_hp, 0, 0);
-        assert_eq!(saves(&down.fight.state().participants[0]), full);
+        let full = (down.row(0).max_hp, 0, 0);
+        assert_eq!(saves(down.row(0)), full);
         down.undo();
-        assert_eq!(
-            saves(&down.fight.state().participants[0]),
-            full,
-            "Undo keeps the rest"
-        );
+        assert_eq!(saves(down.row(0)), full, "Undo keeps the rest");
     }
     #[test]
     fn use_the_saved_hp_is_its_own_step_and_undo_gives_back_the_full_hp() {
@@ -8639,18 +8555,17 @@ mod tests {
         let mut setup = run();
         linked(&mut setup, 0, "42");
         linked(&mut setup, 1, "43");
-        setup.fight.fixture_state().participants[0].set_hp(Some(3));
-        setup.fight.fixture_state().participants[0].temporary_hp = 2;
-        setup.fight.fixture_state().participants[1].set_hp(Some(5));
-        setup.fight.fixture_state().participants[1].temporary_hp = 0;
+        setup.fixture_row(0).set_hp(Some(3));
+        setup.fixture_row(0).temporary_hp = 2;
+        setup.fixture_row(1).set_hp(Some(5));
+        setup.fixture_row(1).temporary_hp = 0;
         // Slot 2 is not a hero: the rest does not touch it, and neither does the saved HP.
-        setup.fight.fixture_state().participants[2].set_hp(Some(1));
+        setup.fixture_row(2).set_hp(Some(1));
         let campaign = stored(&mut setup, folder.path());
         let mut run = close_and_reopen(&mut setup, campaign);
-        let max = run.fight.state().participants[0].max_hp;
+        let max = run.row(0).max_hp;
         let hp = |run: &Run| {
-            run.fight
-                .state()
+            run.state()
                 .participants
                 .iter()
                 .map(|p| (p.hp(), p.temporary_hp))
@@ -8663,7 +8578,7 @@ mod tests {
         assert_eq!(hp(&run), full);
         assert_eq!(run.saved_hp(), SavedHp::Offered);
 
-        let before = run.fight.state().log.len();
+        let before = run.log_len();
         run.use_saved_hp().unwrap();
         assert_eq!(
             hp(&run),
@@ -8671,8 +8586,7 @@ mod tests {
             "Use the saved HP puts back every hero's HP"
         );
         assert_eq!(
-            run.fight
-                .state()
+            run.state()
                 .log
                 .iter()
                 .filter(|line| *line == SAVED_HP_USED)
@@ -8681,12 +8595,12 @@ mod tests {
             "The Log names the step once"
         );
         assert_eq!(
-            run.fight.state().log[before],
+            run.state().log[before],
             SAVED_HP_USED,
             "before each hero's line"
         );
         // A named step, so the rest's full HP is still one Undo away. The fill is no step.
-        assert_eq!(run.fight.history().len(), 1);
+        assert_eq!(run.step_count(), 1);
         // FH4: one name for the step, in the header and in the message's Undo.
         assert_eq!(run.undo_label(), "Undo: use saved HP");
         assert_eq!(run.saved_hp(), SavedHp::Used);
@@ -8697,7 +8611,7 @@ mod tests {
         // step B. The stack's Undo would take back B, so the press is refused: B's change
         // stays, A's HP stays, and A's line stays in its store.
         let a_step = run.newest_step_id().unwrap();
-        let b_max = run.fight.state().participants[2].max_hp;
+        let b_max = run.row(2).max_hp;
         // The footer's line as the page shows it, its press made before B (as a press that
         // the page drew before the step lands).
         let frame = crate::design::outcome::PaneFrame::new();
@@ -8714,11 +8628,7 @@ mod tests {
             .expect("the footer offers Undo: use saved HP");
         run.play(Command::Health(2, Some(2), b_max));
         run.run_press(Some(press), &mut None);
-        assert_eq!(
-            run.fight.state().participants[2].hp(),
-            Some(2),
-            "iter-28-R-P1: B's change stays"
-        );
+        assert_eq!(run.row(2).hp(), Some(2), "iter-28-R-P1: B's change stays");
         assert_eq!(hp(&run)[..2], saved[..2], "iter-28-R-P1: A's HP stays");
         assert!(
             run.fight
@@ -8734,13 +8644,7 @@ mod tests {
 
         run.undo();
         assert_eq!(hp(&run), full, "Undo gives back the full HP");
-        assert!(
-            !run.fight
-                .state()
-                .log
-                .iter()
-                .any(|line| line == SAVED_HP_USED)
-        );
+        assert!(!run.state().log.iter().any(|line| line == SAVED_HP_USED));
         assert_eq!(run.undo_label(), "Undo", "the fill itself is no step");
         assert_eq!(run.saved_hp(), SavedHp::Offered, "and its offer is back");
         // FM1: no Undo takes the fill away; Use the saved HP is the one way back.
@@ -8829,16 +8733,12 @@ mod tests {
         setup.starting_hp(vec![0], Some(&carry));
         setup.switch_setup_session(Some(&rested));
         assert_eq!(
-            setup.state().participants[0].hp(),
+            setup.row(0).hp(),
             Some(41),
             "the rested session restores automatic HP"
         );
         setup.switch_setup_session(Some(&carry));
-        assert_eq!(
-            setup.state().participants[0].hp(),
-            Some(7),
-            "back to the first session"
-        );
+        assert_eq!(setup.row(0).hp(), Some(7), "back to the first session");
 
         let mut run = Run::new(
             Uuid::new_v4(),
@@ -8851,49 +8751,38 @@ mod tests {
         assert!(run.carry_missing().unwrap().contains("the shrine"));
         // iter-23-S FL3: full HP from a rest is not carried over, and `Last:` uses the rest's
         // own lower-case step words.
-        assert_eq!(
-            run.fight.state().log.last().map(String::as_str),
-            Some(REST_LOG)
-        );
-        assert_eq!(run.fight.state().last_change.as_deref(), Some(REST_STEP));
+        assert_eq!(run.state().log.last().map(String::as_str), Some(REST_LOG));
+        assert_eq!(run.state().last_change.as_deref(), Some(REST_STEP));
         let mut after_fight =
             Run::new(Uuid::new_v4(), "Later".into(), vec![hero], String::new()).unwrap();
         after_fight.note_carry(&carry, vec![(0, Some(11), 0)]);
         assert_eq!(
-            after_fight.fight.state().last_change.as_deref(),
+            after_fight.state().last_change.as_deref(),
             Some("party HP carried over from the bridge")
         );
-        assert!(
-            after_fight
-                .fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("carried over")
-        );
+        assert!(after_fight.last_log().contains("carried over"));
         let (from, back) = run.back_to_sheets().unwrap();
         assert_eq!(from, "the long rest");
         run.apply(back).unwrap();
-        assert_eq!(run.fight.state().participants[0].hp(), Some(11));
+        assert_eq!(run.row(0).hp(), Some(11));
         assert_eq!(run.undo_label(), "Undo: HP from the sheets");
         assert!(run.back_to_sheets().is_none());
         run.undo();
-        assert_eq!(run.fight.state().participants[0].hp(), Some(41));
+        assert_eq!(run.row(0).hp(), Some(41));
 
         // The hero joins a fight they were not in, late, from Arrivals: with the HP the session
         // carries, on the typed total, as one step that Undo takes back. A hero who is here is
         // not offered again, and one marked absent arrives by the same press.
-        let definition = run.fight.state().participants[0].definition.clone();
+        let definition = run.row(0).definition.clone();
         let mut late = super::tests::run();
         // A creature on the party's side holds a total that a late player never takes.
-        late.fight.fixture_state().participants[1].side = "party".into();
+        late.fixture_row(1).side = "party".into();
         for at in 0..3 {
             late.play(Command::Initiative(at, Some(10)));
         }
         late.play(Command::Begin);
         late.play(Command::Next);
-        let goblin = late.fight.state().participants[0].hp();
+        let goblin = late.row(0).hp();
         late.play(Command::Damage(0, 2));
         late.party = Some(Arc::new(vec![Arc::new(RunCreature {
             npc_stat: None,
@@ -8950,7 +8839,7 @@ mod tests {
             "the member total is spent"
         );
         assert_eq!(late.error, None);
-        let hero = late.fight.state().participants.last().unwrap();
+        let hero = late.state().participants.last().unwrap();
         assert_eq!(
             (
                 hero.name.as_str(),
@@ -8971,7 +8860,7 @@ mod tests {
             "a tied late member offers Move: {choices:?}"
         );
         let turn = late.current();
-        let place = |run: &Run, row: usize| run.fight.state().order.iter().position(|i| *i == row);
+        let place = |run: &Run, row: usize| run.state().order.iter().position(|i| *i == row);
         late.play(Command::MoveArrivalBefore(3, 2));
         assert!(
             place(&late, 3) < place(&late, 2),
@@ -8983,7 +8872,7 @@ mod tests {
         assert_eq!(late.current(), turn, "and so does its Undo");
         // The hero's sheet arrives with other HP: only the steps that hold the hero take it,
         // and the step from before the hero was here stays.
-        late.fight.fixture_state().participants[3].set_hp(Some(30));
+        late.fixture_row(3).set_hp(Some(30));
         late.note_sheet_update(&["Hero: HP 30".to_owned()]);
         assert!(
             step_labels(&late)
@@ -8997,23 +8886,23 @@ mod tests {
             "a hero who is here is not offered"
         );
         late.member_joins(id, Some(&carry));
-        assert_eq!(late.fight.state().participants.len(), 4, "nor joins twice");
+        assert_eq!(late.state().participants.len(), 4, "nor joins twice");
         late.play(Command::Presence(3, false));
         assert_eq!(offered(&late), [Some(3)], "absent, at their row");
         late.member_joins(id, None);
-        assert!(late.fight.state().participants[3].present, "and arrives");
+        assert!(late.row(3).present, "and arrives");
         for _ in 0..3 {
             late.undo();
         }
         assert_eq!(
-            late.fight.state().participants.len(),
+            late.state().participants.len(),
             3,
             "Undo takes the join back"
         );
         assert_eq!(offered(&late), [None]);
         late.undo();
         assert_eq!(
-            late.fight.state().participants[0].hp(),
+            late.row(0).hp(),
             goblin,
             "then Undo gives the goblin's HP back"
         );
@@ -9022,8 +8911,8 @@ mod tests {
         late.fight.fixture_initiative().grouping = Grouping::BySide;
         late.member_joins(id, None);
         assert_eq!(late.error, None);
-        let hero = late.fight.state().participants.last().unwrap();
-        let line = late.fight.state().log.last().unwrap();
+        let hero = late.state().participants.last().unwrap();
+        let line = late.last_log();
         assert_eq!(
             (hero.shared_roll.as_deref(), line.contains("Hero: ")),
             (None, true),
@@ -9072,8 +8961,8 @@ mod tests {
         // first digit (#1089).
         run.save().unwrap();
         run.play(Command::Initiative(0, Some(15)));
-        assert_eq!(run.fight.history().len(), 1);
-        assert_eq!(run.fight.state().participants[0].initiative, Some(15));
+        assert_eq!(run.step_count(), 1);
+        assert_eq!(run.row(0).initiative, Some(15));
         run.save().unwrap();
         run.undo();
         assert_eq!(
@@ -9082,9 +8971,9 @@ mod tests {
             "Undo gives back the file from before the first digit"
         );
         run.redo();
-        assert_eq!(run.fight.state().participants[0].initiative, Some(15));
+        assert_eq!(run.row(0).initiative, Some(15));
         run.play(Command::Initiative(1, Some(3)));
-        assert_eq!(run.fight.history().len(), 2);
+        assert_eq!(run.step_count(), 2);
         run.undo();
         run.redo();
         run.play(Command::Initiative(1, Some(30)));
@@ -9097,21 +8986,21 @@ mod tests {
     #[test]
     fn a_sheet_update_keeps_unrelated_steps_and_never_restores_old_sheet_values() {
         let (mut run, name, max) = matched_with_sheet(5);
-        let earlier = run.fight.history().len();
-        let unrelated_hp = run.fight.state().participants[1].hp();
-        let unrelated_temp = run.fight.state().participants[1].temporary_hp;
+        let earlier = run.step_count();
+        let unrelated_hp = run.row(1).hp();
+        let unrelated_temp = run.row(1).temporary_hp;
         run.play(Command::Damage(1, 5));
         run.play(Command::Damage(0, 1));
         connected_tick(&mut run);
         read_sheet(&mut run, max, 6); // Acknowledge the local damage first.
         read_sheet(&mut run, max, 8);
         assert_eq!(
-            run.fight.history().len(),
+            run.step_count(),
             earlier + 1,
             "the unrelated step stays and the character's own step is removed: {:?}; HP {:?}; conflicts {:?}",
             step_labels(&run),
-            run.fight.state().participants[0].hp(),
-            run.fight.syncs()[&0].conflict_keys()
+            run.row(0).hp(),
+            run.syncs()[&0].conflict_keys()
         );
         // FJ1: the notice says the update took Undo steps away, not only the Log.
         let summary = run.notice_summary.clone().unwrap_or_default();
@@ -9124,15 +9013,11 @@ mod tests {
         );
         assert_eq!(run.removed_steps, 0, "the notice took the count");
         run.undo();
-        assert_eq!(run.fight.state().participants[1].hp(), unrelated_hp);
-        assert_eq!(
-            run.fight.state().participants[1].temporary_hp,
-            unrelated_temp
-        );
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 8));
+        assert_eq!(run.row(1).hp(), unrelated_hp);
+        assert_eq!(run.row(1).temporary_hp, unrelated_temp);
+        assert_eq!(run.row(0).hp(), Some(max - 8));
         assert!(
-            run.fight
-                .state()
+            run.state()
                 .log
                 .iter()
                 .any(|line| line.contains("removed Undo steps"))
@@ -9163,18 +9048,13 @@ mod tests {
                 .all(|label| !label.contains("damage"))
         );
         assert!(run.undo_label().contains("note"));
-        let hp = run.fight.state().participants[1].hp();
+        let hp = run.row(1).hp();
         run.undo();
-        assert_eq!(run.fight.state().participants[0].hp(), Some(max - 8));
-        assert_eq!(run.fight.state().participants[1].hp(), hp);
+        assert_eq!(run.row(0).hp(), Some(max - 8));
+        assert_eq!(run.row(1).hp(), hp);
+        assert!(!run.row(2).notes.contains("Still here"));
         assert!(
-            !run.fight.state().participants[2]
-                .notes
-                .contains("Still here")
-        );
-        assert!(
-            run.fight
-                .state()
+            run.state()
                 .log
                 .iter()
                 .any(|line| line.contains("removed Undo steps") && line.contains("damage"))
@@ -9189,8 +9069,8 @@ mod tests {
     fn failed_npc_roll_is_atomic_and_surprise_uses_disadvantage() {
         let mut run = run();
         run.fight.fixture_state().random = Random::controlled([18, 4, 10, 12]);
-        run.fight.fixture_state().participants[0].initiative_mode = -1;
-        run.fight.fixture_state().participants[2].initiative_bonus = None;
+        run.fixture_row(0).initiative_mode = -1;
+        run.fixture_row(2).initiative_bonus = None;
         assert!(run.apply(Command::RollNpcs(Grouping::Individual)).is_err());
         run.focus_row(2, RowFocus::SetupTotal);
         run.setup_inputs.insert(2, "-".into());
@@ -9199,22 +9079,20 @@ mod tests {
         assert_eq!(
             (
                 typed,
-                run.page
-                    .wants_row(&run.state().participants[2].key, RowFocus::SetupTotal)
+                run.page.wants_row(&run.row(2).key, RowFocus::SetupTotal)
             ),
             (Some("-"), true),
             "refused roll keeps initiative and focus"
         );
         assert!(
-            run.fight
-                .state()
+            run.state()
                 .participants
                 .iter()
                 .all(|p| p.initiative.is_none())
         );
-        run.fight.fixture_state().participants[2].initiative_bonus = Some(2);
+        run.fixture_row(2).initiative_bonus = Some(2);
         run.play(Command::RollNpcs(Grouping::Individual));
-        assert_eq!(run.fight.state().participants[0].initiative, Some(6));
+        assert_eq!(run.row(0).initiative, Some(6));
     }
     // ---- Notes beside a run ------------------------------------------------------------
     #[test]
@@ -9230,16 +9108,16 @@ mod tests {
                 text: "A potion".into(),
             }],
         };
-        let before = run.fight.state().log.len();
+        let before = run.log_len();
         let result = run.roll_table(table(None)).unwrap();
         let line = result.line();
         assert!(
             line.starts_with("Rolled ") && line.contains(" on 1d6:") && line.ends_with("A potion"),
             "{line}"
         );
-        assert_eq!(run.fight.state().log.len(), before + 1);
+        assert_eq!(run.log_len(), before + 1);
         run.undo();
-        assert_eq!(run.fight.state().log.len(), before);
+        assert_eq!(run.log_len(), before);
         // A player's own dice take no draw from the run's stream.
         assert_eq!(
             run.roll_table(table(Some(3))).unwrap().line(),
@@ -9295,7 +9173,7 @@ mod tests {
         let hurt = |run: &mut Run, damage: i64| {
             if walk == Walk::Synced {
                 // The sheet has the damage, and the run takes it from there.
-                let max = run.fight.state().participants[0].max_hp.unwrap();
+                let max = run.row(0).max_hp.unwrap();
                 first_sync(run, max, damage);
             } else {
                 run.play(Command::Damage(0, damage));
@@ -9305,9 +9183,9 @@ mod tests {
             let mut run = run();
             run.name = name.into();
             linked(&mut run, 0, "11");
-            let mut hero = (*run.fight.state().participants[0].definition).clone();
+            let mut hero = (*run.row(0).definition).clone();
             hero.id = HERO;
-            run.fight.fixture_state().participants[0].definition = Arc::new(hero);
+            run.fixture_row(0).definition = Arc::new(hero);
             if walk == Walk::Synced {
                 run.keep_party_synced();
             }
@@ -9386,7 +9264,7 @@ mod tests {
             assert_eq!(said.played_order, place, "B keeps its place");
             assert_eq!(
                 carried(book),
-                (b.id, b.fight.state().participants[0].hp().unwrap()),
+                (b.id, b.row(0).hp().unwrap()),
                 "after {result}"
             );
             assert_eq!(continue_blocked(book.events(), true, b.id), None);
@@ -9521,9 +9399,9 @@ mod tests {
         }
         if walk == Walk::Synced {
             // A sheet that changed after the ending. Its value is a fact, and not a step.
-            let max = b.fight.state().participants[0].max_hp.unwrap();
+            let max = b.row(0).max_hp.unwrap();
             first_sync(&mut b, max, 12);
-            assert_eq!(b.fight.state().participants[0].hp(), Some(max - 12));
+            assert_eq!(b.row(0).hp(), Some(max - 12));
             tell(&mut book, &mut said, Some(&mut b), session);
         }
         // A round is played, and the fight ends again with another result.
@@ -9651,10 +9529,9 @@ mod tests {
                 },
             })
         };
-        run.fight.fixture_state().participants[1].changes = carries("Iron key; Roll gems");
-        run.fight.fixture_state().participants[2].changes =
-            carries("Silver comb; Roll gems; Roll gems");
-        assert!(!run.fight.state().participants[1].stat_changes());
+        run.fixture_row(1).changes = carries("Iron key; Roll gems");
+        run.fixture_row(2).changes = carries("Silver comb; Roll gems; Roll gems");
+        assert!(!run.row(1).stat_changes());
         begin(&mut run);
         let open = |run: &Run| {
             run.holders()
@@ -9665,7 +9542,7 @@ mod tests {
         };
         assert_eq!(open(&run), ["encounter"]);
         run.play(Command::Damage(1, 1000));
-        assert!(run.fight.state().participants[1].loot_ready());
+        assert!(run.row(1).loot_ready());
         run.play(Command::End("Won".into()));
         assert_eq!(open(&run), ["encounter", "slot1"]);
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
@@ -9690,14 +9567,14 @@ mod tests {
             times,
         };
         let roll = |place: &str, times| roll_of(place, times, "Ruby");
-        let before = run.fight.state().log.len();
+        let before = run.log_len();
         // Roll all is one step. The standing creature's loot is rolled too, by its own Roll.
         run.play(Command::Loot(vec![
             roll(&loot::place("encounter", 1), 2),
             roll(&loot::place("slot1", 1), 1),
             roll_of(&loot::place("slot2", 1), 1, "Sapphire"),
         ]));
-        assert_eq!(run.fight.state().log.len(), before + 4);
+        assert_eq!(run.log_len(), before + 4);
         // R15: a standing creature's rolled loot is a reward the DM made: `Copy loot` and
         // `Add rewards` both keep it, from one list. Its item and its roll not made stay with
         // it (review of PR 1080).
@@ -9719,17 +9596,9 @@ mod tests {
             1
         );
         assert!(!copied_lines.contains(&"Silver comb"), "{copied_lines:?}");
-        assert_eq!(
-            run.fight.state().loot[&loot::place("encounter", 1)].len(),
-            2
-        );
+        assert_eq!(run.state().loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
-        assert!(
-            !run.fight
-                .state()
-                .loot
-                .contains_key(&loot::place("encounter", 2))
-        );
+        assert!(!run.state().loot.contains_key(&loot::place("encounter", 2)));
         assert_eq!(run.unrolled(&holders).ready.len(), 1);
         assert!(
             run.loot_markdown(&holders)
@@ -9742,8 +9611,8 @@ mod tests {
         // Undo takes all of them back, and the run is still ended.
         assert!(run.apply(Command::Next).is_err());
         run.undo();
-        assert!(run.fight.state().loot.is_empty());
-        assert_eq!(run.fight.state().log.len(), before);
+        assert!(run.state().loot.is_empty());
+        assert_eq!(run.log_len(), before);
         assert!(run.ended());
         // Undo put the same loot back, but the old button is no longer current.
         run.roll_loot(&pending.ready);
@@ -9777,7 +9646,7 @@ mod tests {
             (
                 format!(
                     "XP 0. XP not known for {}: enter an award here.",
-                    run.fight.state().participants[1].name
+                    run.row(1).name
                 ),
                 0,
                 1
@@ -9814,41 +9683,23 @@ mod tests {
         let rolled = loot::place("encounter", 1);
         reopened.play(Command::Loot(vec![roll(&rolled, 2)]));
         assert!(!reopened.undo_continues());
-        let ended = serde_json::to_value(reopened.fight.state()).unwrap();
-        let turn = (reopened.fight.state().cursor, reopened.fight.state().round);
+        let ended = serde_json::to_value(reopened.state()).unwrap();
+        let turn = (reopened.state().cursor, reopened.state().round);
         // Another row is selected, as after a look at the final state.
         reopened.page.select_row(2);
-        assert_ne!(
-            reopened.fight.state().order[reopened.fight.state().cursor],
-            2
-        );
+        assert_ne!(reopened.state().order[reopened.state().cursor], 2);
         reopened.run_command(Command::Continue);
         assert!(reopened.error.is_none(), "{:?}", reopened.error);
-        assert_eq!(reopened.fight.state().phase, Phase::Running);
-        assert_eq!(
-            (reopened.fight.state().cursor, reopened.fight.state().round),
-            turn
-        );
+        assert_eq!(reopened.state().phase, Phase::Running);
+        assert_eq!((reopened.state().cursor, reopened.state().round), turn);
         assert_eq!(Some(reopened.page.selected()), reopened.current());
         assert_eq!(reopened.undo_label(), "Undo: continue fight");
-        assert_eq!(
-            reopened.fight.state().loot[&rolled].len(),
-            2,
-            "its loot stays"
-        );
+        assert_eq!(reopened.state().loot[&rolled].len(), 2, "its loot stays");
         // The Encounters lists sort a run by this: unfinished again, so its encounter leaves
         // Ready, and ended again after Undo.
         let standing = |run: &Run| run.info(PathBuf::new(), None, true).standing;
         assert_eq!(standing(&reopened), Standing::Unfinished);
-        assert!(
-            reopened
-                .fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .starts_with("Fight continued.")
-        );
+        assert!(reopened.last_log().starts_with("Fight continued."));
         // Play goes on, and a second ending is an ending like the first.
         reopened.play(Command::Next);
         reopened.undo();
@@ -9856,26 +9707,26 @@ mod tests {
         let mut closed = reopened;
         closed.undo();
         assert_eq!(standing(&closed), Standing::Ended);
-        assert_eq!(serde_json::to_value(closed.fight.state()).unwrap(), ended);
+        assert_eq!(serde_json::to_value(closed.state()).unwrap(), ended);
         assert_eq!(closed.undo_label(), "Undo: 2 loot rolls on gems");
         closed.run_command(Command::Continue);
         // The next ending starts from the outcome of the ending that went.
         assert_eq!(closed.outcome_before_continue(), Some("Won"));
         closed.play(Command::End("Lost".into()));
         assert_eq!(
-            closed.fight.state().phase,
+            closed.state().phase,
             Phase::Ended {
                 outcome: "Lost".into()
             }
         );
         assert!(closed.undo_continues());
-        assert_eq!(closed.fight.state().loot[&rolled].len(), 2);
+        assert_eq!(closed.state().loot[&rolled].len(), 2);
         // An ending with no outcome given leaves the field empty for the next one.
         closed.undo();
         closed.play(Command::End(String::new()));
         assert_eq!(
-            closed.fight.state().log.last().unwrap(),
-            &format!("Ended in round {}.", closed.fight.state().round)
+            closed.last_log(),
+            &format!("Ended in round {}.", closed.state().round)
         );
         closed.run_command(Command::Continue);
         assert_eq!(closed.outcome_before_continue(), None);
@@ -9902,7 +9753,6 @@ mod tests {
         assert_eq!(run.group_joined(&group), Some(1), "arrival panel round");
         let last_arrival_round = |run: &Run| {
             let last = run
-                .fight
                 .state()
                 .participants
                 .last()
@@ -9923,28 +9773,28 @@ mod tests {
             "Undo drops the departing row’s focus request"
         );
         assert!(!run.arrivals_in_run().contains_key(&id));
-        assert_eq!(run.fight.state().participants.len(), 3);
+        assert_eq!(run.participant_count(), 3);
     }
 
     #[test]
     fn an_npc_joins_the_fight_under_their_own_name_and_undo_removes_them() {
         let mut run = run();
-        let before = run.fight.state().participants.len();
+        let before = run.participant_count();
         let mut npc = creature();
         npc.name = "Ashori Deepcut".into();
         let group = crate::world::npc_group(&npc, &creature(), "enemies");
         run.add_group(group, Some(11)).unwrap();
-        let added = run.fight.state().participants.last().unwrap();
+        let added = run.state().participants.last().unwrap();
         assert_eq!(added.name, "Ashori Deepcut");
         assert_eq!(added.side, "enemies");
         assert_eq!(added.initiative, Some(11));
-        assert_eq!(run.fight.state().participants.len(), before + 1);
-        let npc = run.fight.state().participants.last().unwrap();
+        assert_eq!(run.participant_count(), before + 1);
+        let npc = run.state().participants.last().unwrap();
         // Its row says `as Guard` and no change (`roster::parts`).
         assert!(npc.named_stat_block() && npc.definition.name == "Guard");
         assert!(!npc.stat_changes());
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), before);
+        assert_eq!(run.participant_count(), before);
     }
 
     // ---- Encounter groups ------------------------------------------------------------
@@ -9977,7 +9827,7 @@ mod tests {
         Entry::parse("beast.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Beast\nsplat_creature: {{type: beast}}\nsplat_stats:\n  max_hp: {{value: 40}}\n  armor_class: {{value: 12}}\n  initiative: {{value: -1}}\n  speed: {{value: 40}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap()
     }
     fn names(run: &Run, range: std::ops::Range<usize>) -> Vec<String> {
-        run.fight.state().participants[range]
+        run.state().participants[range]
             .iter()
             .map(|p| p.name.clone())
             .collect()
@@ -9987,10 +9837,10 @@ mod tests {
         let mut run = run();
         run.fight.fixture_state().random = Random::controlled([10]);
         run.play(Command::AddGroup(guard_group("Wave", 2), None));
-        assert_eq!(run.fight.state().participants.len(), 5);
+        assert_eq!(run.participant_count(), 5);
         // A group's name already names its rows; only a creature added by hand counts them.
         assert_eq!(run.undo_label(), "Undo: add Wave");
-        let added = &run.fight.state().participants[3..];
+        let added = &run.state().participants[3..];
         assert_eq!(names(&run, 3..5), vec!["Guard 4", "Guard 5"]);
         for p in added {
             assert_eq!(p.hp(), p.max_hp, "full HP, not the creature's starting 17");
@@ -10001,13 +9851,13 @@ mod tests {
         }
         assert_ne!(added[0].key, added[1].key);
         assert!(
-            run.fight.state().participants[..3]
+            run.state().participants[..3]
                 .iter()
                 .all(|p| p.key != added[0].key)
         );
         // Setup keeps the order sorted, with no total last.
-        assert_eq!(run.fight.state().order[..2], [3, 4]);
-        let log = run.fight.state().log.last().unwrap();
+        assert_eq!(run.state().order[..2], [3, 4]);
+        let log = run.last_log();
         assert!(
             log.contains("Wave") && log.contains("Guard 4") && log.contains("10 + 2 = 12"),
             "{log}"
@@ -10025,17 +9875,17 @@ mod tests {
         run.play(Command::Next);
         assert_eq!(run.current(), Some(1));
         run.play(Command::AddGroup(guard_group("Later", 2), Some(12)));
-        assert_eq!(run.fight.state().order, vec![0, 1, 3, 4, 2]);
+        assert_eq!(run.state().order, vec![0, 1, 3, 4, 2]);
         assert_eq!(run.current(), Some(1), "the current turn stays current");
         assert_eq!(run.next_up(), Some(3), "they act this round");
         // A higher total is past this round's cursor: they wait for the next round.
         run.play(Command::AddGroup(guard_group("Earlier", 1), Some(18)));
-        assert_eq!(run.fight.state().order, vec![0, 5, 1, 3, 4, 2]);
+        assert_eq!(run.state().order, vec![0, 5, 1, 3, 4, 2]);
         assert_eq!(run.current(), Some(1));
         let seen: Vec<_> = (0..6)
             .map(|_| {
                 run.play(Command::Next);
-                (run.fight.state().round, run.current().unwrap())
+                (run.state().round, run.current().unwrap())
             })
             .collect();
         assert_eq!(
@@ -10060,50 +9910,37 @@ mod tests {
             "{notice}"
         );
         assert_arrival_wraps(notice);
-        assert!(run.fight.state().log.last().unwrap().contains("Tied with"));
+        assert!(run.last_log().contains("Tied with"));
         assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("at\u{a0}15, placed after."),
+            run.last_log().contains("at\u{a0}15, placed after."),
             "iter6-B-FT4: the tie uses a comma"
         );
         assert!(!run.undo_label().contains("placed after"));
         let after = vec![0, 1, 3, 4, 2];
-        assert_eq!(run.fight.state().order, after);
+        assert_eq!(run.state().order, after);
         assert_eq!(run.next_up(), Some(3));
         let current = run.current();
         run.play(Command::MoveArrivalBefore(3, 1));
         // FH6: the move names the arrival as its `joined at` message does: the group.
         assert_eq!(
             run.undo_label(),
-            format!(
-                "Undo: move Tied before {}",
-                run.fight.state().participants[1].name
-            )
+            format!("Undo: move Tied before {}", run.row(1).name)
         );
         assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .starts_with("Tied moved before "),
+            run.last_log().starts_with("Tied moved before "),
             "iter-24-R-FH6: {:?}",
-            run.fight.state().log.last()
+            run.state().log.last()
         );
-        assert_eq!(run.fight.state().order, vec![0, 3, 4, 1, 2]);
+        assert_eq!(run.state().order, vec![0, 3, 4, 1, 2]);
         assert_eq!(run.current(), current);
         run.undo();
-        assert_eq!(run.fight.state().order, after);
+        assert_eq!(run.state().order, after);
         assert_eq!(run.current(), current);
         // Two groups with one name: the first member tells them apart.
         run.play(Command::AddGroup(guard_group("Tied", 2), Some(15)));
-        let fifth = run.fight.state().participants[5].name.clone();
+        let fifth = run.row(5).name.clone();
         run.play(Command::MoveArrivalBefore(5, 3));
-        let moved = run.fight.state().log.last().unwrap().clone();
+        let moved = run.last_log().clone();
         assert!(
             moved.starts_with(&format!("Tied ({fifth}) moved before ")),
             "iter-24-R-FH6-twin: {moved}"
@@ -10119,9 +9956,9 @@ mod tests {
         ghost.total = "15".into();
         ghost.count = "2".into();
         add_from(&mut run, &ghost, &[]);
-        let first = run.fight.state().participants.len() - 2;
+        let first = run.participant_count() - 2;
         run.play(Command::MoveArrivalBefore(first, 1));
-        let moved = run.fight.state().log.last().unwrap().clone();
+        let moved = run.last_log().clone();
         assert!(
             moved.starts_with("Ghost 1 and Ghost 2 moved before "),
             "iter-24-R-FH6-by-hand: {moved}"
@@ -10130,9 +9967,9 @@ mod tests {
         run.undo();
         // A group with one joining member is still the group, not that member.
         run.play(Command::AddGroup(guard_group("Lone", 1), Some(15)));
-        let first = run.fight.state().participants.len() - 1;
+        let first = run.participant_count() - 1;
         run.play(Command::MoveArrivalBefore(first, 1));
-        let moved = run.fight.state().log.last().unwrap().clone();
+        let moved = run.last_log().clone();
         assert!(
             moved.starts_with("Lone moved before "),
             "iter-24-R-FH6-one-member: {moved}"
@@ -10142,8 +9979,8 @@ mod tests {
     #[test]
     fn sheet_notice_counts_characters_in_a_combined_update() {
         let mut run = run();
-        let first = run.fight.state().participants[0].name.clone();
-        let second = run.fight.state().participants[1].name.clone();
+        let first = run.row(0).name.clone();
+        let second = run.row(1).name.clone();
         run.note_sync_changes(
             &[format!(
                 "{first} HP 20 → 18, temp HP 2 → 0, {second} HP 20 → 10"
@@ -10158,14 +9995,7 @@ mod tests {
                     .as_str()
             )
         );
-        assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains(&format!("{second} HP 20 → 10"))
-        );
+        assert!(run.last_log().contains(&format!("{second} HP 20 → 10")));
     }
 
     #[test]
@@ -10173,31 +10003,24 @@ mod tests {
         let mut run = started();
         run.play(Command::AddGroup(guard_group("First wave", 2), Some(15)));
         run.play(Command::AddGroup(guard_group("Second wave", 2), Some(15)));
-        assert_arrival_wraps(run.fight.state().log.last().unwrap());
-        assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("Tied with First wave")
-        );
+        assert_arrival_wraps(run.last_log());
+        assert!(run.last_log().contains("Tied with First wave"));
         // The last tied member used to split First wave when targeted.
         while run.current() != Some(3) {
             run.play(Command::Next);
         }
         let current = run.current();
-        let order = run.fight.state().order.clone();
+        let order = run.state().order.clone();
         run.play(Command::MoveArrivalBefore(5, 4));
-        assert_arrival_wraps(run.fight.state().log.last().unwrap());
-        assert_eq!(run.fight.state().order, vec![0, 1, 5, 6, 3, 4, 2]);
+        assert_arrival_wraps(run.last_log());
+        assert_eq!(run.state().order, vec![0, 1, 5, 6, 3, 4, 2]);
         assert_eq!(run.current(), current);
-        assert!(run.fight.state().log.last().unwrap().contains(&format!(
+        assert!(run.last_log().contains(&format!(
             "moved before {} at\u{a0}15. It acts next round.",
-            run.fight.state().participants[3].name
+            run.row(3).name
         )));
         run.undo();
-        assert_eq!(run.fight.state().order, order);
+        assert_eq!(run.state().order, order);
         assert_eq!(run.current(), current);
     }
 
@@ -10208,36 +10031,23 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([3, 9]);
         run.play(Command::AddGroup(wave.clone(), None));
         run.play(Command::AddGroup(wave, None));
-        assert_eq!(run.fight.state().participants.len(), 7);
+        assert_eq!(run.participant_count(), 7);
         assert_eq!(
             names(&run, 3..7),
             vec!["Guard 4", "Guard 5", "Guard 6", "Guard 7"]
         );
         let keys: BTreeMap<_, _> = run
-            .fight
             .state()
             .participants
             .iter()
             .map(|p| (&p.key, ()))
             .collect();
         assert_eq!(keys.len(), 7, "every key is its own");
-        assert_eq!(run.fight.state().participants[3].initiative, Some(5));
-        assert_eq!(
-            run.fight.state().participants[5].initiative,
-            Some(11),
-            "its own roll"
-        );
+        assert_eq!(run.row(3).initiative, Some(5));
+        assert_eq!(run.row(5).initiative, Some(11), "its own roll");
         run.play(Command::Damage(3, 6));
-        assert_eq!(
-            run.fight.state().participants[3].hp(),
-            Some(17),
-            "3 temporary HP took some"
-        );
-        assert_eq!(
-            run.fight.state().participants[5].hp(),
-            Some(20),
-            "its own HP"
-        );
+        assert_eq!(run.row(3).hp(), Some(17), "3 temporary HP took some");
+        assert_eq!(run.row(5).hp(), Some(20), "its own HP");
     }
     #[test]
     fn a_display_name_cannot_share_a_number_given_to_a_duplicate() {
@@ -10310,11 +10120,7 @@ mod tests {
             ),
             Some(3),
         ));
-        assert_eq!(
-            run.fight.state().participants[3].name,
-            "Guard",
-            "no other Guard, so no number"
-        );
+        assert_eq!(run.row(3).name, "Guard", "no other Guard, so no number");
         run.play(Command::AddGroup(
             group_of(
                 "Renamed",
@@ -10329,13 +10135,13 @@ mod tests {
     fn undo_takes_a_group_back_whole_and_its_dice_with_it() {
         let mut run = started();
         run.play(Command::Next);
-        let before_log = run.fight.state().log.clone();
-        let before_order = run.fight.state().order.clone();
+        let before_log = run.state().log.clone();
+        let before_order = run.state().order.clone();
         run.fight.fixture_state().random = Random::controlled([10, 4]);
         run.play(Command::AddGroup(guard_group("Wave", 2), None));
         assert_eq!(run.undo_label(), "Undo: add Wave");
         // Words typed for a row that the Undo takes away, not sent yet.
-        let wave = run.fight.state().participants[4].key.clone();
+        let wave = run.row(4).key.clone();
         run.note_fields
             .insert(wave.clone(), "Flank the door".into());
         run.tag_fields.insert(wave.clone(), "Red".into());
@@ -10359,31 +10165,31 @@ mod tests {
             .insert(4, crate::combat_sync::CombatSync::default());
         run.sheet_for = Some(4);
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), 3);
-        assert_eq!(run.fight.state().order, before_order);
-        assert_eq!(run.fight.state().log, before_log);
+        assert_eq!(run.participant_count(), 3);
+        assert_eq!(run.state().order, before_order);
+        assert_eq!(run.state().log, before_log);
         assert_eq!(run.current(), Some(1));
         assert_eq!(
             run.page.selected(),
             1,
             "a row that went away moves to the current turn"
         );
-        assert!(run.setup_inputs.is_empty() && run.fight.syncs().is_empty());
+        assert!(run.setup_inputs.is_empty() && run.syncs().is_empty());
         assert_eq!(run.sheet_for, None);
         assert_eq!(run.undo_label(), "Undo: next turn");
         // Redo brings the rows back with the words typed for them.
         run.redo();
-        assert_eq!(run.fight.state().participants[4].key, wave);
+        assert_eq!(run.row(4).key, wave);
         assert_eq!(typed(&run), words, "the row's unsent words come back");
         run.undo();
         // Undo also restores the consumed die, without resetting the source.
         run.play(Command::AddGroup(guard_group("Wave", 1), None));
-        assert_eq!(run.fight.state().participants[3].initiative, Some(12));
+        assert_eq!(run.row(3).initiative, Some(12));
         // Undo steps back through later steps first, in order.
         run.play(Command::Next);
         run.undo();
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), 3);
+        assert_eq!(run.participant_count(), 3);
     }
     fn known_wolf() -> Arc<RunCreature> {
         let mut entry = creature();
@@ -10416,7 +10222,7 @@ mod tests {
     fn a_creature_made_up_at_the_table_joins_is_undone_and_stays_in_the_saved_run() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
-        let before = run.fight.state().participants.len();
+        let before = run.participant_count();
         let ghosts = || {
             let mut ghost = form("  Ghost of the Mill ", "22");
             ghost.ac = "14".into();
@@ -10427,7 +10233,7 @@ mod tests {
         let limit = "é".repeat(120);
         run.ad_hoc = form(&format!("{limit}y"), "22");
         run.add_creature_from_form();
-        let refused = run.state().participants.len() == before
+        let refused = run.participant_count() == before
             && run.ad_hoc.query == format!("{limit}y")
             && run
                 .creature_add()
@@ -10446,7 +10252,7 @@ mod tests {
         run.ad_hoc = ghosts();
         run.add_creature_from_form();
         let kept = run.has_disk_conflict()
-            && run.state().participants.len() == before
+            && run.participant_count() == before
             && run.ad_hoc.query == ghost.query
             && run.ad_hoc.total == ghost.total;
         fs::write(&path, file).unwrap();
@@ -10456,7 +10262,7 @@ mod tests {
                 && Run::open(&path, first).unwrap().state().participants.len() == before + 2,
             "the creature form survives refusal and writes both rows on retry"
         );
-        let p = &run.fight.state().participants[before];
+        let p = run.row(before);
         assert_eq!(p.name, "Ghost of the Mill 1");
         assert_eq!(
             (p.hp(), p.max_hp, p.armor_class),
@@ -10466,20 +10272,20 @@ mod tests {
         assert_eq!(p.side, "enemies");
         assert!(p.changes.is_none(), "nothing here replaces a stat block");
         assert_eq!(p.added_from.as_ref().unwrap().group, "");
-        assert!(run.fight.state().log.last().unwrap().starts_with(ONE_ADDED));
+        assert!(run.last_log().starts_with(ONE_ADDED));
         // Undo names every row the step added, with the count the button said.
         assert_eq!(run.undo_label(), "Undo: add 2 × Ghost of the Mill");
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), before);
+        assert_eq!(run.participant_count(), before);
         add_from(&mut run, &ghost, &[]);
         let reopened = close_and_reopen(&mut run, first);
-        let p = &reopened.fight.state().participants[before + 1];
+        let p = &reopened.state().participants[before + 1];
         assert_eq!(p.name, "Ghost of the Mill 2");
         assert_eq!(p.max_hp, Some(22));
         assert_eq!(p.definition.name, "Ghost of the Mill");
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), before);
-        assert_eq!(run.fight.state().order.len(), before);
+        assert_eq!(run.participant_count(), before);
+        assert_eq!(run.state().order.len(), before);
 
         // Only one place remains for the two creatures in the form.
         let count = (MAX_PARTICIPANTS - before - 1) as u64;
@@ -10502,8 +10308,8 @@ mod tests {
         let mut run = started();
         let campaign = stored(&mut run, dir.path());
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
-        let first = run.fight.state().participants[0].key.clone();
-        let second = run.fight.state().participants[1].key.clone();
+        let first = run.row(0).key.clone();
+        let second = run.row(1).key.clone();
         run.tag_fields.insert(first.clone(), "Blue".into());
         run.inline_totals.insert(first.clone(), "1.5".into());
         run.inline_totals.insert(second.clone(), "25".into());
@@ -10537,19 +10343,13 @@ mod tests {
         let mut reopened = close_and_reopen(&mut run, campaign);
         drafts.restart();
         reopened.recover(&mut drafts);
-        assert_eq!(
-            reopened.fight.state().log.len(),
-            run.fight.state().log.len()
-        );
-        assert_eq!(
-            reopened.fight.state().participants[0].notes,
-            "Watch the door"
-        );
-        assert!(reopened.fight.state().participants[1].notes.is_empty());
+        assert_eq!(reopened.state().log.len(), run.log_len());
+        assert_eq!(reopened.row(0).notes, "Watch the door");
+        assert!(reopened.row(1).notes.is_empty());
         assert!(reopened.tag_fields.is_empty());
         assert!(reopened.correct_totals.is_empty());
         assert!(reopened.inline_totals.is_empty());
-        assert_eq!(reopened.fight.state().participants[1].initiative, Some(15));
+        assert_eq!(reopened.row(1).initiative, Some(15));
         assert_eq!(reopened.effect_fields[&second].words, "Invisible");
         assert_eq!(reopened.note_fields, [(second, "Wait here".into())].into());
         assert_eq!(
@@ -10567,7 +10367,7 @@ mod tests {
         let mut after_add = close_and_reopen(&mut reopened, campaign);
         drafts.restart();
         after_add.recover(&mut drafts);
-        assert_eq!(after_add.fight.state().participants.len(), 4);
+        assert_eq!(after_add.state().participants.len(), 4);
         assert!(
             after_add.ad_hoc.picked.is_none(),
             "the creature joined once"
@@ -10606,13 +10406,13 @@ mod tests {
     fn a_creature_found_in_the_campaign_keeps_its_values_unless_the_dm_types_others() {
         let known = [known_wolf()];
         let mut run = started();
-        let before = run.fight.state().participants.len();
+        let before = run.participant_count();
         // The whole name typed is the same as choosing it, and has what it needs.
         let mut wolf = form("WOLF", "");
         wolf.total = "5".into();
         add_from(&mut run, &wolf, &known);
         assert_eq!(run.undo_label(), "Undo: add Wolf", "one row has no count");
-        let p = &run.fight.state().participants[before];
+        let p = run.row(before);
         assert_eq!(p.max_hp, Some(20));
         assert!(p.changes.is_none());
         let mut changed = form("", "31");
@@ -10620,7 +10420,7 @@ mod tests {
         changed.ac = "9".into();
         changed.total = "5".into();
         add_from(&mut run, &changed, &known);
-        let p = run.fight.state().participants.last().unwrap();
+        let p = run.state().participants.last().unwrap();
         assert_eq!((p.max_hp, p.armor_class), (Some(31), Some(9)));
         let changes = p.changes.as_ref().unwrap();
         assert_eq!(
@@ -10633,27 +10433,15 @@ mod tests {
         same.picked = Some(known[0].clone());
         same.total = "5".into();
         add_from(&mut run, &same, &known);
-        assert!(
-            run.fight
-                .state()
-                .participants
-                .last()
-                .unwrap()
-                .changes
-                .is_none()
-        );
+        assert!(run.state().participants.last().unwrap().changes.is_none());
         // iter-27-R FJ5: Lookup's `Add to fight` takes the same step with no typed values: one
         // Wolf joins with its own HP and a rolled initiative, and Undo takes only it away.
-        let rows = run.fight.state().participants.len();
+        let rows = run.participant_count();
         let wolf = known[0].entry.clone();
         assert_eq!(run.add_to_fight_reason(&wolf), None);
         run.add_entry_to_fight(wolf.clone(), None).unwrap();
-        assert_eq!(
-            run.fight.state().participants.len(),
-            rows + 1,
-            "iter-27-R-FJ5"
-        );
-        let p = run.fight.state().participants.last().unwrap();
+        assert_eq!(run.participant_count(), rows + 1, "iter-27-R-FJ5");
+        let p = run.state().participants.last().unwrap();
         assert_eq!((p.max_hp, p.side.as_str()), (Some(20), "enemies"));
         assert!(p.initiative.is_some() && p.changes.is_none());
         assert!(
@@ -10662,26 +10450,21 @@ mod tests {
             run.undo_label()
         );
         run.undo();
-        assert_eq!(
-            run.fight.state().participants.len(),
-            rows,
-            "iter-27-R-FJ5 Undo"
-        );
+        assert_eq!(run.participant_count(), rows, "iter-27-R-FJ5 Undo");
         // An NPC joins under its own name with that stat block, as World's form adds it.
         let mut npc = creature();
         npc.name = "Captain Varra Black".into();
         npc.kind = "npc".into();
         run.add_entry_to_fight(wolf.clone(), Some(&npc)).unwrap();
         assert!(
-            run.fight
-                .state()
+            run.state()
                 .participants
                 .iter()
                 .any(|p| p.name.starts_with("Captain Varra Black")),
             "iter-27-R-FJ5 NPC"
         );
         run.undo();
-        assert_eq!(run.fight.state().participants.len(), rows);
+        assert_eq!(run.participant_count(), rows);
         // A stat block with no maximum HP cannot join without a typed HP: the reason says
         // where, and nothing joins.
         let mut no_hp = (*wolf).clone();
@@ -10694,11 +10477,11 @@ mod tests {
         }
         let reason = run.add_entry_to_fight(Arc::new(no_hp), None).unwrap_err();
         assert!(reason.contains("Arrivals"), "{reason}");
-        assert_eq!(run.fight.state().participants.len(), rows);
+        assert_eq!(run.participant_count(), rows);
         // An ended fight takes none.
         run.play(Command::End("Won".into()));
         assert!(run.add_entry_to_fight(wolf, None).is_err());
-        assert_eq!(run.fight.state().participants.len(), rows);
+        assert_eq!(run.participant_count(), rows);
     }
 
     #[test]
@@ -10801,7 +10584,7 @@ mod tests {
         let mut run = run();
         run.fight.fixture_initiative().grouping = Grouping::BySide;
         begin(&mut run);
-        let side_total = run.fight.state().participants[0].initiative;
+        let side_total = run.row(0).initiative;
         let fact = run.timeline_fact();
         run.ad_hoc = form("Ghost", "5");
         assert_eq!(run.creature_add().blank.placeholder(), "Side");
@@ -10816,7 +10599,7 @@ mod tests {
         add_from(&mut run, &form("Ghost", "5"), &[]);
         assert!(run.timeline_fact().played_since(&fact));
         assert_eq!(
-            run.fight.state().participants.last().unwrap().initiative,
+            run.state().participants.last().unwrap().initiative,
             side_total,
             "by side, it takes its side's initiative with no roll"
         );
@@ -10844,7 +10627,7 @@ mod tests {
         run.play(Command::Damage(3, 4));
         let campaign = stored(&mut run, dir.path());
         let mut reopened = close_and_reopen(&mut run, campaign);
-        let p = &reopened.fight.state().participants[3];
+        let p = reopened.row(3);
         assert_eq!(p.name, "Captain");
         assert_eq!(p.side, "rivals");
         assert_eq!((p.hp(), p.max_hp), (Some(29), Some(30)));
@@ -10853,10 +10636,9 @@ mod tests {
         let changes = p.changes.as_ref().unwrap();
         assert_eq!(changes.base.max_hp, Some(20));
         assert_eq!(changes.overrides.attack_bonus, Some(1));
-        assert_eq!(reopened.fight.state().order, run.fight.state().order);
+        assert_eq!(reopened.state().order, run.state().order);
         assert!(
             reopened
-                .fight
                 .state()
                 .log
                 .iter()
@@ -10866,7 +10648,7 @@ mod tests {
         reopened.play(Command::Next);
         reopened.save().unwrap();
         let again = Run::open(reopened.path().unwrap(), campaign).unwrap();
-        assert_eq!(again.fight.state().participants[3].name, "Captain");
+        assert_eq!(again.row(3).name, "Captain");
         assert_eq!(again.current(), reopened.current());
     }
     #[test]
@@ -11018,7 +10800,7 @@ mod tests {
         run.set_reads(Uuid::new_v4(), &groups, &level_four);
 
         for (absent, characters, xp) in [(0, 4, 800), (5, 4, 600)] {
-            run.fight.fixture_state().participants[absent].present = false;
+            run.fixture_row(absent).present = false;
             run.fight.count_step();
             let rated = rating(&mut run).0;
             assert_eq!(
@@ -11154,7 +10936,7 @@ mod tests {
         );
         run.undo();
         assert!(
-            run.fight.state().sides.is_empty(),
+            run.state().sides.is_empty(),
             "Undo removes the joining sides"
         );
         assert_eq!(
@@ -11184,7 +10966,7 @@ mod tests {
                 fight.missing.as_ref().and_then(|missing| missing.words()),
             )
         };
-        let ghost = run.fight.state().participants.last().unwrap().name.clone();
+        let ghost = run.state().participants.last().unwrap().name.clone();
         for id in [group.id, allies.id] {
             assert_eq!(
                 missing(&mut run, id),
@@ -11194,10 +10976,7 @@ mod tests {
         run.fight.fixture_state().participants.pop();
         // A saved sheet that is gone or cannot be read after the run started: the run's old
         // copy never gives the level, so the word does not show; the line names whose level.
-        let hero = format!(
-            "Level not known: {}",
-            run.fight.state().participants[0].name
-        );
+        let hero = format!("Level not known: {}", run.row(0).name);
         for saved_level in [None, Some(None)] {
             let mut scale = (*level_four).clone();
             scale.party.remove(&heroes[0].id);
@@ -11219,7 +10998,7 @@ mod tests {
         // Only one die: a second roll would fail.
         run.fight.fixture_state().random = Random::controlled([10]);
         run.play(Command::AddGroup(mixed_group(), None));
-        for p in &run.fight.state().participants[3..] {
+        for p in &run.state().participants[3..] {
             assert_eq!(p.initiative, Some(12), "{}", p.name);
         }
         // A creature's choice covers the rows of that creature (its stat block), whatever
@@ -11241,13 +11020,12 @@ mod tests {
         run.play(Command::AddGroup(mixed(), Some(6)));
         // Rows 3 and 6 are Guards; 4, 5, 7 and 8 are Beasts.
         for (row, hp) in [(3, 5), (4, 10), (8, 11)] {
-            let max = run.fight.state().participants[row].max_hp;
+            let max = run.row(row).max_hp;
             run.play(Command::Health(row, Some(hp), max));
         }
         run.play(Command::InitiativeBy(4, start::InitiativeBy::Score));
         run.play(Command::HpBy(4, start::HpBy::Average));
         let rows: Vec<_> = run
-            .fight
             .state()
             .participants
             .iter()
@@ -11276,7 +11054,6 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([5, 8, 11]);
         run.play(Command::RollNpcs(Grouping::Identical));
         let totals: Vec<_> = run
-            .fight
             .state()
             .participants
             .iter()
@@ -11300,14 +11077,14 @@ mod tests {
         run.fight.fixture_initiative().grouping = Grouping::Individual;
         run.fight.fixture_state().random = Random::controlled([10, 6, 15]);
         run.play(Command::AddGroup(mixed_group(), None));
-        let totals: Vec<_> = run.fight.state().participants[3..]
+        let totals: Vec<_> = run.state().participants[3..]
             .iter()
             .map(|p| p.initiative)
             .collect();
         assert_eq!(totals, vec![Some(12), Some(5), Some(14)]);
         // M-R0.3: a bonus is signed as everywhere a bonus shows (`design::signed`): `+2`, and a
         // minus sign, never a hyphen, before 1.
-        let words = run.fight.state().log.last().cloned().unwrap_or_default();
+        let words = run.state().log.last().cloned().unwrap_or_default();
         assert!(
             words.contains("10 +2 = 12")
                 && words.contains("6 \u{2212}1 = 5")
@@ -11316,7 +11093,7 @@ mod tests {
         );
         run.play(Command::AddGroup(mixed_group(), Some(9)));
         assert!(
-            run.fight.state().participants[6..]
+            run.state().participants[6..]
                 .iter()
                 .all(|p| p.initiative == Some(9))
         );
@@ -11330,7 +11107,7 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([]);
         run.play(Command::AddGroup(mixed_group(), None));
         assert!(
-            run.fight.state().participants[3..]
+            run.state().participants[3..]
                 .iter()
                 .all(|p| p.initiative == Some(20)),
             "the first total on its side, with no die"
@@ -11348,18 +11125,11 @@ mod tests {
             ),
             None,
         ));
-        let p = &run.fight.state().participants;
+        let p = &run.state().participants;
         assert_eq!(p[6].initiative, Some(8), "the new side rolled once");
         assert_eq!(p[7].initiative, Some(8));
         assert_eq!(p[8].initiative, Some(20), "this member's own side");
-        assert!(
-            run.fight
-                .state()
-                .log
-                .last()
-                .unwrap()
-                .contains("Joins enemies at\u{a0}20")
-        );
+        assert!(run.last_log().contains("Joins enemies at\u{a0}20"));
     }
     #[test]
     fn explicit_makes_each_addition_its_own_initiative_group() {
@@ -11368,21 +11138,21 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([10, 3]);
         run.play(Command::AddGroup(mixed_group(), None));
         run.play(Command::AddGroup(mixed_group(), None));
-        let group = |i: usize| run.fight.state().participants[i].initiative_group.clone();
+        let group = |i: usize| run.row(i).initiative_group.clone();
         assert!(group(3).is_some());
         assert_eq!(group(3), group(5));
         assert_ne!(group(3), group(6));
-        assert_eq!(run.fight.state().participants[5].initiative, Some(12));
-        assert_eq!(run.fight.state().participants[6].initiative, Some(5));
+        assert_eq!(run.row(5).initiative, Some(12));
+        assert_eq!(run.row(6).initiative, Some(5));
         // The later roll keeps them so.
         run.fight.fixture_state().participants[..3]
             .iter_mut()
             .for_each(|p| p.npc = false);
         run.fight.fixture_state().random = Random::controlled([1, 2]);
         run.play(Command::RollNpcs(Grouping::Explicit));
-        assert_eq!(run.fight.state().participants[3].initiative, Some(3));
-        assert_eq!(run.fight.state().participants[5].initiative, Some(3));
-        assert_eq!(run.fight.state().participants[8].initiative, Some(4));
+        assert_eq!(run.row(3).initiative, Some(3));
+        assert_eq!(run.row(5).initiative, Some(3));
+        assert_eq!(run.row(8).initiative, Some(4));
     }
     #[test]
     fn a_typed_total_uses_no_dice_under_any_rule() {
@@ -11392,38 +11162,27 @@ mod tests {
             run.fight.fixture_state().random = Random::controlled([]);
             run.play(Command::AddGroup(mixed_group(), Some(17)));
             assert!(
-                run.fight.state().participants[3..]
+                run.state().participants[3..]
                     .iter()
                     .all(|p| p.initiative == Some(17)),
                 "{grouping:?}"
             );
-            assert!(
-                run.fight
-                    .state()
-                    .log
-                    .last()
-                    .unwrap()
-                    .contains("entered by the DM")
-            );
+            assert!(run.last_log().contains("entered by the DM"));
         }
     }
     #[test]
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {
         let check = |run: &mut Run, group: Arc<RunGroup>, total: Option<i64>, words: &str| {
-            let before = serde_json::to_value(run.fight.state()).unwrap();
-            let step = (run.fight.history().len(), run.undo_label());
+            let before = serde_json::to_value(run.state()).unwrap();
+            let step = (run.step_count(), run.undo_label());
             let error = run.apply(Command::AddGroup(group, total)).unwrap_err();
             assert!(error.contains(words), "{error}");
             assert_eq!(
-                serde_json::to_value(run.fight.state()).unwrap(),
+                serde_json::to_value(run.state()).unwrap(),
                 before,
                 "{words}"
             );
-            assert_eq!(
-                (run.fight.history().len(), run.undo_label()),
-                step,
-                "{words}"
-            );
+            assert_eq!((run.step_count(), run.undo_label()), step, "{words}");
         };
         let mut run = started();
         let mut stray = (*guard_group("Stray", 1)).clone();
@@ -11451,7 +11210,7 @@ mod tests {
         );
         check(&mut run, given.clone(), None, "no initiative bonus");
         run.play(Command::AddGroup(given, Some(4)));
-        assert_eq!(run.fight.state().participants[3].hp(), Some(9));
+        assert_eq!(run.row(3).hp(), Some(9));
         check(
             &mut run,
             group_of(
@@ -11597,7 +11356,6 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([3, 9]);
         run.play(Command::RollNpcs(Grouping::Identical));
         let totals: Vec<_> = run
-            .fight
             .state()
             .participants
             .iter()
@@ -11618,7 +11376,7 @@ mod tests {
         run.play(Command::Begin);
         let campaign = stored(&mut run, dir.path());
         let reopened = close_and_reopen(&mut run, campaign);
-        let p = &reopened.fight.state().participants[0];
+        let p = reopened.row(0);
         assert_eq!(p.max_hp, Some(30));
         assert_eq!(p.side, "rivals");
         let changes = p.changes.as_ref().unwrap();
@@ -11647,7 +11405,7 @@ mod tests {
         }
         run.play(Command::Begin);
         // Its row says `Changed` and the bonus (`roster::parts`).
-        let p = &run.fight.state().participants[3];
+        let p = run.row(3);
         let changes = p.changes.as_ref().filter(|_| p.stat_changes()).unwrap();
         let bonuses = changes.overrides.table_bonuses(&changes.base);
         assert!(bonuses.iter().any(|b| b == "Attack +1"), "{bonuses:?}");
@@ -11698,11 +11456,11 @@ mod tests {
             let id = wave.id;
             run.set_groups(Arc::new(vec![wave]));
             run.group_totals.insert(id, text.into());
-            let count = run.fight.state().participants.len();
-            let history = run.fight.history().len();
+            let count = run.participant_count();
+            let history = run.step_count();
             run.add_group_from_panel(id);
-            assert_eq!(run.fight.state().participants.len(), count, "{text}");
-            assert_eq!(run.fight.history().len(), history);
+            assert_eq!(run.participant_count(), count, "{text}");
+            assert_eq!(run.step_count(), history);
             assert_eq!(run.group_totals.get(&id).unwrap(), text);
             assert_eq!(
                 run.error.as_deref(),
@@ -11711,14 +11469,14 @@ mod tests {
             run.ad_hoc = form("Ghost", "9");
             run.ad_hoc.total = text.into();
             run.add_creature_from_form();
-            assert_eq!(run.fight.state().participants.len(), count, "{text}");
-            assert_eq!(run.fight.history().len(), history);
+            assert_eq!(run.participant_count(), count, "{text}");
+            assert_eq!(run.step_count(), history);
             assert_eq!(run.ad_hoc.total, text);
             assert!(run.creature_add().blocked().is_some());
             run.ad_hoc.total = "−3".into();
             run.add_creature_from_form();
             assert!(run.ad_hoc.total.is_empty(), "the creature total is spent");
-            assert_eq!(run.fight.state().participants[count].initiative, Some(-3));
+            assert_eq!(run.row(count).initiative, Some(-3));
         }
     }
 
@@ -11730,7 +11488,7 @@ mod tests {
             None,
             "no bonus without Constitution"
         );
-        let key = run.fight.state().participants[0].key.clone();
+        let key = run.row(0).key.clone();
         run.heal_fields.insert(key.clone(), "2".into());
         run.heal_in_setup(&key);
         assert!(
@@ -11740,11 +11498,10 @@ mod tests {
         run.tag_fields.insert(key.clone(), "Red".into());
         run.set_tag(&key);
         assert!(!run.tag_fields.contains_key(&key), "the tag is spent");
-        run.fight.fixture_state().participants[1].npc = false;
+        run.fixture_row(1).npc = false;
         run.roll_npcs(Grouping::Identical);
         assert!(
-            run.page
-                .wants_row(&run.state().participants[1].key, RowFocus::SetupTotal),
+            run.page.wants_row(&run.row(1).key, RowFocus::SetupTotal),
             "focus the unrolled player"
         );
 
@@ -11774,13 +11531,13 @@ mod tests {
         run.group_totals.insert(id, "13".into());
         let path = run.path().unwrap().to_path_buf();
         let before = fs::read(&path).unwrap();
-        let steps = run.fight.history().len();
+        let steps = run.step_count();
         run.play(Command::Damage(0, 1));
         let ordinary = fs::read(&path).unwrap() == before && run.needs_save();
         fs::write(&path, b"outside").unwrap();
         let retained = |run: &Run| {
-            run.state().participants.len() == 3
-                && run.fight.history().len() == steps + 1
+            run.participant_count() == 3
+                && run.step_count() == steps + 1
                 && run.group_totals.get(&id).is_some_and(|text| text == "13")
                 && run.page.focus.is_none()
                 && run.has_disk_conflict()
@@ -11826,11 +11583,11 @@ mod tests {
             run.page.focus == Some(FocusTarget::Side),
             "return focus after the add"
         );
-        assert_eq!(run.fight.state().participants[3].initiative, Some(13));
+        assert_eq!(run.row(3).initiative, Some(13));
         assert!(!run.group_totals.contains_key(&id), "used once");
         run.add_group_from_panel(Uuid::new_v4());
         assert_eq!(
-            run.fight.state().participants.len(),
+            run.participant_count(),
             4,
             "a group no longer there adds nothing"
         );
@@ -11838,18 +11595,13 @@ mod tests {
         let baseline = fs::read(&path).unwrap();
         fs::write(&path, b"outside").unwrap();
         run.add_group_from_panel(id);
-        let held =
-            run.has_disk_conflict() && run.state().participants.len() == 4 && run.error.is_none();
+        let held = run.has_disk_conflict() && run.participant_count() == 4 && run.error.is_none();
         fs::write(&path, baseline).unwrap();
         run.add_group_from_panel(id);
         assert_eq!(
             (
                 held,
-                run.fight
-                    .state()
-                    .participants
-                    .get(4)
-                    .and_then(|p| p.initiative)
+                run.state().participants.get(4).and_then(|p| p.initiative)
             ),
             (true, Some(9)),
             "one conflict message and the same roll for the next wave"
