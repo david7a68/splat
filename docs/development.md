@@ -9,7 +9,8 @@ Install Nix and devenv, then run `devenv shell`. If you use direnv, run
 `str::trim_prefix`, which first shipped in this version.
 `Cargo.lock` pins the application dependencies. The Linux shell provides the libraries that GPUI needs:
 fontconfig, FreeType, xkbcommon, Wayland, xcb and the Vulkan loader. It uses Nix Mesa for Vulkan and EGL,
-so the app can start on other Linux distributions.
+so the app can start on other Linux distributions. For scripts and reviews, the shell provides Python with
+Pillow, numpy and PyYAML, ImageMagick, ffmpeg and tokei.
 
 Enter the shell before running Cargo, including `cargo metadata`. Nix checks the official
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
@@ -436,16 +437,16 @@ its six captures side by side, run
 
 ```sh
 devenv shell -- gui-test library_search_layout
-python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --columns 3 --out /tmp/library-layout
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --columns 3 --out /tmp/library-layout
 ```
 
 ### Review captures together
 
-`scripts/gui_review.py` makes labeled sheets for a set of captures. It needs Python 3 with
-Pillow on the machine where you view them. Use a new output directory each time.
+`scripts/gui_review.py` makes labeled sheets for a set of captures. Use a new output directory each time.
+Test the tool with `devenv shell -- python3 scripts/test_gui_review.py`.
 
 ```sh
-python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --filter session-find --columns 2 --out /tmp/plan-review
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --filter session-find --columns 2 --out /tmp/plan-review
 ```
 
 Repeat `--filter` to combine groups. Each filter must match a filename or test name.
@@ -454,11 +455,42 @@ To check the same images after another run, from the same directory run
 `sha256sum --quiet -c /tmp/plan-review/captures.sha256`. This checks the exact files you
 reviewed. It does not detect added captures or prove the tests ran again.
 
+To look at one area, give `--box X,Y,W,H` in window pixels. The tool cuts that rectangle from each
+capture and stops it at the edge of the image. The sheet shows each crop at actual size. This
+example puts the search field of all six sizes on one sheet:
+
+```sh
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --box 0,0,480,240 --columns 3 --out /tmp/library-search
+```
+
+`--scale F` makes each image or crop larger or smaller, from 0.25 to 4. A larger image keeps whole
+pixels. With `--scale` the sheet also shows each image at that size. If a sheet would be wider or
+taller than 8,192 px, the tool stops. Then use fewer columns, a smaller box or scale, or `--separate`.
+
+```sh
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --scale 0.5 --columns 3 --out /tmp/library-half
+```
+
+`--jpeg` writes each image as a JPEG in place of a PNG. For a sheet of thumbnails or a whole capture,
+the file is about a third of the size, which suits an image viewer. A small crop of flat colours can
+be larger.
+
+```sh
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --jpeg --out /tmp/plan-jpeg
+```
+
+`--separate` writes one file per capture in place of sheets, after any box and scale, and prints the
+path of each file.
+
+```sh
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --box 0,0,480,240 --scale 2 --separate --out /tmp/library-crops
+```
+
 For a quick clipping check, run this after a test that wrote captures. The filter accepts
 part of a filename or a Rust test name. Omit it to review the whole run.
 
 ```sh
-python3 scripts/gui_review.py artifacts/screenshots/gpui --layout-only --filter gui::pages::sessions --out /tmp/session-layout
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --layout-only --filter gui::pages::sessions --out /tmp/session-layout
 ```
 
 `layout.tsv` names the test, capture, control or label, and pixels outside each edge.
@@ -478,8 +510,19 @@ own directory if you need results from separate commands.
 ```sh
 mv artifacts/screenshots/gpui artifacts/screenshots/before
 # Run the same tests after the edit.
-python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/screenshots/before --out /tmp/gui-changes
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/screenshots/before --out /tmp/gui-changes
 ```
+
+To see which test modules changed before you open an image, add `--list`. It prints one row for
+each test module with the count of each result, and writes `list.tsv`. It compares decoded pixels,
+as the full comparison does. Without `--before` it gives the count of captures in each module.
+
+```sh
+devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/screenshots/before --list --out /tmp/gui-modules
+```
+
+With `--box`, a comparison counts only the pixels in the box. Each pair shows the whole box from
+both runs, and `report.tsv` gives the coordinates of the change in the window.
 
 When there are several distinct changes, start with `changes-*.png`. These sheets show
 up to 12 before and after pairs each. Each label gives the pair number and its first
