@@ -26,7 +26,7 @@ use uuid::Uuid;
 mod tests;
 
 /// The version of a cached record.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {
     raw["actions"]
@@ -45,8 +45,7 @@ fn feature_definition(feature: &Value) -> &Value {
 }
 pub use splat_content::combat::ABILITIES;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CreatureDefinition {
     pub splat_id: Uuid,
     pub splat_kind: String,
@@ -56,14 +55,12 @@ pub struct CreatureDefinition {
     pub splat_health: Health,
     pub splat_resources: BTreeMap<String, Pool>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct DeathSaves {
     pub successes: u64,
     pub failures: u64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct InitialState {
     pub hp: i64,
     pub temporary_hp: i64,
@@ -73,8 +70,7 @@ pub struct InitialState {
     pub inspiration: bool,
     pub hit_dice_spent: BTreeMap<String, u64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct InventoryItem {
     pub id: Uuid,
     pub definition_id: Uuid,
@@ -87,8 +83,7 @@ pub struct InventoryItem {
     pub definition: Value,
     pub source: Value,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Check {
     pub name: String,
     pub stat: String,
@@ -98,8 +93,7 @@ pub struct Check {
     pub advantage: bool,
     pub disadvantage: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CharacterDetails {
     pub level: u64,
     pub species: String,
@@ -118,15 +112,13 @@ pub struct CharacterDetails {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
-    pub provider: String,
     pub campaign_id: String,
     pub character_id: String,
     pub fetched_at: u64,
     pub raw_fetched_at: u64,
-    pub source_modified: Option<String>,
     pub content_hash: String,
     /// Complete source records preserve fields not yet understood by the shared model.
-    /// Never authoritative for stats already supplied by the computed service.
+    /// The raw sheet supplies current HP and death saves when present.
     /// Both keep every object's keys in sorted order: see [`sorted`].
     #[serde(deserialize_with = "sorted_value")]
     pub raw: Value,
@@ -229,10 +221,8 @@ pub(crate) fn bundled<T: serde::de::DeserializeOwned>(
 fn sorted_value<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     Value::deserialize(deserializer).map(sorted)
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct EntitySnapshot {
-    pub version: u32,
     pub definition: CreatureDefinition,
     pub initial: InitialState,
     pub inventory: Vec<InventoryItem>,
@@ -296,6 +286,85 @@ fn id(value: &Value) -> Option<String> {
     value.as_u64().filter(|n| *n > 0).map(|n| n.to_string())
 }
 
+/// Normalize the counters combat sync reads and writes. An absent group leaves
+/// the calculated values alone. Beyond sends a null counter for zero.
+pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
+    let counter = |value: &Value, field: &str| {
+        if value.is_null() {
+            Ok(0)
+        } else {
+            value
+                .as_i64()
+                .filter(|n| *n >= 0)
+                .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
+        }
+    };
+    let mut groups = BTreeMap::new();
+    if let (Some(removed), Some(temp)) =
+        (raw.get("removedHitPoints"), raw.get("temporaryHitPoints"))
+    {
+        groups.insert(
+            "hp".into(),
+            json!({
+                "removedHitPoints": counter(removed, "HP")?,
+                "temporaryHitPoints": counter(temp, "temporary HP")?,
+            }),
+        );
+    }
+    if let Some(death) = raw.get("deathSaves") {
+        let (success, fail) = if death.is_null() {
+            (0, 0)
+        } else {
+            (
+                counter(
+                    death
+                        .get("successCount")
+                        .ok_or("Missing death save successes.")?,
+                    "death saves",
+                )?,
+                counter(
+                    death
+                        .get("failCount")
+                        .ok_or("Missing death save failures.")?,
+                    "death saves",
+                )?,
+            )
+        };
+        if success > 3 || fail > 3 {
+            return Err("Invalid death save counts.".into());
+        }
+        groups.insert(
+            "death".into(),
+            json!({"successCount":success,"failCount":fail}),
+        );
+    }
+    Ok(groups)
+}
+
+fn source_hash(raw: &Value, computed: &Value) -> Result<String, String> {
+    let bytes =
+        serde_json::to_vec(&(raw, computed)).map_err(|_| "Could not fingerprint source data.")?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+impl Source {
+    fn validate(&self) -> Result<(), String> {
+        if id(&self.raw["id"]).as_deref() != Some(&self.character_id)
+            || id(&self.computed["characterId"]).as_deref() != Some(&self.character_id)
+            || id(&self.raw["campaign"]["id"]).as_deref() != Some(&self.campaign_id)
+            || id(&self.computed["campaign"]["id"]).as_deref() != Some(&self.campaign_id)
+        {
+            return Err(
+                "Character identity or campaign membership changed. Refresh the party.".into(),
+            );
+        }
+        if source_hash(&self.raw, &self.computed)? != self.content_hash {
+            return Err("Cached source fingerprint is invalid.".into());
+        }
+        Ok(())
+    }
+}
+
 impl EntitySnapshot {
     pub fn from_beyond(
         raw: Value,
@@ -306,15 +375,21 @@ impl EntitySnapshot {
         fetched_at: u64,
     ) -> Result<Self, String> {
         let (raw, computed) = (sorted(raw), sorted(computed));
-        if id(&raw["id"]).as_deref() != Some(character_id)
-            || id(&computed["characterId"]).as_deref() != Some(character_id)
-            || id(&raw["campaign"]["id"]).as_deref() != Some(campaign_id)
-            || id(&computed["campaign"]["id"]).as_deref() != Some(campaign_id)
-        {
-            return Err(
-                "Character identity or campaign membership changed. Refresh the party.".into(),
-            );
-        }
+        Self::from_source(Source {
+            campaign_id: campaign_id.into(),
+            character_id: character_id.into(),
+            fetched_at,
+            raw_fetched_at,
+            content_hash: source_hash(&raw, &computed)?,
+            raw,
+            computed,
+        })
+    }
+
+    fn from_source(source: Source) -> Result<Self, String> {
+        source.validate()?;
+        let (raw, computed) = (&source.raw, &source.computed);
+        let character_id = &source.character_id;
         let name = string(&computed["name"]);
         if name.is_empty() {
             return Err("D&D Beyond omitted the character name.".into());
@@ -500,7 +575,7 @@ impl EntitySnapshot {
                     .into(),
             );
         }
-        for (_, action) in source_actions(&raw) {
+        for (_, action) in source_actions(raw) {
             let limited = &action["limitedUse"];
             if !limited.is_object() {
                 continue;
@@ -585,26 +660,30 @@ impl EntitySnapshot {
         for class in list(&raw["classSpells"]) {
             spells.extend(list(&class["spells"]).iter().cloned());
         }
+        // Current counters on the character sheet can change before the
+        // calculated totals catch up. Use one rule for all readers.
+        let groups = combat_health(raw)?;
+        let (hp, temporary_hp) = match groups.get("hp") {
+            Some(hp) => (
+                (stats["max_hp"].value - hp["removedHitPoints"].as_i64().unwrap()).max(0),
+                hp["temporaryHitPoints"].as_i64().unwrap(),
+            ),
+            None => (
+                number(&computed["hitPointInfo"]["current"], "current HP")?,
+                number(&computed["hitPointInfo"]["temp"], "temporary HP")?,
+            ),
+        };
+        let saves = groups.get("death").unwrap_or(&computed["deathSaveInfo"]);
         let death = DeathSaves {
-            successes: computed["deathSaveInfo"]["successCount"]
+            successes: saves["successCount"]
                 .as_u64()
                 .ok_or("Missing death saves.")?,
-            failures: computed["deathSaveInfo"]["failCount"]
-                .as_u64()
-                .ok_or("Missing death saves.")?,
+            failures: saves["failCount"].as_u64().ok_or("Missing death saves.")?,
         };
         if death.successes > 3 || death.failures > 3 {
             return Err("Invalid death saves.".into());
         }
-        let hash = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(&raw, &computed))
-                    .map_err(|_| "Could not fingerprint source data.")?
-            )
-        );
         let record = Self {
-            version: VERSION,
             definition: CreatureDefinition {
                 splat_id: entity_id,
                 splat_kind: "creature".into(),
@@ -621,8 +700,8 @@ impl EntitySnapshot {
                 splat_resources: pools,
             },
             initial: InitialState {
-                hp: number(&computed["hitPointInfo"]["current"], "current HP")?,
-                temporary_hp: number(&computed["hitPointInfo"]["temp"], "temporary HP")?,
+                hp,
+                temporary_hp,
                 death_saves: death,
                 conditions: list(&computed["conditions"]).to_vec(),
                 resources: resource_state,
@@ -650,31 +729,29 @@ impl EntitySnapshot {
                 features,
                 spells,
             },
-            source: Source {
-                provider: "dndbeyond".into(),
-                campaign_id: campaign_id.into(),
-                character_id: character_id.into(),
-                fetched_at,
-                raw_fetched_at,
-                source_modified: raw["dateModified"].as_str().map(str::to_owned),
-                content_hash: hash,
-                raw,
-                computed,
-            },
+            source,
             coverage,
         };
-        record.validate()?;
+        record.validate_sheet()?;
         Ok(record)
     }
+
+    /// A new fetch time alone does not change the sheet.
+    pub fn same_sheet(&self, other: &Self) -> bool {
+        self.source.content_hash == other.source.content_hash
+    }
+
     pub fn stat(&self, key: &str) -> Option<i64> {
         self.definition.splat_stats.get(key).map(|s| s.value)
     }
     pub fn validate(&self) -> Result<(), String> {
-        if self.version != VERSION
-            || self.definition.splat_kind != "creature"
-            || self.source.provider != "dndbeyond"
-        {
-            return Err("Unsupported imported creature version.".into());
+        self.source.validate()?;
+        self.validate_sheet()
+    }
+
+    fn validate_sheet(&self) -> Result<(), String> {
+        if self.definition.splat_kind != "creature" {
+            return Err("Invalid imported creature.".into());
         }
         if self.initial.hp < 0
             || self.initial.temporary_hp < 0
@@ -686,24 +763,8 @@ impl EntitySnapshot {
         }
         if self.definition.splat_id
             != stable_id(&format!("dndbeyond:character:{}", self.source.character_id))
-            || id(&self.source.raw["id"]).as_deref() != Some(&self.source.character_id)
-            || id(&self.source.computed["characterId"]).as_deref()
-                != Some(&self.source.character_id)
-            || id(&self.source.raw["campaign"]["id"]).as_deref() != Some(&self.source.campaign_id)
-            || id(&self.source.computed["campaign"]["id"]).as_deref()
-                != Some(&self.source.campaign_id)
         {
             return Err("Cached character identity is inconsistent.".into());
-        }
-        let hash = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(&self.source.raw, &self.source.computed))
-                    .map_err(|_| "Could not fingerprint cache.")?
-            )
-        );
-        if hash != self.source.content_hash {
-            return Err("Cached source fingerprint is invalid.".into());
         }
         // A load and a save each validate the same sheet; its note parses the same each time.
         static PARSED: crate::memo::Memo<Result<(), String>> = crate::memo::Memo::new(16);

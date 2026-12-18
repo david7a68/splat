@@ -291,7 +291,7 @@ pub(crate) fn parts(
     if glance.by_hand {
         facts.push("Made by hand".to_owned());
     } else {
-        let age = splat_party_page::most_recent_sheet(party, &glance.id).map_or_else(
+        let age = party.sheet(&glance.id).map_or_else(
             || "No successful read yet".to_owned(),
             |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
         );

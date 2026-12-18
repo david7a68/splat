@@ -2672,13 +2672,16 @@ impl Run {
         remote_identity(self.fight.rows().get(self.panel_row())?).map(|(_, id)| id)
     }
     /// A sheet the shell found for the panel's participant, or none.
-    pub fn set_sheet(&mut self, record: Option<&splat::character::EntitySnapshot>) {
+    pub fn set_sheet(&mut self, record: Option<&Arc<splat::character::EntitySnapshot>>) {
         let row = self.panel_row();
         let unchanged = self.sheet_for == Some(row)
-            && self.sheet.as_deref().map(|r| &r.source.content_hash)
-                == record.map(|r| &r.source.content_hash);
+            && match (&self.sheet, record) {
+                (Some(old), Some(new)) => old.same_sheet(new),
+                (None, None) => true,
+                _ => false,
+            };
         if !unchanged {
-            self.sheet = record.cloned().map(Arc::new);
+            self.sheet = record.cloned();
             self.sheet_for = Some(row);
             if let Some(record) = record {
                 self.note_sheet_inspiration(row, record.initial.inspiration);
@@ -3045,18 +3048,18 @@ impl Run {
         ctx: &StateContext,
         login: Option<&crate::auth::Login>,
         linked: Option<&str>,
-    ) {
+    ) -> Vec<Arc<splat::character::EntitySnapshot>> {
         let session = login.and_then(crate::auth::Login::session);
         if login.is_some() && session.is_none() {
             // A renewal can still answer. Keep the current exchange and any queued rest.
-            return;
+            return Vec::new();
         }
         self.connected = session.is_some();
         if !self.connected {
             self.fight.session_ended();
         }
         if self.stopping().is_some() {
-            return;
+            return Vec::new();
         }
         let ended = self.ended();
         if ended {
@@ -3087,6 +3090,7 @@ impl Run {
                 let _ = self.save();
             }
         }
+        changes.reads
     }
 }
 impl Run {

@@ -1,5 +1,6 @@
-use super::EntitySnapshot;
+use super::{EntitySnapshot, Source, VERSION};
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -10,6 +11,15 @@ use uuid::Uuid;
 const MAX_CACHE: u64 = 32 * 1024 * 1024;
 const PORTRAIT_SIZE: u32 = 512;
 const MAX_PORTRAIT_SIDE: u32 = 8192;
+/// Only the service responses and their provenance survive a restart.
+/// Write a borrowed source and read it back owned.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cached<S> {
+    version: u32,
+    source: S,
+}
+
 #[derive(Clone)]
 pub struct Cache {
     root: PathBuf,
@@ -47,8 +57,11 @@ impl Cache {
         let parent = path.parent().ok_or("Invalid character cache path.")?;
         fs::create_dir_all(parent)
             .map_err(|_| "Could not create the character cache directory.")?;
-        let bytes = serde_json::to_vec_pretty(record)
-            .map_err(|_| "Could not encode the character cache.")?;
+        let bytes = serde_json::to_vec_pretty(&Cached {
+            version: VERSION,
+            source: &record.source,
+        })
+        .map_err(|_| "Could not encode the character cache.")?;
         if bytes.len() as u64 > MAX_CACHE {
             return Err("The character cache record is too large.".into());
         }
@@ -237,21 +250,34 @@ fn decode_portrait(bytes: &[u8]) -> Result<DynamicImage, String> {
         .map_err(|_| "The portrait is not a usable image.".into())
 }
 fn read(path: &Path, remote: &str, id: &str) -> Result<EntitySnapshot, String> {
-    let kept = |error: &str| format!("{error} Kept {}.", path.display());
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(MAX_CACHE + 1).read_to_end(&mut bytes))
-        .map_err(|_| kept("Could not read a cached character."))?;
-    if bytes.len() as u64 > MAX_CACHE {
-        return Err(kept("The cached character is too large."));
-    }
-    let record: EntitySnapshot = serde_json::from_slice(&bytes)
-        .map_err(|_| kept("Invalid or unsupported character cache."))?;
-    record.validate().map_err(|error| kept(&error))?;
+    let record = Cache::read_file(path)?;
     if record.source.campaign_id != remote || record.source.character_id != id {
-        return Err(kept("Cached character identity does not match its path."));
+        return Err(format!(
+            "Cached character identity does not match its path. Kept {}.",
+            path.display()
+        ));
     }
     Ok(record)
+}
+
+impl Cache {
+    /// The verifier checks individual records, including sheets outside the current roster.
+    pub fn read_file(path: &Path) -> Result<EntitySnapshot, String> {
+        let kept = |error: &str| format!("{error} Kept {}.", path.display());
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(MAX_CACHE + 1).read_to_end(&mut bytes))
+            .map_err(|_| kept("Could not read a cached character."))?;
+        if bytes.len() as u64 > MAX_CACHE {
+            return Err(kept("The cached character is too large."));
+        }
+        let cached: Cached<Source> = serde_json::from_slice(&bytes)
+            .map_err(|_| kept("Invalid or unsupported character cache."))?;
+        if cached.version != VERSION {
+            return Err(kept("Unsupported character cache version."));
+        }
+        EntitySnapshot::from_source(cached.source).map_err(|error| kept(&error))
+    }
 }
 
 #[cfg(test)]

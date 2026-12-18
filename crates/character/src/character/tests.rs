@@ -93,15 +93,42 @@ fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = Cache::at(tmp.path().into());
     let local = Uuid::new_v4();
-    let original = sample();
-    cache.save(local, &original).unwrap();
+    // The calculated service still reports 17 HP and 4 temp HP after combat.
+    let mut source = sample().source;
+    source.raw["removedHitPoints"] = json!(20);
+    source.raw["temporaryHitPoints"] = Value::Null;
+    source.raw["deathSaves"] = json!({"successCount": 1, "failCount": 2});
+    let original =
+        EntitySnapshot::from_beyond(source.raw, source.computed, "456", "123", 10, 11).unwrap();
+    let path = cache.save(local, &original).unwrap();
+    let stored: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(stored.as_object().unwrap().len(), 2);
+    assert_eq!(stored["version"], VERSION);
+    assert_eq!(stored["source"]["raw"], original.source.raw);
     cache.save_roster(local, "456", &["123".into()]).unwrap();
     let records = cache.load_all(local, "456").unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].source.content_hash, original.source.content_hash);
+
     assert_eq!(records[0].source.raw, original.source.raw);
     assert_eq!(records[0].source.computed, original.source.computed);
-    assert_eq!(records[0].initial.hp, 17);
+    let offline = &records[0];
+    assert!(offline.same_sheet(&original));
+    assert_eq!(
+        (offline.source.raw_fetched_at, offline.source.fetched_at),
+        (10, 11)
+    );
+    assert_eq!((offline.initial.hp, offline.initial.temporary_hp), (5, 0));
+    assert_eq!(
+        offline.initial.death_saves,
+        DeathSaves {
+            successes: 1,
+            failures: 2
+        }
+    );
+    assert_eq!(
+        offline.entry_markdown().unwrap(),
+        original.entry_markdown().unwrap()
+    );
     assert!(cache.load_all(Uuid::new_v4(), "456").unwrap().is_empty());
     let bad = cache.path(local, "456", "124").unwrap();
     std::fs::write(&bad, b"broken").unwrap();
@@ -141,7 +168,7 @@ fn failed_validation_does_not_replace_cache() {
     raw["id"] = json!(124);
     computed["characterId"] = json!(124);
     let other = EntitySnapshot::from_beyond(raw, computed, "456", "124", 10, 11).unwrap();
-    let misplaced = serde_json::to_vec(&other).unwrap();
+    let misplaced = std::fs::read(cache.save(local, &other).unwrap()).unwrap();
     std::fs::write(&path, &misplaced).unwrap();
     assert!(cache.save(local, &sample()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), misplaced);
@@ -149,14 +176,14 @@ fn failed_validation_does_not_replace_cache() {
     assert!(cache.save(local, &sample()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"future schema");
     // A current record that fails its checks is kept as well.
-    let mut damaged = serde_json::to_value(sample()).unwrap();
-    damaged["initial"]["hp"] = 999.into();
+    let mut damaged: Value = serde_json::from_slice(&old).unwrap();
+    damaged["source"]["computed"]["hitPointInfo"]["current"] = 18.into();
     let damaged = serde_json::to_vec(&damaged).unwrap();
     std::fs::write(&path, &damaged).unwrap();
     assert!(cache.save(local, &sample()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), damaged);
     for version in [VERSION - 1, VERSION + 1] {
-        let mut unsupported = serde_json::to_value(sample()).unwrap();
+        let mut unsupported: Value = serde_json::from_slice(&old).unwrap();
         unsupported["version"] = version.into();
         let unsupported = serde_json::to_vec(&unsupported).unwrap();
         std::fs::write(&path, &unsupported).unwrap();

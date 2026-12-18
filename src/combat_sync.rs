@@ -161,7 +161,7 @@ struct Remote {
     /// Resource capacities, item charges and companion HP where the sheet gives them.
     limits: BTreeMap<String, i64>,
     hit_dice: Vec<HitDice>,
-    record: Option<EntitySnapshot>,
+    record: Option<Arc<EntitySnapshot>>,
 }
 fn integer(v: &Value, field: &str) -> Result<i64, String> {
     v.as_i64()
@@ -169,16 +169,8 @@ fn integer(v: &Value, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
 }
 impl Remote {
-    fn attach(&mut self, mut record: EntitySnapshot) {
-        if let Some(hp) = self.groups.get("hp") {
-            record.initial.hp = current_hp(hp, self.max_hp);
-            record.initial.temporary_hp = hp["temporaryHitPoints"].as_i64().unwrap_or(0);
-        }
-        if let Some(death) = self.groups.get("death") {
-            record.initial.death_saves.successes = death["successCount"].as_u64().unwrap_or(0);
-            record.initial.death_saves.failures = death["failCount"].as_u64().unwrap_or(0);
-        }
-        self.record = Some(record);
+    fn attach(&mut self, record: EntitySnapshot) {
+        self.record = Some(Arc::new(record));
     }
 
     /// The sheet may change while a draft is closed, or after Take rest.
@@ -210,7 +202,7 @@ impl Remote {
         if raw["id"].as_u64() != Some(id) || max_hp <= 0 {
             return Err("Character identity or maximum HP is invalid.".into());
         }
-        let mut groups = Groups::new();
+        let mut groups = splat::character::combat_health(raw)?;
         let counter = |v: &Value, field: &str| {
             if v.is_null() {
                 Ok(0)
@@ -218,38 +210,6 @@ impl Remote {
                 integer(v, field)
             }
         };
-        if let (Some(removed), Some(temp)) =
-            (raw.get("removedHitPoints"), raw.get("temporaryHitPoints"))
-        {
-            groups.insert("hp".into(), json!({"removedHitPoints":counter(removed,"HP")?,"temporaryHitPoints":counter(temp,"temporary HP")?}));
-        }
-        if let Some(death) = raw.get("deathSaves") {
-            let (success, fail) = if death.is_null() {
-                (0, 0)
-            } else {
-                (
-                    counter(
-                        death
-                            .get("successCount")
-                            .ok_or("Missing death save successes.")?,
-                        "death saves",
-                    )?,
-                    counter(
-                        death
-                            .get("failCount")
-                            .ok_or("Missing death save failures.")?,
-                        "death saves",
-                    )?,
-                )
-            };
-            if success > 3 || fail > 3 {
-                return Err("Invalid death save counts.".into());
-            }
-            groups.insert(
-                "death".into(),
-                json!({"successCount":success,"failCount":fail}),
-            );
-        }
         if let Some(conditions) = raw["conditions"].as_array() {
             let mut values = serde_json::Map::new();
             for c in conditions {
@@ -920,7 +880,7 @@ fn send_with(transport: &mut impl Transport, action: &SheetAction) -> SentOnce {
     match act(transport, action) {
         Ok((outcome, taken)) => SentOnce {
             taken: taken.unwrap_or(Ok(())),
-            record: outcome.remote.record,
+            record: outcome.remote.record.map(Arc::unwrap_or_clone),
         },
         Err(error) => SentOnce {
             taken: Err(error),
@@ -1200,6 +1160,14 @@ impl SheetEdits {
             })
             .collect()
     }
+}
+
+/// Only a completed read returns a sheet. Pending changes and conflict
+/// choices belong to this editor and never publish its older baseline.
+#[derive(Default)]
+pub struct Confirmation {
+    pub sheet: Option<Arc<EntitySnapshot>>,
+    pub long_rest: bool,
 }
 
 #[derive(Default)]
@@ -1618,7 +1586,7 @@ impl CombatSync {
     }
     pub fn record(&self) -> Option<&EntitySnapshot> {
         if self.enabled {
-            self.remote.as_ref()?.record.as_ref()
+            self.remote.as_ref()?.record.as_deref()
         } else {
             None
         }
@@ -1641,23 +1609,22 @@ impl CombatSync {
             self.changed = Some(Instant::now());
         }
     }
-    /// Returns true only on the tick that confirms this sheet's long rest.
     pub fn tick(
         &mut self,
         ctx: &StateContext,
         session: Option<Session>,
         campaign: &str,
         id: &str,
-    ) -> bool {
+    ) -> Confirmation {
         // Run fixtures set their own reads. Party tests use the real scope
         // and pending reply path, with the transport replaced below.
         #[cfg(any(test, feature = "test-support"))]
         if self.simulated || !self.keeps_all_unsent {
-            return false;
+            return Confirmation::default();
         }
         // Its words and unsent changes stay until the DM starts it again.
         if self.session_lost {
-            return false;
+            return Confirmation::default();
         }
         let scope = (
             session.as_ref().map_or(0, Session::epoch),
@@ -1669,15 +1636,15 @@ impl CombatSync {
         }
         let Some(session) = session else {
             self.stop();
-            return false;
+            return Confirmation::default();
         };
         if !self.enabled {
             if self.pending.is_some() {
                 self.stop();
             }
-            return false;
+            return Confirmation::default();
         }
-        let long_rest = self.poll_exchange();
+        let confirmed = self.poll_exchange();
         let pending_edits = self.dirty()
             && !self.read_only()
             && self.desired.iter().any(|(k, v)| {
@@ -1701,7 +1668,7 @@ impl CombatSync {
                         receiver
                     });
                 }
-                return long_rest;
+                return confirmed;
             }
             let id = id.to_owned();
             let campaign = campaign.to_owned();
@@ -1730,14 +1697,14 @@ impl CombatSync {
             });
         }
         ctx.request_repaint_after(Duration::from_millis(500));
-        long_rest
+        confirmed
     }
 
     /// Settle this request against both the sent value and the latest local edit.
     /// A failed read-back does not tell us which value reached the sheet.
-    fn poll_exchange(&mut self) -> bool {
+    fn poll_exchange(&mut self) -> Confirmation {
         let Some(pending) = self.pending.take() else {
-            return false;
+            return Confirmation::default();
         };
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
@@ -1746,20 +1713,21 @@ impl CombatSync {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 self.pending = Some(pending);
-                return false;
+                return Confirmation::default();
             }
         };
         let sent = pending.sent;
-        let mut long_rest = false;
+        let mut confirmed = Confirmation::default();
         let had_action = matches!(self.action, ActionState::Sent(_));
         match result {
             Ok((outcome, taken)) => {
+                confirmed.sheet = outcome.remote.record.clone();
                 self.accept(outcome, &sent);
                 // A success says so until the next read. An error stays until closed.
                 if !had_action && matches!(self.notice(), Some(ActionNotice::Taken(_))) {
                     self.end_action_notice();
                 }
-                long_rest = matches!(taken, Some(Ok(SheetAction::LongRest { .. })));
+                confirmed.long_rest = matches!(taken, Some(Ok(SheetAction::LongRest { .. })));
                 self.move_action(ActionMove::Replied(taken.map(|result| result.map(drop))));
             }
             Err(error) => {
@@ -1786,7 +1754,7 @@ impl CombatSync {
                     INTERVAL
                 },
         );
-        long_rest
+        confirmed
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2334,6 +2302,23 @@ mod tests {
         fn read(&mut self) -> Result<Remote, String> {
             self.read_count += 1;
             if let Some(record) = self.remote.record.take() {
+                let mut source = Arc::unwrap_or_clone(record).source;
+                if let Some(hp) = self.remote.groups.get("hp") {
+                    source.raw["removedHitPoints"] = hp["removedHitPoints"].clone();
+                    source.raw["temporaryHitPoints"] = hp["temporaryHitPoints"].clone();
+                }
+                if let Some(death) = self.remote.groups.get("death") {
+                    source.raw["deathSaves"] = death.clone();
+                }
+                source.computed["hitPointInfo"]["maximum"] = self.remote.max_hp.into();
+                let record = EntitySnapshot::from_beyond(
+                    source.raw,
+                    source.computed,
+                    &source.campaign_id,
+                    &source.character_id,
+                    source.raw_fetched_at,
+                    source.fetched_at,
+                )?;
                 self.remote.attach(record);
             }
             Ok(self.remote.clone())
@@ -2377,7 +2362,7 @@ mod tests {
     #[test]
     fn party_delivers_delayed_replies_to_their_own_sheets() {
         use crate::party::Party;
-        use crate::party_sync::{Member, StoredSheet};
+        use crate::party_sync::Member;
         use crate::test_support::sheets::{HEROES, REMOTE_CAMPAIGN};
         use splat_campaign::campaign::Campaign;
 
@@ -2401,7 +2386,7 @@ mod tests {
             };
             for (hero, damage) in [(&HEROES[0], 5), (&HEROES[1], 14)] {
                 let id = hero.id;
-                let record = hero.snapshot().unwrap();
+                let record = Arc::new(hero.snapshot().unwrap());
                 let mut read = simulated_sheet(id.parse().unwrap(), 62, 2, true);
                 read.record = Some(record.clone());
                 party.reader.members.push(Member {
@@ -2409,10 +2394,7 @@ mod tests {
                     name: record.definition.splat_name.clone(),
                     level: None,
                 });
-                party
-                    .reader
-                    .sheets
-                    .insert(id.into(), StoredSheet::live(record));
+                party.reader.sheets.insert(id.into(), record);
                 party.choose(id.to_owned());
                 ctx.set(NETWORK.with((REMOTE_CAMPAIGN, id)), Fake::new(read));
                 tick(&mut party);

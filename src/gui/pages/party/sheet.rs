@@ -260,7 +260,10 @@ pub(super) fn view(
     let tech = format!("party-tech-{selected}");
     if root.pages.party.page == 0
         && root.pages.party.open.contains(&tech)
-        && let Some(checked) = splat_party_page::most_recent_sheet(&root.app.party, &selected)
+        && let Some(checked) = root
+            .app
+            .party
+            .sheet(&selected)
             .and_then(|record| review(root.pages.party.checked.as_ref(), record))
     {
         root.pages.party.checked = Some(checked);
@@ -271,7 +274,7 @@ pub(super) fn view(
         root.pages.party.filter = Filter::Open;
     }
     let root: &SplatRoot = root;
-    let record = splat_party_page::most_recent_sheet(&root.app.party, &selected);
+    let record = root.app.party.sheet(&selected);
     let page = root.pages.party.page;
     let separate = !widths.narrow() && (record.is_some() || inventory.is_some());
     let room = if separate {
@@ -1556,7 +1559,7 @@ fn technical(
             ))
             .into_any_element(),
         );
-        if let Some(modified) = &record.source.source_modified {
+        if let Some(modified) = record.source.raw["dateModified"].as_str() {
             body.push(
                 kit::help(format!("Beyond source modification: {modified}")).into_any_element(),
             );

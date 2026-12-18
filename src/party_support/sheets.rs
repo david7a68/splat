@@ -6,7 +6,7 @@ use crate::state_context::StateContext;
 use crate::{
     auth::Login,
     design::{self, Status, colors, icons},
-    party_sync::{Reader, Stored},
+    party_sync::Reader,
 };
 use serde_json::Value;
 use splat::character::EntitySnapshot;
@@ -130,19 +130,6 @@ impl Party {
             || self.combat_for(id).is_some_and(|sync| sync.read_failed())
     }
 
-    /// The newest full read, from the sync editor or from the campaign.
-    pub fn most_recent_sheet(&self, id: &str) -> Option<&EntitySnapshot> {
-        match (
-            self.combat_for(id).and_then(|sync| sync.record()),
-            self.reader.sheet(id),
-        ) {
-            (Some(live), Some(saved)) if saved.source.fetched_at > live.source.fetched_at => {
-                Some(saved)
-            }
-            (live, saved) => live.or(saved),
-        }
-    }
-
     /// A read of the party is running. The rail shows a spinner beside Connected.
     pub fn busy(&self) -> bool {
         self.reader.loading()
@@ -199,29 +186,9 @@ impl Party {
         rested
     }
 
-    /// A sheet read outside the reader (a sync's read, the read after a rest the DM sent):
-    /// the party's copy, the cache and the campaign's copy take it. It gets here on the frame's
-    /// thread. With the same sheet, only its age changes, and that is not worth a write to disk.
-    pub fn take_read(&mut self, record: EntitySnapshot) {
-        let id = record.source.character_id.clone();
-        // A worker may have saved a different sheet without publishing
-        // its answer yet. In that case restore the disk copy as well.
-        let raced = self.reader.supersede(&id);
-        let same = self
-            .reader
-            .sheets
-            .get(&id)
-            .is_some_and(|old| old.source.content_hash == record.source.content_hash);
-        if raced || !same {
-            if let Some(scope) = self.reader.local_scope() {
-                let saved = crate::hermetic::character_cache()
-                    .and_then(|cache| cache.save(scope, &record))
-                    .map(|_| ());
-                self.reader.stored(Stored::Sheet(id.clone()), saved);
-            }
-            self.reader.save_campaign_copy(&id, &record);
-        }
-        self.reader.accept_live(record);
+    /// Deliver the confirmed sheet to its owner before updating the editors.
+    pub fn take_read(&mut self, record: impl Into<Arc<EntitySnapshot>>) {
+        self.reader.take_read(record.into());
         self.refresh_sheet_names();
     }
 
@@ -529,7 +496,7 @@ impl Party {
         match glances
             .iter()
             .filter(|g| !g.by_hand)
-            .filter_map(|g| self.most_recent_sheet(&g.id))
+            .filter_map(|g| self.sheet(&g.id))
             .min_by_key(|record| record.source.fetched_at)
         {
             Some(oldest) => {

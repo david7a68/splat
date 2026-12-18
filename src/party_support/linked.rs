@@ -240,13 +240,13 @@ impl Party {
                 self.sync_stopped = false;
                 if self.stopping.is_none() && ((visible && chosen) || sync.has_work()) {
                     let id = owner.character.to_string();
-                    if sync.tick(ctx, session.clone(), &owner.campaign.to_string(), &id) {
-                        rested.push(id.clone());
+                    let confirmed =
+                        sync.tick(ctx, session.clone(), &owner.campaign.to_string(), &id);
+                    if confirmed.long_rest {
+                        rested.push(id);
                     }
-                    if std::mem::take(&mut sync.updated)
-                        && let Some(record) = sync.record()
-                    {
-                        reads.push(record.clone());
+                    if let Some(record) = confirmed.sheet {
+                        reads.push(record);
                     }
                 }
             }
