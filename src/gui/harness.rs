@@ -1074,6 +1074,36 @@ impl Shell {
         self.has_text(|text| text == words)
     }
 
+    /// Require a text run, even when the same words appear in several places.
+    #[track_caller]
+    pub(crate) fn expect_words(&mut self, words: &str) {
+        assert!(
+            self.shows_text(words),
+            "missing text {words:?} among {:?}",
+            self.visible_words().collect::<Vec<_>>()
+        );
+    }
+
+    #[track_caller]
+    pub(crate) fn expect_contains(&mut self, words: &str) {
+        assert!(
+            self.has_text(|text| text.contains(words)),
+            "no text contains {words:?} among {:?}",
+            self.visible_words().collect::<Vec<_>>()
+        );
+    }
+
+    /// Keep the current frame for a workflow step repeated at several sizes.
+    #[track_caller]
+    pub(crate) fn capture_step(&mut self, name: &str) {
+        let size = self.size();
+        self.capture(&format!(
+            "{name}__{}x{}",
+            f32::from(size.width),
+            f32::from(size.height)
+        ));
+    }
+
     /// The copy receipt belongs to one row, even when other rows have the same commands.
     #[track_caller]
     pub(crate) fn expect_copied_on(&mut self, name: &str) {
@@ -1113,6 +1143,21 @@ impl Shell {
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
         self.own_frame();
         kit::probe::find(name)
+    }
+
+    /// A named target can appear more than once. Only locating a specific one needs bounds.
+    #[track_caller]
+    pub(crate) fn expect_target(&mut self, name: &str, reason: &str) {
+        assert!(
+            self.has_target(name),
+            "{reason}: missing {name:?} among {:?}",
+            kit::probe::names()
+        );
+    }
+
+    #[track_caller]
+    pub(crate) fn expect_clipboard(&self, expected: &str, reason: &str) {
+        assert_eq!(self.clipboard_text().as_deref(), Some(expected), "{reason}");
     }
 
     #[track_caller]
