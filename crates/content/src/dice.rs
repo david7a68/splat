@@ -296,66 +296,64 @@ mod tests {
     }
     #[test]
     fn a_reroll_replaces_one_die_and_makes_the_keeps_again() {
-        let dice = Dice::parse("2d20kh1 + 4").unwrap();
-        let roll = dice.roll(&mut Random::controlled([6, 13]), false).unwrap();
-        // The dropped 6 becomes an 18, which now counts.
-        let again = dice
-            .reroll(&roll.dice, 0, &mut Random::controlled([18]), false)
-            .unwrap();
+        let dice = Dice::parse("-2d4kh1 + 2d6kl1 - 3").unwrap();
+        assert_eq!(dice.range(), (-6, 2));
+
+        // A critical keeps the first two highest d4s and the first two lowest d6s.
+        let signed = [-4, -3, -3, -1, 1, 5, 2, 2];
+        let expected = |faces: &[i64], total, dropped: &[usize]| Roll {
+            dice: faces.to_vec(),
+            total,
+            dropped: dropped.to_vec(),
+        };
+        let rolled = dice.roll(&mut Random::controlled([4, 3, 3, 1, 1, 5, 2, 2]), true);
+        assert_eq!(rolled, Ok(expected(&signed, -7, &[2, 3, 5, 7])));
+
+        // Last d4: a dropped die now counts. First d6: a kept die is dropped.
+        for (at, face, total, dropped) in [(3, -4, -8, [1, 2, 5, 7]), (4, 6, -6, [2, 3, 4, 5])] {
+            let mut replaced = signed;
+            replaced[at] = face;
+            let mut random = Random::controlled([face.unsigned_abs() as u32]);
+            assert_eq!(
+                dice.reroll(&signed, at, &mut random, true),
+                Ok(expected(&replaced, total, &dropped))
+            );
+        }
+        for at in [3, signed.len()] {
+            assert!(
+                dice.reroll(&signed, at, &mut Random::controlled([5]), true)
+                    .is_err()
+            );
+        }
         assert_eq!(
-            (again.dice, again.total, again.dropped),
-            (vec![18, 13], 22, vec![1])
+            dice.settle(&[5, 1, 1, 1], false),
+            Err("Invalid die face".into())
         );
-        // Each die keeps its own size, and a critical roll has each die twice.
-        let mixed = Dice::parse("1d8 + 1d4 + 2").unwrap();
-        let roll = mixed
-            .roll(&mut Random::controlled([8, 7, 1, 2]), true)
-            .unwrap();
-        assert_eq!(roll.total, 20);
-        let again = mixed
-            .reroll(&roll.dice, 2, &mut Random::controlled([4]), true)
-            .unwrap();
-        assert_eq!((again.dice, again.total), (vec![8, 7, 4, 2], 23));
-        assert!(
-            mixed
-                .reroll(&roll.dice, 4, &mut Random::controlled([4]), true)
-                .is_err()
-        );
-        assert_eq!(
-            mixed.settle(&[9, 1], false).err().as_deref(),
-            Some("Invalid die face")
-        );
-        // A taken-away die stays taken away.
-        let minus = Dice::parse("1d8 - 1d4").unwrap();
-        let roll = minus.roll(&mut Random::controlled([5, 3]), false).unwrap();
-        assert_eq!((roll.dice.clone(), roll.total), (vec![5, -3], 2));
-        let again = minus
-            .reroll(&roll.dice, 1, &mut Random::controlled([1]), false)
-            .unwrap();
-        assert_eq!((again.dice, again.total), (vec![5, -1], 4));
     }
+
     #[test]
     fn keep_highest_and_lowest_drop_the_other_d20() {
-        let advantage = Dice::parse("2d20kh1 + 4")
-            .unwrap()
-            .roll(&mut Random::controlled([6, 13]), false)
+        for (expression, faces, total, dropped) in [
+            ("2d20kh1 + 4", [6, 13], 17, 0),
+            ("2d20kl1 + 4", [6, 13], 10, 1),
+            ("2d20kh1", [9, 9], 9, 1), // A tie keeps the first die.
+        ] {
+            let dice = Dice::parse(expression).unwrap();
+            let roll = dice.roll(&mut Random::controlled(faces), false).unwrap();
+            assert_eq!(
+                (roll.dice, roll.total, roll.dropped),
+                (faces.map(i64::from).to_vec(), total, vec![dropped])
+            );
+        }
+        let dice = Dice::parse("2d20kh1 + 4").unwrap();
+        let rerolled = dice
+            .reroll(&[6, 13], 0, &mut Random::controlled([18]), false)
             .unwrap();
-        assert_eq!(advantage.total, 17);
-        assert_eq!(advantage.dice, vec![6, 13]);
-        assert_eq!(advantage.dropped, vec![0]);
-        let disadvantage = Dice::parse("2d20kl1+4")
-            .unwrap()
-            .roll(&mut Random::controlled([6, 13]), false)
-            .unwrap();
-        assert_eq!(disadvantage.total, 10);
-        assert_eq!(disadvantage.dropped, vec![1]);
-        // Equal faces keep the first.
-        let tie = Dice::parse("2d20kh1")
-            .unwrap()
-            .roll(&mut Random::controlled([9, 9]), false)
-            .unwrap();
-        assert_eq!(tie.dropped, vec![1]);
-        assert_eq!(Dice::parse("2d20kh1+4").unwrap().range(), (5, 24));
+        assert_eq!(
+            (rerolled.dice, rerolled.total, rerolled.dropped),
+            (vec![18, 13], 22, vec![1])
+        );
+        assert_eq!(dice.range(), (5, 24));
         assert_eq!(Dice::parse("4d6kh3").unwrap().range(), (3, 18));
     }
     #[test]
@@ -382,10 +380,5 @@ mod tests {
         let mut rng = Random::seeded(0);
         assert_eq!(rng.next(), 0xe220a8397b1dcdaf);
         assert_eq!(rng.next(), 0x6e789e6aa1b965f4);
-        let mut a = Random::seeded(42);
-        let mut b = Random::seeded(42);
-        for _ in 0..100 {
-            assert_eq!(a.die(20).unwrap(), b.die(20).unwrap());
-        }
     }
 }

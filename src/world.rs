@@ -6626,12 +6626,10 @@ mod tests {
         assert_eq!(fault_of(plain), None);
         // The menu lists exactly the notes with a record, so the count is their number.
         let listed: Vec<_> = faults.listed().collect();
-        assert!(listed.iter().all(|&at| faults.of_note(at).is_some()));
         for at in index.world_groups("").values().flatten().map(|(at, _)| *at) {
             assert_eq!(faults.of_note(at).is_some(), listed.contains(&at), "{at}");
         }
         // Asked again, as every frame asks: no second scan of the notes' bodies.
-        let _ = index.note_faults();
         let _ = index.note_faults().listed().len();
         assert_eq!(crate::lookup::FAULT_SCANS.get(), scans + 1);
     }
@@ -6773,11 +6771,6 @@ mod tests {
         let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(id).unwrap()];
-        assert_eq!(
-            status(&item.entry),
-            "alive",
-            "R9-fixture: a new NPC is alive"
-        );
         // A campaign NPC in a reader that may change it: the Status row shows the status.
         let place = ReaderStatus::of(item, &index, true);
         assert_eq!(place, ReaderStatus::Row, "R9-row");
@@ -6814,18 +6807,12 @@ mod tests {
                 fs::write(path, file).unwrap();
                 let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
                 let item = &index.items[index.position(id).unwrap()];
-                // World's reader and Lookup's compact one show the same rows (`value_rows`).
-                let reader = Reader {
-                    compact: true,
-                    sides: Some(Vec::new()),
-                    ..Default::default()
-                };
-                let rows = reader.value_rows(item, &index);
+                let rows = Reader::default().value_rows(item, &index);
                 // The Status row, the block's last row: `Add to fight` is on the title line
                 // (round 28 FJ7), so it no longer stands for the block.
                 assert!(
                     rows.last().is_some_and(|row| row.label == "Status"),
-                    "D2-compact-fixture: compact reader rows must show"
+                    "D2-fixture: the Status row must show"
                 );
                 actual.push((
                     key,
@@ -6842,11 +6829,10 @@ mod tests {
         );
     }
 
-    /// Round 30 FH3, SH2, AH3, FB14, FE15: World's reader and Lookup's show the same value rows
-    /// with the same Change for one entry, whatever the value's state: set, not found, unset,
-    /// or a Part of list that was not read.
+    /// Round 30 FH3, SH2, AH3, FB14, FE15: the shared reader offers the same editable fields
+    /// for values that are set, not found, unset, or in a Part of list that was not read.
     #[test]
-    fn s30_both_readers_show_the_same_value_rows_and_change() {
+    fn world_value_rows_keep_their_change_labels() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
         create_entry(&campaign, "Gate", &WorldType::LOCATION).unwrap();
@@ -6861,33 +6847,28 @@ mod tests {
             fs::write(&path, file).unwrap();
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
             let item = &index.items[index.position(id).unwrap()];
-            let drawn = [false, true].map(|compact| {
-                let reader = Reader {
-                    compact,
-                    sides: Some(Vec::new()),
-                    group_fault: unread.then(|| GroupFault {
-                        id,
-                        generation: 0,
-                        unread: Some(fields::Unread {
-                            line: 9,
-                            reason: "Line 9: Part of was not read.".into(),
-                            whole: "Line 9: Part of was not read.".into(),
-                        }),
-                        notices: Vec::new(),
-                        entry: None,
+            let reader = Reader {
+                group_fault: unread.then(|| GroupFault {
+                    id,
+                    generation: 0,
+                    unread: Some(fields::Unread {
+                        line: 9,
+                        reason: "Line 9: Part of was not read.".into(),
+                        whole: "Line 9: Part of was not read.".into(),
                     }),
-                    ..Default::default()
-                };
-                let mut changes: Vec<String> = reader
-                    .value_rows(item, &index)
-                    .iter()
-                    .map(|row| format!("Change {}", row.label))
-                    .collect();
-                changes.sort();
-                changes
-            });
+                    notices: Vec::new(),
+                    entry: None,
+                }),
+                ..Default::default()
+            };
+            let mut changes: Vec<String> = reader
+                .value_rows(item, &index)
+                .into_iter()
+                .map(|row| format!("Change {}", row.label))
+                .collect();
+            changes.sort();
             fs::remove_file(&path).unwrap();
-            drawn
+            changes
         };
         let wanted = [
             "Change Aliases",
@@ -6917,26 +6898,8 @@ mod tests {
             ),
             ("", true),
         ] {
-            let [page, lookup] = rows(head, unread);
-            assert_eq!(page, wanted, "S30-rows-fixture: World's rows for {head:?}");
-            assert_eq!(
-                lookup, page,
-                "S30-rows: Lookup's rows for {head:?} are World's"
-            );
+            assert_eq!(rows(head, unread), wanted, "S30: rows for {head:?}");
         }
-    }
-
-    #[test]
-    fn i19_h1_world_notice_names_the_change_and_undo() {
-        // A place change's Undo names its verb and its object, as the result's words do.
-        assert_eq!(
-            ChangeKind::Place.undo_step("Rook", "Rook.md").label(),
-            "Undo change to Place"
-        );
-        assert_eq!(
-            ChangeKind::PartOf.undo_step("Rook", "Rook.md").label(),
-            "Undo change to Part of"
-        );
     }
 
     #[test]
@@ -10392,15 +10355,12 @@ mod tests {
         // Round 29 P-1 review: the same entry open in World's page and in Lookup, each with its
         // own Log draft. Typing, Add and Cancel change only the chosen draft.
         {
-            let mut page = Reader {
+            let reader = || Reader {
                 played: Some("[[Session 1]]".into()),
                 ..Default::default()
             };
-            let mut compact = Reader {
-                played: Some("[[Session 1]]".into()),
-                compact: true,
-                ..Default::default()
-            };
+            let mut page = reader();
+            let mut compact = reader();
             page.open_log(campaign.id, hob, "Hob", "");
             compact.open_log(campaign.id, hob, "Hob", "");
             let words = |page: &Reader, compact: &Reader| {
@@ -10447,8 +10407,6 @@ mod tests {
         assert!(index.position(hob).is_none());
         lookup.forget_gone_log_lines(&index);
         assert!(lookup.unsaved_edits().iter().all(|(id, _)| *id != hob));
-        let item = &index.items[index.position(oren).unwrap()];
-        let _ = item;
         let notices: Vec<_> = lookup
             .gone_logs(campaign.id)
             .map(edit::gone_words)

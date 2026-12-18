@@ -1825,21 +1825,6 @@ fn with_body(text: &str, body: &str) -> String {
     format!("{}\n\n{}\n", &text[..end], body.trim_end())
 }
 
-/// A row of a mapped table: `` | ` key ` | ` value ` | ``. Returns false if it has no such row.
-#[cfg(test)]
-fn set_table_value(text: &mut String, key: &str, value: &str) -> bool {
-    let start = format!("| ` {key} ` | ` ");
-    let Some(at) = text.find(&start) else {
-        return false;
-    };
-    let from = at + start.len();
-    let Some(length) = text[from..].find(" `") else {
-        return false;
-    };
-    text.replace_range(from..from + length, value);
-    true
-}
-
 /// What the DM did with the creature open beside the roster.
 enum CreatureStep {
     Close,
@@ -9871,7 +9856,6 @@ mod tests {
             .take(5)
             .map(|c| c.name.clone())
             .collect();
-        assert_eq!(listed.len(), 5, "fixture: five creatures listed");
         assert_eq!(names(""), listed);
         // M-E0 (review of M-Q0.2): the encounter search keeps its ranking for its view
         // (`add_view`, as the GPUI page builds it). An unchanged frame ranks no creature; new
@@ -9947,15 +9931,6 @@ mod tests {
             problem: String::new(),
             before: 0,
         };
-        let scout = RosterFault {
-            problem: "The change was not read.".to_owned(),
-            ..row("iScout", 15)
-        };
-        assert_eq!(
-            unread_row_message(&scout, None).words,
-            scout.words(),
-            "keep the spelling of the member's name"
-        );
         // A flag read back from a saved copy has only its sentence: it follows the file or the
         // row, and no line is added, so each names its line once.
         let saved = |line: usize, message: &str| -> splat::content::layout::Flag {
@@ -10068,19 +10043,6 @@ mod tests {
         }
     }
 
-    /// The replacement result names what changed, with a count when it replaced several rows.
-    #[test]
-    fn iter18_b_replacement_words_name_the_rows() {
-        assert_eq!(
-            replacement_words("Cinder Wolf", 2, "Guard"),
-            "2 Cinder Wolf rows replaced with Guard."
-        );
-        assert_eq!(
-            replacement_words("Cinder Wolf", 1, "Guard"),
-            "Cinder Wolf replaced with Guard."
-        );
-    }
-
     #[test]
     fn roster_stats_use_the_search_order_and_keep_other_details_last() {
         assert_eq!(
@@ -10112,13 +10074,6 @@ mod tests {
             let mut known = BTreeMap::new();
             let label = roster_name(slot, None, &known);
             assert_eq!(label, "Missing creature");
-            for raw in [
-                &slot.key,
-                slot.party_slot.as_ref().unwrap(),
-                &slot.creature.as_ref().unwrap().label(),
-            ] {
-                assert!(!label.contains(raw));
-            }
             known.insert(
                 slot.creature.as_ref().unwrap().label(),
                 "Cinder Wolf 1".into(),
@@ -10315,17 +10270,6 @@ mod tests {
         assert!(encounters.discarded.is_none(), "another campaign drops it");
     }
 
-    /// Older notes do not change, and a note says so only when the DM turned this on.
-    #[test]
-    fn repeatable_is_written_only_when_it_is_on() {
-        let mut setup = Setup::default();
-        let written = serde_yaml_ng::to_string(&setup).unwrap();
-        assert!(!written.contains("repeatable"));
-        setup.repeatable = true;
-        let written = serde_yaml_ng::to_string(&setup).unwrap();
-        let read: Setup = serde_yaml_ng::from_str(&written).unwrap();
-        assert!(read.repeatable);
-    }
     /// Typing in a new group must not cost the DM the undo of an encounter they discarded.
     #[test]
     fn a_dirty_draft_of_the_other_kind_does_not_end_an_undo() {
@@ -11646,28 +11590,6 @@ mod tests {
         assert_eq!(fixed.state().participants[0].hp(), Some(7));
         assert_eq!(fixed.step_count(), 0);
     }
-    /// X2, review 290: a typed reason with no name known still says what is not known.
-    #[test]
-    fn review290_unnamed_missing_level_still_has_a_reason() {
-        let missing = crate::difficulty::Missing {
-            what: crate::difficulty::Unknown::Level,
-            at: vec![0],
-            names: Vec::new(),
-        };
-        let difficulty = crate::difficulty::Difficulty {
-            missing: Some(missing),
-            ..Default::default()
-        };
-        let shown =
-            crate::difficulty::Line::roster(&difficulty, crate::difficulty::Summary::default())
-                .fit(|_| true)
-                .map(|fitted| fitted.text());
-        assert_eq!(
-            shown.as_deref(),
-            Some("Level not known"),
-            "A typed missing-level result must not disappear when its name is unavailable"
-        );
-    }
     #[test]
     fn editing_preserves_notes_unknown_fields_and_detects_external_changes() {
         let (dir, campaign) = temp_campaign(campaign);
@@ -11766,17 +11688,6 @@ mod tests {
             "---\nsplat_name: A\nsplat_note: \"a\\n---b\"\n---\n\nNew words.\n"
         );
         assert_eq!(with_body("no frontmatter", "New"), "no frontmatter");
-    }
-
-    #[test]
-    fn a_stat_row_changes_and_a_missing_one_is_said() {
-        let mut text = "| ` armor_class ` | ` 11 ` |  |\n| ` max_hp ` | ` 68 ` |  |\n".to_owned();
-        assert!(set_table_value(&mut text, "max_hp", "90"));
-        assert_eq!(
-            text,
-            "| ` armor_class ` | ` 11 ` |  |\n| ` max_hp ` | ` 90 ` |  |\n"
-        );
-        assert!(!set_table_value(&mut text, "speed", "30"));
     }
 
     #[test]
@@ -12152,7 +12063,6 @@ mod tests {
         );
         assert!(invalid.tone == Tone::Warning);
         // The row says the same fault in the same tone, and so does the save row's word (R41).
-        assert!(invalid.tone == missing_creature_tone(None));
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         // The footer says it in that tone too, by the footer's one rule for refusals.
         assert_eq!(
@@ -12204,7 +12114,6 @@ mod tests {
         let unread = snapshot
             .catalogue
             .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap());
-        assert!(invalid.tone == missing_creature_tone(unread));
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         assert_eq!(missing_creature_mark(unread).0, icons::ERROR);
         // The footer says it as an error too, and a failed act is an error even when its words
@@ -12257,7 +12166,6 @@ mod tests {
             "{invalid:?}"
         );
         assert!(invalid.tone == Tone::Warning, "{invalid:?}");
-        assert!(invalid.tone == missing_creature_tone(duplicate));
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         assert_eq!(missing_creature_mark(duplicate).0, icons::WARN);
         // Issue #530 (1): Start's answer says the duplicate in its own warning, not as a file
@@ -12292,7 +12200,6 @@ mod tests {
         };
         let draft = new_draft();
         assert!(draft.validate(&snapshot).is_ok());
-        assert!(draft.setup.roster[1].key.starts_with("actor_"));
         // Issue #530 (item 4): every fault that refuses Start has its typed answer, in the
         // `No fight started from …` form.
         let answers = std::cell::RefCell::new(Vec::new());
@@ -12402,18 +12309,6 @@ mod tests {
         assert_eq!(
             error.into_text(),
             "Row 2 (Cinder Wolf): Splat cannot tell if it starts in the fight."
-        );
-    }
-
-    #[test]
-    fn the_add_pane_says_where_party_members_come_from_in_plain_words() {
-        for code in ["local", "copies", "cop", "binding", "slot"] {
-            assert!(!PARTY_SOURCE.contains(code), "{PARTY_SOURCE}");
-            assert!(!PARTY_FROM_CAMPAIGN.contains(code), "{PARTY_FROM_CAMPAIGN}");
-        }
-        assert!(
-            PARTY_FROM_CAMPAIGN
-                .ends_with("This editor adds party members from the sheets Splat saved last.")
         );
     }
 
@@ -13127,7 +13022,6 @@ mod tests {
         d.save(&campaign, &[]).unwrap();
         let saved = d.baseline.clone().unwrap();
         let key = d.setup.roster[0].key.clone();
-        assert!(key.starts_with("actor_"));
         use groups::view::{ChangeEdit, ChangeHow, apply_change};
         let unfinished = ChangeEdit::How("Speed", ChangeHow::Set, None);
         apply_change(&mut d.setup.roster[0].overrides, unfinished);

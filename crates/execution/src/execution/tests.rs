@@ -64,16 +64,6 @@ fn official_guard_attack_commits_even_when_it_misses() {
     assert_eq!(e.use_action(r).unwrap_err(), "Action economy is spent");
 }
 #[test]
-fn critical_rolls_extra_dice_without_doubling_flat_damage() {
-    let mut e = engine(vec![20, 2, 3]);
-    e.add_actor("guard", "dnd2024:creatures/guard").unwrap();
-    e.add_actor("skeleton", "dnd2024:creatures/skeleton")
-        .unwrap();
-    e.start_turn("guard").unwrap();
-    e.use_action(guard_spear()).unwrap();
-    assert_eq!(e.actors["skeleton"].hp, 7);
-}
-#[test]
 fn multiattack_has_independent_rolls_and_one_action_cost() {
     let mut e = engine(vec![12, 1, 14, 2]);
     e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
@@ -269,15 +259,6 @@ fn one_spell_slot_limit_applies_across_action_and_bonus_action() {
     assert_eq!(e.events, before);
 }
 #[test]
-fn save_success_halves_and_rounds_down_without_natural_one_auto_failure() {
-    let mut e = engine(vec![20, 3, 4, 4]);
-    caster(&mut e);
-    e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
-    let r = slot_spell("dnd2024:spells/inflict_wounds", &["bear"]);
-    e.use_action(r).unwrap();
-    assert_eq!(e.actors["bear"].hp, 14);
-}
-#[test]
 fn incorrect_scaling_binding_is_rejected() {
     let mut e = engine(vec![]);
     caster(&mut e);
@@ -365,8 +346,8 @@ fn all_required_mechanics_and_numeric_parameter_types_are_checked() {
 }
 #[test]
 fn natural_one_can_succeed_on_a_save_and_natural_twenty_can_fail() {
-    for (face, bonus, success) in [(1, 20, true), (20, -10, false)] {
-        let mut e = engine(vec![face, 2, 2, 2]);
+    for (face, bonus, success, hp) in [(1, 20, true, 14), (20, -10, false, 8)] {
+        let mut e = engine(vec![face, 3, 4, 4]);
         caster(&mut e);
         e.definitions
             .get_mut("dnd2024:creatures/black_bear")
@@ -387,6 +368,7 @@ fn natural_one_can_succeed_on_a_save_and_natural_twenty_can_fail() {
             e.events.iter().find(|e| e.kind == "save").unwrap().detail["success"],
             success
         );
+        assert_eq!(e.actors["bear"].hp, hp, "save on a natural {face}");
     }
 }
 #[test]

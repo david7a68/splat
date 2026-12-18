@@ -74,31 +74,6 @@ fn damaged_frontmatter_with_splat_like_keys_is_reported() {
 }
 
 #[test]
-fn directory_keeps_readable_entries_skips_hidden_files_and_names_unreadable_notes() {
-    let temp = tempfile::tempdir().unwrap();
-    let wolf = note("wolf", "creature", "splat_creature: {}", "Wolf");
-    std::fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-    for hidden in [".trash", ".stversions"] {
-        std::fs::create_dir(temp.path().join(hidden)).unwrap();
-        std::fs::write(temp.path().join(hidden).join("Wolf.md"), &wolf).unwrap();
-    }
-    std::fs::write(temp.path().join("Latin.md"), [0xff, 0xfe]).unwrap();
-    // A folder must read an outside edit even if this path was just checked
-    // when generating a sheet.
-    let checked = Entry::parse_generated("Wolf.md", &format!("{wolf}\nEarlier pack.")).unwrap();
-    let (entries, errors) = read_directory(temp.path()).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].id, checked.id);
-    assert_eq!(
-        entries[0].body,
-        Entry::parse("Wolf.md", &wolf).unwrap().body
-    );
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].path, "Latin.md");
-    assert!(errors[0].message.contains("UTF-8"));
-}
-
-#[test]
 fn reads_all_seventeen_design_notes_together() {
     let root =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("docs/design/examples");
@@ -146,8 +121,9 @@ fn preserves_unknown_properties_and_body_without_writes() {
 #[test]
 fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
     let temp = tempfile::tempdir().unwrap();
+    let unread = "Latin.md";
     let mut expected = Vec::new();
-    let mut broken = Vec::new();
+    let mut broken = vec![unread.to_owned()];
     for i in 0..64 {
         let path = format!("{i:02}.md");
         let raw = if i % 7 == 0 {
@@ -160,6 +136,12 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
         };
         std::fs::write(temp.path().join(path), raw).unwrap();
     }
+    for hidden in [".trash", ".stversions"] {
+        let folder = temp.path().join(hidden);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::copy(temp.path().join("01.md"), folder.join("01.md")).unwrap();
+    }
+    std::fs::write(temp.path().join(unread), [0xff, 0xfe]).unwrap();
     std::fs::write(temp.path().join("ordinary.md"), "# Ordinary note").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(temp.path().join("01.md"), temp.path().join("link.md")).unwrap();
@@ -173,6 +155,7 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
             errors.iter().map(|e| &e.path).collect::<Vec<_>>(),
             broken.iter().collect::<Vec<_>>()
         );
+        assert!(errors[0].message.contains("UTF-8"));
     }
     let changed = note(
         "replacement",
@@ -248,7 +231,7 @@ fn copy_origins_may_be_unavailable_but_must_be_valid_references() {
     let copy = parse(
         "copy",
         "item",
-        "splat_item: {}\nsplat_origin: {key: 'test:removed'}",
+        "splat_item: {}\nsplat_origin: {key: 'test:removed'}\nsplat_optional: [{key: 'test:uninstalled'}]\nexternal_metadata: {id: not-a-uuid}",
         "",
     );
     assert!(validate(&[copy]).errors.is_empty());
@@ -350,7 +333,7 @@ fn verifies_separate_item_pools_and_rejects_unknown_or_overfull_pools() {
 #[test]
 fn rejects_cross_setup_cycles_and_even_empty_tables_with_dual_authority() {
     let item = parse("pack", "item", "splat_item: {containment: {}}", "");
-    let setup = parse(
+    let mut setup = parse(
         "setup",
         "container",
         "splat_item: {key: 'test:pack'}",
@@ -362,7 +345,6 @@ fn rejects_cross_setup_cycles_and_even_empty_tables_with_dual_authority() {
             .iter()
             .any(|e| e.message.contains("cycle"))
     );
-    let mut setup = setup;
     setup.inventory.clear();
     let actor = parse(
         "actor",
@@ -376,17 +358,6 @@ fn rejects_cross_setup_cycles_and_even_empty_tables_with_dual_authority() {
             .iter()
             .any(|e| e.message.contains("cannot merge"))
     );
-}
-
-#[test]
-fn allows_missing_optional_dependencies_and_ignores_non_splat_metadata() {
-    let entry = parse(
-        "a",
-        "item",
-        "splat_item: {}\nsplat_optional: [{key: 'test:uninstalled'}]\nexternal_metadata: {id: not-a-uuid}",
-        "",
-    );
-    assert!(validate(&[entry]).errors.is_empty());
 }
 
 #[test]
@@ -627,19 +598,6 @@ columns:
 "#;
     let e = parse("nested", "rule", "", body);
     assert_eq!(field(&e.fields,"splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {groups: [{name: winter, spells: [{spell: {key: 'test:spells/ice'}}]}, {name: summer}]}").unwrap());
-}
-
-#[test]
-fn a_file_replaced_during_a_load_is_not_a_failed_load() {
-    let temp = tempfile::tempdir().unwrap();
-    let gone = temp.path().join("gone.md.tmp");
-    assert_eq!(unless_vanished(std::fs::read(&gone)), Ok(None));
-    assert_eq!(
-        unless_vanished(std::fs::read(temp.path().join("gone.md.tmp/inside"))),
-        Ok(None)
-    );
-    // A directory read as a file is a real failure.
-    assert!(unless_vanished(std::fs::read(temp.path())).is_err());
 }
 
 #[test]

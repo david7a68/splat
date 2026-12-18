@@ -73,6 +73,15 @@ fn png(pixels: &RgbaImage) -> Vec<u8> {
     bytes
 }
 
+// A scene contains tile ids from the atlas used to paint it. Attach the
+// renderer before settling the frame, while GPUI can still repaint it.
+fn prepare_pixels(window: &mut gpui::Window, first_read: bool) {
+    let attached = window
+        .ensure_headless_renderer(super::renderer::current)
+        .expect("a headless renderer for the capture");
+    assert_eq!(attached, first_read, "attach only on the first pixel read");
+}
+
 impl Shell {
     pub(super) fn prepare_layout(&mut self, name: &str) -> String {
         self.settle();
@@ -91,6 +100,12 @@ impl Shell {
 
     /// Inspect pixels without saving a review image or flushing pending edits.
     pub(crate) fn screenshot(&mut self) -> RgbaImage {
+        let first_read = self.profile.image_reads == 0;
+        self.cx
+            .update_window(self.window, |_, window, _| {
+                prepare_pixels(window, first_read)
+            })
+            .expect("the window");
         self.after_action();
         self.render_pixels("screenshot")
     }
@@ -142,31 +157,32 @@ impl Shell {
     fn capture_frame(&mut self, name: &str, needs_pixels: bool) -> Option<RgbaImage> {
         layout::reserve(name);
         layout::begin();
-        // The test clock holds autosaves. A capture shows the saved state.
-        // Failed writes still wait for the DM's retry.
-        self.update(|root, _, cx| {
+        let render = needs_pixels || *MODE == Mode::Review;
+        let first_read = self.profile.image_reads == 0;
+        self.update(|root, window, cx| {
+            if render {
+                prepare_pixels(window, first_read);
+            }
+            // The test clock holds autosaves. A capture shows the saved state.
+            // Failed writes still wait for the DM's retry.
             root.app.sessions.save_pending();
             root.app.timeline.save_pending();
             root.app.world_notes.texts().save_pending();
             cx.notify();
         });
-        let image = match *MODE {
-            Mode::Review => {
-                let image = self.render_pixels(name);
-                let started = profile::start();
-                let bytes = png(&image);
-                self.profile.encode_us += profile::micros(started);
-                self.profile.png_bytes += bytes.len();
-                self.profile.pngs += 1;
-                let started = profile::start();
-                create_output(&format!("{name}.png"))
-                    .write_all(&bytes)
-                    .unwrap_or_else(|error| panic!("{name}: could not save capture: {error}"));
-                self.profile.write_us += profile::micros(started);
-                Some(image)
-            }
-            Mode::Fast => needs_pixels.then(|| self.render_pixels(name)),
-        };
+        let image = render.then(|| self.render_pixels(name));
+        if let (Mode::Review, Some(image)) = (*MODE, &image) {
+            let started = profile::start();
+            let bytes = png(image);
+            self.profile.encode_us += profile::micros(started);
+            self.profile.png_bytes += bytes.len();
+            self.profile.pngs += 1;
+            let started = profile::start();
+            create_output(&format!("{name}.png"))
+                .write_all(&bytes)
+                .unwrap_or_else(|error| panic!("{name}: could not save capture: {error}"));
+            self.profile.write_us += profile::micros(started);
+        }
         record(name);
         image
     }

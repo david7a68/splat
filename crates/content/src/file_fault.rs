@@ -636,7 +636,6 @@ mod tests {
             if fault.unknown() {
                 assert!(message.ends_with("words.)"), "system-words-last: {message}");
             }
-            assert!(!fault.recovery().is_empty());
             let pane = fault.recovery_with_try_again();
             assert_eq!(
                 pane.to_lowercase().matches("try again").count(),

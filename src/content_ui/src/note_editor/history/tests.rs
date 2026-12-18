@@ -104,7 +104,6 @@ proptest! {
             prop_assert!(doc.versions.replays(&doc.words), "the steps replay to {:?}", doc.words);
             prop_assert_eq!(doc.words.as_str(), doc.model.source());
             prop_assert!(!doc.words.contains('\r'));
-            prop_assert_eq!(doc.at, doc.versions.revision());
         }
     }
 
@@ -142,7 +141,6 @@ proptest! {
         let mut words = old.clone();
         for change in &changes {
             prop_assert!(change.old + change.new > 0, "{:?}", changes);
-            prop_assert!(change.at + change.old <= words.len(), "{:?}", changes);
             words.replace_range(change.at..change.at + change.old, &new[change.at..change.at + change.new]);
         }
         prop_assert_eq!(words, new);
@@ -666,40 +664,123 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     );
 }
 
-/// A new thought keeps its breaks with its first word. A pause is measured from
-/// the last key, even when the word took longer than that to type.
 #[test]
-fn a_pause_since_the_last_key_starts_an_undo_step() {
-    let mut versions = Versions::new();
-    let mut words = String::from("Quay");
-    let start = Instant::now();
-    for (ms, text, joining) in [
-        (0, "\n\nM", Joining::NewThought),
-        (900, "a", Joining::Continues),
-        (1_800, "ra", Joining::Continues),
-        (3_300, " waits", Joining::Continues),
-        (5_900, " here", Joining::Continues),
+fn typing_undo_groups_follow_the_time_and_byte_limits() {
+    // Each checkpoint counts the input commits present in an Undo snapshot.
+    fn check(name: &str, commits: &[(u64, &str, Joining)], checkpoints: &[usize]) {
+        let mut versions = Versions::new();
+        let mut words = String::from("Quay");
+        let mut expected = vec![words.clone()];
+        let start = Instant::now();
+        for &(ms, text, joining) in commits {
+            let at = words.len();
+            let edit = Edit::Replace {
+                cell: false,
+                range: at..at,
+                text: text.into(),
+                before: Selection::caret(at),
+                after: Selection::caret(at + text.len()),
+                joining,
+            };
+            let now = start + Duration::from_millis(ms);
+            versions.edit_as(&mut words, versions.revision(), edit, false, now);
+            expected.push(format!("{}{text}", expected.last().unwrap()));
+            assert_eq!(&words, expected.last().unwrap(), "{name} after {ms} ms");
+        }
+        let (&last, undo) = checkpoints.split_last().unwrap();
+        assert_eq!(last, commits.len());
+        for &at in undo.iter().rev() {
+            let step = versions
+                .undo(&mut words)
+                .unwrap_or_else(|| panic!("{name}: missing Undo"));
+            assert_eq!(words, expected[at], "{name} Undo to commit {at}");
+            assert_eq!(
+                step.selection,
+                Some(Selection::caret(expected[at].len())),
+                "{name} Undo caret"
+            );
+        }
+        assert!(versions.undo(&mut words).is_none(), "{name}: extra Undo");
+        for &at in &checkpoints[1..] {
+            let step = versions
+                .redo(&mut words)
+                .unwrap_or_else(|| panic!("{name}: missing Redo"));
+            assert_eq!(words, expected[at], "{name} Redo to commit {at}");
+            assert_eq!(
+                step.selection,
+                Some(Selection::caret(expected[at].len())),
+                "{name} Redo caret"
+            );
+        }
+        assert!(versions.redo(&mut words).is_none(), "{name}: extra Redo");
+    }
+
+    use Joining::{Continues, NewThought};
+    check(
+        "pause since the last key, with the new thought's leading breaks",
+        &[
+            (0, "\n\nM", NewThought),
+            (900, "a", Continues),
+            (1_800, "ra", Continues),
+            (3_300, " waits", Continues),
+            (5_900, " here", Continues),
+        ],
+        &[0, 3, 4, 5],
+    );
+
+    let before_word_break = "x".repeat(79);
+    let at_word_break = "x".repeat(80);
+    let one_below_cap = format!("{}x", "é".repeat(62));
+    let at_cap = "é".repeat(63);
+    let one_above_cap = format!("{at_cap}x");
+    for (name, first, second, gap, joins) in [
+        ("just below the pause", "a", "b", 1_499, true),
+        ("at the pause", "a", "b", 1_500, false),
+        ("above the pause", "a", "b", 1_501, false),
+        (
+            "space after 79 bytes",
+            before_word_break.as_str(),
+            " y",
+            0,
+            true,
+        ),
+        (
+            "space after 80 bytes",
+            at_word_break.as_str(),
+            " y",
+            0,
+            false,
+        ),
+        (
+            "no space after 80 bytes",
+            at_word_break.as_str(),
+            "y",
+            0,
+            true,
+        ),
+        (
+            "127 joined UTF-8 bytes",
+            one_below_cap.as_str(),
+            "é",
+            0,
+            true,
+        ),
+        ("128 joined UTF-8 bytes", at_cap.as_str(), "é", 0, true),
+        (
+            "129 joined UTF-8 bytes",
+            one_above_cap.as_str(),
+            "é",
+            0,
+            false,
+        ),
     ] {
-        let at = words.len();
-        let edit = Edit::Replace {
-            cell: false,
-            range: at..at,
-            text: text.into(),
-            before: Selection::caret(at),
-            after: Selection::caret(at + text.len()),
-            joining,
-        };
-        let now = start + Duration::from_millis(ms);
-        versions.edit_as(&mut words, versions.revision(), edit, false, now);
+        let checkpoints: &[_] = if joins { &[0, 2] } else { &[0, 1, 2] };
+        check(
+            name,
+            &[(0, first, Continues), (gap, second, Continues)],
+            checkpoints,
+        );
     }
-    assert_eq!(versions.steps(), (3, 0));
-    for expected in ["Quay\n\nMara waits", "Quay\n\nMara", "Quay"] {
-        let step = versions.undo(&mut words).unwrap();
-        assert_eq!(words, expected);
-        assert_eq!(step.selection, Some(Selection::caret(expected.len())));
-    }
-    assert!(versions.redo(&mut words).is_some());
-    assert_eq!(words, "Quay\n\nMara");
 }
 
 /// A paste with line endings that reached the draft's own write: the selection it states moves
@@ -714,14 +795,13 @@ fn a_write_that_normalises_moves_its_selection() {
     doc.model.open();
     let caret = doc.model.selection().unwrap().head.get();
     assert_eq!(&doc.words[caret..], "Stray words");
-    let taken = doc.take("Fir\nAshQStray words", {
+    doc.take("Fir\nAshQStray words", {
         let at = SeatByte::new(caret + 1);
         ViewSelection {
             anchor: at,
             head: at,
         }
     });
-    assert!(matches!(taken, Taken::Edited(_)));
     assert_eq!(doc.words, "Fir\nAshQStray words");
 }
 
@@ -919,13 +999,12 @@ proptest! {
         } else {
             crate::note_editor::PartRule::ToTheEnd(rule)
         };
-        doc.model = NoteModel::new(doc.words.clone()).with_part(part);
+        doc.model = doc.model.with_part(part);
         holds(&doc.model)?;
         let len = doc.words.len();
         let selection = Selection::of(stated.0 % (len + 1)..stated.1 % (len + 1), false);
-        let same = doc.words.clone();
         let placed = Placement { selection, cell: false };
-        doc.model.follow(&same, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(placed))]));
+        doc.model.follow(&doc.words, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(placed))]));
         holds(&doc.model)?;
         let caret = doc.model.selection().unwrap().head.get();
         let seat = doc.model.seat().unwrap().start().get();

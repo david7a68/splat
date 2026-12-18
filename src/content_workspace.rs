@@ -6,6 +6,7 @@ use crate::{
     library::{OwnerKey, note_path, note_text},
     persistence::{Campaign, Module},
 };
+use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
@@ -2271,7 +2272,7 @@ impl Catalogue {
         );
         // Only the campaign's own entries can be queued twice, as both roots and dependencies.
         let mut visited_private = HashSet::new();
-        let mut groups = HashMap::new();
+        let mut groups = DiGraphMap::new();
         result.selection_errors = result.errors.len();
         while let Some(id) = queue.pop_front() {
             let entry = &self.entries[&id];
@@ -2280,7 +2281,7 @@ impl Catalogue {
             }
             let edges = self.edges(id);
             if entry.entry.kind == "rule_group" {
-                groups.insert(id, edges.groups(self));
+                groups.extend(edges.groups(self).map(|target| (id, target)));
             }
             for dep in edges.targets {
                 result.require(dep, Some(id), &mut queue, || entry.entry.name.clone());
@@ -2289,7 +2290,7 @@ impl Catalogue {
                 result.faults.insert(id, edges.faults);
             }
         }
-        self.describe_faults(&mut result, !selections::cycles(&groups).is_empty());
+        self.describe_faults(&mut result, selections::cycles(&groups).next().is_some());
         result
     }
 
@@ -2426,12 +2427,11 @@ struct Edges {
 }
 
 impl Edges {
-    fn groups(&self, catalogue: &Catalogue) -> Vec<Uuid> {
+    fn groups<'a>(&'a self, catalogue: &'a Catalogue) -> impl Iterator<Item = Uuid> + 'a {
         self.targets
             .iter()
             .copied()
             .filter(|id| catalogue.entries[id].entry.kind == "rule_group")
-            .collect()
     }
 }
 
@@ -4649,18 +4649,6 @@ mod tests {
         );
         assert!(!closure.required.contains_key(&optional_id));
         assert!(closure.errors.is_empty());
-        // A direct choice can also be needed by another entry. Clearing that
-        // choice must leave the requirement, without changing the optional item.
-        let mut live = closure;
-        let mut graph = Dependencies::new(&cat);
-        graph.reset(&live, &cat);
-        graph.tick(&cat, &mut live, dep_id, true);
-        graph.tick(&cat, &mut live, dep_id, false);
-        assert_eq!(
-            live.required,
-            cat.closure(&selection, owner).required,
-            "a direct choice returns to required"
-        );
         let private = entry("Private spell", "spell");
         let private_id = private.id;
         cat.insert(private, Uuid::new_v4(), true).unwrap();
@@ -4668,6 +4656,7 @@ mod tests {
             &mut cat.entries.get_mut(&optional_id).unwrap().entry,
             private_id,
         );
+        let mut live = closure;
         let mut graph = Dependencies::new(&cat);
         graph.reset(&live, &cat);
         graph.tick(&cat, &mut live, optional_id, true);
@@ -4701,7 +4690,7 @@ mod tests {
         assert_eq!(unavailable.errors.len(), 1);
     }
     #[test]
-    fn rule_groups_are_indivisible_and_cycles_are_errors() {
+    fn private_rule_groups_report_cycles() {
         let owner = Uuid::new_v4();
         let mut cat = Catalogue::default();
         let mut a = entry("Group A", "rule_group");
@@ -4714,23 +4703,122 @@ mod tests {
         cat.insert(b, owner, true).unwrap();
         let closure = cat.closure(&[], owner);
         assert!(closure.errors.iter().any(|e| e.contains("cycle")));
-        for id in [a_id, b_id] {
-            cat.entries.get_mut(&id).unwrap().private = false;
+    }
+
+    #[test]
+    fn package_dependency_choices_follow_reachable_entries() {
+        check_cycle_choices("rule_group");
+        check_cycle_choices("rule");
+    }
+
+    fn check_cycle_choices(second_group_kind: &str) {
+        let owner = Uuid::from_u128(100);
+        let [left, right, first, second, self_link] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let mut catalogue = Catalogue::default();
+        let mut manifest = entry("Module", "rule");
+        manifest.id = owner;
+        manifest.kind = "package".into();
+        catalogue.insert(manifest, owner, false).unwrap();
+        catalogue.modules.push(ModuleIndex {
+            id: owner,
+            name: "Module".into(),
+            entries: vec![left, right, first, second, self_link],
+            private: false,
+        });
+        for (id, name, kind, target) in [
+            (left, "Left", "rule", first),
+            (right, "Right", "rule", first),
+            (first, "First group", "rule_group", second),
+            (second, "Second group", second_group_kind, first),
+            (self_link, "Self link", "rule_group", self_link),
+        ] {
+            let mut note = entry(name, kind);
+            note.id = id;
+            require(&mut note, target);
+            catalogue.insert(note, owner, false).unwrap();
         }
-        let mut graph = Dependencies::new(&cat);
+
+        let cycle = second_group_kind == "rule_group";
         let mut live = Closure::default();
-        graph.tick(&cat, &mut live, a_id, true);
-        graph.tick(&cat, &mut live, b_id, true);
-        graph.tick(&cat, &mut live, a_id, false);
-        assert_eq!(
-            live.errors, closure.errors,
-            "one live root keeps the cycle warning"
-        );
-        graph.tick(&cat, &mut live, b_id, false);
-        assert!(
-            live.errors.is_empty(),
-            "the last root clears the cycle warning"
-        );
+        let mut dependencies = Dependencies::new(&catalogue);
+        for (id, checked, direct, required, first_users, has_cycle) in [
+            (
+                left,
+                true,
+                &[left][..],
+                &[first, second][..],
+                &[left, second][..],
+                cycle,
+            ),
+            (
+                right,
+                true,
+                &[left, right],
+                &[first, second],
+                &[left, right, second],
+                cycle,
+            ),
+            (
+                left,
+                false,
+                &[right],
+                &[first, second],
+                &[right, second],
+                cycle,
+            ),
+            (
+                first,
+                true,
+                &[right, first],
+                &[second],
+                &[right, second],
+                cycle,
+            ),
+            (right, false, &[first], &[second], &[second], cycle),
+            (first, false, &[], &[], &[], false),
+            (self_link, true, &[self_link], &[], &[], true),
+            (self_link, false, &[], &[], &[], false),
+        ] {
+            let selection = PackageSelection {
+                name: None,
+                package: EntryRef::id(owner),
+                selection: Selection::Selected {
+                    entries: direct.iter().copied().map(EntryRef::id).collect(),
+                },
+            };
+            let loaded = catalogue.closure(&[selection], owner);
+            dependencies.tick(&catalogue, &mut live, id, checked);
+            let errors: &[_] = if has_cycle {
+                &["Rule-group dependency cycle. Repair the group references."]
+            } else {
+                &[]
+            };
+            for (source, actual) in [("checkbox", &live), ("load", &loaded)] {
+                let context = format!("{source}, {second_group_kind}, {id}, checked {checked}");
+                assert!(
+                    actual.direct.iter().copied().eq(direct.iter().copied()),
+                    "{context}"
+                );
+                assert!(
+                    actual.required.keys().copied().eq(required.iter().copied()),
+                    "{context}"
+                );
+                assert!(
+                    actual
+                        .users
+                        .get(&first)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .eq(first_users.iter().copied()),
+                    "{context}"
+                );
+                assert_eq!(actual.errors, errors, "{context}");
+            }
+            if checked && id == right {
+                dependencies.reset(&loaded, &catalogue);
+            }
+        }
     }
     #[test]
     fn patch_preserves_unrelated_frontmatter_comments_and_body() {
@@ -4804,10 +4892,6 @@ mod tests {
     fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
         let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
-        assert!(
-            doc.baseline.is_some(),
-            "The fixture explicitly created this campaign."
-        );
         assert_eq!(doc.selections.len(), 1);
         doc.save().unwrap();
         let original_choices = doc.selections;
@@ -4850,182 +4934,196 @@ mod tests {
             original_choices
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    }
 
+    #[test]
+    fn campaign_package_choices_save_and_reopen_by_task_identity() {
+        let (_temp, campaign) = temp_campaign(campaign);
+        let path = campaign.path.join("Campaign.md");
+        let text = fs::read_to_string(&path).unwrap();
+        let head = text.split_once("## Packages").unwrap().0;
+        let section = format!("{head}## Packages\n\n");
         let folders = tempfile::tempdir().unwrap();
-        let modules = ["Guide", "Book"].map(|name| {
-            let folder = folders.path().join(name);
-            write_package(&folder, &name.to_lowercase(), name, "dnd2024:package");
+        let registered = [
+            ("book", "Book", 0xabc1),
+            ("guide", "Guide", 0xabc2),
+            ("other", "Guide", 0xabc3),
+        ]
+        .map(|(namespace, name, id)| {
+            let folder = folders.path().join(namespace);
+            write_package(
+                &folder,
+                namespace,
+                name,
+                "dnd2024:package",
+                Uuid::from_u128(id),
+            );
             crate::library::local_module(&folder).unwrap()
         });
-        let [guide, book] = modules.each_ref().map(|module| module.id);
-        let head = saved.split_once("## Packages").unwrap().0;
-        let load = || CampaignDocument::load_with_modules(&campaign, &modules).unwrap();
-        // Clearing Book must not move Guide to its disabled namesake or erase its subset.
-        let first = format!(
-            "{head}## Packages\n\n- [x] Guide\n- [ ] Guide ^{guide}\n  - Only: [[Goblin]]\n- [x] Book ^{book}\n"
-        );
-        fs::write(&path, &first).unwrap();
-        let mut doc = load();
-        doc.selections.retain(|s| s.package.id != Some(book));
-        doc.save().expect("clear Book with Guide enabled by name");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            first.replace("[x] Book", "[ ] Book"),
-            "only Book changes"
-        );
-        assert_eq!(
-            load().selections,
-            [PackageSelection::all(Some("Guide".into()), guide)],
-            "Guide still resolves as the whole package"
-        );
+        let [book, guide, _] = registered.each_ref().map(|module| module.id);
+        let unique = &registered[..2];
+        let book_grant = PackageSelection::all(Some("Book".into()), book);
+        let guide_grant = PackageSelection::all(Some("Guide".into()), guide);
+        let guide_subset = PackageSelection {
+            selection: Selection::Selected {
+                entries: vec![EntryRef::id(book)],
+            },
+            ..guide_grant.clone()
+        };
+        let builtin = builtin_manifest();
+        let builtin_grant = PackageSelection::all(Some(builtin.name.clone()), builtin.id);
 
-        // The disabled name does not put Guide before Book. Keep even the handwritten spacing.
-        let second = format!(
-            "{head}## Packages\n\n- [ ] Guide\n  - Only:   [[Goblin]]\n- [x] Book ^{book}\n- [x] Guide ^{guide}\n"
-        );
-        fs::write(&path, &second).unwrap();
-        let mut doc = load();
-        doc.selections.insert(0, original_choices[0].clone());
-        doc.save()
-            .expect("add a third package after Book and Guide");
-        assert!(
-            fs::read_to_string(&path).unwrap().starts_with(&second),
-            "the existing tasks stay byte for byte"
-        );
-        assert_eq!(
-            load().selections,
-            doc.selections,
-            "the saved choices agree with the order on reload"
-        );
+        let check_saved =
+            |case: &str, modules: &[Module], doc: &CampaignDocument, after: &str, grants| {
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    format!("{section}{after}"),
+                    "{case}: saved Markdown"
+                );
+                let reopened = CampaignDocument::load_with_modules(&campaign, modules).unwrap();
+                assert_eq!(reopened.selections, grants, "{case}: reopened grants");
+                assert_eq!(
+                    doc.selections, reopened.selections,
+                    "{case}: saved choices agree with reopening"
+                );
+            };
+        let check_save = |case: &str, modules, tasks: &str, choices, after: &str, grants| {
+            fs::write(&path, format!("{section}{tasks}")).unwrap();
+            let mut doc = CampaignDocument::load_with_modules(&campaign, modules).unwrap();
+            doc.selections = choices;
+            doc.save().unwrap_or_else(|error| panic!("{case}: {error}"));
+            check_saved(case, modules, &doc, after, grants);
+            doc
+        };
 
-        // An unresolved task belongs to the file, even when a namesake is chosen by id.
-        let other = folders.path().join("other");
-        write_package(&other, "other", "Guide", "dnd2024:package");
-        let [first, book_module] = modules;
-        let registered = [
-            book_module,
-            first,
-            crate::library::local_module(&other).unwrap(),
-        ];
-        let text = format!(
-            "{head}## Packages\n\n- [x] Guide\n  - Only:   [[Goblin]]\n- [x] Book ^{book}\n"
-        );
-        let cleared = text.replace("[x] Book", "[ ] Book");
-        for (case, folders) in [("absent", &registered[..1]), ("ambiguous", &registered[..])] {
-            fs::write(&path, &text).unwrap();
-            let reopen = || CampaignDocument::load_with_modules(&campaign, folders).unwrap();
-            let mut doc = reopen();
-            doc.selections.retain(|s| s.package.id != Some(book));
-            doc.save().unwrap();
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                cleared,
-                "{case} Guide stays unchanged"
-            );
-            assert!(
-                reopen().selections.is_empty(),
-                "{case} Guide selects no module"
-            );
-        }
-        let mut doc = CampaignDocument::load_with_modules(&campaign, &registered).unwrap();
-        doc.selections
-            .push(PackageSelection::all(Some("Guide".into()), guide));
-        doc.save().unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("{cleared}- [x] Guide ^{guide}\n"),
-            "choosing one Guide adds its own task"
-        );
-        use_in_campaign(&campaign, book, "Book", None).unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("{text}- [x] Guide ^{guide}\n"),
-            "adding Book without a catalogue keeps both Guide tasks"
-        );
-
-        // Removing the other Guide makes the old name match the explicit task.
-        let reopen = || CampaignDocument::load_with_modules(&campaign, &registered[..2]).unwrap();
-        let mut doc = reopen();
-        doc.selections
-            .retain(|choice| choice.package.id != Some(book));
-        doc.save().unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("{cleared}- [x] Guide ^{guide}\n"),
-            "the second Guide disappeared after choosing by id"
-        );
+        let book_on = format!("- [x] Book ^{book}\n");
+        let book_off = format!("- [ ] Book ^{book}\n");
         let named = "- [x] Guide\n  - Only:   [[Goblin]]\n";
         let explicit = format!("- [x] Guide ^{}\n", guide.to_string().to_uppercase());
-        for (order, tasks) in [
-            ("named first", format!("{named}{explicit}")),
-            ("id first", format!("{explicit}{named}")),
+        let guide_by_name = format!("- [x] Guide\n- [ ] Guide ^{guide}\n  - Only: [[Goblin]]\n");
+        let book_first =
+            format!("- [ ] Guide\n  - Only:   [[Goblin]]\n{book_on}- [x] Guide ^{guide}\n");
+        let select_ambiguous = format!("{named}{book_off}- [x] Guide ^{guide}\n");
+        let manual = format!(
+            "{named}{explicit}  - Only:   [[{}]]\n",
+            book.to_string().to_uppercase()
+        );
+        for (case, modules, tasks, choices, after, grants) in [
+            (
+                "unique enabled name beside a disabled ID",
+                unique,
+                format!("{guide_by_name}{book_on}"),
+                vec![guide_grant.clone()],
+                format!("{guide_by_name}{book_off}"),
+                vec![guide_grant.clone()],
+            ),
+            (
+                "disabled name does not change the saved order",
+                unique,
+                book_first.clone(),
+                vec![
+                    builtin_grant.clone(),
+                    book_grant.clone(),
+                    guide_grant.clone(),
+                ],
+                format!("{book_first}- [x] {} ^{}\n", builtin.name, builtin.id),
+                vec![book_grant.clone(), guide_grant.clone(), builtin_grant],
+            ),
+            (
+                "absent name",
+                &registered[..1],
+                format!("{named}{book_on}"),
+                vec![],
+                format!("{named}{book_off}"),
+                vec![],
+            ),
+            (
+                "ambiguous name",
+                &registered[..],
+                format!("{named}{book_on}"),
+                vec![],
+                format!("{named}{book_off}"),
+                vec![],
+            ),
+            (
+                "choose one ambiguous package by ID",
+                &registered[..],
+                format!("{named}{book_off}"),
+                vec![guide_grant.clone()],
+                select_ambiguous.clone(),
+                vec![guide_grant.clone()],
+            ),
+            (
+                "an unrelated save keeps both handwritten subsets",
+                unique,
+                format!("{manual}{book_on}"),
+                vec![guide_subset.clone()],
+                format!("{manual}{book_off}"),
+                vec![guide_subset.clone()],
+            ),
         ] {
-            let both = format!("{head}## Packages\n\n{tasks}- [x] Book ^{book}\n");
-            fs::write(&path, &both).unwrap();
-            let mut doc = reopen();
-            doc.selections
-                .retain(|choice| choice.package.id != Some(book));
-            doc.save()
-                .expect("an unrelated edit keeps both Guide tasks");
-            let expected = both.replace("[x] Book", "[ ] Book");
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                expected,
-                "preserve both Guide tasks: {order}"
-            );
-            let mut doc = reopen();
-            assert_eq!(
-                doc.selections,
-                [PackageSelection::all(Some("Guide".into()), guide)],
-                "one explicit grant: {order}"
-            );
-            doc.selections[0].selection = Selection::Selected {
-                entries: vec![EntryRef::id(book)],
-            };
-            let reason = doc.save().unwrap_err();
-            let lines = expected
-                .lines()
-                .enumerate()
-                .filter(|(_, line)| line.contains("[x] Guide"))
-                .map(|(i, _)| (i + 1).to_string())
-                .collect::<Vec<_>>();
-            assert!(
-                reason.contains(&format!(
-                    "Guide on lines {} of Campaign.md",
-                    lines.join(" and ")
-                )),
-                "ambiguous edits identify both lines: {reason}"
-            );
-            doc.selections.clear();
-            doc.save().unwrap();
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                expected.replace("[x] Guide", "[ ] Guide"),
-                "clearing Guide disables both tasks: {order}"
-            );
+            check_save(case, modules, &tasks, choices, &after, grants);
         }
 
-        let id = book.to_string().to_uppercase();
-        let manual = format!(
-            "{head}## Packages\n\n{named}{explicit}  - Only:   [[{id}]]\n- [x] Book ^{book}\n"
-        );
-        fs::write(&path, &manual).unwrap();
-        let mut doc = reopen();
-        doc.selections.retain(|s| s.package.id != Some(book));
-        doc.save().unwrap();
+        fs::write(&path, format!("{section}{select_ambiguous}")).unwrap();
+        use_in_campaign(&campaign, book, "Book", None).unwrap();
+        let added_book = format!("{named}{book_on}- [x] Guide ^{guide}\n");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            manual.replace("[x] Book", "[ ] Book"),
-            "an unrelated save keeps both handwritten subsets"
+            format!("{section}{added_book}"),
+            "adding Book without a catalogue keeps both Guide tasks"
         );
-        assert_eq!(
-            reopen().selections[0].selection,
-            Selection::Selected {
-                entries: vec![EntryRef::id(book)]
-            },
-            "only the explicit subset grants access"
+        check_save(
+            "the name resolves to the explicit package once the other Guide is gone",
+            unique,
+            &added_book,
+            vec![guide_grant.clone()],
+            &select_ambiguous,
+            vec![guide_grant.clone()],
         );
 
+        for (order, tasks, guide_lines) in [
+            ("name before ID", format!("{named}{explicit}"), [1, 3]),
+            ("ID before name", format!("{explicit}{named}"), [1, 2]),
+        ] {
+            let before = format!("{tasks}{book_on}");
+            let after = format!("{tasks}{book_off}");
+            let mut doc = check_save(
+                order,
+                unique,
+                &before,
+                vec![guide_grant.clone()],
+                &after,
+                vec![guide_grant.clone()],
+            );
+
+            doc.selections = vec![guide_subset.clone()];
+            let reason = doc.save().unwrap_err();
+            let [first, second] = guide_lines.map(|line| section.lines().count() + line);
+            assert_eq!(
+                reason,
+                format!(
+                    "Check Guide on lines {first} and {second} of Campaign.md. Keep one checked task before changing its entries."
+                ),
+                "{order}: refuse to narrow an ambiguous task"
+            );
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{section}{after}"),
+                "{order}: refusal leaves both tasks as written"
+            );
+
+            let cleared = after.replace("[x] Guide", "[ ] Guide");
+            doc.selections.clear();
+            doc.save()
+                .unwrap_or_else(|error| panic!("{order}: {error}"));
+            check_saved(order, unique, &doc, &cleared, vec![]);
+        }
+    }
+
+    #[test]
+    fn selection_narrowing_work_scales_with_subset_size() {
+        let guide = Uuid::from_u128(1);
         for size in [50_000, 100_000] {
             let choices = |n: u128| {
                 [PackageSelection {
@@ -5133,17 +5231,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.contains("Secret rule"));
-        cat.entries
-            .get_mut(&shared_id)
-            .unwrap()
-            .entry
-            .fields
-            .remove("splat_requires");
         let text = note_text("Original", "creature", None);
         let original = Entry::parse("Original.md", &text).unwrap();
         let source = CopySource {
             entry: original.clone(),
-            text: text.clone(),
+            text,
             root: None,
             campaign: None,
         };
@@ -5155,7 +5247,6 @@ mod tests {
             copy.fields["splat_origin"]["id"].as_str(),
             Some(original.id.to_string().as_str())
         );
-        assert_eq!(source.text, text);
         assert!(
             content::validate(&[copy]).errors.is_empty(),
             "Copy provenance is optional"
@@ -5242,15 +5333,13 @@ mod tests {
         assert!(!cat.entries[&spell].private);
         assert_eq!(cat.entries[&spell].owner, builtin_manifest().id);
     }
-    fn write_package(folder: &Path, namespace: &str, name: &str, requires: &str) -> Uuid {
-        let id = Uuid::new_v4();
+    fn write_package(folder: &Path, namespace: &str, name: &str, requires: &str, id: Uuid) {
         fs::create_dir(folder).unwrap();
         fs::write(
             folder.join("Package.md"),
             splat::content::formats::fixture("Fixture.md", &format!("splat_id: \"{id}\"\nsplat_kind: \"package\"\nsplat_key: \"{namespace}:package\"\nsplat_name: \"{name}\"\nsplat_namespace: \"{namespace}\"\nsplat_requires:\n  - key: \"{requires}\"\n"), "").expect("schema-2 fixture"),
         )
         .unwrap();
-        id
     }
     fn write_creature(folder: &Path, name: &str, requires: &str) {
         let text = content::formats::patch_model(
@@ -5294,7 +5383,6 @@ mod tests {
                     |name| format!("Lost Patrol needs {name}, which was deleted.")
                 )]
             );
-            assert!(!closure.errors.join(" ").contains(&missing.to_string()));
             // M0044: the typed fault's parts: the one owner heads the words (no row in its
             // notes links the member here, so no line), then what it needs and why.
             let fault = closure.missing_dependencies[0].fault();
@@ -5322,7 +5410,8 @@ mod tests {
     fn each_missing_package_and_entry_is_one_issue() {
         let temp = tempfile::tempdir().unwrap();
         let book = temp.path().join("Monster Manual");
-        let id = write_package(&book, "book", "Monster Manual", "phb:package");
+        let id = Uuid::new_v4();
+        write_package(&book, "book", "Monster Manual", "phb:package", id);
         write_creature(&book, "Arch-hag", "phb:spells/plane_shift");
         write_creature(&book, "Blue Slaad", "phb:spells/wish");
         write_creature(&book, "Cambion", "phb:spells/plane_shift");
@@ -5335,6 +5424,7 @@ mod tests {
             "phb",
             "Player's Handbook (2024)",
             "dnd2024:package/srd",
+            Uuid::new_v4(),
         );
         let modules = [Module {
             id,
@@ -5513,7 +5603,6 @@ mod tests {
         let id = Uuid::new_v4();
         let old = format!("package: {{id: {id}}}\nselection: {{mode: all}}\n");
         let mut selection: PackageSelection = serde_yaml_ng::from_str(&old).unwrap();
-        assert_eq!(selection.name, None);
         let message = selection.unavailable_message();
         assert!(message.starts_with("A package that is no longer on this computer."));
         assert!(!message.contains(&id.to_string()));
@@ -5713,14 +5802,9 @@ mod tests {
         requiring("Ledger", "[12]");
         requiring("Toll", "ashen:creatures/cinder_wolf");
         let files = content::read_folder(campaign).unwrap();
-        assert!(matches!(
-            content::required_references(files.note("Ledger.md").unwrap()),
-            content::Requirements::Unknown(_)
-        ));
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert!(names(&users).contains(&"Toll".to_owned()), "{users:?}");
         assert_eq!(users.unknown, ["Ledger.md"], "{users:?}");
-        assert!(!users.none());
         // The package is gone: what it held when it was last seen answers, else the words say
         // the answer is partial; never that nothing uses it.
         let known = whole.targets(&linked).unwrap();

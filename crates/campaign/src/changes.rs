@@ -369,16 +369,15 @@ mod tests {
         );
 
         let seen = Seen::begin([(runs.as_path(), &ANY)]);
-        let open = Live::hold(open, Some(b"c"));
+        let _open = Live::hold(open, Some(b"c"));
         write(&runs.join("a.json"), Some(b"synced"), b"d");
         assert!(
             !seen.holds(),
             "a write over bytes the holder did not write is news"
         );
         let seen = Seen::begin([(runs.as_path(), &ANY)]);
-        let copy = Live::hold(runs.join("copy.json"), None);
+        let _copy = Live::hold(runs.join("copy.json"), None);
         write(&runs.join("copy.json"), None, b"e");
         assert!(!seen.holds(), "a file made where none was is news");
-        drop((open, copy));
     }
 }

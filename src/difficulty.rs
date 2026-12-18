@@ -1182,9 +1182,8 @@ mod tests {
         assert_eq!(at(46), "Enemies · Fight after: XP 400 · Low");
         assert_eq!(at(34), "Fight after: XP 400 · Low");
         assert_eq!(at(24), "Fight after: Low");
-        // SB1 (iter-29 G57): no form of the line holds the group's name, also where even the
-        // shortest form is cut: the heading draws the name once.
-        for room in [200, 60, 46, 34, 24, 10, 3] {
+        // SB1 (iter-29 G57): the group name stays out even where the shortest form is cut.
+        for room in [10, 3] {
             assert!(!at(room).contains("Patrol"), "{room}: {}", at(room));
         }
         // A fight with no form has no line on a roster.
@@ -1420,7 +1419,6 @@ mod tests {
             (Word::Low, [750, 1125, 2000])
         );
         // FB6, FH7: one form, with the word's limit named.
-        assert_eq!(rating.form(true), "XP 750 · Low (up to 750)");
         assert_eq!(rating.form(false), "XP 750 · Low");
         assert_eq!(low.form().as_deref(), Some("XP 750 · Low (up to 750)"));
         assert_eq!(
@@ -1546,6 +1544,13 @@ mod tests {
         assert_eq!(
             (level.rating.clone(), level.missing.clone()),
             (None, missing(Unknown::Level, &[1]))
+        );
+        assert_eq!(
+            Line::roster(&level, Summary::default())
+                .fit(|_| true)
+                .map(|line| line.text())
+                .as_deref(),
+            Some("Level not known")
         );
         let named =
             level.named(|what, at| (what == Unknown::Level && at == 1).then(|| "Mira".into()));

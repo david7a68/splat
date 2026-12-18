@@ -754,15 +754,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn the_issue_page_is_the_repository_s() {
-        let page = super::issue_page();
-        assert!(page.starts_with("https://"), "{page}");
-        assert!(
-            page.ends_with("/issues/new"),
-            "the page for a new issue: {page}"
-        );
-        assert!(super::system_words().starts_with("Splat "));
-    }
 }

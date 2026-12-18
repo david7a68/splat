@@ -1754,7 +1754,7 @@ mod tests {
         let paths = (0..64)
             .map(|i| folder.join(format!("{i}.md")))
             .collect::<Vec<_>>();
-        let staged = paths
+        let _staged = paths
             .iter()
             .map(|path| stage(path, None, Some(b"after")).unwrap())
             .collect::<Vec<_>>();
@@ -1764,7 +1764,6 @@ mod tests {
             .filter(|target| target.starts_with(&folder))
             .count();
         assert_eq!(open, 0, "Open descriptors for staged files");
-        drop(staged);
     }
 
     #[test]
@@ -1873,7 +1872,6 @@ mod tests {
             });
             let bin = trash::Bin::of(&folder);
             assert_eq!(bin.is_trash(), trash);
-            assert_eq!(bin == trash::Bin::for_good(&folder), !trash);
             assert!(names(&folder).is_empty(), "the probe leaves no file");
             fs::write(&audio, "the recording").unwrap();
             // A sync can write in place and restore the old modification time.

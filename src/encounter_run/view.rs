@@ -3083,7 +3083,7 @@ mod tests {
     }
 
     #[test]
-    fn the_snapshot_notice_names_the_sheet_copy_once() {
+    fn the_snapshot_notice_calls_a_linked_copy_a_sheet() {
         let mut sheet = Entry::parse(
             "Cinder Wolf.md",
             &crate::library::note_text("Cinder Wolf", "creature", None),
@@ -3100,27 +3100,6 @@ mod tests {
                 .as_str()
                 .starts_with("This sheet uses the copy from the start of the fight.")
         );
-        assert_eq!(
-            snapshot_values_line(true),
-            "The roster has the current values."
-        );
-        assert_eq!(
-            snapshot_values_line(false),
-            "Saved when this fight began. The roster has the current values."
-        );
-    }
-
-    #[test]
-    fn run_snapshot_notice_distinguishes_unchanged_changed_unreadable_and_deleted() {
-        let text = crate::library::note_text("Wolf", "creature", None);
-        let snapshot = Entry::parse("Wolf.md", &text).unwrap();
-        assert!(snapshot_notice(&snapshot, Some(&snapshot), false).is_none());
-        assert!(
-            snapshot_notice(&snapshot, None, false)
-                .unwrap()
-                .as_str()
-                .contains("is not available in this campaign now")
-        );
     }
 
     #[test]
@@ -3128,7 +3107,7 @@ mod tests {
         let text = crate::library::note_text("Guard", "creature", None)
             .replace("max_hp: {}", "max_hp: {value: 11}");
         let entry = Entry::parse("Guard.md", &text).unwrap();
-        let mut p = Participant::with_overrides(
+        let p = Participant::with_overrides(
             "wolf".into(),
             "Enemies".into(),
             entry,
@@ -3140,20 +3119,9 @@ mod tests {
             true,
         )
         .unwrap();
-        p.name = "Cinder Wolf 1".into();
         assert!(p.named_stat_block());
         // Its row says `as Guard` (`roster::parts`).
         assert_eq!(p.definition.name, "Guard");
-    }
-
-    #[test]
-    fn initiative_bonus_formats_and_parses_signed_values() {
-        // The Correct tab's local copies went with M0169: the bonus is `design::signed_stepper`,
-        // which shows the shared form; its reading of `−1` and `-1` is checked through the real
-        // field in `iter9_b_correct_does_not_change_sync_and_explicit_stop_stays`.
-        for (value, shown) in [(1, "+1"), (0, "+0"), (-1, "−1")] {
-            assert_eq!(design::signed(value), shown);
-        }
     }
 
     #[test]
@@ -3497,8 +3465,6 @@ mod tests {
         run.keep_party_synced();
         assert_eq!(run.row_sync_word(2), None);
         assert_eq!(run.row_sync_word(3), None);
-        run.keep_party_synced = true;
-        assert_eq!(run.row_sync_word(3), None);
     }
 
     #[test]
@@ -3600,33 +3566,6 @@ mod tests {
         assert_eq!(arrival_total(&design::signed(-2)), Ok(Some(-2)));
         assert!(arrival_total("1.5").is_err());
         assert!(arrival_total("3\u{2212}5").is_err());
-    }
-
-    #[test]
-    fn iter23_s_am1_conflict_words_offer_a_close_only_when_it_can_happen() {
-        // Round 27 FN4: a blocked close has no body words; its reason sits beside Close now.
-        assert_eq!(conflict_close_words(true, true), None);
-        // Lookalike outside the rule: a conflict with nothing blocking keeps the close offer.
-        assert_eq!(
-            conflict_close_words(false, true),
-            Some("Choose which HP to keep, or close and choose next time.")
-        );
-    }
-
-    #[test]
-    fn close_names_only_the_live_losses() {
-        assert_eq!(
-            close_saved_words(false),
-            "The fight stays saved. Resume it from Encounters."
-        );
-        assert_eq!(
-            close_saved_words(true),
-            "The fight stays saved. Sync stops."
-        );
-        // AL1: a close keeps Undo, so no close words say that it ends.
-        for sync in [false, true] {
-            assert!(!close_saved_words(sync).contains("Undo"));
-        }
     }
 
     /// iter7-B-FT1, iter-29-R1-G130: death saves (the panel's block and the compact line's

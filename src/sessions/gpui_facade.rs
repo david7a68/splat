@@ -2,8 +2,8 @@
 //! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
-    AlertKind, Consent, DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT,
-    SessionAct, Sessions, Template, TemplateDelete, TemplateRead, View,
+    AlertKind, Consent, DraftState, Form, Note, Plan, ProcessingMove, ProcessingSettings,
+    RECORDED_CONTEXT, SessionAct, Sessions, Template, TemplateDelete, TemplateRead, View,
 };
 use super::{ProcessBlock, RecordingDestination, SettingsLink};
 use crate::design::outcome::{PaneFrame, Press, plain};
@@ -598,8 +598,7 @@ impl Sessions {
             made.set((models, rows + 1 + self.alerts.len()));
         });
         let live = self.live.as_ref().map(|live| live.session);
-        let job = self.job.as_ref().map(|(_, session)| *session);
-        let result = self.processed_session;
+        let job = self.processing.job().map(|(_, session)| session);
         let state = if live == Some(note.id) || job == Some(note.id) {
             self.rail_recording_status()
         } else {
@@ -631,25 +630,20 @@ impl Sessions {
                     })
                 })
         };
-        let warned = state.is_none() && result == Some(note.id) && self.job_warned;
-        let clean = state.is_none() && result == Some(note.id) && !warned;
-        let state = if warned {
-            Some(super::RecordingStatus::one(crate::design::Status {
-                word: "Processed",
-                ..super::processed_warning()
-            }))
-        } else if clean {
-            Some(super::RecordingStatus::one(super::processed_clean()))
-        } else {
-            state
-        };
-        let spoken = if warned {
-            Some(super::processed_warning().word.to_owned())
-        } else if clean {
-            Some(super::processed_clean().word.to_owned())
-        } else {
-            None
-        };
+        let result = self
+            .processing
+            .completed()
+            .filter(|result| state.is_none() && result.session == note.id)
+            .map(super::CompletedProcessing::status);
+        let spoken = result.as_ref().map(|status| status.word.to_owned());
+        let state = state.or_else(|| {
+            result.map(|status| {
+                super::RecordingStatus::one(crate::design::Status {
+                    word: "Processed",
+                    ..status
+                })
+            })
+        });
         ListRow {
             id: note.id,
             title: note.label(),
@@ -3800,8 +3794,8 @@ impl Sessions {
                     }
                 });
                 let job_here = self
-                    .job
-                    .as_ref()
+                    .processing
+                    .job()
                     .filter(|(job, _)| job.recording == recording.path);
                 let stored = &recording.status;
                 let missing_input = settings.input_missing()
@@ -4079,7 +4073,7 @@ impl Sessions {
             RecordingAct::Read(made) => self.open_reading(&recording, made_of(made), None),
             RecordingAct::AgainNotNow => self.confirm_again = None,
             RecordingAct::Cancel => {
-                if let Some((job, _)) = &self.job {
+                if let Some((job, _)) = self.processing.job() {
                     job.cancel();
                 }
             }
@@ -4339,14 +4333,11 @@ impl Sessions {
             return;
         }
         self.reading = None;
-        if self.processed_recording.as_deref() == Some(path.as_path()) {
-            self.processed_session = None;
-            self.processed_recording = None;
-            self.job_done = false;
-            self.job_warned = false;
-        }
         // The words name what became of each file: what went, what stayed and why.
         let deleted = crate::sessions::delete_recording(&shown);
+        if deleted.summary_removed {
+            self.move_processing(ProcessingMove::SummaryRemoved(&path));
+        }
         if deleted.stopped.is_none() && matches!(path.try_exists(), Ok(false)) {
             self.clear_retry(&path);
         }

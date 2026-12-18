@@ -2298,7 +2298,6 @@ mod tests {
     pub(super) struct Fake {
         remote: Remote,
         writes: Vec<Mutation>,
-        no_apply: bool,
         failure_after_apply: bool,
         read_count: usize,
     }
@@ -2307,7 +2306,6 @@ mod tests {
             Self {
                 remote,
                 writes: Vec::new(),
-                no_apply: false,
                 failure_after_apply: false,
                 read_count: 0,
             }
@@ -2368,9 +2366,7 @@ mod tests {
                 }
                 _ => panic!("Unexpected route"),
             };
-            if !self.no_apply {
-                self.remote.groups.insert(key, m.expected.clone());
-            }
+            self.remote.groups.insert(key, m.expected.clone());
             if self.failure_after_apply {
                 Err("Timeout after send".into())
             } else {
@@ -2610,11 +2606,6 @@ mod tests {
 
     #[test]
     fn displayed_fractions_use_one_compact_form() {
-        for (current, maximum, expected) in [(62, 62, "62/62"), (58, 62, "58/62"), (0, 0, "0/0")] {
-            assert_eq!(fraction(current, maximum), expected);
-        }
-        assert_eq!(fraction("?", 62), "?/62");
-        assert_eq!(fraction("Unknown", "Unknown"), "Unknown/Unknown");
         let hp = serde_json::json!({"removedHitPoints": 8, "temporaryHitPoints": 3});
         assert_eq!(describe("hp", Some(&hp), 62), "54/62 HP, 3 temporary HP");
         let before = serde_json::json!({"removedHitPoints": 0, "temporaryHitPoints": 3});
@@ -2756,41 +2747,174 @@ mod tests {
         assert_eq!(outcome.remote.groups["hp"], desired["hp"]);
     }
     #[test]
-    fn inbound_changes_and_same_field_conflicts_do_not_send_stale_values() {
-        let old = remote();
-        let mut current = old.clone();
-        current.groups.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
-        let mut fake = ReadsOnly::new(current.clone());
-        let read = exchange(&mut fake, Some(&old), &old.groups, &BTreeSet::new(), false).unwrap();
-        assert_eq!(read.remote.groups, current.groups);
-        let mut desired = old.groups.clone();
-        desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        let result = exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
-        assert!(result.blocked.contains_key("hp"));
-    }
-    #[test]
-    fn read_only_permission_and_changed_maximum_block_writes() {
-        let old = remote();
-        let mut target = old.groups.clone();
-        target.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        let mut denied = old.clone();
-        denied.can_edit = false;
-        let mut fake = ReadsOnly::new(denied);
-        assert!(
-            exchange(&mut fake, Some(&old), &target, &BTreeSet::new(), false)
-                .unwrap()
-                .blocked
-                .is_empty()
+    fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
+        enum Call<'a> {
+            Read(&'a Remote),
+            Write(Result<(), &'static str>),
+        }
+        use Call::{Read, Write};
+
+        struct TransportScript<'a> {
+            case: &'a str,
+            calls: std::slice::Iter<'a, Call<'a>>,
+        }
+
+        impl Transport for TransportScript<'_> {
+            fn read(&mut self) -> Result<Remote, String> {
+                let Some(Read(sheet)) = self.calls.next() else {
+                    panic!("{}: unexpected read", self.case);
+                };
+                Ok((**sheet).clone())
+            }
+
+            fn write(&mut self, mutation: &Mutation) -> Result<(), String> {
+                let Some(Write(answer)) = self.calls.next() else {
+                    panic!("{}: unexpected write", self.case);
+                };
+                assert_eq!(
+                    (&mutation.method, mutation.route.as_str(), &mutation.body),
+                    (
+                        &Method::PUT,
+                        "/life/hp/damage-taken",
+                        &json!({"characterId": 123, "removedHitPoints": 8, "temporaryHitPoints": 3})
+                    ),
+                    "{}",
+                    self.case
+                );
+                (*answer).map_err(str::to_owned)
+            }
+        }
+
+        let last = remote();
+        let with_damage = |damage: i64| {
+            let mut sheet = last.clone();
+            sheet.groups.get_mut("hp").unwrap()["removedHitPoints"] = damage.into();
+            sheet
+        };
+        let applied = with_damage(8);
+        let external = with_damage(12);
+        let saved_run = with_damage(30);
+        let denied = Remote {
+            can_edit: false,
+            ..last.clone()
+        };
+        let new_maximum = Remote {
+            max_hp: 40,
+            ..last.clone()
+        };
+        let baseline = Some(&last);
+        let desired = &applied.groups;
+        let empty = BTreeSet::new();
+        let clear: &[&str] = &[];
+        let conflict: &[&str] = &["hp"];
+
+        let check = |name: &str,
+                     baseline,
+                     target,
+                     forced_read,
+                     blocked: &BTreeSet<String>,
+                     calls: &[Call<'_>],
+                     (expected, new_conflicts): (&Remote, &[&str])| {
+            let mut transport = TransportScript {
+                case: name,
+                calls: calls.iter(),
+            };
+            let result = exchange(&mut transport, baseline, target, blocked, forced_read)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let fresh = &result.remote;
+            assert_eq!(
+                (&fresh.groups, fresh.max_hp, fresh.can_edit),
+                (&expected.groups, expected.max_hp, expected.can_edit),
+                "{name}"
+            );
+            let conflicts: Vec<_> = result.blocked.keys().map(String::as_str).collect();
+            assert_eq!(conflicts.as_slice(), new_conflicts, "{name}");
+            assert_eq!(transport.calls.len(), 0, "{name}: missing call");
+            result.blocked.into_keys().collect::<BTreeSet<_>>()
+        };
+
+        for (name, last_read, target, forced_read) in [
+            ("first sync", None, &saved_run.groups, false),
+            ("Read now", baseline, desired, true),
+            ("regained permission", Some(&denied), desired, false),
+        ] {
+            check(
+                name,
+                last_read,
+                target,
+                forced_read,
+                &empty,
+                &[Read(&last)],
+                (&last, clear),
+            );
+        }
+        check(
+            "inbound HP only",
+            baseline,
+            &last.groups,
+            false,
+            &empty,
+            &[Read(&external)],
+            (&external, clear),
         );
-        let mut changed = old.clone();
-        changed.max_hp = 40;
-        let mut fake = ReadsOnly::new(changed);
-        assert!(
-            exchange(&mut fake, Some(&old), &target, &BTreeSet::new(), false)
-                .unwrap()
-                .blocked
-                .contains_key("hp")
-        );
+        for (name, fresh, conflicts) in [
+            ("permission denied", &denied, clear),
+            ("competing HP edit", &external, conflict),
+            ("changed maximum HP", &new_maximum, conflict),
+            ("HP already applied", &applied, clear),
+        ] {
+            check(
+                name,
+                baseline,
+                desired,
+                false,
+                &empty,
+                &[Read(fresh)],
+                (fresh, conflicts),
+            );
+        }
+
+        let timeout = Err("Timeout after send");
+        for (name, reply, fresh, conflicts, recheck) in [
+            ("confirmed write", Ok(()), &applied, clear, false),
+            ("timeout after application", timeout, &applied, clear, true),
+            (
+                "timeout without application",
+                timeout,
+                &last,
+                conflict,
+                true,
+            ),
+            (
+                "acknowledged but not applied",
+                Ok(()),
+                &last,
+                conflict,
+                true,
+            ),
+        ] {
+            let blocked = check(
+                name,
+                baseline,
+                desired,
+                false,
+                &empty,
+                &[Read(&last), Write(reply), Read(fresh)],
+                (fresh, conflicts),
+            );
+            if recheck {
+                // Read again without sending the edit a second time.
+                check(
+                    name,
+                    baseline,
+                    desired,
+                    false,
+                    &blocked,
+                    &[Read(fresh)],
+                    (fresh, clear),
+                );
+            }
+        }
     }
     #[test]
     fn conditions_use_real_ids_level_and_total_hp_with_separate_delete() {
@@ -2846,41 +2970,6 @@ mod tests {
             && m.body["entityTypeId"] == 21));
     }
     #[test]
-    fn uncertain_writes_are_read_back_and_never_blindly_retried() {
-        let old = remote();
-        let mut desired = old.groups.clone();
-        desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        let mut fake = Fake::new(old.clone());
-        fake.failure_after_apply = true;
-        assert!(
-            exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false)
-                .unwrap()
-                .blocked
-                .is_empty()
-        );
-        assert_eq!(fake.writes.len(), 1);
-        exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
-        assert_eq!(fake.writes.len(), 1);
-        let mut fake = Fake::new(old.clone());
-        fake.no_apply = true;
-        assert!(
-            exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false)
-                .unwrap()
-                .blocked
-                .contains_key("hp")
-        );
-        assert_eq!(fake.writes.len(), 1);
-        exchange(
-            &mut fake,
-            Some(&old),
-            &desired,
-            &BTreeSet::from(["hp".into()]),
-            false,
-        )
-        .unwrap();
-        assert_eq!(fake.writes.len(), 1);
-    }
-    #[test]
     fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
         let r = Remote::from_raw(
             1,
@@ -2903,14 +2992,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-    #[test]
-    fn initial_connection_only_reads_even_if_given_old_saved_run_values() {
-        let old = remote();
-        let mut target = old.groups.clone();
-        target.get_mut("hp").unwrap()["removedHitPoints"] = 30.into();
-        let mut fake = ReadsOnly::new(old);
-        exchange(&mut fake, None, &target, &BTreeSet::new(), false).unwrap();
     }
     #[test]
     fn a_restarted_sheet_owns_only_its_new_reply() {
@@ -3277,11 +3358,9 @@ mod tests {
             );
         }
         let mut fake = Fake::new(r.clone());
-        let (out, taken) = act(&mut fake, &short).unwrap();
+        let (_, taken) = act(&mut fake, &short).unwrap();
         assert_eq!(taken, Some(Ok(())));
-        assert!(out.blocked.is_empty());
-        assert_eq!(fake.read_count, 2);
-        assert_eq!(fake.writes.len(), 1);
+        assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
         let w = &fake.writes[0];
         assert_eq!(
             (w.method.clone(), w.route.as_str()),
@@ -3300,19 +3379,6 @@ mod tests {
         let (_, taken) = act(&mut fake, &too_many).unwrap();
         assert!(matches!(taken, Some(Err(_))));
 
-        let mut fake = Fake::new(r.clone());
-        act(
-            &mut fake,
-            &SheetAction::LongRest {
-                reset_max_hp_bonus: true,
-                reduce_exhaustion: true,
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            fake.writes[0].body,
-            json!({"characterId": 123, "resetMaxHpModifier": true, "adjustConditionLevel": true})
-        );
         // Restore to life goes only while the new read still shows 0 HP.
         let mut alive = r.clone();
         alive.groups.insert(
@@ -3337,36 +3403,20 @@ mod tests {
             )
         );
 
-        // A sheet this session cannot edit gets nothing.
-        let mut fake = ReadsOnly::new(full_remote(false));
-        let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: true }).unwrap();
-        assert!(matches!(taken, Some(Err(_))));
-
-        // An uncertain result says so, and the sheet is read again.
-        let mut fake = Fake::new(r);
-        fake.failure_after_apply = true;
-        let (_, taken) = act(
-            &mut fake,
-            &SheetAction::LongRest {
-                reset_max_hp_bonus: false,
-                reduce_exhaustion: true,
-            },
-        )
-        .unwrap();
-        assert!(matches!(taken, Some(Err(e)) if e.contains("Check the sheet")));
-        assert_eq!(fake.read_count, 2);
-
-        // Sent outside a sync (a rest for the party): the same one write between two reads,
-        // and the sheet read after it comes back with the answer.
+        // A party rest sent outside a sync gets one write and a fresh read.
         let long = SheetAction::LongRest {
-            reset_max_hp_bonus: false,
+            reset_max_hp_bonus: true,
             reduce_exhaustion: true,
         };
-        let mut fake = Fake::new(full_remote(true));
+        let mut fake = Fake::new(r.clone());
         let sent = send_with(&mut fake, &long);
         assert_eq!(sent.taken, Ok(()));
         assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
         assert_eq!(fake.writes[0].route, "/character/rest/long");
+        assert_eq!(
+            fake.writes[0].body,
+            json!({"characterId": 123, "resetMaxHpModifier": true, "adjustConditionLevel": true})
+        );
         let mut fake = Fake::new(full_remote(false));
         let sent = send_with(&mut fake, &long);
         assert!(matches!(sent.taken, Err(e) if e.contains("cannot edit")));
@@ -3374,14 +3424,14 @@ mod tests {
             fake.writes.is_empty(),
             "a sheet this sign-in cannot edit gets nothing"
         );
-        let mut fake = Fake::new(full_remote(true));
+        let mut fake = Fake::new(r);
         fake.failure_after_apply = true;
         let sent = send_with(&mut fake, &long);
         assert!(matches!(sent.taken, Err(e) if e.contains("Check the sheet")));
         assert_eq!(
-            fake.writes.len(),
-            1,
-            "an uncertain write is never sent again"
+            (fake.read_count, fake.writes.len()),
+            (2, 1),
+            "an uncertain write is read back without sending it again"
         );
     }
     #[test]

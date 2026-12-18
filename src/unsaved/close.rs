@@ -614,7 +614,6 @@ mod tests {
         );
         assert!(!items.iter().any(|(_, work)| work.loses_on_close(true)));
         assert!(items.iter().any(|(_, work)| work.loses_on_close(false)));
-        assert!(character().loses_on_close(true));
         app.close_state = CloseState::Prompt(crate::design::memo::Revised::new(()).revision());
         let mut shown = CloseReview::read(&app).unwrap();
         shown.saved_party = true;

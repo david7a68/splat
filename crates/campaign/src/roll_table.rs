@@ -559,3 +559,49 @@ pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, Rol
     }
     Ok(parsed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_dice_tables_cover_each_total_once_and_keep_source_rows() {
+        let rows = |ranges: &[&str]| {
+            std::iter::once("Roll")
+                .chain(ranges.iter().copied())
+                .enumerate()
+                .map(|(at, range)| vec![range.to_owned(), format!("Result {at}")])
+                .collect::<Vec<_>>()
+        };
+
+        // Two d4s give totals 2 through 8. The table puts those rows in another order.
+        let actual = table_rows_at("2d4", &rows(&["8", "4–5", "2-3", "6—7"])).unwrap();
+        let actual: Vec<_> = actual
+            .iter()
+            .map(|(at, row)| (*at, row.min, row.max, row.text.as_str()))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (3, 2, 3, "Result 3"),
+                (2, 4, 5, "Result 2"),
+                (4, 6, 7, "Result 4"),
+                (1, 8, 8, "Result 1"),
+            ]
+        );
+
+        for (case, ranges, fault) in [
+            ("gap", &["1–2", "4–6"][..], "needs a row for 3"),
+            ("overlap", &["1–3", "3–6"], "overlap at 3"),
+            ("reversed", &["1–0", "1–6"], "needs a row for 1"),
+            ("overshoot", &["1–7"], "stops at 7"),
+            ("short", &["1–5"], "stops at 5"),
+        ] {
+            let result = table_rows_at("1d6", &rows(ranges));
+            assert!(
+                result.as_ref().is_err_and(|why| why.contains(fault)),
+                "{case}: {result:?}"
+            );
+        }
+    }
+}

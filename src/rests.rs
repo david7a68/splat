@@ -1008,3 +1008,124 @@ impl crate::Splat {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Splat;
+    use crate::fixtures::{PLAIN_LAST, PLAIN_TONIGHT, RUN, Seed, World};
+    use crate::settings::Account;
+    use crate::test_support::sheets::HEROES;
+    use splat_party::party_sync::Member;
+
+    #[test]
+    fn rest_blockers_follow_the_target_and_play_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut app = World::build(root, &root.join("cache"), "rest-blockers", Seed::Plain)
+            .unwrap()
+            .app();
+        let ctx = StateContext::new();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.sessions.poll(&ctx, Some(&campaign), &mut app.timeline);
+        let note = |title| {
+            app.sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == title)
+                .unwrap()
+                .id
+        };
+        let (live, previous) = (note(PLAIN_TONIGHT), note(PLAIN_LAST));
+        app.sessions.open(live);
+        assert!(app.sessions.gv_start_play(live));
+
+        let [first, second, ..] = &HEROES;
+        for hero in [first, second] {
+            let sheet = hero.snapshot().unwrap();
+            app.party.reader.members.push(Member {
+                id: hero.id.to_owned(),
+                name: sheet.definition.splat_name.clone(),
+                level: Some(6),
+            });
+            app.party.take_read(sheet);
+        }
+        let connect = |app: &mut Splat, account| {
+            app.settings.simulate(account);
+            app.party.sync(&ctx, None, app.settings.login(), false);
+        };
+        let party = Who::Party;
+        let one = Who::One(first.id.to_owned());
+
+        let expect = |app: &mut Splat, state, party_tile, one_tile, plan| {
+            for (surface, actual, expected) in [
+                ("party tile", app.tile_rest_blocker(&party), party_tile),
+                ("one sheet tile", app.tile_rest_blocker(&one), one_tile),
+                ("session plan", app.plan_rest_blocker(), plan),
+            ] {
+                assert_eq!(actual.as_deref(), expected, "{state}, {surface}");
+            }
+        };
+
+        connect(&mut app, Account::NotConnected);
+        let offline = Some("Connect to D&D Beyond in Settings to send rests to the sheets.");
+        assert!(!app.rest_on_sheets(&party));
+        assert_eq!(app.rest_blocker(&party).as_deref(), offline);
+        expect(&mut app, "offline", None, offline, None);
+
+        connect(&mut app, Account::Connected);
+        assert!(app.rest_on_sheets(&party));
+        expect(&mut app, "ready", None, None, None);
+
+        app.party.reader.sheets.remove(first.id).unwrap();
+        let unread = Some("Brannoch Vale’s sheet: Splat has not read it yet.");
+        expect(&mut app, "unread sheet", None, unread, None);
+
+        app.party.take_read(first.snapshot().unwrap());
+        let pending = splat_party::combat_sync::send_once(
+            app.settings.campaign_session().1.unwrap(),
+            campaign.dndbeyond_campaign_id.clone().unwrap(),
+            first.id.to_owned(),
+            Rest::Short.action(),
+            ctx.waker(),
+        );
+        let owner = app.party_of().unwrap();
+        app.rests
+            .sending
+            .push((owner, first.id.to_owned(), pending));
+        let sending = Some("Wait for D&D Beyond to answer the last rest.");
+        expect(&mut app, "sending", sending, sending, sending);
+
+        app.rests.sending.clear();
+        app.sessions.open(previous);
+        let wrong_plan = Some("Open the session in play to rest the party.");
+        expect(
+            &mut app,
+            "previous session selected",
+            None,
+            None,
+            wrong_plan,
+        );
+
+        assert!(app.sessions.gv_end_play());
+        let no_play = Some("No session is being played.");
+        expect(&mut app, "not playing", no_play, None, wrong_plan);
+
+        app.sessions.open(live);
+        assert!(app.sessions.gv_start_play(live));
+        app.encounters
+            .refresh_now(&campaign, app.campaigns.modules());
+        let saved = app
+            .encounters
+            .saved_runs()
+            .iter()
+            .find(|run| run.encounter == RUN || run.label.contains(RUN))
+            .unwrap()
+            .path
+            .clone();
+        app.encounters.open_saved_run(&saved, &campaign);
+        connect(&mut app, Account::NotConnected);
+        let fight = Some("Close the open fight before a rest.");
+        expect(&mut app, "fight open and offline", fight, fight, fight);
+    }
+}

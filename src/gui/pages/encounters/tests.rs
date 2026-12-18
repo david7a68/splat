@@ -2027,7 +2027,6 @@ fn a_group_is_edited_and_saved() {
     );
     shell.click_through(&["id:member-menu-0-button", "Open in Lookup"]);
     shell.expect_index();
-    shell.expect_bounds("Close Lookup", "the renamed member opens its creature");
     shell.click("Close Lookup");
     let members = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
     assert!(

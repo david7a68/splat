@@ -245,39 +245,29 @@ mod tests {
         );
         let index = ArtIndex::load([root.path()]);
         assert!(index.creature_type("Beast").is_some());
-        assert!(index.creature_type("beast").is_some());
         assert_eq!(
             index.creature_type("fey"),
             Some(root.path().join("Types/fey.webp").as_path()),
             "a package key with capitals finds the type in any case"
         );
-        assert!(index.creature_type("Fey").is_some());
         assert!(index.creature_type("undead").is_none());
     }
 
     #[test]
-    fn a_package_without_art_adds_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        let mut index = ArtIndex::default();
-        index.add_package(root.path()).unwrap();
-        assert!(index.is_empty());
-    }
-
-    #[test]
     fn the_package_registered_first_wins() {
-        let art = r#"{"splat_art":1,"entries":{"a:b":"Art/b.webp"}}"#;
+        let art =
+            r#"{"splat_art":1,"entries":{"a:b":"Art/b.webp","a:missing":"Art/missing.webp"}}"#;
         let first = package(art, &["Art/b.webp"]);
         let second = package(art, &["Art/b.webp"]);
-        let index = ArtIndex::load([first.path(), second.path()]);
-        assert!(index.entry("a:b").unwrap().starts_with(first.path()));
-    }
-
-    #[test]
-    fn an_image_still_to_arrive_is_left_out() {
-        let root = package(r#"{"splat_art":1,"entries":{"a:b":"Art/b.webp"}}"#, &[]);
+        let empty = tempfile::tempdir().unwrap();
         let mut index = ArtIndex::default();
-        index.add_package(root.path()).unwrap();
-        assert_eq!(index.entry("a:b"), None);
+        index.add_package(empty.path()).unwrap();
+        assert!(index.is_empty());
+        for root in [first.path(), second.path()] {
+            index.add_package(root).unwrap();
+        }
+        assert!(index.entry("a:b").unwrap().starts_with(first.path()));
+        assert_eq!(index.entry("a:missing"), None);
     }
 
     #[test]
@@ -315,19 +305,18 @@ mod tests {
     }
 
     #[test]
-    fn a_note_with_no_json_block_is_an_error() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join(ART_FILE), "# Art\n").unwrap();
-        assert!(ArtIndex::default().add_package(root.path()).is_err());
-    }
-
-    #[test]
     fn refuses_bad_files_and_other_versions() {
-        for art in ["not json", r#"{"splat_art":2}"#, r#"{"entries":{}}"#] {
-            let root = package(art, &[]);
+        for note in [
+            "# Art\n",
+            "```json\nnot json\n```\n",
+            "```json\n{\"splat_art\":2}\n```\n",
+            "```json\n{\"entries\":{}}\n```\n",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            fs::write(root.path().join(ART_FILE), note).unwrap();
             assert!(
                 ArtIndex::default().add_package(root.path()).is_err(),
-                "{art}"
+                "{note}"
             );
         }
     }

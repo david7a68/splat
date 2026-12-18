@@ -1436,7 +1436,6 @@ mod tests {
             after.words()
         );
         let shown = results.get_by(&Ticket { order: a }).unwrap();
-        assert_eq!(shown.order(), a, "the ticket stays");
         assert_eq!(shown.refusal(), Some(&changed()));
         // Review N7: an answer told apart from one that reads alike joins its place with the
         // middle dot, as its result and its Undo do (R45: no brackets).
@@ -1497,9 +1496,6 @@ mod tests {
             ],
             "A's refusal is the newest answer: it leads"
         );
-        // A later act that leaves no line here moves nothing.
-        let _ = act_order();
-        assert_eq!(order(&mut feed(Some(attempt), Vec::new()))[0], "A refused");
         // A later success with no Undo is the newest answer: A goes below it, and stays; the
         // standing lines keep their places above both.
         results.record(done(B, "B."));

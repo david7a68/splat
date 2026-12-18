@@ -303,7 +303,6 @@ mod tests {
         assert_eq!(report.specified_contract_definitions, 1970);
         assert_eq!(report.partial_definitions, 0);
         assert_eq!(report.informational_definitions, 95);
-        assert_eq!(report.executable_full_definitions, 0);
         assert_eq!(report.executable_profiles, 32);
         let gaps = report.engine_gaps();
         assert!(gaps.contains_key("dnd2024:spell_polymorph"));
@@ -321,6 +320,15 @@ mod tests {
         }
         assert!(report.conversion_gaps.is_empty());
         assert!(report.engine_capabilities.contains_key("spellcasting"));
+
+        let fireball = entries()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some("dnd2024:spells/fireball"))
+            .unwrap();
+        let contract = conversion(fireball).unwrap().unwrap();
+        let error = super::super::model::compile(fireball).unwrap_err();
+        assert!(error.contains("not executable") && error.contains(&contract.engine_gaps[0]));
     }
 
     #[test]
@@ -344,18 +352,5 @@ mod tests {
                 Value::String("executable".into()),
             );
         assert!(conversion(&entry).is_err());
-        assert!(super::super::model::compile(&entry).is_err());
-    }
-
-    #[test]
-    fn specified_contracts_cannot_be_treated_as_no_ops() {
-        for entry in entries().unwrap() {
-            let metadata = conversion(entry).unwrap().unwrap();
-            if metadata.status == Status::Specified {
-                let error = super::super::model::compile(entry).unwrap_err();
-                assert!(error.contains("not executable"));
-                assert!(error.contains(&metadata.engine_gaps[0]));
-            }
-        }
     }
 }

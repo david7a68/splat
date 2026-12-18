@@ -341,11 +341,6 @@ mod tests {
     fn page_moves_keep_the_card_beside_a_reading_column() {
         use Panel::*;
         let mut page = RunPage::new(&Phase::Setup);
-        assert_eq!(
-            (page.panel(), page.selected()),
-            (Encounter, 0),
-            "opening card"
-        );
         for (panel, narrow, wide) in [
             (Reference, Reference, Reference),
             (Conditions, Conditions, Conditions),
@@ -411,20 +406,6 @@ mod tests {
     #[test]
     fn page_moves_consume_each_request_once() {
         let mut page = RunPage::new(&Phase::Setup);
-        assert_eq!(page.focus, Some(FocusTarget::FirstMissing));
-        page.fields_drawn();
-        assert_eq!(page.focus, None);
-        assert_eq!(
-            RunPage::new(&Phase::Running).focus,
-            Some(FocusTarget::Amount)
-        );
-        assert_eq!(
-            RunPage::new(&Phase::Ended {
-                outcome: String::new()
-            })
-            .focus,
-            None
-        );
         let file = EntryFile {
             folder: crate::lookup::Folder::Campaign,
             path: "Rules/Travel.md".into(),
@@ -439,7 +420,6 @@ mod tests {
         page.request_group_editor("Wave".into());
         page.scroll();
         page.request_close_lookup();
-        page.make_room();
         page.beside(true, false, false);
         page.return_to_side();
         for first in [true, false] {

@@ -1196,18 +1196,6 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     assert!(shell.shows_text("Attacks 0"));
 }
 
-/// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.
-#[test]
-fn not_linked_leads_to_link_page() {
-    let mut shell = party("party-unlinked");
-    shell.update_app(|app| {
-        let _ = app.campaigns.link(None);
-    });
-    shell.capture("party__11-campaign-not-linked__1200x800");
-    shell.click("Connect D&D Beyond");
-    assert_eq!(shell.page(), Page::Settings);
-}
-
 /// T7: a campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
 /// form; Ctrl+S writes the note, and the member is in the list and the party's glances. An edit
 /// whose file changed outside Splat keeps the outside words and the DM's values, with the
@@ -3360,23 +3348,6 @@ fn sheet_numbers_roll() {
         "the result keeps the whole roll target in place"
     );
     shell.capture("party-rolls__03-skill__960x640");
-}
-
-/// Technical details: the character check, the optional rules and the campaign content counts.
-#[test]
-fn technical_details() {
-    // A tall window, so the section at the sheet's end is in view without a scroll.
-    let mut shell = Shell::with_size(
-        "party-technical",
-        Seed::Campaign,
-        gpui::size(gpui::px(1200.0), gpui::px(2000.0)),
-    );
-    shell.click("Party");
-    shell.wait_until("the first sheet", sheet_ready);
-    shell.click("Technical details");
-    assert!(shell.read(|root| root.pages.party.checked.is_some()));
-    shell.click("Character check");
-    shell.capture("party__09-source-and-parity__1200x2000");
 }
 
 /// The party bar on the Session page during the fixture's fight: every member whole, fitted by

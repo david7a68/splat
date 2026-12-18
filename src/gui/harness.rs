@@ -450,8 +450,8 @@ impl Shell {
                 super::theme::family::UI,
             ),
         );
-        let mut cx =
-            HeadlessAppContext::with_platform(text_system, Arc::new(()), renderer::current);
+        // Only a window that reads pixels needs a renderer (see capture::prepare_pixels).
+        let mut cx = HeadlessAppContext::new(text_system);
         cx.update(super::init);
         let mut root = None;
         let handle = cx

@@ -312,127 +312,162 @@ mod tests {
             .collect()
     }
 
-    /// T6: a played encounter is retired (CONTEXT.md): it leaves Ready, and History keeps its
-    /// run. Keep in Ready brings it back.
     #[test]
-    fn an_ended_run_retires_its_encounter_unless_it_is_kept_in_ready() {
-        let mut templates = Templates::new(vec![template("Bridge"), template("Mill")]);
-        let runs = [run(&templates[0], Standing::Ended)];
-        let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(
-            ready_names(&page),
-            ["Mill"],
-            "a played encounter is retired"
-        );
-        assert_eq!(page.ended_count(), 1);
-        assert!(
-            page.history[0].runs[0].template.is_some(),
-            "History keeps it"
-        );
-        let mut kept = template("Bridge");
-        (kept.id, kept.path) = (templates[0].id, templates[0].path.clone());
-        kept.repeatable = true;
-        templates.put(kept);
-        let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(
-            ready_names(&page),
-            ["Bridge", "Mill"],
-            "Keep in Ready brings it back"
-        );
-    }
-
-    #[test]
-    fn an_unfinished_run_appears_only_in_progress() {
-        let templates = Templates::new(vec![template("Bridge")]);
-        let runs = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(page.in_progress.len(), 1);
-        assert!(page.ready.is_empty());
-    }
-
-    #[test]
-    fn a_repeatable_encounter_stays_ready() {
-        let mut road = template("Road");
-        road.repeatable = true;
-        let templates = Templates::new(vec![road]);
-        let runs = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &runs, None, &no_story());
-        assert_eq!(ready_names(&page), ["Road"]);
-        assert!(
-            page.ready[0].unfinished_run,
-            "starting again must be blocked"
-        );
-        assert_eq!(page.in_progress.len(), 1);
-    }
-
-    /// A new run is in no list yet. An ending, and its undo, show before the run closes.
-    #[test]
-    fn the_open_run_counts_as_it_is_now_and_not_as_its_file_says() {
-        let templates = Templates::new(vec![template("Bridge")]);
-        let saved = run(&templates[0], Standing::Ended);
-
-        let mut live = run(&templates[0], Standing::Unfinished);
-        live.id = saved.id;
-        live.path = saved.path.clone();
-        let runs = [saved];
-        let page = arrange(&templates, &runs, Some(&live), &no_story());
-        assert!(page.ready.is_empty(), "undo restores the unfinished run");
-        assert_eq!(page.ended_count(), 0);
-        assert_eq!(page.in_progress.len(), 1, "one row, not two");
-
-        let brand_new = run(&templates[0], Standing::Ended);
-        let page = arrange(&templates, &[], Some(&brand_new), &no_story());
-        assert!(page.ready.is_empty(), "it ended while open: it is retired");
-        assert!(page.in_progress.is_empty());
-        assert_eq!(page.ended_count(), 1);
-        assert_eq!(page.history[0].runs[0].run.id, brand_new.id);
-
-        let other = [run(&templates[0], Standing::Unfinished)];
-        let page = arrange(&templates, &other, Some(&brand_new), &no_story());
-        assert!(page.ready.is_empty(), "another run is still unfinished");
-        assert_eq!(page.in_progress[0].id, other[0].id);
-        assert_eq!(page.ended_count(), 1);
-
-        // #955 R7: the open run stands over the row of its own file, read as its fight, and over
-        // no other. Another fight a sync put at its file stays listed until Replace (which is
-        // news to the list, and its read finds the open run there), and a second file with the
-        // run's id (a conflict copy) stays listed, with the listing's words for it.
-        let mut there_before = run(&templates[0], Standing::Unfinished);
-        there_before.path = live.path.clone();
-        let mut copy = live.clone();
-        copy.path = live.path.with_file_name("copy.json");
-        let on_disk = [there_before.clone(), copy.clone()];
-        let page = arrange(&templates, &on_disk, Some(&live), &no_story());
-        let ids = |page: &Arranged<'_>| {
-            let mut ids: Vec<_> = page
-                .in_progress
-                .iter()
-                .map(|run| (run.id, run.path.clone()))
-                .collect();
-            ids.sort();
-            ids
+    fn ready_in_progress_and_history_follow_the_saved_fights() {
+        let populated = |name| Template {
+            summary: Some(Roster::new(Default::default(), 1, &Default::default())),
+            ..template(name)
         };
-        let mut all = vec![
-            (live.id, live.path.clone()),
-            (there_before.id, there_before.path.clone()),
-            (copy.id, copy.path.clone()),
-        ];
-        all.sort();
-        assert_eq!(
-            ids(&page),
-            all,
-            "the other fight at its file and the conflict copy stay listed"
-        );
-        let mut own = live.clone();
-        own.standing = Standing::Ended;
-        let own = [own];
-        let page = arrange(&templates, &own, Some(&live), &no_story());
-        assert_eq!(
-            ids(&page),
-            [(live.id, live.path.clone())],
-            "the row of its own file is the open run's"
-        );
+        let bridge = populated("Bridge");
+        let paused = run(&bridge, Standing::Unfinished);
+        let ended = run(&bridge, Standing::Ended);
+        let book = Book::default();
+        let told = Told::new(book.run_events(), &[]);
+        // Each row gives the saved fights, whether Bridge can start with Keep in Ready
+        // off and on (None means absent), and the past or paused fight in each list.
+        for (saved, ready, paused_id, ended_id) in [
+            (&[][..], [Some(true), Some(true)], None, None),
+            (&[&paused], [None, Some(false)], Some(paused.id), None),
+            (&[&ended], [None, Some(true)], None, Some(ended.id)),
+            (
+                &[&paused, &ended],
+                [None, Some(false)],
+                Some(paused.id),
+                Some(ended.id),
+            ),
+        ] {
+            let files = super::super::runs::Rows::new(saved.iter().copied().cloned().collect());
+            let runs = super::super::runs::RunsNow::new(None, &files);
+            for (repeatable, bridge_ready) in [false, true].into_iter().zip(ready) {
+                let templates = Templates::new(vec![
+                    Template {
+                        id: bridge.id,
+                        repeatable,
+                        ..populated("Bridge")
+                    },
+                    populated("Mill"),
+                ]);
+                let page = arrange(&templates, runs.rows(), None, &told);
+                let ready: Vec<_> = page
+                    .ready
+                    .iter()
+                    .map(|row| {
+                        let (_, blocked) = super::super::list::ready_reason(&runs, row, None);
+                        (row.template.name.as_str(), blocked.is_none())
+                    })
+                    .collect();
+                let expected: Vec<_> = bridge_ready
+                    .map(|can_start| ("Bridge", can_start))
+                    .into_iter()
+                    .chain([("Mill", true)])
+                    .collect();
+                let in_progress: Vec<_> = page.in_progress.iter().map(|run| run.id).collect();
+                let history: Vec<_> = page
+                    .history
+                    .iter()
+                    .flat_map(|session| &session.runs)
+                    .map(|past| (past.run.id, past.template.map(|template| template.id)))
+                    .collect();
+                let ended = ended_id.map(|id| (id, Some(bridge.id)));
+                let context =
+                    format!("paused {paused_id:?}, ended {ended_id:?}, Keep in Ready {repeatable}");
+                assert_eq!(ready, expected, "{context}");
+                assert_eq!(in_progress, paused_id.as_slice(), "{context}");
+                assert_eq!(history, ended.as_slice(), "{context}");
+                assert_eq!(page.ended_count(), ended.as_slice().len(), "{context}");
+            }
+        }
+    }
 
+    #[test]
+    fn the_open_fight_stands_over_its_own_file_and_identity() {
+        let templates = Templates::new(vec![template("Bridge")]);
+        let mut open = run(&templates[0], Standing::Unfinished);
+        open.label = "Fight open".into();
+        let ended_open = SavedRunInfo {
+            standing: Standing::Ended,
+            label: "Won · Ended".into(),
+            ..open.clone()
+        };
+        let paused_file = SavedRunInfo {
+            label: "Round 2 · Paused".into(),
+            ..open.clone()
+        };
+        let ended_file = SavedRunInfo {
+            label: "Won last time · Ended".into(),
+            ..ended_open.clone()
+        };
+        let other = run(&templates[0], Standing::Unfinished);
+        let replacement = SavedRunInfo {
+            path: open.path.clone(),
+            label: "Replacement · Paused".into(),
+            ..other.clone()
+        };
+        let copy = SavedRunInfo {
+            path: open.path.with_file_name("copy.json"),
+            label: "Copy 2 · Paused".into(),
+            ..open.clone()
+        };
+        let book = Book::default();
+        let told = Told::new(book.run_events(), &[]);
+        let row = |run: &SavedRunInfo| (run.id, run.path.clone(), run.label.clone());
+        for (name, open, saved, expected_in_progress, expected_history) in [
+            (
+                "Undo of an ending",
+                &open,
+                &[&ended_file][..],
+                &[&open][..],
+                &[][..],
+            ),
+            (
+                "End before first save",
+                &ended_open,
+                &[],
+                &[],
+                &[&ended_open],
+            ),
+            (
+                "An unrelated unfinished fight",
+                &ended_open,
+                &[&other],
+                &[&other],
+                &[&ended_open],
+            ),
+            (
+                "The ended fight's own paused file",
+                &ended_open,
+                &[&paused_file],
+                &[],
+                &[&ended_open],
+            ),
+            (
+                "A replacement file and a conflict copy",
+                &open,
+                &[&replacement, &copy],
+                &[&open, &replacement, &copy],
+                &[],
+            ),
+        ] {
+            let page = arrange(&templates, saved.iter().copied(), Some(open), &told);
+            let in_progress: Vec<_> = page.in_progress.iter().map(|run| row(run)).collect();
+            let history: Vec<_> = page
+                .history
+                .iter()
+                .flat_map(|session| session.runs.iter())
+                .map(|past| row(past.run))
+                .collect();
+            let expected_in_progress: Vec<_> =
+                expected_in_progress.iter().map(|run| row(run)).collect();
+            let expected_history: Vec<_> = expected_history.iter().map(|run| row(run)).collect();
+            assert!(page.ready.is_empty(), "{name}");
+            assert_eq!(in_progress, expected_in_progress, "{name}");
+            assert_eq!(history, expected_history, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_in_progress_heading_describes_the_order_of_closed_fights() {
+        let templates = Templates::new(vec![template("Bridge")]);
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so
         // "most recently closed first" would be false.

@@ -264,7 +264,6 @@ fn an_unclosed_list_names_and_marks_its_opening_line() {
     // Round 24 SA1, FA1: Save asks again before it writes. A refusal found then (here the
     // note now belongs to another campaign) is Invalid with its cause, not `Not saved.`.
     let mut repair = refusal(&own);
-    assert_eq!(repair.refusal, None);
     let elsewhere = Campaign {
         id: uuid::Uuid::new_v4(),
         ..active.clone()
@@ -920,15 +919,25 @@ fn closure_follows_a_selection_change() {
         }];
         let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
         let snapshot = Snapshot::new(saved, catalogue.clone());
+        let missing = format!(
+            "Selected entry unavailable in {}: 00000000-0000-0000-0000-00000000dead",
+            catalogue.modules[0].name
+        );
+        assert!(snapshot.closure.errors.contains(&missing));
         let mut page = CampaignContent {
             active: Some(active.clone()),
             saved_selections: snapshot.document.choices.base().clone(),
             snapshot: Some(snapshot),
             ..Default::default()
         };
-        let mut tick = |page: &mut CampaignContent, at: usize, checked: bool, limit: usize| {
+        let mut tick = |page: &mut CampaignContent,
+                        at: usize,
+                        checked: bool,
+                        limit: usize,
+                        delta| {
             reference_work::take();
             let before = view::CATALOGUE_READ.get();
+            let chosen = page.snapshot.as_ref().unwrap().counted.chosen;
             page.toggle_entry(package, ids[at], checked);
             frame(page);
             page.recover(&mut drafts);
@@ -947,18 +956,16 @@ fn closure_follows_a_selection_change() {
                 "work follows affected graph rows: {visits} vs {limit}"
             );
             let snapshot = page.snapshot.as_ref().unwrap();
-            let choices = snapshot.document.ordered();
-            let full = catalogue.closure(&choices, active.id);
-            let counts = Counted::new(&catalogue, &full);
-            assert!(
-                snapshot.closure.direct == full.direct
-                    && snapshot.closure.required == full.required
-                    && snapshot.closure.users == full.users
-                    && snapshot.closure.errors == full.errors
-                    && snapshot.counted.chosen == counts.chosen,
-                "incremental choices differ from full closure at {at}"
+            assert_eq!(
+                snapshot.counted.chosen,
+                chosen.checked_add_signed(delta).unwrap(),
+                "the page updates its package count for {at} {checked} at {size}"
             );
             if at == 0 && !checked {
+                assert!(
+                    snapshot.closure.errors.contains(&missing),
+                    "changing another choice keeps the unavailable selection's warning"
+                );
                 let writer = drafts.writer();
                 let encoded = std::thread::spawn(move || {
                     reference_work::take();
@@ -978,7 +985,7 @@ fn closure_follows_a_selection_change() {
                 assert!(
                     !page.selections_changed()
                         && drafts.is_empty()
-                        && choices == *page.saved_selections,
+                        && snapshot.document.ordered() == *page.saved_selections,
                     "reticking restores the saved order and clears the draft"
                 );
             }
@@ -995,36 +1002,15 @@ fn closure_follows_a_selection_change() {
             15,
         ] {
             let limit = if at == 8 { 4 } else { 2 };
-            tick(&mut page, at, false, limit);
-            tick(&mut page, at, true, limit);
+            tick(&mut page, at, false, limit, -1);
+            tick(&mut page, at, true, limit, 1);
         }
         // A root needing every entry affects the whole book when it changes.
-        tick(&mut page, size as usize - 1, true, ids.len());
-        tick(&mut page, size as usize - 1, false, ids.len());
-        tick(&mut page, 6, false, 2);
-        tick(&mut page, 7, false, 2);
-        for at in [4, 6, 8] {
-            content.toggle_entry(package, ids[at], true);
-            frame(&mut content);
-            let snapshot = content.snapshot.as_ref().unwrap();
-            let full = catalogue.closure(&snapshot.document.ordered(), active.id);
-            assert_eq!(
-                snapshot.closure.required, full.required,
-                "live pair, cycle and diamond at {at}"
-            );
-            content.toggle_entry(package, ids[at], false);
-            frame(&mut content);
-            assert!(
-                content
-                    .snapshot
-                    .as_ref()
-                    .unwrap()
-                    .closure
-                    .required
-                    .is_empty(),
-                "the last root releases its dependencies at {at}"
-            );
-        }
+        tick(&mut page, size as usize - 1, true, ids.len(), 1);
+        tick(&mut page, size as usize - 1, false, ids.len(), -1);
+        // Unchecking one member keeps it required. Unchecking both releases the cycle.
+        tick(&mut page, 6, false, 2, 0);
+        tick(&mut page, 7, false, 2, -2);
         drop(page);
         drop(catalogue);
         // Every entry of the package is needed by the campaign's entries: "Find a needed entry"

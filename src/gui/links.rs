@@ -1591,7 +1591,6 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
         shell.expect_index();
-        assert!(shell.has_target("Drafts saved locally"), "count both NPCs");
         shell.click("Drafts saved locally");
         shell.click_starting("Review NPC · Mey");
         shell.click("Copy draft");

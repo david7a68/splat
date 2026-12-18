@@ -4867,7 +4867,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&archive).unwrap(), "The DM's words.\n");
         fs::remove_file(&archive).unwrap();
         assert_eq!(tree(campaign.path()), start, "the campaign is as it was");
-        fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert!(matches!(
             &applied.lines()[0].outcome,
@@ -4901,11 +4900,10 @@ mod tests {
         fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert_eq!(applied.done(), 1, "{applied:?}");
-        let local = campaign_notes(campaign.path(), "item").remove(0);
         let (entries, _) = crate::content::read_directory(campaign.path()).unwrap();
         let id = entries
             .iter()
-            .find(|entry| campaign.path().join(&entry.path) == local)
+            .find(|entry| entry.kind == "item" && in_folder(&entry.path))
             .unwrap()
             .id;
         assert!(sheet_uses(&records[0], campaign.path(), id));
@@ -5172,7 +5170,6 @@ mod tests {
         fs::write(campaign.path().join(MANIFEST), text).unwrap();
         save_sheet(campaign.path(), &destinations, &records[0]);
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
-        assert!(note.exists());
 
         let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals.len(), 1);

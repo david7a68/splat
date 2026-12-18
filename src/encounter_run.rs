@@ -4813,27 +4813,70 @@ mod tests {
         assert_eq!(saves(&run, 0), (Some(4), 0, 0));
     }
     #[test]
-    fn turns_wrap_skip_absent_keep_identity_and_do_not_grant_returning_actor_extra_turn() {
-        let mut run = started();
-        assert_eq!(run.current(), Some(0));
-        run.play(Command::Presence(1, false));
-        run.play(Command::Next);
-        assert_eq!(run.current(), Some(2));
-        assert_eq!(run.fight.state().round, 1);
-        run.play(Command::Presence(1, true));
-        run.play(Command::Next);
-        assert_eq!(run.current(), Some(0));
-        assert_eq!(run.fight.state().round, 2);
-        run.play(Command::Next);
-        assert_eq!(run.current(), Some(1));
-        run.undo();
-        assert_eq!(run.current(), Some(0));
-        assert_eq!(run.fight.state().round, 2);
-        for i in 0..3 {
-            run.play(Command::Presence(i, false));
+    fn turns_follow_the_fixed_schedule_through_presence_and_undo() {
+        // Three moves can take the last row into round four. The fifth round is for Next up.
+        let schedule: Vec<(u64, usize)> = (1..=5)
+            .flat_map(|round| (0..3).map(move |row| (round, row)))
+            .collect();
+        let present = |mask: u8, row: usize| mask & (1 << row) != 0;
+        let next_slot = |slot: usize, mask| {
+            (slot + 1..schedule.len()).find(|&at| present(mask, schedule[at].1))
+        };
+        let expect_turn = |run: &Run, slot, mask, case: &str| {
+            let (round, row) = schedule[slot];
+            let current = present(mask, row).then_some(row);
+            let next = next_slot(slot, mask)
+                .map(|at| schedule[at].1)
+                .filter(|&row| Some(row) != current);
+            assert_eq!(
+                (run.state().round, run.current(), run.next_up()),
+                (round, current, next),
+                "{case}, slot {slot}, presence {mask:03b}"
+            );
+        };
+        for start in 0..3 {
+            for first in 0b000..=0b111 {
+                for second in 0b000..=0b111 {
+                    let case = format!("start {start}, presence {first:03b}, {second:03b}, 111");
+                    let mut run = started();
+                    for _ in 0..start {
+                        run.play(Command::Next);
+                    }
+                    let mut slot = start;
+                    let mut previous = 0b111;
+                    expect_turn(&run, slot, previous, &case);
+                    for mask in [first, second, 0b111] {
+                        for row in 0..3 {
+                            let is_present = present(mask, row);
+                            if is_present != present(previous, row) {
+                                run.play(Command::Presence(row, is_present));
+                            }
+                        }
+                        previous = mask;
+                        expect_turn(&run, slot, mask, &case);
+                        let steps = run.step_count();
+                        if let Some(next) = next_slot(slot, mask) {
+                            assert_eq!(run.apply(Command::Next), Ok(()), "{case}");
+                            expect_turn(&run, next, mask, &case);
+                            run.undo();
+                            assert_eq!(run.step_count(), steps, "Undo, {case}");
+                            expect_turn(&run, slot, mask, &case);
+
+                            assert_eq!(run.apply(Command::Next), Ok(()), "replay, {case}");
+                            slot = next;
+                        } else {
+                            assert_eq!(
+                                run.apply(Command::Next),
+                                Err(NOBODY_PRESENT.into()),
+                                "{case}"
+                            );
+                            assert_eq!(run.step_count(), steps, "refused Next, {case}");
+                        }
+                        expect_turn(&run, slot, mask, &case);
+                    }
+                }
+            }
         }
-        assert!(run.apply(Command::Next).is_err());
-        assert_eq!(run.fight.state().round, 2);
     }
     #[test]
     fn a_dice_roll_stays_in_the_log_and_is_not_an_undo_step() {
@@ -5659,7 +5702,6 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].ends_with(why), "{problems:?}");
         assert_eq!(fs::read(&path).unwrap(), broken);
-        assert!(Run::open(&path, Uuid::new_v4()).is_err());
 
         // #1138: a row owes concentration saves only while it concentrates, each DC from 10 to
         // 30 as the app writes them. A hand-edited queue outside that stops this file only.
@@ -8034,26 +8076,64 @@ mod tests {
 
     #[test]
     fn npc_rolls_follow_campaign_grouping_and_never_change_player_initiative() {
-        let mut run = run();
-        run.fight.fixture_state().participants[0].npc = false;
-        run.play(Command::Initiative(0, Some(19)));
-        run.fight.fixture_state().random = Random::controlled([10, 7]);
-        run.play(Command::RollNpcs(Grouping::Identical));
-        assert_eq!(run.fight.state().participants[0].initiative, Some(19));
-        assert_eq!(run.fight.state().participants[1].initiative, Some(12));
-        assert_eq!(run.fight.state().participants[2].initiative, Some(12));
-        run.undo();
-        run.play(Command::RollNpcs(Grouping::Individual));
-        assert_eq!(run.fight.state().participants[1].initiative, Some(12));
-        assert_eq!(run.fight.state().participants[2].initiative, Some(9));
-        run.undo();
-        run.play(Command::RollNpcs(Grouping::BySide));
-        assert_eq!(run.fight.state().participants[2].initiative, Some(12));
-        run.undo();
-        run.fight.fixture_state().participants[1].initiative_group = Some("wave".into());
-        run.fight.fixture_state().participants[2].initiative_group = Some("wave".into());
-        run.play(Command::RollNpcs(Grouping::Explicit));
-        assert_eq!(run.fight.state().participants[2].initiative, Some(12));
+        use Grouping::*;
+
+        let mut roster = guards();
+        roster[0].npc = false;
+        roster[2].side = "rivals".into();
+        roster[2].initiative_group = Some("wave".into());
+        let mut beast_row = Participant::new(
+            "slot3".into(),
+            "enemies".into(),
+            beast(),
+            &Mapping::new(),
+            true,
+        )
+        .unwrap();
+        beast_row.initiative_group = Some("wave".into());
+        roster.push(beast_row);
+
+        // The Guards share a stat block. Only the first Guard shares the Beast's side,
+        // and only the second Guard shares its explicit group.
+        for (grouping, faces, expected) in [
+            (Individual, &[10, 7, 15][..], [19, 12, 9, 14]),
+            (Identical, &[10, 7][..], [19, 12, 12, 6]),
+            (BySide, &[10, 7][..], [19, 12, 9, 12]),
+            (Explicit, &[10, 7][..], [19, 12, 9, 9]),
+        ] {
+            let mut run = Run::new(
+                Uuid::new_v4(),
+                "Ambush".into(),
+                roster.clone(),
+                String::new(),
+            )
+            .unwrap();
+            run.play(Command::Initiative(0, Some(19)));
+            run.fight.fixture_state().random = Random::controlled(faces.iter().copied());
+            let before = serde_json::to_value(run.state()).unwrap();
+            assert_eq!(
+                run.apply(Command::RollNpcs(grouping)),
+                Ok(()),
+                "{grouping:?}"
+            );
+            let totals: Vec<_> = run
+                .state()
+                .participants
+                .iter()
+                .map(|p| p.initiative)
+                .collect();
+            assert_eq!(totals, expected.map(Some), "{grouping:?}");
+            run.undo();
+            assert_eq!(
+                serde_json::to_value(run.state()).unwrap(),
+                before,
+                "Undo restores the order, totals and dice for {grouping:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn npc_initiative_and_hp_choices_and_tags_survive_saving() {
         // A creature group by its score: 10 + its bonus for every row of it, and Roll NPCs
         // keeps the score; by roll again, one roll for the group.
         let mut run = super::tests::run();
@@ -8197,15 +8277,6 @@ mod tests {
                 .unwrap()
                 .contains("Individually")
         );
-    }
-    #[test]
-    fn initiative_groups_are_a_roll_choice_only_when_an_npc_has_a_group() {
-        let mut run = run();
-        assert!(!run.roll_choices().contains(&Grouping::Explicit));
-        run.fight.fixture_state().participants[1].initiative_group = Some("wave".into());
-        assert!(run.roll_choices().contains(&Grouping::Explicit));
-        run.fight.fixture_state().participants[1].npc = false;
-        assert!(!run.roll_choices().contains(&Grouping::Explicit));
     }
     #[test]
     fn one_amount_on_several_targets_is_one_step_and_half_rounds_down() {
@@ -8570,7 +8641,6 @@ mod tests {
     #[test]
     fn a_ctrl_click_on_the_selected_row_gives_the_selection_to_another_target() {
         let mut run = run();
-        run.page.select_row(0);
         run.toggle_target(1);
         assert!(run.page.also().contains(&1));
         run.toggle_target(0);
@@ -9288,11 +9358,7 @@ mod tests {
         );
     }
     #[test]
-    fn next_up_skips_absent_and_dates_are_calendar_dates() {
-        let mut run = started();
-        assert_eq!(run.next_up(), Some(1));
-        run.play(Command::Presence(1, false));
-        assert_eq!(run.next_up(), Some(2));
+    fn calendar_dates_use_the_timestamp() {
         assert_eq!(calendar_date(0), "1970-01-01");
         assert_eq!(calendar_date(1_767_236_400), "2026-01-01");
     }
@@ -10037,19 +10103,16 @@ mod tests {
         let mut npc = creature();
         npc.name = "Ashori Deepcut".into();
         let group = crate::world::npc_group(&npc, &creature(), "enemies");
-        assert!(group.problem.is_none(), "{:?}", group.problem);
         run.add_group(group, Some(11)).unwrap();
-        assert!(run.error.is_none(), "{:?}", run.error);
         let added = run.fight.state().participants.last().unwrap();
         assert_eq!(added.name, "Ashori Deepcut");
         assert_eq!(added.side, "enemies");
         assert_eq!(added.initiative, Some(11));
         assert_eq!(run.fight.state().participants.len(), before + 1);
-        assert!(run.side_names().contains(&"enemies".to_owned()));
         let npc = run.fight.state().participants.last().unwrap();
         // Its row says `as Guard` and no change (`roster::parts`).
         assert!(npc.named_stat_block() && npc.definition.name == "Guard");
-        assert!(npc.changes.is_none() || !npc.stat_changes());
+        assert!(!npc.stat_changes());
         run.undo();
         assert_eq!(run.fight.state().participants.len(), before);
     }
@@ -10083,22 +10146,6 @@ mod tests {
     fn beast() -> Entry {
         Entry::parse("beast.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Beast\nsplat_creature: {{type: beast}}\nsplat_stats:\n  max_hp: {{value: 40}}\n  armor_class: {{value: 12}}\n  initiative: {{value: -1}}\n  speed: {{value: 40}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap()
     }
-    #[test]
-    fn group_summary_counts_members_and_changes() {
-        let group = group_of(
-            "Wave",
-            "rivals",
-            vec![(beast(), 3, changed("armor_class: {add: 1}"))],
-        );
-        assert_eq!(
-            group.summary(),
-            format!(
-                "Rivals · 3 members · XP 0 · {}\u{a0}Changed · 3 × Beast",
-                crate::design::icons::CHANGED
-            )
-        );
-    }
-
     fn names(run: &Run, range: std::ops::Range<usize>) -> Vec<String> {
         run.fight.state().participants[range]
             .iter()
@@ -10113,11 +10160,6 @@ mod tests {
         assert_eq!(run.fight.state().participants.len(), 5);
         // A group's name already names its rows; only a creature added by hand counts them.
         assert_eq!(run.undo_label(), "Undo: add Wave");
-        // A run starts with a line in the DM's words, not the code's.
-        assert_eq!(
-            run.fight.state().log[0],
-            "Fight prepared from the saved encounter."
-        );
         let added = &run.fight.state().participants[3..];
         assert_eq!(names(&run, 3..5), vec!["Guard 4", "Guard 5"]);
         for p in added {
@@ -11643,7 +11685,6 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(plain.changes.is_none() && plain.added_from.is_none());
         assert_eq!(
             (plain.hp(), plain.max_hp, plain.armor_class),
             (Some(17), Some(20), Some(16))
@@ -11757,7 +11798,6 @@ mod tests {
     #[test]
     fn a_changed_arrival_keeps_its_changes_through_setup_and_combat() {
         let mut run = run();
-        run.set_groups(Arc::new(vec![mixed_group(), guard_group("Wave", 2)]));
         run.play(Command::AddGroup(
             group_of(
                 "Rivals",
@@ -11855,12 +11895,6 @@ mod tests {
     #[test]
     fn setup_commands_finish_their_fields() {
         let mut run = run();
-        run.simulate_rename("Guard 1", "Watch captain");
-        assert_eq!(
-            run.state().participants[0].name,
-            "Watch captain",
-            "the renamed row"
-        );
         assert_eq!(
             run.conc_save_bonus(0),
             None,

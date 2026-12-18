@@ -777,15 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn an_older_attack_carries_the_damage_of_its_hit() {
-        let bite = "Bite. Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 7 (1d8 + 3) piercing damage.";
-        assert_eq!(hit_damage(bite), vec![part("1d8+3", "Piercing")]);
-        // A spell attack bonus has no hit of its own.
-        let spells = "Spellcasting. The mage is a 9th-level spellcaster (spell save DC 14, +6 to hit with spell attacks).";
-        assert_eq!(hit_damage(spells), vec![]);
-    }
-
-    #[test]
     fn a_conditional_part_says_its_condition_and_whether_it_replaces_or_adds() {
         let or = hit_damage(
             "Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Piercing damage, or 6 (1d8 + 2) Piercing damage if the target is Bloodied.",
@@ -895,15 +886,15 @@ mod tests {
         assert_eq!(spans[1].link, spans[2].link);
         // A hit may deal flat damage, with no dice; a type may be the attacker's choice.
         let flat = "Melee Attack Roll: +4, reach 5 ft. Hit: 1 Piercing damage.";
-        assert_eq!(
-            find(flat, "Beak")[0].link,
+        assert!(matches!(
+            &find(flat, "Beak")[0].link,
             RollLink::D20 {
                 what: D20::Attack,
                 bonus: 4,
-                label: "Beak".into(),
-                damage: vec![part("1", "Piercing")],
-            }
-        );
+                damage,
+                ..
+            } if damage == &[part("1", "Piercing")]
+        ));
         let chosen = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Necrotic or Radiant damage (its choice).";
         let Some(RollLink::D20 { damage, .. }) =
             find(chosen, "Strike").first().map(|s| s.link.clone())
@@ -1024,6 +1015,9 @@ mod tests {
             RollLink::Damage { parts, .. } if parts == &[part("1d4-1", "Piercing")]
         ));
         assert!(matches!(&spans[2].link, RollLink::Dice { dice, .. } if dice == "2d8+5"));
+        assert_eq!(hit_damage(text), [part("1d4-1", "Piercing")]);
+        let spells = "Spellcasting. The mage is a 9th-level spellcaster (spell save DC 14, +6 to hit with spell attacks).";
+        assert!(hit_damage(spells).is_empty());
         // Words that hold a d are not dice.
         assert!(find("The dragon's 3rd head and d6x", "x").is_empty());
     }

@@ -658,15 +658,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_with_no_coins_lists_none() {
-        let record = with(|raw| {
-            raw["currencies"] = json!({"cp": 0, "sp": 0, "ep": 0, "gp": 0, "pp": 0});
-        });
-        assert_eq!(sheet(&record).0.coins, None);
-        assert!(!record.entry().unwrap().body.contains("Coins:"));
-    }
-
-    #[test]
     fn a_2024_background_names_its_feats_and_adds_no_second_feature() {
         let record = with(|raw| {
             raw["background"] = json!({"hasCustomBackground": false, "definition": {
@@ -780,8 +771,11 @@ mod tests {
     fn a_sheet_without_these_parts_adds_no_fields() {
         let record = with(|raw| {
             raw["notes"] = json!({});
+            raw["currencies"] = json!({"cp": 0, "sp": 0, "ep": 0, "gp": 0, "pp": 0});
         });
         let entry = record.entry().unwrap();
+        assert_eq!(sheet(&record).0.coins, None);
+        assert!(!entry.body.contains("Coins:"));
         let character = serde_yaml_ng::to_string(&entry.fields["splat_character"]).unwrap();
         for field in [
             "background:",

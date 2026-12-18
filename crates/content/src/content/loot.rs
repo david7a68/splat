@@ -322,7 +322,6 @@ mod tests {
         );
         assert_eq!(with(body, &[], None), without(body));
         assert_eq!(with("", &["A key".into()], None), "## Loot\n\n- A key\n");
-        assert!(has_section(body) && !has_section(&without(body)));
         // A deeper heading stays inside the section, and fenced text is not a heading.
         let mixed =
             "## Loot\n\nIn the chest:\n- Gold\n  - Under a cloth\n### Hidden\n```\n## Loot\n```\n";

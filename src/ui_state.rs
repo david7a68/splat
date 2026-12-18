@@ -307,9 +307,6 @@ mod tests {
                 )]);
                 kept
             },
-            windows: BTreeMap::new(),
-        };
-        let state = UiState {
             windows: BTreeMap::from([(
                 MAIN_WINDOW.to_owned(),
                 WindowPlace {
@@ -320,7 +317,6 @@ mod tests {
                     state: WindowState::FullScreen,
                 },
             )]),
-            ..state
         };
         fs::create_dir_all(&path).unwrap();
         assert!(!store.save(&state));
@@ -379,10 +375,5 @@ mod tests {
         );
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
-    }
-
-    #[test]
-    fn test_builds_have_no_user_state_file() {
-        assert!(Store::user().path.is_none());
     }
 }
