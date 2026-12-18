@@ -3,7 +3,6 @@ use super::{Entry, builtin, field, resource_key};
 use include_dir::{Dir, File};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -47,44 +46,15 @@ pub struct Conversion {
     pub specification_sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Clause {
-    key: String,
-    text: String,
-    sha256: String,
-    status: ClauseStatus,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum ClauseStatus {
-    NeedsSemanticConversion,
-    ContractSpecified,
-    Informational,
-}
-
-fn hash(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-
 /// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     if let Some(report) = entry.fields.validated_conversion() {
         return report.map(Some);
     }
     let Some(value) = field(&entry.fields, "splat_conversion") else {
-        if field(&entry.fields, "splat_clauses").is_some() {
-            return Err("splat_clauses requires splat_conversion".into());
-        }
         return Ok(None);
     };
     let meta = Conversion::deserialize(value).map_err(|e| e.to_string())?;
-    let clauses: Vec<Clause> = field(&entry.fields, "splat_clauses")
-        .map(Vec::<Clause>::deserialize)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
     if meta.pages.is_empty() || meta.pages.iter().any(|p| !(1..=364).contains(p)) {
         return Err("Conversion has invalid SRD pages".into());
     }
@@ -110,41 +80,17 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     {
         return Err("Invalid disjoint source line spans".into());
     }
-    let mut keys = BTreeSet::new();
-    for clause in &clauses {
-        if !super::local_key(&clause.key) || !keys.insert(&clause.key) {
-            return Err("Duplicate or invalid source clause key".into());
-        }
-        if clause.text.is_empty() || hash(&clause.text) != clause.sha256 {
-            return Err("Source clause fingerprint mismatch".into());
-        }
-        if clause.status == ClauseStatus::NeedsSemanticConversion
-            && !meta.conversion_gaps.contains(&clause.key)
-        {
-            return Err("Unconverted clause missing from conversion gaps".into());
-        }
-    }
     match meta.status {
         Status::Partial if meta.conversion_gaps.is_empty() => {
             return Err("Partial conversion requires a conversion gap".into());
         }
-        Status::Specified
-            if !meta.conversion_gaps.is_empty()
-                || clauses
-                    .iter()
-                    .any(|c| c.status != ClauseStatus::ContractSpecified)
-                || meta.engine_gaps.is_empty() =>
-        {
+        Status::Specified if !meta.conversion_gaps.is_empty() || meta.engine_gaps.is_empty() => {
             return Err(
                 "Specified contract must have no conversion gaps and declare engine gaps".into(),
             );
         }
         Status::Informational
-            if !meta.conversion_gaps.is_empty()
-                || !meta.engine_gaps.is_empty()
-                || clauses
-                    .iter()
-                    .any(|c| c.status != ClauseStatus::Informational) =>
+            if !meta.conversion_gaps.is_empty() || !meta.engine_gaps.is_empty() =>
         {
             return Err("Informational source cannot contain rule gaps".into());
         }
@@ -410,41 +356,6 @@ mod tests {
                 "{old}"
             );
         }
-    }
-
-    #[test]
-    fn cannot_hide_unconverted_clauses() {
-        let mut entry = entries()
-            .unwrap()
-            .iter()
-            .find(|e| e.key.as_deref() == Some("dnd2024:spells/fireball"))
-            .unwrap()
-            .clone();
-        entry.fields.insert(
-            Value::String("splat_clauses".into()),
-            serde_yaml_ng::to_value(vec![Clause {
-                key: "source_rules".into(),
-                text: "A rule".into(),
-                sha256: hash("A rule"),
-                status: ClauseStatus::NeedsSemanticConversion,
-            }])
-            .unwrap(),
-        );
-        let meta = entry
-            .fields
-            .get_mut(Value::String("splat_conversion".into()))
-            .unwrap()
-            .as_mapping_mut()
-            .unwrap();
-        meta.insert(
-            Value::String("conversion_gaps".into()),
-            Value::Sequence(vec![]),
-        );
-        assert!(
-            conversion(&entry)
-                .unwrap_err()
-                .contains("Unconverted clause")
-        );
     }
 
     #[test]

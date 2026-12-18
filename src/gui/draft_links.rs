@@ -64,13 +64,6 @@ impl Splat {
                 .files()
                 .any(|file| (!failed_only || file.at_risk()) && file.drafts.is_open(key))
         };
-        if !failed_only && open(key::CAMPAIGN_ADD) {
-            rows.push((
-                "New campaign · Settings".to_owned(),
-                crate::unsaved::add_campaign(),
-            ));
-        }
-        rows.extend(self.import_draft_rows(failed_only));
         if open(key::LIBRARY_FORMS) && failed_only {
             rows.extend(self.library_forms());
         }

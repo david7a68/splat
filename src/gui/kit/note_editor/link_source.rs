@@ -136,8 +136,8 @@ pub struct Attached {
     pub made: Option<MadeFile>,
 }
 
-/// A folder warning means the file was removed. The host edit must still follow.
-pub type Unmake = Rc<dyn Fn(&mut App) -> Result<Option<String>, crate::world::UnmakeError>>;
+/// Undo the host edit only after the file was removed.
+pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), crate::world::UnmakeError>>;
 
 /// All editors of one note share a card. Each roll, recovery or Undo
 /// starts a new draft, even if every word is the same as before.

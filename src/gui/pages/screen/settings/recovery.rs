@@ -17,6 +17,10 @@ pub(in crate::gui::pages::screen) enum Field {
 }
 
 impl Field {
+    fn durable(&self) -> bool {
+        !matches!(self, Self::Name(_))
+    }
+
     pub(super) fn grid(&self) -> &GridId {
         match self {
             Self::Name(grid)
@@ -67,13 +71,13 @@ impl Form {
                     Value::Quick(pending.draft().chosen.as_slice().to_vec()),
                 ),
                 Draft::QuickActions(pending) => (
-                    Value::Quick(pending.was()?.held().as_slice().to_vec()),
+                    Value::Quick(pending.settings()?.held().as_slice().to_vec()),
                     Value::Quick(pending.draft().chosen.as_slice().to_vec()),
                 ),
                 Draft::Section(section, _) => {
                     let initial = match section {
                         SectionDraft::Change(pending) => {
-                            tiles::section::Settings::of(pending.was()?)
+                            tiles::section::Settings::of(pending.settings()?)
                         }
                         _ => tiles::section::Settings::this_session(),
                     };
@@ -127,6 +131,7 @@ impl State {
         loaded
             .into_iter()
             .flat_map(|loaded| loaded.edits.keys())
+            .filter(|field| field.durable())
             .map(move |field| {
                 let grid = field.grid();
                 let name = grids.get(grid).unwrap_or(&grid.0);
@@ -288,9 +293,8 @@ impl State {
                 edits.entry(field).or_insert(edit);
             }
         }
-        draft.changes(drafts, !edits.is_empty(), || {
-            edits.iter().collect::<Vec<_>>()
-        });
+        let mut saved = edits.iter().filter(|(field, _)| field.durable()).peekable();
+        draft.changes(drafts, saved.peek().is_some(), || saved.collect::<Vec<_>>());
     }
 
     pub(in crate::gui::pages::screen) fn edited(&mut self) {
@@ -393,7 +397,7 @@ fn review(
         Value::Section(section) => section.draft_words(),
         Value::Quick(actions) => actions
             .iter()
-            .map(|action| format!("{} · {}", action.tracker, action.words(true)))
+            .map(|action| format!("{} · {}", action.tracker, action.words()))
             .collect::<Vec<_>>()
             .join("\n"),
     };

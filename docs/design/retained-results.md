@@ -21,8 +21,7 @@ New, beside it, in `design::results`:
 - **`Results::present(&self, frame: &'f PaneFrame, projection, key, inputs) -> Result<Option<KeptLine<'f,
   A>>, Mismatch>`: the capability.** It needs this frame's `PaneFrame` and a borrow of the live store. It
   checks the binding (section 3) and only then mints the entry's `Ticket`, from the store, into a
-  frame-bound `KeptLine`. A press comes back with that ticket, and the store acts by it (`undo_by`), as
-  today. Kept data can therefore show a line, but only the current store, in the current frame, can make
+  frame-bound `KeptLine`. A press comes back with that ticket, and the store checks it in the active scope (`Results::undo`). Kept data can therefore show a line, but only the current store, in the current frame, can make
   that line act.
 
 New `compile_fail` proofs: a `Projection` made by hand; a ticket read from a projection; a line from
@@ -49,8 +48,8 @@ revision also names its store. It advances only when what a projection reads cha
 
 | Event | Calls | Advances when |
 |---|---|---|
-| Store mutation | `record`, `record_timed`; `undo`, `undo_by`, `use_press`, `use_press_by` | an entry came or left (a failed plain Undo is no change) |
-| Refusal change | `undo_or_refuse` (`Err` sets a refusal; `Ok` removes the entry, refused or not), `end_refusals` | a refusal was set or ended, or the entry left |
+| Store mutation | `record`, `record_timed`; `Target::take`, `Target::apply`, `use_press`, `use_press_by` | an entry came or left (a failed plain Undo is no change) |
+| Refusal change | `Target::report` (`Err` sets a refusal; `Ok` removes the entry, refused or not), `end_refusals` | a refusal was set or ended, or the entry left |
 | Lock change | new `set_locks(|value| -> Option<Sentence>)`, per entry | an entry's lock differs |
 | End events | `owner_changed`, `disk_changed`, `end_unreachable` | an entry left |
 | In-place change | `source_changed`, `revise_by`, `revise`, `revise_where`, `reconcile` | they hand out `&mut T` and cannot see a change, so: they reached an entry. Their docs already say "at the change, never each frame". |

@@ -11,7 +11,6 @@ use crate::{
             Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
         },
     },
-    encounters::PlanFight,
     lookup::{ContentIndex, NoteFile},
     resolved::Resolved,
     sessions::{
@@ -194,13 +193,6 @@ pub(super) fn plan_link_to(plan: &Plan<'_>, group: bool, file: &AddFile) -> Resu
     }
 }
 
-/// A planned fight's unfinished run: the one whose save names its encounter, else the one of a
-/// save that names none, by the fight's name while one fight has it. Both are looked up once for
-/// each change of the runs (`Encounters::plan_fights`), so this searches nothing (issue #1041).
-pub(super) fn planned_saved_run(fight: &PlanFight) -> Option<&crate::encounter_run::SavedRunInfo> {
-    fight.saved.as_ref().or(fight.unsourced.as_ref())
-}
-
 /// A fight's players in the party bar's order, so the two read alike side by side. A player the
 /// party no longer has follows, in the fight's order.
 fn in_party_order<'a>(
@@ -378,6 +370,8 @@ fn is_world(index: &ContentIndex, at: usize) -> bool {
     crate::world::is_world(&index.items[at])
 }
 
+#[cfg(test)]
+use crate::encounters::PlanFight;
 use crate::saved_runs::SavedRuns;
 pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTarget as Target};
 
@@ -1074,7 +1068,7 @@ impl PlanProjection {
     ) -> Self {
         let body = headings.body();
         let targets = &plan.targets;
-        let mut played = played_in(book.events(), session, targets, plan.saved_runs, false);
+        let mut played = played_in(book.events(), session, plan.saved_runs, false);
         let starts = timeline::clock(book.events());
         let mut planned = Vec::new();
         let line_starts: Vec<_> = std::iter::once(0)
@@ -1479,12 +1473,10 @@ fn road_day(
         .and_then(|mark| mark.day_words(events, starts, session))
 }
 
-/// A play consumes the first occurrence of its encounter. Only a run with no source
-/// can fall back to its title, and only if the title identifies a single fight.
+/// A play consumes the first occurrence of its encounter when the saved files agree on its ID.
 pub(super) fn played_in(
     events: &[timeline::Event],
     session: Option<Uuid>,
-    targets: &Targets,
     runs: &SavedRuns,
     carry: bool,
 ) -> BTreeMap<Uuid, usize> {
@@ -1495,12 +1487,10 @@ pub(super) fn played_in(
             continue;
         }
         let mut files = runs.with_id(run);
-        let source = files.next().and_then(|file| file.source);
-        if files.any(|file| file.source != source) {
-            continue;
-        }
-        if let Some(id) = targets.run_id(source, &event.title) {
-            *played.entry(id).or_default() += 1;
+        if let Some(file) = files.next()
+            && files.all(|other| other.source == file.source)
+        {
+            *played.entry(file.source).or_default() += 1;
         }
     }
     played
@@ -1530,7 +1520,7 @@ fn plan_links(
     targets: &Targets,
     runs: &SavedRuns,
 ) -> Vec<(crate::sessions::PlanLink, Target, bool)> {
-    let mut played = played_in(events, session, targets, runs, false);
+    let mut played = played_in(events, session, runs, false);
     crate::sessions::plan_entries_in(&crate::sessions::headings(body))
         .into_iter()
         .filter(|entry| entry.is_fight_line(targets))
@@ -1586,7 +1576,6 @@ fn road_plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> Strin
 /// The entering fight and the campaign index for both reads of its journey mark.
 pub struct RoadFight {
     pub source: Option<Uuid>,
-    pub name: String,
     pub targets: Arc<Targets>,
     pub runs: SavedRuns,
 }
@@ -2545,7 +2534,8 @@ impl Sessions {
     fn undo_rewards(&mut self, ticket: design::results::Ticket, owner: &RewardsOwner) {
         let mut marks = std::mem::take(&mut self.rewards.marks);
         marks
-            .undo_by(ticket, |mark| {
+            .undo(&ticket, &())
+            .apply(|mark| {
                 if mark.0 != *owner {
                     return Err(());
                 }
@@ -2867,7 +2857,7 @@ impl Sessions {
     ) -> Option<checks::RoadMark> {
         let note = self.notes.iter().find(|note| Some(note.id) == session)?;
         let text = std::fs::read_to_string(&note.path).ok()?;
-        let target = Target::Fight(fight.targets.run_fight(fight.source, &fight.name)?);
+        let target = Target::Fight(fight.targets.run_fight(fight.source?)?);
         let (link, _, _) = plan_links(&text, events, session, &fight.targets, &fight.runs)
             .into_iter()
             .find(|(_, found, waiting)| *waiting && *found == target)?;
@@ -2925,8 +2915,8 @@ impl Sessions {
     /// Take back the plan line of `Plan “…”` (`ticket`: the entry its line showed), while its
     /// owner holds and the note is as that act left it: through the session's own draft when one
     /// is open for it, else by the note's own checked path on its file (R26: it never selects
-    /// that session or touches another draft). A refused Undo keeps the entry with its refusal
-    /// (`Results::undo_or_refuse`): both readers' lines then open with it.
+    /// that session or touches another draft). A refused Undo keeps the entry with its refusal.
+    /// Both readers' lines then open with it.
     pub fn undo_plan_line(&mut self, ticket: design::results::Ticket) {
         self.reconcile_plan_owners();
         let Some((note, path, refused)) = self.travel.planned.get_by(&ticket).map(|shown| {
@@ -2948,9 +2938,11 @@ impl Sessions {
             .flatten();
         let own_draft = draft.is_none();
         let root = self.campaign.as_ref().map(|campaign| campaign.path.clone());
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         self.travel
             .planned
-            .undo_or_refuse(ticket, |planned| {
+            .undo(&ticket, &campaign)
+            .report(|planned| {
                 // A line whose own save failed and that a later save of its note wrote is taken
                 // back from the file, by the checked path: the Undo holds that write's record.
                 let undo = &planned.undo;
@@ -3280,9 +3272,7 @@ impl Sessions {
             }
             let holds = match source {
                 NoteSource::Draft(_) => draft.is_some_and(|draft| {
-                    selected == Some(planned.note)
-                        && !draft.has_unwritten_changes()
-                        && planned.undo.live(draft)
+                    selected == Some(planned.note) && !draft.unsaved() && planned.undo.live(draft)
                 }),
                 NoteSource::Disk(_) => watched
                     .get(&planned.note)
@@ -3698,10 +3688,12 @@ impl Sessions {
         else {
             return;
         };
-        match store.undo_by(ticket, |removed| match removed.undo.undo(draft) {
-            Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-            Err(fault) => Err((removed.edit, removed.name.clone(), Box::new(fault))),
-        }) {
+        match store
+            .undo(&ticket, &owner.root)
+            .apply(|removed| match removed.undo.undo(draft) {
+                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
+                Err(fault) => Err((removed.edit, removed.name.clone(), Box::new(fault))),
+            }) {
             Ok(_) => {
                 self.note_changes.remove(&owner);
             }
@@ -4588,18 +4580,6 @@ mod tests {
         .unwrap()
     }
 
-    fn legacy_plan_run(name: &str) -> crate::encounter_run::SavedRunInfo {
-        crate::encounter_run::SavedRunInfo {
-            id: Some(Uuid::new_v4()),
-            label: "Round 2".into(),
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                "legacy.json",
-                name,
-                crate::encounter_run::Standing::Unfinished,
-            )
-        }
-    }
-
     fn planned_fight(name: &str, path: &str) -> PlanFight {
         PlanFight::unprepared(uuid::Uuid::new_v4(), name.into(), path.into())
     }
@@ -4889,17 +4869,23 @@ mod tests {
     }
 
     fn bridge() -> RoadFight {
+        let fight = planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md");
         RoadFight {
-            source: None,
-            name: "Bridge Ambush".into(),
-            targets: targets(
-                &[planned_fight(
-                    "Bridge Ambush",
-                    "Encounters/Bridge Ambush.md",
-                )],
-                &[],
-            ),
-            runs: SavedRuns::default(),
+            source: Some(fight.id),
+            targets: targets(std::slice::from_ref(&fight), &[]),
+            runs: SavedRuns::new(vec![ended_run(&fight, 124)]),
+        }
+    }
+
+    fn ended_run(fight: &PlanFight, id: u128) -> crate::encounter_run::SavedRunInfo {
+        crate::encounter_run::SavedRunInfo {
+            id: Some(Uuid::from_u128(id)),
+            source: fight.id,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                format!("{id}.json"),
+                &fight.name,
+                crate::encounter_run::Standing::Ended,
+            )
         }
     }
 
@@ -4947,12 +4933,11 @@ mod tests {
         (dir, sessions, b, marks, id)
     }
 
-    /// Outside the app, Scouts becomes Bridge Ambush: under the plan's rule it takes the first
-    /// marked line.
-    fn rename_scouts_outside(dir: &std::path::Path, id: &str) {
+    /// An outside edit points the event at Bridge Ambush, taking its first marked line.
+    fn change_run_outside(dir: &std::path::Path, id: &str) {
         let mut outside = Book::default();
         outside.open(Some(dir));
-        outside.event_mut(id).unwrap().title = "Bridge Ambush".into();
+        outside.event_mut(id).unwrap().run = Some(Uuid::from_u128(124));
         outside.touch();
         outside.save();
     }
@@ -4989,12 +4974,12 @@ mod tests {
         let road = second.place(b.events(), session).unwrap().journey;
         b.event_mut(&road).unwrap().notes = "Fog on the road.".into();
         b.touch();
-        rename_scouts_outside(dir.path(), &id);
+        change_run_outside(dir.path(), &id);
         let (mark, within) = sessions
             .road_at_begin(&b, session, &bridge())
             .unwrap()
             .unwrap();
-        assert_eq!(mark, second, "the first line is taken by the renamed fight");
+        assert_eq!(mark, second, "the first line is taken by the changed fight");
         let run = begin(&mut b, session, &within);
         // The file changed under the note, so Splat asks before it confirms the road.
         assert_eq!(
@@ -5006,7 +4991,7 @@ mod tests {
 
     /// Review round 2, finding 4: a change that lands after Begin's read meets the production
     /// check after the save's merge, which sends the fight after the session's last event. Here
-    /// the outside rename lands then: the fight's plan line is now the second one.
+    /// the outside edit lands then: the fight's plan line is now the second one.
     #[test]
     fn pr284_r2_confirm_road_moves_a_fight_whose_line_changed_after_begin() {
         let (dir, sessions, mut b, [first, _], id) = two_marked_lines();
@@ -5017,7 +5002,7 @@ mod tests {
             .unwrap();
         assert_eq!(mark, first);
         let run = begin(&mut b, session, &within);
-        rename_scouts_outside(dir.path(), &id);
+        change_run_outside(dir.path(), &id);
         assert_eq!(
             sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
             Some(checks::OffRoad::Changed)
@@ -5160,58 +5145,6 @@ mod tests {
             "a note that cannot be read says nothing about travel"
         );
         assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
-    }
-
-    /// The plan's fights with the name fallback resolved over `runs`, as `Encounters::plan_fights`
-    /// resolves it (`encounters::resolve_unsourced`).
-    fn resolved(
-        mut fights: Vec<PlanFight>,
-        runs: Vec<crate::encounter_run::SavedRunInfo>,
-    ) -> Vec<PlanFight> {
-        let runs = crate::saved_runs::SavedRuns::new(runs);
-        crate::encounters::resolve_unsourced(
-            &mut fights,
-            &crate::saved_runs::RunsNow::new(None, &runs),
-        );
-        fights
-    }
-
-    #[test]
-    fn iter9_c2_legacy_recovery_copy_matches_the_unique_planned_fight() {
-        let fights = || vec![planned_fight("Bridge Ambush", "Bridge.md")];
-        let mut run = legacy_plan_run("Bridge Ambush · saved 03:00:00 (2)");
-        let id = run.id;
-        assert_eq!(
-            planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).and_then(|run| run.id),
-            id,
-            "FT-1 case A: a legacy recovery copy resumes its unique planned encounter"
-        );
-        run.standing = crate::encounter_run::Standing::Ended;
-        assert!(planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).is_none());
-    }
-
-    #[test]
-    fn iter9_c2_legacy_run_does_not_guess_between_equal_planned_names() {
-        let fights = || {
-            vec![
-                planned_fight("New encounter", "First.md"),
-                planned_fight("New encounter", "Second.md"),
-            ]
-        };
-        let run = legacy_plan_run("New encounter");
-        for fight in &resolved(fights(), vec![run.clone()]) {
-            assert!(
-                planned_saved_run(fight).is_none(),
-                "FT-1 case B: neither equal-named plan row can claim the legacy run"
-            );
-        }
-        let mut sourced = fights();
-        sourced[0].saved = Some(run.clone());
-        assert_eq!(
-            planned_saved_run(&resolved(sourced, vec![run.clone()])[0]).and_then(|run| run.id),
-            run.id,
-            "An existing source-ID match still takes priority"
-        );
     }
 
     #[test]
@@ -5543,7 +5476,7 @@ mod tests {
             planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
         ];
         let names = targets(&fights, &[]);
-        let runs = SavedRuns::none();
+        let runs = &SavedRuns::new(vec![ended_run(&fights[0], 8), ended_run(&fights[1], 9)]);
         let body = "# The Crossing\n\n## Plan for tonight\n\n- [[Wolf Pack]]\n- [[Bridge Ambush]]\n\n## What happened\n\n[[Wolf Pack]] came.\n";
         let mut book = Book::default();
         let played = book.add(Kind::Encounter, Some(session));
@@ -5729,7 +5662,7 @@ mod tests {
         );
         let saved = SavedRuns::new(vec![crate::encounter_run::SavedRunInfo {
             id: Some(Uuid::from_u128(8)),
-            source: Some(twins[1].id),
+            source: twins[1].id,
             ..crate::encounter_run::SavedRunInfo::fixture(
                 "run.json",
                 "Wolf Pack",
@@ -5747,7 +5680,7 @@ mod tests {
                 (Target::Fight(0), true),
                 (Target::Fight(1), true)
             ],
-            "a renamed fight takes only its first occurrence"
+            "a changed fight takes only its first occurrence"
         );
         let mut badge = splat_session_records::encounters::PlannedIn::default();
         badge.put(
@@ -6662,6 +6595,7 @@ mod tests {
         let saved = SavedRunInfo {
             id: Some(run),
             label: "Round 2".into(),
+            round: 2,
             ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
         };
         let mut page = Sessions {
@@ -6783,6 +6717,7 @@ mod tests {
         let saved = SavedRunInfo {
             id: Some(run),
             label: "Round 2".into(),
+            round: 2,
             unsent: vec!["Kestrel".into()],
             ..SavedRunInfo::fixture(
                 "source-deleted/run.json",
@@ -6890,8 +6825,7 @@ mod tests {
         );
 
         // Issue #1041, at scale, through the displayed plan: 200 planned fights not yet played,
-        // half with a paused run their save names and half with a paused run of a save that
-        // names none, and 200 played fights whose runs ended. The rows look each run up: a
+        // each with a paused run, and 200 played fights whose runs ended. The rows look each run up: a
         // rebuild walks each run row at most once, and each fight row shows its own run.
         let dir = tempfile::tempdir().unwrap();
         let links: String = (0..200).map(|n| format!("- [[Fight {n}]]\n")).collect();
@@ -6914,7 +6848,7 @@ mod tests {
             listed.push(SavedRunInfo {
                 path: PathBuf::from(format!("run-{n}.json")),
                 id: Some(Uuid::new_v4()),
-                source: n.is_multiple_of(2).then_some(fight.id),
+                source: fight.id,
                 encounter: fight.name.clone(),
                 ..saved.clone()
             });
@@ -6922,7 +6856,7 @@ mod tests {
             listed.push(SavedRunInfo {
                 path: PathBuf::from(format!("ended-{n}.json")),
                 id: Some(ended),
-                source: Some(Uuid::new_v4()),
+                source: Uuid::new_v4(),
                 encounter: format!("Played {n}"),
                 standing: Standing::Ended,
                 ..saved.clone()
@@ -6938,7 +6872,6 @@ mod tests {
         for fight in &mut fights {
             fight.saved = now.unfinished_of(fight.id).cloned();
         }
-        crate::encounters::resolve_unsourced(&mut fights, &now);
         let still = revisions.revision();
         let plan = Plan {
             targets: targets(&fights, &[]),
@@ -6970,22 +6903,7 @@ mod tests {
                 .saved
                 .as_ref()
                 .expect("each fight row shows its paused run");
-            let n: usize = row.name["Fight ".len()..].parse().unwrap();
-            if n.is_multiple_of(2) {
-                assert_eq!(
-                    saved.source,
-                    Some(row.id),
-                    "{}: the run its save names",
-                    row.name
-                );
-            } else {
-                assert_eq!(
-                    (saved.source, saved.encounter.as_str()),
-                    (None, row.name.as_str()),
-                    "{}: the run saved under its name",
-                    row.name
-                );
-            }
+            assert_eq!(saved.source, row.id, "{}", row.name);
         }
         assert!(
             walked <= listed.len(),
@@ -7026,9 +6944,16 @@ mod tests {
         };
         // Each fight ends with its first creature at 0 HP, as the run file holds it.
         let ended = |name: &str, details: &str, participants| {
-            let fact =
-                write_ended_run_with(campaign, &runs, name, None, "Won", participants, details)
-                    .unwrap();
+            let fact = write_ended_run_with(
+                campaign,
+                &runs,
+                name,
+                Uuid::new_v4(),
+                "Won",
+                participants,
+                details,
+            )
+            .unwrap();
             let path = crate::encounter_run::find_run(&runs, campaign, fact.id).unwrap();
             let mut saved: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -7922,11 +7847,6 @@ mod tests {
                     path: fight.path.as_str().into(),
                 }
             };
-            assert_eq!(
-                plan.targets.run_fight(None, "Bridge #2"),
-                fights.iter().position(|fight| fight.name == "Bridge #2"),
-                "an unsourced run title is not a heading link"
-            );
             let pick = |name: &str| plan_link_to(&plan, false, &file_of(name));
             assert_eq!(
                 pick("Ambush Bridge 1"),

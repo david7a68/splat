@@ -173,7 +173,7 @@ selected core rule, not from an extra whole-action use of Strike.
 >         until: resolution_end
 >         of: event.resolution
 >       modifiers:
->       - stat: armor_class
+>       - selector: {stat: armor_class}
 >         operation: add
 >         value: 2
 >         scope: event.resolution

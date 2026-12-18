@@ -1,7 +1,7 @@
 //! The campaign's timeline: every encounter, rest, travel interval, day and major event,
 //! in story order. It stands apart from session notes. A note refers to an event by its
 //! stable ID, and the same link works in Obsidian, because each event is a block in
-//! `Timeline.md`. Version 2 keeps the events in the body.
+//! `Timeline.md`. Each event has one comment for its machine fields.
 
 #[path = "timeline/checks.rs"]
 pub mod checks;
@@ -87,7 +87,6 @@ impl Reloaded {
 impl undo::Act for Reloaded {
     type Object = TimelineFile;
     type World = Book;
-    type Done = ();
     fn object(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -314,7 +313,6 @@ impl EventAct {
 impl undo::Act for EventAct {
     type Object = OfEvent;
     type World = Book;
-    type Done = ();
     fn object(&self) -> OfEvent {
         self.owner.clone()
     }
@@ -643,7 +641,7 @@ pub struct Book {
     /// The draft of an edit that the file refused, and the revision it was last kept at.
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
-    draft: Option<Left>,
+    draft: Option<Draft>,
     revision: BookRevision,
     /// The picker reads the shape and titles. Only a title edit invalidates it among word edits.
     names: Memo<Revision, Arc<EventNames>>,
@@ -670,18 +668,6 @@ struct Draft {
     base: Option<String>,
     /// It waited for the DM (a conflict, or a file that went), and it waits again.
     waits: bool,
-}
-
-/// What a close left for the Timeline. A failed write from before drafts held the whole text
-/// (its events before and after the DM's edit) is read once, as a draft that waits for the DM.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum Left {
-    Draft(Draft),
-    Write {
-        before: Vec<Event>,
-        edited: Vec<Event>,
-    },
 }
 
 /// The short cause beside an event and the full explanation beside the file's retry.
@@ -1257,10 +1243,8 @@ impl Book {
         let found = match read {
             Ok(bytes) => {
                 let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string());
-                let read = text.and_then(|text| {
-                    check_version(text)?;
-                    Ok(formats::read(text, Some(&self.session_links)))
-                });
+                let read =
+                    text.and_then(|text| formats::read_file(text, Some(&self.session_links)));
                 self.baseline = Some(bytes);
                 read.map_err(|error| {
                     format!("{FILE} could not be read, so Splat did not change it. {error}")
@@ -1477,7 +1461,7 @@ impl Book {
             book.story.spell(&book.events, &book.session_links);
             read.then_some(()).ok_or_else(|| act.refusal())
         };
-        let Undone::Done(act, ()) = undo::press(self, Self::acts, ticket, &file.0, read) else {
+        let Undone::Done(act) = undo::press(self, Self::acts, ticket, &file.0, read) else {
             return None;
         };
         self.touch();
@@ -1503,8 +1487,7 @@ impl Book {
 
     /// A draft from before a close. While the file is the one it was written against, its save
     /// goes on.
-    fn resume(&mut self, left: Left) {
-        let draft = self.draft_of(left);
+    fn resume(&mut self, draft: Draft) {
         if self.baseline.as_deref() == Some(draft.text.as_bytes()) {
             return;
         }
@@ -1537,8 +1520,7 @@ impl Book {
         }
         // A campaign has one Timeline. Its session folder can move while Splat is closed.
         let (claim, left) =
-            drafts.claim::<Left>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
-        // An older draft is laid over the file's events, so it waits for a file that reads.
+            drafts.claim::<Draft>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
         let mut resumed = false;
         if let Some(left) = left {
             if self.unreadable().is_some() {
@@ -1571,37 +1553,6 @@ impl Book {
         }
     }
 
-    fn draft_of(&self, left: Left) -> Draft {
-        let (before, edited) = match left {
-            Left::Draft(draft) => return draft,
-            Left::Write { before, edited } => (before, edited),
-        };
-        // Its rows are the edited ones, or for an add, a delete or a move, all of them.
-        let mut events = edited;
-        if before
-            .iter()
-            .map(|e| &e.id)
-            .eq(events.iter().map(|e| &e.id))
-        {
-            let mut all = self.events.clone();
-            for event in events {
-                match self.position(&event.id) {
-                    Some(at) => all[at] = event,
-                    None => all.push(event),
-                }
-            }
-            events = all;
-        }
-        let mut story = self.story.clone();
-        story.spell(&events, &self.session_links);
-        Draft {
-            text: story.text(&day_numbers(&events)),
-            events,
-            base: None,
-            waits: true,
-        }
-    }
-
     pub fn conflict_comparison(&self) -> Result<Compared, String> {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
         let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
@@ -1624,10 +1575,10 @@ impl Book {
     fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), SaveError> {
         use splat_campaign::file_batch::{Written, write};
         let path = self.path.clone().ok_or("No campaign is open.".to_owned())?;
-        let read = formats::read(&text, Some(&self.session_links));
+        let read = formats::read_file(&text, Some(&self.session_links))?;
         if let Some(event) = formats::not_read_back(&self.events, &read.events) {
             return Err(format!(
-                "{FILE} cannot hold the words of “{}”. Take out “%% splat”, and “*” at the ends of its title.",
+                "{FILE} cannot hold the words of “{}”. Check its line breaks and remove any “*” at the ends of its title.",
                 event.label(0)
             )
             .into());
@@ -1643,7 +1594,7 @@ impl Book {
             });
         }
         match write(&path, expected.as_deref(), text.as_bytes()) {
-            Written::Done(()) | Written::Unsynced(..) => {}
+            Written::Done(()) => {}
             Written::Refused(refusal) if let Some(fault) = refusal.fault(&path) => {
                 return Err(SaveError {
                     cause: fault.cause(),
@@ -1729,8 +1680,7 @@ impl Book {
             return;
         }
         // A draft that waited for a file that reads is what the DM keeps.
-        if let Some(left) = self.draft.take() {
-            let draft = self.draft_of(left);
+        if let Some(draft) = self.draft.take() {
             let story = formats::read(&draft.text, Some(&self.session_links)).story;
             (self.story, self.events) = (story, draft.events);
             self.revision.advance();
@@ -1927,7 +1877,7 @@ impl Book {
         let Some(Ok(bytes)) = self.path.as_deref().map(read_file) else {
             return;
         };
-        if !std::str::from_utf8(&bytes).is_ok_and(|text| check_version(text).is_ok()) {
+        if !std::str::from_utf8(&bytes).is_ok_and(|text| parse(text).is_ok()) {
             return;
         }
         let (draft, events) = (self.story.clone(), self.events.clone());
@@ -2090,8 +2040,11 @@ impl Book {
     /// The events as `Timeline.md` holds them on disk now, when it can be read.
     pub fn on_disk(&self) -> Option<Vec<Event>> {
         let text = fs::read_to_string(self.path.as_ref()?).ok()?;
-        check_version(&text).ok()?;
-        Some(formats::read(&text, Some(&self.session_links)).events)
+        Some(
+            formats::read_file(&text, Some(&self.session_links))
+                .ok()?
+                .events,
+        )
     }
 
     /// A run's fight that was placed in a journey goes after its session's last event, as any
@@ -2555,7 +2508,10 @@ mod tests {
         let path = dir.path().join(FILE);
         let saved = fs::read(&path).unwrap();
         let notes = "Copied: Round 2 %% splat order=1 %% and the words after it.";
-        book.edit_event(&road, |event| event.notes = notes.into());
+        book.edit_event(&road, |event| {
+            event.title = "*Road*".into();
+            event.notes = notes.into();
+        });
         book.save();
         assert_eq!(fs::read(&path).unwrap(), saved, "the file cannot hold them");
         let mut drafts = splat_content::recovery::Drafts::new(Some(Uuid::from_u128(9)));
@@ -2563,6 +2519,7 @@ mod tests {
         drafts.restart();
         let mut book = self::book(dir.path());
         book.recover(&mut drafts);
+        assert_eq!(book.events[0].title, "*Road*");
         assert_eq!(
             book.events[0].notes, notes,
             "the refused words come back whole"
@@ -2640,32 +2597,6 @@ mod tests {
         again.recover(&mut drafts);
         assert!(!again.unsaved());
         assert!(drafts.is_empty());
-        // A failed write that an older Splat left (the edited rows before and after) is read
-        // once, as a draft that waits for the DM.
-        #[derive(serde::Serialize)]
-        struct Write<'a> {
-            before: [&'a Event; 1],
-            edited: [Event; 1],
-        }
-        let mut edited = again.events[0].clone();
-        edited.notes = "Older words".into();
-        let kind = recovery::Kind::TIMELINE_FAILED;
-        let (claim, _) = drafts.claim::<()>(&again.draft_editor, kind);
-        let before = [&again.events[0]];
-        claim.update(
-            &mut drafts,
-            Write {
-                before,
-                edited: [edited],
-            },
-        );
-        drafts.restart();
-        let mut old = self::book(moved.path());
-        old.recover(&mut drafts);
-        assert!(old.conflict(), "the DM chooses");
-        assert_eq!(old.events[0].notes, "Older words");
-        assert_eq!(old.events.len(), again.events.len());
-        assert_eq!(fs::read_to_string(&path).unwrap(), draft.as_ref());
     }
 
     /// A fight's own update never asks: it is made again on the file as it is now.
@@ -2866,7 +2797,7 @@ mod tests {
         );
 
         let copy = dir.path().join("2.md");
-        let marker = "timeline_version: 2";
+        let marker = "timeline_version: 3";
         fs::write(&copy, marker).unwrap();
         book.poll_files(now + CHECK_DISK_EVERY * 2);
         assert_eq!(reads(), (1, marker.len()), "only the changed note");
@@ -3127,6 +3058,7 @@ mod tests {
         event.id = "t-fight".into();
         event.title = "Bridge".into();
         event.run = Some(run);
+        event.played_order = 1;
         event.result = "Round 1".into();
         let text = format!(
             "{}\nDM prose.\n",
@@ -3153,15 +3085,11 @@ mod tests {
             book.save();
             assert!(book.error.is_none(), "{:?}", book.error);
             let after = std::fs::read_to_string(&path).unwrap();
-            // The result and Splat's own line of play change; the DM's lines stay.
-            let noise = |raw: &str| {
-                raw.lines()
-                    .filter(|l| !l.starts_with("  - Result:") && !l.starts_with("  %% splat"))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(noise(&before), noise(&after));
-            assert_ne!(before, after);
+            assert_eq!(
+                after,
+                before.replace(&format!("Round {}", round - 1), &format!("Round {round}"))
+            );
+            assert_eq!(after.matches("%% splat ").count(), 1);
         }
     }
     #[test]
@@ -3179,15 +3107,15 @@ mod tests {
         fight.run = Some(id);
         fight.record_play(continued, 1);
 
-        let run = |standing, setup, label: &str| SavedRunInfo {
+        let run = |standing, round, label: &str| SavedRunInfo {
             id: Some(id),
             label: label.into(),
-            setup,
+            round,
             ..SavedRunInfo::fixture("bridge.json", "Bridge Ambush", standing)
         };
-        let paused = run(Standing::Unfinished, false, "Round 2 · Paused");
-        let running = run(Standing::Unfinished, false, "Round 3");
-        let ended = run(Standing::Ended, false, "Ended · Round 1");
+        let paused = run(Standing::Unfinished, 2, "Round 2 · Paused");
+        let running = run(Standing::Unfinished, 3, "Round 3");
+        let ended = run(Standing::Ended, 1, "Ended · Round 1");
         let wrong_id = SavedRunInfo {
             id: Some(Uuid::from_u128(5)),
             ..paused.clone()
@@ -3204,14 +3132,14 @@ mod tests {
             (
                 "Setup",
                 owner,
-                vec![run(Standing::Unfinished, true, "Setup · Paused")],
+                vec![run(Standing::Unfinished, 0, "Setup · Paused")],
                 None,
                 no_fights,
             ),
             (
                 "copy in Setup",
                 owner,
-                vec![run(Standing::Unfinished, true, "Copy 2 · Setup · Paused")],
+                vec![run(Standing::Unfinished, 0, "Copy 2 · Setup · Paused")],
                 None,
                 no_fights,
             ),
@@ -3220,7 +3148,7 @@ mod tests {
                 owner,
                 vec![run(
                     Standing::Unfinished,
-                    true,
+                    0,
                     "Changed on disk · Setup · Paused",
                 )],
                 None,
@@ -3357,17 +3285,6 @@ mod tests {
             let events: Vec<_> = list.iter().map(|(k, d)| event(*k, d)).collect();
             (day_numbers(&events), clock_now(&events))
         };
-        let far = [
-            event(Day, ""),
-            event(Travel, "4294967295 days"),
-            event(Event, ""),
-        ];
-        assert_eq!(Shape::new(&far).days(), [1, 1, 4294967296]);
-        let long = (Travel, "9000000000000000000 minutes");
-        assert_eq!(
-            days(&[(Day, ""), long, long, long, (Day, "")]).1,
-            Some(u64::MAX)
-        );
         // A journey moves the clock, so adding a day after it counts another.
         assert_eq!(
             days(&[(Day, ""), (Travel, "1 day"), (Day, "")]),
@@ -3513,7 +3430,7 @@ mod tests {
         let mut book = book(dir.path());
         let day = book.add(Kind::Day, None);
         book.save();
-        let outside = "---\ntimeline_version: 2\n---\n";
+        let outside = "---\ntimeline_version: 3\n---\n";
         fs::write(dir.path().join(FILE), outside).unwrap();
         book.event_mut(&day).unwrap().title = "Our edit".into();
         let rest = book.add(Kind::LongRest, None);
@@ -3600,16 +3517,27 @@ mod tests {
     }
 
     #[test]
-    fn version_one_timeline_is_unreadable_and_kept() {
+    fn a_wrong_version_or_missing_play_order_leaves_the_file_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let text = "---\ntimeline_version: 1\ntimeline: []\n---\n";
-        let unsupported = "Unsupported timeline version (expected 2).";
-        assert_eq!(parse(text).unwrap_err(), unsupported);
-        fs::write(dir.path().join(FILE), text).unwrap();
-        let book = book(dir.path());
-        assert!(book.events.is_empty());
-        assert!(book.unreadable().unwrap().contains(unsupported));
-        assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), text);
+        let path = dir.path().join(FILE);
+        let run = Uuid::from_u128(7);
+        for (version, reason) in [
+            (2, "Unsupported timeline version (expected 3)."),
+            (
+                3,
+                "Give fight “Ford” a positive order in its Splat comment.",
+            ),
+        ] {
+            let text = format!(
+                "---\ntimeline_version: {version}\n---\n- Fight: **Ford** ^ford\n  - Result: Round 2 %% splat order=3 %%\n  %% splat run={run} %%\n"
+            );
+            assert_eq!(parse(&text).unwrap_err(), reason);
+            fs::write(&path, &text).unwrap();
+            let book = book(dir.path());
+            assert!(book.events.is_empty());
+            assert!(book.unreadable().unwrap().contains(reason));
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
     }
 
     #[test]
@@ -3923,12 +3851,6 @@ mod tests {
         );
         events[2].duration = "1 hour".into();
         assert_eq!(clock_now(&events), Some(2 * DAY), "the journey ends later");
-        // A saved hour offset whose minute conversion would wrap to zero is off the road.
-        events[2].within.as_mut().unwrap().at = 1 << 62;
-        assert_eq!(
-            (road_day(&events, &clock(&events), 2, 1), clock_now(&events)),
-            (None, Some(2 * DAY + HOUR))
-        );
     }
 
     /// Review finding 5: the road fight's Undo gives back a valid file with no blank line
@@ -4115,35 +4037,6 @@ mod tests {
             ..hit.clone()
         };
         assert!(!other.played_since(&opened));
-    }
-
-    #[test]
-    fn a_fight_resumed_from_an_older_file_is_still_the_latest_word() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut book = book(temp.path());
-        let session = Some(Uuid::new_v4());
-        let mut bridge = fact(RunState::Running);
-        book.record_run(&bridge, session, true);
-        let shrine = RunFact {
-            id: Uuid::from_u128(8),
-            ..fact(RunState::Running)
-        };
-        book.record_run(&shrine, session, true);
-        // As a file written before fights had an order.
-        book.events
-            .iter_mut()
-            .for_each(|event| event.played_order = 0);
-        bridge.steps += 1;
-        book.record_run(&bridge, session, true);
-        let fights = party_state(&book.events, session).fights;
-        assert_eq!(fights.last().map(|fight| fight.0), Some(bridge.id));
-        // The last representable order stays last on another save of that fight.
-        book.events[0].played_order = u64::MAX;
-        let next = book.next_order();
-        assert_eq!(
-            (next, book.events[0].record_play(session, next)),
-            (u64::MAX, false)
-        );
     }
 
     #[test]
@@ -4485,7 +4378,7 @@ mod tests {
 
         // A second removal before the first Undo reaches disk must still own the original.
         let text =
-            "---\ntimeline_version: 2\n---\n\n- Encounter: **Bridge** ^t-a\n  - Restores: maybe\n";
+            "---\ntimeline_version: 3\n---\n\n- Encounter: **Bridge** ^t-a\n  - Restores: maybe\n";
         fs::write(&path, text).unwrap();
         let mut saved = self::book(dir.path());
         for _ in 0..2 {
@@ -4849,7 +4742,7 @@ mod tests {
 
         // A file in the DM's words. A move, its save, an unrelated edit of another event, then
         // Undo and a save: the file is the first file byte for byte, but for that edit.
-        let text = "---\ntimeline_version: 2\n---\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Notes: Hold the bridge.\n\n- Event: **Ferry** ^t-ferry\n\n- Event: **Mill** ^t-mill\n";
+        let text = "---\ntimeline_version: 3\n---\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Notes: Hold the bridge.\n\n- Event: **Ferry** ^t-ferry\n\n- Event: **Mill** ^t-mill\n";
         let edit_b = |book: &mut Book| {
             book.edit_event("t-ferry", |event| {
                 event.notes = "The bell rings twice.".into()

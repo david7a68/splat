@@ -323,12 +323,12 @@ pub struct CastingBinding {
 pub struct Import {
     pub version: u32,
     pub gaps: Vec<Gap>,
-    #[serde(default)]
     pub engine_gaps: Vec<String>,
-    #[serde(default)]
     pub required_inputs: Vec<Gap>,
-    #[serde(default)]
-    pub rule_fingerprint: Option<String>,
+    pub rule_fingerprint: String,
+}
+impl Import {
+    pub const VERSION: u32 = 2;
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -479,8 +479,7 @@ pub fn validate(entry: &super::Entry) -> Result<(), String> {
     }
     if let Some(value) = entry.fields.get("splat_import") {
         let import: Import = serde_yaml_ng::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if ![1, 2].contains(&import.version)
-            || (import.version == 2 && import.rule_fingerprint.is_none())
+        if import.version != Import::VERSION
             || import
                 .gaps
                 .iter()
@@ -496,9 +495,7 @@ pub fn validate(entry: &super::Entry) -> Result<(), String> {
         {
             return Err("Invalid engine gap or required input".into());
         }
-        if let Some(expected) = &import.rule_fingerprint
-            && *expected != rule_fingerprint(&entry.fields)?
-        {
+        if import.rule_fingerprint != rule_fingerprint(&entry.fields)? {
             return Err("Imported mechanics changed without updating conversion coverage".into());
         }
     }

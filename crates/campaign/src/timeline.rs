@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 pub const FILE: &str = "Timeline.md";
+const VERSION: u64 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -151,7 +152,8 @@ impl Check {
             at: offset
                 .trim()
                 .strip_suffix('h')
-                .and_then(|h| h.trim().parse().ok()),
+                .and_then(|h| h.trim().parse::<u32>().ok())
+                .map(u64::from),
             words,
         })
     }
@@ -264,9 +266,8 @@ impl Event {
     pub fn record_play(&mut self, session: Option<Uuid>, next_order: u64) -> bool {
         let added =
             session != self.session && session.is_some_and(|id| self.continued_in.insert(id));
-        // Zero is from a file older than this order, and is never the latest.
-        let changed_order =
-            self.played_order == 0 || self.played_order.saturating_add(1) != next_order;
+        // A first play takes an order even if no other event has one.
+        let changed_order = self.played_order == 0 || self.played_order + 1 != next_order;
         if changed_order {
             self.played_order = next_order;
         }
@@ -441,11 +442,14 @@ pub fn read_duration(text: &str) -> Option<u64> {
         "year" => YEAR,
         _ => return None,
     };
-    if words.next().is_some() || !number.is_finite() || number < 0.0 {
+    if words.next().is_some() {
         return None;
     }
+    // Each duration fits in 32 bits. The clock accumulates them in 64.
     let minutes = number * unit as f64;
-    (minutes < u64::MAX as f64 / 2.0).then(|| minutes.round() as u64)
+    (0.0..=f64::from(u32::MAX))
+        .contains(&minutes)
+        .then(|| minutes.round() as u64)
 }
 
 /// The campaign's one clock: the minute each event starts, in list order. It is computed and
@@ -467,15 +471,15 @@ pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
             starts.push(start);
             // The clock after a journey with fights in it is the later of the journey's end
             // and each fight's end, so a long fight never ends after `Now`.
-            now = now.max(start.map(|start| start.saturating_add(event.minutes())));
+            now = now.max(start.map(|start| start + event.minutes()));
             continue;
         }
         if event.kind == Kind::Day {
             // Always the next boundary, so forgotten durations cannot make the count drift.
-            now = Some(now.map_or(0, |minute: u64| minute.saturating_add(DAY - minute % DAY)));
+            now = Some(now.map_or(0, |minute: u64| minute + (DAY - minute % DAY)));
         }
         starts.push(now);
-        now = now.map(|minute| minute.saturating_add(event.minutes()));
+        now = now.map(|minute| minute + event.minutes());
     }
     (starts, now)
 }
@@ -495,7 +499,6 @@ fn journey_offset(journey: &Event, at: u64) -> Option<u64> {
 /// Whether a check at this offset is one of the journey's: a whole interval from the start,
 /// and before the end.
 pub fn check_fits(at: u64, every: u64, length: Option<u64>) -> bool {
-    // Compare in hours. A saved offset can be too large to convert to minutes.
     at.is_multiple_of(every) && length.map_or(at == 0, |minutes| at < minutes.div_ceil(HOUR))
 }
 
@@ -514,7 +517,7 @@ fn inside_journey(
         .filter(|_| event.kind == Kind::Encounter)?;
     let at = *journeys.get(within.journey.as_str())?;
     let offset = journey_offset(&events[at], within.at)?;
-    Some(starts[at].map(|start| start.saturating_add(offset)))
+    Some(starts[at].map(|start| start + offset))
 }
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
@@ -557,10 +560,7 @@ pub fn road_day(
     if journey >= fight || road.id != within.journey || road.kind != Kind::Travel {
         return None;
     }
-    let minute = starts
-        .get(journey)?
-        .unwrap_or(0)
-        .saturating_add(journey_offset(road, within.at)?);
+    let minute = starts.get(journey)?.unwrap_or(0) + journey_offset(road, within.at)?;
     Some(format!("Day {} · {}", minute / DAY + 1, road.label(0)))
 }
 
@@ -762,8 +762,7 @@ pub fn markers_for_reading_with_ranges(text: &str) -> (String, Vec<std::ops::Ran
 }
 
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {
-    check_version(text)?;
-    Ok(formats::parse(text).0)
+    Ok(formats::read_file(text, None)?.events)
 }
 
 pub fn check_version(text: &str) -> Result<(), String> {
@@ -773,8 +772,10 @@ pub fn check_version(text: &str) -> Result<(), String> {
     let fields: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(front).map_err(|e| format!("Invalid YAML: {e}"))?;
     let version = fields.get("timeline_version");
-    if version.and_then(serde_yaml_ng::Value::as_u64) != Some(2) {
-        return Err("Unsupported timeline version (expected 2).".into());
+    if version.and_then(serde_yaml_ng::Value::as_u64) != Some(VERSION) {
+        return Err(format!(
+            "Unsupported timeline version (expected {VERSION})."
+        ));
     }
     Ok(())
 }

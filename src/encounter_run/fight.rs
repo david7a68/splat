@@ -1690,6 +1690,7 @@ impl Fight {
 
     pub(super) fn set_sides(&mut self, sides: splat::content::sides::Sides) {
         self.state.sides = sides;
+        self.state.keep_sides();
     }
     pub(super) fn note_carry(&mut self, line: String, last: String) {
         self.state.log.push(line);
@@ -1783,9 +1784,6 @@ impl Fight {
     }
     pub(super) fn simulate_fresh_history(&mut self) {
         self.undo_stopped = false;
-    }
-    pub(super) fn forget_initiative(&mut self) {
-        self.last_initiative = None;
     }
 }
 #[cfg(test)]

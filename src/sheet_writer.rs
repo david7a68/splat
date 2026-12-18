@@ -161,7 +161,7 @@ fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, 
         fs::create_dir_all(folder).map_err(|e| fault(FileFault::make_folder(folder, &e)))?;
     }
     match splat_campaign::file_batch::write(&path, read, text_of(holder).as_bytes()) {
-        Written::Done(()) | Written::Unsynced((), _) => Ok(true),
+        Written::Done(()) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
         Written::Refused(Refusal::Io(failed)) => Err(fault(failed.fault(FILE))),
         Written::Refused(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),

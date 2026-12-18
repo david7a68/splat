@@ -209,7 +209,7 @@ macro_rules! slot {
         pub(super) fn $set(&mut self, value: $ty) {
             $(
                 let $arg = &value;
-                self.sweep_files(&FileEvent::written($act));
+                self.files_changed(&FileEvent::written($act));
             )?
             self.$field = Some(value);
             self.marks.record(KeptMark(KeptOwner::Slot(KeptKind::$kind)));
@@ -236,7 +236,7 @@ macro_rules! keyed {
 
         pub(super) fn $set(&mut self, value: $ty) {
             let $arg = &value;
-            self.sweep_files(&FileEvent::written($act));
+            self.files_changed(&FileEvent::written($act));
             let owner = $key(&value);
             self.$field.retain(|old| $key(old) != owner);
             // `record` ends the older mark of the same owner.
@@ -355,7 +355,7 @@ impl LibraryKept {
     }
 
     pub(super) fn set_identity(&mut self, note: Uuid, undo: IdentityUndo) {
-        self.sweep_files(&FileEvent::written(undo.write.act()));
+        self.files_changed(&FileEvent::written(undo.write.act()));
         self.separations
             .record(splat_content_ui::file_act::Separation::new((), note, undo));
     }
@@ -374,7 +374,7 @@ impl LibraryKept {
     }
 
     /// End the affected results before recording the new one.
-    pub(super) fn sweep_files(&mut self, event: &FileEvent<'_>) {
+    pub(super) fn files_changed(&mut self, event: &FileEvent<'_>) {
         let reload = matches!(event, FileEvent::Reload);
         if reload {
             self.refresh_discards(None);
@@ -386,38 +386,52 @@ impl LibraryKept {
                 !super::note_path_changed(&undo.key.root, &undo.previous.path)
             });
         }
-        self.marks.sweep_slot(
-            event,
+        self.marks.end_if(
             &KeptOwner::Slot(KeptKind::Manifest),
             &mut self.manifest,
-            ManifestWrite::act,
+            |write| event.ends(write.act()),
         );
-        self.marks
-            .sweep_marked(event, &mut self.identities, repair_key, |repair| {
-                (!(reload && repair.edits.paths_changed())).then_some(repair.edits.act())
-            });
-        self.separations.sweep_files(event);
+        self.separations.files_changed(event, |value| value.act());
         self.link_edits
             .disk_changed(|result| result.edits.check(event));
-        self.marks
-            .sweep_marked(event, &mut self.made, made_key, |value| {
-                (!(reload && value.made.paths_changed())).then_some(value.made.act())
-            });
-        self.marks
-            .sweep_marked(event, &mut self.deleted, deleted_key, |value| {
-                Some(&value.1)
-            });
-        self.marks
-            .sweep_marked(event, &mut self.copies, KeptOwner::copy, |copy| {
-                if reload
-                    && [&copy.copied_path, &copy.path]
-                        .into_iter()
-                        .any(|path| super::note_path_changed(&copy.root, path))
-                {
-                    return None;
-                }
-                Some(copy.made.act())
-            });
+
+        // A folder can disappear all at once. Remove all affected marks in one pass.
+        let mut ended = std::collections::HashSet::new();
+        self.identities.retain(|repair| {
+            if (reload && repair.edits.paths_changed()) || event.ends(repair.edits.act()) {
+                ended.insert(repair_key(repair));
+                return false;
+            }
+            true
+        });
+        self.made.retain(|value| {
+            if (reload && value.made.paths_changed()) || event.ends(value.made.act()) {
+                ended.insert(made_key(value));
+                return false;
+            }
+            true
+        });
+        self.deleted.retain(|value| {
+            if event.ends(&value.1) {
+                ended.insert(deleted_key(value));
+                return false;
+            }
+            true
+        });
+        self.copies.retain(|copy| {
+            let moved = reload
+                && [&copy.copied_path, &copy.path]
+                    .into_iter()
+                    .any(|path| super::note_path_changed(&copy.root, path));
+            if moved || event.ends(copy.made.act()) {
+                ended.insert(KeptOwner::copy(copy));
+                return false;
+            }
+            true
+        });
+        if !ended.is_empty() {
+            self.marks.end_unreachable(|mark| !ended.contains(&mark.0));
+        }
     }
 
     /// The copies, oldest first.
@@ -427,7 +441,7 @@ impl LibraryKept {
 
     /// A new copy, the newest result: its own mark.
     pub(super) fn push_copy(&mut self, undo: DependencyUndo) {
-        self.sweep_files(&FileEvent::written(undo.made.act()));
+        self.files_changed(&FileEvent::written(undo.made.act()));
         self.marks.record(KeptMark(KeptOwner::copy(&undo)));
         self.copies.push(undo);
     }

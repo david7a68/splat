@@ -270,8 +270,6 @@ still identifies an unavailable adapter and cannot pass as an executable profile
 Directory validation is structural; use `verify-content --definitions` for the
 embedded catalogue's strict report, provenance and fingerprint checks.
 
-The source excerpt appears once in the body under Source text. It is reference
-material, not a second editable mechanics store. The old `splat_clauses.text`
-copy is omitted. Source excerpts and the pinned PDF remain available separately
-for source review. Research input files remain the generator's authored inputs;
-manual changes to generated notes are protected against silent overwrite.
+The source excerpt appears once in the body under Source text. The excerpt and
+the pinned PDF remain available for review. The generator reads the research
+input files and refuses to overwrite manual edits to generated notes.

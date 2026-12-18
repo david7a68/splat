@@ -117,7 +117,8 @@ type Documents<'a> = Vec<(usize, &'a Entry)>;
 #[cfg(not(any(test, feature = "test-support")))]
 fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
-    let dir = dirs.cache_dir().join("search");
+    // A new schema gets a new directory. Every index can be rebuilt from notes.
+    let dir = dirs.cache_dir().join("search-v2");
     if root.is_some_and(|p| dir.starts_with(p)) {
         return None;
     }
@@ -202,13 +203,8 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;",
         )?;
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE, letters INTEGER)",
+            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE, letters INTEGER NOT NULL)",
         )?;
-        // Backfill the disposable cache from visible prose as each old document
-        // is attached. Its FTS rows remain valid, including in another snapshot.
-        if db.prepare("SELECT letters FROM docs LIMIT 0").is_err() {
-            db.execute_batch("ALTER TABLE docs ADD COLUMN letters INTEGER")?;
-        }
         db.execute_batch(fts::SCHEMA)?;
         let mut store = Self {
             db,
@@ -229,19 +225,11 @@ impl Store {
             let key = digest(entry);
             let existing = lookup
                 .query_row([key.as_slice()], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<u64>>(1)?))
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, u64>(1)?))
                 })
                 .optional()?;
-            let (id, mask) = if let Some((id, cached)) = existing {
-                let mask = if let Some(value) = cached {
-                    value
-                } else {
-                    let mask = letters(&prose(entry).to_lowercase());
-                    tx.prepare_cached("UPDATE docs SET letters=? WHERE id=?")?
-                        .execute((mask, id))?;
-                    mask
-                };
-                (id, mask)
+            let (id, mask) = if let Some(row) = existing {
+                row
             } else {
                 let text = prose(entry).to_lowercase();
                 if text.trim().is_empty() {
@@ -512,19 +500,6 @@ mod tests {
         let (store, again) = Store::open(Some(&path), &docs).unwrap();
         assert_eq!(positions, again);
         assert_eq!(store.db.total_changes(), 0);
-        // A cache made before the first-letter index retains its existing FTS rows.
-        store
-            .db
-            .execute_batch("ALTER TABLE docs DROP COLUMN letters")
-            .unwrap();
-        drop(store);
-        let (store, migrated) = Store::open(Some(&path), &docs).unwrap();
-        assert_eq!(migrated, positions);
-        assert_eq!(
-            store.db.total_changes(),
-            2,
-            "only fill the two missing masks"
-        );
         drop(store);
         let changed = entry("A spell of forgetfulness.");
         let (store, positions) = Store::open(Some(&path), &[(1, &first), (2, &changed)]).unwrap();

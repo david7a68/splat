@@ -62,7 +62,6 @@ pub mod loot;
 mod markdown;
 mod model;
 pub mod spell;
-pub mod spell_former;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
@@ -305,13 +304,7 @@ struct Front<'a> {
 }
 
 fn front(text: &str) -> Result<Front<'_>, String> {
-    use std::borrow::Cow;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let text = if text.as_bytes().contains(&b'\r') {
-        Cow::Owned(text.replace("\r\n", "\n"))
-    } else {
-        Cow::Borrowed(text)
-    };
+    let text = crate::normalise_line_endings(text.strip_prefix('\u{feff}').unwrap_or(text));
     let rest = text
         .strip_prefix("---\n")
         .ok_or("Missing YAML frontmatter")?;
@@ -494,11 +487,16 @@ impl Entry {
             markdown::read(body, &mut fields).map_err(Failed::unknown)?;
         }
         let mut flags = formats::read(&text, &mut fields);
-        if kind == "spell"
-            && flags.is_empty()
-            && let Some(flag) = spell_former::flag(body)
-        {
-            flags.push(flag);
+        if kind == "spell" && flags.is_empty() {
+            let source = body
+                .split_once(generated::MARKER)
+                .map_or(body, |(source, _)| source);
+            if spell::description_section(source).is_none() {
+                flags.push(layout::Flag::new(
+                    1,
+                    "Add a Description heading after the Spell table.".into(),
+                ));
+            }
         }
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
@@ -1281,7 +1279,6 @@ pub fn validate_contents<'a>(
         "splat_import",
         "splat_conversion",
         "splat_contracts",
-        "splat_clauses",
         "splat_attack_options",
         "splat_attack_bindings",
         "splat_stat_policy",
@@ -1349,30 +1346,20 @@ pub fn validate_contents<'a>(
     }
 }
 
-/// Replace only named top-level fields; all other bytes, comments and body stay intact.
+/// Replace only named top-level fields; keep other fields, comments and body with LF endings.
 pub fn patch_fields(
     text: &str,
     changes: &[(&str, Option<serde_yaml_ng::Value>)],
 ) -> Result<String, String> {
-    let prefix = if text.starts_with('\u{feff}') {
-        "\u{feff}"
-    } else {
-        ""
-    };
+    let text = crate::normalise_line_endings(text);
     let raw = text.trim_start_matches('\u{feff}');
-    let newline = if raw.starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let start = format!("---{newline}");
-    let raw = raw.strip_prefix(&start).ok_or("Missing frontmatter")?;
-    let end = format!("{newline}---");
-    let index = raw.find(&end).ok_or("Missing frontmatter end")?;
+    let prefix = &text[..text.len() - raw.len()];
+    let raw = raw.strip_prefix("---\n").ok_or("Missing frontmatter")?;
+    let index = raw.find("\n---").ok_or("Missing frontmatter end")?;
     let front = &raw[..index];
     let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
     let map = value.as_mapping().ok_or("Frontmatter must be a mapping")?;
-    let lines: Vec<_> = front.split(newline).collect();
+    let lines: Vec<_> = front.split('\n').collect();
     let mut remove = std::collections::BTreeSet::new();
     let mut replacements = BTreeMap::new();
     let mut appended = Vec::new();
@@ -1389,7 +1376,7 @@ pub fn patch_fields(
             serde_yaml_ng::to_string(&field)
                 .map_err(|e| e.to_string())?
                 .trim_end()
-                .replace('\n', newline)
+                .to_owned()
         } else {
             String::new()
         };
@@ -1490,26 +1477,26 @@ pub fn patch_fields(
     if front == "{}" && !appended.is_empty() {
         remove.insert(0);
     }
-    let mut output = format!("{prefix}{start}");
+    let mut output = format!("{prefix}---\n");
     for (i, line) in lines.iter().enumerate() {
         if let Some(replacement) = replacements.get(&i) {
             output.push_str(replacement);
-            output.push_str(newline);
+            output.push('\n');
         } else if !remove.contains(&i) {
             output.push_str(line);
-            output.push_str(newline);
+            output.push('\n');
         }
     }
     for encoded in appended {
         output.push_str(&encoded);
-        output.push_str(newline);
+        output.push('\n');
     }
-    output.push_str(raw[index + newline.len()..].as_ref());
+    output.push_str(&raw[index + 1..]);
     let result = output
         .trim_start_matches('\u{feff}')
-        .strip_prefix(&start)
+        .strip_prefix("---\n")
         .ok_or("Missing frontmatter")?;
-    let end = result.find(&end).ok_or("Missing frontmatter end")?;
+    let end = result.find("\n---").ok_or("Missing frontmatter end")?;
     let checked: Mapping = serde_yaml_ng::from_str(&result[..end]).map_err(|e| e.to_string())?;
     if checked != expected {
         return Err("Edit changed another property. The file was kept.".into());
@@ -1732,13 +1719,7 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
 
 /// What marks a Markdown file as a Splat note, or the problem with a missing marker.
 fn splat_fields(text: &str) -> Result<bool, &'static str> {
-    let text = text.trim_start_matches('\u{feff}');
-    // Most notes have no CR. Replacing still copies and scans every byte.
-    let text = if text.as_bytes().contains(&b'\r') {
-        std::borrow::Cow::Owned(text.replace("\r\n", "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
-    };
+    let text = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     if let Some(frontmatter) = text.strip_prefix("---\n") {
         let frontmatter = before_line(frontmatter, "---");
         if has_line(frontmatter, "splat_") {

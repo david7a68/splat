@@ -315,14 +315,10 @@ pub struct DmScreen {
     revision: crate::design::memo::Revised<u64>,
     /// Each tile's last action. A campaign switch drops the whole history.
     pub(super) history: super::write::History,
-    /// The last completed write of this screen. A refusal keeps its warning.
-    pub(super) write_warning: Option<String>,
     /// The answer to the last act that did not land, until a write lands.
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
     pub(super) refusal: Option<super::write::TileRefusal>,
-    /// What the file said for each tile, with its revision: the one record a hold compares.
-    pub(super) said: file::FileSaid,
 }
 
 impl Default for DmScreen {
@@ -336,9 +332,7 @@ impl Default for DmScreen {
             revision: crate::design::memo::Revised::new(0),
             history: Default::default(),
             answer: None,
-            write_warning: None,
             refusal: None,
-            said: file::FileSaid::default(),
         }
     }
 }
@@ -355,7 +349,6 @@ impl DmScreen {
                 ..Self::default()
             };
             self.read_file();
-            self.advance_file();
             return;
         }
         if root.is_none() {
@@ -363,25 +356,6 @@ impl DmScreen {
         }
         if self.follow.due(shown, look, ctx) {
             self.read_file();
-        }
-    }
-
-    /// Advance a legacy campaign on open. A sync that wins the comparison keeps its bytes.
-    fn advance_file(&mut self) {
-        use super::write::{Checked, write_checked};
-        let (Some(path), Some(Some(before)), Ok(screen)) =
-            (self.file(), &self.bytes, self.read.as_ref())
-        else {
-            return;
-        };
-        if !file::is_legacy(before) {
-            return;
-        }
-        let after = file::write(screen);
-        match write_checked(path.path(), Some(before.clone()), Some(after.clone())) {
-            Checked::Written(_) => self.take(Some(after)),
-            Checked::ChangedSince(_) => self.read_file(),
-            Checked::Unread(_) | Checked::NotSaved(_) => {}
         }
     }
 
@@ -411,19 +385,9 @@ impl DmScreen {
 
     /// Take `bytes` as what the file holds: the DM screen they give, or why they cannot be read.
     pub(super) fn take(&mut self, bytes: Option<Vec<u8>>) {
-        // What the file said for each tile follows the read; a file that cannot be read keeps
-        // the last one, so a hold made before it stands when the same words read again.
-        let read = match &bytes {
-            None => {
-                let screen = file::built_in();
-                self.said.read(file::objects_of(&screen));
-                Ok(screen)
-            }
-            Some(bytes) => file::read_said(bytes).map(|(screen, objects)| {
-                self.said.read(objects);
-                screen
-            }),
-        };
+        let read = bytes
+            .as_deref()
+            .map_or_else(|| Ok(file::built_in()), file::read);
         if read.is_ok() {
             self.temporary = None;
         }

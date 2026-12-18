@@ -2757,15 +2757,6 @@ impl ContentIndex {
                 let Ok(mut entry) = Entry::parse(path, &text) else {
                     return FullLoad("the note does not read");
                 };
-                // The campaign reader converts old Roster tables before it indexes their rows.
-                if old.private
-                    && entry
-                        .flags
-                        .iter()
-                        .any(|flag| flag.kind == splat::content::layout::FlagKind::FormerRoster)
-                {
-                    return FullLoad("the campaign reader must convert this roster");
-                }
                 if entry.kind != old.entry.kind
                     || entry.fields.values().any(has_link_mapping)
                     || !self
@@ -7577,9 +7568,9 @@ mod tests {
         let shelf = tempfile::tempdir().unwrap();
         let book = Uuid::new_v4();
         std::fs::write(
-            shelf.path().join("Module.md"),
+            shelf.path().join("Package.md"),
             splat::content::formats::fixture(
-                "Module.md",
+                "Package.md",
                 &format!(
                     "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
                 ),
@@ -7741,25 +7732,6 @@ mod tests {
             );
             index = next;
         }
-        // A sync can restore an old roster. Only the campaign reader converts the table.
-        let roster = "Encounters/Ford.md";
-        let former = format!(
-            "{encounter}\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| enemies | [[Rook]] | Rook | | |\n"
-        );
-        std::fs::write(campaign.path.join(roster), former).unwrap();
-        index = index
-            .followed(&BTreeSet::from([roster.to_owned()]))
-            .unwrap();
-        assert!(
-            std::fs::read_to_string(campaign.path.join(roster))
-                .unwrap()
-                .contains("Count"),
-            "the campaign reader converted the roster"
-        );
-        assert!(
-            tables(&index) == tables(&ContentIndex::load(&modules, Some(&campaign)).unwrap()),
-            "the converted roster agrees with a load"
-        );
         let patch = true;
         let load = false;
         for (what, path, text, follows) in [
@@ -10000,9 +9972,9 @@ mod tests {
         let fens = tempfile::tempdir().unwrap();
         let book = Uuid::new_v4();
         std::fs::write(
-            fens.path().join("Module.md"),
+            fens.path().join("Package.md"),
             splat::content::formats::fixture(
-                "Module.md",
+                "Package.md",
                 &format!(
                     "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
                 ),
@@ -11387,9 +11359,9 @@ mod tests {
         let shelf = tempfile::tempdir().unwrap();
         let book = Uuid::new_v4();
         std::fs::write(
-            shelf.path().join("Module.md"),
+            shelf.path().join("Package.md"),
             splat::content::formats::fixture(
-                "Module.md",
+                "Package.md",
                 &format!(
                     "splat_id: {book}\nsplat_kind: package\nsplat_name: Harbor Book\nsplat_namespace: harbor_book\n"
                 ),

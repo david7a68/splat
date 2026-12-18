@@ -474,9 +474,7 @@ impl Fight {
             .participants
             .iter()
             .enumerate()
-            .filter_map(|(index, p)| {
-                Some((p.added_from.as_ref()?.group_id?, (index, p.initiative)))
-            })
+            .filter_map(|(index, p)| Some((p.added_from.as_ref()?.group_id, (index, p.initiative))))
             .collect()
     }
 
@@ -521,13 +519,11 @@ impl Fight {
             .filter(|(_, p)| remote_identity(p).is_some())
             // As a first read would judge it. Before any match, a difference from the start
             // is the DM's.
-            .filter(|(_, p)| match &p.started {
-                Some(started) if p.combat_values.is_empty() => {
-                    !shadow_differences(&SheetShadow::of(p), started).is_empty()
-                }
-                _ => {
-                    !p.combat_values.is_empty()
-                        && !groups_that_differ(p, &p.combat_values, p.max_hp).is_empty()
+            .filter(|(_, p)| {
+                if p.combat_values.is_empty() {
+                    !shadow_differences(&SheetShadow::of(p), &p.started).is_empty()
+                } else {
+                    !groups_that_differ(p, &p.combat_values, p.max_hp).is_empty()
                 }
             })
     }
@@ -546,7 +542,7 @@ impl Fight {
             .participants
             .iter()
             .filter_map(|p| p.added_from.as_ref())
-            .filter(|from| from.group_id == Some(group.id))
+            .filter(|from| from.group_id == group.id)
             .map(|from| from.round)
             .max()
     }

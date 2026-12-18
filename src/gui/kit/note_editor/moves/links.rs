@@ -253,35 +253,16 @@ fn saved_command(
     definition: &'static WorldDefinition,
     owner: &str,
 ) -> Option<Range<usize>> {
-    if !owner.is_empty() {
-        let (number, prefix) = owner.strip_prefix('/')?.split_once(' ')?;
-        let line = number.parse::<usize>().ok()?.checked_sub(1)?;
-        let start: usize = words.split_inclusive('\n').take(line).map(str::len).sum();
-        let end = start + prefix.len();
-        let before = words.get(..end)?;
-        let (slash, typed) = name_command(before)?;
-        return (command_owner(before) == owner
-            && words[end..].chars().next().is_none_or(char::is_whitespace)
-            && Command::Create(definition).matches(typed))
-        .then_some(slash..end);
-    }
-    // Older drafts did not identify a line. Accept only one unambiguous command.
-    let mut end = 0;
-    let mut found = None;
-    for line in words.split_inclusive('\n') {
-        end += line.len();
-        let to = end - (line.len() - line.trim_end().len());
-        if let Some((start, typed)) = name_command(&words[..to])
-            && !typed.is_empty()
-            && Command::Create(definition).matches(typed)
-        {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(start..to);
-        }
-    }
-    found
+    let (number, prefix) = owner.strip_prefix('/')?.split_once(' ')?;
+    let line = number.parse::<usize>().ok()?.checked_sub(1)?;
+    let start: usize = words.split_inclusive('\n').take(line).map(str::len).sum();
+    let end = start + prefix.len();
+    let before = words.get(..end)?;
+    let (slash, typed) = name_command(before)?;
+    (command_owner(before) == owner
+        && words[end..].chars().next().is_none_or(char::is_whitespace)
+        && Command::Create(definition).matches(typed))
+    .then_some(slash..end)
 }
 
 /// A partial link may already have a heading, a block id or a label.
@@ -743,7 +724,7 @@ impl LinkUndo {
         now.words.get(self.range.clone()) == Some(self.link.as_str())
     }
 
-    fn remove(&self, state: &NoteState, cx: &mut App) -> Result<Option<String>, UnmakeError> {
+    fn remove(&self, state: &NoteState, cx: &mut App) -> Result<(), UnmakeError> {
         let model = state.note.read();
         let links = state
             .links_source(cx)
@@ -1994,20 +1975,15 @@ impl NoteState {
                 warning: Some(reason),
             },
             Err(UnmakeError::Ended(reason)) => MadeStage::Ended(reason),
-            Ok(warning) => {
-                let ended = if self
+            Ok(()) => {
+                if self
                     .write_exact(undo.range, &undo.replaced, LinkEdit::UndoFile, window, cx)
-                    .is_none()
+                    .is_some()
                 {
-                    Some(undo.target.kind.words_stay(&undo.target.name))
-                } else {
-                    warning
-                };
-                let Some(reason) = ended else {
                     cx.notify();
                     return;
-                };
-                MadeStage::Ended(reason)
+                }
+                MadeStage::Ended(undo.target.kind.words_stay(&undo.target.name))
             }
         };
         self.links_state.made.insert(at, MadeLink { serial, stage });
@@ -2130,7 +2106,7 @@ impl NoteState {
             let kept: Vec<String> = attached
                 .iter()
                 .filter_map(|done| done.made.as_ref())
-                .filter_map(|made| (made.unmake)(cx).unwrap_or_else(|error| Some(error.reason())))
+                .filter_map(|made| (made.unmake)(cx).err().map(UnmakeError::reason))
                 .collect();
             return Err(if kept.is_empty() {
                 "The note changed as the images went in, so nothing was added.".to_owned()

@@ -123,21 +123,13 @@ impl EditorDrafts {
             return;
         };
         let local = self.0.entry(campaign).or_default();
-        // Upgrade title-only recovery entries on the next collection.
-        #[derive(serde::Deserialize)]
-        #[serde(untagged)]
-        enum Saved {
-            Entry(EntryName),
-            Title(String),
-        }
-        let (claim, saved) = drafts
-            .claim::<Vec<(NameKey, Saved)>>(&self.1, splat_content::recovery::Kind::ENTRY_NAMES);
+        let (claim, saved) = drafts.claim::<Vec<(NameKey, EntryName)>>(
+            &self.1,
+            splat_content::recovery::Kind::ENTRY_NAMES,
+        );
         let mut names = local.names.borrow_mut();
         for (key, value) in saved.into_iter().flatten() {
-            names.entry(key).or_insert_with(|| match value {
-                Saved::Entry(entry) => entry,
-                Saved::Title(words) => EntryName { words, place: None },
-            });
+            names.entry(key).or_insert(value);
         }
         claim.changes(drafts, !names.is_empty(), || {
             names.iter().collect::<Vec<_>>()
@@ -1235,7 +1227,7 @@ impl kit::LinkSource for CampaignLinks {
                         made.name
                     )));
                 }
-                let warning = crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
+                crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
                 entity.update(cx, |root, cx| {
                     root.app
                         .lookup
@@ -1243,7 +1235,7 @@ impl kit::LinkSource for CampaignLinks {
                     root.app.lookup.files_changed = true;
                     cx.notify();
                 });
-                Ok(warning)
+                Ok(())
             }),
         })
     }
@@ -1290,12 +1282,12 @@ impl kit::LinkSource for CampaignLinks {
                     path: made.path.clone(),
                 },
                 unmake: Rc::new(move |cx| {
-                    let warning = crate::world::attach::unmake(&made)?;
+                    crate::world::attach::unmake(&made)?;
                     let _ = root.update(cx, |root, cx| {
                         root.app.lookup.files_written(followed.clone());
                         cx.notify();
                     });
-                    Ok(warning)
+                    Ok(())
                 }),
             }),
         })
@@ -1313,7 +1305,7 @@ impl kit::LinkSource for CampaignLinks {
         if owner != host || !drafts.names.borrow().contains_key(key) {
             return;
         }
-        let place = if task.is_empty() || task.starts_with('/') {
+        let place = if task.starts_with('/') {
             kind.definition()
                 .map(|def| NamePlace::Command(def, task.clone()))
         } else if *kind == WorldType::STORYLINE {
@@ -1886,7 +1878,7 @@ mod tests {
         };
         let mere = make(&mut shell, "Quiet Mere");
         assert!(found("Quiet Mere.md").is_some(), "Create made the file");
-        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(None));
+        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
         assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
         let pool = make(&mut shell, "Still Pool");
         let file = found("Still Pool.md").expect("Create made the file");

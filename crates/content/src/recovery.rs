@@ -11,8 +11,6 @@ use uuid::Uuid;
 
 /// Shared by the editors and the close prompt. A trailing slash starts a family of owners.
 pub mod key {
-    pub const CAMPAIGN_ADD: &str = "campaign-add";
-    pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
     pub const LIBRARY_COPY: &str = "library-copy";
     pub const LIBRARY_FORMS: &str = "library-forms";
@@ -29,11 +27,9 @@ pub mod key {
     pub const SLASH_NPCS: &str = "slash-npcs";
     pub const TRACKER_CHOICES: &str = "tracker-choices";
     pub const WORLD_THREADS: &str = "world-threads";
-    pub const SESSION_FOLDER: &str = "session-folder";
     pub const SESSION_FORM: &str = "session-form";
     pub const SESSION_NOTE: &str = "session-note";
     pub const SESSION_SCENES: &str = "session-scenes";
-    pub const SESSION_TEMPLATE: &str = "session-template";
     pub const TEMPLATE_BODY: &str = "template-body";
     pub const TIMELINE_FAILED: &str = "timeline-failed";
     pub const WORLD_NPC: &str = "world-npc";
@@ -47,7 +43,6 @@ pub mod key {
 pub struct Kind(Cow<'static, str>);
 
 impl Kind {
-    pub const CAMPAIGN_ADD: Self = Self(Cow::Borrowed(key::CAMPAIGN_ADD));
     pub const ENCOUNTERS: Self = Self(Cow::Borrowed(key::ENCOUNTERS));
     pub const LOOKUP_NPC: Self = Self(Cow::Borrowed(key::LOOKUP_NPC));
     pub const LOOKUP_READER: Self = Self(Cow::Borrowed(key::LOOKUP_READER));
@@ -56,18 +51,15 @@ impl Kind {
     pub const PARTY_CHARACTER: Self = Self(Cow::Borrowed(key::PARTY_CHARACTER));
     pub const RECORDING: Self = Self(Cow::Borrowed(key::RECORDING));
     pub const RUN_SETTINGS: Self = Self(Cow::Borrowed(key::RUN_SETTINGS));
-    pub const SESSION_FOLDER: Self = Self(Cow::Borrowed(key::SESSION_FOLDER));
     pub const SESSION_FORM: Self = Self(Cow::Borrowed(key::SESSION_FORM));
     pub const SESSION_NOTE: Self = Self(Cow::Borrowed(key::SESSION_NOTE));
     pub const SESSION_SCENES: Self = Self(Cow::Borrowed(key::SESSION_SCENES));
-    pub const SESSION_TEMPLATE: Self = Self(Cow::Borrowed(key::SESSION_TEMPLATE));
     pub const TEMPLATE_BODY: Self = Self(Cow::Borrowed(key::TEMPLATE_BODY));
     pub const TIMELINE_FAILED: Self = Self(Cow::Borrowed(key::TIMELINE_FAILED));
     pub const WORLD_NPC: Self = Self(Cow::Borrowed(key::WORLD_NPC));
     pub const WORLD_READER: Self = Self(Cow::Borrowed(key::WORLD_READER));
     pub const WORLD_REPAIRS: Self = Self(Cow::Borrowed(key::WORLD_REPAIRS));
     pub const WORLD_TEXT: Self = Self(Cow::Borrowed(key::WORLD_TEXT));
-    pub const CAMPAIGN_IMPORT: Self = Self(Cow::Borrowed("campaign-import"));
     pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
     pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
     pub const LIBRARY_COPY: Self = Self(Cow::Borrowed(key::LIBRARY_COPY));
@@ -82,15 +74,7 @@ impl Kind {
     pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed(key::TRACKER_CHOICES));
     pub const WORLD_ANSWER: Self = Self(Cow::Borrowed("world-answer"));
     pub const WORLD_ANSWERS_KEPT: Self = Self(Cow::Borrowed("world-answers-kept"));
-    pub const WORLD_NEW: Self = Self(Cow::Borrowed("world-new"));
-    pub const WORLD_NEW_KEPT: Self = Self(Cow::Borrowed("world-new-kept"));
-    pub const WORLD_NEW_PLACE: Self = Self(Cow::Borrowed("world-new-place"));
-    pub const WORLD_RENAMES: Self = Self(Cow::Borrowed("world-renames"));
     pub const WORLD_THREADS: Self = Self(Cow::Borrowed(key::WORLD_THREADS));
-
-    pub fn details(id: Uuid) -> Self {
-        Self(format!("{}{id}", key::CAMPAIGN_DETAILS).into())
-    }
 
     pub fn source(slot: usize) -> Self {
         Self(format!("{}{slot}", key::LIBRARY_SOURCE).into())
@@ -107,10 +91,6 @@ impl Kind {
 
 pub enum RunField {
     Note,
-    Initiative,
-    InlineTotal,
-    CorrectTotal,
-    Tag,
     Effect,
     Arrival,
     Outcome,
@@ -120,10 +100,6 @@ impl RunField {
     fn name(&self) -> &'static str {
         match self {
             Self::Note => "note",
-            Self::Initiative => "initiative",
-            Self::InlineTotal => "inline-total",
-            Self::CorrectTotal => "correct-total",
-            Self::Tag => "tag",
             Self::Effect => "effect",
             Self::Arrival => "arrival",
             Self::Outcome => "outcome",
@@ -156,7 +132,7 @@ struct Entry {
     value: Arc<Stored>,
     #[serde(skip)]
     state: State,
-    /// Close decisions can outlive a pass but never an edit or a new owner.
+    /// A change or a new owner invalidates the previous checkpoint.
     #[serde(skip)]
     revision: Arc<()>,
 }
@@ -397,57 +373,7 @@ impl<K: PartialEq> Checkpoint<K> {
     }
 }
 
-/// Only failed direct writes can be discarded by the close prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backup {
-    Session,
-    Template,
-    Timeline,
-    World,
-}
-
-impl Backup {
-    fn kind(self) -> Kind {
-        match self {
-            Self::Session => Kind::SESSION_NOTE,
-            Self::Template => Kind::TEMPLATE_BODY,
-            Self::Timeline => Kind::TIMELINE_FAILED,
-            Self::World => Kind::WORLD_TEXT,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Discard {
-    backup: Backup,
-    revision: Weak<()>,
-}
-
-impl PartialEq for Discard {
-    fn eq(&self, other: &Self) -> bool {
-        self.backup == other.backup && self.revision.ptr_eq(&other.revision)
-    }
-}
-
-impl Eq for Discard {}
-
 impl Drafts {
-    pub fn review(&self, backup: Backup) -> Option<Discard> {
-        let entry = self.entries.get(backup.kind().0.as_ref())?;
-        entry.state.owner()?;
-        Some(Discard {
-            backup,
-            revision: Arc::downgrade(&entry.revision),
-        })
-    }
-
-    pub fn discard(&mut self, reviewed: &Discard) {
-        if self.review(reviewed.backup).as_ref() == Some(reviewed) {
-            self.entries.remove(reviewed.backup.kind().0.as_ref());
-            self.changed = true;
-        }
-    }
-
     pub fn new(campaign: Option<Uuid>) -> Self {
         Self {
             campaign,
@@ -518,12 +444,6 @@ impl Drafts {
         self.entries
             .get(key)
             .is_some_and(|entry| entry.state.owner().is_some())
-    }
-
-    pub fn campaign_details(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.entries
-            .keys()
-            .filter_map(|name| Uuid::parse_str(name.strip_prefix(key::CAMPAIGN_DETAILS)?).ok())
     }
 
     pub fn sources(&self) -> Vec<usize> {
@@ -708,12 +628,9 @@ mod tests {
 
         note(&mut drafts, &editor).update(&mut drafts, "before");
         let first = note(&mut drafts, &editor);
-        let review = drafts.review(Backup::Session).unwrap();
         note(&mut drafts, &editor).update(&mut drafts, "edited");
         first.resolved(&mut drafts);
         assert_eq!(saved(&drafts), "edited", "late save from this editor");
-        drafts.discard(&review);
-        assert_eq!(saved(&drafts), "edited", "old close decision");
         note(&mut drafts, &other).update(&mut drafts, "another form");
         assert_eq!(saved(&drafts), "edited", "other editor");
 
@@ -739,10 +656,8 @@ mod tests {
             Some("edited"),
             "a dropped editor cannot write"
         );
-        back.unchanged(&mut drafts);
-        let current = drafts.review(Backup::Session).unwrap();
-        drafts.discard(&current);
-        assert!(drafts.is_empty(), "the current decision can discard");
+        back.resolved(&mut drafts);
+        assert!(drafts.is_empty(), "the current editor can discard");
 
         let mut cache = Checkpoint::default();
         cache.capture(

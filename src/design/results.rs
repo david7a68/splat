@@ -21,9 +21,8 @@
 //! `RwLock` can be changed through `&`, so a draw could record. The source scan
 //! `results_are_never_behind_interior_mutability` fails on such a store.
 //!
-//! An act with Undo uses [`undo`]: its one `stands` check serves the reload and the press. The
-//! older entry points ([`FileResult`], [`Results::sweep_files`], [`Results::undo_by`]) go when
-//! their last caller moves.
+//! Every Undo uses [the same scoped ticket](Results::undo). An [act](undo::Act) also
+//! supplies the check shared by its press and changes to its owner.
 //!
 //! # What does not compile
 //!
@@ -58,7 +57,7 @@
 //! }
 //! assert!(draw(&results, &a).is_some());
 //! let ticket = results.record_ticketed(Done { entry: a.clone(), words: "B.".into() });
-//! assert!(results.undo_by(ticket, |_| Ok::<(), String>(())).is_ok());
+//! assert!(results.undo(&ticket, "campaign").apply(|_| Ok::<(), String>(())).is_ok());
 //! ```
 //!
 //! A draw gets `&Results`, so it cannot record a result or issue its order:
@@ -146,7 +145,7 @@
 //! # let a = Entry { id: 1, root: "campaign".into() };
 //! let mut offers: Results<Entry, Offer> = Results::new();
 //! let ticket = offers.record_ticketed(Offer { entry: a.clone() });
-//! let undone = offers.undo_by(ticket, |_| Ok::<(), String>(())); // <- an offer has no Undo
+//! let undone = offers.undo(&ticket, "campaign").apply(|_| Ok::<(), String>(())); // <- an offer has no Undo
 //! ```
 //!
 //! Only a plain notice ends by time: a result with an Undo stays until the next action on its
@@ -292,52 +291,6 @@ impl<'a> FileEvent<'a> {
                 .any(|file| paths.contains(file.path.as_path())),
         }
     }
-}
-
-/// A kept result that depends on every byte its act left on disk.
-/// The sweep requires a kind that checks the disk on reload.
-///
-/// ```
-/// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results, FileResult};
-/// # use splat_campaign::file_batch::FileAct;
-/// # #[derive(Clone, PartialEq, Eq)] struct Note;
-/// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
-/// # struct Saved(FileAct);
-/// # impl Kept for Saved {
-/// #     type Owner = Note;
-///     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-/// #     fn owner(&self) -> Note { Note }
-/// # }
-/// # impl FileResult for Saved {
-/// #     type Before = Option<Vec<u8>>;
-/// #     type After = Option<Vec<u8>>;
-/// #     fn act(&self) -> &FileAct { &self.0 }
-/// # }
-/// Results::<Note, Saved>::new().sweep_files(&FileEvent::Reload);
-/// ```
-///
-/// ```compile_fail
-/// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results, FileResult};
-/// # use splat_campaign::file_batch::FileAct;
-/// # #[derive(Clone, PartialEq, Eq)] struct Note;
-/// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
-/// # struct Saved(FileAct);
-/// # impl Kept for Saved {
-/// #     type Owner = Note;
-///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-/// #     fn owner(&self) -> Note { Note }
-/// # }
-/// # impl FileResult for Saved {
-/// #     type Before = Option<Vec<u8>>;
-/// #     type After = Option<Vec<u8>>;
-/// #     fn act(&self) -> &FileAct { &self.0 }
-/// # }
-/// Results::<Note, Saved>::new().sweep_files(&FileEvent::Reload);
-/// ```
-pub trait FileResult: Kept {
-    type Before: FileBytes;
-    type After: FileBytes;
-    fn act(&self) -> &FileAct<Self::Before, Self::After>;
 }
 
 /// A kind of kept result that checks, at [`Results::reconcile`], the state its words and its
@@ -487,7 +440,7 @@ impl<'a, T> Shown<'a, T> {
     }
 
     /// The refusal of this entry's last attempt, while it stands
-    /// ([`Results::undo_or_refuse`]).
+    /// ([`undo::Target::report`]).
     pub fn refusal(&self) -> Option<&'a Refusal> {
         self.refused.map(|refused| &refused.refusal)
     }
@@ -532,14 +485,14 @@ impl<'a, T> Shown<'a, T> {
 /// Names one kept entry of a store: the order its action issued, which no other entry of any
 /// store has. Only a store's view makes one (`Shown::outcome`); it is not `Clone`, and its order
 /// cannot be read. A press on a kept line comes back with it, and the store acts by it
-/// ([`Results::undo_by`], [`Results::use_press_by`]): a replaced or ended entry is [`ByTicket::Gone`]
+/// ([`Results::undo`], [`Results::use_press_by`]): a replaced or ended entry is [`ByTicket::Gone`]
 /// and nothing changes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ticket {
     order: ResultOrder,
 }
 
-/// The owner's hold on the entry it just recorded ([`Results::record_held`], M0543): it revises
+/// The owner's hold on the entry it just recorded ([`Ticket::hold`], M0543): it revises
 /// that entry, and only that one, on an event that is no press (a run's update, a file read),
 /// with [`Results::revise_held`]. It is not a [`Ticket`]: no press, Undo or use goes by it, and
 /// a replaced or ended entry is [`Gone`], so late work never changes a newer result of the same
@@ -550,6 +503,11 @@ pub struct Hold {
 }
 
 impl Ticket {
+    /// Give up the right to press an action, retaining only the right to revise it.
+    pub fn hold(self) -> Hold {
+        Hold { order: self.order }
+    }
+
     /// For the staged path (`Messages::outcome_at`) and the footer's control ids.
     pub(in crate::design) fn of(order: ResultOrder) -> Self {
         Self { order }
@@ -592,7 +550,7 @@ struct Entry<O, T> {
     owner: O,
     order: ResultOrder,
     value: T,
-    /// The refusal of its last attempt ([`Results::undo_or_refuse`]): it ends with the entry, at
+    /// The refusal of its last attempt ([`undo::Target::report`]): it ends with the entry, at
     /// the entry's next attempt, and at [`Results::end_refusals`].
     refused: Option<Refused>,
     /// When its act was done, on the frame clock, for a kind with a [`Kept::LIFE`].
@@ -668,16 +626,9 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.keep_untimed(value);
     }
 
-    /// `record`, and the owner's [`Hold`] on the entry, for a later revision on an event that is
-    /// no press ([`Results::revise_held`]): the Timeline's removal follows the run's updates.
-    pub fn record_held(&mut self, value: T) -> Hold {
-        let order = self.keep_untimed(value);
-        Hold { order }
-    }
-
     /// `record`, and a [`Ticket`] for the act's own Undo control on another page that is not
     /// this store's kept line (Trackers' `Undo add` of a Timeline event). The holder presses
-    /// with [`Results::undo_or_refuse_kept`], which keeps a refusal on the entry, and reads the
+    /// with [`undo::Target::report`], which keeps a refusal on the entry, and reads the
     /// entry with [`Results::get_by`] only when the store's revision changed.
     pub fn record_ticketed(&mut self, value: T) -> Ticket {
         let order = self.keep_untimed(value);
@@ -692,7 +643,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         hold: &Hold,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let at = self.position_by(hold.order).ok_or(Gone)?;
+        let at = self.at_order(hold.order).ok_or(Gone)?;
         Ok(self.revise_at(at, change))
     }
 
@@ -881,103 +832,9 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         }
     }
 
-    fn position_by(&self, order: ResultOrder) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.order == order)
-    }
-
     fn remove_at(&mut self, at: usize) -> T {
         self.changed();
         self.entries.remove(at).value
-    }
-
-    /// A press outside the current scope cannot act on a hidden entry.
-    pub fn undo_in<R, E>(
-        &mut self,
-        scope: &O::Scope,
-        ticket: Ticket,
-        run: impl FnOnce(&T) -> Result<R, E>,
-    ) -> Result<(T, R), ByTicket<E>> {
-        const { Self::assert_undo() };
-        let at = self
-            .at_order(ticket.order)
-            .filter(|&at| self.entries[at].owner.scope() == scope)
-            .ok_or(ByTicket::Gone)?;
-        self.undo_at(at, run).map_err(ByTicket::Failed)
-    }
-
-    /// The Undo of the entry `ticket` names: it leaves only when `run` works. An entry replaced or
-    /// ended since the ticket was made is `Gone`, and `run` does not run.
-    pub fn undo_by<R, E>(
-        &mut self,
-        ticket: Ticket,
-        run: impl FnOnce(&T) -> Result<R, E>,
-    ) -> Result<(T, R), ByTicket<E>> {
-        self.undo_with_ticket(ticket, |value, _| run(value))
-    }
-
-    /// A deferred Undo can keep its ticket with the work and finish through
-    /// `undo_by`. Until then, returning an error leaves the result in the store.
-    pub fn undo_with_ticket<R, E>(
-        &mut self,
-        ticket: Ticket,
-        run: impl FnOnce(&T, Ticket) -> Result<R, E>,
-    ) -> Result<(T, R), ByTicket<E>> {
-        const { Self::assert_undo() };
-        let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
-        self.undo_at(at, |value| run(value, ticket))
-            .map_err(ByTicket::Failed)
-    }
-
-    const fn assert_undo() {
-        assert!(
-            matches!(T::ENDS.press, Press::Undo),
-            "this kind has no Undo: its press is not `Press::Undo`"
-        );
-    }
-
-    fn undo_at<R, E>(
-        &mut self,
-        at: usize,
-        run: impl FnOnce(&T) -> Result<R, E>,
-    ) -> Result<(T, R), E> {
-        let done = run(&self.entries[at].value)?;
-        Ok((self.remove_at(at), done))
-    }
-
-    /// The opt-in recorded Undo: as [`Results::undo_by`], and a refused attempt is kept. On
-    /// `Err` the entry stays with its ticket (its controls keep their ids, a press made on its
-    /// line still reaches it) and holds the refusal with a new order of its own, the attempt's,
-    /// which ranks its answer (ruling R33). Its line then opens with the refusal's words. The
-    /// refusal ends with the entry (a successful Undo, a new result of the same owner, an end
-    /// event), at the entry's next attempt, and at [`Results::end_refusals`].
-    pub fn undo_or_refuse<R>(
-        &mut self,
-        ticket: Ticket,
-        run: impl FnOnce(&T) -> Result<R, Refusal>,
-    ) -> Result<(T, R), ByTicket<()>> {
-        self.undo_or_refuse_kept(&ticket, run)
-    }
-
-    /// [`Results::undo_or_refuse`] by a ticket its holder keeps ([`Results::record_ticketed`]):
-    /// after a refusal the entry and the ticket stay, so the holder shows the refusal and can
-    /// press again.
-    pub fn undo_or_refuse_kept<R>(
-        &mut self,
-        ticket: &Ticket,
-        run: impl FnOnce(&T) -> Result<R, Refusal>,
-    ) -> Result<(T, R), ByTicket<()>> {
-        const { Self::assert_undo() };
-        let at = self.at_order(ticket.order).ok_or(ByTicket::Gone)?;
-        let result = run(&self.entries[at].value);
-        let order = act_order();
-        match result {
-            Ok(done) => Ok((self.remove_at(at), done)),
-            Err(refusal) => {
-                self.changed();
-                self.entries[at].refused = Some(Refused { order, refusal });
-                Err(ByTicket::Failed(()))
-            }
-        }
     }
 
     /// The state a result rests on changed (its file's words, its draft). `holds` revises each
@@ -1021,7 +878,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// The offer `ticket` names, used up by its press; `None` when it was replaced or ended.
     pub fn use_press_by(&mut self, ticket: Ticket) -> Option<T> {
         const { Self::assert_use() };
-        let at = self.position_by(ticket.order)?;
+        let at = self.at_order(ticket.order)?;
         Some(self.remove_at(at))
     }
 
@@ -1043,7 +900,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: &Ticket,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let at = self.position_by(ticket.order).ok_or(Gone)?;
+        let at = self.at_order(ticket.order).ok_or(Gone)?;
         Ok(self.revise_at(at, change))
     }
 
@@ -1102,7 +959,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     ///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     /// #     fn owner(&self) -> Note { Note }
     /// # }
-    /// Results::<Note, Mark>::new().sweep_slot(&FileEvent::Reload, &Note, &mut None::<FileAct>, |act| act);
+    /// Results::<Note, Mark>::new().end_if(&Note, &mut None::<FileAct>, |act| FileEvent::Reload.ends(act));
     /// ```
     ///
     /// ```compile_fail
@@ -1116,52 +973,52 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     ///     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Stays, ..Ends::UNDO_UNTIL_OWNER_CHANGE };
     /// #     fn owner(&self) -> Note { Note }
     /// # }
-    /// Results::<Note, Mark>::new().sweep_slot(&FileEvent::Reload, &Note, &mut None::<FileAct>, |act| act);
+    /// Results::<Note, Mark>::new().end_if(&Note, &mut None::<FileAct>, |act| FileEvent::Reload.ends(act));
     /// ```
-    pub fn sweep_slot<V, B: FileBytes, A: FileBytes>(
-        &mut self,
-        event: &FileEvent<'_>,
-        owner: &O,
-        slot: &mut Option<V>,
-        act: impl Fn(&V) -> &FileAct<B, A>,
-    ) {
+    pub fn end_if<V>(&mut self, owner: &O, slot: &mut Option<V>, ends: impl FnOnce(&V) -> bool) {
         const { assert!(matches!(T::ENDS.owner_changed, OwnerChanged::Ends)) };
-        if slot.take_if(|value| event.ends(act(value))).is_some() {
+        if slot.take_if(|value| ends(value)).is_some() {
             self.owner_changed(owner);
         }
     }
 
-    /// Several marks in a single scope. Remove stale marks in one pass even if a
-    /// whole folder has gone away.
-    pub fn sweep_marked<V, B: FileBytes, A: FileBytes>(
+    /// A kept result that depends on every byte its act left on disk.
+    /// Checking files requires a kind that checks the disk on reload.
+    ///
+    /// ```
+    /// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results};
+    /// # use splat_campaign::file_batch::FileAct;
+    /// # #[derive(Clone, PartialEq, Eq)] struct Note;
+    /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+    /// # struct Saved(FileAct);
+    /// # impl Kept for Saved {
+    /// #     type Owner = Note;
+    ///     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+    /// #     fn owner(&self) -> Note { Note }
+    /// # }
+    /// Results::<Note, Saved>::new().files_changed(&FileEvent::Reload, |saved| &saved.0);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// # use splat_design::ownership::{Ends, FileEvent, Kept, Owner, Results};
+    /// # use splat_campaign::file_batch::FileAct;
+    /// # #[derive(Clone, PartialEq, Eq)] struct Note;
+    /// # impl Owner for Note { type Scope = (); fn scope(&self) -> &() { &() } }
+    /// # struct Saved(FileAct);
+    /// # impl Kept for Saved {
+    /// #     type Owner = Note;
+    ///     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    /// #     fn owner(&self) -> Note { Note }
+    /// # }
+    /// Results::<Note, Saved>::new().files_changed(&FileEvent::Reload, |saved| &saved.0);
+    /// ```
+    pub fn files_changed<B: FileBytes, A: FileBytes>(
         &mut self,
         event: &FileEvent<'_>,
-        values: &mut Vec<V>,
-        owner: impl Fn(&V) -> O,
-        act: impl Fn(&V) -> Option<&FileAct<B, A>>,
-    ) where
-        O: Owner<Scope = ()> + std::hash::Hash,
-    {
-        let mut ended = std::collections::HashSet::new();
-        values.retain(|value| {
-            let keep = act(value).is_some_and(|act| !event.ends(act));
-            if !keep {
-                ended.insert(owner(value));
-            }
-            keep
-        });
-        if !ended.is_empty() {
-            self.end_unreachable(|mark| !ended.contains(&mark.owner()));
-        }
-    }
-
-    /// A write ends earlier acts on its files. A reload checks the bytes as Undo does.
-    pub fn sweep_files(&mut self, event: &FileEvent<'_>)
-    where
-        T: FileResult,
-    {
+        act: impl Fn(&T) -> &FileAct<B, A>,
+    ) {
         const { assert!(matches!(T::ENDS.disk_changed, DiskChanged::Checked)) };
-        self.disk_changed(|result| !event.ends(result.act()));
+        self.disk_changed(|value| !event.ends(act(value)));
     }
 
     /// The files changed on disk (a reload, a file event). `holds` says whether a result still
@@ -1221,7 +1078,7 @@ pub(crate) const STAGED: &[Staged] = &[
     ),
     (
         "Outcome::Refused(",
-        "Answer a refused act with a typed `Refusal` on its entry (`Results::undo_or_refuse`): it names the thing, the cause and a next step, and ranks as an act (M1).",
+        "Answer a refused act with a typed `Refusal` on its entry (`undo::Target::report`): it names the thing, the cause and a next step, and ranks as an act (M1).",
         &[
             ("src/design/outcome.rs", 1),
             ("src/sessions/plan.rs", 1),
@@ -1506,7 +1363,9 @@ mod tests {
         );
         // Ruling L9: a failed plain Undo changes nothing a projection reads.
         let revision = results.revision();
-        let failed = results.undo_by(Ticket { order: a }, |_| Err::<(), _>("A's file changed."));
+        let failed = results
+            .undo(&Ticket { order: a }, A.scope())
+            .apply(|_| Err::<(), _>("A's file changed."));
         assert_eq!(failed, Err(ByTicket::Failed("A's file changed.")));
         assert_eq!(results.revision(), revision, "a failed Undo is no change");
         assert_eq!(
@@ -1516,10 +1375,14 @@ mod tests {
         );
         assert_eq!(results.get(&B).unwrap().order(), b);
         assert_eq!(words(&results, "Tidewater"), ["B.", "A."]);
-        let undone = results.undo_by(Ticket { order: a }, |value| Ok::<_, ()>(value.words.len()));
+        let undone = results
+            .undo(&Ticket { order: a }, A.scope())
+            .apply(|value| Ok::<_, ()>(value.words.len()));
         assert_eq!(undone, Ok((done(A, "A."), 2)));
         assert_eq!(words(&results, "Tidewater"), ["B."]);
-        let gone = results.undo_by(Ticket { order: a }, |_| Ok::<(), ()>(()));
+        let gone = results
+            .undo(&Ticket { order: a }, A.scope())
+            .apply(|_| Ok::<(), ()>(()));
         assert_eq!(gone, Err(ByTicket::Gone), "A has gone");
 
         // M1: the recorded Undo. A refused attempt keeps the entry and its ticket, holds the
@@ -1551,7 +1414,9 @@ mod tests {
             results.present(&frame, before, &A, inputs),
             Ok(Some(_))
         ));
-        let refused = results.undo_or_refuse(Ticket { order: a }, |_| Err::<(), _>(changed()));
+        let refused = results
+            .undo(&Ticket { order: a }, A.scope())
+            .report(|_| Err::<(), _>(changed()));
         assert_eq!(refused, Err(ByTicket::Failed(())));
         // The refusal changes A's words with the same ticket: its kept line is refused, not
         // drawn; made again, it opens with the refusal's words.
@@ -1655,7 +1520,8 @@ mod tests {
         // A's next attempt that works ends its words and its data together; B stays.
         assert!(
             results
-                .undo_or_refuse(Ticket { order: a }, |_| Ok(()))
+                .undo(&Ticket { order: a }, A.scope())
+                .report(|_| Ok(()))
                 .is_ok()
         );
         assert!(results.get(&A).is_none());
@@ -1663,7 +1529,9 @@ mod tests {
         // `end_refusals` ends only the refusals it names; the entry stays only while it holds.
         results.record(done(A, "A."));
         let a = results.get(&A).unwrap().order();
-        let _ = results.undo_or_refuse(Ticket { order: a }, |_| Err::<(), _>(changed()));
+        let _ = results
+            .undo(&Ticket { order: a }, A.scope())
+            .report(|_| Err::<(), _>(changed()));
         assert_eq!(results.end_refusals(|value| value.note == B, |_| false), 0);
         assert!(
             results.get(&A).unwrap().refusal().is_some(),
@@ -1784,7 +1652,7 @@ mod tests {
         let a_order = links.get(&a).unwrap().order();
         assert!(links.get(&b).is_none(), "B reads A");
         let a_ticket = links.get(&a).unwrap().ticket_for_caller_test();
-        let b_undoes_a = links.undo_in(b.scope(), a_ticket, |_| Ok::<(), ()>(()));
+        let b_undoes_a = links.undo(&a_ticket, b.scope()).apply(|_| Ok::<(), ()>(()));
         assert_eq!(b_undoes_a.err(), Some(ByTicket::Gone), "B undoes A");
         // B's saved edit leaves A: A's entry keeps its order below.
         links.owner_changed(&b);
@@ -1797,7 +1665,7 @@ mod tests {
         );
         assert_eq!(links.get(&b).unwrap().value().1, "B.");
         let b_ticket = links.get(&b).unwrap().ticket_for_caller_test();
-        let undone = links.undo_in(b.scope(), b_ticket, |_| Ok::<(), ()>(()));
+        let undone = links.undo(&b_ticket, b.scope()).apply(|_| Ok::<(), ()>(()));
         assert!(undone.is_ok());
         assert_eq!(links.get(&a).unwrap().value().1, "A.", "B's Undo takes A");
     }
@@ -1817,7 +1685,10 @@ mod tests {
         let old = ticket(&results, &a);
         results.record(done(A, "A2"));
         assert_eq!(
-            results.undo_by(old, |_| Ok::<_, ()>(())).err(),
+            results
+                .undo(&old, A.scope())
+                .apply(|_| Ok::<_, ()>(()))
+                .err(),
             Some(ByTicket::Gone)
         );
         assert_eq!(results.get(&a).map(|shown| shown.value().words), Some("A2"));
@@ -1825,19 +1696,26 @@ mod tests {
         let old = ticket(&results, &a);
         results.owner_changed(&a);
         assert_eq!(
-            results.undo_by(old, |_| Ok::<_, ()>(())).err(),
+            results
+                .undo(&old, A.scope())
+                .apply(|_| Ok::<_, ()>(()))
+                .err(),
             Some(ByTicket::Gone)
         );
         let b_ticket = ticket(&results, &b);
         // A failed Undo keeps its entry.
         assert_eq!(
-            results.undo_by(b_ticket, |_| Err::<(), _>("no")).err(),
+            results
+                .undo(&b_ticket, A.scope())
+                .apply(|_| Err::<(), _>("no"))
+                .err(),
             Some(ByTicket::Failed("no"))
         );
         let b_ticket = ticket(&results, &b);
         assert_eq!(
             results
-                .undo_by(b_ticket, |_| Ok::<_, ()>(()))
+                .undo(&b_ticket, A.scope())
+                .apply(|_| Ok::<_, ()>(()))
                 .map(|(done, ())| done.words),
             Ok("B")
         );
@@ -1863,7 +1741,8 @@ mod tests {
         ));
         assert!(
             results
-                .undo_by(ticket(&results, &a), |_| Ok::<_, ()>(()))
+                .undo(&ticket(&results, &a), a.scope())
+                .apply(|_| Ok::<_, ()>(()))
                 .is_ok()
         );
         for (view, owner) in [(&view_a, &a), (&view_b, &b)] {
@@ -1896,7 +1775,10 @@ mod tests {
             "A's first line does not come back with a new A"
         );
         assert_eq!(
-            results.undo_by(a_first, |_| Ok::<_, ()>(())).err(),
+            results
+                .undo(&a_first, A.scope())
+                .apply(|_| Ok::<_, ()>(()))
+                .err(),
             Some(ByTicket::Gone)
         );
 
@@ -1915,7 +1797,8 @@ mod tests {
         assert_eq!(results.get(&b).map(|shown| shown.value().words), Some("B"));
         assert_eq!(
             results
-                .undo_by(before, |v| Ok::<_, ()>(v.words))
+                .undo(&before, A.scope())
+                .apply(|v| Ok::<_, ()>(v.words))
                 .map(|(_, seen)| seen),
             Ok("A moved"),
             "the ticket made before the revision acts, on the revised value"
@@ -1942,7 +1825,7 @@ mod tests {
         // (the Timeline's removal follows the run's updates). After a newer record for the same
         // owner, the hold is `Gone` and the newer entry stays as it is.
         let mut results = Results::<Note, Done>::new();
-        let hold = results.record_held(done(A, "A"));
+        let hold = results.record_ticketed(done(A, "A")).hold();
         results.record(done(B, "B"));
         assert_eq!(
             results.revise_held(&hold, |v| v.words = "A followed"),
@@ -2006,13 +1889,6 @@ mod tests {
                 self.0.clone()
             }
         }
-        impl FileResult for Saved {
-            type Before = Option<Vec<u8>>;
-            type After = Option<Vec<u8>>;
-            fn act(&self) -> &FileAct {
-                &self.1
-            }
-        }
 
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("A.md");
@@ -2025,9 +1901,10 @@ mod tests {
         write(&a, None, old);
         let ticket = results.record_ticketed(Saved(A, write(&a, Some(old), "new")));
         let other = results.record_ticketed(Saved(B, write(&b, None, "B")));
-        results.sweep_files(&FileEvent::Reload);
+        results.files_changed(&FileEvent::Reload, |value| &value.1);
         results
-            .undo_by(ticket, |value| value.act().undo())
+            .undo(&ticket, A.scope())
+            .apply(|value| value.1.undo())
             .ok()
             .unwrap();
         assert_eq!(
@@ -2042,12 +1919,14 @@ mod tests {
         );
 
         write(&b, Some("B"), "outside");
-        let refusal = results.undo_by(other, |value| value.act().undo());
+        let refusal = results
+            .undo(&other, A.scope())
+            .apply(|value| value.1.undo());
         assert!(
             matches!(refusal, Err(ByTicket::Failed(words)) if words.contains("B.md")),
             "Undo names the changed file"
         );
-        results.sweep_files(&FileEvent::Reload);
+        results.files_changed(&FileEvent::Reload, |value| &value.1);
         assert!(results.is_empty(), "Reload ends the changed result");
         assert_eq!(
             fs::read(&b).unwrap(),
@@ -2179,7 +2058,9 @@ mod tests {
         assert_eq!(words(&results, "Tidewater"), ["B.", "A, its use changed."]);
         assert_eq!(words(&results, "Ashfall"), ["Other."]);
         assert_eq!(orders(&results), before, "no order is issued or lost");
-        let undone = results.undo_by(a_ticket, |value| Ok::<_, ()>(value.words));
+        let undone = results
+            .undo(&a_ticket, A.scope())
+            .apply(|value| Ok::<_, ()>(value.words));
         assert_eq!(
             undone.ok().map(|(_, words)| words),
             Some("A, its use changed.")

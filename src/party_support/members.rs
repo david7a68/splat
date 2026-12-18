@@ -963,8 +963,8 @@ fn character_path(name: &str) -> String {
 }
 
 /// A note's text as Splat reads it: `\n` line ends and no byte-order mark.
-fn plain(text: &str) -> String {
-    text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
+fn plain(text: &str) -> std::borrow::Cow<'_, str> {
+    splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'))
 }
 
 /// A by-hand member as its note holds it.
@@ -1054,7 +1054,7 @@ pub fn read(root: &Path) -> Read {
         if !text.contains("splat_party") {
             continue;
         }
-        match Entry::read(&relative, &plain(&text)) {
+        match Entry::read(&relative, &text) {
             Ok(entry) => match (source(&entry, None), Values::of(&entry)) {
                 (Some(Source::ByHand { guest }), Ok(values)) => read.members.push(Member {
                     id: entry.id,
@@ -1143,8 +1143,6 @@ pub struct ByHand {
     /// Why the last Delete removed nothing, with the member it was for. It ends at the next
     /// Delete, an Undo of one, and a change of campaign.
     pub delete_error: Option<(Uuid, String)>,
-    /// The last completed member write in this campaign, including Delete and Undo.
-    pub write_warning: Option<String>,
 }
 
 /// The member a Delete removed: its result's owner.
@@ -1345,7 +1343,6 @@ impl ByHand {
             self.form = None;
             self.dropped = crate::design::Results::new();
             self.deleted = crate::design::Results::new();
-            self.write_warning = None;
             self.delete_error = None;
             self.reload();
         }
@@ -1504,7 +1501,7 @@ impl ByHand {
     /// Select a by-hand member, with its form open on what its note holds.
     pub fn select(&mut self, id: Uuid) {
         self.form = self.member(id).and_then(|member| {
-            let entry = Entry::parse(&member.path, &plain(&member.text)).ok()?;
+            let entry = Entry::parse(&member.path, &member.text).ok()?;
             let form = member.form.clone();
             Some(Draft {
                 of: Some((id, member.path.clone(), member.text.clone())),
@@ -1633,9 +1630,10 @@ impl ByHand {
             // refresh_form has named the unreadable note. Keep the ticket for a retry.
             return;
         }
-        let undone = self.dropped.undo_by(ticket, |dropped| {
-            (Some(dropped.draft.of()) == open).then_some(()).ok_or(())
-        });
+        let undone = self
+            .dropped
+            .undo(&ticket, &())
+            .apply(|dropped| (Some(dropped.draft.of()) == open).then_some(()).ok_or(()));
         if let (Ok((dropped, ())), Some(draft)) = (undone, &mut self.form) {
             draft.restore(dropped.draft);
         }
@@ -1701,8 +1699,7 @@ impl ByHand {
         };
         let path = root.join(&member.path);
         let outcome = remove_seen(&path, &Print::of(member.text.as_bytes()));
-        let words = outcome.words(&path);
-        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+        if let Written::Done(bytes) = outcome {
             self.deleted.record(Deleted {
                 id,
                 name: member.facts.name.clone(),
@@ -1718,8 +1715,7 @@ impl ByHand {
             if self.selected == Some(id) {
                 self.selected = None;
             }
-            self.write_warning = words;
-        } else if let Some(words) = words {
+        } else if let Some(words) = outcome.words(&path) {
             self.delete_error = Some((id, words));
         }
         self.reload();
@@ -1746,7 +1742,7 @@ impl ByHand {
         // copy back) refuses the Undo, so no two notes hold one character.
         self.reload();
         let read = &self.read;
-        let undone = self.deleted.undo_or_refuse(ticket, |deleted| {
+        let undone = self.deleted.undo(&ticket, &()).report(|deleted| {
             let refused = |cause, step| {
                 let fallback = || Name::fallback(Fallback::ThisCharacter);
                 let what = Name::new(&deleted.name).unwrap_or_else(fallback);
@@ -1765,7 +1761,7 @@ impl ByHand {
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
             match write(&deleted.path, None, &deleted.bytes) {
-                done @ (Written::Done(()) | Written::Unsynced(..)) => Ok(done.words(&deleted.path)),
+                Written::Done(()) => Ok(()),
                 Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),
                     Step::MoveAside,
@@ -1776,8 +1772,7 @@ impl ByHand {
                 )),
             }
         });
-        if let Ok((_, warning)) = undone {
-            self.write_warning = warning;
+        if undone.is_ok() {
             self.reload();
         }
     }
@@ -1817,7 +1812,7 @@ impl ByHand {
         };
         let written = planned.and_then(|(path, baseline, text)| {
             if baseline.as_deref() == Some(text.as_str()) {
-                return Entry::parse(&path, &text).map(|entry| (entry.id, None));
+                return Entry::parse(&path, &text).map(|entry| entry.id);
             }
             #[allow(
                 clippy::disallowed_methods,
@@ -1831,14 +1826,11 @@ impl ByHand {
                     // The note changed after the folder read.
                     _ => format!("{path} changed. Check the note before discarding your edits."),
                 }),
-                other => other.map(|(entry, wrote)| (entry.id, Some(wrote))),
+                other => other.map(|(entry, _)| entry.id),
             }
         });
         match written {
-            Ok((id, wrote)) => {
-                if let Some(wrote) = wrote {
-                    self.write_warning = wrote.unsynced().map(str::to_owned);
-                }
+            Ok(id) => {
                 self.dropped.owner_changed(&draft.of());
                 self.dropped.owner_changed(&FormOf::Member(id));
                 self.reload();
@@ -2099,11 +2091,6 @@ mod tests {
             Some("Passive insight must be a whole number from 1 to 50.")
         );
         let mut huge = form("A", "2");
-        huge.max_hp = "99999999999999999999".into();
-        assert_eq!(
-            huge.problem().as_deref(),
-            Some("Maximum HP must be a whole number from 1 to 9,999.")
-        );
         huge.max_hp = "10000".into();
         assert_eq!(
             huge.problem().as_deref(),
@@ -2448,35 +2435,18 @@ mod tests {
         party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
         assert_eq!(party.form.as_ref().unwrap().form.level, "4");
 
-        let warned = |party: &ByHand| {
-            party
-                .write_warning
-                .as_deref()
-                .is_some_and(|w| w.contains("did not confirm"))
-        };
-        splat_campaign::file_batch::fail_folder_sync(true);
         party.save();
-        splat_campaign::file_batch::fail_folder_sync(false);
-        let saved = warned(&party) && !party.dirty() && party.selected == Some(id);
+        assert!(!party.dirty() && party.selected == Some(id));
         let bytes = std::fs::read(&file).unwrap();
         party.delete(id);
-        let cleared = !warned(&party);
         let frame = crate::design::outcome::PaneFrame::new();
         let ticket = party
             .deleted(&frame)
             .next()
             .unwrap()
             .ticket_for_caller_test();
-        splat_campaign::file_batch::fail_folder_sync(true);
         party.undo_delete(ticket);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            saved
-                && cleared
-                && warned(&party)
-                && party.deleted(&frame).next().is_none()
-                && std::fs::read(&file).unwrap() == bytes,
-            "Party keeps the saved member and reports the completed Undo"
-        );
+        assert!(party.deleted(&frame).next().is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
     }
 }

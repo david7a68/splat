@@ -55,7 +55,7 @@ impl Reader {
             .held
             .texts
             .write(campaign, &entry.path, entry.id, |file| {
-                let file = file.replace("\r\n", "\n");
+                let file = splat_content::normalise_line_endings(file);
                 let (head, body) = split_text(&file, &entry.name).ok_or("The note changed.")?;
                 Ok(format!("{head}{}", patch(body)?))
             })
@@ -137,11 +137,9 @@ pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {
 /// The form's values. The note's text is not one of them (`texts`).
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Fields {
-    #[serde(default)]
     field: InlineField,
     #[serde(rename = "status")]
     words: String,
-    #[serde(default)]
     words_unread: Option<String>,
     creature: Option<Value>,
     place: Option<Value>,
@@ -1130,9 +1128,8 @@ impl Reader {
 
     /// `Undo dismiss`: the notice and its words come back. A replaced or ended result does
     /// nothing.
-    pub fn undo_dismiss(&mut self, ticket: crate::design::results::Ticket) {
-        if let Ok((super::DismissedLog(gone), ())) =
-            self.held.dismissed.undo_by(ticket, |_| Ok::<_, ()>(()))
+    pub fn undo_dismiss(&mut self, campaign: Uuid, ticket: crate::design::results::Ticket) {
+        if let Some(super::DismissedLog(gone)) = self.held.dismissed.undo(&ticket, &campaign).take()
         {
             self.held.gone_log_lines.push(gone);
         }

@@ -715,8 +715,8 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
 /// A file with one more line in its Log. The Log is the last heading unless the DM put it
 /// elsewhere, and Splat makes it when the note has none.
 pub fn add_log(file: &str, words: &str) -> Result<String, String> {
-    let newline = if file.contains("\r\n") { "\r\n" } else { "\n" };
-    let entry = format!("- {words}{newline}");
+    let file = &*splat_content::normalise_line_endings(file);
+    let entry = format!("- {words}\n");
     let log = log_range(file);
     let at = log.as_ref().map_or(file.len(), |range| range.end);
     if file.contains("%%") {
@@ -737,20 +737,16 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
                 .last()
                 .is_some_and(|l| heading_words(l.trim()).is_some())
             {
-                format!("{newline}{newline}")
+                "\n\n"
             } else {
-                newline.to_owned()
+                "\n"
             };
-            let after = if rest.is_empty() {
-                String::new()
-            } else {
-                format!("{newline}{rest}")
-            };
-            format!("{kept}{gap}{entry}{after}")
+            let separator = if rest.is_empty() { "" } else { "\n" };
+            format!("{kept}{gap}{entry}{separator}{rest}")
         }
         None => {
             let kept = file.trim_end();
-            format!("{kept}{newline}{newline}## {LOG}{newline}{newline}{entry}")
+            format!("{kept}\n\n## {LOG}\n\n{entry}")
         }
     })
 }
@@ -930,7 +926,7 @@ mod tests {
         );
         assert_eq!(
             add_log("# Hob\r\n", "One.").unwrap(),
-            "# Hob\r\n\r\n## Log\r\n\r\n- One.\r\n"
+            "# Hob\n\n## Log\n\n- One.\n"
         );
     }
 

@@ -103,22 +103,24 @@ fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     assert_eq!(records[0].source.computed, original.source.computed);
     assert_eq!(records[0].initial.hp, 17);
     assert!(cache.load_all(Uuid::new_v4(), "456").unwrap().is_empty());
-    // Splat does not read a record from an earlier version. One beside a current record does
-    // not hide it, and the next save replaces one in its place.
-    let path = cache.path(local, "456", "123").unwrap();
-    let mut earlier = serde_json::to_value(&original).unwrap();
-    earlier["version"] = (VERSION - 1).into();
-    earlier["definition"]["splat_schema"] = 1.into();
-    let earlier = serde_json::to_vec(&earlier).unwrap();
-    std::fs::write(path.with_file_name("124.json"), &earlier).unwrap();
+    let bad = cache.path(local, "456", "124").unwrap();
+    std::fs::write(&bad, b"broken").unwrap();
     cache
         .save_roster(local, "456", &["123".into(), "124".into()])
         .unwrap();
-    assert_eq!(cache.load_all(local, "456").unwrap().len(), 1);
-    std::fs::write(&path, &earlier).unwrap();
-    assert!(cache.load_all(local, "456").unwrap().is_empty());
-    cache.save(local, &original).unwrap();
-    assert_eq!(cache.load_all(local, "456").unwrap()[0].version, VERSION);
+    let mut warnings = Vec::new();
+    let sheets = cache
+        .load_with(local, "456", |id, error| {
+            warnings.push((id.to_owned(), error));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(sheets.len(), 1);
+    assert_eq!(sheets[0].source.character_id, "123");
+    let error = cache.load_all(local, "456").unwrap_err();
+    assert!(error.contains("124.json"));
+    assert_eq!(warnings, [("124".to_owned(), error)]);
+    assert_eq!(std::fs::read(&bad).unwrap(), b"broken");
     cache.save_roster(local, "456", &[]).unwrap();
     assert!(cache.load_all(local, "456").unwrap().is_empty());
     assert!(cache.path(local, "../secret", "123").is_err());
@@ -134,6 +136,15 @@ fn failed_validation_does_not_replace_cache() {
     s.initial.hp = 999;
     assert!(cache.save(local, &s).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), old);
+    let mut raw = s.source.raw.clone();
+    let mut computed = s.source.computed.clone();
+    raw["id"] = json!(124);
+    computed["characterId"] = json!(124);
+    let other = EntitySnapshot::from_beyond(raw, computed, "456", "124", 10, 11).unwrap();
+    let misplaced = serde_json::to_vec(&other).unwrap();
+    std::fs::write(&path, &misplaced).unwrap();
+    assert!(cache.save(local, &sample()).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), misplaced);
     std::fs::write(&path, b"future schema").unwrap();
     assert!(cache.save(local, &sample()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"future schema");
@@ -144,14 +155,15 @@ fn failed_validation_does_not_replace_cache() {
     std::fs::write(&path, &damaged).unwrap();
     assert!(cache.save(local, &sample()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), damaged);
-    // A record from a later Splat is kept too, and it stops the roster from loading.
-    let mut later = serde_json::to_value(sample()).unwrap();
-    later["version"] = (VERSION + 1).into();
-    let later = serde_json::to_vec(&later).unwrap();
-    std::fs::write(&path, &later).unwrap();
-    assert!(cache.save(local, &sample()).is_err());
-    assert!(cache.load_all(local, "456").is_err());
-    assert_eq!(std::fs::read(path).unwrap(), later);
+    for version in [VERSION - 1, VERSION + 1] {
+        let mut unsupported = serde_json::to_value(sample()).unwrap();
+        unsupported["version"] = version.into();
+        let unsupported = serde_json::to_vec(&unsupported).unwrap();
+        std::fs::write(&path, &unsupported).unwrap();
+        assert!(cache.save(local, &sample()).is_err());
+        assert!(cache.load_all(local, "456").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), unsupported);
+    }
 }
 #[test]
 fn missing_totals_or_wrong_membership_are_errors() {
@@ -306,6 +318,23 @@ fn imported_attack_totals_and_duplicate_profiles_survive_refresh() {
     );
 }
 
+pub(super) fn assert_unconverted(entry: &Entry) {
+    use crate::content::character::{Import, rule_fingerprint};
+    let report: Import = serde_yaml_ng::from_value(entry.fields["splat_import"].clone()).unwrap();
+    assert_eq!(report.version, 2);
+    assert_eq!(
+        report.rule_fingerprint,
+        rule_fingerprint(&entry.fields).unwrap()
+    );
+    assert!(
+        report
+            .gaps
+            .iter()
+            .any(|gap| gap.path == format!("splat_{}", entry.kind))
+    );
+    assert!(report.engine_gaps.is_empty() && report.required_inputs.is_empty());
+}
+
 #[test]
 fn spells_are_referenced_content_without_free_attack_actions() {
     let mut record = sample();
@@ -320,6 +349,10 @@ fn spells_are_referenced_content_without_free_attack_actions() {
         .iter()
         .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
         .collect::<Vec<_>>();
+    for kind in ["item", "spell"] {
+        let dependency = entries.iter().find(|entry| entry.kind == kind).unwrap();
+        assert_unconverted(dependency);
+    }
     let creature = entries.last().unwrap();
     assert!(
         creature.fields["splat_actions"]
@@ -400,8 +433,28 @@ fn malformed_character_extensions_are_rejected() {
         serde_yaml_ng::from_str("{bad: {name: Broken}}").unwrap();
     let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
     assert!(Entry::parse("bad.md", &text).is_err());
-    let mut fields = entry.fields.clone();
-    fields["splat_import"]["version"] = serde_yaml_ng::Value::from(99);
-    let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
-    assert!(Entry::parse("bad.md", &text).is_err());
+    let markdown = sample().entry_markdown().unwrap();
+    for version in [1, 99] {
+        let invalid = markdown.replacen("version: 2", &format!("version: {version}"), 1);
+        assert_ne!(invalid, markdown);
+        assert!(
+            Entry::parse("bad.md", &invalid)
+                .unwrap_err()
+                .contains("Invalid import coverage")
+        );
+    }
+    let mut missing = entry.clone();
+    missing.fields["splat_import"]
+        .as_mapping_mut()
+        .unwrap()
+        .remove("rule_fingerprint")
+        .unwrap();
+    assert!(crate::content::character::validate(&missing).is_err());
+    let mut changed = entry;
+    changed.fields["splat_stats"]["max_hp"]["value"] = serde_yaml_ng::Value::from(123);
+    assert!(
+        crate::content::character::validate(&changed)
+            .unwrap_err()
+            .contains("mechanics changed")
+    );
 }

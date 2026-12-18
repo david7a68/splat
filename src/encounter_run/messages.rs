@@ -21,17 +21,6 @@ impl Run {
                 let _ = self.keep_this_run();
                 None
             }
-            RunPress::RetrySave => {
-                if self.folder_warning().is_some() {
-                    self.fight.save_step(super::SaveMove::Edit);
-                    let _ = self.save();
-                }
-                None
-            }
-            RunPress::DismissWarning => {
-                self.fight.save_step(super::SaveMove::DismissWarning);
-                None
-            }
             RunPress::DismissSave => {
                 self.fight.save_step(super::SaveMove::Dismiss);
                 None

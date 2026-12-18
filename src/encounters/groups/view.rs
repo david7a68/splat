@@ -818,7 +818,7 @@ impl Encounters {
             .map(|draft| encounter_loot_key(draft.results_key.id()))
     }
 
-    /// Original rows for restoring a focused quantity from an older draft.
+    /// Current loot for checking that a waiting roll still replaces the reviewed list.
     pub fn encounter_loot(&self) -> &[String] {
         self.draft
             .as_ref()

@@ -10,11 +10,11 @@
 //!
 //! Three acts are ready: [`ItemAct`], one item of a list (a piece table, or a plain list: a
 //! piece table with no words between its items); [`FileUndo`], whole files; [`Swap`], a value in
-//! memory. The old entry points of [`Results`] (`undo_by`, `undo_in`, `undo_or_refuse`, the
-//! sweeps) go when their last caller moves here; the design lint counts their calls.
+//! memory. The same scoped ticket lookup and completion rule apply to actions that the
+//! page can undo directly through a guarded writer.
 use super::{
-    Cause, Ends, FailedAct, File, Kept, Owner, Recovery, Refusal, Refused, Results, Step, Ticket,
-    act_order,
+    ByTicket, Cause, Ends, FailedAct, File, Kept, Owner, Press, Recovery, Refusal, Refused,
+    Results, Step, Ticket, act_order,
 };
 use crate::design::outcome::Sentence;
 use splat_campaign::file_batch::{self, FileAct, FileState};
@@ -27,8 +27,6 @@ pub trait Act {
     type Object: Owner;
     /// What its check reads and its Undo changes. It holds the act's store ([`Store`]).
     type World: ?Sized;
-    /// What a worked Undo gives the page besides the act (a sync warning).
-    type Done;
     fn object(&self) -> Self::Object;
     /// Is the object as the act left it? `Err` at a change ends the act, unless it holds a
     /// refused press's answer; at a press, `Err` is that answer.
@@ -39,7 +37,7 @@ pub trait Act {
     }
     /// Put the object's exact words back. It runs only after `stands` passed on this world;
     /// `Err` when the world still refused (a write the system refused).
-    fn put_back(&self, world: &mut Self::World) -> Result<Self::Done, Refusal>;
+    fn put_back(&self, world: &mut Self::World) -> Result<(), Refusal>;
 }
 
 impl<T: Act> Kept for T {
@@ -115,8 +113,8 @@ pub fn answered<T: Act>(world: &mut T::World, store: Store<T>, of: impl FnMut(&T
 
 /// What a press did.
 pub enum Undone<T: Act> {
-    /// The object has its words back: the act, and what its Undo gave.
-    Done(T, T::Done),
+    /// The object has its words back.
+    Done(T),
     /// Nothing changed: the act waits, or its line now holds the answer.
     Refused,
     /// The act it named ended, or is of another scope: nothing changed.
@@ -137,30 +135,89 @@ pub fn press<T: Act>(
     read: impl FnOnce(&mut T::World, &T) -> Result<(), Refusal>,
 ) -> Undone<T> {
     aside(world, store, |world, results| {
-        let Some(at) = results
-            .at_order(ticket.order)
-            .filter(|&at| results.entries[at].owner.scope() == scope)
-        else {
+        let target = results.undo(ticket, scope);
+        let Some(act) = target.value() else {
             return Undone::Gone;
         };
-        let act = &results.entries[at].value;
         if act.waits(world).is_some() {
             return Undone::Refused;
         }
-        let answer = read(world, act)
-            .and_then(|()| act.stands(world))
-            .and_then(|()| act.put_back(world));
-        let undone = match answer {
-            Ok(done) => Undone::Done(results.remove_at(at), done),
-            Err(refusal) => {
-                let order = act_order();
-                results.entries[at].refused = Some(Refused { order, refusal });
-                Undone::Refused
-            }
-        };
+        let undone = target.report(|act| {
+            read(world, act)?;
+            act.stands(world)?;
+            act.put_back(world)
+        });
         results.source_changed(|act| act.stands(world).is_ok());
-        undone
+        match undone {
+            Ok((act, ())) => Undone::Done(act),
+            Err(ByTicket::Failed(())) => Undone::Refused,
+            Err(ByTicket::Gone) => Undone::Gone,
+        }
     })
+}
+
+/// A press can only reach the entry that was visible in the current scope.
+/// The exclusive borrow keeps its place valid until the action finishes.
+pub struct Target<'a, O, T> {
+    store: &'a mut Results<O, T>,
+    at: Option<usize>,
+}
+
+impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
+    pub fn undo(&mut self, ticket: &Ticket, scope: &O::Scope) -> Target<'_, O, T> {
+        const {
+            assert!(
+                matches!(T::ENDS.press, Press::Undo),
+                "this kind has no Undo"
+            )
+        };
+        let at = self
+            .at_order(ticket.order)
+            .filter(|&at| self.entries[at].owner.scope() == scope);
+        Target { store: self, at }
+    }
+}
+
+impl<O: Owner, T: Kept<Owner = O>> Target<'_, O, T> {
+    fn value(&self) -> Option<&T> {
+        Some(&self.store.entries[self.at?].value)
+    }
+
+    /// Restoring this value needs no other operation that could fail.
+    pub fn take(self) -> Option<T> {
+        Some(self.store.remove_at(self.at?))
+    }
+
+    /// Keep the entry if the guarded action fails. The caller presents the error.
+    pub fn apply<R, E>(self, run: impl FnOnce(&T) -> Result<R, E>) -> Result<(T, R), ByTicket<E>> {
+        self.finish(run, |_, _, error| error)
+    }
+
+    /// The entry itself shows the reason for refusal, in the order of this attempt.
+    pub fn report<R>(
+        self,
+        run: impl FnOnce(&T) -> Result<R, Refusal>,
+    ) -> Result<(T, R), ByTicket<()>> {
+        self.finish(run, |store, at, refusal| {
+            store.entries[at].refused = Some(Refused {
+                order: act_order(),
+                refusal,
+            });
+            store.changed();
+        })
+    }
+
+    fn finish<R, E, F>(
+        self,
+        run: impl FnOnce(&T) -> Result<R, E>,
+        failed: impl FnOnce(&mut Results<O, T>, usize, E) -> F,
+    ) -> Result<(T, R), ByTicket<F>> {
+        let at = self.at.ok_or(ByTicket::Gone)?;
+        match run(&self.store.entries[at].value) {
+            Ok(value) => Ok((self.store.remove_at(at), value)),
+            Err(error) => Err(ByTicket::Failed(failed(self.store, at, error))),
+        }
+    }
 }
 
 /// A list of items found by id, that an [`ItemAct`] reads and puts back: a piece table, or a
@@ -321,8 +378,6 @@ fn cause(why: &file_batch::Refusal, file: File) -> Cause {
 impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
     type Object = O;
     type World = W;
-    /// The words of a folder sync that failed after the files went back.
-    type Done = Option<String>;
     fn object(&self) -> O {
         self.object.clone()
     }
@@ -339,7 +394,7 @@ impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
         }
     }
     /// A refused write gives its own cause and words: the files are not read again.
-    fn put_back(&self, _: &mut W) -> Result<Option<String>, Refusal> {
+    fn put_back(&self, _: &mut W) -> Result<(), Refusal> {
         let mut why = Cause::NotChanged(self.file);
         let undone = self.act.undo_with(|_, refused| {
             why = cause(refused, self.file);
@@ -382,7 +437,6 @@ impl<W: ?Sized, O, V> Swap<W, O, V> {
 impl<W: Holds<O, V> + ?Sized, O: Owner, V: Clone + PartialEq> Act for Swap<W, O, V> {
     type Object = O;
     type World = W;
-    type Done = ();
     fn object(&self) -> O {
         self.object.clone()
     }

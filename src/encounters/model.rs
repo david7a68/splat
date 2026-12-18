@@ -536,7 +536,6 @@ pub struct PastRow {
     pub id: Option<Uuid>,
     pub path: PathBuf,
     pub name: String,
-    pub label: String,
     pub detail: String,
     pub delete_blocked: Option<&'static str>,
     /// Start fight and Edit for its encounter, while it exists.
@@ -987,7 +986,7 @@ fn in_progress_rows(
                 path: run.path.clone(),
                 name: run.encounter.clone(),
                 detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
-                open: open.then(|| list::run_state_word(run, false)),
+                open: open.then(|| run.state_words(false)),
                 edit: template.map(|template| template.path.clone()),
                 blocked,
                 start_another: template.map(|template| (template.path.clone(), blocked)),
@@ -1187,7 +1186,6 @@ fn history_view(
                         id: run.id,
                         path: run.path.clone(),
                         name: run.encounter.clone(),
-                        label: run.label.clone(),
                         detail: until.note(list::history_detail(past, now)),
                         delete_blocked: here
                             .then_some("Close this fight before deleting its save."),
@@ -1654,9 +1652,7 @@ impl Encounters {
     /// The open encounter's unfinished run, if it has one.
     pub(super) fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
-        self.runs_now()
-            .unfinished_for(draft.id, &draft.saved_name)
-            .cloned()
+        self.runs_now().unfinished_of(draft.id).cloned()
     }
 
     /// A press in the encounter editor's head (`editor_view`). True when the editor closed.
@@ -1809,8 +1805,7 @@ impl Encounters {
                 .or(roster_empty.then_some(ADD_PARTICIPANTS_FIRST)));
         let start_blocked: Option<String> = start_blocked.map(str::to_owned);
         let run_state = unfinished.as_ref().map(|run| {
-            list::run_state_word(
-                run,
+            run.state_words(
                 self.run
                     .as_ref()
                     .and_then(|open| open.path())
@@ -1820,7 +1815,7 @@ impl Encounters {
         let follows = self
             .run
             .as_ref()
-            .and_then(crate::encounter_run::Run::source)
+            .map(crate::encounter_run::Run::source)
             .is_some_and(|source| source == draft_id);
         let setup = own_open
             && self.run.as_ref().is_some_and(|run| {

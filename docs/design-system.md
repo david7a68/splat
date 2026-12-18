@@ -1257,7 +1257,7 @@ result with Undo, an offer). A page whose kinds each hold one result keeps one m
 the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
 Library's `LibraryKept`).
 
-- **Undo.** An act with Undo is an `undo::Act` in an `Undos` store (`design::results::undo`): its object,
+- **Undo.** An action with a separate state check uses an `undo::Act` in an `Undos` store (`design::results::undo`): its object,
   one `stands` check, an optional `waits`, and `put_back`. The same `stands` ends the act at a change
   (`undo::changed`) and answers the press (`undo::press`). A refused press keeps its answer on the line,
   also through the change that caused it, until the next act on the object (`Undos::end`,
@@ -1265,12 +1265,13 @@ Library's `LibraryKept`).
   `ItemAct` (one item of a list: a piece table, or a `Vec` of structs), `FileUndo` (whole files) and
   `Swap` (a value in memory).
 - A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
-  bytes before and after, and any warning. Undo reverses the changes while those bytes match. A later
+  bytes before and after. Undo reverses the changes while those bytes match. A later
   write to one of its paths, or other bytes there, ends it; a read error keeps it, and Undo checks the
   files again. A result for part of a file checks its own part, so a change elsewhere leaves it in place.
-- The older entry points (`undo_by`, `undo_in`, `undo_or_refuse`, `record_held`, `sweep_files`,
-  `sweep_slot`, `sweep_marked`, a `FileResult`) go when their last caller moves to `undo`. The design
-  lint counts their calls for each file (`old-undo-path`).
+- Every press checks its ticket in the active scope with `Results::undo`. A guarded action uses
+  `apply` when the caller displays a failure, or `report` to keep a refusal on the entry. Use `take`
+  only for a restoration that cannot fail. A file event checks the affected paths. A reload also
+  compares the bytes on disk. The design lint bars the retired entry points.
 - `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
   action of the same owner ends its earlier result. Each kind says what each end event does to it
   (`Ends`: the owner changed, the disk changed, its press). An Undo leaves the store only when it works.
@@ -1283,7 +1284,7 @@ Library's `LibraryKept`).
 - A kind that ends by itself declares `Kept::LIFE`, is recorded with `record_timed` (which asks for a
   repaint at its end), and ends in its owner's update (`expire`). No reader and no footer reads the clock.
 - An owner that must revise its own result on an event that is not a press (a rest's result drops a
-  dismissed fault, M0543) records it with `record_held` and revises with `revise_held`: only
+  dismissed fault, M0543) uses `record_ticketed(...).hold()` and `revise_held` to change only
   that entry, never a newer one of the same owner. No revision goes by owner.
 - A refused act's answer is a `Refusal` (`design::results::refusal`, ruling M7): an act that failed and
   changed nothing (Start fight, Continue fight, Carry over, the plan's scenes, links and run files, a
@@ -1470,22 +1471,21 @@ The window's close button and Ctrl+Q both save pending notes and [local drafts](
 Close quietly when the work is safe. Ask only about work the DM could lose or an operation that
 needs a decision, such as stopping a recording. During a package Apply, show `Closing after Apply`
 with `Stay open`. Keep the window open on Packages if Apply fails or leaves a warning.
-If a draft could not be kept, name what is at risk, even a new template's name or a scene waiting
-for Add, or a new campaign name or folder. Say where `Keep editing` will open the first item
+If a draft could not be kept, name what is at risk, including a scene waiting for Add.
+Say where `Keep editing` will open the first item
 and how to stay here. In this prompt, Enter on `Stay here` and Escape both return the
 keyboard to the previous control. Tab to `Keep editing` to open the named draft. Offer `Save and close`
 only when each item has a Save that can run now. Use each item's own save checks. After a failed
 retry, name the files saved. Show each common cause and next step once above the affected items.
 Link each editor separately when several need attention. Name the participant and field for a fight draft.
-Offer `Keep draft and close` when at least one direct write failed and each failed write has a
-current local backup. Unsent sheets with verified local copies can stay alongside those backups.
-Keep the separate sheet prompt when only sheets remain. Other decisions still block this choice.
-Recheck the drafts and their file before closing.
-The next launch restores the unsaved words and leaves the campaign files alone.
+When a direct write fails, verify that the local copy contains the current edit. Keep that copy
+automatically and let the DM resolve the conflict in the editor on the next launch. Leave the
+campaign file alone. If the copy is missing, stale or unreadable, keep the edit in the close
+prompt. Unsent sheet changes and operations that need a decision still have their own prompts.
 Reserve `Close and lose changes` for actual loss. Name each running operation that stops and
 each sheet change that stays on this computer. Closing never presses Create or Add for the DM.
 
-Keep unfinished session details, template names, scenes, characters, packages and entries
+Keep unfinished session details, scenes, characters, packages and entries
 with their original campaign. Let the DM switch once those forms are saved locally.
 Check the latest edits before leaving. A failed write, a pending file save or an active
 operation that needs the campaign still blocks the switch.
@@ -1750,9 +1750,7 @@ than a form with many fields.
 - **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
   write. Use quiet status text for progress and success. Keep the last confirmed status during a
   quick write. Show `Saving draft` if a write still runs at the next one-second poll.
-  If a note reaches disk but the system cannot confirm the folder change, a warning and a retry are
-  allowed but not needed: it takes a disk fault. Timeline shows none. Keep a warning beside any later
-  save error until a write or reload succeeds.
+  A completed rename means the file is saved. An unsuccessful directory sync leaves that status intact.
   `Draft saved locally` in the rail means a copy is safe on this computer. Name Session or World
   when that note editor owns the only draft. For a single settings draft, put that confirmation
   in its link’s hint. Otherwise open a list from the receipt. Name the object and the editor,
@@ -1795,8 +1793,8 @@ Overwrite keeps.
 discarded` and `Undo discard` until the next edit. A later disk change also clears Undo discard. Library shows the
 discard message and Undo in the save row. For a parse error, shorten the result to `Discarded`,
 leave the full message on hover and omit the shortcut labels to make room for the correction.
-Keep the editor still as the draft changes. Keeping a draft in the close dialog restores
-its editor focus and cursor.
+Keep the editor still as the draft changes. Returning to the editor from the close dialog restores
+its focus and cursor.
 
 A changed file stops saving. Name the thing in the message. “Bridge Ambush changed on disk. Your draft is safe until you choose.” For an unnamed note in World repair, use “This note changed on disk.”
 Start at the message text. Give Session, World, Library, Encounters and Timeline the same order.
@@ -2302,13 +2300,13 @@ name that does not fit after it shortens by whole words (`⚠ About Ashen…`). 
 counted or listed as an entry, even when unreadable. Keep its warning on About and in the file issue
 count: About marks any problem the header counts in the manifest, such as a first heading that differs from the
 name, not only when the manifest cannot be read. The mark has the fault's tone: the error icon for a manifest
-that cannot be read, the warning icon for a deleted manifest or another problem. New packages write `Package.md`. Existing `Module.md` files keep their name. Messages and repair
+that cannot be read, the warning icon for a deleted manifest or another problem. New packages write `Package.md`. Messages and repair
 actions for existing files name the real file. A deleted manifest uses the registered package name
 as its reader title and `<package name> · Manifest deleted` on its owner line. Offer `Show folder`;
 show no file name or `Show file`. Keep the neutral missing-file warning and shared message action.
-Plain prose with no front matter and no `splat_` lines stays a README, even in `Package.md` or
-`Module.md`. Writing the missing manifest uses `Package.md` if free, else `Module.md`; refuse the
-write if both names hold notes. Never replace a README. Empty files, front matter and malformed
+Plain prose with no front matter and no `splat_` lines stays a README, even in `Package.md`.
+Write the missing manifest to `Package.md` only if the path is free. Tell the DM to move a README
+or another note that occupies the path. Empty files, front matter and malformed
 Splat fields stay in repair. Manifest repair selects the package scope and its warning About row.
 Draw the manifest error as a typed body fault (`BodyFault`, ruling M20; `library::catalogue::repair_notice`) with one
 repair: `Replace with a basic <file>` when a manifest file is there, `Write the manifest again` when none is, or
@@ -2629,9 +2627,8 @@ value and any goal. Tab reaches every value, including one without quick actions
 
 Put secondary `Read` actions below the value, starting at the name's edge. Wrap with `S` between
 buttons and `XS` between rows. Allow for the focus ring. Shorten a label that exceeds the available
-width. For fixed actions with the same label, append what each does, such as `Tip (+2)`.
-If repeated names would give two amount fields one owner, show the first and explain
-the problem beside it.
+width. Require unique action labels and unique line names within each tracker. A duplicate
+blocks that tracker and names the problem. Keep unrelated trackers available.
 
 In Trackers and the Quick actions tile, list the effects of an action with several changes
 or a change to another tracker or line in its hint and in the tile settings. End an action that asks for an amount with `…`.
@@ -2778,7 +2775,7 @@ permanent or covers several files. Show which files will go and what will stay.
 For a session deletion or package unregistration, bind the answer to the object and the open
 question. Ignore an answer from an earlier question, even for the same object.
 
-Splat reads schema 2 and Timeline version 2 only. A file with another version is an unreadable file: name its
+Splat reads schema 2 and Timeline version 3 only. A file with another version is an unreadable file: name its
 path and the reason, as for any unreadable file. Reading and polling write nothing. `splat check` reports
 schema-2 flags and unreadable files by path and line, and opens no window. Malformed
 flat properties stay on disk; a line warning keeps the note available. Campaign packages use tasks; a toggle
@@ -2970,6 +2967,9 @@ next edit to it, Save, Discard or reload.
 For imported package changes, Select all and Clear all affect all eligible changes across pages.
 Show how many ticks are on other pages. A change on hold shows its reason and links to the note
 or sheet in Library when the check could identify a file. Back keeps the ticks.
+Moves update the sheets and keep old notes. If only some writes succeed, review the remaining
+sheet updates or refresh the party. Offer unused notes for removal in a separate review.
+Only an approved removal archives a note.
 
 A missing Campaign.md is a warning, as a missing manifest or folder is (R41). It states whether Splat holds the last read copy and counts its packages and rules. Writing
 held text requires an explicit action. With no copy, `Write a new Campaign.md` sits beside the explanation
@@ -3055,8 +3055,8 @@ that holds Ashen Marches.` Both recovery paths have Undo. Each Undo belongs to i
 result's folder and registration: a later recovery of the same package, in any campaign, ends it.
 
 A broken or deleted package manifest leaves its entries available and names the manifest fault. Campaign offers
-bordered Open in Library first for unreadable manifests, then `Replace with a basic <file>`. Name the real file,
-Package.md or Module.md. The replacement's consequence is in the message's words, after the fault; the actions
+bordered Open in Library first for unreadable manifests, then `Replace with a basic <file>`. Name the real file.
+The message gives the fault and explains what replacement will do. The actions
 start at the warning text, below the words. While campaign changes wait, each write's choice is blocked with its
 reason.
 Campaign Packages and the Library details row say `The package manifest was deleted. Entries are still available.
@@ -3478,7 +3478,7 @@ own Undo for this session while its file stays as Splat made it. When the full l
 A writable World note’s row and title menus offer **Copy link**, **Open in Lookup**,
 `Rename…` (F2) and `Delete note` (Delete).
 Rename selects the current name in a dialog and shows the destination in the same folder.
-Escape or `Keep draft` keeps a changed name for the next F2 on that note, even after a restart.
+Escape or `Keep draft` keeps a changed name for the next F2 on that note while the window is open.
 Mark the row while a name is pending. Show a refusal beside the field and keep the dialog
 open for correction. **Discard draft** offers Undo for this name.
 **Rename and keep alias** also saves the old name as an alias. Enter in the field
@@ -3613,9 +3613,7 @@ same list warning and header repair link. Unread values name field, bad value, s
 the form `Line N: <Field> "<text on that line>" was not read. <How to write it>.` In World and Lookup, a value
 longer than 40 characters is quoted by its first and last 12 characters with `…` between
 (`"{id: 32f6c87…the lost]]'}"`); the line number says where to look, and the warning's hover and accessible
-description keep the whole sentence. A line warning's sentence
-starts with `Line N:` and is made with the warning; no screen adds the line, so a run saved by an older Splat shows
-its warnings in the words it saved. When the shape is not
+description keep the whole sentence. The warning includes its own `Line N:` prefix. When the shape is not
 obvious, the repair gives an example: Hit Points says `Start with a number, such as 22 (4d8 + 4).` Every unread-value warning
 sits in one place: below the file line, above the value rows. It wraps at the reader measure. Every other World warning sits below the file
 line too and wraps at the reader measure: a draft whose note is gone, and a place loop. The file line and its links
@@ -3655,7 +3653,7 @@ In every World creation form, put the file path or the
 reason Create is blocked below the fields. Place Create on the next line, after `Cancel` on an
 empty form or `Discard draft` when the DM has entered a name or type. Discard closes the
 form and leaves Undo in the World footer. Escape keeps the draft for this kind of note.
-Reopening the same kind restores its name, type and suggested place, including after a restart.
+Reopening the same kind in this window restores its name, type and suggested place.
 Each missing link can open its own note draft. Show `Continue “<name>”` for the other drafts.
 Editing or discarding one note draft keeps the others and their Undo.
 Lookup's NPC reader shows World's value rows.
@@ -3895,9 +3893,9 @@ has `Undo discard of <name>`, which puts the draft back whole, its words with th
 the note's file came back with other bytes, the DM gets the conflict choice above. A second copy of the note offers no
 editor; words typed before it are saved to the file
 Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
-A line ending is not a word: the text is read with `\n` endings (`\r\n` and a lone `\r` too), and a note whose text
-the DM changes is saved with `\n` endings throughout, head and text; a note the DM only reads, or changes only by a
-value, keeps its bytes. The conflict view compares the texts as read.
+Splat reads `\r\n` and a lone `\r` as `\n`. Opening a note leaves the file untouched. Saving text or a property
+writes `\n` throughout the note. The conflict view compares the texts as read. The write check and file Undo
+use the original bytes.
 
 Each question has a box before its words, the theme's checkbox with a 24 px target and an `S` gap, named
 `Resolve: <words>` for an open question or `Reopen: <words>` for a resolved one. A tick writes `[x]` into that line of its note at once, through the World's write path, only while
@@ -4101,7 +4099,7 @@ encounter Bridge Ambush copy`, shows in its editor and in the list. The copy own
 Duplicate keeps it, and it ends with its Undo, a reload of the campaign, or a read that no longer finds the copy. Undo
 removes the copy only while it holds the bytes Duplicate wrote, its editor has no changes, and Delete encounter would act on it
 (`list::removal_blocked`, the one test for both: a saved run of the copy keeps it); otherwise it says why and removes
-nothing. A write or a removal the system did not confirm says so in the footer.
+nothing.
 
 A Ready row's menu has `Delete encounter` after Duplicate. In the detail pane, Edit sits beside the menu,
 which holds only Duplicate and Delete encounter. A saved fight can block deletion.
@@ -4475,7 +4473,7 @@ above and `L` below. Changed Speed uses stat-table label and value columns.
 ### Loot lists
 
 One editor holds the encounter’s loot and each creature’s loot in Changes. Each row starts with a quantity.
-An unfinished quantity stays with its row through focus changes and recovery. Show its valid range
+An unfinished quantity stays with its row through focus changes while the fight is open. Show its valid range
 and the last accepted value. Escape restores that value. Save keeps the last accepted quantity and
 writes other edits. An invalid roll count blocks that roll.
 Ordinary words edit in place. A unique item name opens its entry in Lookup. An explicit link keeps its own
@@ -4669,7 +4667,7 @@ only on the same turn with the participants still present. It never rolls or app
 Undo turn follows the restored participant until the DM chooses another row.
 Returning focus to Lookup or Notes after a row action keeps pending damage. Only a prefix
 typed by the DM follows a word into Notes.
-Keep the encounter's starting choice for a test or flashback. An individual stop saved in a fight turns sync off for that whole fight on load.
+Keep the encounter's starting choice for a test or flashback.
 Only the run file decides whether sync resumes. Keep the stop action available after the
 fight while changes wait. A failed read, a read-only sheet or a conflict affects only its owner.
 
@@ -4714,11 +4712,10 @@ directions. The target shortens by whole words and keeps the part that tells two
 letter (`Cinder… 2`), else its last word; a short form that another row's name also gives is not used. When no
 such form fits, the target goes. One function makes every Undo label of the run, in the live, ended and setup
 header (`undo_forms`), from the step's parts: the step keeps the row (or loot table) that its name names, as it
-made the name, so the target is never searched for in the label's words. A step read from the run file names the one
-row it changed. The file omits the loot table, so a reopened loot step that does not fit shows `Undo`.
+made the name, so the target is never searched for in the label's words.
 Hover and accessibility keep the full action. Empty history says Nothing to undo before
-blocked Undo on setup and live screens. A run file from before Undo steps were saved says Nothing to undo since
-reopening, and a file whose steps could not be read says so. A narrow slot uses
+blocked Undo on setup and live screens. Closing a run ends its Undo history. A reopened run
+says Nothing to undo since reopening. A narrow slot uses
 Nothing to undo with full hover and accessible text. Every Undo of a step (the header's and the ended view's,
 `U`, Ctrl+Z, a footer result's, the encounter tile's) first checks the run's file: only while it holds the
 bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
@@ -4726,7 +4723,7 @@ the roster. Each Undo step keeps the file's bytes from before it (`Before`, besi
 that saw one file share one copy). They are exact only when the file held the run whole as the step was kept,
 and a change that is not a step (a roll, a setting, a Prep, a sheet's update) or the memory cap marks them
 `Rebuilt` when it happens. Exact bytes go back as they are, so fields Splat does not read and a sync tool's
-form stay; otherwise, and for a reopened run's steps, the run is written as Splat saves it. A step that a push
+form stay. For rebuilt steps, Splat writes the run in its usual format. A step that a push
 dropped at the 100-step limit rides with that push and comes back with its Undo. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
 on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, with the changed file's choices. Show the same file problem once in the footer and use
 the same reason on the tile, the strip and at close. If Splat could not put the other file back, name both
@@ -4772,7 +4769,7 @@ and closes the corrections. Mark absent and Mark present belong to the row menu.
 Show its button in the selected participant’s portrait slot unless a target mark or initiative edit is active.
 Head the counter list with the participant’s name and start each spend action with the spell or counter name.
 The roster and Correct each keep a separate initiative draft for each participant. Preserve both
-through focus changes and recovery. Enter submits only the active field. Escape in the inline
+through focus changes while the fight is open. Enter submits only the active field. Escape in the inline
 editor discards only that draft. A rejected number stays open with `Enter a whole number.` Keep Amount,
 Damage, Heal and Temp HP together. Leave both rows in place for hints, refusals and offered damage.
 Put these messages and actions below the rows. Escape in Amount clears the field before changing any target.
@@ -5117,8 +5114,7 @@ save's `Roll`) are accent text with a quiet underline, at least 24 px each way. 
 
 Before a group, creature or late party member joins, save any pending steps, then write the
 addition to the run file. Use this order from every page. A refused write keeps the roster,
-the typed values and the next roll. A written file with a folder warning commits the addition
-once. Mark present and moving a tied arrival keep the usual save on poll.
+the typed values and the next roll. A successful write commits the addition once. Mark present and moving a tied arrival keep the usual save on poll.
 
 Search the creature name index for this campaign. Keep different sources of the same name in separate
 rows. Select a sole exact match for hints, validation and Add. When two or more match exactly,
@@ -5290,10 +5286,7 @@ roster.
 The run remembers inspiration spent on a read-only character. Do not ask the DM to finish
 sync for that spend. If the character becomes read-only after an edit, still warn about
 values the run cannot keep, such as spell slots.
-When the system writes a fight but cannot confirm its folder, keep the fight on that file, including
-a new fight or a recovery copy. Show the warning alongside any later refusal until the DM dismisses it
-or a write succeeds. Name the fight before the file and offer Retry save. Show it before closing the fight or Splat. Let the DM close after reading it
-without making another copy.
+Keep the fight on the file just written, including a new fight or a recovery copy.
 
 Pause fight and Close fight return to the page that opened the fight. The strip, the open row
 and a restart keep that destination even after a visit to a different page.
@@ -6395,10 +6388,8 @@ The first upcoming fight gets primary Start fight when no run is open; later fig
 fight here and in Encounters. Saved unfinished fights offer Resume, including timeline rows whose run
 is not a planned note link.
 Find a timeline row’s saved run by its run ID among all unfinished runs. For a planned encounter, use its
-saved source ID. For a legacy run without a source ID, use the Encounters matching rule: remove the
-` · saved …` suffix and require exactly one encounter with that name. The plan also requires exactly one
-planned fight with that name. Delete the saved run stays in the menu. Start another fight is available for
-planned encounters with a saved run, including legacy runs without a source ID. Open fights use a status link. Planned, played and running
+saved source ID. Delete the saved run stays in the menu. Start another fight is available for
+planned encounters with a saved run. Open fights use a status link. Planned, played and running
 summaries use space below actions up to the menu. Keep summary parts and Ended · Round 1 whole.
 A line never ends with a separator: the `·` moves to the next line with the part after it. Group summaries wrap between members, never inside a
 name, to at most three lines, then shorten with full hover text. A flagged group's summary wraps the same way and
@@ -7063,9 +7054,8 @@ separate tiles.
 
 One enum holds the page's mode (`screen::Mode`), and one function makes each move between its states.
 Every act on `DM screen.json` holds its target first (a tile, a grid, or the whole screen, as it is in the
-file) and is written by one commit, which checks that the target is still as held, as the file said it (a
-hand edit that the lenient load repairs to the same place is still a change); so an act never writes over
-a change it did not see.
+file). Check the target against the latest valid layout when committing the change. A change
+to another tile leaves the held tile alone. Refuse the edit if the layout cannot be read.
 
 - **Play.** Tiles act. Pin a reference in a new tab or in free space, or add a Current
   section tile from the band. Each layout change gives Undo. An empty tile offers
@@ -7168,9 +7158,8 @@ a change it did not see.
 ### The file
 
 - Version 2 of `DM screen.json` in the campaign's root stores the grids, tile positions, and
-  tabs in order. Each tab has a stable ID, a kind and its settings. Splat converts version 1 on
-  campaign open with a checked write. If version 1 arrives while the campaign is open, the
-  next successful write advances it.
+  tabs in order. Each tab has a stable ID, a kind and its settings. Splat reads only version 2.
+  For any other version, show the file's version and leave the file unchanged.
 - Without a file, start with one grid, `Table`, with a party tile, a Current section tile,
   the Lookup tile, an encounter tile, and a tile with `What happened` and `Rolls` tabs.
   Lookup fills the right column. Fights and groups sits below Party on the left, and
@@ -7194,9 +7183,9 @@ a change it did not see.
   know with its value; a number beyond 64 bits is not kept exactly. A tile whose kind this Splat does
   not know is kept whole; only its id and place are written anew (a repair, a move), and it shows `This tile
   needs a newer Splat.` in its place. Splat can change key order and whitespace. It writes the file
-  whole, two spaces deep, one line for each tile. A place outside the 12 columns is brought inside them, and a
-  tile that shares a cell with an earlier one moves down to the first free rows; neither is written until the
-  DM's next act.
+  whole, two spaces deep, one line for each tile. Require at least one grid and a distinct,
+  nonempty ID for each grid, each tile in a grid and each tab in a tile. Reject overlapping
+  tiles and invalid positions or spans. Keep the original file for repair.
 - A sync conflict's copy under another name is not read.
 
 ### The tile
@@ -7754,10 +7743,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   order. If two selected actions have the same label on different trackers, include the tracker
   name in both buttons, hints and amount prompts. In narrow tiles shorten the heading to
   `Actions` or `Quick` and reduce the padding before cutting the label. Each chosen action resolves by one function
-  (`QuickActions::resolve`) to one action, several, or none, and the settings, a press, a digit and the
-  result's owner all take that one action. Two actions of one tracker with one label are told apart by
-  what they do (`Tip (+2)`), never by their place, so an edit that moves one never makes the tile press
-  the other. A removed or changed action shows as missing. A press uses the Trackers action.
+  (`QuickActions::resolve`) by tracker, line, label and effect. A change of order keeps the
+  reference. A removed or changed action shows as missing. A press uses the Trackers action.
   When it asks for an amount, keep the
   name beside the field in the button's place, as in Trackers. Only the view that opened the field
   draws it and gives it the keyboard. Show the result and `Undo` in the shared footer.
@@ -7767,8 +7754,7 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   while an amount field is open in any view no digit presses anything. Keep the digits
   faint, say `Number keys paused` and offer `Return to amount` for a hidden Trackers field. A chosen action no longer in play
   keeps its place as its name with `(not in play)`, in muted `Body` and not a button, and its digit does
-  nothing; the later actions keep their digits. One whose label now names two actions says
-  `(more than one action has this name)` and presses neither. With none chosen, show
+  nothing. The later actions keep their digits. With none chosen, show
   `No quick actions chosen` and `Change actions…`. Arrange shows the chosen
   labels in order, with their actions disabled. When the title does not fit beside the controls,
   show the number of actions above the labels and give the full title on hover.
@@ -7924,8 +7910,8 @@ Leave Combat sync as the DM set it and wait for confirmation before sending anyt
 On Party and in a fight, ask before stopping with work outstanding. Name the characters with
 unconfirmed edits, the requests waiting to go and those that could still finish. Pause new
 requests until the answer. Keep local values when stopped. Read the sheets again before
-sending updates and ask about differences. Never replay a rest or restore. If an older draft
-stopped one character, keep the entire party off until the DM turns Combat sync on.
+sending updates and ask about differences. Never replay a rest or restore. When a party draft
+records Combat sync off, keep it off for the whole party until the DM turns it on.
 
 Keep each unconfirmed change with its local campaign, linked campaign and character. Switching members
 leaves writes and replies with their owners. A rest waits only for the affected members. Keep pending
@@ -8379,14 +8365,12 @@ Keep `Add as a new campaign` available while the DM types the name. Check the fo
 again on that press. A different path ends the offer. For an existing campaign, enable
 Open campaign even with the name field empty. Edit details focuses and reveals the name field. Keep `Add campaign` available when `Add from D&D Beyond` is collapsed.
 The command opens the local form and focuses Name. Keep any unfinished import.
-If a remote row disappears, return to local Add. The drafts menu names each import and
-offers review, Copy and Discard with Undo while its remote campaign is unavailable.
-Only a matching remote ID can resume an import.
+If a remote row disappears, return to local Add. Only a matching remote ID can resume an import.
 In the stacked layout, when signed out with existing campaigns, follow
 the open add form with `To import from D&D Beyond, connect your account first.` At first launch
 the account's own invitation follows the form, so omit the extra hint.
 Keep name and folder edits separately for each campaign, even when Add, import or another campaign
-uses the form. Keep the rail marker while any registered campaign has edits. To resume, even after a restart, choose `Resume details…` for that campaign in
+uses the form. Name and folder edits last until the window closes. To resume, choose `Resume details…` for that campaign in
 Settings → Campaigns and account. Restore only the changed fields over the latest saved details. Save and
 Discard clear only that campaign's edits. Ask for the existing Campaign.md folder when moving
 a campaign. A folder error ends with its form. Global read errors stay visible.
@@ -8428,8 +8412,7 @@ campaign open at the press, and only while that campaign still has no link. Impo
 chosen row with a new sibling folder filled in. Keep the campaign name in its field and omit a repeated
 heading and the open row’s Add action. Distinguish duplicate remote names with the DM’s name or,
 when that does not distinguish them, the campaign ID. Show the same labels in the link picker. Reload from disk names the local reload
-action. A settings write that could not confirm the folder change offers `Retry save`. Check the
-saved settings first, then retry only the folder sync.
+action.
 
 In Settings, the campaign list checks archive dates in the background on entry, on reload,
 when registrations change and after a clean-up. Keep the link status on one fixed-height line.
@@ -8504,8 +8487,8 @@ confirmation. `Keep the key` or `Keep the saved keys` keeps the whole form. When
 say which settings and keys were saved and which still need attention.
 
 Store each purpose, provider and service address with its own key in the desktop keyring. Verify all three
-before sending the key. Copy an older bound key to its own entry before converting the old entry to a service
-list. Never infer a key's owner from the settings file. Offer to remove an older key with no verifiable owner.
+before sending the key. Never infer a key's owner from the settings file. If the service list cannot
+be read, leave the keyring unchanged and offer Check again.
 Show inactive keys with their purpose, service and address in `Saved keys`. Never show the secrets.
 Offer removal once per key, below the current key's state or in the list. Name the purpose and service in each accessible
 action. Confirm removal with the service and key name. Give `Keep the key` the keyboard first.

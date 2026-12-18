@@ -42,8 +42,8 @@ in Library or on the run to take it back.
 On a package’s About page, **Use whole package now** saves the choice immediately and
 includes future additions. **Undo package choice** puts the earlier choices back.
 
-New packages use `Package.md`. Splat also accepts existing `Module.md`
-manifests. **Unregister** keeps the files and offers **Undo unregister**.
+Splat writes a package manifest to `Package.md`. **Unregister** keeps the files
+and offers **Undo unregister**.
 If a package moves, use **Find the folder…** from Campaign to locate it. If
 you copied the folder, use **Register as a new package** to keep both packages.
 
@@ -56,8 +56,8 @@ replacement after reviewing which fields it will drop. Replacing a manifest
 offers Undo. If Splat cannot read the file as UTF-8 text, use **Show file** to
 locate it and **Try again** after fixing it.
 
-Splat leaves plain README text in `Package.md` or `Module.md` in place. If
-both names hold notes, free one of the names before writing a new manifest.
+If `Package.md` holds another note, move it before writing a new manifest.
+Splat leaves the note in place until you move it.
 
 ## Create, choose or share an entry
 

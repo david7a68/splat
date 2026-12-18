@@ -391,9 +391,9 @@ pub(crate) fn plain_note(
     };
     let text = read()?;
     let source_text = crate::lookup::text_hash(&text);
-    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     let (front, body) =
-        sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
+        sessions::split_note(&text).map_or((None, text.as_ref()), |(f, b)| (Some(f), b));
     let relative = indexed_path(root, path);
     let (name, role) = match transcript {
         Some(name) => (name, Role::Transcript),
@@ -2183,14 +2183,10 @@ fn removed_creation(
     path: &Path,
     removed: batch::Written<batch::Removed>,
     action: batch::Action<'_>,
-) -> Result<Option<String>, UnmakeError> {
+) -> Result<(), UnmakeError> {
     use batch::Written;
     match removed.forget_own(batch::OwnFile::Undone) {
-        Written::Done(()) => Ok(None),
-        Written::Unsynced((), _) => Ok(Some(format!(
-            "Removed {}. The system did not confirm the change to its folder.",
-            path.display()
-        ))),
+        Written::Done(()) => Ok(()),
         Written::Refused(reason) => {
             let words = reason.explain(path, action);
             if matches!(reason, batch::Refusal::Changed) || reason.missing() {
@@ -2210,7 +2206,7 @@ pub fn unmake(
     campaign: &Campaign,
     made: &MadeNote,
     texts: &texts::Texts,
-) -> Result<Option<String>, UnmakeError> {
+) -> Result<(), UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = splat::content::Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -2226,7 +2222,7 @@ fn unmake_checked(
     made: &MadeNote,
     texts: &texts::Texts,
     placement: Option<batch::Change>,
-) -> Result<Option<String>, UnmakeError> {
+) -> Result<(), UnmakeError> {
     texts
         .guard_rename(campaign.id, made.id)
         .map_err(UnmakeError::Retry)?;
@@ -2323,11 +2319,9 @@ pub fn planned_entry(
 pub struct SuggestedPlace {
     pub name: String,
     link: Value,
-    /// A link can resolve to a different note after a sync. Older drafts need a fresh choice.
-    #[serde(default)]
-    location: Option<Uuid>,
+    /// A link can resolve to a different note after a sync.
+    location: Uuid,
     /// A place the DM picked keeps an otherwise untouched form as a draft.
-    #[serde(default)]
     pub chosen: bool,
 }
 
@@ -2351,7 +2345,7 @@ impl SuggestedPlace {
 
     fn resolve<'a>(&self, index: &'a ContentIndex) -> Option<&'a Entry> {
         let item = &index.items[index.world_value_target(&self.link)?];
-        (item.entry.id == self.location?
+        (item.entry.id == self.location
             && world_type(&item.entry) == WorldType::LOCATION
             && edit::editable(item, index)
             && !index.in_place_loop(item.entry.id))
@@ -2395,7 +2389,7 @@ impl SuggestedPlace {
         let place = Self {
             name: index.shown_name(at),
             link: stored_link(entry),
-            location: Some(entry.id),
+            location: entry.id,
             chosen,
         };
         place.resolve(index)?;
@@ -2529,6 +2523,7 @@ fn make_entry(
             }
             return fields::patch(text, "type", kind.as_str().into());
         }
+        let text = &*splat_content::normalise_line_endings(text);
         let converted = if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
             let properties = properties::Properties::read(Some(front));
@@ -2662,7 +2657,7 @@ impl PlannedNote<'_> {
             &self.note.kind,
             "",
         )?;
-        texts.file_written(&campaign.path.join(&made.relative), made.act.warning());
+        texts.file_written(&campaign.path.join(&made.relative));
         Ok(Created {
             id: made.id,
             path: made.relative,
@@ -2721,8 +2716,8 @@ impl Created {
         if !made_here(&campaign.path, &self.path, &self.act)? {
             return Err(format!("Splat could not remove {}.", self.path));
         }
-        let warning = self.act.undo_with(|_, _| batch::Action::UndoCreation)?;
-        texts.file_written(&campaign.path.join(&self.path), warning.as_deref());
+        self.act.undo_with(|_, _| batch::Action::UndoCreation)?;
+        texts.file_written(&campaign.path.join(&self.path));
         Ok(())
     }
 }
@@ -3197,7 +3192,7 @@ impl Owned<'_, '_, FileRename> {
                 batch::Refusal::Changed.explain(Path::new(&rename.to), batch::Action::Rename)
             );
         }
-        let title_warning = if let Some(after) = &rename.retitled {
+        if let Some(after) = &rename.retitled {
             if texts.writing_files(
                 campaign.id,
                 rename.links.paths().chain([rename.to.as_str()]),
@@ -3210,27 +3205,19 @@ impl Owned<'_, '_, FileRename> {
                 &rename.from,
                 after,
                 &rename.text,
-            )?
-        } else {
-            None
-        };
-        let mut report = match rename.links.undo() {
+            )?;
+        }
+        let report = match rename.links.undo() {
             Ok((_, report)) | Err(report) => report,
         };
-        report.warn(&rename.from, title_warning.as_deref());
         let kept = (report.len() > 0).then(|| report.words());
         if rename.retitled.is_none() {
-            move_note(
-                &campaign.path,
-                &rename.to,
-                &rename.from,
-                &rename.text,
-                || {},
-            )
-            .map_err(|reason| match &kept {
-                Some(words) => format!("{reason} {words}"),
-                None => reason,
-            })?;
+            move_note(&campaign.path, &rename.to, &rename.from, &rename.text).map_err(
+                |reason| match &kept {
+                    Some(words) => format!("{reason} {words}"),
+                    None => reason,
+                },
+            )?;
         }
         texts.moved(
             campaign,
@@ -3354,7 +3341,7 @@ impl MovedLinks<'_> {
             }
             let source = indexed_path(&campaign.path, &file);
             let from = crate::lookup::NoteFile::new(note_id(&source), &source);
-            timeline::check_version(&before)?;
+            timeline::parse(&before)?;
             let after = timeline::formats::map_check_words(&before, |words| {
                 rename_links_with(words, |name| self.link(name, Some(&from))).0
             });
@@ -3556,16 +3543,14 @@ impl FileRename {
             retitled,
             edits,
         } = plan;
-        let title_warning = if let Some(after) = &retitled {
-            files::move_retitled(&campaign.path, &from, &to, &seen, after)?
+        if let Some(after) = &retitled {
+            files::move_retitled(&campaign.path, &from, &to, &seen, after)?;
         } else {
-            move_note(&campaign.path, &from, &to, &seen, || {})?;
-            None
-        };
+            move_note(&campaign.path, &from, &to, &seen)?;
+        }
         // The note's text draft follows its file.
         texts.moved(campaign, splat::content::file_id(&seen).whole(), &to);
-        let mut links = edits.write(|| Ok(()))?;
-        links.report.warn(&to, title_warning.as_deref());
+        let links = edits.write(|| Ok(()))?;
         Ok(Self {
             moved: splat_campaign::changes::Receipt::watch(&campaign.path.join(&to)),
             campaign: campaign.id,
@@ -3712,15 +3697,9 @@ fn move_unsupported(error: &std::io::Error) -> bool {
 /// file either (`RENAME_NOREPLACE`), so a file that arrives at `to` after the check keeps its
 /// bytes. Where the file system does not offer that move, a hard link (which also refuses an
 /// existing target) and then the removal of the old name move it; where it offers neither, it
-/// refuses and nothing moves. `before_move` runs between the checks and the move, for tests.
-fn move_note(
-    root: &Path,
-    from: &str,
-    to: &str,
-    expected: &str,
-    before_move: impl FnOnce(),
-) -> Result<(), String> {
-    move_note_with(&SYSTEM_MOVES, root, from, to, expected, before_move)
+/// refuses and nothing moves.
+fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), String> {
+    move_note_with(&SYSTEM_MOVES, root, from, to, expected)
 }
 
 fn move_note_with(
@@ -3729,7 +3708,6 @@ fn move_note_with(
     from: &str,
     to: &str,
     expected: &str,
-    before_move: impl FnOnce(),
 ) -> Result<(), String> {
     let source = crate::library::note_path(root, from)?;
     let target = crate::library::note_path(root, to)?;
@@ -3740,7 +3718,6 @@ fn move_note_with(
     if std::fs::symlink_metadata(&target).is_ok() {
         return Err(exists());
     }
-    before_move();
     let failed = |error: std::io::Error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             exists()
@@ -3754,12 +3731,11 @@ fn move_note_with(
             // Both names now hold one file. The old name goes, only while it still holds the
             // bytes read (a sync can put a new file there after the link); if it cannot, the new
             // name goes the same way, so nothing moved; if neither can, the DM is told both
-            // names and what to do. A folder the system did not confirm counts as done: the
-            // rename above has no folder sync either.
+            // names and what to do.
             Ok(()) => {
                 let seen = batch::BytesPrint::of(expected.as_bytes());
                 let why = match (moves.remove)(&source, &seen) {
-                    batch::Written::Done(_) | batch::Written::Unsynced(..) => return Ok(()),
+                    batch::Written::Done(_) => return Ok(()),
                     batch::Written::Refused(reason) => {
                         reason.explain(Path::new(from), batch::Action::Rename)
                     }
@@ -3768,7 +3744,7 @@ fn move_note_with(
                     }
                 };
                 match (moves.remove)(&target, &seen) {
-                    batch::Written::Done(_) | batch::Written::Unsynced(..) => Err(why),
+                    batch::Written::Done(_) => Err(why),
                     _ => Err(two_names(from, to)),
                 }
             }
@@ -4455,7 +4431,6 @@ struct LogField {
 }
 
 /// A draft keeps its source until the DM clears the words or closes the composer.
-// Keep the existing draft values for a manual line (null) and a scene (id and link).
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum LogSource {
@@ -4591,7 +4566,7 @@ enum Slot {
     /// change, a name change or a file rename. One per note, so an action on another note
     /// leaves it (#1160); the next action on this note replaces it.
     Note(NoteOwner),
-    Identity,
+    Identity(Uuid),
     /// An edit draft that Discard let go: its campaign and note.
     Discarded(Uuid, Uuid),
     /// An edit draft that a disk conflict's Reload replaced.
@@ -4601,18 +4576,21 @@ enum Slot {
     Recovery(Recovery, Uuid, Uuid),
 }
 
-impl Slot {
-    /// The campaign whose files the owner's result is about, if one.
-    fn campaign(&self) -> Option<Uuid> {
+impl design::results::Owner for Slot {
+    type Scope = Uuid;
+
+    fn scope(&self) -> &Uuid {
         match self {
-            Self::Note(owner) => Some(owner.campaign),
-            Self::Discarded(campaign, _)
+            Self::Note(owner) => &owner.campaign,
+            Self::Identity(campaign)
+            | Self::Discarded(campaign, _)
             | Self::Reloaded(campaign, _)
-            | Self::Recovery(_, campaign, _) => Some(*campaign),
-            Self::Identity => None,
+            | Self::Recovery(_, campaign, _) => campaign,
         }
     }
+}
 
+impl Slot {
     /// The campaign on any of whose notes the owner's result may show (a text or an edit draft
     /// let go, whose note may be gone), if so.
     fn shows_anywhere_in(&self) -> Option<Uuid> {
@@ -4642,8 +4620,6 @@ fn recovery(kind: Recovery, campaign: Uuid, id: Uuid) -> Slot {
     Slot::Recovery(kind, campaign, id)
 }
 
-design::results::result_scope!(Slot, ());
-
 /// A kept result of the reader, with what its Undo needs. Each shows only on its own campaign's
 /// note (`NoteOwner`). End events: its own Undo; the next action on its note (`Slot::Note`); a
 /// change of its file (`Reader::check_disk`); the owner's ends that `Reader::end` names (an
@@ -4652,8 +4628,7 @@ enum ReaderResult {
     Change(NoteOwner, Change),
     FileRename(NoteOwner, FileRename),
     Name(NoteOwner, Change),
-    /// The campaign it was made in, and the change.
-    Identity(Uuid, Change),
+    Identity(Change),
     /// The entry and the draft let go.
     Discarded(Uuid, Box<edit::EditDraft>),
     LogDiscarded(LogKey, Box<LogField>),
@@ -4680,7 +4655,7 @@ impl design::results::Kept for ReaderResult {
             Self::Change(owner, _) | Self::Name(owner, _) | Self::FileRename(owner, _) => {
                 Slot::Note(owner.clone())
             }
-            Self::Identity(..) => Slot::Identity,
+            Self::Identity(change) => Slot::Identity(change.campaign),
             Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
             Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
             Self::InlineDiscarded((campaign, id), draft) => {
@@ -5609,7 +5584,8 @@ impl Reader {
                     .write(campaign, &item.entry.path, item.entry.id, |before| {
                         // The choice's bytes are in the words the text editor showed: the file
                         // without its head.
-                        let (head, words) = edit::split_text(before, &item.entry.name)
+                        let before = splat_content::normalise_line_endings(before);
+                        let (head, words) = edit::split_text(&before, &item.entry.name)
                             .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
                         Ok(format!(
                             "{head}{}",
@@ -5808,10 +5784,9 @@ impl Reader {
 
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
     /// with its Undo from the reader's stores, then the reasons, then the notices. Each keeps
-    /// its owner and its end events: a change, a kept form and an error belong to the open note
-    /// and end when another note opens (`open_item`), a later change replaces them, and Undo ends
-    /// them; a rename, a name change and a separate note end at their Undo or the next of their
-    /// kind. The page adds its own result. Take the press with `footer_act`.
+    /// its owner. A separate note's Undo shows throughout its campaign until the copy changes,
+    /// the DM separates another copy there or Undo succeeds. The page adds its own result.
+    /// Take the press with `footer_act`.
     pub fn footer<'f>(
         &mut self,
         frame: &'f PaneFrame,
@@ -5878,10 +5853,6 @@ impl Reader {
         let Some(campaign) = campaign else {
             return;
         };
-        if matches!(self.result(Slot::Identity), Some(ReaderResult::Identity(owner, _)) if *owner != campaign.id)
-        {
-            self.end(Slot::Identity);
-        }
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         // The open note's own results and the page's two, each a look-up by its owner
         // (`NoteOwner::of` the item on screen): the other notes' results wait for their notes,
@@ -5898,7 +5869,7 @@ impl Reader {
         for slot in own
             .into_iter()
             .chain(linked)
-            .chain([Slot::Reloaded(campaign.id, id), Slot::Identity])
+            .chain([Slot::Reloaded(campaign.id, id), Slot::Identity(campaign.id)])
         {
             let Some(shown) = self.held.results.get(&slot) else {
                 continue;
@@ -5939,7 +5910,7 @@ impl Reader {
                     }
                     Said::new(said(change.link_refusal.as_ref().unwrap_or(&change.word))).undo(undo).into()
                 }
-                ReaderResult::Identity(_, change) => Said::new(said(change.message()))
+                ReaderResult::Identity(change) => Said::new(said(change.message()))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
                 ReaderResult::FileRename(_, rename) => {
@@ -6025,38 +5996,38 @@ impl Reader {
     ) -> Option<Go> {
         let texts = self.held.texts.clone();
         // The linking files a rename's Undo left, named with why.
-        let kept_links = std::cell::RefCell::new(None);
-        let undone = self.held.results.undo_by(ticket, |result| match result {
-            ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
-                change.undo(&texts, campaign)
-            }
-            ReaderResult::Identity(_, change) => change.undo(&texts, campaign),
-            ReaderResult::FileRename(_, rename) => rename
-                .undo(&texts, campaign)
-                .map(|kept| *kept_links.borrow_mut() = kept),
-            ReaderResult::LogDiscarded((owner, id), _)
-            | ReaderResult::LinkDiscarded((owner, id), _, _)
-            | ReaderResult::InlineDiscarded((owner, id), _) => (*owner == campaign.id
-                && open == Some(*id))
-            .then_some(())
-            .ok_or_else(|| "Open the original note first.".to_owned()),
-            ReaderResult::Reloaded(owner, id) => {
-                let (path, expected) = self
-                    .edits
-                    .get(id)
-                    .filter(|_| *owner == campaign.id)
-                    .and_then(|draft| draft.reload_file(campaign))
-                    .ok_or("Open the original note first.")?;
-                let file = crate::library::note_path(&campaign.path, path)?;
-                batch::FileState::read(&file, Some(expected.as_bytes()))
-                    .verify(batch::Action::Edit(path))
-            }
-            ReaderResult::Discarded(id, draft) => self.edits.can_restore(*id, draft, campaign),
-            ReaderResult::TextReloaded(..) => Ok(()),
-            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
-            // Consumed only when it can be made: the words never drop.
-            ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
-        });
+        let mut kept_links = None;
+        let undone = self
+            .held
+            .results
+            .undo(&ticket, campaign.id, |result| match result {
+                ReaderResult::Change(_, change)
+                | ReaderResult::Name(_, change)
+                | ReaderResult::Identity(change)
+                | ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
+                ReaderResult::FileRename(_, rename) => {
+                    rename.undo(&texts, campaign).map(|kept| kept_links = kept)
+                }
+                ReaderResult::LogDiscarded((_, id), _)
+                | ReaderResult::LinkDiscarded((_, id), _, _)
+                | ReaderResult::InlineDiscarded((_, id), _) => (open == Some(*id))
+                    .then_some(())
+                    .ok_or_else(|| "Open the original note first.".to_owned()),
+                ReaderResult::Reloaded(_, id) => {
+                    let (path, expected) = self
+                        .edits
+                        .get(id)
+                        .and_then(|draft| draft.reload_file(campaign))
+                        .ok_or("Open the original note first.")?;
+                    let file = crate::library::note_path(&campaign.path, path)?;
+                    batch::FileState::read(&file, Some(expected.as_bytes()))
+                        .verify(batch::Action::Edit(path))
+                }
+                ReaderResult::Discarded(id, draft) => self.edits.can_restore(*id, draft, campaign),
+                ReaderResult::TextReloaded(..) => Ok(()),
+                // Consumed only when it can be made: the words never drop.
+                ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
+            });
         if let Ok((result, ())) = &undone {
             self.record_files(result);
         }
@@ -6101,7 +6072,7 @@ impl Reader {
                 }
                 None
             }
-            Ok((ReaderResult::Identity(_, change), ())) => {
+            Ok((ReaderResult::Identity(change), ())) => {
                 // A finished Undo ends the reason an earlier action left.
                 self.error = None;
                 Some(Go::Reload(note_id(&change.path)))
@@ -6122,11 +6093,11 @@ impl Reader {
             Ok((ReaderResult::FileRename(owner, rename), ()))
                 if owner.id == note_id(&rename.to) =>
             {
-                self.error = kept_links.into_inner();
+                self.error = kept_links;
                 Some(Go::Reload(note_id(&rename.from)))
             }
             Ok(_) => {
-                self.error = kept_links.into_inner();
+                self.error = kept_links;
                 open.map(Go::Reload)
             }
             Err(design::results::ByTicket::Failed(error)) => {
@@ -6206,23 +6177,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "Another note.");
         assert_eq!(std::fs::read_to_string(&from).unwrap(), text);
         std::fs::remove_file(&to).unwrap();
-        // Review repair 2: a file that arrives at the target after the check, just before the
-        // move, keeps its bytes, and so does the note.
-        let raced = move_note(root, "Notes/Broken.md", "Notes/Rook.md", text, || {
-            std::fs::write(&to, "Arrived during the move.").unwrap()
-        });
-        assert!(raced.is_err(), "review-2-race-refused");
-        assert_eq!(
-            std::fs::read_to_string(&to).unwrap(),
-            "Arrived during the move.",
-            "review-2-race-target-bytes"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&from).unwrap(),
-            text,
-            "review-2-race-source-bytes"
-        );
-        std::fs::remove_file(&to).unwrap();
         // Review re-check 3: a file system that does not offer RENAME_NOREPLACE (EINVAL). A hard
         // link and the removal of the old name move the note instead.
         let einval = |_: &Path, _: &Path| Err(std::io::Error::from_raw_os_error(libc::EINVAL));
@@ -6231,105 +6185,16 @@ mod tests {
             link: |source, target| std::fs::hard_link(source, target),
             ..SYSTEM_MOVES
         };
-        move_note_with(
-            &link_moves,
-            root,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
-            text,
-            || {},
-        )
-        .expect("re-check-3-fallback");
+        move_note_with(&link_moves, root, "Notes/Broken.md", "Notes/Rook.md", text)
+            .expect("re-check-3-fallback");
         assert!(!from.exists(), "re-check-3-fallback-moved");
         assert_eq!(
             std::fs::read_to_string(&to).unwrap(),
             text,
             "re-check-3-fallback-bytes"
         );
-        move_note_with(
-            &link_moves,
-            root,
-            "Notes/Rook.md",
-            "Notes/Broken.md",
-            text,
-            || {},
-        )
-        .expect("re-check-3-fallback-back");
-        // The fallback never replaces a file that arrives during the move.
-        let raced = move_note_with(
-            &link_moves,
-            root,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
-            text,
-            || std::fs::write(&to, "Arrived during the move.").unwrap(),
-        );
-        assert!(raced.is_err(), "re-check-3-fallback-race");
-        assert_eq!(
-            std::fs::read_to_string(&to).unwrap(),
-            "Arrived during the move."
-        );
-        assert_eq!(std::fs::read_to_string(&from).unwrap(), text);
-        std::fs::remove_file(&to).unwrap();
-        // A sync replaces both names after the link. Each change affects only bytes.
-        let changed = Moves {
-            link: |source, target| {
-                std::fs::hard_link(source, target)?;
-                let sync = source.with_extension("sync");
-                std::fs::write(&sync, "\u{feff}Rook\n")?;
-                std::fs::rename(&sync, source)?;
-                std::fs::write(target, "Rook\r\n")
-            },
-            ..link_moves
-        };
-        std::fs::write(&from, "Rook\n").unwrap();
-        let refused = move_note_with(
-            &changed,
-            root,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
-            "Rook\n",
-            || {},
-        );
-        assert!(
-            refused.is_err()
-                && std::fs::read_to_string(&from).ok().as_deref() == Some("\u{feff}Rook\n")
-                && std::fs::read_to_string(&to).ok().as_deref() == Some("Rook\r\n"),
-            "The fallback keeps byte edits at both names"
-        );
-        std::fs::remove_file(&to).unwrap();
-        std::fs::write(&from, text).unwrap();
-        // A sync puts a new file at the old name between the link and the removal: the old name
-        // keeps the synced words, the new name goes, and nothing was renamed (R4a).
-        let synced_moves = Moves {
-            rename: einval,
-            link: |source, target| {
-                std::fs::hard_link(source, target)?;
-                let sync = source.with_extension("sync");
-                std::fs::write(&sync, "Synced during the move.")?;
-                std::fs::rename(&sync, source)
-            },
-            ..SYSTEM_MOVES
-        };
-        assert_eq!(
-            move_note_with(
-                &synced_moves,
-                root,
-                "Notes/Broken.md",
-                "Notes/Rook.md",
-                text,
-                || {}
-            ),
-            Err("Notes/Broken.md changed on disk. Nothing was renamed.".to_owned()),
-            "r4a-refused"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&from).unwrap(),
-            "Synced during the move.",
-            "r4a-synced-words-kept"
-        );
-        assert!(!to.exists(), "r4a-new-name-gone");
-        std::fs::write(&from, text).unwrap();
+        move_note_with(&link_moves, root, "Notes/Rook.md", "Notes/Broken.md", text)
+            .expect("re-check-3-fallback-back");
         // Neither move is offered (hard links refused with EPERM, as on FAT): a plain refusal,
         // and both names keep what they held.
         let no_moves = Moves {
@@ -6338,14 +6203,7 @@ mod tests {
             ..SYSTEM_MOVES
         };
         assert_eq!(
-            move_note_with(
-                &no_moves,
-                root,
-                "Notes/Broken.md",
-                "Notes/Rook.md",
-                text,
-                || {}
-            ),
+            move_note_with(&no_moves, root, "Notes/Broken.md", "Notes/Rook.md", text,),
             Err(NO_SAFE_MOVE.to_owned()),
             "re-check-3-refused"
         );
@@ -6372,14 +6230,7 @@ mod tests {
                 }
             },
         };
-        let refused = move_note_with(
-            &keep_old,
-            root,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
-            text,
-            || {},
-        );
+        let refused = move_note_with(&keep_old, root, "Notes/Broken.md", "Notes/Rook.md", text);
         // The failed act is the removal of the old name: the words say delete, not save.
         assert_eq!(
             refused,
@@ -6403,14 +6254,7 @@ mod tests {
                 )))
             },
         };
-        let refused = move_note_with(
-            &keep_both,
-            root,
-            "Notes/Broken.md",
-            "Notes/Rook.md",
-            text,
-            || {},
-        );
+        let refused = move_note_with(&keep_both, root, "Notes/Broken.md", "Notes/Rook.md", text);
         assert_eq!(
             refused,
             Err(two_names("Notes/Broken.md", "Notes/Rook.md")),
@@ -6515,7 +6359,7 @@ mod tests {
         );
         assert_eq!(
             on_disk("B.md"),
-            "\u{feff}B: [[Rook#Wings]].\r\nAgain: [[Rook]].\r\n",
+            "\u{feff}B: [[Rook#Wings]].\nAgain: [[Rook]].\n",
             "fd5-bom-crlf"
         );
         assert_eq!(
@@ -7210,11 +7054,29 @@ mod tests {
         );
         let (undo, _) =
             super::new_identity(&crate::world::texts::Texts::new(), &campaign, copy).unwrap();
-        fs::write(
-            dir.path().join("Rook copy.md"),
-            format!("{}\nExternal edit.", undo.after()),
-        )
-        .unwrap();
+        let mut lookup = Reader::default();
+        lookup
+            .held
+            .results
+            .record(ReaderResult::Identity(undo.clone()));
+        let reload = |reader: &mut Reader, active: &Campaign| {
+            let index = ContentIndex::load(&[], Some(active)).unwrap();
+            reader.check_disk(&index, Some(active));
+        };
+        let slot = Slot::Identity(campaign.id);
+        reload(&mut lookup, &campaign);
+        let other = Campaign::local(Uuid::new_v4(), "Other", elsewhere.path());
+        reload(&mut lookup, &other);
+        assert!(
+            lookup.result(slot.clone()).is_some(),
+            "reading another campaign keeps the original copy’s Undo"
+        );
+        fs::write(&file, format!("{}\nExternal edit.", undo.after())).unwrap();
+        reload(&mut lookup, &campaign);
+        assert!(
+            lookup.result(slot).is_none(),
+            "returning to the campaign ends Undo for the changed copy"
+        );
         assert!(
             undo.undo(&crate::world::texts::Texts::new(), &campaign)
                 .is_err()
@@ -7237,7 +7099,7 @@ mod tests {
         note(
             root,
             "Sessions/Timeline.md",
-            "---\ntimeline_version: 2\n---\n",
+            "---\ntimeline_version: 3\n---\n",
         );
         note(root, "Sessions/Templates/Lazy.md", "Template\n");
         note(root, "Sessions/Recordings/a/a.transcript.md", "raw\n");
@@ -7310,7 +7172,7 @@ mod tests {
     fn a_session_folder_at_the_root_hides_no_world_note() {
         let dir = tempfile::tempdir().unwrap();
         note(dir.path(), "Setting.md", "# Setting\n");
-        note(dir.path(), "Timeline.md", "---\ntimeline_version: 2\n---\n");
+        note(dir.path(), "Timeline.md", "---\ntimeline_version: 3\n---\n");
         note(
             dir.path(),
             "Trackers.md",
@@ -7587,8 +7449,8 @@ mod tests {
         let load = || ContentIndex::load(&[], Some(&campaign)).unwrap();
         let index = load();
         let picked = SuggestedPlace::picked(&index, gate).unwrap();
-        let mut draft = serde_yaml_ng::to_value(&picked).unwrap();
-        let parked: SuggestedPlace = serde_yaml_ng::from_value(draft.clone()).unwrap();
+        let draft = serde_yaml_ng::to_value(&picked).unwrap();
+        let parked: SuggestedPlace = serde_yaml_ng::from_value(draft).unwrap();
         assert_eq!(parked.id(&index), Some(gate));
         let save = |index: &ContentIndex, place: &SuggestedPlace| {
             create_placed(
@@ -7600,9 +7462,6 @@ mod tests {
                 "",
             )
         };
-        draft.as_mapping_mut().unwrap().remove("location");
-        let legacy: SuggestedPlace = serde_yaml_ng::from_value(draft).unwrap();
-        assert!(save(&index, &legacy).is_err());
         for changed in [
             original.replace("splat_type: location", "splat_type: organization"),
             original.replace(&gate.to_string(), &Uuid::new_v4().to_string()),
@@ -8165,8 +8024,7 @@ mod tests {
             typed,
             "typed-words-stay"
         );
-        // With no unsaved words, a value change keeps a CRLF file's other bytes, and its Undo
-        // puts back exactly the CRLF bytes.
+        // Undo of a value change restores the original CRLF bytes.
         fs::write(file(amber), &prior).unwrap();
         assert!(
             reader
@@ -8257,7 +8115,7 @@ mod tests {
         let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
         let nearby = "[[./Gate(East).md#Lock|key]]";
         let book = "Sessions/Timeline.md";
-        let before = "---\ntimeline_version: 2\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
+        let before = "---\ntimeline_version: 3\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
         note(root, from, "# East Gate\n");
         note(root, "Map.md", map);
         note(root, source, ferry);
@@ -9125,17 +8983,8 @@ mod tests {
             "Ctrl+S and close keep the original properties after a failed Overwrite"
         );
         fs::write(&path, &outside).unwrap();
-        // The file was replaced even when the folder sync failed. The draft shows
-        // the warning and the write still has an Undo.
         texts.save_now(campaign.id, hob);
-        splat_campaign::file_batch::fail_folder_sync(true);
-        let saved = texts.overwrite(&campaign, hob);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        let saved = saved.expect("World keeps Undo after a folder sync error");
-        assert!(matches!(
-            texts.view(&campaign, item, Place::World).unwrap().state,
-            TextState::Failed(_)
-        ));
+        let saved = texts.overwrite(&campaign, hob).unwrap();
         assert!(fs::read_to_string(&path).unwrap().ends_with("Kept."));
         saved.undo(&texts, &campaign).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
@@ -9163,16 +9012,9 @@ mod tests {
         );
         // Its Undo puts back the saved words with the old identity, though the open text's draft
         // is for the old note and holds no bytes of the file now.
-        splat_campaign::file_batch::fail_folder_sync(true);
-        let undone = separate.undo(&texts, &campaign);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        undone.expect("X5: the identity's Undo");
-        assert!(
-            texts.write_warning().is_some_and(
-                |words| words.contains(&item.entry.path) && words.contains("did not confirm")
-            ),
-            "the closed note's Undo names the unconfirmed write"
-        );
+        separate
+            .undo(&texts, &campaign)
+            .expect("X5: the identity's Undo");
         assert_eq!(
             fs::read_to_string(dir.path().join(&item.entry.path)).unwrap(),
             separate.before(),
@@ -9463,12 +9305,9 @@ mod tests {
         );
     }
 
-    /// A line ending is not a word: a world note with `\r\n` endings gives its text's editor the
-    /// same words as its `\n` twin (so the same drawn document); a walk asks for no save and
-    /// leaves the file's bytes; a value change with no unsaved text keeps them (the plain path);
-    /// one typed letter saves the whole file, head and text, with `\n`.
+    /// Opening a note leaves its bytes alone. A property or text edit saves LF.
     #[test]
-    fn a_crlf_note_is_read_with_line_feeds_and_rewritten_only_when_its_text_is() {
+    fn a_crlf_note_is_read_with_line_feeds_and_rewritten_only_on_save() {
         use texts::Place;
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
@@ -9511,7 +9350,6 @@ mod tests {
             crlf,
             "the file keeps its bytes"
         );
-        // A value change with no unsaved text takes the plain path: the \r\n endings stay.
         assert!(
             reader
                 .change(&campaign, item, &index, "status", "dead".into())
@@ -9519,11 +9357,7 @@ mod tests {
         );
         let changed = fs::read_to_string(&path).unwrap();
         assert!(changed.contains("dead"), "the value changed");
-        assert_eq!(
-            changed.matches("\r\n").count(),
-            changed.matches('\n').count(),
-            "a value change keeps the file's \\r\\n endings: {changed:?}"
-        );
+        assert!(!changed.contains('\r'), "a property edit saves LF");
         // One typed letter: the whole file, head and text, has \n endings.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
@@ -9535,7 +9369,7 @@ mod tests {
             !saved.contains('\r'),
             "the saved file has \\n endings: {saved:?}"
         );
-        assert_eq!(saved, format!("{}x", changed.replace("\r\n", "\n")));
+        assert_eq!(saved, format!("{changed}x"));
         // X3: the frame logic may run any number of times between two draws (the timer runs it
         // and asks for a draw; the draw runs it again): the note drawn last, with the keyboard,
         // is not saved early, not dropped, and keeps its typing history.

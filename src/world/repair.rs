@@ -461,7 +461,7 @@ impl Repair {
         let Some(ticket) = press.ticket else {
             return;
         };
-        if let Ok((undo, ())) = self.undos.undo_by(ticket, |_| Ok::<_, ()>(())) {
+        if let Some(undo) = self.undos.undo(&ticket, &self.campaign).take() {
             let _ = self.draft.replace(undo.draft());
             self.failed = None;
         }

@@ -116,8 +116,9 @@ their saved copies and `initial`, and the run sends nothing.
 An encounter's optional `repeatable` defaults to false. An encounter leaves the Encounters page's
 Ready to run list while it has an unfinished run, and returns when that run ends. With `repeatable`
 true, it stays in Ready during the run, with Start fight blocked and a reason. A saved run records
-the `splat_id` of its encounter. An older save has none and matches only an encounter that alone
-has its name. The runs in the configured run folder determine which encounters are in progress.
+the `splat_id` of its encounter in `source`. Only that ID links a run to an encounter. The runs
+in the configured run folder determine which encounters are in progress. A run with a missing
+required field or an unknown top-level field stays on disk and is reported as unreadable.
 
 Roster is an ordered array of `{key, creature: EntryRef | party_slot: key,
 side, controller, initial?, overrides?, initial_presence?, initiative_group?, health_policy?}`. Exactly one
@@ -200,8 +201,7 @@ first declaration for a side when another group joins. A run saves its map in
 the fight state and in each Undo step. `encounter` is optional. With it, the
 group belongs to that encounter, a note of the same campaign named by `id` (a `link` can
 sit beside it), and only runs of that encounter offer it. Without it, a run of any
-encounter offers it. A run saves the identity of the encounter it started from. A run
-saved before this has none, so it lists every group and says who each is for. An
+encounter offers it. An
 `encounter` that does not resolve, or that is not an encounter, is reported as a content issue. The group
 stays on the Encounters page, runs of that encounter can still add it, and its editor
 asks for another owner before it saves. `members` is an ordered, non-empty list. `count` defaults to 1, up to 100. A
@@ -241,10 +241,9 @@ if both sides are hostile, both declare it. Same-side participants are allies
 unless a source-specific relation says otherwise; different-side participants
 not declared hostile are neutral. For XP, Enemies always count as foes. A custom side
 counts if its own `hostile_to` includes `party`. New custom sides start this way.
-The folded encounter data uses `side_rules: 1` to distinguish deliberate neutral
-choices from the former automatic empty lists. Campaign load adds `party` to old
-custom sides once and keeps their other targets. Side changes are explicit and do not infer
-party membership. A strategy selects among legal relations, not name strings.
+The folded encounter data records `side_rules: 1` for custom sides. An empty
+`hostile_to` list means the side is neutral. Side changes are explicit and do
+not infer party membership. A strategy selects among legal relations, not name strings.
 
 `containers` is an ordered list `{key, setup: EntryRef}` for standalone container
 placements, each instantiated independently. `objects` uses `{key, item: EntryRef,

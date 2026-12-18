@@ -137,13 +137,12 @@ pub fn check(root: &Path) -> Result<(Vec<String>, usize), String> {
                 "{name}:1: {}",
                 splat_content::file_fault::cause(&error)
             )),
-            Ok(text) => match crate::timeline::parse(&text) {
+            Ok(text) => match crate::timeline::formats::read_file(&text, None) {
                 Err(error) => problems.push(format!("{name}:2: {error}")),
-                Ok(_) => {
+                Ok(read) => {
                     count += 1;
                     problems.extend(
-                        crate::timeline::formats::parse(&text)
-                            .1
+                        read.flags
                             .into_iter()
                             .map(|f| format!("{name}: {}", f.message)),
                     );

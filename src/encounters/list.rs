@@ -54,8 +54,8 @@ pub(super) fn ready_reason(
 ) -> (bool, Option<&'static str>) {
     let template = row.template;
     // The first of In progress that is this encounter's: In progress lists the unfinished runs
-    // as they stand, the open run first, and `unfinished_for` finds the first in that order.
-    let unfinished = runs.unfinished_for(template.id, &template.name);
+    // as they stand, the open run first, and `unfinished_of` finds the first in that order.
+    let unfinished = runs.unfinished_of(template.id);
     let open = unfinished.is_some_and(|run| live.is_some_and(|live| live.id == run.id));
     let reason = if open {
         Some(FIGHT_OPEN)
@@ -75,15 +75,9 @@ pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, 
         || ("Date unknown".to_owned(), None),
         |at| crate::encounter_run::saved_time(at, now),
     );
-    let outcome = run
-        .label
-        .split(" · Ended")
-        .next()
-        .filter(|_| !run.label.starts_with("Ended"));
     let words = format!(
-        "{}{} · {date}{}",
-        outcome.map_or_else(String::new, |outcome| format!("{outcome} · ")),
-        run_state_word(run, false),
+        "{} · {date}{}",
+        run.label,
         if past.template.is_none() {
             " · Encounter deleted"
         } else {
@@ -92,8 +86,6 @@ pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, 
     );
     (words, until)
 }
-
-pub use splat_session_records::encounters::run_state_word;
 
 /// The In progress rows that share an encounter's words, counted once for each list (issue
 /// #1048): a row's words ask how many others share its name, and of those how many share its
@@ -179,7 +171,7 @@ pub(super) fn paused_run_detail(
         run.label
             .trim_end_matches('.')
             .split(" · ")
-            .filter(|part| !part.is_empty() && !part.starts_with("Saved "))
+            .filter(|part| !part.is_empty())
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
@@ -234,15 +226,10 @@ pub(super) fn removal_blocked(
     runs: &super::runs::RunsNow<'_>,
     template: &Template,
 ) -> Option<&'static str> {
-    // A run is this encounter's when `Templates::of` gives it this one: by the id its save names
-    // (the first row with that id), or by its saved name (the only row with it).
-    let is = |found: Option<&Template>| found.is_some_and(|found| found.path == template.path);
-    let by_id = is(templates.first_with_id(template.id));
-    let by_name = is(templates.named_once(&template.name));
-    ((by_id && (runs.unfinished_of(template.id).is_some() || runs.ended_of(template.id)))
-        || (by_name
-            && (runs.ended_unsourced(&template.name)
-                || runs.unsourced_unfinished(&template.name).is_some())))
+    (templates
+        .first_with_id(template.id)
+        .is_some_and(|found| found.path == template.path)
+        && runs.any_of(template.id))
     .then_some(KEPT_BY_RUNS)
 }
 
@@ -283,7 +270,7 @@ mod iter_2_c_tests {
         let templates = ["Fresh", "Paused", "Ended"].map(template);
         let run = |at: usize, standing| SavedRunInfo {
             id: Some(Uuid::new_v4()),
-            source: Some(templates[at].id),
+            source: templates[at].id,
             ..SavedRunInfo::fixture(
                 format!("run-{at}.json"),
                 templates[at].name.clone(),
@@ -310,8 +297,8 @@ mod iter_2_c_tests {
     fn paused_duplicates_use_session_then_one_save_time() {
         let runs = [1, 2].map(|n| SavedRunInfo {
             id: Some(Uuid::from_u128(n)),
-            label: "Setup · Paused · Last: Added a wolf · Saved just now".into(),
-            setup: true,
+            label: "Setup · Paused · Last: Added a wolf".into(),
+            round: 0,
             saved_at: Some(1_767_229_200 + n as u64 * 60),
             ..SavedRunInfo::fixture(
                 format!("run-{n}.json"),

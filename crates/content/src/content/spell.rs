@@ -86,10 +86,14 @@ pub fn casting_rows(casting: &Value) -> Vec<(&'static str, String)> {
     rows
 }
 
+pub(super) fn description_section(body: &str) -> Option<super::layout::Section<'_>> {
+    Document::new(body).section_at_level(DESCRIPTION, Some(HeadingLevel::H2))
+}
+
 /// A folded data block or an imported sheet's checksum can end the description
 /// without a following heading. A marker in a code example is ordinary prose.
 pub fn description(body: &str) -> Option<&str> {
-    let section = Document::new(body).section_at_level(DESCRIPTION, Some(HeadingLevel::H2))?;
+    let section = description_section(body)?;
     let words = &body[section.range()];
     let end = offset_events(words, Options::empty())
         .find_map(|(event, range)| {

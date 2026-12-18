@@ -221,7 +221,6 @@ class MarkdownLayoutTests(unittest.TestCase):
             self.assertLessEqual(meta.keys(), IDENTITY)
             self.assertFalse(meta.keys() & REPORT_FIELDS)
             self.assertIn('## Description' if meta['splat_kind'] == 'spell' else '## Source text', body)
-            self.assertNotIn('splat_clauses', body)
         registry = json.loads((OUTPUT/'contracts.json').read_text())
         self.assertEqual(registry['format'], 2)
         self.assertTrue(all('specification' not in c for c in registry['contracts']))

@@ -108,53 +108,6 @@ impl SplatRoot {
         cx.notify();
     }
 
-    /// Saving can switch campaigns, return to the plan or start a fight. The window
-    /// shows these warnings even when the editor that made the write has closed.
-    pub(crate) fn save_notices(
-        &self,
-        cx: &Context<Self>,
-    ) -> impl Iterator<Item = gpui::Div> + use<> {
-        let notice = |words: Option<&str>, name: &'static str, dismiss: fn(&mut Self)| {
-            let words = words?;
-            let close =
-                IconButton::new(name, icons::CLOSE, name).on_click(kit::clicked(cx, dismiss));
-            Some(
-                kit::status::page_notice()
-                    .child(Message::new(Tone::Warning, words.to_owned()).dismiss(close)),
-            )
-        };
-        [
-            notice(
-                self.app.world_notes.texts().write_warning().as_deref(),
-                "Dismiss World save warning",
-                |root| root.app.world_notes.texts().dismiss_write_warning(),
-            ),
-            self.app.campaigns.settings_warning().map(|words| {
-                let close = "Dismiss settings save warning";
-                kit::status::page_notice().child(
-                    Message::new(Tone::Warning, words.to_owned())
-                        .action(
-                            kit::Button::secondary("retry-settings-save", "Retry save").on_click(
-                                kit::clicked(cx, |root| root.app.campaigns.retry_settings_save()),
-                            ),
-                        )
-                        .dismiss(IconButton::new(close, icons::CLOSE, close).on_click(
-                            kit::clicked(cx, |root| root.app.campaigns.dismiss_settings_warning()),
-                        )),
-                )
-            }),
-            notice(
-                self.app.encounters.write_warning.as_deref(),
-                "Dismiss encounter save warning",
-                |root| {
-                    root.app.encounters.write_warning = None;
-                },
-            ),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
     pub(crate) fn file_notice(&mut self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let warning = self.file_warning.as_ref()?;
         let words = match &warning.issue {

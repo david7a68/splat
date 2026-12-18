@@ -46,7 +46,7 @@
 use crate::changes::Side;
 use sha2::{Digest, Sha256};
 pub use splat_content::file_fault::{Act, Failed};
-use splat_content::file_fault::{FileFault, cause, shown, system_said};
+use splat_content::file_fault::{FileFault, cause, shown};
 pub mod owned;
 pub mod trash;
 pub mod wav;
@@ -122,10 +122,8 @@ impl<'a> FileState<'a> {
     pub fn read(path: &'a Path, expected: Option<&[u8]>) -> Self {
         match holds(path, expected.map(Seen::Bytes)) {
             Ok(()) => Self::Holds,
-            Err(reason @ Refusal::Unreadable(_)) if !reason.missing() => {
-                Self::Unknown(path, reason)
-            }
-            Err(reason) => Self::Changed(path, reason),
+            Err(reason) if reason.changed() => Self::Changed(path, reason),
+            Err(reason) => Self::Unknown(path, reason),
         }
     }
 
@@ -473,6 +471,11 @@ impl Refusal {
         matches!(self, Self::Unreadable(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
+    /// Only a proven change ends Undo. A failed read or write can be retried.
+    pub fn changed(&self) -> bool {
+        matches!(self, Self::Changed | Self::Exists) || self.missing()
+    }
+
     /// The system's fault, with the act that failed; `None` for a changed or taken file.
     pub fn fault(&self, path: impl AsRef<Path>) -> Option<FileFault> {
         match self {
@@ -491,17 +494,13 @@ impl Refusal {
     }
 }
 
-/// What a conditional write did. Each arm asks for its own handling, so there is no plain `Ok`:
-/// a caller that treats `Unsynced` as a refusal, or `NotRestored` as either, is wrong.
+/// A rename publishes the change. Folder sync is best effort after that point.
+/// A caller must never repeat a completed action to confirm its directory entry.
 #[must_use]
 #[derive(Debug)]
 pub enum Written<T = ()> {
-    /// The change is on disk and its folder is synced. `T`: what the write gives back (the
-    /// bytes a remove took).
+    /// The change is on disk. A removal returns the bytes it took.
     Done(T),
-    /// The change IS on disk (move the baseline, keep the Undo), but the folder sync failed, so
-    /// a crash may still lose it: show the error.
-    Unsynced(T, io::Error),
     /// Nothing changed: why.
     Refused(Refusal),
     /// An outside file could not go back where it was: it is kept at `kept`, and the path holds
@@ -515,35 +514,18 @@ impl<T> Written<T> {
     fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
         match self {
             Self::Done(value) => Written::Done(change(value)),
-            Self::Unsynced(value, error) => Written::Unsynced(change(value), error),
             Self::Refused(refusal) => Written::Refused(refusal),
             Self::NotRestored { kept, error } => Written::NotRestored { kept, error },
         }
     }
 
-    /// The words for a refusal or a fault, naming `path`; `None` when the write is done and
-    /// synced.
+    /// A refusal or a fault names its file. A completed write has no message.
     pub fn words(&self, path: &Path) -> Option<String> {
         match self {
             Self::Done(_) => None,
-            Self::Unsynced(_, error) => Some(unsynced_words(path, error)),
             Self::Refused(refusal) => Some(refusal.words(path)),
             Self::NotRestored { kept, error } => Some(not_restored_words(path, kept, error)),
         }
-    }
-}
-
-/// The words for a write that is on disk but whose folder was not synced.
-pub fn unsynced_words(path: &Path, error: &io::Error) -> String {
-    format!("{} — {}", shown(path), unconfirmed(error))
-}
-
-/// The editor or a link report can already name the affected file.
-pub fn unconfirmed(error: &io::Error) -> String {
-    let words = "Saved, but the system did not confirm it. Save again before you close Splat.";
-    match system_said(&error.to_string()) {
-        Some(said) => format!("{words} {said}"),
-        None => words.to_owned(),
     }
 }
 
@@ -715,8 +697,8 @@ pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option
 
 /// Move back only the exact file that went to the Trash, never over an occupied name.
 /// On retry after a partial Undo, only a missing Trash entry and an exact match at home
-/// count as already restored. A folder sync error is a warning after the move succeeded.
-pub fn take_back(trashed: &Trashed) -> Result<Option<io::Error>, Refusal> {
+/// count as already restored.
+pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
     let in_trash = trashed.slot.file.as_path();
     let expected = Some(Seen::BytesPrint(&trashed.print));
     match holds(in_trash, None) {
@@ -726,7 +708,7 @@ pub fn take_back(trashed: &Trashed) -> Result<Option<io::Error>, Refusal> {
                 result => result?,
             }
             trashed.slot.forget();
-            return Ok(None);
+            return Ok(());
         }
         Err(Refusal::Exists) => holds(in_trash, expected)?,
         Err(reason) => return Err(reason),
@@ -739,7 +721,8 @@ pub fn take_back(trashed: &Trashed) -> Result<Option<io::Error>, Refusal> {
         Err(error) => return Err(Refusal::Io(Failed::new(Act::Save)(error))),
     }
     trashed.slot.forget();
-    Ok(parent(&trashed.from).and_then(synced).err())
+    let _ = parent(&trashed.from).and_then(synced);
+    Ok(())
 }
 
 /// A move to the Trash is the remove's own move: the file goes into its place in the Trash with
@@ -783,7 +766,7 @@ fn discard_into(
     let mut moved = None;
     if let Some(slot) = into {
         match &written {
-            Written::Done(_) | Written::Unsynced(..) => {
+            Written::Done(_) => {
                 if let Some(files) = slot.file.parent() {
                     let _ = synced(files);
                 }
@@ -902,10 +885,8 @@ fn guarded(
     match commit(pending) {
         Committed::Done(bytes) => {
             crate::changes::completed(path);
-            match parent(path).and_then(synced) {
-                Ok(()) => Written::Done(bytes),
-                Err(error) => Written::Unsynced(bytes, error),
-            }
+            let _ = parent(path).and_then(synced);
+            Written::Done(bytes)
         }
         Committed::Refused(refusal) => Written::Refused(refusal),
         Committed::NotRestored { kept, error } => Written::NotRestored { kept, error },
@@ -913,7 +894,7 @@ fn guarded(
 }
 
 /// The files of one completed act. The same changes guard the result on reload and
-/// its Undo at the press. A folder warning means the act did happen.
+/// its Undo at the press.
 ///
 /// Only a completed write supplies a record. A proposed change cannot stand in for it.
 ///
@@ -926,36 +907,31 @@ fn guarded(
 /// ```compile_fail
 /// use splat_campaign::file_batch::{Change, FileAct};
 /// fn save(change: Change) -> Result<FileAct, String> {
-///     Ok(FileAct { files: vec![change], warning: None })
+///     Ok(FileAct { files: vec![change] })
 /// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct FileAct<B = Option<Vec<u8>>, A = Option<Vec<u8>>> {
     files: Vec<Change<B, A>>,
-    warning: Option<String>,
     receipts: Vec<std::sync::Arc<crate::changes::Receipt>>,
 }
 
 // A subsequent write ends an action without changing the record of what it wrote.
 impl<B: PartialEq, A: PartialEq> PartialEq for FileAct<B, A> {
     fn eq(&self, other: &Self) -> bool {
-        self.files == other.files && self.warning == other.warning
+        self.files == other.files
     }
 }
 
 impl<B: Eq, A: Eq> Eq for FileAct<B, A> {}
 
 impl<B, A> FileAct<B, A> {
-    fn completed(files: Vec<Change<B, A>>, warning: Option<String>) -> Self {
+    fn completed(files: Vec<Change<B, A>>) -> Self {
         let receipts = files
             .iter()
             .map(|file| crate::changes::Receipt::watch(&file.path))
             .collect();
-        Self {
-            files,
-            warning,
-            receipts,
-        }
+        Self { files, receipts }
     }
 
     /// A later completed write touched at least one of this action's files.
@@ -976,24 +952,18 @@ impl FileAct {
     /// A listing kept a fingerprint. Keep the actual bytes taken at the press.
     pub fn delete_seen(path: &Path, seen: &Print, action: Action<'_>) -> Result<Self, String> {
         let removed = remove_seen(path, seen);
-        let (bytes, warning) = match removed {
-            Written::Done(file) => (file.into_undo(), None),
-            Written::Unsynced(file, error) => {
-                (file.into_undo(), Some(unsynced_words(path, &error)))
-            }
+        let bytes = match removed {
+            Written::Done(file) => file.into_undo(),
             Written::Refused(reason) => return Err(reason.explain(path, action)),
             Written::NotRestored { kept, error } => {
                 return Err(not_restored_words(path, &kept, &error));
             }
         };
-        Ok(Self::completed(
-            vec![Change {
-                path: path.into(),
-                before: Some(bytes),
-                after: None,
-            }],
-            warning,
-        ))
+        Ok(Self::completed(vec![Change {
+            path: path.into(),
+            before: Some(bytes),
+            after: None,
+        }]))
     }
 }
 
@@ -1001,37 +971,19 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     pub fn join(&mut self, other: Self) {
         self.files.extend(other.files);
         self.receipts.extend(other.receipts);
-        if let Some(words) = other.warning {
-            self.warning = Some(match self.warning.take() {
-                Some(first) => format!("{first} {words}"),
-                None => words,
-            });
-        }
     }
 }
 
 impl<B: FileBytes> FileAct<B, String> {
     /// A note editor needs the typed refusal to open its conflict choices.
-    pub fn save(
-        path: &Path,
-        before: B,
-        after: &str,
-        warning: fn(&io::Error) -> String,
-    ) -> Written<Self> {
+    pub fn save(path: &Path, before: B, after: &str) -> Written<Self> {
         let outcome = write(path, before.bytes(), after.as_bytes());
-        let words = match &outcome {
-            Written::Unsynced((), error) => Some(warning(error)),
-            _ => None,
-        };
         outcome.map(|()| {
-            Self::completed(
-                vec![Change {
-                    path: path.into(),
-                    before,
-                    after: after.into(),
-                }],
-                words,
-            )
+            Self::completed(vec![Change {
+                path: path.into(),
+                before,
+                after: after.into(),
+            }])
         })
     }
 }
@@ -1068,7 +1020,6 @@ impl FileAct<Option<String>, String> {
                 before: change.before.clone()?,
                 after: change.after.clone(),
             }],
-            warning: self.warning.clone(),
             receipts: self.receipts.clone(),
         })
     }
@@ -1079,13 +1030,8 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         files: Vec<Change<B, A>>,
         action: impl Fn(usize) -> Action<'a>,
     ) -> Result<Self, String> {
-        let warning =
-            apply_with(&files, |i, reason, path| reason.explain(path, action(i))).done()?;
-        Ok(Self::completed(files, warning))
-    }
-
-    pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+        apply_with(&files, |i, reason, path| reason.explain(path, action(i))).done()?;
+        Ok(Self::completed(files))
     }
 
     pub fn files(&self) -> &[Change<B, A>] {
@@ -1104,14 +1050,14 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         state
     }
 
-    pub fn undo(&self) -> Result<Option<String>, String> {
+    pub fn undo(&self) -> Result<(), String> {
         self.undo_with(|_, _| Action::Write)
     }
 
     pub fn undo_with<'a>(
         &self,
         mut action: impl FnMut(usize, &Refusal) -> Action<'a>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<(), String> {
         // A press can arrive between a worker's write and the next draw.
         if let Some(at) = self.superseded_file() {
             let reason = Refusal::Changed;
@@ -1129,10 +1075,8 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
 #[must_use]
 #[derive(Debug)]
 pub enum Applied {
-    /// Every change is on disk, and each folder is synced.
+    /// Every change is on disk.
     Done,
-    /// Every change IS on disk, but a folder sync failed: move the baselines, show the words.
-    Unsynced(String),
     /// Nothing changed: every write the batch made was rolled back. The words.
     Refused(String),
     /// A rollback did not finish, or an outside file could not go back: the words name each
@@ -1141,13 +1085,10 @@ pub enum Applied {
 }
 
 impl Applied {
-    /// `Ok(None)`: done. `Ok(Some(words))`: done, and these words show the folder sync's fault
-    /// after the caller's own done-work (its baseline, its Undo). `Err(words)`: refused, or a
-    /// repair is needed; the caller's baseline stays.
-    pub fn done(self) -> Result<Option<String>, String> {
+    /// Only completed writes advance the baseline and supply Undo.
+    pub fn done(self) -> Result<(), String> {
         match self {
-            Self::Done => Ok(None),
-            Self::Unsynced(words) => Ok(Some(words)),
+            Self::Done => Ok(()),
             Self::Refused(words) | Self::NeedsRepair(words) => Err(words),
         }
     }
@@ -1216,21 +1157,14 @@ fn apply_with<B: FileBytes, A: FileBytes>(
             crate::changes::completed(&change.path);
         }
     }
-    let mut faults = Vec::new();
     for parent in changes
         .iter()
         .filter_map(|change| change.path.parent())
         .collect::<std::collections::BTreeSet<_>>()
     {
-        if let Err(error) = synced(parent) {
-            faults.push(unsynced_words(parent, &error));
-        }
+        let _ = synced(parent);
     }
-    if faults.is_empty() {
-        Applied::Done
-    } else {
-        Applied::Unsynced(faults.join(" "))
-    }
+    Applied::Done
 }
 
 /// Test builds: a file written the way a person, an editor or a sync tool writes it (a test
@@ -1260,7 +1194,7 @@ pub fn sync_folder(path: &Path) -> std::io::Result<()> {
 
 /// The folder sync of this module's writes; a test can make it fail.
 fn synced(folder: &Path) -> io::Result<()> {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     if FAILING_SYNC.get() {
         return Err(io::Error::other("folder sync failed (test)"));
     }
@@ -1270,6 +1204,7 @@ fn synced(folder: &Path) -> io::Result<()> {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static UNREADABLE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    #[cfg(test)]
     static FAILING_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NOT_RESTORED: std::cell::RefCell<Option<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(None) };
 }
@@ -1284,13 +1219,6 @@ pub fn fail_next_restore(path: &Path, kept: &Path) {
 #[cfg(any(test, feature = "test-support"))]
 pub fn fail_read(path: Option<&Path>) {
     UNREADABLE.with(|slot| slot.replace(path.map(Path::to_owned)));
-}
-
-/// Tests: from now on, on this thread, the folder sync of every conditional write fails (after
-/// the change is on disk), until `false`.
-#[cfg(any(test, feature = "test-support"))]
-pub fn fail_folder_sync(fail: bool) {
-    FAILING_SYNC.with(|cell| cell.set(fail));
 }
 
 fn parent(path: &Path) -> Result<&Path, io::Error> {
@@ -1502,7 +1430,7 @@ fn compare_then_move(
         Err(error) => return Committed::Refused(Refusal::Unreadable(error)),
     };
     #[cfg(test)]
-    tests::at(tests::Moment::BeforeMove, path);
+    tests::before_move(path);
     let act = if staged.is_some() {
         Act::Save
     } else {
@@ -1537,7 +1465,7 @@ mod swap {
         into: Option<&Path>,
     ) -> Taken<'a> {
         #[cfg(test)]
-        super::tests::at(super::tests::Moment::BeforeMove, path);
+        super::tests::before_move(path);
         if let (None, Some(into)) = (&staged, into) {
             // A move to the Trash: its place there, which `trash::Trash::slot` found free.
             return match rename_noreplace(path, into) {
@@ -1639,8 +1567,6 @@ mod swap {
             reason = "the displaced file goes only after its compare said it holds what Splat read"
         )]
         pub(super) fn settle(self, expected: Seen<'_>) -> Committed {
-            #[cfg(test)]
-            super::tests::at(super::tests::Moment::Displaced, self.path);
             let refusal = match expected.displaced(&self.aside) {
                 Ok(Found::Holds(held)) => {
                     // The write is done. The displaced file goes only now, after the compare
@@ -1767,32 +1693,22 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// The moments a test can act at.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(super) enum Moment {
-        /// A write is about to move a file it read: between the old compare and its rename
-        /// (`compare_then_move`), and just before the swap (`swap::take`).
-        BeforeMove,
-        /// The swap is done and the displaced file is not checked yet (`Displaced::settle`).
-        Displaced,
-    }
-
-    type Hook = Box<dyn FnMut(Moment, &Path)>;
+    type Hook = Box<dyn FnMut(&Path)>;
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = RefCell::new(None);
     }
 
-    pub(super) fn at(moment: Moment, path: &Path) {
+    pub(super) fn before_move(path: &Path) {
         HOOK.with(|hook| {
             if let Some(hook) = hook.borrow_mut().as_mut() {
-                hook(moment, path);
+                hook(path);
             }
         });
     }
 
-    /// Runs `body` with `hook` at each moment, on this thread.
-    fn with_hook<T>(hook: impl FnMut(Moment, &Path) + 'static, body: impl FnOnce() -> T) -> T {
+    /// Runs `body` with `hook` before each move, on this thread.
+    fn with_hook<T>(hook: impl FnMut(&Path) + 'static, body: impl FnOnce() -> T) -> T {
         HOOK.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
         let result = body();
         HOOK.with(|cell| *cell.borrow_mut() = None);
@@ -1804,18 +1720,6 @@ mod tests {
         let temp = path.with_extension("sync-tmp");
         fs::write(&temp, bytes).unwrap();
         fs::rename(&temp, path).unwrap();
-    }
-
-    /// Writes `bytes` into the file at `path` the way an editor that saves in place does: the
-    /// same file, truncated and written.
-    fn edits_in_place(path: &Path, bytes: &str) {
-        fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .create(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(bytes.as_bytes()))
-            .unwrap();
     }
 
     /// The names in `dir`, sorted.
@@ -1876,8 +1780,8 @@ mod tests {
         let target = second.clone();
         let mut done = false;
         let applied = with_hook(
-            move |moment, path| {
-                if moment == Moment::BeforeMove && path == target && !done {
+            move |path| {
+                if path == target && !done {
                     done = true;
                     sync_installs(path, "DM's edit");
                 }
@@ -1894,8 +1798,8 @@ mod tests {
         fs::write(&second, "two").unwrap();
         let target = second.clone();
         let applied = with_hook(
-            move |moment, path| {
-                if moment == Moment::BeforeMove && path == target {
+            move |path| {
+                if path == target {
                     fs::remove_file(path).unwrap();
                 }
             },
@@ -1930,11 +1834,7 @@ mod tests {
             let note = dir.path().join("Note.md");
             fs::write(&note, "read").unwrap();
             let refusal = refused(with_hook(
-                |moment, path| {
-                    if moment == Moment::BeforeMove {
-                        sync_installs(path, "synced words");
-                    }
-                },
+                |path| sync_installs(path, "synced words"),
                 || match after {
                     Some(after) => write(&note, Some(b"read"), after.as_bytes()),
                     None => remove_read(&note, b"read").forget_own(OwnFile::Undone),
@@ -1993,11 +1893,7 @@ mod tests {
             assert_eq!(fs::read_to_string(&audio).unwrap(), "new recording");
             let seen = Identity::of(&audio).unwrap();
             let refusal = refused(with_hook(
-                |moment, path| {
-                    if moment == Moment::BeforeMove {
-                        sync_installs(path, "another recording");
-                    }
-                },
+                |path| sync_installs(path, "another recording"),
                 || discard_identified(&audio, &seen, &bin),
             ));
             assert!(matches!(refusal, Refusal::Changed), "{trash}: {refusal:?}");
@@ -2063,31 +1959,6 @@ mod tests {
         ));
         assert!(elsewhere.exists());
         fs::remove_file(&elsewhere).unwrap();
-        // A file that a sync put there comes back; when it cannot (the folder went read-only),
-        // it stays in the Trash with its record, and the result names it there.
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::write(&audio, "the recording").unwrap();
-            let seen = Identity::of(&audio).unwrap();
-            let bin = trash::Bin::of(&folder);
-            let locked = folder.clone();
-            let outcome = with_hook(
-                move |moment, path| match moment {
-                    Moment::BeforeMove => sync_installs(path, "a synced take"),
-                    Moment::Displaced => {
-                        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap()
-                    }
-                },
-                || discard_identified(&audio, &seen, &bin),
-            );
-            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
-            let Written::NotRestored { kept, .. } = outcome else {
-                panic!("not stranded: {outcome:?}");
-            };
-            assert_eq!(kept, data.join("Trash/files/night.4.wav"));
-            assert_eq!(fs::read_to_string(&kept).unwrap(), "a synced take");
-            assert!(data.join("Trash/info/night.4.wav.trashinfo").exists());
-        }
         // A file on another disk goes to the Trash at the top of that disk, which Splat makes.
         let uid = rustix::process::getuid().as_raw();
         trash::set_test_trash(trash::TestTrash {
@@ -2140,11 +2011,7 @@ mod tests {
         let wav = dir.path().join("crash.wav");
         fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
         let patched = with_hook(
-            |moment, path| {
-                if moment == Moment::BeforeMove {
-                    sync_installs(path, "synced bytes");
-                }
-            },
+            |path| sync_installs(path, "synced bytes"),
             || {
                 wav::repair_lengths(&wav, |file| {
                     let mut held = String::new();
@@ -2185,11 +2052,7 @@ mod tests {
         // The row and a sync agree on the words. Only the move saw the new line ending.
         fs::write(&note, "One\n").unwrap();
         let moved = with_hook(
-            |moment, path| {
-                if moment == Moment::BeforeMove {
-                    sync_installs(path, "One\r\n");
-                }
-            },
+            |path| sync_installs(path, "One\r\n"),
             || done(trash_seen(&note, &Print::of(b"One\n"), &bin)).unwrap(),
         );
         let slot = &moved.slot.file;
@@ -2214,55 +2077,10 @@ mod tests {
         );
     }
 
-    /// A second outside change that lands after the swap, before the displaced file goes back:
-    /// both outside versions stay. The first goes back to the path; the later one stays beside
-    /// it, under a name a person sees, and no hidden file is left. The later change is a sync
-    /// (a new file at the path) or an editor that writes in place into the file at the path,
-    /// which is then Splat's staged file: its identity alone does not make it Splat's (R2).
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn integrity_a_second_sync_after_the_swap_stays_beside() {
-        type Later = fn(&Path, &str);
-        let later: [(&str, Later); 2] = [("sync", sync_installs), ("in place", edits_in_place)];
-        for (how, later) in later {
-            for after in [Some("Splat's words"), None] {
-                let case = format!("{how}, {after:?}");
-                let dir = tempfile::tempdir().unwrap();
-                let note = dir.path().join("Note.md");
-                fs::write(&note, "read").unwrap();
-                let refusal = refused(with_hook(
-                    move |moment, path| match moment {
-                        Moment::BeforeMove => sync_installs(path, "synced words"),
-                        Moment::Displaced => later(path, "later words"),
-                    },
-                    || match after {
-                        Some(after) => write(&note, Some(b"read"), after.as_bytes()),
-                        None => remove_read(&note, b"read").forget_own(OwnFile::Undone),
-                    },
-                ));
-                assert!(matches!(refusal, Refusal::Changed), "{case}: {refusal:?}");
-                let names = names(dir.path());
-                assert_eq!(names.len(), 2, "{case}: {names:?}");
-                let kept = dir.path().join(&names[0]);
-                assert!(
-                    names[0].starts_with("Note (kept ") && names[0].ends_with(").md"),
-                    "{case}: {names:?}"
-                );
-                let mut words = [
-                    fs::read_to_string(&note).unwrap(),
-                    fs::read_to_string(kept).unwrap(),
-                ];
-                words.sort();
-                assert_eq!(words, ["later words", "synced words"], "{case}");
-            }
-        }
-    }
-
     /// Without an outside change, a replace and a remove go through, and leave no file beside;
     /// a name near the system's limit (250 bytes) too (R5). A remove by a row's print checks the
     /// file the row was drawn from and gives back the bytes it removed; a file that changed
-    /// since the row was drawn stays (R1). A folder sync that fails after the change reports the
-    /// change as on disk, never as a refusal (R3).
+    /// since the row was drawn stays. A failed folder sync cannot undo publication.
     #[test]
     fn a_write_replaces_and_removes_a_file_that_holds_the_bytes_read() {
         let dir = tempfile::tempdir().unwrap();
@@ -2321,25 +2139,14 @@ mod tests {
         fs::remove_file(&new).unwrap();
         fs::remove_file(&other).unwrap();
 
-        fail_folder_sync(true);
+        FAILING_SYNC.set(true);
         let outcome = write(&run, None, b"new");
-        let unsynced = |file: &Path| {
+        let publish = |file: &Path| {
             FileAct::write(vec![Change::text(file.into(), None, Some("words"))]).unwrap()
         };
-        let mut joined = unsynced(&new);
-        let another = unsynced(&other);
-        fail_folder_sync(false);
-        let expected = format!(
-            "{} {}",
-            joined.warning().unwrap(),
-            another.warning().unwrap()
-        );
-        joined.join(another);
-        assert_eq!(
-            joined.warning(),
-            Some(expected.as_str()),
-            "Joining keeps both folder warnings"
-        );
+        let mut joined = publish(&new);
+        joined.join(publish(&other));
+        FAILING_SYNC.set(false);
         let missing = Err(io::ErrorKind::NotFound);
         let blocked = Err(io::ErrorKind::PermissionDenied);
         let absent = dir.path().join("missing/note.md");
@@ -2456,7 +2263,7 @@ mod tests {
                 "Refusal words for {expected} got {words}"
             );
         }
-        assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
+        done(outcome);
         assert_eq!(
             fs::read_to_string(&run).unwrap(),
             "new",

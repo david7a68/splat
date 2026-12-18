@@ -12,7 +12,7 @@
 //! `Notice`.
 //!
 //! A [`Refusal`] reaches a footer only through a [`Results`](super::Results) store: an opt-in
-//! recorded Undo ([`Results::undo_or_refuse`](super::Results::undo_or_refuse)) keeps it on the
+//! recorded Undo ([`Target::report`](super::undo::Target::report)) keeps it on the
 //! entry it failed on, with the order of that attempt, and the entry's line then opens with the
 //! refusal's words.
 //!

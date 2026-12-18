@@ -1052,19 +1052,6 @@ impl Run {
                 )),
             );
         }
-        if let Some(words) = self.folder_warning().and_then(outside_words) {
-            messages.outcome(
-                FaultMessage::new(&RunFault::Error(words))
-                    .choice(Choice::new(
-                        MessageChoice::Choice("Retry save"),
-                        RunPress::RetrySave,
-                    ))
-                    .choice(Choice::new(
-                        MessageChoice::Dismiss(Lost::Nothing),
-                        RunPress::DismissWarning,
-                    )),
-            );
-        }
         if let Some(error) = self.error.as_deref().filter(|_| !disk) {
             // Astra 3 (FI11, AI1): a stat-block error says its whole fault, wrapped, with its
             // repair place as a choice under its words. Nothing is cut.
@@ -1430,7 +1417,6 @@ impl Run {
     /// no change waits to reach D&D Beyond.
     pub fn closes_without_asking(&self) -> bool {
         !self.strip().not_saved
-            && self.folder_warning().is_none()
             && self.stranded_names().is_empty()
             && self.unsent_only_here_names().is_empty()
             && self.close_block().is_none()
@@ -1447,19 +1433,12 @@ impl Run {
             self.error = Some(reason.to_owned());
             return Err(reason.to_owned());
         }
-        // Only a decision in a dialog already showing this warning can
-        // accept it. A warning first raised by this close needs a decision.
-        let warned = self.closing() && self.folder_warning().is_some();
         self.mark_closed();
         if let Err(error) = self.save() {
             if self.fight.storage().is_none() {
                 self.error = Some(error.clone());
             }
             return Err(error);
-        }
-        if !warned && let Some(warning) = self.folder_warning() {
-            self.ask_close();
-            return Err(warning);
         }
         if self.closing() {
             self.dismiss_dialog();
@@ -1834,7 +1813,6 @@ impl Run {
                     .own
                     .iter()
                     .chain(&shown.any)
-                    .chain(&shown.other)
                     .map(|group| group.id)
                     .collect()
             })
@@ -1855,11 +1833,9 @@ impl Run {
         self.fight.group_joined(group)
     }
 
-    /// What a group's row says about it before its members: when it joined (`joined`, from
-    /// `group_joined`), or whose encounter it is for. `Changed` follows the members
-    /// (`changed_mark`).
-    pub fn group_status(&self, group: &super::RunGroup, joined: Option<u64>) -> String {
-        if let Some(round) = joined {
+    /// The newest addition of this group, shown before its members.
+    pub fn group_status(&self, group: &super::RunGroup) -> String {
+        if let Some(round) = self.group_joined(group) {
             if round == 0 {
                 // Short enough for the member slot at 960, in the run's own phase word, so a
                 // first join in setup needs no line of its own (review 2).
@@ -1867,15 +1843,6 @@ impl Run {
             } else {
                 format!("Added in round {round}")
             }
-        } else if let Some(name) = group
-            .encounter_name
-            .as_ref()
-            .filter(|_| group.encounter != self.source)
-        {
-            format!("For {name}")
-        } else if group.encounter.is_some() && group.encounter != self.source {
-            // FB10: the Groups list's words, short enough for the member slot.
-            crate::encounters::ENCOUNTER_DELETED.to_owned()
         } else {
             String::new()
         }
@@ -1950,13 +1917,8 @@ impl Run {
             (None, None) => None,
         };
         let changed = changed_mark(group).is_some();
-        let context = group
-            .encounter_name
-            .as_ref()
-            .filter(|_| group.encounter != self.source)
-            .map_or_else(String::new, |name| format!("For {name}. "));
         let hover = format!(
-            "{name}. {totals_text}.{} {context}{} {}{}",
+            "{name}. {totals_text}.{} {} {}{}",
             if changed { " Changed." } else { "" },
             group.notes.trim(),
             self.fight.initiative().grouping.arrival_rule(),
@@ -2305,8 +2267,6 @@ pub enum RunPress {
     Replace,
     DismissError,
     DismissSave,
-    RetrySave,
-    DismissWarning,
     /// Dismiss of a refused Continue fight or Undo of the ending.
     DismissRefusal,
     ToPackages,
@@ -3102,7 +3062,7 @@ mod tests {
             group: "Rival Team".into(),
             instance: "arrival".into(),
             round: 1,
-            group_id: None,
+            group_id: Uuid::new_v4(),
         });
         assert_eq!(change_origin(&p).as_deref(), None);
         let changed = p.changes.take();

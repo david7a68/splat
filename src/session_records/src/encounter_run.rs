@@ -202,14 +202,13 @@ impl RunFolderFault {
 pub struct SavedRunInfo {
     pub path: PathBuf,
     pub id: Option<Uuid>,
-    /// The encounter it came from, if the save says.
-    pub source: Option<Uuid>,
+    /// The encounter it came from.
+    pub source: Uuid,
     pub encounter: String,
     pub label: String,
     pub standing: Standing,
-    /// The run is still in Setup: combat has not begun. A typed fact, so no decision reads
-    /// the label's words (`Copy 2 · ` and `Changed on disk · ` come before the state).
-    pub setup: bool,
+    /// Zero in Setup. Outcome text and warnings can contain a round of their own.
+    pub round: u64,
     pub saved_at: Option<u64>,
     /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
@@ -231,9 +230,9 @@ impl SavedRunInfo {
             encounter: encounter.into(),
             standing,
             id: None,
-            source: None,
+            source: Uuid::new_v4(),
             label: String::new(),
-            setup: false,
+            round: 1,
             saved_at: None,
             unsent: Vec::new(),
             seen: None,
@@ -250,6 +249,10 @@ pub struct RunTarget {
 }
 
 impl SavedRunInfo {
+    pub fn state_words(&self, paused: bool) -> String {
+        state_words(self.round, paused, self.standing == Standing::Ended)
+    }
+
     pub fn target(&self) -> RunTarget {
         RunTarget {
             path: self.path.clone(),
@@ -306,8 +309,6 @@ pub struct DeletedRun {
     replaces: Option<u64>,
     pub encounter: String,
     pub unsent: Vec<String>,
-    /// The file is gone, but the system did not confirm it: the DM's words.
-    unsynced: Option<String>,
 }
 
 impl design::outcome::Fault for DeletedRun {
@@ -323,12 +324,6 @@ impl design::outcome::Fault for DeletedRun {
                 self.unsent.join(", ")
             ));
         }
-        if let Some(why) = &self.unsynced {
-            words = words.then(crate::sentence!(
-                "Check the file. {}.",
-                why.trim_end_matches('.')
-            ));
-        }
         words
     }
 }
@@ -338,7 +333,7 @@ impl DeletedRun {
         use design::outcome::{Fault, FaultMessage, KeptOutcome, Said, UndoStep, Verb};
         let undo =
             UndoStep::of(Verb::Delete, format!("run “{}”", self.encounter)).pressed_as(action);
-        if self.unsent.is_empty() && self.unsynced.is_none() {
+        if self.unsent.is_empty() {
             Said::new(self.cause()).undo(undo).into()
         } else {
             KeptOutcome::Fault(FaultMessage::new(self), undo)
@@ -361,14 +356,9 @@ impl DeletedRun {
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        use splat_campaign::file_batch::{Refusal, Written, remove_seen, unsynced_words};
-        let (bytes, unsynced) = match remove_seen(&info.path, seen) {
-            Written::Done(removed) => (removed.into_undo(), None),
-            // Gone: the Undo is made, and the fault shows in the deletion's message.
-            Written::Unsynced(removed, error) => (
-                removed.into_undo(),
-                Some(unsynced_words(&info.path, &error)),
-            ),
+        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
+        let bytes = match remove_seen(&info.path, seen) {
+            Written::Done(removed) => removed.into_undo(),
             Written::Refused(reason) => return Err(reason.explain(&info.path, Action::DeleteRun)),
             outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
         };
@@ -379,7 +369,6 @@ impl DeletedRun {
             replaces: None,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
-            unsynced,
         })
     }
     /// Put the file back as it was. A file that has since appeared there stays.
@@ -431,7 +420,8 @@ impl RunDeletions {
         self.0
             .borrow_mut()
             .files
-            .undo_by(ticket, DeletedRun::restore)
+            .undo(&ticket, &())
+            .apply(DeletedRun::restore)
             .map(drop)
     }
 

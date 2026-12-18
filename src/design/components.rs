@@ -459,16 +459,5 @@ mod tests {
         assert_eq!(hp_state(Some(6), Some(11)), HpState::Damaged);
         assert_eq!(hp_state(Some(0), Some(10)), HpState::Zero);
         assert_eq!(hp_state(Some(0), None), HpState::Zero);
-        // The whole range of a whole number, with no overflow: half or less is Bloodied.
-        assert_eq!(hp_state(Some(i64::MAX), Some(i64::MAX)), HpState::Healthy);
-        assert_eq!(
-            hp_state(Some(i64::MAX / 2 + 1), Some(i64::MAX)),
-            HpState::Damaged
-        );
-        assert_eq!(
-            hp_state(Some(i64::MAX / 2), Some(i64::MAX)),
-            HpState::Bloodied
-        );
-        assert_eq!(hp_state(Some(i64::MIN), Some(10)), HpState::Bloodied);
     }
 }

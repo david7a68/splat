@@ -156,7 +156,7 @@ pub fn marked(line: &str) -> MarkedLine {
     let mark = (|| {
         Some(RoadMark {
             journey: term("journey")?.to_owned(),
-            at: term("at")?.parse().ok()?,
+            at: u64::from(term("at")?.parse::<u32>().ok()?),
             sum: term("sum")?.to_owned(),
         })
     })();
@@ -228,10 +228,7 @@ impl RoadMark {
     ) -> Option<String> {
         let within = self.place(events, session).ok()?;
         let at = events.iter().position(|event| event.id == within.journey)?;
-        let minute = starts
-            .get(at)?
-            .unwrap_or(0)
-            .saturating_add(within.at * HOUR);
+        let minute = starts.get(at)?.unwrap_or(0) + within.at * HOUR;
         Some(format!(
             "Day {} · {}",
             minute / DAY + 1,
@@ -308,10 +305,7 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
 /// A check's name, read from the clock: `Day 3` for a day, `Day 3, 08:00` for a watch or for
 /// hours. A journey before the first day counts its own days from one.
 pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
-    let Some(offset) = at.checked_mul(HOUR) else {
-        return format!("Check at {at}h");
-    };
-    let minute = start.unwrap_or(0).saturating_add(offset);
+    let minute = start.unwrap_or(0) + at * HOUR;
     match per {
         Per::Day | Per::NotRead(_) => format!("Day {}", minute / DAY + 1),
         Per::Watch | Per::Hours(_) => clock_words(minute),
@@ -743,7 +737,7 @@ pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
 /// The span of the journey on the clock, for the line under **How long**.
 pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     let start = start?;
-    let end = start.saturating_add(minutes(length).filter(|minutes| *minutes > 0)?);
+    let end = start + minutes(length).filter(|minutes| *minutes > 0)?;
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
 }
 
@@ -886,10 +880,6 @@ mod tests {
                 .as_deref(),
             Some("Day 2 · Travel")
         );
-        assert_eq!(
-            mark.day_words(&events(&road), &[Some(0), Some(u64::MAX)], session),
-            Some(format!("Day {} · Travel", u64::MAX / DAY + 1))
-        );
         // Rolled again, or edited in Obsidian: other words. Finding 4: these two words share
         // the first eight digits of their sum.
         let mut changed = road.clone();
@@ -988,19 +978,6 @@ mod tests {
         assert_eq!(offsets("1 hour", 24), Ok(vec![0]));
         assert_eq!(offsets("0 days", 24), Ok(vec![]));
         assert_eq!(offsets("10 days", 1), Err(240));
-        assert_eq!(offsets("2 days", 1 << 62), Ok(vec![0]));
-        assert_eq!(
-            name(None, 1 << 62, &Per::Day),
-            "Check at 4611686018427387904h"
-        );
-        let last = clock_words(u64::MAX);
-        assert_eq!(
-            (
-                name(Some(u64::MAX), 1, &Per::Watch),
-                span(Some(u64::MAX), "1 hour")
-            ),
-            (last.clone(), Some(format!("{last} to {last}")))
-        );
         assert_eq!(name(Some(2 * DAY + 8 * HOUR), 24, &Per::Day), "Day 4");
         assert_eq!(
             name(Some(2 * DAY + 8 * HOUR), 8, &Per::Watch),

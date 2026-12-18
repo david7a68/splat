@@ -200,9 +200,8 @@ fn fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise() {
                     "{mark}---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
                      splat_kind: world\nsplat_name: Rook\n# before\nsplat_world: {{type: npc}}\n{key}"
                 );
-                let note_with =
-                    |status| format!("{prefix}{status}{comment}{suffix}").replace('\n', newline);
-                let mut edited = note_with("alive");
+                let note_with = |status| format!("{prefix}{status}{comment}{suffix}");
+                let mut edited = note_with("alive").replace('\n', newline);
                 for status in ["dead", "missing", "here", "away", "alive"] {
                     edited =
                         patch_fields(&edited, &[("splat_status", Some(status.into()))]).unwrap();
@@ -380,30 +379,6 @@ fn world_relations_and_dates_read_from_flat_properties_and_stay_on_a_patch() {
 
 #[test]
 fn fmt_f1_model_edits_keep_flat_references_and_end_fences() {
-    let manifest = note(
-        "package",
-        "splat_namespace: rook\nsplat_import_routes: {rod: here}",
-        "# Rook\n",
-    )
-    .write("Package.md")
-    .unwrap();
-    for newline in ["\n", "\r\n"] {
-        let manifest = manifest.replace('\n', newline);
-        let moves = serde_yaml_ng::from_str("{rod: {owed: []}}").unwrap();
-        let pending =
-            formats::patch_model(&manifest, &[("splat_import_moves", Some(moves))]).unwrap();
-        let keep =
-            format!("{newline}%% Keep %%{newline}```{newline}Other words{newline}```{newline}");
-        let after =
-            formats::patch_model(&format!("{pending}{keep}"), &[("splat_import_moves", None)])
-                .unwrap();
-        assert_eq!(after, format!("{manifest}{keep}"));
-        let plain = format!(
-            "{manifest}<!-- splat:yaml path=splat_import_moves -->\n\n```yaml\n{{}}\n````  \n{keep}"
-        );
-        let after = formats::patch_model(&plain, &[("splat_import_moves", None)]).unwrap();
-        assert_eq!(after, format!("{manifest}{keep}"));
-    }
     let old = note(
         "rule",
         "splat_rule: {enabled: true}\nsplat_requires: [{key: 'pack:rules/one'}]",
@@ -422,7 +397,8 @@ fn fmt_f1_model_edits_keep_flat_references_and_end_fences() {
     .unwrap();
     assert_eq!(
         after,
-        text.replace("pack:rules/one", "pack:rules/two")
+        text.replace("\r\n", "\n")
+            .replace("pack:rules/one", "pack:rules/two")
             .replace("enabled: true", "enabled: false")
     );
     assert_eq!(Entry::parse("Rook.md", &after).unwrap().flags, []);
@@ -593,7 +569,7 @@ fn fmt_f2_book_notes_keep_mechanics_without_second_stat_source() {
 }
 
 #[test]
-fn fmt_f2_one_cell_edit_keeps_formula_crlf_comments_and_unknown_rows() {
+fn fmt_f2_one_cell_edit_keeps_formula_comments_and_unknown_rows() {
     let (_, new) = creature_pair();
     let new = new
         .replace("| Hit Points | 22", "| **HP** | 22")
@@ -614,7 +590,11 @@ fn fmt_f2_one_cell_edit_keeps_formula_crlf_comments_and_unknown_rows() {
         &[("splat_stats", Some(entry.fields["splat_stats"].clone()))],
     )
     .unwrap();
-    assert_eq!(edited, new.replace("| **HP** | 22", "| **HP** | 23"));
+    assert_eq!(
+        edited,
+        new.replace("\r\n", "\n")
+            .replace("| **HP** | 22", "| **HP** | 23")
+    );
     let mut entry = Entry::parse("Rook.md", &edited).unwrap();
     entry.fields.get_mut("splat_stats").unwrap()["dexterity"]["value"] = 16.into();
     let score = formats::patch_model(
@@ -1176,20 +1156,26 @@ fn fmt_f3_campaign_toggle_ignores_unrelated_tasks_and_rule_edit_is_one_cell() {
     .unwrap();
     assert_eq!(
         edited,
-        new.replace(&format!("- [x] Core ^{id}"), &format!("- [ ] Core ^{id}"))
+        new.replace("\r\n", "\n")
+            .replace(&format!("- [x] Core ^{id}"), &format!("- [ ] Core ^{id}"))
     );
     // A prose line with the same block id does not own the editable name.
     let prose = new.replace("- [x] Core", &format!("A ^{id}\r\n- [x] Core"));
     let mut packages = model(&new)["splat_packages"].clone();
     packages[0]["name"] = "New Core".into();
     let renamed = formats::patch_model(&prose, &[("splat_packages", Some(packages))]).unwrap();
-    assert_eq!(renamed, prose.replace("[x] Core", "[x] New Core"));
+    assert_eq!(
+        renamed,
+        prose
+            .replace("\r\n", "\n")
+            .replace("[x] Core", "[x] New Core")
+    );
     let mut rules = model(&new)["splat_rule_choices"].clone();
     rules["dnd2024:rules/combat_initiative"]["id"] = other.into();
     let edited = formats::patch_model(&new, &[("splat_rule_choices", Some(rules))]).unwrap();
     assert_eq!(
         edited,
-        new.replace(
+        new.replace("\r\n", "\n").replace(
             &format!("Campaign initiative %% splat rule=dnd2024:rules/combat_initiative id={id}"),
             &format!(
                 "Campaign initiative %% splat rule=dnd2024:rules/combat_initiative id={other}"

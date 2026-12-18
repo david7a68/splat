@@ -1485,8 +1485,7 @@ fn canvas_board_actions_keep_notes_and_drafts() {
         "Undo removal restores the proposed name"
     );
     shell.choose_menu("More actions for High water", "Remove canvas");
-    let mut shell = shell.reopen("world-canvas-boards");
-    shell.click_through(&["World", "Canvases", "New canvas"]);
+    shell.click("New canvas");
     shell.insert_text("High water");
     shell.press("enter");
     shell.choose_menu("More actions for High water", "Rename canvas…");

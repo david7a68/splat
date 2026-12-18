@@ -1655,8 +1655,8 @@ impl Library {
                     return;
                 }
                 match self.kept.identities()[at].edits.undo() {
-                    Ok(warning) => {
-                        self.error = warning.map(PageError::AfterWrite);
+                    Ok(()) => {
+                        self.error = None;
                         let repair = self.kept.take_identities(at);
                         self.stale = true;
                         self.content_changed.reload(Some(repair.key.root));
@@ -1868,11 +1868,11 @@ impl Library {
             return Ok(());
         };
         note_path(root, copied_path)?;
-        let unsynced = made.undo_linked(root, path)?;
+        made.undo_linked(root, path)?;
         self.content_changed.reload(Some(root.clone()));
         self.kept.remove_copy(at);
         self.stale = true;
-        self.error = unsynced.map(PageError::AfterWrite);
+        self.error = None;
         Ok(())
     }
 
@@ -3441,14 +3441,6 @@ impl Library {
                 made
             }
         };
-        if let Some(warning) = made.act().warning() {
-            self.error = Some(match self.error.take() {
-                Some(PageError::Because { own, cause, .. }) => {
-                    PageError::because(&own, format!("{cause} {warning}"))
-                }
-                _ => PageError::after_write(warning),
-            });
-        }
         self.kept.set_made(kept::MadeResult {
             made,
             words: crate::sentence!("Created “{}”.", entry.name),
@@ -3460,7 +3452,6 @@ impl Library {
                 Some(PageError::Because { own, cause, .. }) => {
                     PageError::because(&own, format!("{cause} {reason}"))
                 }
-                Some(PageError::AfterWrite(warning)) => format!("{reason} {warning}").into(),
                 _ => reason.into(),
             });
             self.finish_new_entry();
@@ -3793,7 +3784,6 @@ impl Library {
             Ok(CreatedPackage {
                 module,
                 choice_failure,
-                warning,
             }) => {
                 if let Some((campaign, reason)) = choice_failure {
                     let words = crate::sentence!(
@@ -3811,7 +3801,7 @@ impl Library {
                 if self.package.path.is_empty() {
                     self.open_new_entry();
                 }
-                self.error = warning;
+                self.error = None;
                 self.stale = true;
             }
             Err(error) => self.error = Some(error.into()),
@@ -3904,9 +3894,7 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
         .labeled_campaigns()
         .filter_map(|(campaign, label)| {
             let mut folders = packages.clone();
-            folders.push(crate::content_workspace::read_campaign_folder(
-                &campaign.path,
-            ));
+            folders.push(content::read_folder(&campaign.path));
             match crate::content_workspace::Catalogue::from_folders(
                 modules,
                 Some(campaign),

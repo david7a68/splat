@@ -732,14 +732,19 @@ impl crate::Splat {
         let session = self.sessions.gv_played();
         if !self.rest_on_sheets(&who) {
             if let Some(event) = self.add_rest_event(rest) {
-                self.rests.held = Some(self.rests.done.record_held(Rested {
-                    owner,
-                    session,
-                    rest,
-                    who,
-                    event: Some(event),
-                    sheets: Vec::new(),
-                }));
+                self.rests.held = Some(
+                    self.rests
+                        .done
+                        .record_ticketed(Rested {
+                            owner,
+                            session,
+                            rest,
+                            who,
+                            event: Some(event),
+                            sheets: Vec::new(),
+                        })
+                        .hold(),
+                );
             }
             return;
         }
@@ -880,14 +885,19 @@ impl crate::Splat {
                 answer: Answer::Sending,
             });
         }
-        self.rests.held = Some(self.rests.done.record_held(Rested {
-            owner: ask.owner,
-            session: ask.session,
-            rest: ask.rest,
-            who: ask.who,
-            event,
-            sheets,
-        }));
+        self.rests.held = Some(
+            self.rests
+                .done
+                .record_ticketed(Rested {
+                    owner: ask.owner,
+                    session: ask.session,
+                    rest: ask.rest,
+                    who: ask.who,
+                    event,
+                    sheets,
+                })
+                .hold(),
+        );
     }
 
     /// A party rest's Timeline event, at the end of the session being played, as the plan's

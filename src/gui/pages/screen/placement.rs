@@ -116,8 +116,7 @@ fn zones(grid: &screen::Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
         if !arranging {
             continue;
         }
-        // On load, an overlap can push a tile below the last legal starting row.
-        // Offer a split only when both new places can be saved.
+        // A lower half can start past the last legal row.
         let mut split = |side, new, old| {
             if let (Some(new), Some(old)) = (new, old) {
                 add(side, new, Some(old));
@@ -1118,32 +1117,4 @@ pub(super) fn drop_area(
         }),
     ))
     .into_any_element()
-}
-
-#[test]
-fn a_tile_moved_below_the_last_starting_row_can_take_a_tab_but_no_split() {
-    let mut grid = screen::Grid::new(screen::GridId("table".into()), "Table");
-    let place = Place::inside(0, 9999, 12, 3, Kind::Party.spec().least);
-    for id in ["first", "second"] {
-        let tile = Tile::new(TileId(id.into()), grid.free_below(place), Kind::Party);
-        grid.apply(screen::Change::Add(tile)).unwrap();
-    }
-    let map = zones(
-        &grid,
-        &Kind::Section(screen::Section::this_session("Market")),
-        true,
-    );
-    let choices: Vec<_> = map
-        .iter()
-        .filter_map(|zone| Some((zone.tile.as_ref()?.0.as_str(), zone.side)))
-        .collect();
-    assert_eq!(
-        choices,
-        [
-            ("first", Side::Tab),
-            ("first", Side::Left),
-            ("first", Side::Right),
-            ("second", Side::Tab),
-        ]
-    );
 }

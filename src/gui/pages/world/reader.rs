@@ -1077,10 +1077,6 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
-    let previous = view
-        .choice_warning
-        .map(|words| format!("\n{words}"))
-        .unwrap_or_default();
     let missing = matches!(view.state, TextState::Missing);
     // Links in the editable words resolve from this file. Each embedded note
     // resolves its own links.
@@ -1165,7 +1161,7 @@ fn text_editor(
             kit::Message::new(
                 kit::Tone::Warning,
                 format!(
-                    "{} is gone from its folder. Your text waits here until it is back.{previous}",
+                    "{} is gone from its folder. Your text waits here until it is back.",
                     item.entry.path
                 ),
             )
@@ -1183,7 +1179,6 @@ fn text_editor(
             host,
             item,
             (view.snapshot, disk, seen_at),
-            &previous,
             (review, handle),
             window,
             cx,
@@ -1234,7 +1229,6 @@ fn text_conflict(
     host: Host,
     item: &Item,
     (snapshot, disk, seen_at): (Snapshot, Arc<str>, u64),
-    previous: &str,
     (review, handle): (&kit::comparison::Review, kit::NoteHandle),
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -1275,7 +1269,7 @@ fn text_conflict(
         .w_full()
         .child(super::panes::conflict_message(
             format!(
-                "{} changed on disk. Your draft is safe until you choose.{previous}",
+                "{} changed on disk. Your draft is safe until you choose.",
                 item.entry.name
             ),
             (

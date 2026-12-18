@@ -81,11 +81,9 @@ pub fn prompt(
     };
     let can_save = matches!(save, Save::Edits);
     let only_run_unsaved = matches!(save, Save::Copy);
-    let can_keep = shown.can_keep(app);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
-    if can_save || can_keep {
-        let space = if can_save && can_keep { 8. } else { 4. };
-        dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * space);
+    if can_save {
+        dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * 4.);
     }
     for (at, (line, work)) in lines.into_iter().enumerate() {
         if let Some(work) = work {
@@ -200,25 +198,6 @@ pub fn prompt(
                 .action(resume_button(edit))
         }
     };
-    if can_keep {
-        let reviewed = shown.clone();
-        let label = if count == 1 {
-            "Keep draft and close"
-        } else {
-            "Keep drafts and close"
-        };
-        dialog = dialog.action(
-            kit::Button::secondary("close-later", label)
-                .hint("Keep a local copy for next time. Leave the campaign files as they are.")
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    if reviewed.keep(root) {
-                        window.remove_window();
-                    } else {
-                        cx.notify();
-                    }
-                })),
-        );
-    }
     if only_run_unsaved {
         dialog = dialog.action(
             kit::Button::primary("close-save-new", "Save as a new file and close").on_click(

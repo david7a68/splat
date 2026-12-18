@@ -3,8 +3,8 @@ use super::EntitySnapshot;
 use super::campaign_package::{self, Destinations};
 use super::disk;
 pub(super) use crate::content::generated::{PERSONAL_NOTES, parts, stamped};
-use crate::content::{Entry, Reference, file_id};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::content::{Entry, file_id};
+use std::collections::BTreeSet;
 use std::{
     fmt, fs,
     io::ErrorKind,
@@ -58,36 +58,18 @@ enum OnEdits {
     Archive,
 }
 /// A note to publish. `edited` means its current bytes go to an archive first.
-struct Note {
-    path: PathBuf,
+pub(super) struct Note {
+    pub(super) path: PathBuf,
     previous: Option<String>,
     text: String,
     edited: bool,
 }
 
 impl Note {
-    fn checked(&self, campaign: &Path) -> Result<Entry, String> {
-        // The folder reader keys its parse by relative path and full bytes.
-        // Keep the absolute path for retirement diagnostics.
-        let path = self.path.to_string_lossy();
-        if cfg!(feature = "test-support")
-            && let Ok(relative) = self.path.strip_prefix(campaign)
-        {
-            let mut entry = Entry::parse_generated(&relative.to_string_lossy(), &self.text)?;
-            entry.path = path.into_owned();
-            return Ok(entry);
-        }
-        Entry::parse(&path, &self.text)
+    /// The destination of a reviewed move. Preflight has already refused local edits.
+    pub(super) fn publish(&self, saving: &campaign_package::Saving) -> Result<(), String> {
+        campaign_package::replace(saving, &self.path, self.previous.as_deref(), &self.text)
     }
-}
-
-/// A former copy, which has no new version.
-struct Former {
-    path: PathBuf,
-    text: String,
-    edited: bool,
-    /// Other entries need it, so it stays, and its edits become its generated content.
-    keep: bool,
 }
 
 impl EntitySnapshot {
@@ -109,7 +91,7 @@ impl EntitySnapshot {
         destinations: &Destinations,
     ) -> Result<PathBuf, CampaignCopyError> {
         self.publish(campaign, destinations, OnEdits::Stop)?;
-        self.current_campaign_path(campaign)
+        self.current_campaign_path(campaign, &[])
     }
 
     /// A fixture needs the files but never uses the return path. Keep every save
@@ -124,13 +106,33 @@ impl EntitySnapshot {
             .map(drop)
     }
 
-    fn current_campaign_path(&self, campaign: &Path) -> Result<PathBuf, CampaignCopyError> {
+    fn current_campaign_path(
+        &self,
+        campaign: &Path,
+        planned: &[(PathBuf, String)],
+    ) -> Result<PathBuf, CampaignCopyError> {
         let (entries, errors) = crate::content::read_directory(campaign)?;
         let mut paths: Vec<_> = entries
             .iter()
             .filter(|entry| entry.id == self.definition.splat_id)
             .map(|entry| campaign.join(&entry.path))
             .collect();
+        // A new definition can have a different ID. Never silently detach an unreadable
+        // dependency from its sheet. A replacement at the same path has its own checks.
+        let mut required = BTreeSet::new();
+        if !errors.is_empty()
+            && !planned.is_empty()
+            && let Some(sheet) = entries
+                .iter()
+                .find(|entry| entry.id == self.definition.splat_id)
+        {
+            for reference in crate::content::required_references(sheet).or_stop()? {
+                if let crate::content::Reference::Id(id) = reference {
+                    required.insert(id);
+                }
+            }
+        }
+        let replacing: BTreeSet<_> = planned.iter().map(|(path, _)| path).collect();
         for error in errors {
             let path = campaign.join(&error.path);
             let Ok(text) = fs::read_to_string(&path) else {
@@ -141,8 +143,18 @@ impl EntitySnapshot {
             // generated words again, and Replace archives changed ones first. Words below the
             // properties never make a file this sheet's, and a broken neighbour property does
             // not hide its id (`file_id`).
-            if file_id(&text).named() == Some(self.definition.splat_id) {
+            let Some(id) = file_id(&text).named() else {
+                continue;
+            };
+            if id == self.definition.splat_id {
                 paths.push(path);
+            } else if required.contains(&id) && !replacing.contains(&path) {
+                return Err(format!(
+                    "Check {} before refreshing this character. {}",
+                    path.display(),
+                    error.message
+                )
+                .into());
             }
         }
         match paths.len() {
@@ -163,12 +175,6 @@ impl EntitySnapshot {
                     } else {
                         return Err("Character path record needs repair.".into());
                     }
-                }
-                let legacy = campaign
-                    .join("Characters/D&D Beyond")
-                    .join(format!("{}.md", self.definition.splat_id));
-                if legacy.exists() {
-                    return Ok(legacy);
                 }
                 let named = self.campaign_path(campaign);
                 if named.exists()
@@ -235,9 +241,7 @@ impl EntitySnapshot {
     ) -> Result<Vec<PathBuf>, CampaignCopyError> {
         self.publish_in(campaign, destinations, on_edits, Scope::Refresh)
     }
-    /// A save that Apply starts (`campaign_package::apply`). It is narrow: it writes a package
-    /// note only when `shared` names it (the targets of Apply's moves), and it leaves the former
-    /// copies for the next refresh. Its refusals are those of any save.
+    /// Apply writes only the package notes that its moves target.
     pub(super) fn save_for_apply(
         &self,
         campaign: &Path,
@@ -252,20 +256,20 @@ impl EntitySnapshot {
         )
         .map(drop)
     }
-    /// Whether this sheet can be saved against `manifest`, a manifest that is not on disk yet:
-    /// every read and refusal of a save, and no write.
-    pub(super) fn can_follow(
+    /// Preflight a sheet and return the local definitions it would write.
+    pub(super) fn destinations(
         &self,
         campaign: &Path,
         destinations: &Destinations,
         manifest: &campaign_package::Manifest,
-    ) -> Result<(), CampaignCopyError> {
+    ) -> Result<Vec<Note>, CampaignCopyError> {
         self.validate()?;
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
-        self.plan(campaign, destinations, OnEdits::Stop, manifest.clone())
-            .map(drop)
+        let mut plan = self.plan(campaign, destinations, OnEdits::Stop, manifest.clone())?;
+        plan.staged.pop(); // The sheet itself comes last.
+        Ok(plan.staged)
     }
     fn publish_in(
         &self,
@@ -300,7 +304,6 @@ impl EntitySnapshot {
         on_edits: OnEdits,
         manifest: campaign_package::Manifest,
     ) -> Result<Plan, CampaignCopyError> {
-        let root = campaign.join("Characters").join("D&D Beyond");
         let mut staged = Vec::new();
         let path = self.path_record(campaign);
         match fs::symlink_metadata(&path) {
@@ -318,7 +321,7 @@ impl EntitySnapshot {
         }
         let routed =
             campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
-        let character_path = self.current_campaign_path(campaign)?;
+        let character_path = self.current_campaign_path(campaign, &routed.notes)?;
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
             if path == self.campaign_path(campaign) {
@@ -352,6 +355,8 @@ impl EntitySnapshot {
             }
             let notes = copy.map_or(PERSONAL_NOTES, |copy| copy.notes);
             let text = stamped(markdown, notes);
+            let relative = path.strip_prefix(campaign).unwrap_or(&path);
+            Entry::parse_generated(&relative.to_string_lossy(), &text)?;
             staged.push(Note {
                 path,
                 previous,
@@ -359,15 +364,9 @@ impl EntitySnapshot {
                 edited,
             });
         }
-        let planned = staged
-            .iter()
-            .map(|note| note.checked(campaign))
-            .collect::<Result<Vec<_>, _>>()?;
-        let formers = retire_plan(self, campaign, &root, &staged, &planned, on_edits)?;
         Ok(Plan {
             routed,
             staged,
-            formers,
             character_path,
         })
     }
@@ -384,7 +383,6 @@ impl EntitySnapshot {
         let Plan {
             routed,
             staged,
-            formers,
             character_path,
         } = plan;
         // A file that moved since it was read sends the save back to read it again.
@@ -440,50 +438,12 @@ impl EntitySnapshot {
                 return Ok(false);
             }
         }
-        // Only retire after the new creature has been published. Each archive preserves all
-        // bytes. Apply's own save leaves this to the next refresh.
-        let formers = match scope {
-            Scope::Refresh => formers,
-            Scope::Apply { .. } => Vec::new(),
-        };
-        for former in formers {
-            if fs::read_to_string(&former.path).ok().as_ref() != Some(&former.text) {
-                return Ok(false);
-            }
-            if former.keep {
-                let copy = parts(&former.text);
-                let text = stamped(copy.generated, copy.notes);
-                let words = "Could not replace campaign copy.";
-                if !put(&former.path, Some(&former.text), &text, words)? {
-                    return Ok(false);
-                }
-                continue;
-            }
-            let archive = archive_copy(&former.path, &former.text)?;
-            // The archive holds the copy's exact bytes: the copy that stays.
-            if !put_away(
-                &former.path,
-                &former.text,
-                &archive,
-                "Could not remove campaign copy.",
-            )? {
-                return Ok(false);
-            }
-            if former.edited {
-                report(archived, archive.into_path());
-            }
-        }
         let relative = character_path
             .strip_prefix(campaign)
             .map_err(|e| e.to_string())?
             .to_string_lossy();
         disk::owned(self.path_record_file(campaign), relative.as_bytes())
             .map_err(|e| e.to_string())?;
-        // A save after an Apply's commit pays what this sheet owes its moves. A failure here
-        // does not fail the save: the record stays, and the next save pays.
-        if routed.owing.contains(&self.definition.splat_id) {
-            let _ = campaign_package::followed(saving, campaign, self.definition.splat_id);
-        }
         Ok(true)
     }
 }
@@ -501,170 +461,9 @@ enum Scope<'a> {
 struct Plan {
     routed: campaign_package::Routed,
     staged: Vec<Note>,
-    formers: Vec<Former>,
     character_path: PathBuf,
 }
 
-fn retire_plan(
-    record: &EntitySnapshot,
-    campaign: &Path,
-    root: &Path,
-    staged: &[Note],
-    planned: &[Entry],
-    on_edits: OnEdits,
-) -> Result<Vec<Former>, CampaignCopyError> {
-    let mut formers = Vec::new();
-    let mut candidates = BTreeMap::new();
-    let mut retired: BTreeSet<_> = super::rules::retired_shared_paths(record, root)?
-        .into_iter()
-        .collect();
-    retired.extend(campaign_package::former_paths(root, record));
-    for relative in retired {
-        let path = root.join(relative);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(splat_content::file_fault::on_read(&path)(e).into()),
-        };
-        let copy = parts(&text);
-        let edited = !copy.intact;
-        if edited && on_edits == OnEdits::Stop {
-            return Err(conflict(&path));
-        }
-        // Publishing replaces a note at this path, and archives its edits.
-        if edited && staged.iter().any(|note| note.path == path) {
-            continue;
-        }
-        let annotated = copy.notes != PERSONAL_NOTES;
-        // Keep annotated notes available at their original Markdown paths.
-        if annotated && !edited {
-            continue;
-        }
-        // A refresh does not add a second archive beside one with other words.
-        let other_archive = || {
-            let archive = path.with_extension("md.splat-archive");
-            on_edits == OnEdits::Stop
-                && archive.exists()
-                && fs::read_to_string(&archive).ok().as_ref() != Some(&text)
-        };
-        let entry = match Entry::parse(&path.to_string_lossy(), &text) {
-            Ok(entry) => entry,
-            // No entry can need words that Splat cannot read. The archive keeps them.
-            Err(_) => {
-                if !edited && other_archive() {
-                    return Err(conflict(&path.with_extension("md.splat-archive")));
-                }
-                formers.push(Former {
-                    path,
-                    text,
-                    edited,
-                    keep: false,
-                });
-                continue;
-            }
-        };
-        if planned.iter().any(|e| e.id == entry.id) {
-            if edited {
-                formers.push(Former {
-                    path,
-                    text,
-                    edited,
-                    keep: false,
-                });
-            }
-            continue;
-        }
-        if annotated {
-            formers.push(Former {
-                path,
-                text,
-                edited,
-                keep: true,
-            });
-            continue;
-        }
-        if other_archive() {
-            return Err(conflict(&path.with_extension("md.splat-archive")));
-        }
-        candidates.insert(entry.id, (path, text, entry));
-    }
-    if candidates.is_empty() {
-        return Ok(formers);
-    }
-    // These files leave during this save, so what they say does not stop it or keep anything.
-    let leaving: BTreeSet<PathBuf> = staged
-        .iter()
-        .filter(|note| note.edited)
-        .map(|note| note.path.clone())
-        .chain(formers.iter().map(|former| former.path.clone()))
-        .collect();
-    let (existing, errors) = crate::content::read_directory(campaign)?;
-    // A staged note gets its new words in this save, so what it holds now cannot stop it:
-    // one that Splat cannot read is this note's own copy, or it is archived as an edit.
-    let errors: Vec<_> = errors
-        .into_iter()
-        .filter(|error| {
-            let path = campaign.join(&error.path);
-            !leaving.contains(&path) && !staged.iter().any(|note| note.path == path)
-        })
-        .collect();
-    if !errors.is_empty() {
-        return Err(format!(
-            "Could not check references before retiring imported SRD copies: {errors:?}"
-        )
-        .into());
-    }
-    let overwritten: BTreeSet<_> = planned.iter().map(|e| e.id).collect();
-    let mut queue: Vec<_> = existing
-        .iter()
-        .filter(|e| {
-            !candidates.contains_key(&e.id)
-                && !overwritten.contains(&e.id)
-                && !leaving.contains(&campaign.join(&e.path))
-        })
-        .chain(planned)
-        .collect();
-    // What a requirement names a candidate by: its id, its key, or the entry it was copied
-    // from (`links::copy_origin`), which the campaign's own copy stands for.
-    let mut answers: BTreeMap<String, Vec<uuid::Uuid>> = BTreeMap::new();
-    for (id, (_, _, entry)) in &candidates {
-        let names = [
-            Some(Reference::Id(*id)),
-            entry.key.clone().map(Reference::Key),
-        ]
-        .into_iter()
-        .chain([crate::content::links::copy_origin(entry)])
-        .flatten();
-        for name in names {
-            answers.entry(name.to_string()).or_default().push(*id);
-        }
-    }
-    let mut retained = BTreeSet::new();
-    while let Some(entry) = queue.pop() {
-        // The one requirement answer: a note whose requirements are unknown stops the save.
-        for reference in crate::content::required_references(entry).or_stop()? {
-            for id in answers.get(&reference.to_string()).into_iter().flatten() {
-                if retained.insert(*id) {
-                    queue.push(&candidates[id].2);
-                }
-            }
-        }
-    }
-    for (id, (path, text, _)) in candidates {
-        let edited = !parts(&text).intact;
-        let needed = retained.contains(&id);
-        // A needed copy without edits stays as it is.
-        if !needed || edited {
-            formers.push(Former {
-                path,
-                text,
-                edited,
-                keep: needed,
-            });
-        }
-    }
-    Ok(formers)
-}
 fn conflict(path: &Path) -> CampaignCopyError {
     CampaignCopyError::Conflict(path.to_path_buf())
 }
@@ -700,17 +499,6 @@ fn put(
         words,
     )
 }
-/// Removes a retired copy at `path` only while it holds `expected`, whose exact bytes `archive`
-/// holds (`disk::remove`); answers as `put`.
-fn put_away(
-    path: &Path,
-    expected: &str,
-    archive: &Archive,
-    words: &'static str,
-) -> Result<bool, CampaignCopyError> {
-    let removed = disk::remove(path, expected.as_bytes(), disk::Kept::Archive(archive));
-    answer(path, removed, words)
-}
 fn answer(
     path: &Path,
     written: splat_campaign::file_batch::Written,
@@ -718,9 +506,7 @@ fn answer(
 ) -> Result<bool, CampaignCopyError> {
     use splat_campaign::file_batch::{Refusal, Written};
     match written {
-        // The change is on disk. A failed folder sync is not shown: a save of the campaign
-        // copy has no notice for a done write (a gap the PR names).
-        Written::Done(()) | Written::Unsynced((), _) => Ok(true),
+        Written::Done(()) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
         Written::Refused(Refusal::Io(_)) => Err(words.into()),
         // An outside file is kept beside: its words name both files, and the save stops.
@@ -729,9 +515,8 @@ fn answer(
         }
     }
 }
-/// A temporary file beside `path`, holding `bytes` on disk, ready to persist.
 /// An archive that holds a campaign copy's exact bytes (`archive_copy`): what keeps its words
-/// when Splat removes the copy (`disk::Kept::Archive`). Only `archive_copy` makes one.
+/// when Splat removes the copy (`disk::remove`). Only `archive_copy` makes one.
 pub(super) struct Archive(PathBuf);
 
 impl Archive {
@@ -780,28 +565,8 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
-    use super::super::content::reference_id;
     use super::*;
     use crate::content::generated::{MARKER, checksum};
-    use sha2::{Digest, Sha256};
-    fn old_copy(
-        record: &EntitySnapshot,
-        campaign: &Path,
-        key: &str,
-        extra: &str,
-    ) -> (PathBuf, String, uuid::Uuid) {
-        let id = reference_id(record, "rule", key);
-        let path = campaign.join(format!(
-            "Characters/D&D Beyond/Definitions/{}/Rules/{id}.md",
-            record.definition.splat_id
-        ));
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let generated = crate::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_name: Old copied rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_origin:\n  key: {key}\n"), "\nOld generated content.\n").expect("schema-2 fixture");
-        let hash = format!("{:x}", Sha256::digest(generated.as_bytes()));
-        let text = format!("{generated}{MARKER}{hash} -->\n{PERSONAL_NOTES}{extra}");
-        fs::write(&path, &text).unwrap();
-        (path, text, id)
-    }
     fn routed_notes(record: &EntitySnapshot, campaign: &Path) -> Vec<(PathBuf, String)> {
         let notes = record.content_notes().unwrap();
         campaign_package::route(
@@ -815,44 +580,6 @@ mod tests {
     }
     fn dependency_path(record: &EntitySnapshot, campaign: &Path) -> PathBuf {
         routed_notes(record, campaign).remove(0).0
-    }
-    fn custom_entry_requiring(campaign: &Path, id: uuid::Uuid) {
-        fs::write(campaign.join("Custom.md"), crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_name: Custom rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_requires:\n- id: {id}\n", uuid::Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
-    }
-    #[test]
-    fn retires_only_unreferenced_unannotated_copies_and_preserves_all_bytes() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let (retire, old, _) = old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
-        let (annotated, notes, _) = old_copy(
-            &record,
-            root.path(),
-            "dnd2024:spells/acid_splash",
-            "My annotations.\n",
-        );
-        let (referenced, original, id) =
-            old_copy(&record, root.path(), "dnd2024:spells/shield", "");
-        custom_entry_requiring(root.path(), id);
-        // A note that requires the copy's original by key needs the campaign's own copy, which
-        // stands for its original: the copy stays.
-        let (keyed, keyed_text, _) =
-            old_copy(&record, root.path(), "dnd2024:spells/keyed_ward", "");
-        fs::write(root.path().join("Keyed.md"), crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_name: Keyed rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_requires:\n- key: dnd2024:spells/keyed_ward\n", uuid::Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
-        record.save_campaign_copy(root.path()).unwrap();
-        assert_eq!(fs::read_to_string(&keyed).unwrap(), keyed_text);
-        assert!(!keyed.with_extension("md.splat-archive").exists());
-        assert!(!retire.exists());
-        assert_eq!(
-            fs::read_to_string(retire.with_extension("md.splat-archive")).unwrap(),
-            old
-        );
-        assert_eq!(fs::read_to_string(&annotated).unwrap(), notes);
-        assert_eq!(fs::read_to_string(&referenced).unwrap(), original);
-        record.save_campaign_copy(root.path()).unwrap();
-        assert_eq!(
-            fs::read_to_string(retire.with_extension("md.splat-archive")).unwrap(),
-            old
-        );
     }
     #[cfg(unix)]
     #[test]
@@ -936,19 +663,12 @@ mod tests {
 
     #[test]
     fn an_unreadable_copy_is_written_again_only_while_its_generated_words_are_unchanged() {
-        // Splat reads only schema 2. A copy it cannot read is still generated text while its
-        // checksum holds, so a refresh writes it again. Former copies do not stop that: a
-        // readable one retires as usual, and one that Splat cannot read goes to its archive.
+        // An intact checksum allows a refresh even if the generated text cannot be parsed.
         let root = tempfile::tempdir().unwrap();
         let mut record = super::super::tests::sample();
         let id = record.definition.splat_id;
         let creature = record.save_campaign_copy(root.path()).unwrap();
         fs::write(&creature, unreadable_copy(id, true, "Kept note.\n")).unwrap();
-        let (readable, readable_text, _) =
-            old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
-        let former = readable.with_file_name(format!("{}.md", uuid::Uuid::new_v4()));
-        let former_text = unreadable_copy(uuid::Uuid::new_v4(), true, "");
-        fs::write(&former, &former_text).unwrap();
         record.definition.splat_name = "Refreshed".into();
         assert_eq!(record.save_campaign_copy(root.path()).unwrap(), creature);
         let refreshed = fs::read_to_string(&creature).unwrap();
@@ -958,16 +678,23 @@ mod tests {
         );
         assert!(refreshed.ends_with("Kept note.\n"));
         assert!(!creature.with_extension("md.splat-archive").exists());
-        for (path, text) in [(readable, readable_text), (former, former_text)] {
-            assert!(!path.exists(), "{}", path.display());
-            assert_eq!(
-                fs::read_to_string(path.with_extension("md.splat-archive")).unwrap(),
-                text
-            );
-        }
-
         // A copy of another note where this character's rule goes is the DM's file too.
         let rule = dependency_path(&record, root.path());
+        let before = fs::read_to_string(&rule).unwrap();
+        let rule_id = file_id(&before).named().unwrap();
+        let old = unreadable_copy(rule_id, true, "Keep my annotation.\n");
+        fs::write(&rule, &old).unwrap();
+        let mut changed = record.clone();
+        for item in &mut changed.inventory {
+            item.definition["weight"] = serde_json::json!(2.0);
+        }
+        let other_path = dependency_path(&changed, root.path());
+        assert_ne!(other_path, rule);
+        let error = changed.save_campaign_copy(root.path()).unwrap_err();
+        assert!(error.to_string().contains(&rule.display().to_string()));
+        assert_eq!(fs::read_to_string(&rule).unwrap(), old);
+        assert_eq!(fs::read_to_string(&creature).unwrap(), refreshed);
+        assert!(!other_path.exists());
         let foreign = unreadable_copy(uuid::Uuid::new_v4(), true, "");
         fs::write(&rule, &foreign).unwrap();
         assert_eq!(
@@ -1047,7 +774,7 @@ mod tests {
         let odd = readable.replacen("splat_id:", "---custom: kept\nsplat_id:", 1);
         assert!(Entry::parse("Other.md", &odd).is_ok());
         let unreadable = unreadable_copy(uuid::Uuid::new_v4(), true, "");
-        for other in [readable, odd, unreadable.clone()] {
+        for other in [readable, odd, unreadable] {
             let root = tempfile::tempdir().unwrap();
             let path = record.campaign_path(root.path());
             assert_eq!(path.file_name().unwrap(), "Example.md");
@@ -1057,16 +784,6 @@ mod tests {
             assert_ne!(saved, path);
             assert_eq!(fs::read_to_string(path).unwrap(), other);
         }
-        // A file with this character's ID as its name is checked the same way.
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(format!(
-            "Characters/D&D Beyond/{}.md",
-            record.definition.splat_id
-        ));
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, &unreadable).unwrap();
-        assert!(record.save_campaign_copy(root.path()).is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), unreadable);
     }
     #[test]
     fn overwrite_carries_readable_personal_notes_over() {
@@ -1139,20 +856,22 @@ mod tests {
         let dependency = dependency_path(&record, root.path());
         fs::remove_file(&dependency).unwrap();
         fs::write(&creature, "My edited creature").unwrap();
-        // A retired copy needs a reference check, and this other note stops that check.
-        old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
-        fs::write(
-            root.path().join("Broken.md"),
-            "---\nsplat_schema: 1\nsplat_id: nope\n---\n",
-        )
-        .unwrap();
+        let manifest = root
+            .path()
+            .join(campaign_package::FOLDER)
+            .join("Package.md");
+        let current = fs::read_to_string(&manifest).unwrap();
+        let unsupported = current.replacen("splat_import_form: 3", "splat_import_form: 2", 1);
+        assert_ne!(current, unsupported);
+        fs::write(&manifest, &unsupported).unwrap();
         record.definition.splat_name = "New name".into();
 
-        assert!(matches!(
-            record.overwrite_campaign_copy(root.path()),
-            Err(CampaignCopyError::Failed(_))
-        ));
-
+        let error = record
+            .overwrite_campaign_copy(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Package.md") && error.contains("splat_import_form"));
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), unsupported);
         assert_eq!(fs::read_to_string(&creature).unwrap(), "My edited creature");
         assert!(!creature.with_extension("md.splat-archive").exists());
         assert!(!dependency.exists());
@@ -1164,61 +883,7 @@ mod tests {
         let creature = record.save_campaign_copy(root.path()).unwrap();
         // Frontmatter that the reader tries to parse, and cannot.
         fs::write(&creature, "---\nsplat_schema: 2\nsplat_id: nope\n---\n").unwrap();
-        // A retired copy makes the save read the whole campaign.
-        let (retired, _, _) = old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
         record.overwrite_campaign_copy(root.path()).unwrap();
-        assert!(!retired.exists());
-        record.save_campaign_copy(root.path()).unwrap();
-    }
-    #[test]
-    fn overwrite_archives_edited_former_copies_and_keeps_older_archives() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let (edited, old, _) = old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
-        let changed = old.replace("Old generated content.", "User rule changes.");
-        fs::write(&edited, &changed).unwrap();
-        let (blocked, blocked_text, _) =
-            old_copy(&record, root.path(), "dnd2024:spells/acid_splash", "");
-        let older = blocked.with_extension("md.splat-archive");
-        fs::write(&older, "An older archive").unwrap();
-
-        let archived = record.overwrite_campaign_copy(root.path()).unwrap();
-
-        assert_eq!(archived, [edited.with_extension("md.splat-archive")]);
-        assert!(!edited.exists());
-        assert_eq!(fs::read_to_string(&archived[0]).unwrap(), changed);
-        assert!(!blocked.exists());
-        assert_eq!(fs::read_to_string(&older).unwrap(), "An older archive");
-        let next = format!("{}.1", older.display());
-        assert_eq!(fs::read_to_string(next).unwrap(), blocked_text);
-        let (_, errors) = crate::content::read_directory(root.path()).unwrap();
-        assert!(errors.is_empty(), "{errors:?}");
-    }
-    #[test]
-    fn overwrite_keeps_an_edited_former_copy_that_another_entry_needs() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let (needed, old, id) = old_copy(&record, root.path(), "dnd2024:spells/shield", "");
-        fs::write(
-            &needed,
-            old.replace("Old generated content.", "User rule changes."),
-        )
-        .unwrap();
-        custom_entry_requiring(root.path(), id);
-
-        assert!(
-            record
-                .overwrite_campaign_copy(root.path())
-                .unwrap()
-                .is_empty()
-        );
-
-        assert!(
-            fs::read_to_string(&needed)
-                .unwrap()
-                .contains("User rule changes.")
-        );
-        // Its edits are its content now, so they no longer stop a save.
         record.save_campaign_copy(root.path()).unwrap();
     }
     #[test]
@@ -1231,7 +896,13 @@ mod tests {
         fs::write(&creature, "Edited").unwrap();
         let archived = record.overwrite_campaign_copy(root.path()).unwrap();
         assert_eq!(archived, [creature.with_extension("md.splat-archive")]);
-        assert!(!PathBuf::from(format!("{}.1", archived[0].display())).exists());
+        let next = creature.with_extension("md.splat-archive.1");
+        assert!(!next.exists());
+        fs::write(&creature, "Different edits").unwrap();
+        let another = record.overwrite_campaign_copy(root.path()).unwrap();
+        assert_eq!(another, [next]);
+        assert_eq!(fs::read_to_string(&archived[0]).unwrap(), "Edited");
+        assert_eq!(fs::read_to_string(&another[0]).unwrap(), "Different edits");
     }
     /// Sync and a refresh can save one character at the same time. Neither is a local edit.
     #[test]
@@ -1269,20 +940,5 @@ mod tests {
                 .ends_with("My personal notes.\n")
         );
         assert!(!creature.with_extension("md.splat-archive").exists());
-    }
-    #[test]
-    fn edited_retired_copy_blocks_publication_before_any_file_changes() {
-        let root = tempfile::tempdir().unwrap();
-        let mut record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        let original = fs::read_to_string(&creature).unwrap();
-        let (path, old, _) = old_copy(&record, root.path(), "dnd2024:spells/fire_bolt", "");
-        let edited = old.replace("Old generated content.", "User rule changes.");
-        fs::write(&path, &edited).unwrap();
-        record.definition.splat_name = "New name".into();
-        assert!(record.save_campaign_copy(root.path()).is_err());
-        assert_eq!(fs::read_to_string(&creature).unwrap(), original);
-        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
-        assert!(!path.with_extension("md.splat-archive").exists());
     }
 }

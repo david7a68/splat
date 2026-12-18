@@ -541,7 +541,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     );
     reload(&mut library, campaigns);
     assert!(!blocked(&library, &a));
-    let manifest = copied.join("Module.md");
+    let manifest = copied.join("Package.md");
     let written = fs::read(&manifest).unwrap();
     fs::write(&manifest, &outside).unwrap();
     reload(&mut library, campaigns);

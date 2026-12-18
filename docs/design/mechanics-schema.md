@@ -268,11 +268,10 @@ can remain suppressed while its independent clocks/checks continue.
 
 Modifiers declare `selector` (stat, test, damage, eligibility or budget),
 `operation: add|scale|set|grant|deny`, typed `value`, `when`, and optional scope.
-Legacy `{stat, operation, value, scope}` modifier syntax in Protect Ally is the
-stat-selector shorthand. Rule-defined precedence resolves replacement formulas,
-immunity, Advantage and numeric changes; author list order is not a universal
-stacking winner. A comparison policy must return an ordering or a declared
-controller choice; incomparable applications cannot be silently sorted by UUID.
+Protect Ally uses `selector: {stat: armor_class}` for the triggering attack.
+Rule-defined precedence resolves replacement formulas, immunity, Advantage
+and numeric changes. A comparison policy must return an ordering or a declared
+controller choice. Incomparable applications cannot be silently sorted by UUID.
 
 Stacking policy inputs are source/use IDs, target, stacking key, potency data,
 timestamps and applicable rules. Return contributing/suppressed applications,

@@ -21,7 +21,7 @@ use splat_campaign::campaign::Campaign;
 
 use crate::sessions::page::CloseWork as Session;
 use crate::world::texts::Place;
-use Protection::{Backup, Decision, Draft};
+use Protection::{Decision, Draft};
 use close::Protection;
 use close::{Effect, Write};
 use splat_content::recovery::key;
@@ -38,7 +38,7 @@ macro_rules! editors {
 }
 
 editors! {
-    Campaigns, Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
+    Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
     NoteLinks, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
 }
 
@@ -184,7 +184,6 @@ enum Close {
     Sessions,
     Timeline,
     Jobs,
-    AddCampaign,
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rail {
@@ -268,27 +267,6 @@ fn register(editor: Editor) -> Registration {
     use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
 
     match editor {
-        Campaigns => Registration {
-            files: None,
-            switch: None,
-            reader: None,
-            recover: checkpoint!(Global(|app, d| app.campaigns.recover(d, &app.dndbeyond))),
-            flush: None,
-            lock: |_, _| None,
-            forms: |_, _, _| {},
-            close: |app, rows| {
-                if let Some(file) = &app.recovery.global
-                    && file.at_risk()
-                    && file.drafts.is_open(key::CAMPAIGN_ADD)
-                {
-                    rows.at(Close::AddCampaign).push((
-                        "The new campaign name or folder is not saved.".to_owned(),
-                        add_campaign(),
-                    ));
-                }
-            },
-            rail: |_, _| {},
-        },
         Recording => Registration {
             files: None,
             switch: None,
@@ -941,26 +919,11 @@ fn register(editor: Editor) -> Registration {
 }
 
 fn timeline_file() -> CloseWork {
-    CloseWork::page(
-        Page::Timeline,
-        Backup(splat_content::recovery::Backup::Timeline),
-    )
+    CloseWork::page(Page::Timeline, Draft(key::TIMELINE_FAILED))
 }
 
 pub(crate) fn recording_settings() -> CloseWork {
     SettingsForm::Recording.destination(Draft(key::RECORDING))
-}
-
-pub(crate) fn add_campaign() -> CloseWork {
-    CloseWork::new(
-        "Add campaign in Settings",
-        Draft(key::CAMPAIGN_ADD),
-        |root| {
-            root.app.campaigns.focus_add();
-            root.app.settings_tab = SettingsTab::Account;
-            root.app.page = Page::Settings;
-        },
-    )
 }
 
 fn library() -> CloseWork {
@@ -980,10 +943,10 @@ fn library() -> CloseWork {
 pub(crate) fn session(item: Session) -> CloseWork {
     let protection = match item {
         Session::Form(_) => Draft(key::SESSION_FORM),
-        Session::NewTemplate => Draft(key::SESSION_TEMPLATE),
+        Session::NewTemplate => Decision,
         Session::Scene => Draft(key::SESSION_SCENES),
-        Session::Note => Backup(splat_content::recovery::Backup::Session),
-        Session::Template => Backup(splat_content::recovery::Backup::Template),
+        Session::Note => Draft(key::SESSION_NOTE),
+        Session::Template => Draft(key::TEMPLATE_BODY),
     };
     let mut work = CloseWork::new(Page::Sessions.name(), protection, move |root| {
         root.app.page = Page::Sessions;
@@ -1163,7 +1126,7 @@ impl Splat {
         for form in SettingsForm::all().filter(|form| form.unsaved(self)) {
             if let Some(line) = form.close_line(self, &campaign) {
                 rows.at(Close::Settings(form))
-                    .push((line, form.destination(Draft(form.key()))));
+                    .push((line, form.destination(form.protection())));
             }
         }
         rows
@@ -1177,7 +1140,7 @@ impl Splat {
         for form in SettingsForm::all().filter(|form| form.unsaved(self)) {
             rail.at(Rail::Settings(form)).push(draft(
                 form.draft_word(),
-                RailAction::Resume(form.destination(Draft(form.key()))),
+                RailAction::Resume(form.destination(form.protection())),
             ));
         }
         let mut first = None;

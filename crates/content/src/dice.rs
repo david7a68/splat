@@ -99,15 +99,16 @@ impl Dice {
                 });
             } else {
                 let n = term
-                    .parse::<i64>()
+                    .parse::<u32>()
                     .map_err(|_| "Invalid integer in dice expression")?;
-                constant = constant
-                    .checked_add(n.checked_mul(sign).ok_or("Dice integer overflow")?)
-                    .ok_or("Dice integer overflow")?;
+                if n > 1_000_000 {
+                    return Err("Dice limits exceeded".into());
+                }
+                constant += sign * i64::from(n);
             }
         }
-        // At most 1,000 dice with at most 1,000,000 sides. Only the constant
-        // can take the sum outside i64, so add it after combining the dice.
+        // At most 4,096 bytes of terms and 2,000 faces on a critical hit,
+        // each worth at most a million. All totals fit in i64.
         let (mut low, mut high) = (0, 0);
         for term in &terms {
             let count = i64::from(term.kept(term.count));
@@ -120,10 +121,7 @@ impl Dice {
                 high -= count;
             }
         }
-        let range = (
-            constant.checked_add(low).ok_or("Dice integer overflow")?,
-            constant.checked_add(high).ok_or("Dice integer overflow")?,
-        );
+        let range = (constant + low, constant + high);
         Ok(Self {
             terms,
             constant,
@@ -179,19 +177,22 @@ impl Dice {
     /// not count: a taken-away die is negative in a `Roll`.
     pub fn settle(&self, faces: &[i64], critical: bool) -> Result<Roll, String> {
         let times = if critical { 2 } else { 1 };
-        let mut dice = faces
-            .iter()
-            .map(|face| face.checked_abs())
-            .collect::<Option<Vec<_>>>()
-            .ok_or("Invalid die face")?;
+        let mut dice = Vec::with_capacity(faces.len());
         let mut dropped = Vec::new();
-        let mut total = i128::from(self.constant);
+        let mut total = self.constant;
         let mut first = 0;
         for term in &self.terms {
             let count = term.count * times;
             let end = first + count as usize;
-            if end > dice.len() {
+            if end > faces.len() {
                 return Err("Too few dice for this expression.".into());
+            }
+            for face in &faces[first..end] {
+                let face = face.unsigned_abs();
+                if !(1..=u64::from(term.sides)).contains(&face) {
+                    return Err("Invalid die face".into());
+                }
+                dice.push(face as i64);
             }
             let mut order: Vec<usize> = (first..end).collect();
             // Stable: of equal faces, the first rolled is the one kept.
@@ -204,7 +205,7 @@ impl Dice {
             let mut left_out: Vec<usize> = order.split_off(kept.min(order.len()));
             left_out.sort_unstable();
             for &at in &order {
-                total += i128::from(dice[at]) * i128::from(term.sign);
+                total += dice[at] * term.sign;
             }
             for face in &mut dice[first..end] {
                 *face *= term.sign;
@@ -212,12 +213,12 @@ impl Dice {
             dropped.extend(left_out);
             first = end;
         }
-        if first != dice.len() {
+        if first != faces.len() {
             return Err("Too many dice for this expression.".into());
         }
         Ok(Roll {
             dice,
-            total: i64::try_from(total).map_err(|_| "Roll overflow")?,
+            total,
             dropped,
         })
     }
@@ -292,14 +293,6 @@ mod tests {
             .roll(&mut Random::controlled([2, 5]), true)
             .unwrap();
         assert_eq!((roll.total, roll.dice), (10, vec![2, 5]));
-        let edge = Dice::parse("9223372036854775807 + 1d1 - 1d1").unwrap();
-        assert_eq!(edge.settle(&[1, 1], false).unwrap().total, i64::MAX);
-        assert!(
-            Dice::parse("9223372036854775806 + 1d1")
-                .unwrap()
-                .settle(&[1, 1], true)
-                .is_err()
-        );
     }
     #[test]
     fn a_reroll_replaces_one_die_and_makes_the_keeps_again() {
@@ -333,7 +326,7 @@ mod tests {
             );
         }
         assert_eq!(
-            dice.settle(&[i64::MIN, 1, 1, 1], false),
+            dice.settle(&[5, 1, 1, 1], false),
             Err("Invalid die face".into())
         );
     }
@@ -377,9 +370,7 @@ mod tests {
             "2d20kh0",
             "2d20kh3",
             "2d20kx1",
-            "9223372036854775807 + 1",
-            "9223372036854775806 + 1d6",
-            "-9223372036854775807 - 1d6",
+            "1d6 + 1000001",
         ] {
             assert!(Dice::parse(text).is_err(), "{text}");
         }

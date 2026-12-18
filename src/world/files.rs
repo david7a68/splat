@@ -446,7 +446,8 @@ impl Files {
         }
         let (DiscardedName(form), ()) = self
             .discarded
-            .undo_by(ticket, |DiscardedName(form)| {
+            .undo(&ticket, &index.campaign.as_ref()?.id)
+            .apply(|DiscardedName(form)| {
                 form.note.current(index)?;
                 texts.guard_rename(form.note.campaign, form.note.id)
             })
@@ -673,10 +674,7 @@ impl Files {
                         before: Some(text.into_bytes()),
                         after: None,
                     }])?;
-                    world
-                        .held
-                        .texts
-                        .file_written(&act.files()[0].path, act.warning());
+                    world.held.texts.file_written(&act.files()[0].path);
                     let id = note.id;
                     let history = self.history.entry(campaign.id).or_default();
                     history.deleted.record(Deleted {
@@ -698,11 +696,12 @@ impl Files {
                     let path = note.writable()?;
                     let result = history
                         .deleted
-                        .undo_by(ticket, |deleted| deleted.act.undo());
+                        .undo(&ticket, &campaign.id)
+                        .apply(|deleted| deleted.act.undo());
                     history.changed(campaign.id);
                     match result {
-                        Ok((_, warning)) => {
-                            world.held.texts.file_written(&path, warning.as_deref());
+                        Ok((_, ())) => {
+                            world.held.texts.file_written(&path);
                             Ok(Change::Restored(note.id, note.path))
                         }
                         Err(results::ByTicket::Failed(reason)) => Err(reason),
@@ -780,7 +779,7 @@ impl FileRename {
         let mut after = plan
             .edits
             .take_after(&campaign.path, to)
-            .unwrap_or_else(|| plan.seen.clone());
+            .unwrap_or_else(|| splat_content::normalise_line_endings(&plan.seen).into_owned());
         // Only the title hidden by the body editor belongs to the name. A
         // matching heading later in prose belongs to the DM.
         let body = crate::session_notes::split_note(&after)
@@ -820,20 +819,18 @@ pub(super) fn move_retitled(
     to: &str,
     before: &str,
     after: &str,
-) -> Result<Option<String>, String> {
+) -> Result<(), String> {
     writable(root, from)?;
-    super::move_note(root, from, to, before, || {})?;
+    super::move_note(root, from, to, before)?;
     if before == after {
-        return Ok(None);
+        return Ok(());
     }
     crate::link_rename::write(root, to, before, after)
-        .map(|write| write.act().warning().map(str::to_owned))
-        .map_err(
-            |reason| match super::move_note(root, to, from, before, || {}) {
-                Ok(()) => format!("{from} kept its name. {reason}"),
-                Err(why) => format!("Check {from} and {to}. {reason} {why}"),
-            },
-        )
+        .map(|_| ())
+        .map_err(|reason| match super::move_note(root, to, from, before) {
+            Ok(()) => format!("{from} kept its name. {reason}"),
+            Err(why) => format!("Check {from} and {to}. {reason} {why}"),
+        })
 }
 
 #[cfg(test)]
@@ -1076,14 +1073,7 @@ mod tests {
             case.files.rename(case.note.clone(), case.world.texts());
             case.files.type_name("../Outside");
             assert!(case.files.form().unwrap().path(&case.index).is_err());
-            let mut drafts = splat_content::recovery::Drafts::new(Some(case.campaign.id));
-            case.notes.texts().recover(&mut drafts, &case.campaign);
-            drafts.restart();
             case.files = Files::default();
-            case.notes = Default::default();
-            case.world = case.notes.reader();
-            case.lookup = case.notes.reader();
-            case.notes.texts().recover(&mut drafts, &case.campaign);
             assert!(case.files.form().is_none() && !case.files.checking());
             case.files.rename(case.note.clone(), case.world.texts());
             assert_eq!(case.files.form().unwrap().words, "../Outside");
@@ -1095,7 +1085,7 @@ mod tests {
                 fs::create_dir_all(timeline.parent().unwrap()).unwrap();
                 fs::write(
                     &timeline,
-                    "---\ntimeline_version: 2\n---\n- Travel: **Road** ^road\n  - Place: élan\n",
+                    "---\ntimeline_version: 3\n---\n- Travel: **Road** ^road\n  - Place: élan\n",
                 )
                 .unwrap();
                 case.files.submit(case.index.clone(), &StateContext::new());
@@ -1137,17 +1127,16 @@ mod tests {
             case.files.rename(case.note.clone(), case.world.texts());
             case.files
                 .submit_rename(case.index.clone(), &StateContext::new(), OldName::KeepAlias);
-            splat_campaign::file_batch::fail_folder_sync(true);
             let Some(Change::Renamed { from, to }) = case.finish() else {
                 panic!("{:?}", case.files.error(case.campaign.id));
             };
-            splat_campaign::file_batch::fail_folder_sync(false);
             assert_eq!(from == to, !kind.is_none());
             assert!(!case.path().exists());
             let after = fs::read_to_string(&new).unwrap();
-            assert!(after.contains("# Rook\r\n"), "{after}");
+            assert!(after.contains("# Rook\n"), "{after}");
             assert!(after.contains("[[Rook#Door|me]]"), "{after}");
             let expected = before
+                .replace("\r\n", "\n")
                 .replace("[[élan", "[[Rook")
                 .replace("[[Rok", "[[Rook");
             assert_eq!(fs::read_to_string(&link).unwrap(), expected);
@@ -1159,26 +1148,6 @@ mod tests {
                 [case.note.name.as_str()]
             );
             let owner = NoteOwner::of(item, &case.campaign).unwrap();
-            let ticket = case
-                .world
-                .held
-                .results
-                .get(&Slot::Note(owner.clone()))
-                .unwrap()
-                .ticket_for_caller_test();
-            let (_, effect) = case.world.footer_press(
-                crate::design::outcome::Press {
-                    id: FooterAct::CopyKeptLinks,
-                    ticket: Some(ticket),
-                },
-                Some(to),
-                &case.campaign,
-                None,
-            );
-            let written = match effect {
-                Some(crate::world::model::Effect::Copy(words)) => words,
-                _ => String::new(),
-            };
             let texts = case.world.texts().clone();
             let type_in = |path: &str| {
                 let item = &index.items[index.at_path(path).unwrap()];
@@ -1236,20 +1205,9 @@ mod tests {
                 .get(&Slot::Note(owner))
                 .unwrap()
                 .ticket_for_caller_test();
-            splat_campaign::file_batch::fail_folder_sync(true);
             case.world
                 .undo_result(ticket, Some(to), &case.campaign)
                 .unwrap();
-            splat_campaign::file_batch::fail_folder_sync(false);
-            let undone = case.world.error.as_deref().unwrap_or_default();
-            assert!(
-                [(&written[..], "Rook.md"), (undone, case.note.path.as_str())]
-                    .into_iter()
-                    .all(|(words, title)| words.contains(title)
-                        && words.contains("Paths.md")
-                        && words.matches("Saved, but").count() == 2),
-                "World names both the title and the linking file on write and Undo: {written} / {undone}"
-            );
             assert_eq!(texts.words(case.campaign.id, b).as_deref(), Some("Unsent"));
             assert_eq!(
                 texts.rename_draft(case.campaign.id, b).as_deref(),

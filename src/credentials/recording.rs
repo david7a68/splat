@@ -5,8 +5,6 @@ use super::{KeyService, KeySlot, ProcessingKey, Zeroizing};
 use sha2::{Digest, Sha256};
 
 const DIRECTORY: &str = "splat-services-v1\n";
-pub(crate) const UNBOUND: &str =
-    "Splat cannot tell which service owns an older key. Remove it and paste the key again.";
 const CHANGED: &str = "The saved key changed. Reopen Splat to check it before trying again.";
 
 /// Identify the exact entry checked before a confirmation, without retaining the key.
@@ -16,27 +14,6 @@ pub(crate) struct Stamp([u8; 32]);
 impl ProcessingKey {
     fn stamp(&self) -> Stamp {
         Stamp(Sha256::digest(self.encode().as_bytes()).into())
-    }
-}
-
-/// Only reading an unbound entry grants permission to remove that exact entry.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UnboundKey {
-    slot: KeySlot,
-    stamp: Stamp,
-}
-
-pub(crate) enum Listing<T> {
-    Services(Vec<T>),
-    Unbound(UnboundKey),
-}
-
-impl<T> Listing<T> {
-    fn services(self) -> Result<Vec<T>, String> {
-        match self {
-            Self::Services(services) => Ok(services),
-            Self::Unbound(_) => Err(UNBOUND.into()),
-        }
     }
 }
 
@@ -131,54 +108,33 @@ impl Keyring {
         self.write(slot.directory(), &format!("{DIRECTORY}{names}"))
     }
 
-    fn directory(&self, slot: KeySlot) -> Result<Listing<KeyService>, String> {
+    fn directory(&self, slot: KeySlot) -> Result<Vec<KeyService>, String> {
         let Some(value) = self.read(slot.directory())? else {
-            return Ok(Listing::Services(Vec::new()));
+            return Ok(Vec::new());
         };
-        if let Some(names) = value.strip_prefix(DIRECTORY) {
-            return serde_json::from_str::<Vec<KeyService>>(names)
-                .ok()
-                .filter(|services| services.iter().all(|s| s.slot == slot))
-                .map(Listing::Services)
-                .ok_or_else(|| "Splat could not read the saved service list.".to_owned());
-        }
-        // Convert a single bound key once. On interruption the original entry remains the
-        // source until the new copy exists. Never infer ownership from the settings file.
-        let Ok(old) = ProcessingKey::decode(slot, &value) else {
-            return Ok(Listing::Unbound(UnboundKey {
-                slot,
-                stamp: Stamp(Sha256::digest(value.as_bytes()).into()),
-            }));
-        };
-        match self.load(&old.service)? {
-            None => self.write(&account(&old.service), &old.encode())?,
-            Some(key) if key.stamp() == old.stamp() => {}
-            Some(_) => return Err(CHANGED.into()),
-        }
-        let names = vec![old.service];
-        self.write_directory(slot, &names)?;
-        Ok(Listing::Services(names))
+        value
+            .strip_prefix(DIRECTORY)
+            .and_then(|names| serde_json::from_str::<Vec<KeyService>>(names).ok())
+            .filter(|services| services.iter().all(|s| s.slot == slot))
+            .ok_or_else(|| "Splat could not read the saved service list.".to_owned())
     }
 
-    pub(crate) fn list(&self, slot: KeySlot) -> Result<Listing<(KeyService, Stamp)>, String> {
-        let names = match self.directory(slot)? {
-            Listing::Services(names) => names,
-            Listing::Unbound(key) => return Ok(Listing::Unbound(key)),
-        };
+    pub(crate) fn list(&self, slot: KeySlot) -> Result<Vec<(KeyService, Stamp)>, String> {
+        let names = self.directory(slot)?;
         let mut saved = Vec::new();
         for owner in names {
             if let Some(key) = self.load(&owner)? {
                 saved.push((owner, key.stamp()));
             }
         }
-        Ok(Listing::Services(saved))
+        Ok(saved)
     }
 
     fn load(&self, owner: &KeyService) -> Result<Option<ProcessingKey>, String> {
         let Some(value) = self.read(&account(owner))? else {
             return Ok(None);
         };
-        let key = ProcessingKey::decode(owner.slot, &value).map_err(|_| CHANGED.to_owned())?;
+        let key = ProcessingKey::decode(owner.slot, &value).ok_or_else(|| CHANGED.to_owned())?;
         if &key.service != owner {
             return Err(CHANGED.into());
         }
@@ -201,7 +157,7 @@ impl Keyring {
         expected: Option<Stamp>,
     ) -> Result<Stamp, String> {
         let owner = &key.service;
-        let mut names = self.directory(owner.slot)?.services()?;
+        let mut names = self.directory(owner.slot)?;
         if self.load(owner)?.map(|k| k.stamp()) != expected {
             return Err(CHANGED.into());
         }
@@ -214,7 +170,7 @@ impl Keyring {
     }
 
     pub(crate) fn forget(&self, owner: &KeyService, expected: Stamp) -> Result<(), String> {
-        let mut names = self.directory(owner.slot)?.services()?;
+        let mut names = self.directory(owner.slot)?;
         if let Some(key) = self.load(owner)? {
             if key.stamp() != expected {
                 return Err(CHANGED.into());
@@ -224,17 +180,6 @@ impl Keyring {
         names.retain(|name| name != owner);
         self.write_directory(owner.slot, &names)
     }
-
-    pub(crate) fn forget_unbound(&self, expected: UnboundKey) -> Result<(), String> {
-        let account = expected.slot.directory();
-        if let Some(entry) = self.read(account)? {
-            if Stamp(Sha256::digest(entry.as_bytes()).into()) != expected.stamp {
-                return Err(CHANGED.into());
-            }
-            self.delete(account)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -243,22 +188,10 @@ mod tests {
     use crate::processing::{Config, Provider};
 
     #[test]
-    fn convert_once_and_keep_each_address_provider_and_purpose_separate() {
+    fn each_address_provider_and_purpose_has_its_own_key() {
         use KeySlot::{Llm, Speech};
         let vault = Keyring::default();
-        let services = |slot| vault.list(slot).unwrap().services().unwrap();
-        vault.write(Speech.directory(), "unbound").unwrap();
-        let Listing::Unbound(unbound) = vault.list(Speech).unwrap() else {
-            panic!("a legacy key has no known service");
-        };
-        vault
-            .write(Speech.directory(), "another unbound key")
-            .unwrap();
-        assert!(vault.forget_unbound(unbound).is_err());
-        let Listing::Unbound(current) = vault.list(Speech).unwrap() else {
-            panic!("the replacement must still be there");
-        };
-        vault.forget_unbound(current).unwrap();
+        let services = |slot| vault.list(slot).unwrap();
         assert!(services(Speech).is_empty());
         let mut config = Config {
             provider: Provider::OpenAiCompatible,
@@ -268,7 +201,7 @@ mod tests {
         let speech = config.key_service(Speech).unwrap();
         let text = config.key_service(Llm).unwrap();
         let old = ProcessingKey::new(speech.clone(), "first");
-        vault.write(Speech.directory(), &old.encode()).unwrap();
+        vault.save(&old, None).unwrap();
         assert_eq!(services(Speech).len(), 1);
         assert!(
             vault
@@ -307,7 +240,6 @@ mod tests {
         assert!(vault.load(&speech).unwrap().is_none());
         assert_eq!(services(Speech).len(), 1);
         assert_eq!(services(Llm).len(), 2);
-        assert!(vault.forget_unbound(unbound).is_err());
         vault.write(&account(&other), &old.encode()).unwrap();
         assert!(
             vault.load(&other).is_err(),

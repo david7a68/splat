@@ -1326,12 +1326,8 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 choices,
             ))
         }
-        DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
-            if matches!(draft.state, DraftState::Unconfirmed { .. }) {
-                Tone::Warning
-            } else {
-                Tone::Error
-            },
+        DraftState::Failed(_) => Some((
+            Tone::Error,
             words(&draft.problem().unwrap_or_default()),
             vec![choice(
                 "Try to save again",
@@ -1341,11 +1337,7 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
         )),
         _ => None,
     };
-    if let Some((tone, mut words, choices)) = message {
-        if let Some(previous) = draft.choice_warning() {
-            words.push('\n');
-            words.push_str(&previous);
-        }
+    if let Some((tone, words, choices)) = message {
         messages.push(BannerMessage {
             tone,
             words,
@@ -2353,7 +2345,7 @@ impl FightRow {
     /// difficulty, with the ranges of the difficulty's word.
     pub fn second(&self, with_party: bool) -> SecondLine {
         if let Some(saved) = self.saved.as_ref().filter(|_| !self.running) {
-            return SecondLine::State(crate::encounters::run_state_word(saved, true));
+            return SecondLine::State(saved.state_words(true));
         }
         let roster = match (&self.roster_with_party, with_party) {
             (Some(with_party), true) => with_party.as_str(),
@@ -2739,7 +2731,7 @@ impl Sessions {
             let summary = if running {
                 plan.open_state.clone()
             } else if let Some(saved) = &saved {
-                crate::encounters::run_state_word(saved, true)
+                saved.state_words(true)
             } else if event.run.is_some() {
                 crate::timeline::played_fight_line(event, running, projection.continues == Some(at))
             } else {
@@ -2959,7 +2951,7 @@ impl Sessions {
         session: Option<Uuid>,
     ) -> FightRow {
         let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
-        let saved = super::plan::planned_saved_run(fight).cloned();
+        let saved = fight.saved.clone();
         let open = self
             .expanded_row(session)
             .is_some_and(|(at, path)| *at == position && path == &fight.path);
@@ -3176,7 +3168,7 @@ impl Sessions {
                             second: crate::timeline::played_fight_line(event, false, true),
                             run: saved.target(),
                             id: run,
-                            encounter: saved.source.filter(|source| {
+                            encounter: Some(saved.source).filter(|source| {
                                 index.is_some_and(|index| {
                                     index
                                         .position(*source)

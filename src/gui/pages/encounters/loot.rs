@@ -85,13 +85,11 @@ pub struct LootState {
     /// Recovery and Undo can leave an empty description while another row is edited.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     edits: BTreeMap<usize, u32>,
-    #[serde(rename = "editing", skip_serializing)]
-    old_edit: Option<(usize, u32)>,
     #[serde(skip)]
     focus_edit: std::cell::Cell<Option<usize>>,
     /// The active field can show a valid quantity with its original spacing.
     /// The line or its description edit holds the number. Recover unfinished words separately.
-    #[serde(skip_serializing)]
+    #[serde(skip)]
     count: Option<(usize, String)>,
     #[serde(skip)]
     before_count: Option<(String, u32)>,
@@ -107,23 +105,6 @@ impl LootState {
     #[cfg(test)]
     pub(super) fn highlighted_item(&self) -> Option<String> {
         self.highlight.clone()
-    }
-
-    /// Earlier drafts kept a single description and the focused count field.
-    fn restore_edits(&mut self, encounter: &[String]) {
-        self.edits.extend(self.old_edit.take());
-        if let Some((row, words)) = self.count.take()
-            && let Some(line) = self.cell.as_deref().unwrap_or(encounter).get(row)
-        {
-            if let Some(n) = valid_count(&words, count_limit(&Loot::parse(line))) {
-                // A blank description has no quantity prefix. Its focused count is newer.
-                if line.trim().is_empty() {
-                    self.edits.insert(row, n);
-                }
-            } else {
-                self.invalid_counts.insert(row, words);
-            }
-        }
     }
 
     // Quick and Add item share both the description and the quantity.
@@ -293,7 +274,6 @@ pub(super) fn recover(
     if let Some(restored) = restored {
         for (key, mut list) in restored {
             if let Some(owner) = owners.get(&key) {
-                list.restore_edits(page.encounter_loot());
                 list.draft = owner.clone();
                 lists.entry(key).or_insert(list);
             }
@@ -966,14 +946,4 @@ impl List {
             .children(warning.map(reason))
             .children(below.map(reason))
     }
-}
-
-#[test]
-fn a_focused_quantity_in_an_older_draft_supersedes_the_blank_rows_old_count() {
-    let mut saved = serde_json::to_value(LootState::default()).unwrap();
-    saved["editing"] = serde_json::json!([1, 2]);
-    saved["count"] = serde_json::json!([1, "4"]);
-    let mut list: LootState = serde_json::from_value(saved).unwrap();
-    list.restore_edits(&["Roll gems".into(), String::new()]);
-    assert_eq!(list.edits[&1], 4);
 }

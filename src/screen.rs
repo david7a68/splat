@@ -7,7 +7,7 @@
 //! - [`Kind`]: what a tile shows. A new kind is one variant here and one module (its spec in
 //!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
 //!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
-//! - [`file`]: the file's serde types, the lenient load and the built-in DM screen.
+//! - [`file`]: the file's serde types, layout validation and the built-in DM screen.
 //! - [`Tabs`]: the ordered views of a tile. The selected tab is resolved from a local preference.
 //! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
 //! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
@@ -38,7 +38,7 @@ pub use kind::{
     CannotShow, ENTRY, ENTRY_LEAST, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title,
 };
 pub use mode::{Gauge, Ground, Mode, Move, PageMode, ScreenForm};
-pub use pins::{Found, Pin, PinRef, resolve, resolve_at};
+pub use pins::{Found, Pin, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 #[cfg(test)]
 pub(crate) use state::ASKS_FOR_ITS_WAKE;

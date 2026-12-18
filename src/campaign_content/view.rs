@@ -144,15 +144,8 @@ pub struct ReviewRows {
     chosen: Revised<std::collections::BTreeSet<String>>,
 }
 
-/// One change to review, in words: what it is, and what Apply does with it. A move that an
-/// earlier Apply did not finish, and a removal that stopped half way, each say so.
+/// One change to review and what Apply does with it.
 fn review_words(proposal: &splat::character::campaign_package::Proposal) -> String {
-    if proposal.is_holding() {
-        return format!(
-            "{}: finish its removal; a removal stopped half way",
-            proposal.name
-        );
-    }
     let change = match &proposal.change {
         Move::ToPackage(package) => format!("move to {package}"),
         Move::ToCampaign => {
@@ -160,11 +153,7 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
         }
         Move::Forget => "remove; no current entry uses it".to_owned(),
         Move::Unknown => "cannot be checked".to_owned(),
-        Move::Finish { waiting } if waiting.is_empty() => "finish its move".to_owned(),
-        Move::Finish { waiting } => format!(
-            "finish its move; {} must be saved again",
-            crate::design::and_list(waiting)
-        ),
+        Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
     };
     // The DM's word for the kind (the one table, `dm_words`), in the sentence's case:
     // `Hearth Rules (rule group)`, never the file's `rule_group`.
@@ -192,7 +181,7 @@ pub struct ReviewRow {
 }
 
 /// What Apply says about itself (`reconcile_section`'s hint).
-pub const APPLY_HINT: &str = "Sheets follow the change. Package notes get the D&D Beyond ID and keep their words. Old notes go to archives.";
+pub const APPLY_HINT: &str = "Moves update sheets and add D&D Beyond IDs to package notes. Archive unused notes in a separate review.";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -1122,7 +1111,9 @@ impl CampaignContent {
                         words: {
                             let mut words = review_words(proposal);
                             if names[&proposal.name] > 1
-                                && let Some(path) = proposal.removal_path()
+                                && let Some(path) = proposal.removal_path().or_else(|| {
+                                    proposal.review_file.as_ref().map(|(_, path)| path.as_str())
+                                })
                             {
                                 words.push_str(" · ");
                                 words.push_str(path);

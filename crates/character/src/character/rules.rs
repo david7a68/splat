@@ -159,49 +159,6 @@ pub(super) fn shared_source_link(id: Uuid) -> Result<Option<String>, String> {
     )))
 }
 
-/// Paths emitted by the former copying importer that now resolve to the shared catalogue.
-/// `root` is the folder the paths are relative to. Each built-in rule names a possible note,
-/// about two thousand in all, so they are listed only when the rules folder holds a file.
-pub(super) fn retired_shared_paths(
-    record: &EntitySnapshot,
-    root: &std::path::Path,
-) -> Result<Vec<String>, String> {
-    let folder = format!("Definitions/{}", record.definition.splat_id);
-    let mut paths = BTreeSet::new();
-    let rules = root.join(&folder).join("Rules");
-    if std::fs::read_dir(rules).is_ok_and(|mut files| files.next().is_some()) {
-        for key in builtin()?.keys() {
-            paths.insert(format!(
-                "{folder}/Rules/{}.md",
-                reference_id(record, "rule", key)
-            ));
-        }
-    }
-    for item in &record.inventory {
-        if shared_reference(
-            &format!("item:{}", string(&item.definition["definitionKey"])),
-            &item.definition,
-        )?
-        .is_some()
-        {
-            paths.insert(format!(
-                "{folder}/{}.md",
-                reference_id(record, "item", &item.definition_id.to_string())
-            ));
-        }
-    }
-    for spell in &record.character.spells {
-        let source = source_id(&spell["definition"]["id"]);
-        if shared_reference(&format!("spell:{source}"), &spell["definition"])?.is_some() {
-            paths.insert(format!(
-                "{folder}/{}.md",
-                reference_id(record, "spell", &source)
-            ));
-        }
-    }
-    Ok(paths.into_iter().collect())
-}
-
 pub(super) fn fingerprint(source: &Value) -> Pin {
     let keys = [
         "id",
@@ -229,28 +186,35 @@ pub(super) fn fingerprint(source: &Value) -> Pin {
 pub(super) fn coverage(fields: &Value) -> Result<Import, String> {
     serde_json::from_value(fields["splat_import"].clone()).map_err(|e| e.to_string())
 }
-pub(super) fn put_coverage(fields: &mut Value, mut report: Import) -> Result<(), String> {
-    report.version = 2;
-    report.engine_gaps.sort();
-    report.engine_gaps.dedup();
-    report.rule_fingerprint = Some(crate::content::character::rule_fingerprint(
-        &serde_yaml_ng::to_value(&*fields)
-            .map_err(|e| e.to_string())?
-            .as_mapping()
-            .ok_or("Invalid fields")?
-            .clone(),
-    )?);
+pub(super) fn put_coverage(fields: &mut Value, report: Import) -> Result<(), String> {
+    write_coverage(
+        fields,
+        report.gaps,
+        report.engine_gaps,
+        report.required_inputs,
+    )
+}
+/// Bind every report to the mechanics that will appear in the note, including partial imports.
+pub(super) fn write_coverage(
+    fields: &mut Value,
+    gaps: Vec<Gap>,
+    mut engine_gaps: Vec<String>,
+    required_inputs: Vec<Gap>,
+) -> Result<(), String> {
+    engine_gaps.sort();
+    engine_gaps.dedup();
+    let model = serde_yaml_ng::to_value(&*fields).map_err(|e| e.to_string())?;
+    let report = Import {
+        version: Import::VERSION,
+        gaps,
+        engine_gaps,
+        required_inputs,
+        rule_fingerprint: crate::content::character::rule_fingerprint(
+            model.as_mapping().ok_or("Invalid fields")?,
+        )?,
+    };
     fields["splat_import"] = serde_json::to_value(report).map_err(|e| e.to_string())?;
     Ok(())
-}
-fn empty_report() -> Import {
-    Import {
-        version: 2,
-        gaps: vec![],
-        engine_gaps: vec![],
-        required_inputs: vec![],
-        rule_fingerprint: None,
-    }
 }
 /// Write a note from the importer's JSON model, with one blank line around its body. Its maps are
 /// written in sorted key order, as in every build: see [`super::sorted`].
@@ -369,7 +333,6 @@ impl<'a> Rules<'a> {
         let Some(spec) = pinned_conversion(identity, source)? else {
             return Ok(false);
         };
-        let mut report = coverage(fields)?;
         let mut parameters = match &spec.target {
             Target::Builtin(_) => {
                 return Err("Shared source definitions must be referenced, not copied".into());
@@ -381,10 +344,12 @@ impl<'a> Rules<'a> {
         fields["splat_rule"] = json!({"mechanic":implementation,"implementation":implementation,"parameters":parameters});
         fields["splat_requires_mechanics"] = json!([implementation]);
         fields["splat_contracts"] = json!([{"id":implementation,"inputs":{"actor":{"type":"participant","required":true},"selection":{"type":"choice","required":false},"event":{"type":"event","required":false},"targets":{"type":"participant_list","required":false},"source_item":{"type":"item_instance","required":false}},"outputs":["grants","state_changes"],"events":["rule.invoked","rule.completed"],"capabilities":["declarative_rule_parameters","character_grants"]}]);
-        report.engine_gaps.push(implementation);
-        report.gaps.clear();
-        report.required_inputs.extend(spec.required_inputs.clone());
-        put_coverage(fields, report)?;
+        write_coverage(
+            fields,
+            Vec::new(),
+            vec![implementation],
+            spec.required_inputs.clone(),
+        )?;
         Ok(true)
     }
     fn add_source(&mut self, identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
@@ -409,7 +374,7 @@ impl<'a> Rules<'a> {
         }
         let id = reference_id(self.record, "rule", &canonical);
         self.identities.insert(canonical, id);
-        let mut fields = json!({"splat_id":id,"splat_name":spec.name,"splat_kind":"rule","splat_import":empty_report()});
+        let mut fields = json!({"splat_id":id,"splat_name":spec.name,"splat_kind":"rule"});
         self.apply(identity, source, &mut fields)?;
         self.identities.insert(identity.into(), id);
         self.notes.insert(

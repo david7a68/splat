@@ -25,7 +25,9 @@ forms! {
 
 impl SettingsForm {
     pub(crate) fn for_key(key: &str) -> Option<Self> {
-        Self::all().find(|form| super::close::matches_key(form.key(), key))
+        Self::all().find(
+            |form| matches!(form.protection(), Draft(name) if super::close::matches_key(name, key)),
+        )
     }
     pub(super) fn destination(self, protection: Protection) -> CloseWork {
         let tab = self.place();
@@ -40,13 +42,12 @@ impl SettingsForm {
         .link(Link::Settings(self))
     }
 
-    pub(super) fn key(self) -> &'static str {
+    pub(super) fn protection(self) -> Protection {
         match self {
-            Self::CampaignDetails => key::CAMPAIGN_DETAILS,
-            Self::Recording => key::RECORDING,
-            Self::Packages => key::PACKAGE_CHOICES,
-            Self::RunSettings | Self::CombatFolder(_) => key::RUN_SETTINGS,
-            Self::SessionFolder => key::SESSION_FOLDER,
+            Self::CampaignDetails | Self::SessionFolder | Self::CombatFolder(_) => Decision,
+            Self::Recording => Draft(key::RECORDING),
+            Self::Packages => Draft(key::PACKAGE_CHOICES),
+            Self::RunSettings => Draft(key::RUN_SETTINGS),
         }
     }
 
@@ -106,14 +107,7 @@ impl SettingsForm {
         Some(match self {
             Self::Packages => format!("Package selections for {campaign} have unsaved changes."),
             Self::RunSettings => format!("Run settings for {campaign} have unsaved changes."),
-            Self::SessionFolder => {
-                format!("The session folder for {campaign} has unsaved changes.")
-            }
-            Self::CombatFolder(kind) => format!(
-                "The {} for {campaign} has unsaved changes.",
-                kind.label().to_lowercase()
-            ),
-            Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
+            Self::CampaignDetails | Self::SessionFolder | Self::CombatFolder(_) => return None,
             Self::Recording if !app.processing.settings_draft() => return None,
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
         })

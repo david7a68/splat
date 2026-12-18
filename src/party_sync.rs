@@ -367,6 +367,12 @@ fn may_save(path: &std::path::Path, tx: &mpsc::Sender<Event>) -> crate::sheet_wr
     let _ = tx.send(Event::Writer(turn.clone()));
     turn
 }
+fn cached_records(scope: &Scope, tx: &mpsc::Sender<Event>) -> Result<Vec<EntitySnapshot>, String> {
+    crate::hermetic::character_cache()?.load_with(scope.local, &scope.remote, |id, error| {
+        let _ = tx.send(Event::Stored(Stored::Sheet(id.to_owned()), Err(error)));
+        Ok(())
+    })
+}
 /// Saves the campaign copies of cached sheets, each only while this computer has the turn.
 /// A claim that has not settled asks for the saves again later.
 fn save_cached(
@@ -690,8 +696,7 @@ impl Reader {
         let ctx = ctx.waker();
         let gate = self.gate.clone();
         thread::spawn(move || {
-            let result = crate::hermetic::character_cache()
-                .and_then(|c| c.load_all(scope.local, &scope.remote));
+            let result = cached_records(&scope, &tx);
             if let Ok(records) = &result {
                 save_cached(records, &scope.path, &gate, &tx);
             }
@@ -716,10 +721,11 @@ impl Reader {
         let ctx = ctx.waker();
         let gate = self.gate.clone();
         thread::spawn(move || {
-            if let Ok(records) = crate::hermetic::character_cache()
-                .and_then(|c| c.load_all(scope.local, &scope.remote))
-            {
-                save_cached(&records, &scope.path, &gate, &tx);
+            match cached_records(&scope, &tx) {
+                Ok(records) => save_cached(&records, &scope.path, &gate, &tx),
+                Err(error) => {
+                    let _ = tx.send(Event::Stored(Stored::SavedSheets, Err(error)));
+                }
             }
             ctx.request_repaint();
         });

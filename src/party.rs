@@ -263,11 +263,7 @@ impl Party<'_> {
                 }
             }));
         }
-        for words in by_hand
-            .write_warning
-            .iter()
-            .chain(by_hand.delete_error.iter().map(|(_, error)| error))
-        {
+        if let Some((_, words)) = &by_hand.delete_error {
             messages.outcome(FaultMessage::new(&PartyFault::MemberFile(words)));
         }
         if self.party.sync_stopped {

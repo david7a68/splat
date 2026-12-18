@@ -1,17 +1,14 @@
 use super::*;
 use crate::CloseState;
-use splat_content::recovery::{Backup as DirectWrite, Discard};
 use uuid::Uuid;
-/// Only a decision on the current prompt can retire fallback copies. No
-/// approval follows a campaign switch or a change of warnings during Apply.
+
+/// Only the prompt that showed this campaign and these warnings can approve closing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloseReview {
     opening: crate::design::memo::Revision,
-    backups: Vec<Discard>,
     campaign: Option<Uuid>,
     items: Vec<(String, CloseWork)>,
     saved_party: bool,
-    run_warning: Option<String>,
 }
 
 impl CloseReview {
@@ -19,44 +16,15 @@ impl CloseReview {
         let CloseState::Prompt(opening) = app.close_state else {
             return None;
         };
-        let (items, run_warning) = app.close_work();
+        let items = app.unsaved_items();
         let saved_party = app.recovery.campaign_saved()
             && items.iter().any(|(_, work)| work.effect == Effect::Sheet);
-        let backups = items
-            .iter()
-            .filter_map(|(_, work)| {
-                app.recovery
-                    .campaign
-                    .as_ref()?
-                    .drafts
-                    .review(work.fallback(app)?)
-            })
-            .collect();
         Some(Self {
             opening,
-            backups,
             campaign: app.campaigns.active_id(),
             items,
             saved_party,
-            run_warning,
         })
-    }
-
-    pub fn can_keep(&self, app: &Splat) -> bool {
-        !self.backups.is_empty()
-            && self.backups.len()
-                == self
-                    .items
-                    .iter()
-                    .filter(|(_, work)| !(self.saved_party && work.effect == Effect::Sheet))
-                    .count()
-            && app.recovery.campaign_saved()
-    }
-
-    pub fn keep(&self, root: &mut SplatRoot) -> bool {
-        root.checkpoint_for_close();
-        let app = &root.app;
-        !app.campaign_content.applying() && self.current(app) && self.can_keep(app)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -99,7 +67,6 @@ impl CloseReview {
             app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
             return false;
         }
-        app.recovery.discard_failed_writes(&self.backups);
         true
     }
 }
@@ -116,7 +83,6 @@ pub(super) enum Effect {
     Sheet,
     Sync { loses: bool },
     Copy,
-    RunWarning,
     Warning,
 }
 
@@ -238,7 +204,7 @@ impl CloseWork {
 
     fn loses_on_close(&self, saved_party: bool) -> bool {
         match self.effect {
-            Effect::Job | Effect::Inventory | Effect::Action | Effect::RunWarning => false,
+            Effect::Job | Effect::Inventory | Effect::Action => false,
             Effect::Sheet => !saved_party,
             Effect::Sync { loses } => loses,
             Effect::Edit | Effect::Copy | Effect::Warning => true,
@@ -252,14 +218,6 @@ impl CloseWork {
                 matches!(self.protection, Protection::Draft(key) if file.drafts.is_open(key))
             })
     }
-
-    fn fallback(&self, app: &Splat) -> Option<DirectWrite> {
-        match self.protection {
-            Protection::Backup(key) => Some(key),
-            Protection::Reader(..) => self.protection.direct(app).then_some(DirectWrite::World),
-            Protection::Draft(_) | Protection::Decision | Protection::Credential => None,
-        }
-    }
 }
 
 pub(crate) fn resume(root: &mut SplatRoot, work: &CloseWork) {
@@ -270,7 +228,6 @@ pub(crate) fn resume(root: &mut SplatRoot, work: &CloseWork) {
 pub(super) enum Protection {
     Credential,
     Draft(&'static str),
-    Backup(DirectWrite),
     Reader(&'static Reader, uuid::Uuid),
     Decision,
 }
@@ -280,44 +237,26 @@ pub(super) fn matches_key(name: &str, key: &str) -> bool {
 }
 
 impl Protection {
-    fn owns(&self, key: &str) -> bool {
+    /// World and Lookup share one text store. A field or Log line in either
+    /// reader cannot stand in for a missing copy of the note's prose.
+    fn owns(&self, app: &Splat, key: &str) -> bool {
         match self {
             Self::Draft(name) => matches_key(name, key),
-            Self::Reader(reader, _) => matches_key(reader.key, key),
-            Self::Backup(_) | Self::Decision | Self::Credential => false,
-        }
-    }
-
-    fn direct(&self, app: &Splat) -> bool {
-        match self {
-            Self::Reader(reader, id) => app.world_notes.texts().unsaved_at(*id, reader.place),
-            Self::Decision | Self::Draft(_) | Self::Backup(_) | Self::Credential => false,
+            Self::Reader(reader, id) if app.world_notes.texts().unsaved_at(*id, reader.place) => {
+                key == key::WORLD_TEXT
+            }
+            Self::Reader(reader, _) => key == reader.key,
+            Self::Decision | Self::Credential => false,
         }
     }
 }
 
 impl Splat {
     pub(crate) fn unsaved_items(&self) -> Lines {
-        self.close_work().0
-    }
-
-    /// A written file needs no rescue. Show its warning beside any other
-    /// decision without changing the actions that decision offers.
-    fn close_work(&self) -> (Lines, Option<String>) {
         let mut items = self.close_rows().finish();
         items.extend(self.recovery.at_risk.iter().cloned());
         self.check_recovery(&mut items);
-        let warning = self.encounters.run().and_then(|run| run.folder_warning());
-        if items.is_empty()
-            && let Some(words) = warning
-        {
-            items.push((
-                words,
-                CloseWork::page(Page::Run, Protection::Decision).effect(Effect::RunWarning),
-            ));
-            return (items, None);
-        }
-        (items, warning)
+        items
     }
 
     fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
@@ -325,40 +264,42 @@ impl Splat {
             if let Some((error, writing)) = file.failure() {
                 if (file.drafts.changed() || writing)
                     && (file.drafts.open_keys().next().is_none()
-                        || file
-                            .drafts
-                            .open_keys()
-                            .any(|key| !items.iter().any(|(_, work)| work.protection.owns(key))))
+                        || file.drafts.open_keys().any(|key| {
+                            !items
+                                .iter()
+                                .any(|(_, work)| work.protection.owns(self, key))
+                        }))
                     || file.drafts.invalid()
                 {
                     items.push((error.to_owned(), CloseWork::stay(Effect::Warning)));
                 }
                 continue;
             }
-            items.retain(|(_, work)| {
-                let protection = work.protection;
-                protection.direct(self) || !file.drafts.open_keys().any(|key| protection.owns(key))
-            });
+            if file.saved() {
+                items.retain(|(_, work)| {
+                    !file
+                        .drafts
+                        .open_keys()
+                        .any(|key| work.protection.owns(self, key))
+                });
+            }
         }
     }
 }
 
 /// A request to open a draft is always separate from the safe default.
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Keep {
     Stay(&'static str),
     Review(&'static str),
     Edit(&'static str),
 }
 
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Save {
     Copy,
     Edits,
     None,
 }
 
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct ClosePlan {
     pub title: String,
     pub first: CloseWork,
@@ -415,13 +356,6 @@ impl CloseReview {
                 Keep::Review("Review sheet changes"),
                 "Close now",
                 "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
-            )
-        } else if items.len() == 1 && first.effect == Effect::RunWarning {
-            (
-                "Before you close",
-                Keep::Review("Keep running"),
-                "Close now",
-                "",
             )
         } else if only_run_unsaved {
             (
@@ -554,9 +488,6 @@ impl CloseReview {
                 }
             }
             lines.extend(group);
-        }
-        if let Some(warning) = &self.run_warning {
-            lines.push((warning.clone(), None));
         }
         Some(ClosePlan {
             title,
@@ -696,41 +627,5 @@ mod tests {
             !shown.current(&app),
             "a change in the warnings ends the decision"
         );
-
-        // A run warning adds a line to each decision. Compare the whole plan,
-        // including the first editor, its actions and any recovery advice.
-        let mut cases = vec![
-            world_repair(),
-            world_npc(),
-            lookup_npc(),
-            character(),
-            inventory(),
-            sheet_action(),
-            review_sheet(),
-            timeline_file(),
-            encounter(),
-            session(Session::NewTemplate),
-            CloseWork::stay(Effect::Job),
-            CloseWork::stay(Effect::Warning),
-            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: true }),
-            CloseWork::page(Page::Run, Decision).effect(Effect::Sync { loses: false }),
-            CloseWork::page(Page::Run, Decision).effect(Effect::Copy),
-        ];
-        cases.extend(world_readers().map(|reader| reader.destination(Uuid::nil())));
-        let mut editable = library();
-        editable.write.as_mut().unwrap().offered = Rc::new(|_| true);
-        cases.push(editable);
-        for work in cases {
-            shown.items = vec![("Other work.".into(), work)];
-            shown.run_warning = None;
-            let mut expected = shown.plan(&app).unwrap();
-            expected.lines.push(("Folder unconfirmed.".into(), None));
-            shown.run_warning = Some("Folder unconfirmed.".into());
-            assert_eq!(
-                shown.plan(&app).unwrap(),
-                expected,
-                "a fight warning keeps the other choices"
-            );
-        }
     }
 }

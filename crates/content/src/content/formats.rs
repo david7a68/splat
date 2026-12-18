@@ -473,36 +473,37 @@ fn expand_pages(value: &Value) -> Option<Value> {
 /// Patch canonical fields in their original flat property or marked end fence.
 /// This is for model-based copy and repair code. It never renders the note body.
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
-    let original = Entry::parse("note.md", text)?;
-    if super::stat_blocks::owns(
+    let text = crate::normalise_line_endings(text);
+    let original = Entry::parse("note.md", &text)?;
+    if ["campaign", "encounter_group", "encounter"].contains(&original.kind.as_str()) {
+        return super::list_formats::patch(&text, changes);
+    }
+    let roots = if super::stat_blocks::owns(
         &original.kind,
         original.fields.contains_key("splat_character"),
-    ) && changes
-        .iter()
-        .any(|(key, _)| super::stat_blocks::data_roots(&original.kind).contains(key))
-    {
-        let table_changes: Vec<_> = changes
-            .iter()
-            .filter(|(key, _)| super::stat_blocks::data_roots(&original.kind).contains(key))
-            .cloned()
-            .collect();
-        let after = super::stat_blocks::patch(text, &table_changes)?;
-        let others: Vec<_> = changes
-            .iter()
-            .filter(|(key, _)| !super::stat_blocks::data_roots(&original.kind).contains(key))
-            .cloned()
-            .collect();
-        return if others.is_empty() {
-            Ok(after)
-        } else {
-            patch_model(&after, &others)
-        };
-    }
-    if ["campaign", "encounter_group", "encounter"].contains(&original.kind.as_str()) {
-        return super::list_formats::patch(text, changes);
-    }
-    let mut after = text.to_owned();
+    ) {
+        super::stat_blocks::data_roots(&original.kind)
+    } else {
+        &[]
+    };
+    let mut expected = (*original.fields).clone();
     for (key, value) in changes {
+        if let Some(value) = value {
+            expected.insert((*key).into(), value.clone());
+        } else {
+            expected.remove(*key);
+        }
+    }
+    // Facts and their import fingerprint must change together. Read back the complete edit.
+    let edit_table = changes.iter().any(|(key, _)| roots.contains(key));
+    let mut after = text.into_owned();
+    if edit_table {
+        after = super::stat_blocks::patch(&original, after, &mut expected)?;
+    }
+    for (key, value) in changes {
+        if roots.contains(key) {
+            continue;
+        }
         if *key == "splat_world"
             && let Some(world) = value.as_ref().and_then(Value::as_mapping)
         {
@@ -521,10 +522,6 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             continue;
         }
         let direct = format!("<!-- splat:yaml path={key} -->");
-        if *key == "splat_import_moves" && value.is_none() && after.contains(&direct) {
-            remove_moves(&mut after, &direct)?;
-            continue;
-        }
         let payload = "<!-- splat:yaml path=splat_payload -->";
         let direct = fence_value(&after, &direct)?;
         let payload = fence_value(&after, payload)?.filter(|range| {
@@ -562,11 +559,6 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             } else {
                 encoded
             };
-            let encoded = if after.contains("\r\n") {
-                encoded.replace('\n', "\r\n")
-            } else {
-                encoded
-            };
             after.replace_range(start..stop, &encoded);
         } else {
             let flat = value.as_ref().map(|value| {
@@ -577,27 +569,25 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
                 }
             });
             if key.starts_with("splat_") && flat.as_ref().is_some_and(Value::is_mapping) {
-                let newline = if after.contains("\r\n") { "\r\n" } else { "\n" };
                 let encoded =
                     serde_yaml_ng::to_string(flat.as_ref().unwrap()).map_err(|e| e.to_string())?;
                 after = patch_fields(&after, &[(*key, None)])?;
-                after.push_str(&format!("\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n").replace('\n', newline));
+                after.push_str(&format!(
+                    "\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n"
+                ));
                 after = folded_data(&after);
                 continue;
             }
             after = patch_fields(&after, &[(*key, flat)])?;
         }
     }
-    let mut expected = (*original.fields).clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-    }
     let checked = Entry::parse("note.md", &after)?;
-    if *checked.fields != expected || !checked.flags.is_empty() {
+    if edit_table {
+        super::stat_blocks::include_printed_vitals(&original, &checked, &mut expected);
+    }
+    // A repair of individual cells may leave other flagged cells for the DM.
+    let table_only = edit_table && changes.iter().all(|(key, _)| roots.contains(key));
+    if *checked.fields != expected || (!table_only && !checked.flags.is_empty()) {
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)
@@ -625,47 +615,6 @@ pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String
         after = folded_data(&after);
     }
     Ok(after)
-}
-
-/// Only the optional move journal can disappear. Remove its marked block, never
-/// surrounding prose or another field in the same callout.
-fn remove_moves(text: &mut String, marker: &str) -> Result<(), String> {
-    let at = text.find(marker).ok_or("Missing moves marker")?;
-    let mut start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let prefix = &text[start..at];
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    if !matches!(prefix, "" | "> ") || text.matches(marker).count() != 1 {
-        return Err("Cannot identify the moves block. The file was kept.".into());
-    }
-    // Use the reader's code block boundary. A longer closing fence, or trailing
-    // spaces on it, must never take the next paragraph with it.
-    use pulldown_cmark::{Event, Tag};
-    let block = super::markdown::source_events(&text[start..])
-        .find_map(|(event, range)| {
-            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
-        })
-        .ok_or("Missing moves block")?;
-    let before = &text[at + marker.len()..start + block.start];
-    if !before
-        .lines()
-        .all(|line| line.trim().trim_start_matches('>').trim().is_empty())
-    {
-        return Err("Unexpected text before the moves block. The file was kept.".into());
-    }
-    let mut end = start + block.end;
-    end += if text[end..].starts_with("\r\n") {
-        2
-    } else {
-        usize::from(text[end..].starts_with('\n'))
-    };
-    // A block appended by patch_model has its own folded heading and blank line.
-    let heading = format!("{newline}> [!note]- Splat data (edit in Splat){newline}");
-    if prefix == "> " && text[..start].ends_with(&heading) && text[end..].starts_with(newline) {
-        start -= heading.len();
-        end += newline.len();
-    }
-    text.replace_range(start..end, "");
-    Ok(())
 }
 
 fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>>, String> {
@@ -912,18 +861,13 @@ pub(super) fn folded_data(text: &str) -> String {
     } else {
         "Splat data (edit in Splat)"
     };
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut folded = format!("{newline}> [!note]- {title}{newline}");
-    for line in text[title_end..end].trim_matches(['\n', '\r']).lines() {
+    let mut folded = format!("\n> [!note]- {title}\n");
+    for line in text[title_end..end].trim_matches('\n').lines() {
         folded.push_str("> ");
-        folded.push_str(line.trim_end_matches('\r'));
-        folded.push_str(newline);
+        folded.push_str(line);
+        folded.push('\n');
     }
-    format!(
-        "{}{folded}{}",
-        text[..at].strip_suffix('\r').unwrap_or(&text[..at]),
-        &text[end..]
-    )
+    format!("{}{folded}{}", &text[..at], &text[end..])
 }
 
 fn fence_text(raw: &str) -> String {
@@ -1019,12 +963,12 @@ fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
 /// Write a schema-2 note from its model: `fields`, and the `body` below the properties, which can
 /// also hold marked data. The written note must read back to the same model, or nothing is returned.
 pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String> {
-    let entry = super::model::entry(path, body, fields)?;
+    let body = crate::normalise_line_endings(body);
+    let entry = super::model::entry(path, &body, fields)?;
     let kind = entry.kind.as_str();
     if ["campaign", "encounter_group", "encounter"].contains(&kind) {
-        return super::list_formats::write(&entry, fields, body);
+        return super::list_formats::write(&entry, fields, &body);
     }
-    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
     let character = entry.fields.contains_key("splat_character");
     // The stat table holds the data of these roots. Marked data holds what the table cannot.
     let stats = super::stat_blocks::owns(kind, character)
@@ -1081,7 +1025,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
             fences.push_str(&fence(key, value)?);
         }
     }
-    let mut body = body.to_owned();
+    let mut body = body.into_owned();
     if let Some((section, extras)) = &stats {
         for (key, value) in extras {
             fences.push_str(&fence(key, value)?);
@@ -1110,8 +1054,8 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         } else {
             "Splat data"
         };
-        body.push_str(&format!("{newline}## {title}{newline}"));
-        body.push_str(&fences.replace('\n', newline));
+        body.push_str(&format!("\n## {title}\n"));
+        body.push_str(&fences);
     }
     let after = folded_data(&note(fields, changes, &body)?);
     let checked = Entry::parse(path, &after)?;

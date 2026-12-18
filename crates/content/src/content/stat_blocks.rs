@@ -253,7 +253,7 @@ pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
 const PRINTED_BLOCK: &str = "> [!quote]- Printed stat block (not read; edit the table above)";
 
 /// Keep the book's printed header as a record, separate from the editable table.
-pub fn fold_printed_stats(text: &str) -> String {
+pub(super) fn fold_printed_stats(text: &str) -> String {
     let Some(source) =
         Document::new(text).section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
     else {
@@ -306,14 +306,13 @@ pub fn fold_printed_stats(text: &str) -> String {
         }
         offset += raw.len();
     }
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = text.to_owned();
     for range in ranges.into_iter().rev() {
         let quote = text[range.clone()]
             .lines()
-            .map(|line| format!("> {line}{newline}"))
+            .map(|line| format!("> {line}\n"))
             .collect::<String>();
-        out.replace_range(range, &format!("{PRINTED_BLOCK}{newline}{quote}{newline}"));
+        out.replace_range(range, &format!("{PRINTED_BLOCK}\n{quote}\n"));
     }
     out
 }
@@ -1731,48 +1730,29 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
             .then_some(range.end)
         })
         .unwrap_or(if kind == "spell" { 0 } else { text.len() });
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = text.to_owned();
     // An authored spell, like a sheet import, can supply prose directly below
     // its name. A generator or a rewrite can already supply the named section.
-    if kind == "spell"
-        && Document::new(text)
-            .section_at_level(super::spell::DESCRIPTION, Some(HeadingLevel::H2))
-            .is_none()
-    {
-        let start = text.len() - text[at..].trim_start_matches(['\r', '\n']).len();
-        out.insert_str(
-            start,
-            &format!("## {}{newline}{newline}", super::spell::DESCRIPTION),
-        );
+    if kind == "spell" && super::spell::description_section(text).is_none() {
+        let start = text.len() - text[at..].trim_start_matches('\n').len();
+        out.insert_str(start, &format!("## {}\n\n", super::spell::DESCRIPTION));
     }
-    out.insert_str(
-        at,
-        &format!("{newline}{newline}{}", body.replace('\n', newline)),
-    );
+    out.insert_str(at, &format!("\n\n{body}"));
     out
 }
 
 /// Apply a model edit through individual cells, without rendering the saved table.
 /// HP/AC formulas follow their number. A score edit also corrects its printed Mod.
-pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
-    let entry = Entry::parse("note.md", text)?;
+pub(super) fn patch(
+    entry: &Entry,
+    mut after: String,
+    expected: &mut Mapping,
+) -> Result<String, String> {
     let kind = &entry.kind;
-    let mut expected = (*entry.fields).clone();
-    for (key, value) in changes {
-        match value {
-            Some(value) => {
-                expected.insert((*key).into(), value.clone());
-            }
-            None => {
-                expected.remove(*key);
-            }
-        }
-    }
     if kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
             let before = numeric(&entry.fields, key);
-            let after = numeric(&expected, key);
+            let after = numeric(expected, key);
             if before != after
                 && let Some(n) = after
                 && let Some(Value::String(raw)) = expected
@@ -1785,11 +1765,10 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
         }
     }
-    let (rendered, new_extras) = section_and_extras(&expected, kind)?;
+    let (rendered, new_extras) = section_and_extras(expected, kind)?;
     let desired = stat_table(&rendered, kind, headers(kind)).ok_or("Missing stat table")?;
     let (old_rendered, old_extras) = section_and_extras(&entry.fields, kind)?;
     let old = stat_table(&old_rendered, kind, headers(kind)).ok_or("Missing stat table")?;
-    let mut after = text.to_owned();
     for row in &desired.rows {
         let name = &row[0].value;
         let derived_changed = kind == "creature"
@@ -1822,7 +1801,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             let current = actual.as_ref().and_then(|t| t.row_any(&[full, short]));
             let name = current.map_or(short.as_str(), |r| r[0].value.as_str());
             let old_score = numeric(&entry.fields, full);
-            let new_score = numeric(&expected, full);
+            let new_score = numeric(expected, full);
             for column in [1, 2, 3] {
                 let previous = current
                     .and_then(|r| r.get(column))
@@ -1832,7 +1811,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         && previous.and_then(|raw| number(raw, true).ok())
                             != number(&row[2].value, true).ok()
                 } else if column == 3 {
-                    numeric(&entry.fields, save) != numeric(&expected, save)
+                    numeric(&entry.fields, save) != numeric(expected, save)
                 } else {
                     old_score != new_score
                 };
@@ -1864,12 +1843,14 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             after = super::formats::patch_fence(&after, &key, desired)?;
         }
     }
-    let checked = Entry::parse("note.md", &after)?;
-    // A newly set number also supplies its display text. Only these linked,
-    // computed fields may appear as a consequence of the requested cell edit.
-    if kind == "creature" {
+    Ok(after)
+}
+
+/// Setting a number can also supply its printed text. Allow only those linked fields.
+pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &mut Mapping) {
+    if entry.kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
-            if numeric(&entry.fields, key) != numeric(&expected, key)
+            if numeric(&entry.fields, key) != numeric(expected, key)
                 && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
                 && !creature.contains_key(prose)
                 && let Some(value) = val(&checked.fields, "splat_creature", prose)
@@ -1878,10 +1859,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
         }
     }
-    if *checked.fields != expected {
-        return Err("Edit changed another value. The file was kept.".into());
-    }
-    Ok(after)
 }
 fn set_cell(
     text: &str,
@@ -1914,11 +1891,10 @@ fn set_cell(
             Some(pulldown_cmark::HeadingLevel::H2),
         );
     }
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut cells = vec![String::new(); head.len()];
     cells[0] = name.into();
     cells[column] = value.into();
-    let row = format!("| {} |{newline}", cells.join(" | "));
+    let row = format!("| {} |\n", cells.join(" | "));
     let (at, insertion) = if let Some(table) = table {
         // Insert in fixed order. Existing rows and their bytes never move relative
         // to each other. A missing ability table is handled below.
@@ -1951,7 +1927,7 @@ fn set_cell(
         let separator = vec!["---"; head.len()].join(" | ");
         (
             section.range().end,
-            format!("{newline}| {header} |{newline}| {separator} |{newline}{row}{newline}"),
+            format!("\n| {header} |\n| {separator} |\n{row}\n"),
         )
     };
     let mut after = text.to_owned();

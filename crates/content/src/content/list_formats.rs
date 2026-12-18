@@ -725,7 +725,15 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             model.insert("sides".into(), sides);
         }
         encounter_defaults(&mut model);
-        former::read_sides(&mut model, flags);
+        if model
+            .remove("side_rules")
+            .is_some_and(|version| version.as_u64() != Some(1))
+        {
+            flags.push(Flag::new(
+                1,
+                "Unknown side rules. Check the encounter data.".into(),
+            ));
+        }
     }
     let mut rows = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
@@ -762,7 +770,6 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 }
                 let mut overrides =
                     read_changes(&text, at(Column::Name), &visible(at(Column::Note)))?;
-                // A Roster without the Count column counts each row once.
                 let count = read_count(at(Column::Count))?;
                 if group {
                     let creature = reference(at(Column::Creature))?;
@@ -877,10 +884,11 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 )),
             }
         }
-    } else if !group && former::holds(text) {
-        flags.push(former::flag());
     } else {
-        flags.push(Flag::new(1, "Member table not found".into()));
+        flags.push(Flag::new(
+            1,
+            format!("{} table not found", member_section(group)),
+        ));
     }
     model.remove("slots");
     model.remove("members_data");
@@ -1267,17 +1275,13 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
 /// folded, must read back to the same model, or nothing is returned.
 pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<String, String> {
     let (changes, lists, data) = render(&entry.fields)?;
-    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
     let mut after = formats::note(fields, changes, body)?;
-    after.push_str(&lists.replace('\n', newline));
+    after.push_str(&lists);
     if !data.is_empty() {
-        after.push_str(
-            &format!(
-                "\n## Splat data\n\n<!-- splat:yaml path=splat_list_data -->\n\n```yaml\n{}```\n",
-                serde_yaml_ng::to_string(&data).map_err(|e| e.to_string())?
-            )
-            .replace('\n', newline),
-        );
+        after.push_str(&format!(
+            "\n## Splat data\n\n<!-- splat:yaml path=splat_list_data -->\n\n```yaml\n{}```\n",
+            serde_yaml_ng::to_string(&data).map_err(|e| e.to_string())?
+        ));
     }
     let after = formats::folded_data(&after);
     let checked = Entry::parse(&entry.path, &after)?;
@@ -1320,6 +1324,7 @@ fn patch_lists(
     changes: &[(&str, Option<Value>)],
     mut package_order: Option<&mut [usize]>,
 ) -> Result<String, String> {
+    let text = &*crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", text)?;
     let mut expected = (*original.fields).clone();
     for (key, value) in changes {
@@ -1651,10 +1656,7 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
         return Ok(text.into());
     }
     let marker = "<!-- splat:yaml path=splat_list_data -->";
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let encoded = serde_yaml_ng::to_string(data)
-        .map_err(|e| e.to_string())?
-        .replace('\n', newline);
+    let encoded = serde_yaml_ng::to_string(data).map_err(|e| e.to_string())?;
     if let Some(at) = text.find(marker) {
         let open = text[at..].find("```yaml").ok_or("Missing data fence")? + at;
         let start = text[open..].find('\n').ok_or("Missing data line")? + open + 1;
@@ -1668,7 +1670,7 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
         let encoded = if folded {
             encoded
                 .lines()
-                .map(|line| format!("> {line}{newline}"))
+                .map(|line| format!("> {line}\n"))
                 .collect::<String>()
         } else {
             encoded
@@ -1680,7 +1682,7 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
         Ok(text.into())
     } else {
         Ok(formats::folded_data(&format!(
-            "{text}{newline}## Splat data{newline}{newline}{marker}{newline}{newline}```yaml{newline}{encoded}```{newline}"
+            "{text}\n## Splat data\n\n{marker}\n\n```yaml\n{encoded}```\n"
         )))
     }
 }
@@ -1725,6 +1727,7 @@ pub fn write_resolved_except(
     entries: &formats::Readable,
     unresolved: &std::collections::BTreeSet<&str>,
 ) -> Result<String, String> {
+    let text = &*crate::normalise_line_endings(text);
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
@@ -2056,8 +2059,9 @@ pub fn prose(entry: &Entry) -> String {
     body.trim().into()
 }
 pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
-    let entry = Entry::parse("note.md", text)?;
-    let normalized = text.replace("\r\n", "\n");
+    let normalized = crate::normalise_line_endings(text);
+    let notes = crate::normalise_line_endings(notes);
+    let entry = Entry::parse("note.md", &normalized)?;
     let rest = normalized
         .strip_prefix('\u{feff}')
         .unwrap_or(&normalized)
@@ -2071,12 +2075,12 @@ pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
         .map(|r| body[r].to_owned())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let after = format!("{}\n{}\n\n{}", &normalized[..body_at], notes.trim(), owned);
-    Ok(if text.contains("\r\n") {
-        after.replace('\n', "\r\n")
-    } else {
-        after
-    })
+    Ok(format!(
+        "{}\n{}\n\n{}",
+        &normalized[..body_at],
+        notes.trim(),
+        owned
+    ))
 }
 
 /// One line of the package list, as the reader reads it.
@@ -2257,9 +2261,6 @@ pub fn package_section_lines(text: &str) -> Vec<super::layout::Cell> {
         })
         .collect()
 }
-
-#[path = "list_formats_former.rs"]
-pub mod former;
 
 #[cfg(test)]
 mod iter6_b {

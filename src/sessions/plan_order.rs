@@ -350,10 +350,12 @@ impl Sessions {
         };
         // Written, the Undo puts back that write's bytes. Still waiting in the draft that made
         // it, the move leaves that draft. The note's own state reports a failed save.
-        match moves.undo_by(ticket, |moved| match moved.wrote.undo(draft) {
-            Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-            Err(fault) => Err(Box::new((moved.before.clone(), moved.name.clone(), fault))),
-        }) {
+        match moves
+            .undo(&ticket, &key.root)
+            .apply(|moved| match moved.wrote.undo(draft) {
+                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
+                Err(fault) => Err(Box::new((moved.before.clone(), moved.name.clone(), fault))),
+            }) {
             Ok((moved, ())) => self.plan_row_focus = Some(moved.before),
             Err(design::results::ByTicket::Failed(why)) => {
                 let (row, name, fault) = *why;

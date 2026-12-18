@@ -9,27 +9,16 @@ use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 
 #[test]
-fn a_failed_first_campaign_draft_leads_back_to_its_name() {
+fn an_unsubmitted_campaign_name_lasts_for_this_window() {
     let mut shell = Shell::new("campaign-name-at-risk", Seed::Empty);
     shell.block_draft_writes(None);
     shell.type_in("Campaign name", "Salt Road");
     shell.click("Open the Library");
-    shell.press("ctrl-q");
-    assert!(shell.shows_text("The new campaign name or folder is not saved."));
-    assert!(shell.has_text(|line| line.contains("Keep editing opens Add campaign in Settings")));
-    shell.press("escape");
-    assert_eq!(shell.page(), crate::Page::Library);
-    shell.press("ctrl-q enter");
     assert_eq!(
-        shell.page(),
-        crate::Page::Library,
-        "Enter stays with the Library"
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "Salt Road"
     );
-    shell.press("ctrl-q tab enter");
-    assert_eq!(shell.page(), crate::Page::Settings);
-    shell.expect_unclipped("Campaign name");
-    shell.press("ctrl-a ctrl-c");
-    assert_eq!(shell.clipboard_text().as_deref(), Some("Salt Road"));
+    assert!(shell.close_window());
 }
 
 #[test]
@@ -42,20 +31,15 @@ fn keep_a_conflict_until_next_time() {
     shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
     let outside = std::fs::read(&path).unwrap();
     let mine = note_words(&mut shell);
-    shell.press("ctrl-q");
-    let size = shell.size();
-    assert!(shell.click_to_close("Keep draft and close"));
-    let mut shell = shell.restart_after_close(NAME, size);
+    let mut shell = shell.restart(NAME, Exit::Quit);
     shell.show_page(crate::Page::Sessions);
     assert_eq!(note_words(&mut shell), mine);
     assert!(shell.read_app(|app| app.sessions.gv_conflict()));
     assert_eq!(std::fs::read(&path).unwrap(), outside);
-    shell.press("ctrl-q");
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::write(&local, "another copy").unwrap();
-    assert!(!shell.click_to_close("Keep draft and close"));
-    shell.settle();
-    shell.expect_no_target("Keep draft and close", "the reviewed local copy is gone");
+    assert!(!shell.close_window(), "the local copy is gone");
+    shell.expect_unclipped("Keep editing");
     assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
 }
 
@@ -78,30 +62,20 @@ fn close_rechecks_a_hidden_package_draft() {
 }
 
 #[test]
-fn a_session_decision_does_not_cover_a_lost_settings_draft() {
-    for action in ["Keep draft and close", "Close and lose changes"] {
-        let mut shell = Shell::new("settings-at-close", Seed::Campaign);
-        super::pages::sessions::tests::new_session_on_page(&mut shell, "Bridge");
-        shell.update_app(|app| {
-            app.sessions.simulate_conflict();
-            app.processing.set_input(Some("table.mic".into()));
-        });
-        shell.press("ctrl-q");
-        let global = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
-        std::fs::write(&global, "outside").unwrap();
-        assert!(
-            !shell.click_to_close(action),
-            "{action} would lose settings"
-        );
-        shell.settle();
-        shell.click("Keep editing");
-        assert_eq!(shell.page(), crate::Page::Settings, "{action}");
-        assert_eq!(
-            std::fs::read_to_string(global).unwrap(),
-            "outside",
-            "{action}"
-        );
-    }
+fn a_saved_conflict_does_not_cover_a_lost_settings_draft() {
+    let mut shell = Shell::new("settings-at-close", Seed::Campaign);
+    super::pages::sessions::tests::new_session_on_page(&mut shell, "Bridge");
+    shell.update_app(|app| {
+        app.sessions.simulate_conflict();
+        app.processing.set_input(Some("table.mic".into()));
+    });
+    shell.update_and_notify(|root| root.checkpoint());
+    let global = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
+    std::fs::write(&global, "outside").unwrap();
+    assert!(!shell.close_window(), "closing would lose settings");
+    shell.click("Keep editing");
+    assert_eq!(shell.page(), crate::Page::Settings);
+    assert_eq!(std::fs::read_to_string(global).unwrap(), "outside");
 }
 
 #[test]

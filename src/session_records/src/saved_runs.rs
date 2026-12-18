@@ -3,8 +3,8 @@
 //! [`SavedRuns`] holds the rows one list of the run files gave, newest first, and an index of
 //! them. The folder updates just the changed paths. Readers retain their snapshot. A walk
 //! of them goes through [`SavedRuns::iter`], which counts each row (`rows_walked`), and every
-//! question a page asks of them (a run by its id, an encounter's runs, the runs of a save that
-//! names no encounter) is a look-up in the index. [`RunsNow`] puts the open run, the truth of its
+//! question a page asks of them (a run by its id, an encounter's runs) is a look-up in the
+//! index. [`RunsNow`] puts the open run, the truth of its
 //! own file while it is open, over its own row. The Encounters page, the Session plan and the
 //! Timeline all hold this value, so none of them can scan the rows once for each encounter or
 //! for each frame.
@@ -40,7 +40,7 @@ pub struct SavedRuns {
 }
 
 /// All indexes share the order of the disk rows. Inserting a newer save never
-/// shifts another row's key. The label here precedes warnings and relative age.
+/// shifts another row's key. The label here precedes warnings.
 type Order = Arc<(Reverse<u64>, Reverse<Option<u64>>, String, String, PathBuf)>;
 type Positions = OrdSet<Order>;
 type Groups<K> = HashMap<K, Positions>;
@@ -48,19 +48,10 @@ type Groups<K> = HashMap<K, Positions>;
 #[derive(Clone, Default)]
 struct Index {
     unfinished: Positions,
-    all: ByEncounter,
-    playing: ByEncounter,
-    ended: ByEncounter,
-    unfinished_by_name: Groups<String>,
-    unsourced_by_name: Groups<String>,
+    playing: Groups<Uuid>,
+    ended: Groups<Uuid>,
     by_id: Groups<Uuid>,
     by_path: HashMap<PathBuf, Order>,
-}
-
-#[derive(Clone, Default)]
-struct ByEncounter {
-    source: Groups<Uuid>,
-    unsourced: Groups<String>,
 }
 
 /// Insertion and removal must visit exactly the same buckets.
@@ -88,18 +79,6 @@ impl Change<'_> {
             groups.remove(&key);
         }
     }
-
-    fn encounter(
-        &self,
-        groups: &mut ByEncounter,
-        source: Option<Uuid>,
-        name: impl FnOnce() -> String,
-    ) {
-        match source {
-            Some(id) => self.group(&mut groups.source, id),
-            None => self.group(&mut groups.unsourced, name()),
-        }
-    }
 }
 
 impl Index {
@@ -108,30 +87,14 @@ impl Index {
         if let Some(id) = row.id {
             change.group(&mut self.by_id, id);
         }
-        let original = || saved_name(&row.encounter).to_owned();
-        change.encounter(&mut self.all, row.source, || {
-            row.encounter.to_ascii_lowercase()
-        });
         match row.standing {
-            Standing::Ended => change.encounter(&mut self.ended, row.source, original),
+            Standing::Ended => change.group(&mut self.ended, row.source),
             Standing::Unfinished => {
                 change.apply(&mut self.unfinished);
-                change.encounter(&mut self.playing, row.source, || row.encounter.clone());
-                change.group(&mut self.unfinished_by_name, original());
-                if row.source.is_none() {
-                    change.group(&mut self.unsourced_by_name, original());
-                }
+                change.group(&mut self.playing, row.source);
             }
         }
     }
-}
-
-/// The encounter's name as a run saved it: a copy saved under another name keeps the
-/// encounter's before ` · saved `.
-pub fn saved_name(encounter: &str) -> &str {
-    encounter
-        .split_once(" · saved ")
-        .map_or(encounter, |(name, _)| name)
 }
 
 impl SavedRuns {
@@ -144,7 +107,7 @@ impl SavedRuns {
         saved
     }
 
-    /// A newly read file, before relative age and warnings are added.
+    /// A newly read file, before warnings are added.
     pub fn insert(&mut self, row: SavedRunInfo, closed: u64) {
         let key = Arc::new((
             Reverse(closed),
@@ -189,14 +152,6 @@ impl SavedRuns {
 
     pub fn latest(&self) -> u64 {
         self.rows.get_min().map_or(0, |(key, _)| key.0.0)
-    }
-
-    pub fn unfinished_paths(&self) -> impl Iterator<Item = &PathBuf> {
-        self.index
-            .unfinished
-            .iter()
-            .inspect(|_| walked(1))
-            .map(|key| &key.4)
     }
 
     pub fn failed(fault: RunFolderFault) -> Self {
@@ -311,7 +266,7 @@ impl SavedRuns {
     /// and past Setup.
     pub fn keeps_hp(&self, id: Uuid) -> bool {
         self.with_id(id)
-            .any(|run| run.standing == Standing::Unfinished && !run.setup)
+            .any(|run| run.standing == Standing::Unfinished && run.round > 0)
     }
 
     fn at_each<'a>(
@@ -432,96 +387,33 @@ impl<'a> RunsNow<'a> {
         if let Some(open) = self
             .open
             .as_ref()
-            .filter(|open| open.standing == Standing::Unfinished && open.source == Some(source))
+            .filter(|open| open.standing == Standing::Unfinished && open.source == source)
         {
             return Some(open);
         }
-        self.first_beside(self.rows.index.playing.source.get(&source))
+        self.first_beside(self.rows.index.playing.get(&source))
     }
 
-    /// The first unfinished run as they stand of the encounter `id` named `name`: one whose save
-    /// names it, or, for a save that names none, one saved under its name exactly. The second
-    /// look-up visits only saves that name no encounter, under that exact name.
-    pub fn unfinished_for(&self, id: Uuid, name: &str) -> Option<&SavedRunInfo> {
-        let named = |run: &SavedRunInfo| run.source.is_none() && run.encounter == name;
-        if let Some(open) = self.open.as_ref().filter(|open| {
-            open.standing == Standing::Unfinished && (open.source == Some(id) || named(open))
-        }) {
-            return Some(open);
-        }
-        let index = &self.rows.index;
-        let by_source = self.first_beside(index.playing.source.get(&id));
-        let by_name = self.first_beside(index.playing.unsourced.get(name));
-        let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path);
-        match (by_source, by_name) {
-            (Some(one), Some(other)) => Some(if at(other) < at(one) { other } else { one }),
-            (one, other) => one.or(other),
-        }
-    }
-
-    /// The unfinished run of a save that names no encounter, saved under `name` (before
-    /// ` · saved `): the rows first, newest first, then the open run.
-    pub fn unsourced_unfinished(&self, name: &str) -> Option<&SavedRunInfo> {
-        self.first_beside(self.rows.index.unsourced_by_name.get(name))
-            .or_else(|| {
-                self.open.as_ref().filter(|open| {
-                    open.standing == Standing::Unfinished
-                        && open.source.is_none()
-                        && saved_name(&open.encounter) == name
-                })
-            })
-    }
-
-    /// Whether another unfinished run, beside the open one, is of the open run's encounter:
-    /// the one its save names, or, for a save that names none, the one of its saved name.
+    /// Whether another unfinished run came from the open run's encounter.
     pub fn open_has_twin(&self) -> bool {
-        let Some(open) = self.open.as_ref() else {
-            return false;
-        };
-        let index = &self.rows.index;
-        let twins = match open.source {
-            Some(source) => index.playing.source.get(&source),
-            None => index.unfinished_by_name.get(saved_name(&open.encounter)),
-        };
-        self.first_beside(twins).is_some()
+        self.open.as_ref().is_some_and(|open| {
+            self.first_beside(self.rows.index.playing.get(&open.source))
+                .is_some()
+        })
     }
 
-    /// Whether any run as it stands, of any standing, came from the encounter `id` named
-    /// `name`: its save names `id`, or, for a save that names none, its encounter's words are
-    /// `name` in any ASCII case.
-    pub fn any_of(&self, id: Uuid, name: &str) -> bool {
-        let of = |run: &SavedRunInfo| {
-            run.source == Some(id)
-                || (run.source.is_none() && run.encounter.eq_ignore_ascii_case(name))
-        };
-        let index = &self.rows.index;
-        self.open.as_ref().is_some_and(of)
-            || self.first_beside(index.all.source.get(&id)).is_some()
-            || self
-                .first_beside(index.all.unsourced.get(&name.to_ascii_lowercase()))
-                .is_some()
+    pub fn any_of(&self, id: Uuid) -> bool {
+        self.unfinished_of(id).is_some() || self.ended_of(id)
     }
 
     /// Whether an ended run as it stands came from the encounter `source`: its save names it.
     pub fn ended_of(&self, source: Uuid) -> bool {
         self.open
             .as_ref()
-            .is_some_and(|open| open.standing == Standing::Ended && open.source == Some(source))
+            .is_some_and(|open| open.standing == Standing::Ended && open.source == source)
             || self
-                .first_beside(self.rows.index.ended.source.get(&source))
+                .first_beside(self.rows.index.ended.get(&source))
                 .is_some()
-    }
-
-    /// Whether an ended run as it stands, of a save that names no encounter, was saved under
-    /// `name` (before ` · saved `).
-    pub fn ended_unsourced(&self, name: &str) -> bool {
-        self.open.as_ref().is_some_and(|open| {
-            open.standing == Standing::Ended
-                && open.source.is_none()
-                && saved_name(&open.encounter) == name
-        }) || self
-            .first_beside(self.rows.index.ended.unsourced.get(name))
-            .is_some()
     }
 
     /// The run as it stands at `path`: the open run, if it is there, else the row of that file.

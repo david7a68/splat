@@ -284,17 +284,12 @@ mod tests {
         }
     }
     fn run(from: &Template, standing: Standing) -> SavedRunInfo {
-        SavedRunInfo {
-            source: Some(from.id),
-            ..old_run(&from.name, standing)
-        }
-    }
-    /// A save from before runs recorded their encounter.
-    fn old_run(name: &str, standing: Standing) -> SavedRunInfo {
+        let name = &from.name;
         // Each run has its own file, named by its id, as `Run::configure_storage` names it.
         let id = Uuid::new_v4();
         SavedRunInfo {
             id: Some(id),
+            source: from.id,
             ..SavedRunInfo::fixture(format!("{name}/{id}.json"), name, standing)
         }
     }
@@ -315,20 +310,6 @@ mod tests {
             .iter()
             .map(|row| row.template.name.as_str())
             .collect()
-    }
-
-    #[test]
-    fn recovery_copies_keep_their_encounter_without_guessing_between_duplicates() {
-        let mut templates = Templates::new(vec![template("Bridge")]);
-        let saved = old_run("Bridge · saved 03:00:00 (2)", Standing::Unfinished);
-        assert_eq!(templates.of(&saved).unwrap().id, templates[0].id);
-        let mut second = template("Bridge");
-        second.path = "Encounters/Bridge 2.md".into();
-        templates.put(second);
-        assert!(templates.of(&saved).is_none());
-        let mut saved = saved;
-        saved.source = Some(templates[1].id);
-        assert_eq!(templates.of(&saved).unwrap().id, templates[1].id);
     }
 
     #[test]
@@ -511,21 +492,6 @@ mod tests {
         let one = [a];
         let page = arrange(&templates, &one, None, &no_story());
         assert_eq!(page.in_progress_order(), None, "one row has no order");
-    }
-
-    #[test]
-    fn an_old_save_matches_by_name_only_when_one_encounter_has_it() {
-        let single = Templates::new(vec![template("Bridge")]);
-        let runs = [old_run("Bridge", Standing::Unfinished)];
-        let page = arrange(&single, &runs, None, &no_story());
-        assert!(ready_names(&page).is_empty());
-        assert!(single.of(page.in_progress[0]).is_some());
-
-        let twins = Templates::new(vec![template("New encounter"), template("New encounter")]);
-        let runs = [old_run("New encounter", Standing::Unfinished)];
-        let page = arrange(&twins, &runs, None, &no_story());
-        assert_eq!(page.ready.len(), 2, "a shared name proves nothing");
-        assert!(twins.of(page.in_progress[0]).is_none());
     }
 
     #[test]

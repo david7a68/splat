@@ -66,7 +66,7 @@ pub struct Profile {
 
 /// Text the player wrote, or `None` when the field is empty.
 fn words(value: &Value) -> Option<String> {
-    let text = value.as_str()?.replace("\r\n", "\n").replace('\r', "\n");
+    let text = splat_content::normalise_line_endings(value.as_str()?);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }

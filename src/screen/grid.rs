@@ -6,7 +6,7 @@ use super::{Kind, TabId, Tabs, Title};
 /// The grid's columns. A place is always inside them.
 pub const COLUMNS: u16 = 12;
 
-/// The lowest first row a place may have: a file's place below it is brought up to it.
+/// The lowest first row a place may have.
 const LAST_ROW: u32 = 9_999;
 /// The most rows one tile may span.
 const MOST_ROWS: u32 = 99;
@@ -40,7 +40,7 @@ impl Place {
         inside.then_some(Self { col, row, span })
     }
 
-    /// A file's place, brought inside the 12 columns and up to `least` (the lenient load): a span
+    /// A drag preview, brought inside the 12 columns and up to `least`: a span
     /// wider than the grid is cut to it, a column past the edge moves left, a span under the
     /// kind's least grows to it.
     pub fn inside(col: i64, row: i64, cols: i64, rows: i64, least: Span) -> Self {
@@ -79,11 +79,6 @@ impl Place {
             && self.row < other.end_row()
             && other.row < self.end_row()
     }
-
-    /// The same columns and span, from row `row`.
-    fn at_row(self, row: u32) -> Self {
-        Self { row, ..self }
-    }
 }
 
 /// A grid's id in the file: the grid shown is kept by it (UI state).
@@ -99,8 +94,7 @@ pub struct GridId(pub String);
 pub struct TileId(pub String);
 
 /// One tile: its id, its place, what it shows, and the fields of it that this Splat does not
-/// know (a newer Splat wrote them), kept through every write. What the file said for it, word
-/// for word, is the DM screen's (`file::FileSaid`), not the tile's.
+/// know, kept through every write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub id: TileId,
@@ -290,6 +284,9 @@ impl Grid {
         kind: Kind,
     ) -> Result<TabId, super::Why> {
         self.edit_tabs(id, |tabs| {
+            if tabs.get(&tab).is_some() {
+                return Err(super::Why::Grid(Refused::SameId));
+            }
             match &kind {
                 Kind::Lookup if tabs.has_lookup() => {
                     return Err(super::Why::Grid(Refused::SecondLookup));
@@ -374,23 +371,6 @@ impl Grid {
             }
         }
         Some(best.unwrap_or(tile.place))
-    }
-
-    /// The first free rows at `place`'s columns and span, from its own row down: where a tile
-    /// that shares a cell with an earlier one goes on load.
-    pub fn free_below(&self, place: Place) -> Place {
-        let mut at = place;
-        // Each step moves under one tile that is in the way, so it ends within the tiles' count.
-        while let Some(blocking) = self
-            .tiles
-            .iter()
-            .filter(|tile| tile.place.overlaps(at))
-            .map(|tile| tile.place.end_row())
-            .max()
-        {
-            at = at.at_row(blocking);
-        }
-        at
     }
 
     /// The one way a grid's tiles change: the change is made whole, or refused with nothing

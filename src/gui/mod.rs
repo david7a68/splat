@@ -1364,7 +1364,6 @@ impl Render for SplatRoot {
             // pointer parked on it (`Sessions::banner`).
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
-            .children(self.save_notices(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);

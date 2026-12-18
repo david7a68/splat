@@ -93,6 +93,10 @@ pub(crate) struct File {
 }
 
 impl File {
+    pub(crate) fn saved(&self) -> bool {
+        self.failure().is_none() && self.writing.is_none() && !self.drafts.changed()
+    }
+
     pub(crate) fn at_risk(&self) -> bool {
         self.failure().is_some() && self.drafts.changed()
     }
@@ -223,7 +227,7 @@ impl File {
             Write {
                 receipt,
                 baseline: match result {
-                    Written::Done(_) | Written::Unsynced(..) => Some(bytes),
+                    Written::Done(_) => Some(bytes),
                     _ => before,
                 },
                 error: result.words(&path),
@@ -274,27 +278,13 @@ impl Recovery {
     }
 
     pub fn campaign_saved(&self) -> bool {
-        self.campaign.as_ref().is_some_and(|file| {
-            file.failure().is_none() && file.writing.is_none() && !file.drafts.changed()
-        })
+        self.campaign.as_ref().is_some_and(File::saved)
     }
 
     pub fn would_lose_campaign(&self) -> bool {
         self.campaign
             .as_ref()
             .is_some_and(|f| f.drafts.changed() || f.drafts.invalid())
-    }
-
-    /// The close prompt lists direct writes still awaiting a decision. End
-    /// only their fallback copies. Successfully kept forms stay recoverable.
-    pub fn discard_failed_writes(&mut self, backups: &[splat_content::recovery::Discard]) {
-        let Some(file) = &mut self.campaign else {
-            return;
-        };
-        for backup in backups {
-            file.drafts.discard(backup);
-        }
-        file.save(None);
     }
 
     pub fn finish_writes(&mut self, wait: bool) {
@@ -517,8 +507,15 @@ mod tests {
         let b = Some(Uuid::from_u128(2));
         let mut file = File::read(&store, a).unwrap();
         let editor = Editor::default();
-        let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_FOLDER);
+        let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
+        let incomplete = serde_json::json!([Uuid::from_u128(3), "Note.md", {
+            "source": "original", "displaced": false, "words": "keep these words"
+        }]);
+        file.drafts
+            .claim::<serde_json::Value>(&editor, Kind::SESSION_NOTE)
+            .0
+            .update(&mut file.drafts, &incomplete);
         first(&mut file.drafts)
             .0
             .update(&mut file.drafts, "first draft");
@@ -534,7 +531,7 @@ mod tests {
         first(drafts).0.unchanged(drafts);
         drafts.finish();
         assert!(!window.follow(&store, Some(&campaign)));
-        assert!(window.drafts_mut().unwrap().is_open(key::SESSION_FOLDER));
+        assert!(window.drafts_mut().unwrap().is_open(key::SESSION_SCENES));
         campaign.path = dir.path().join("moved");
         assert!(window.follow(&store, Some(&campaign)));
         let mut reopened = window.campaign.unwrap();
@@ -546,13 +543,14 @@ mod tests {
         // A bad entry must survive another editor's successful write. That
         // success cannot clear the warning or turn the bad entry into a default.
         let mut mixed = File::read(&store, a).unwrap();
-        assert!(
-            mixed
-                .drafts
-                .claim::<u32>(&editor, Kind::SESSION_FOLDER)
-                .1
-                .is_none()
-        );
+        let (note, work) = mixed
+            .drafts
+            .claim::<(Uuid, PathBuf, splat_content_ui::note_draft::Backup)>(
+                &editor,
+                Kind::SESSION_NOTE,
+            );
+        assert!(work.is_none());
+        note.resolved(&mut mixed.drafts);
         mixed
             .drafts
             .claim::<String>(&editor, Kind::WORLD_NPC)
@@ -561,6 +559,13 @@ mod tests {
         mixed.save(None);
         assert!(mixed.failure().is_some());
         let mut intact = File::read(&store, a).unwrap();
+        assert_eq!(
+            intact
+                .drafts
+                .claim::<serde_json::Value>(&editor, Kind::SESSION_NOTE)
+                .1,
+            Some(incomplete)
+        );
         assert_eq!(
             intact
                 .drafts

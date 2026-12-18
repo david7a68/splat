@@ -257,7 +257,6 @@ struct TrackerView {
 struct ActionView {
     label: String,
     width: Pixels,
-    marked: bool,
     asks: bool,
 }
 
@@ -313,7 +312,6 @@ fn build_layout(trackers: &Trackers, revision: Revision, window: &Window) -> Lai
                     };
                 }
             };
-            let labels = def.repeated_labels();
             if let Some(end) = def.goal {
                 goal =
                     goal.max(measure::width(window, Type::Small, &format!("/ {end}")).ceil() + XS);
@@ -330,22 +328,16 @@ fn build_layout(trackers: &Trackers, revision: Revision, window: &Window) -> Lai
                     .quick
                     .iter()
                     .map(|quick| {
-                        let marked = labels.contains(quick.label.as_str());
                         let asks = quick.asks();
                         let label = crate::trackers::ActionRef::of(&tracker.key, None, quick)
-                            .button_words(marked, asks);
+                            .button_words(asks);
                         let width = if asks {
                             measure::amount_slot(window, &label)
                         } else {
                             measure::width(window, Type::Body, &label).ceil()
                                 + (M + FOCUS_WIDTH) * 2.0
                         };
-                        ActionView {
-                            label,
-                            width,
-                            marked,
-                            asks,
-                        }
+                        ActionView { label, width, asks }
                     })
                     .collect(),
             }
@@ -1299,20 +1291,13 @@ fn tracker_lines(
             .flex_1()
             .min_w_0();
         // The value is a button: a press opens its field in its place, with the value in it.
-        // A line that `per` names twice draws the field once, on its first line.
         let this_line = TrackerLine {
             tracker: tracker.key.clone(),
             line: words.instance.clone(),
         };
-        let value_id = ElementId::Name(
-            format!(
-                "trackers-value-{key}-{}-{}",
-                words.instance.as_deref().unwrap_or(""),
-                words.twin
-            )
-            .into(),
-        );
-        let asking = controls.asking.filter(|_| words.twin == 0);
+        let line = words.instance.as_deref().unwrap_or("");
+        let value_id = ElementId::Name(format!("trackers-value-{key}-{line}").into());
+        let asking = controls.asking;
         let setting =
             asking.filter(|ask| matches!(ask.asked, Asked::Value(line) if line == &this_line));
         // The same group can have a value in more than one tracker.
@@ -1364,50 +1349,45 @@ fn tracker_lines(
             kit::focus::stop(button, value_id, Some(focus), kit::focus::Ring::Edge)
                 .into_any_element()
         };
-        let actions = words.actions.iter().map(|(at, action, effects)| {
-            // A line that `per` names twice draws the field once, on its first line.
-            let here = asking.filter(|ask| ask.asked.amount() == Some(action));
-            let id = ElementId::Name(
-                format!(
-                    "trackers-action-{key}-{}-{}-{at}",
-                    words.instance.as_deref().unwrap_or(""),
-                    words.twin
-                )
-                .into(),
-            );
-            let shown = &tracker.actions[*at];
-            let width = shown.width;
-            if let Some(ask) = here {
-                let field = number_field(id, ask, controls.focus, cx);
-                return amount_in_place(
-                    window,
-                    &action.label,
-                    field,
-                    width,
-                    ask.invalid,
-                    controls.focus,
-                );
-            }
-            let by = asker.clone();
-            let action = action.clone();
-            // Keep keyboard focus with the action if an edit reorders the buttons.
-            let focus_id =
-                ElementId::Name(format!("trackers-quick-{note}-{}-{action:?}", words.twin).into());
-            let handle = controls.keyboard.control(&focus_id, window, cx);
-            let button = kit::Button::secondary(id, shown.label.clone())
-                .track(&handle)
-                .name(action.button_words(shown.marked, shown.asks))
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.pages.trackers.hold.press();
-                    root.app.trackers.press_quick(&action, by.clone());
-                }));
-            let button = match effects {
-                Some(words) => button.hint(words.clone()),
-                None => button,
-            };
-            quick_button(button, Some(width))
-        });
+        let actions = words
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(at, (action, effects))| {
+                let here = asking.filter(|ask| ask.asked.amount() == Some(action));
+                let id = ElementId::Name(format!("trackers-action-{key}-{line}-{at}").into());
+                let shown = &tracker.actions[at];
+                let width = shown.width;
+                if let Some(ask) = here {
+                    let field = number_field(id, ask, controls.focus, cx);
+                    return amount_in_place(
+                        window,
+                        &action.label,
+                        field,
+                        width,
+                        ask.invalid,
+                        controls.focus,
+                    );
+                }
+                let by = asker.clone();
+                let action = action.clone();
+                // Keep keyboard focus with the action if an edit reorders the buttons.
+                let focus_id = ElementId::Name(format!("trackers-quick-{note}-{action:?}").into());
+                let handle = controls.keyboard.control(&focus_id, window, cx);
+                let button = kit::Button::secondary(id, shown.label.clone())
+                    .track(&handle)
+                    .name(action.button_words(shown.asks))
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.pages.trackers.hold.press();
+                        root.app.trackers.press_quick(&action, by.clone());
+                    }));
+                let button = match effects {
+                    Some(words) => button.hint(words.clone()),
+                    None => button,
+                };
+                quick_button(button, Some(width))
+            });
         let row = kit::h_flex()
             .gap(S)
             .pl(indent)
@@ -1432,9 +1412,6 @@ fn tracker_lines(
                     .gap_y(XS)
                     .children(actions),
             );
-        }
-        if let Some(fault) = &words.fault {
-            block = block.child(div().pl(indent).child(fault_message(fault, true)));
         }
     }
     block

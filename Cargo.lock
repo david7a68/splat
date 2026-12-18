@@ -6770,7 +6770,6 @@ dependencies = [
  "splat-execution",
  "tempfile",
  "uuid",
- "walkdir",
 ]
 
 [[package]]

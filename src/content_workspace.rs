@@ -112,20 +112,14 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
         crate::design::Tone::Warning
     }
 }
-pub fn package_manifest_path(module: &Module) -> String {
-    match content::read_folder(&module.path) {
-        Ok(folder) => manifest_path_in(&folder, module),
-        Err(_) => "Package.md".into(),
-    }
-}
 
-/// [`package_manifest_path`] in a folder already read.
+/// Follow a manifest moved by hand. A missing manifest always gets the standard path.
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
     if let Some(entry) = folder.entries.iter().find(|entry| entry.kind == "package") {
         return entry.path.clone();
     }
     for error in &folder.errors {
-        if matches!(error.path.as_str(), "Package.md" | "Module.md")
+        if error.path == "Package.md"
             || folder
                 .text(&error.path)
                 .map(str::to_owned)
@@ -138,40 +132,26 @@ pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> Str
             return error.path.clone();
         }
     }
-    // A name alone does not make a plain README a manifest. Empty files and
-    // files with front matter or Splat fields remain repair candidates.
-    for path in ["Package.md", "Module.md"] {
-        let full = module.path.join(path);
-        if full.exists() && !plain_package_readme(&full) {
-            return path.into();
-        }
-    }
-    ["Package.md", "Module.md"]
-        .into_iter()
-        .find(|path| !module.path.join(path).exists())
-        .unwrap_or("Package.md")
-        .into()
+    "Package.md".into()
 }
 
 /// Plain prose belongs to the DM, even when its file has a manifest name. Front matter starts
 /// the file, as the content reader requires; a `---` divider or heading underline later in the
 /// prose does not make the file a manifest.
-fn plain_package_readme(path: &Path) -> bool {
-    fs::read_to_string(path).is_ok_and(|text| {
-        let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-        let front_matter = text.starts_with("---\n") || text.trim_end() == "---";
-        !text.trim().is_empty()
-            && !front_matter
-            && !text
-                .lines()
-                .any(|line| line.trim_start().starts_with("splat_"))
-    })
+fn plain_package_readme(text: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
+    !text.trim().is_empty()
+        && text.lines().next() != Some("---")
+        && text.trim_end() != "---"
+        && !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("splat_"))
 }
 
 /// Whether this path holds a manifest candidate, rather than a plain README.
 pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     let full = module.path.join(path);
-    full.exists() && !plain_package_readme(&full)
+    full.exists() && !fs::read_to_string(full).is_ok_and(|text| plain_package_readme(&text))
 }
 
 /// The active campaign and registration list for this frame. All file
@@ -469,18 +449,14 @@ impl PackageCopy {
         })
     }
 
-    pub fn warning(&self) -> Option<&str> {
-        self.edits.act().warning()
-    }
-
-    pub fn undo(&self) -> Result<Option<String>, String> {
+    pub fn undo(&self) -> Result<(), String> {
         self.edits.undo_batch(false)
     }
 
     pub fn roll_back(&self, error: String) -> String {
         match self.undo() {
-            Ok(None) => error,
-            Ok(Some(words)) | Err(words) => format!("{error} {words}"),
+            Ok(()) => error,
+            Err(words) => format!("{error} {words}"),
         }
     }
 
@@ -656,11 +632,11 @@ impl ContentEdits {
         Ok(Self { files: names, act })
     }
 
-    pub fn undo(&self) -> Result<Option<String>, String> {
+    pub fn undo(&self) -> Result<(), String> {
         self.undo_batch(true)
     }
 
-    fn undo_batch(&self, check_writable: bool) -> Result<Option<String>, String> {
+    fn undo_batch(&self, check_writable: bool) -> Result<(), String> {
         for (root, path) in &self.files {
             let file = note_path(root, path)?;
             if check_writable {
@@ -702,24 +678,26 @@ impl ManifestWrite {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn write(module: &Module) -> Result<Self, String> {
-        let path = package_manifest_path(module);
+        let folder = content::read_folder(&module.path)?;
+        let path = manifest_path_in(&folder, module);
         let replace = manifest_file_exists(module, &path);
         Self::write_as(module, &path, replace)
     }
 
     pub fn write_as(module: &Module, expected_path: &str, replace: bool) -> Result<Self, String> {
         let catalogue = Catalogue::load(std::slice::from_ref(module), None)?;
-        if !catalogue.manifest_problems.contains_key(&module.id) {
-            return Err(format!(
-                "{} is valid. No repair is needed.",
-                package_manifest_path(module)
-            ));
-        }
         let manifest = &catalogue
             .entries
             .get(&module.id)
             .ok_or("Package details are unavailable.")?
             .entry;
+        let relative = manifest.path.as_str();
+        if !catalogue.manifest_problems.contains_key(&module.id) {
+            return Err(format!("{relative} is valid. No repair is needed."));
+        }
+        if relative != expected_path {
+            return Err("The package files changed. Reload before writing the manifest.".into());
+        }
         let namespace = manifest
             .fields
             .get("splat_namespace")
@@ -729,15 +707,16 @@ impl ManifestWrite {
             &note_text(&module.name, "package", Some(namespace)),
             &[("splat_id", Some(module.id.to_string().into()))],
         )?;
-        let relative = package_manifest_path(module);
-        if relative != expected_path {
-            return Err("The package files changed. Reload before writing the manifest.".into());
-        }
-        let path = module.path.join(&relative);
-        if plain_package_readme(&path) {
-            return Err("Package.md and Module.md already contain notes. Move one note before writing the manifest again.".into());
-        }
+        let path = module.path.join(relative);
         let before = match fs::read_to_string(&path) {
+            Ok(text)
+                if plain_package_readme(&text)
+                    || Entry::parse(relative, &text).is_ok_and(|entry| entry.kind != "package") =>
+            {
+                return Err(format!(
+                    "{relative} holds another note. Move it before writing the manifest again."
+                ));
+            }
             Ok(text) => Some(text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(splat_content::file_fault::on_read(&path)(error)),
@@ -745,7 +724,7 @@ impl ManifestWrite {
         if before.is_some() != replace {
             return Err("The package files changed. Reload before writing the manifest.".into());
         }
-        Self::save(&module.path, &relative, before.as_deref(), &after)
+        Self::save(&module.path, relative, before.as_deref(), &after)
     }
     pub fn path(&self) -> &str {
         &self.path
@@ -777,13 +756,12 @@ impl ManifestWrite {
     pub fn path_changed(&self) -> bool {
         crate::library::note_path_changed(&self.root, &self.path)
     }
-    pub fn undo(&self) -> Result<(PathBuf, Option<String>), String> {
+    pub fn undo(&self) -> Result<PathBuf, String> {
         note_path(&self.root, &self.path)?;
-        let warning = self
-            .write
+        self.write
             .act()
             .undo_with(|_, _| FileAction::Manifest(&self.path))?;
-        Ok((self.root.clone(), warning))
+        Ok(self.root.clone())
     }
 }
 
@@ -802,7 +780,6 @@ pub fn use_in_campaign(
 pub struct PackageChoice {
     pub before: Vec<PackageSelection>,
     pub after: Vec<PackageSelection>,
-    pub write: Wrote,
 }
 
 impl Campaigns {
@@ -858,13 +835,9 @@ impl Campaigns {
     ) -> Result<PackageChoice, String> {
         let (mut document, module) = self.choice_document(owner, package)?;
         let before = document.selections.clone();
-        let write = add_choice(&mut document, module.id, &module.name, None)?;
+        add_choice(&mut document, module.id, &module.name, None)?;
         let after = selections_in(&document.path, &document.text)?;
-        Ok(PackageChoice {
-            before,
-            after,
-            write,
-        })
+        Ok(PackageChoice { before, after })
     }
 
     fn choice_document(
@@ -1823,7 +1796,7 @@ impl Catalogue {
         let folders = modules
             .iter()
             .map(|module| content::read_folder(&module.path))
-            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
+            .chain(campaign.map(|campaign| content::read_folder(&campaign.path)))
             .collect();
         Self::from_folders(modules, campaign, folders)
     }
@@ -2499,28 +2472,6 @@ impl Closure {
     }
 }
 
-/// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
-/// spell or encounter with a former layout (`splat_campaign::former`), then
-/// reads the folder again after a conversion or refusal. A note that does not convert stays as it is, a
-/// wrong file that its own flag names.
-pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {
-    finish_campaign_read(root, content::read_folder(root)?)
-}
-
-fn finish_campaign_read(
-    root: &Path,
-    folder: Arc<content::Folder>,
-) -> Result<Arc<content::Folder>, String> {
-    let converted = splat_campaign::former::convert(root, &folder);
-    // Another page may have converted the file first, so even a refused
-    // write can mean this reading still has the old layout.
-    if converted.changed > 0 || !converted.kept.is_empty() {
-        content::read_folder(root)
-    } else {
-        Ok(folder)
-    }
-}
-
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
     let folder = content::read_folder(root)?;
     campaign_manifest_in(&folder, expected)
@@ -2728,11 +2679,7 @@ impl CampaignDocument {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_metadata(campaign: &Campaign, previous: Option<&Campaign>) -> Result<(), String> {
-        use crate::file_batch::Applied;
-        match crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]) {
-            Applied::Done | Applied::Unsynced(_) => Ok(()),
-            Applied::Refused(words) | Applied::NeedsRepair(words) => Err(words),
-        }
+        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]).done()
     }
 
     pub(crate) fn metadata_change(
@@ -3052,7 +2999,7 @@ impl CampaignDocument {
     }
 
     /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
-    pub fn save_wrote(&mut self) -> Result<Wrote, String> {
+    fn save_wrote(&mut self) -> Result<Wrote, String> {
         let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
             old.retain(|s| !self.unresolved.contains(s));
             narrows(&old, &self.selections)
@@ -3157,7 +3104,6 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     };
     for error in &folder.errors {
         if error.path == file
-            || (!private && error.path == "Module.md")
             || folder.known(&error.path).is_some_and(owner)
             || folder.text(&error.path).and_then(note_id) == Some(id)
         {
@@ -3187,14 +3133,14 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
 /// it.
 pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
     let new_id = crate::hermetic::new_uuid();
-    let normalized = source_text.replace("\r\n", "\n");
+    let normalized = splat_content::normalise_line_endings(source_text);
     // A were-creature's curse makes more of this creature, and the copy's makes more of the
     // copy. Prose that only names the original keeps its words.
     let normalized = if let Some((generated, tail)) =
         normalized.rsplit_once("\n<!-- splat-generated-sha256:")
         && let Some((_, notes)) = tail.split_once(" -->\n")
     {
-        format!("{generated}{notes}")
+        format!("{generated}{notes}").into()
     } else {
         normalized
     };
@@ -3827,7 +3773,7 @@ mod tests {
     fn changed_package_id_keeps_entries_and_repairs_the_actual_manifest() {
         let temp = tempfile::tempdir().unwrap();
         let manifest = note_text("Marches", "package", Some("marches"));
-        fs::write(temp.path().join("Module.md"), &manifest).unwrap();
+        fs::write(temp.path().join("Marches.md"), &manifest).unwrap();
         let module = crate::library::local_module(temp.path()).unwrap();
         let wolf = note_text("Wolf", "creature", None);
         let wolf_id = note_id(&wolf).unwrap();
@@ -3837,7 +3783,7 @@ mod tests {
             &[("splat_id", Some(Uuid::new_v4().to_string().into()))],
         )
         .unwrap();
-        fs::write(temp.path().join("Module.md"), &changed).unwrap();
+        fs::write(temp.path().join("Marches.md"), &changed).unwrap();
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert!(catalogue.entries.contains_key(&wolf_id));
         assert!(catalogue.manifest_problems[&module.id].contains("another identity"));
@@ -3856,7 +3802,7 @@ mod tests {
         assert!(!temp.path().join("Package.md").exists());
         repair.undo().unwrap();
         assert_eq!(
-            fs::read_to_string(temp.path().join("Module.md")).unwrap(),
+            fs::read_to_string(temp.path().join("Marches.md")).unwrap(),
             changed
         );
         assert_eq!(
@@ -4084,7 +4030,7 @@ mod tests {
         let folder = temp.path().join("package");
         fs::create_dir(&folder).unwrap();
         fs::write(
-            folder.join("Module.md"),
+            folder.join("Marches.md"),
             note_text("Test", "package", Some("test")),
         )
         .unwrap();
@@ -4095,9 +4041,9 @@ mod tests {
         )
         .unwrap();
         fs::write(module.path.join("Wolf.md"), wolf).unwrap();
-        let valid = fs::read_to_string(module.path.join("Module.md")).unwrap();
+        let valid = fs::read_to_string(module.path.join("Marches.md")).unwrap();
         fs::rename(
-            module.path.join("Module.md"),
+            module.path.join("Marches.md"),
             module.path.join("Package.md"),
         )
         .unwrap();
@@ -4302,57 +4248,6 @@ mod tests {
     fn campaign(path: &std::path::Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", path);
         with_document(campaign)
-    }
-
-    #[test]
-    fn concurrent_campaign_reads_both_see_the_converted_roster() {
-        let (dir, _) = temp_campaign(campaign);
-        let path = "Bridge.md";
-        let old = format!(
-            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n\
-             ## Roster\n\n| Side | Creature | Name | Changes | Note |\n\
-             | --- | --- | --- | --- | --- |\n| enemies | [[Rook]] | | | |\n",
-            Uuid::new_v4()
-        );
-        fs::write(dir.path().join(path), old).unwrap();
-        let spell = include_str!("../tests/fixtures/writer/spell.md");
-        let former_spell = spell.replace("## Description\n\n", "");
-        let changed_spell = former_spell.replace("000000000001", "000000000002");
-        fs::write(dir.path().join("Glow.md"), &former_spell).unwrap();
-        fs::write(dir.path().join("Flame.md"), &changed_spell).unwrap();
-        // Both loaders read the old file before the first finishes converting it.
-        let pending = content::read_folder(dir.path()).unwrap();
-        let first = read_campaign_folder(dir.path()).unwrap();
-        let second = finish_campaign_read(dir.path(), pending).unwrap();
-        assert!(
-            first
-                .text(path)
-                .unwrap()
-                .contains("| enemies | 1 | [[Rook]]")
-        );
-        assert_eq!(second.text(path), first.text(path));
-        assert_eq!(first.text("Glow.md"), Some(spell));
-        assert_eq!(second.text("Glow.md"), Some(spell));
-        // A sync has put the old spell back, with a change. The outstanding
-        // conversion must refuse it. A fresh load keeps the words and upgrades it.
-        let before = content::read_folder(dir.path()).unwrap();
-        fs::write(dir.path().join("Flame.md"), &changed_spell).unwrap();
-        let waiting = content::read_folder(dir.path()).unwrap();
-        let outside = changed_spell.replace("Keep this prose.", "My new words.");
-        fs::write(dir.path().join("Flame.md"), &outside).unwrap();
-        let refused = splat_campaign::former::convert(dir.path(), &waiting);
-        assert_eq!(refused.changed, 0);
-        assert_eq!(refused.kept[0].0, "Flame.md");
-        assert_eq!(
-            fs::read_to_string(dir.path().join("Flame.md")).unwrap(),
-            outside
-        );
-        let fresh = read_campaign_folder(dir.path()).unwrap();
-        assert_eq!(fresh.text("Glow.md"), before.text("Glow.md"));
-        assert_eq!(
-            fresh.note("Flame.md").unwrap().spell().unwrap().description,
-            "My new words."
-        );
     }
 
     #[test]
@@ -4936,10 +4831,10 @@ mod tests {
             ],
         )
         .unwrap();
-        assert!(patched.contains("# owner comment\r\n"));
-        assert!(patched.contains("tags: [one, two] # keep\r\n"));
-        assert!(patched.contains("custom: |\r\n  Keep this text\r\n"));
-        assert!(patched.ends_with("---\r\n# Body\r\nUnchanged.\r\n"));
+        assert!(patched.contains("# owner comment\n"));
+        assert!(patched.contains("tags: [one, two] # keep\n"));
+        assert!(patched.contains("custom: |\n  Keep this text\n"));
+        assert!(patched.ends_with("---\n# Body\nUnchanged.\n"));
         assert!(!patched.contains("old:module"));
     }
     #[test]
@@ -5979,7 +5874,7 @@ impl Made {
         }
     }
 
-    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
+    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<(), String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
         self.act
@@ -6048,9 +5943,8 @@ impl Made {
     }
 
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
-    /// bytes back, while each file holds what it wrote; else nothing changes. `Ok(Some(words))`:
-    /// done, but a folder was not confirmed. `Err`: why nothing changed, in words.
-    pub fn undo(&self, campaigns: &Campaigns) -> Result<Option<String>, MadeRefusal> {
+    /// bytes back, while each file holds what it wrote.
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), MadeRefusal> {
         use MadeRefusal::{Changed, Retry};
         if !self.belongs_to(campaigns) {
             return Err(Retry("The campaign changed. Nothing was undone.".into()));
@@ -6065,15 +5959,23 @@ impl Made {
             })
             .map_err(Retry)?;
         }
-        if let crate::file_batch::FileState::Changed(path, reason) = self.act.file_state() {
-            return Err(Changed(reason.explain(path, FileAction::UndoCreation)));
-        }
         if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice().map_err(Retry)?;
         }
+        // The guarded Undo distinguishes a changed file from a write we can retry.
+        let mut changed = false;
         self.act
-            .undo_with(|_, _| FileAction::UndoCreation)
-            .map_err(Retry)
+            .undo_with(|_, reason| {
+                changed = reason.changed();
+                FileAction::UndoCreation
+            })
+            .map_err(|words| {
+                if changed {
+                    Changed(words)
+                } else {
+                    Retry(words)
+                }
+            })
     }
 }
 
@@ -6082,10 +5984,4 @@ impl Made {
 pub struct ChoiceWrite {
     campaign: (Uuid, PathBuf),
     write: Wrote,
-}
-
-impl ChoiceWrite {
-    pub(crate) fn warning(&self) -> Option<&str> {
-        self.write.unsynced()
-    }
 }

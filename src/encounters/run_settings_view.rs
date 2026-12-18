@@ -338,10 +338,10 @@ impl Encounters {
         let mut written = snapshot.saved_options.clone();
         written.rules = self.settings.rules.over(&written.rules);
         match written.save(active, &snapshot.campaign_text) {
-            Ok(warning) => {
+            Ok(()) => {
                 self.rules_saved = Some((active.id, written.rules));
                 self.settings.rules = Default::default();
-                self.settings.rules_error = warning;
+                self.settings.rules_error = None;
                 self.saved = true;
                 self.reload(active.clone());
             }
@@ -592,16 +592,16 @@ fn write_folder(
             return Err(CHOOSE_MOVE.into());
         }
     }
-    let (text, warning) = save_folder(kind, words, active, baseline)?;
+    let (text, _) = save_folder(kind, words, active, baseline)?;
     // A note destination changes no existing note. Update the baseline for the next
     // Save without closing editors or clearing unrelated Undo results.
     match kind {
         CombatFolder::Encounters => options.encounter_folder = words.into(),
         CombatFolder::Groups => options.group_folder = words.into(),
-        CombatFolder::Runs => return Ok(warning),
+        CombatFolder::Runs => return Ok(None),
     }
     snapshot.campaign_text = text;
-    Ok(warning)
+    Ok(None)
 }
 
 enum SettingsChange {

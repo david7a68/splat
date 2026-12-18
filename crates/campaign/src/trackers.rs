@@ -4,7 +4,7 @@ mod record;
 pub use record::{Act, ActionRef, QuickRef, find_quick, roll_range};
 
 use crate::loot::Sources;
-use ledger::{Entry, Ledger, NoticeRef, Op, Roll, TableRoll};
+use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op, TableRoll};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 use splat_content::dice::Dice;
@@ -47,23 +47,6 @@ pub struct Definition {
     pub quick: Vec<Quick>,
     #[serde(default)]
     pub marks: Vec<Mark>,
-    /// Two amount fields that would have one owner (tracker, line, label), found when the note
-    /// is read (`repeat`), never in a frame.
-    #[serde(skip)]
-    pub repeat: Option<Repeat>,
-}
-
-/// Two amount fields with one owner: the view leaves out every one after the first and says why
-/// under that line. Two actions with one label and fixed amounts have no field, and load as
-/// they are.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Repeat {
-    /// Two lines with this name, and the places in `quick` of the actions that ask: the second
-    /// line leaves those out.
-    Line { word: String, asking: Vec<usize> },
-    /// Two or more actions with this label, and one of them asks: the view matches the open
-    /// field by label, so each of them would draw it. Only the first, at `keep`, is drawn.
-    Label { label: String, keep: usize },
 }
 
 /// The first value: one number, or one for each `per` word.
@@ -83,19 +66,12 @@ impl Default for Start {
     }
 }
 
-/// A named click that makes one or more linked changes.
+/// A quick action keeps its effect in the same form that a button checks on press.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct Quick {
     pub label: String,
-    #[serde(default)]
-    pub add: Option<Amount>,
-    #[serde(default)]
-    pub set: Option<i64>,
-    #[serde(default)]
-    pub changes: Vec<Change>,
-    #[serde(default)]
-    pub table: Option<String>,
+    #[serde(flatten)]
+    pub does: Does,
 }
 
 /// One change of a quick action or a mark: this tracker, or another one.
@@ -114,75 +90,67 @@ pub struct Change {
     pub set: Option<i64>,
 }
 
-/// What a quick action does, as its note writes it: its `add`, `set`, `changes` and `table`.
-/// It tells two actions of one label apart in a reference that a view keeps (`ActionRef`), by
-/// what they do and not by their place, so an edit that moves one never makes the reference
-/// name the other.
-#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Does {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add: Option<Amount>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub set: Option<i64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changes: Vec<Change>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub table: Option<String>,
+/// The effect saved in a tile and checked again before recording the action.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "an action needs exactly one of add, set or changes"
+)]
+pub enum Does {
+    Add {
+        add: Amount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<String>,
+    },
+    Set {
+        set: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<String>,
+    },
+    Changes {
+        changes: Vec<Change>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<String>,
+    },
 }
 
 impl Does {
-    /// Short words for it: `+20`, `set to 0`, `2 more changes`, `roll rival_track`.
-    pub fn words(&self) -> String {
-        let mut parts = Vec::new();
-        match &self.add {
-            Some(Amount::Number(number)) => parts.push(format!("{number:+}")),
-            Some(Amount::Words(words)) => parts.push(words.clone()),
-            None => {}
+    fn table(&self) -> Option<&str> {
+        match self {
+            Self::Add { table, .. } | Self::Set { table, .. } | Self::Changes { table, .. } => {
+                table.as_deref()
+            }
         }
-        if let Some(set) = self.set {
-            parts.push(format!("set to {set}"));
-        }
-        match self.changes.len() {
-            0 => {}
-            1 => parts.push("1 more change".into()),
-            more => parts.push(format!("{more} more changes")),
-        }
-        if let Some(table) = &self.table {
-            parts.push(format!("roll {table}"));
-        }
-        parts.join(", ")
+    }
+
+    /// A top-level add or set changes the line whose button was pressed.
+    fn changes(&self) -> std::borrow::Cow<'_, [Change]> {
+        let (add, set) = match self {
+            Self::Add { add, .. } => (Some(add.clone()), None),
+            Self::Set { set, .. } => (None, Some(*set)),
+            Self::Changes { changes, .. } => return changes.as_slice().into(),
+        };
+        vec![Change {
+            tracker: None,
+            instance: None,
+            add,
+            set,
+        }]
+        .into()
     }
 }
 
 impl Quick {
-    /// A top-level `add` or `set` changes the line whose action was pressed.
-    fn one_change(&self) -> Change {
-        Change {
-            tracker: None,
-            instance: None,
-            add: self.add.clone(),
-            set: self.set,
-        }
-    }
-
-    /// What it does (`Does`): what tells it from another action of its label.
-    pub fn does(&self) -> Does {
-        Does {
-            add: self.add.clone(),
-            set: self.set,
-            changes: self.changes.clone(),
-            table: self.table.clone(),
-        }
-    }
-
-    /// Does a press ask for a number first? `ask` or `-ask` on the action, or on one of its
-    /// changes: the one rule for the amount field.
     pub fn asks(&self) -> bool {
-        self.add
-            .iter()
-            .chain(self.changes.iter().filter_map(|change| change.add.as_ref()))
-            .any(|amount| matches!(amount.read(), Ok(Add::Ask { .. })))
+        let asks = |amount: &Amount| matches!(amount.read(), Ok(Add::Ask { .. }));
+        match &self.does {
+            Does::Add { add, .. } => asks(add),
+            Does::Set { .. } => false,
+            Does::Changes { changes, .. } => changes
+                .iter()
+                .any(|change| change.add.as_ref().is_some_and(asks)),
+        }
     }
 }
 
@@ -340,16 +308,6 @@ fn first_sentence(say: &str) -> &str {
 }
 
 impl Definition {
-    /// Which labels need their effect to tell the actions apart.
-    pub fn repeated_labels(&self) -> std::collections::HashSet<&str> {
-        let mut seen = std::collections::HashSet::new();
-        self.quick
-            .iter()
-            .map(|quick| quick.label.as_str())
-            .filter(|label| !seen.insert(*label))
-            .collect()
-    }
-
     /// The value before any entry, for this instance.
     pub fn start(&self, instance: Option<&str>) -> i64 {
         match &self.start {
@@ -600,10 +558,7 @@ pub fn read_rules(
         .map(
             |tracker| match (&tracker.def, shared(&tracker.key).as_ref()) {
                 (Err(error), _) | (Ok(_), Some(error)) => Err(error.clone()),
-                (Ok(def), None) => validate_definition(def, &rules).map(|()| Definition {
-                    repeat: repeat(def),
-                    ..def.clone()
-                }),
+                (Ok(def), None) => validate_definition(def, &rules).map(|()| def.clone()),
             },
         )
         .collect();
@@ -674,12 +629,18 @@ fn check_change(
             _ => {}
         }
     }
+    let number = |n| {
+        i32::try_from(n)
+            .map(|_| ())
+            .map_err(|_| "Use a number from -2,147,483,648 to 2,147,483,647.".to_owned())
+    };
     match (&change.add, change.set) {
         (Some(add), None) => match add.read()? {
             Add::Ask { .. } if !alone => Err("ask works only in an action of one change.".into()),
+            Add::Number(n) => number(n),
             _ => Ok(()),
         },
-        (None, Some(_)) => Ok(()),
+        (None, Some(set)) => number(set),
         _ => Err("A change has add or set.".into()),
     }
 }
@@ -700,27 +661,36 @@ fn check_says(rules: &Rules, own: Option<&Definition>, says: Says<'_>) -> Result
 
 /// Every word of a definition resolves: trackers, tables, instances and amounts.
 pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String> {
+    let mut lines = std::collections::HashSet::new();
+    for line in &def.per {
+        if !lines.insert(line) {
+            return Err(format!(
+                "Two lines are named “{line}”. Give each line its own name."
+            ));
+        }
+    }
     if let Start::Per(values) = &def.start
         && let Some(word) = values.keys().find(|word| !def.per.contains(word))
     {
         return Err(format!("start names “{word}”, which is not in per."));
     }
+    let mut labels = std::collections::HashSet::new();
     for quick in &def.quick {
-        let one = quick.one_change();
-        let change = |c: &Change, alone| check_change(rules, Some(def), c, alone);
-        match (
-            quick.changes.is_empty(),
-            one.add.is_some() || one.set.is_some(),
-        ) {
-            (true, true) => change(&one, true),
-            (false, false) => quick
-                .changes
-                .iter()
-                .try_for_each(|c| change(c, quick.changes.len() == 1)),
-            _ => Err("An action has add, set or changes.".into()),
+        if !labels.insert(&quick.label) {
+            return Err(format!(
+                "Two actions are named “{}”. Give each action its own name.",
+                quick.label
+            ));
         }
-        .map_err(|error| format!("{}: {error}", quick.label))?;
-        if let Some(key) = &quick.table {
+        let changes = quick.does.changes();
+        if changes.is_empty() {
+            return Err(format!("{} needs at least one change.", quick.label));
+        }
+        for change in changes.iter() {
+            check_change(rules, Some(def), change, changes.len() == 1)
+                .map_err(|error| format!("{}: {error}", quick.label))?;
+        }
+        if let Some(key) = quick.does.table() {
             check_table(rules, key).map_err(|error| format!("{}: {error}", quick.label))?;
         }
     }
@@ -728,34 +698,6 @@ pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String
         check_says(rules, Some(def), mark.says())?;
     }
     Ok(())
-}
-
-/// Two amount fields that one owner would draw: a label of two or more actions where one of
-/// them asks, else (when an action asks) a line name that comes twice. Read once, when the note
-/// is read.
-pub fn repeat(def: &Definition) -> Option<Repeat> {
-    let asking: Vec<usize> = (0..def.quick.len())
-        .filter(|&at| def.quick[at].asks())
-        .collect();
-    let label = asking.iter().find_map(|&at| {
-        let label = &def.quick[at].label;
-        let mut twins = (0..def.quick.len()).filter(|&i| def.quick[i].label == *label);
-        let keep = twins.next()?;
-        twins.next().map(|_| Repeat::Label {
-            label: label.clone(),
-            keep,
-        })
-    });
-    let mut seen = std::collections::HashSet::new();
-    label.or_else(|| {
-        (!asking.is_empty())
-            .then(|| def.per.iter().find(|word| !seen.insert(*word)))
-            .flatten()
-            .map(|word| Repeat::Line {
-                word: word.clone(),
-                asking,
-            })
-    })
 }
 
 /// A day mark has `at` or `every`, a day of 1 or more, `from` only with `every`, and words that
@@ -896,48 +838,60 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     // The notices at a value that an entry anywhere in the ledger names: a roll on one, its
     // Done or its Dismiss. A fall never ends one of them, whatever act or edit put the fall
     // before the entry.
-    let acted_on: std::collections::HashSet<&NoticeRef> = ledger
-        .changes
-        .iter()
-        .filter_map(|entry| entry.notice.as_ref())
-        .collect();
+    let acted_on: std::collections::HashSet<&NoticeRef> =
+        ledger.changes.iter().filter_map(Entry::notice).collect();
     for entry in &ledger.changes {
-        if let Some(id @ NoticeRef::Day { mark, day }) = &entry.notice {
-            if rules.day_mark(mark).is_none() {
-                if !rules.day_marks.iter().any(|m| m.key == *mark) {
+        let change = match &entry.action {
+            Action::Change(change) => change,
+            Action::Notice {
+                notice: id @ NoticeRef::Day { mark, day },
+                act,
+            } => {
+                if let Some(def) = rules.day_mark(mark) {
+                    match act {
+                        NoticeAct::Roll(roll) => {
+                            day_rolls.entry(id.clone()).or_default().push(roll.clone())
+                        }
+                        NoticeAct::Done | NoticeAct::Dismissed => {
+                            if def.at == Some(*day) {
+                                state.finished_days.insert(
+                                    mark.clone(),
+                                    if entry.dismissed() {
+                                        "Dismissed"
+                                    } else {
+                                        "Done"
+                                    },
+                                );
+                            }
+                            ended.insert(id.clone());
+                        }
+                    }
+                } else if !rules.day_marks.iter().any(|m| m.key == *mark) {
                     count_unknown(mark);
                 }
-            } else if entry.done || entry.dismissed {
-                if rules.day_mark(mark).and_then(|def| def.at) == Some(*day) {
-                    state
-                        .finished_days
-                        .insert(mark.clone(), if entry.done { "Done" } else { "Dismissed" });
-                }
-                ended.insert(id.clone());
-            } else if let Some(Roll::Table(roll)) = &entry.roll {
-                day_rolls.entry(id.clone()).or_default().push(roll.clone());
+                continue;
             }
-            continue;
-        }
-        if let Some(id) = &entry.notice {
-            if let Some(&at) = positions.get(id) {
-                if entry.done || entry.dismissed {
-                    closed.insert(at);
-                } else if let Some(Roll::Table(roll)) = &entry.roll {
-                    state.due[at].rolls.push(roll.clone());
+            Action::Notice { notice, act } => {
+                if let Some(&at) = positions.get(notice) {
+                    match act {
+                        NoticeAct::Roll(roll) => state.due[at].rolls.push(roll.clone()),
+                        NoticeAct::Done | NoticeAct::Dismissed => {
+                            closed.insert(at);
+                        }
+                    }
                 }
+                continue;
             }
-            continue;
-        }
-        let Some(key) = &entry.tracker else { continue };
+        };
+        let key = &change.tracker;
         let Some(def) = rules.def(key) else {
             if !rules.trackers.iter().any(|tracker| tracker.key == *key) {
                 count_unknown(key);
             }
             continue;
         };
-        let instance = entry.instance.as_deref();
-        let place = (key.clone(), entry.instance.clone());
+        let instance = change.instance.as_deref();
+        let place = (key.clone(), change.instance.clone());
         if !def.has_line(instance) {
             *state.missing_lines.entry(place).or_default() += 1;
             continue;
@@ -947,7 +901,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             .get(&place)
             .copied()
             .unwrap_or_else(|| def.start(instance));
-        let Some(after) = entry.value_after(before) else {
+        let Some(after) = change.amount.value_after(before) else {
             state.overflowed.push(entry.id.clone());
             continue;
         };
@@ -983,7 +937,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
                 state.due.push(Notice {
                     id,
                     key: key.clone(),
-                    instance: entry.instance.clone(),
+                    instance: change.instance.clone(),
                     rolls: Vec::new(),
                     days: Vec::new(),
                 });
@@ -1136,7 +1090,7 @@ pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
         if let Some(press) = &entry.press {
             by_press.entry(press).or_default().push(entry);
         }
-        if let Some(change) = entry.notice.as_ref().and_then(NoticeRef::change) {
+        if let Some(change) = entry.notice().and_then(NoticeRef::change) {
             by_change.entry(change).or_default().push(entry);
         }
     }
@@ -1179,12 +1133,10 @@ impl ChangeLookup for Ledger {
 pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef) -> String {
     match notice {
         NoticeRef::Value { change, at } => {
-            let raised = ledger.change(change);
+            let raised = ledger.change(change).and_then(Entry::change);
             short_name(
                 rules,
-                raised
-                    .and_then(|e| e.tracker.as_deref())
-                    .unwrap_or_default(),
+                raised.map(|e| e.tracker.as_str()).unwrap_or_default(),
                 raised.and_then(|e| e.instance.as_deref()),
                 *at,
             )
@@ -1198,8 +1150,8 @@ pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef
 pub fn head(entries: &[Entry]) -> Option<&Entry> {
     entries
         .iter()
-        .find(|e| e.done || e.dismissed)
-        .or_else(|| entries.iter().find(|e| e.tracker.is_some()))
+        .find(|e| e.ended().is_some())
+        .or_else(|| entries.iter().find(|e| e.change().is_some()))
         .or(entries.first())
 }
 
@@ -1208,45 +1160,39 @@ pub fn label(rules: &Rules, ledger: &impl ChangeLookup, entries: &[Entry]) -> St
     let Some(entry) = head(entries) else {
         return String::new();
     };
-    if let Some(notice) = &entry.notice {
-        // `Dismiss all` ends a day mark's open days in one press: it names the mark and the count.
-        let ends = entries.iter().filter(|e| e.dismissed).count();
-        if let (NoticeRef::Day { mark, .. }, true) = (notice, ends > 1) {
-            return format!("{} ×{ends} dismissed", rules.day_title(mark));
-        }
-        let short = notice_name(rules, ledger, notice);
-        return if entry.done {
-            format!("{short} done")
-        } else if entry.dismissed {
-            format!("{short} dismissed")
-        } else if let Some(Roll::Table(roll)) = &entry.roll {
-            format!("{} roll", rules.table_name(&roll.table))
-        } else {
-            short
-        };
-    }
-    entry.why.clone().unwrap_or_else(|| {
-        format!(
-            "{} change",
-            place_name(
-                rules,
-                entry.tracker.as_deref().unwrap_or_default(),
-                entry.instance.as_deref()
+    match &entry.action {
+        Action::Change(change) => change.why.clone().unwrap_or_else(|| {
+            format!(
+                "{} change",
+                place_name(rules, &change.tracker, change.instance.as_deref())
             )
-        )
-    })
+        }),
+        Action::Notice { notice, act } => match act {
+            NoticeAct::Roll(roll) => format!("{} roll", rules.table_name(&roll.table)),
+            NoticeAct::Done => format!("{} done", notice_name(rules, ledger, notice)),
+            NoticeAct::Dismissed => {
+                let ends = entries.iter().filter(|e| e.dismissed()).count();
+                if let NoticeRef::Day { mark, .. } = notice
+                    && ends > 1
+                {
+                    return format!("{} ×{ends} dismissed", rules.day_title(mark));
+                }
+                format!("{} dismissed", notice_name(rules, ledger, notice))
+            }
+        },
+    }
 }
 
 /// The title of the Major event that `Add to Timeline` makes: the act's label, with the line it
 /// changed, as the action's accessible name says it (`Take seal: Old Guard`).
 pub fn timeline_title(rules: &Rules, ledger: &Ledger, entries: &[Entry]) -> String {
     let label = label(rules, ledger, entries);
-    match head(entries).filter(|entry| entry.notice.is_none()) {
-        Some(Entry {
-            instance: Some(line),
-            ..
-        }) => format!("{label}: {line}"),
-        _ => label,
+    match head(entries)
+        .and_then(Entry::change)
+        .and_then(|change| change.instance.as_deref())
+    {
+        Some(line) => format!("{label}: {line}"),
+        None => label,
     }
 }
 
@@ -1256,8 +1202,7 @@ pub fn orphaned(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) ->
     let (before, after) = (replay(rules, ledger, today), replay(rules, next, today));
     let orphan = next.changes.iter().find(|entry| {
         entry
-            .notice
-            .as_ref()
+            .notice()
             .is_some_and(|notice| before.raised(notice) && !after.raised(notice))
     })?;
     let press: Vec<Entry> = next

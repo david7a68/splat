@@ -168,13 +168,27 @@ enum Input {
 
 crate::design::results::result_scope!(Input, ());
 
-/// Legacy plain strings have no recorded base. Require a choice for
-/// recovered edits to existing arrows in that case too.
+/// Only an edit to an existing arrow has a label to compare with disk.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Proposal {
     Words(String),
     Label { words: String, base: String },
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "(Input, Proposal)")]
+struct SavedInput(Input, Proposal);
+
+impl TryFrom<(Input, Proposal)> for SavedInput {
+    type Error = &'static str;
+
+    fn try_from((field, proposal): (Input, Proposal)) -> Result<Self, Self::Error> {
+        if field.edits_label() != matches!(proposal, Proposal::Label { .. }) {
+            return Err("The canvas draft does not match its field.");
+        }
+        Ok(Self(field, proposal))
+    }
 }
 
 impl Proposal {
@@ -201,6 +215,10 @@ impl crate::design::results::Kept for Discarded {
 }
 
 impl Input {
+    fn edits_label(&self) -> bool {
+        matches!(self, Self::Arrow { edge: Some(_), .. })
+    }
+
     fn missing(&self, state: &State) -> bool {
         let Self::Arrow {
             board,
@@ -232,14 +250,14 @@ impl Input {
     }
 
     fn conflict(&self, state: &State) -> Option<String> {
-        if !matches!(self, Self::Arrow { edge: Some(_), .. }) || self.missing(state) {
+        let Proposal::Label { words, base } = state.pending.get(self)? else {
+            return None;
+        };
+        if self.missing(state) {
             return None;
         }
-        let proposal = state.pending.get(self)?;
         let saved = self.saved(state);
-        (proposal.words() != saved
-            && !matches!(proposal, Proposal::Label {base,..} if *base == saved))
-        .then_some(saved)
+        (*words != saved && *base != saved).then_some(saved)
     }
 
     fn saved(&self, state: &State) -> String {
@@ -278,8 +296,8 @@ impl State {
         if Some(*campaign) != drafts.campaign() {
             return;
         }
-        let (draft, saved) = drafts.claim::<Vec<(Input, Proposal)>>(&self.editor, Kind::CANVAS);
-        for (key, words) in saved.into_iter().flatten() {
+        let (draft, saved) = drafts.claim::<Vec<SavedInput>>(&self.editor, Kind::CANVAS);
+        for SavedInput(key, words) in saved.into_iter().flatten() {
             if let Input::Arrow { board, .. } = &key
                 && !self.active.open.contains_key(board)
                 && let Some((_, folder)) = &self.owner
@@ -289,8 +307,13 @@ impl State {
             }
             Rc::make_mut(&mut self.pending).entry(key).or_insert(words);
         }
-        draft.changes(drafts, !self.pending.is_empty(), || {
-            self.pending.iter().collect::<Vec<_>>()
+        let mut labels = self
+            .pending
+            .iter()
+            .filter(|(field, _)| matches!(field, Input::Arrow { .. }))
+            .peekable();
+        draft.changes(drafts, labels.peek().is_some(), || {
+            labels.collect::<Vec<_>>()
         });
     }
 

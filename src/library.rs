@@ -1008,7 +1008,6 @@ impl Library {
             &self.package.copy_name,
         )?;
         let mut written = None;
-        let mut campaign_write = None;
         let mut choices = Vec::new();
         if let Some(mut document) = campaign_document {
             let before = document.text.clone();
@@ -1018,13 +1017,13 @@ impl Library {
                     Some(copy.module.name.clone()),
                     copy.module.id,
                 ));
-            campaign_write = Some(document.save_wrote().map_err(|error| {
+            document.save().map_err(|error| {
                 let unregister = campaigns.unregister_module(&copy.module);
                 copy.roll_back(format!(
                     "Could not use the copy: {error}. {}",
                     unregister.err().unwrap_or_default()
                 ))
-            })?);
+            })?;
             choices = copy_choices(&document, copy.module.id, &package_manifests(campaigns));
             written = Some((document.path, before, document.text));
         }
@@ -1042,10 +1041,7 @@ impl Library {
             self.registrations.owner_changed(owner);
             self.rosters.owner_changed(owner);
         }
-        self.error = PageError::package_warnings(
-            copy.warning(),
-            campaign_write.as_ref().and_then(|w| w.unsynced()),
-        );
+        self.error = None;
         self.registrations.record(Registration {
             copy,
             campaign,
@@ -1069,24 +1065,22 @@ impl Library {
         ticket: Ticket,
         campaigns: &mut Campaigns,
     ) -> Result<(), String> {
-        let Some(owner) = self
-            .registrations
-            .get_by(&ticket)
-            .map(|shown| design::results::Kept::owner(shown.value()))
-        else {
-            return Ok(());
-        };
-        let manifests = package_manifests(campaigns);
-        Self::registration_in_use(&owner, campaigns, &manifests)?;
         let rosters = &self.rosters;
-        let (registered, warning) = match self.registrations.undo_by(ticket, |registered| {
-            Self::registration_undo(registered, rosters, &owner, &manifests, campaigns)
-        }) {
+        let (registered, (owner, manifests)) = match self
+            .registrations
+            .undo(&ticket, &campaigns.active_id())
+            .apply(|registered| {
+                let owner = design::results::Kept::owner(registered);
+                let manifests = package_manifests(campaigns);
+                Self::registration_in_use(&owner, campaigns, &manifests)?;
+                Self::registration_undo(registered, rosters, &owner, &manifests, campaigns)?;
+                Ok((owner, manifests))
+            }) {
             Ok(done) => done,
             Err(ByTicket::Gone) => return Ok(()),
             Err(ByTicket::Failed(error)) => return Err(error),
         };
-        self.error = warning.map(PageError::AfterWrite);
+        self.error = None;
         self.registration_undone(&owner, &registered, &manifests);
         Ok(())
     }
@@ -1113,7 +1107,7 @@ impl Library {
         owner: &RegistrationOwner,
         manifests: &[Entry],
         campaigns: &mut Campaigns,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<(), String> {
         let mut extra: Vec<_> = registered
             .campaign_undo(manifests, campaigns)?
             .into_iter()
@@ -1124,12 +1118,11 @@ impl Library {
         let edits = registered.copy.undo_with(extra)?;
         if let Err(error) = campaigns.unregister_module(&registered.copy.module) {
             return Err(match edits.undo() {
-                Ok(None) => error,
-                Ok(Some(warning)) => format!("{error} {warning}"),
+                Ok(()) => error,
                 Err(restore) => format!("{error}. Could not restore the copy: {restore}"),
             });
         }
-        Ok(edits.act().warning().map(str::to_owned))
+        Ok(())
     }
 
     /// The registration's Undo worked. The source change it reversed ends with it; so does the
@@ -1213,7 +1206,7 @@ impl Library {
 
     pub fn end_superseded(&mut self) {
         self.kept
-            .sweep_files(&design::results::FileEvent::Superseded);
+            .files_changed(&design::results::FileEvent::Superseded);
         // A registration still happened. Keep its other choices and block only Undo.
         let mut blocked = std::collections::HashSet::new();
         self.rosters.disk_changed(|source| {
@@ -1237,7 +1230,7 @@ impl Library {
     /// frame: it reads the files.
     fn forget_changed_undos(&mut self) {
         use crate::content_workspace::CampaignDocument;
-        self.kept.sweep_files(&design::results::FileEvent::Reload);
+        self.kept.files_changed(&design::results::FileEvent::Reload);
         // Its Undo checks the package choices only, so other campaign edits keep it. It ends
         // only when a read proves the choices differ: a campaign file that cannot be read now
         // keeps it, as its failed Undo does (note §4), so the DM can try again once it reads.
@@ -1266,7 +1259,7 @@ impl Library {
     fn write_manifest(&mut self, module: Module, path: &str, exists: bool) {
         match crate::content_workspace::ManifestWrite::write_as(&module, path, exists) {
             Ok(write) => {
-                self.error = write.act().warning().map(PageError::after_write);
+                self.error = None;
                 self.kept.set_manifest(write);
                 self.stale = true;
                 self.content_changed.reload(Some(module.path));
@@ -1283,7 +1276,7 @@ impl Library {
         };
         match campaigns.choose_whole_package(campaign.id, module.id) {
             Ok(choice) => {
-                self.error = choice.write.unsynced().map(PageError::after_write);
+                self.error = None;
                 self.kept.set_package_use(SelectionUndo {
                     campaign: campaign.clone(),
                     before: choice.before,
@@ -1316,7 +1309,7 @@ impl Library {
         let (edits, key) = crate::content_workspace::ContentEdits::new_identities(copies)?;
         let root = key.root.clone();
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
-        self.error = edits.act().warning().map(PageError::after_write);
+        self.error = None;
         self.kept.set_identities(kept::FolderRepair {
             key,
             edits,
@@ -1375,7 +1368,7 @@ impl Library {
             &catalogue,
         )?;
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
-        *error = made.act().warning().map(PageError::after_write);
+        *error = None;
         kept.push_copy(DependencyUndo {
             root: package.path.clone(),
             path: note.path.clone(),
@@ -1404,7 +1397,6 @@ impl Library {
         let (updated, write) =
             splat_content_ui::file_act::replace_entry(&root, &note.path, &note.text, &after)
                 .map_err(|error| format!("{}: {error}", note.path))?;
-        let warning = write.act().warning().map(PageError::after_write);
         self.kept.set_identity(
             id,
             IdentityUndo {
@@ -1414,7 +1406,7 @@ impl Library {
             },
         );
         self.open_entry(index);
-        self.error = warning;
+        self.error = None;
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
             note.text = crate::design::memo::Revised::new(after.clone().into());
@@ -1428,7 +1420,7 @@ impl Library {
     fn undo_new_identity(&mut self, ticket: Ticket, campaigns: &Campaigns) -> Result<(), String> {
         use splat_content_ui::file_act::Restore;
         let lock = self.separation_lock();
-        let (result, warning) = match self.kept.separations.undo_by(ticket, |result| {
+        let (result, ()) = match self.kept.separations.undo(&ticket, &()).apply(|result| {
             let undo = &result.data;
             if !undo.key.current(campaigns) {
                 return Err(None);
@@ -1460,7 +1452,7 @@ impl Library {
                 let _ = self.draft.replace(undo.write.replaced());
             }
         }
-        self.error = warning.map(PageError::AfterWrite);
+        self.error = None;
         Ok(())
     }
 
@@ -2105,7 +2097,7 @@ impl Library {
         {
             let warning = self.error.take().filter(|e| {
                 self.load_key.as_ref().is_some_and(|known| known.0 == key.0)
-                    && matches!(e, PageError::AfterWrite(_))
+                    && matches!(e, PageError::SkippedLinks(_))
             });
             self.reload(ctx, campaigns);
             self.error = warning;
@@ -2247,11 +2239,12 @@ impl Library {
                     self.error = (!details.is_empty()).then(|| details.into());
                     return;
                 }
-                self.kept.sweep_files(&design::results::FileEvent::Written(
-                    edits.written_paths().collect(),
-                ));
+                self.kept
+                    .files_changed(&design::results::FileEvent::Written(
+                        edits.written_paths().collect(),
+                    ));
                 self.reload(ctx, campaigns);
-                self.error = (!details.is_empty()).then_some(PageError::AfterWrite(details));
+                self.error = (!details.is_empty()).then_some(PageError::SkippedLinks(details));
                 self.kept.link_edits.record(LinkResult {
                     owner: offer.owner,
                     source: offer.source,
@@ -2317,7 +2310,7 @@ impl Library {
         {
             match registered.value().copy.use_in_rosters(&campaign) {
                 Ok(edits) => {
-                    self.error = edits.act().warning().map(PageError::after_write);
+                    self.error = None;
                     self.rosters.record(RostersUse {
                         owner,
                         edits,
@@ -2369,18 +2362,23 @@ impl Library {
                 _ => {}
             },
             LibraryPress::UndoLinks => {
+                let Some(owner) = self.open_link_owner() else {
+                    return;
+                };
                 match self
                     .kept
                     .link_edits
-                    .undo_by(ticket, |result| result.edits.undo())
+                    .undo(&ticket, &owner.root)
+                    .apply(|result| result.edits.undo())
                 {
                     Ok((result, (restored, report))) => {
-                        self.kept.sweep_files(&design::results::FileEvent::Written(
-                            restored.iter().map(PathBuf::as_path).collect(),
-                        ));
+                        self.kept
+                            .files_changed(&design::results::FileEvent::Written(
+                                restored.iter().map(PathBuf::as_path).collect(),
+                            ));
                         let details = report.words();
                         self.error =
-                            (!details.is_empty()).then_some(PageError::AfterWrite(details));
+                            (!details.is_empty()).then_some(PageError::SkippedLinks(details));
                         self.links_undone(result, campaigns)
                     }
                     Err(ByTicket::Failed(report)) => self.error = Some(report.words().into()),
@@ -2404,15 +2402,18 @@ impl Library {
             }
             LibraryPress::UndoRosters => {
                 let registrations = &self.registrations;
-                match self.rosters.undo_by(ticket, |source| {
-                    let registration = registrations
-                        .get(&source.owner)
-                        .ok_or("The package registration changed.")?;
-                    registration.value().check_campaign(campaigns)?;
-                    source.edits.undo()
-                }) {
-                    Ok((_, warning)) => {
-                        self.error = warning.map(PageError::AfterWrite);
+                match self
+                    .rosters
+                    .undo(&ticket, &campaigns.active_id())
+                    .apply(|source| {
+                        let registration = registrations
+                            .get(&source.owner)
+                            .ok_or("The package registration changed.")?;
+                        registration.value().check_campaign(campaigns)?;
+                        source.edits.undo()
+                    }) {
+                    Ok((_, ())) => {
+                        self.error = None;
                         self.rosters_undone(campaigns);
                     }
                     Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
@@ -2753,7 +2754,7 @@ impl Library {
         match result {
             Ok((entry, wrote)) => {
                 self.kept
-                    .sweep_files(&design::results::FileEvent::written(wrote.act()));
+                    .files_changed(&design::results::FileEvent::written(wrote.act()));
                 // A saved edit of the entry ends its link update's result and its earlier offer,
                 // whatever this save offers. A rename that passes the check gives a new offer.
                 // Other entries keep theirs.
@@ -2804,7 +2805,7 @@ impl Library {
                 self.content_changed.saved(root, &loaded.notes[i]);
                 // A repair can move the saved note out of Cannot be read or a search.
                 self.followed_entry();
-                self.error = wrote.unsynced().map(PageError::after_write);
+                self.error = None;
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
             }
@@ -2859,11 +2860,11 @@ impl Library {
                     return Err(NotUndone::Changed);
                 }
                 document.selections = undo.before.clone();
-                document.save_wrote().map_err(NotUndone::Failed)
+                document.save().map_err(NotUndone::Failed)
             });
         match result {
-            Ok(wrote) => {
-                self.error = wrote.unsynced().map(PageError::after_write);
+            Ok(()) => {
+                self.error = None;
                 let path = undo.campaign.path.clone();
                 let _ = self.kept.take_package_use();
                 self.stale = true;
@@ -2899,11 +2900,11 @@ impl Library {
         let made = &self.kept.made()[at].made;
         let folder = made.folder();
         match made.undo(campaigns) {
-            Ok(unsynced) => {
+            Ok(()) => {
                 let _ = self.kept.take_made(at);
                 self.stale = true;
                 self.content_changed.reload(folder);
-                self.error = unsynced.map(PageError::AfterWrite);
+                self.error = None;
             }
             Err(MadeRefusal::Changed(reason)) => {
                 let _ = self.kept.take_made(at);
@@ -2949,7 +2950,7 @@ impl Library {
             splat_campaign::file_batch::Action::Write,
         ) {
             Ok(act) => {
-                self.error = act.warning().map(PageError::after_write);
+                self.error = None;
                 self.kept.set_deleted((path, act, words, name, scope, file));
                 self.stale = true;
                 self.content_changed.reload(Some(campaign_path));
@@ -2963,7 +2964,6 @@ impl Library {
     /// that can pass (a folder that refuses writes now) keeps the bytes for another try, and
     /// shows its own reason: nothing is read again, so no reload clears it.
     fn undo_delete(&mut self, at: usize, campaigns: &Campaigns) {
-        use splat_campaign::file_batch::Refusal;
         if !self.kept.deleted()[at].4.current(campaigns) || !self.file_undo_ready() {
             return;
         }
@@ -2971,17 +2971,17 @@ impl Library {
         let (path, file) = (path.clone(), file.clone());
         let mut taken = false;
         let result = act.undo_with(|_, refusal| {
-            taken = matches!(refusal, Refusal::Exists | Refusal::Changed);
+            taken = refusal.changed();
             splat_campaign::file_batch::Action::RestoreEntry
         });
         self.error = match result {
-            Ok(warning) => {
+            Ok(()) => {
                 let _ = self.kept.take_deleted(at);
                 self.open_after_load = Some(file);
                 self.stale = true;
                 self.content_changed
                     .reload(path.parent().map(Path::to_path_buf));
-                warning.map(PageError::AfterWrite)
+                None
             }
             Err(words) => {
                 if taken {
@@ -2999,7 +2999,7 @@ impl Library {
         name: String,
         destination: String,
     ) {
-        self.error = made.act().warning().map(PageError::after_write);
+        self.error = None;
         self.kept.set_made(kept::MadeResult {
             made,
             words: crate::sentence!("Copied “{}” to {}.", name, destination),
@@ -3017,7 +3017,7 @@ impl Library {
         match result {
             Ok(choice) => {
                 let made = crate::content_workspace::Made::choice(choice);
-                self.error = made.act().warning().map(PageError::after_write);
+                self.error = None;
                 self.kept.set_made(kept::MadeResult {
                     made,
                     words: crate::sentence!("{} is now chosen for this campaign.", entry.name),
@@ -3041,8 +3041,8 @@ impl Library {
             return;
         };
         match write.undo() {
-            Ok((root, warning)) => {
-                self.error = warning.map(PageError::AfterWrite);
+            Ok(root) => {
+                self.error = None;
                 self.content_changed.reload(Some(root));
                 let _ = self.kept.take_manifest();
                 self.stale = true;
@@ -4185,9 +4185,7 @@ mod tests {
         let road = fs::read(root.join("Road.md")).unwrap();
         press(&mut library, &mut campaigns);
         fs::write(root.join("Road.md"), "Outside words").unwrap();
-        splat_campaign::file_batch::fail_folder_sync(true);
         library.finish_link_check(&ctx, &campaigns);
-        splat_campaign::file_batch::fail_folder_sync(false);
         assert_eq!(
             remaining(&library, &earlier),
             [(false, false), (true, true)],
@@ -4212,12 +4210,6 @@ mod tests {
                 .is_some_and(|e| e.words().contains("Road.md")),
             "a skipped file stays named through the reload"
         );
-        let warning_count = |page: &Library| {
-            page.error.as_ref().map_or(0, |error| {
-                error.words().matches("Pier.md: Saved, but").count()
-            })
-        };
-        let forward = warning_count(&library);
         let result = library
             .kept
             .link_edits
@@ -4247,7 +4239,6 @@ mod tests {
         let earlier = prior(&mut library, &campaigns);
         let ticket = library.kept.link_edits.record_ticketed(link_result());
         fs::write(root.join("Road.md"), "New outside words").unwrap();
-        splat_campaign::file_batch::fail_folder_sync(true);
         let pressed = library
             .kept
             .link_edits
@@ -4262,7 +4253,6 @@ mod tests {
             &ctx,
             &mut campaigns,
         );
-        splat_campaign::file_batch::fail_folder_sync(false);
         assert_eq!(
             (
                 remaining(&library, &earlier),
@@ -4274,17 +4264,12 @@ mod tests {
         library.begin(&ctx, &mut campaigns);
         library.wait_for_load();
         library.begin(&ctx, &mut campaigns);
-        assert_eq!(
-            (
-                forward,
-                warning_count(&library),
-                library
-                    .error
-                    .as_ref()
-                    .is_some_and(|e| e.words().contains("Kept Road.md"))
-            ),
-            (1, 1, true),
-            "Link warnings and refusals survive each reload once"
+        assert!(
+            library
+                .error
+                .as_ref()
+                .is_some_and(|e| e.words().contains("Kept Road.md")),
+            "Undo names the skipped file through the reload"
         );
     }
 
@@ -4396,20 +4381,14 @@ mod tests {
         assert_eq!(content::read_directory(&module.path).unwrap().0.len(), 1);
         repair.undo().unwrap();
         let mut page = Library::default();
-        splat_campaign::file_batch::fail_folder_sync(true);
         page.write_manifest(module.clone(), &entries[0].path, true);
-        let written = page.error.take();
         page.undo_manifest();
-        splat_campaign::file_batch::fail_folder_sync(false);
         assert!(
-            [written, page.error].iter().all(|error| error
-                .as_ref()
-                .is_some_and(|e| e.words().contains("the system did not confirm it")))
-                && page.kept.manifest().is_none()
+            page.kept.manifest().is_none()
                 && fs::read_to_string(&path)
                     .unwrap()
                     .contains("splat_namespace: ["),
-            "A manifest warning preserves completion in both directions"
+            "Undo restores the broken manifest and spends its ticket"
         );
         fs::write(&path, valid).unwrap();
         assert_eq!(local_module(&module.path).unwrap().id, module.id);
@@ -4577,10 +4556,10 @@ mod tests {
         );
         assert!(library.disk_change.is_some(), "the comparison opens");
         assert_eq!(library.draft.as_str(), valid, "the draft stays");
-        // F1: the manifest came back as Module.md, with this package's identity.
+        // F1: the manifest came back as Marches.md, with this package's identity.
         fs::remove_file(&manifest).unwrap();
         library.disk_change = None;
-        fs::write(module.path.join("Module.md"), &valid).unwrap();
+        fs::write(module.path.join("Marches.md"), &valid).unwrap();
         library.save_selected(false);
         assert!(!manifest.exists(), "no second manifest");
         assert!(
@@ -4588,12 +4567,12 @@ mod tests {
                 .error
                 .as_ref()
                 .map(PageError::words)
-                .is_some_and(|error| error.contains("Module.md")),
+                .is_some_and(|error| error.contains("Marches.md")),
             "the refusal names where the manifest is: {:?}",
             library.error
         );
         // A free path, with no other manifest: Save creates it from the draft.
-        fs::remove_file(module.path.join("Module.md")).unwrap();
+        fs::remove_file(module.path.join("Marches.md")).unwrap();
         library.error = None;
         library.save_selected(false);
         assert_eq!(fs::read_to_string(&manifest).unwrap(), valid);
@@ -4791,17 +4770,8 @@ mod tests {
         );
         library.set_open(Some(copy_index));
         let _ = library.draft.replace(format!("{copy}\nEdited copy.\n"));
-        splat_campaign::file_batch::fail_folder_sync(true);
         library.save_selected(false);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            !library.dirty()
-                && library
-                    .error
-                    .take()
-                    .is_some_and(|e| e.words().contains("the system did not confirm it")),
-            "A saved entry moves its baseline and reports the warning"
-        );
+        assert!(!library.dirty(), "A saved entry moves its baseline");
         let original = fs::read_to_string(module.path.join("Wolf.md")).unwrap();
         let saved_copy = library.draft.as_str().to_owned();
         assert!(
@@ -4816,16 +4786,7 @@ mod tests {
             .unwrap()
             .duplicate_entry(copy_index)
             .unwrap();
-        splat_campaign::file_batch::fail_folder_sync(true);
         library.give_new_identity(&shown, &campaigns).unwrap();
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            library
-                .error
-                .take()
-                .is_some_and(|e| e.words().contains("the system did not confirm it")),
-            "A single separation reports a failed folder sync"
-        );
         assert_ne!(crate::content_workspace::note_id(&library.draft), Some(id));
         let repaired = Entry::parse("Wolf copy.md", &library.draft).unwrap();
         assert_eq!(repaired.name, "Wolf copy");
@@ -4856,18 +4817,9 @@ mod tests {
                 && library.draft.as_str() != saved_copy,
             "A delayed Undo cannot reach an unregistered package"
         );
-        splat_campaign::file_batch::fail_folder_sync(true);
         library
             .undo_new_identity(ticket(&library), &campaigns)
             .unwrap();
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            library
-                .error
-                .as_ref()
-                .is_some_and(|error| error.words().contains("the system did not confirm it")),
-            "Library reports a failed folder sync after Undo separate entry"
-        );
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf copy.md")).unwrap(),
             saved_copy
@@ -6072,7 +6024,7 @@ mod tests {
         let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
         fs::rename(
             module.path.join("Package.md"),
-            module.path.join("Module.md"),
+            module.path.join("Marches.md"),
         )
         .unwrap();
         fs::write(module.path.join("Package.md"), "Notes on this adventure.").unwrap();
@@ -6090,8 +6042,13 @@ mod tests {
         );
         assert!(loaded.notes.iter().all(|note| note.path != "Package.md"));
         assert_eq!(
-            crate::content_workspace::package_manifest_path(&module),
-            "Module.md"
+            loaded
+                .notes
+                .iter()
+                .find(|note| note.is_manifest())
+                .unwrap()
+                .path,
+            "Marches.md"
         );
         assert!(
             Catalogue::load(std::slice::from_ref(&module), None)
@@ -6103,142 +6060,133 @@ mod tests {
 
     #[test]
     fn iter8_e_deleted_manifest_notice_and_action_do_not_guess_a_filename() {
-        for filename in ["Package.md", "Module.md"] {
-            let temp = tempfile::tempdir().unwrap();
-            let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
-            if filename == "Module.md" {
-                fs::rename(module.path.join("Package.md"), module.path.join(filename)).unwrap();
-            }
-            fs::remove_file(module.path.join(filename)).unwrap();
-            fs::write(
-                module.path.join("Wolf.md"),
-                note_text("Wolf", "creature", None),
-            )
-            .unwrap();
-            let loaded = load_all(std::slice::from_ref(&module), None).unwrap();
-            assert!(loaded.notes.iter().any(|note| note.name() == "Wolf"));
-            let (about, note) = loaded
-                .notes
+        let filename = "Package.md";
+        let temp = tempfile::tempdir().unwrap();
+        let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
+        fs::remove_file(module.path.join(filename)).unwrap();
+        fs::write(
+            module.path.join("Wolf.md"),
+            note_text("Wolf", "creature", None),
+        )
+        .unwrap();
+        let loaded = load_all(std::slice::from_ref(&module), None).unwrap();
+        assert!(loaded.notes.iter().any(|note| note.name() == "Wolf"));
+        let (about, note) = loaded
+            .notes
+            .iter()
+            .enumerate()
+            .find(|(_, note)| note.is_manifest() && note.owner.is_package(module.id))
+            .expect("the missing manifest still has an About row");
+        assert_eq!(
+            note.error.as_deref(),
+            Some(crate::content_workspace::DELETED_MANIFEST)
+        );
+        // Round 24 FC2: a deleted manifest is a warning, not the error of an unreadable one.
+        assert!(
+            note.about_label(false).starts_with(icons::WARN),
+            "iter-24-L-FC2-deleted: {}",
+            note.about_label(false)
+        );
+        assert!(!loaded.unreadable_counted, "iter-24-L-FC2-deleted-header");
+        assert!(
+            loaded
+                .diagnostic_texts()
                 .iter()
-                .enumerate()
-                .find(|(_, note)| note.is_manifest() && note.owner.is_package(module.id))
-                .expect("the missing manifest still has an About row");
-            assert_eq!(
-                note.error.as_deref(),
-                Some(crate::content_workspace::DELETED_MANIFEST)
-            );
-            // Round 24 FC2: a deleted manifest is a warning, not the error of an unreadable one.
-            assert!(
-                note.about_label(false).starts_with(icons::WARN),
-                "iter-24-L-FC2-deleted: {}",
-                note.about_label(false)
-            );
-            assert!(!loaded.unreadable_counted, "iter-24-L-FC2-deleted-header");
-            assert!(
-                loaded
-                    .diagnostic_texts()
-                    .iter()
-                    .any(|message| message.contains("Package.md"))
-            );
-            let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-            assert_eq!(
-                catalogue.manifest_problems[&module.id],
-                "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup."
-            );
-            let mut library = Library {
-                loaded: Some(loaded),
-                ..Default::default()
-            };
-            library.set_open(Some(about));
-            let rendered = sd1_painted(&mut library);
-            assert!(
-                rendered.contains("The package manifest was deleted."),
-                "{rendered}"
-            );
-            assert!(rendered.contains("Write the manifest again"), "{rendered}");
-            assert!(!rendered.contains("Missing YAML frontmatter"), "{rendered}");
-            // Row 125 (G148): the owner line states the warning the About row and the message
-            // state, with its icon and tone; not a muted edit pencil.
-            let warning = colors().result.warning;
-            assert_eq!(
-                owner_line_look(&mut library, "Test · Manifest deleted"),
-                Some((icons::WARN.to_owned(), warning)),
-                "row-125-manifest-deleted ({filename})"
-            );
-            assert!(rendered.contains("Show folder"), "{rendered}");
-            assert!(!rendered.contains("Show file"), "{rendered}");
-            assert!(!rendered.contains("Package.md"), "{rendered}");
-            assert!(!rendered.contains("Module.md"), "{rendered}");
-        }
+                .any(|message| message.contains("Package.md"))
+        );
+        let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
+        assert_eq!(
+            catalogue.manifest_problems[&module.id],
+            "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup."
+        );
+        let mut library = Library {
+            loaded: Some(loaded),
+            ..Default::default()
+        };
+        library.set_open(Some(about));
+        let rendered = sd1_painted(&mut library);
+        assert!(
+            rendered.contains("The package manifest was deleted."),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Write the manifest again"), "{rendered}");
+        assert!(!rendered.contains("Missing YAML frontmatter"), "{rendered}");
+        // Row 125 (G148): the owner line states the warning the About row and the message
+        // state, with its icon and tone; not a muted edit pencil.
+        let warning = colors().result.warning;
+        assert_eq!(
+            owner_line_look(&mut library, "Test · Manifest deleted"),
+            Some((icons::WARN.to_owned(), warning)),
+            "row-125-manifest-deleted ({filename})"
+        );
+        assert!(rendered.contains("Show folder"), "{rendered}");
+        assert!(!rendered.contains("Show file"), "{rendered}");
+        assert!(!rendered.contains("Package.md"), "{rendered}");
     }
 
     #[test]
     fn iter9_e_empty_or_malformed_manifest_still_opens_for_repair() {
-        for filename in ["Package.md", "Module.md"] {
-            let temp = tempfile::tempdir().unwrap();
-            let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
-            if filename == "Module.md" {
-                fs::rename(module.path.join("Package.md"), module.path.join(filename)).unwrap();
-            }
-            let path = module.path.join(filename);
-            for bad in ["", "---\nsplat_id: [\n---\n"] {
-                fs::write(&path, bad).unwrap();
-                let loaded = load(Some(&module)).unwrap();
-                let note = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
-                assert_eq!(note.path, filename);
-                assert_eq!(note.text.as_str(), bad);
-                assert!(note.error.is_some());
-                assert!(
-                    crate::content_workspace::repair_problem(filename, bad)
-                        .0
-                        .is_some()
-                );
-                let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-                assert!(catalogue.manifest_problems[&module.id].starts_with(filename));
-                assert!(catalogue.manifest_problems[&module.id].contains("cannot be read"));
-            }
-            fs::write(&path, [0xff]).unwrap();
+        let filename = "Package.md";
+        let temp = tempfile::tempdir().unwrap();
+        let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
+        let path = module.path.join(filename);
+        for bad in ["", "---\nsplat_id: [\n---\n"] {
+            fs::write(&path, bad).unwrap();
             let loaded = load(Some(&module)).unwrap();
+            let note = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
+            assert_eq!(note.path, filename);
+            assert_eq!(note.text.as_str(), bad);
+            assert!(note.error.is_some());
             assert!(
-                loaded
-                    .notes
-                    .iter()
-                    .any(|note| note.path == filename && note.error.is_some())
+                crate::content_workspace::repair_problem(filename, bad)
+                    .0
+                    .is_some()
             );
-            // Moving a broken file out and back must not leave a stale parse fault.
-            let moved = module.path.join("Moved.md");
-            fs::rename(&path, &moved).unwrap();
-            assert!(
-                load(Some(&module))
-                    .unwrap()
-                    .notes
-                    .iter()
-                    .any(|note| note.is_manifest() && note.error.is_some())
-            );
-            fs::remove_file(&moved).unwrap();
-            fs::write(
-                &path,
-                content::patch_fields(
-                    &note_text("Test", "package", Some("test")),
-                    &[("splat_id", Some(module.id.to_string().into()))],
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            assert!(
-                Catalogue::load(std::slice::from_ref(&module), None)
-                    .unwrap()
-                    .manifest_problems
-                    .is_empty()
-            );
-            assert!(
-                load(Some(&module))
-                    .unwrap()
-                    .notes
-                    .iter()
-                    .all(|note| note.error.is_none())
-            );
+            let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
+            assert!(catalogue.manifest_problems[&module.id].starts_with(filename));
+            assert!(catalogue.manifest_problems[&module.id].contains("cannot be read"));
         }
+        fs::write(&path, [0xff]).unwrap();
+        let loaded = load(Some(&module)).unwrap();
+        assert!(
+            loaded
+                .notes
+                .iter()
+                .any(|note| note.path == filename && note.error.is_some())
+        );
+        // Moving a broken file out and back must not leave a stale parse fault.
+        let moved = module.path.join("Moved.md");
+        fs::rename(&path, &moved).unwrap();
+        assert!(
+            load(Some(&module))
+                .unwrap()
+                .notes
+                .iter()
+                .any(|note| note.is_manifest() && note.error.is_some())
+        );
+        fs::remove_file(&moved).unwrap();
+        fs::write(
+            &path,
+            content::patch_fields(
+                &note_text("Test", "package", Some("test")),
+                &[("splat_id", Some(module.id.to_string().into()))],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            Catalogue::load(std::slice::from_ref(&module), None)
+                .unwrap()
+                .manifest_problems
+                .is_empty()
+        );
+        assert!(
+            load(Some(&module))
+                .unwrap()
+                .notes
+                .iter()
+                .all(|note| note.error.is_none())
+        );
     }
 
     #[test]
@@ -6275,19 +6223,14 @@ mod tests {
     #[test]
     fn iter9_e_plain_manifest_named_readme_is_never_replaced() {
         // A divider and a heading underline are prose, not front matter.
-        for (filename, readme) in [
-            (
-                "Package.md",
-                "A package description without front matter.\n",
-            ),
-            ("Module.md", "A package description without front matter.\n"),
-            ("Package.md", "Overview\n---\n\nNotes.\n\n---\n\nMore.\n"),
-            ("Module.md", "Notes.\r\n\r\n---\r\n\r\nMore.\r\n"),
+        for readme in [
+            "A package description without front matter.\n",
+            "Overview\n---\n\nNotes.\n\n---\n\nMore.\n",
+            "Notes.\r\n\r\n---\r\n\r\nMore.\r\n",
         ] {
             let temp = tempfile::tempdir().unwrap();
             let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
-            fs::remove_file(module.path.join("Package.md")).unwrap();
-            let path = module.path.join(filename);
+            let path = module.path.join("Package.md");
             fs::write(&path, readme).unwrap();
             let loaded = load(Some(&module)).unwrap();
             let note = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
@@ -6296,34 +6239,11 @@ mod tests {
                 Some(crate::content_workspace::DELETED_MANIFEST)
             );
             assert_eq!(note.name(), "Test");
-            assert_ne!(note.path, filename);
-            let write = crate::content_workspace::ManifestWrite::write(&module).unwrap();
-            assert!(!write.replaced());
-            assert_ne!(write.path(), filename);
-            assert_eq!(
-                write.message(),
-                format!(
-                    "{} was written again. It now has the package’s name and ID in the current \
-                     format.",
-                    write.path()
-                )
+            assert!(
+                crate::content_workspace::ManifestWrite::write(&module)
+                    .is_err_and(|why| why.contains("Package.md holds another note"))
             );
             assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
-            write.undo().unwrap();
-            assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
-            // Two README names leave no safe manifest destination.
-            let other = if filename == "Package.md" {
-                "Module.md"
-            } else {
-                "Package.md"
-            };
-            fs::write(module.path.join(other), readme).unwrap();
-            assert!(crate::content_workspace::ManifestWrite::write(&module).is_err());
-            assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
-            assert_eq!(
-                fs::read(module.path.join(other)).unwrap(),
-                readme.as_bytes()
-            );
         }
     }
 
@@ -6340,19 +6260,19 @@ mod tests {
         let mut kept = LibraryKept::default();
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         // The reload just after the write keeps the result and its Undo.
-        kept.sweep_files(&design::results::FileEvent::Reload);
+        kept.files_changed(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_some_and(ManifestWrite::on_disk));
         // The written file becomes a README: the result and its Undo go.
         let readme = "Notes on this adventure.\n";
         fs::write(&path, readme).unwrap();
-        kept.sweep_files(&design::results::FileEvent::Reload);
+        kept.files_changed(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), readme.as_bytes());
         // A deleted file also ends the result.
         fs::remove_file(&path).unwrap();
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         fs::remove_file(&path).unwrap();
-        kept.sweep_files(&design::results::FileEvent::Reload);
+        kept.files_changed(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         // A replacement whose file changed back to the broken text also ends.
         let broken = "---\nsplat_kind: [\n---\n";
@@ -6360,41 +6280,37 @@ mod tests {
         kept.set_manifest(ManifestWrite::write(&module).unwrap());
         assert!(kept.manifest().unwrap().replaced());
         fs::write(&path, broken).unwrap();
-        kept.sweep_files(&design::results::FileEvent::Reload);
+        kept.files_changed(&design::results::FileEvent::Reload);
         assert!(kept.manifest().is_none());
         assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
     }
 
     #[test]
     fn iter8_e_manifest_repair_message_names_actual_file() {
-        for filename in ["Package.md", "Module.md"] {
-            let temp = tempfile::tempdir().unwrap();
-            let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
-            if filename == "Module.md" {
-                fs::rename(module.path.join("Package.md"), module.path.join(filename)).unwrap();
-            }
-            let path = module.path.join(filename);
-            let broken = "---\nsplat_namespace: [\n---\n";
-            fs::write(&path, broken).unwrap();
-            let write = crate::content_workspace::ManifestWrite::write(&module).unwrap();
-            assert_eq!(write.path(), filename);
-            assert!(write.replaced());
-            let (entries, faults) = content::read_directory(&module.path).unwrap();
-            assert!(faults.is_empty(), "{faults:?}");
-            assert_eq!(entries.len(), 1, "repair leaves one manifest");
-            assert_eq!(local_module(&module.path).unwrap().id, module.id);
-            // Round 24 FF5: the result and its Undo (`Undo write <file>`) share one verb.
-            // Round 27 FC5: a replaced file's result says that Undo puts the old text back.
-            assert_eq!(
-                write.message(),
-                format!(
-                    "{filename} was written again. It now has the package’s name and ID in the \
-                     current format. Undo puts your old text back."
-                )
-            );
-            write.undo().unwrap();
-            assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
-        }
+        let filename = "Package.md";
+        let temp = tempfile::tempdir().unwrap();
+        let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
+        let path = module.path.join(filename);
+        let broken = "---\nsplat_namespace: [\n---\n";
+        fs::write(&path, broken).unwrap();
+        let write = crate::content_workspace::ManifestWrite::write(&module).unwrap();
+        assert_eq!(write.path(), filename);
+        assert!(write.replaced());
+        let (entries, faults) = content::read_directory(&module.path).unwrap();
+        assert!(faults.is_empty(), "{faults:?}");
+        assert_eq!(entries.len(), 1, "repair leaves one manifest");
+        assert_eq!(local_module(&module.path).unwrap().id, module.id);
+        // Round 24 FF5: the result and its Undo (`Undo write <file>`) share one verb.
+        // Round 27 FC5: a replaced file's result says that Undo puts the old text back.
+        assert_eq!(
+            write.message(),
+            format!(
+                "{filename} was written again. It now has the package’s name and ID in the \
+                 current format. Undo puts your old text back."
+            )
+        );
+        write.undo().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
     }
 
     #[test]
@@ -6402,7 +6318,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let module = create_module(&temp.path().join("new"), "New", "new").unwrap();
         assert!(module.path.join("Package.md").is_file());
-        assert!(!module.path.join("Module.md").exists());
         let loaded = load(Some(&module)).unwrap();
         let manifest = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
         assert_eq!(manifest.path, "Package.md");
@@ -6469,16 +6384,7 @@ mod tests {
             "duplicate namespace checked before writing"
         );
         library.set_package_name("Atlas");
-        splat_campaign::file_batch::fail_folder_sync(true);
         library.create_package(&mut campaigns);
-        splat_campaign::file_batch::fail_folder_sync(false);
-        assert!(
-            library
-                .error
-                .take()
-                .is_some_and(|error| error.words().contains("the system did not confirm it")),
-            "A new package keeps its manifest warning"
-        );
         assert!(folder.join("atlas/Package.md").is_file());
         library.recover(&mut drafts, &campaigns);
         drafts.restart();
@@ -6617,10 +6523,8 @@ mod tests {
                 let text = note_text("Watch", "rule", None);
                 page.open_new_entry();
                 page.set_new_name("Watch");
-                splat_campaign::file_batch::fail_folder_sync(true);
                 let (entry, wrote) =
                     splat_content_ui::file_act::save_entry(&root, path, None, &text).unwrap();
-                splat_campaign::file_batch::fail_folder_sync(false);
                 let usage = if failed {
                     EntryUse::ChoiceFailed(campaign.id, "Choice failed.".into())
                 } else if choose {
@@ -6645,11 +6549,6 @@ mod tests {
                 };
                 let undo = press();
                 let words = footer_words(&lines).join(" ");
-                assert_eq!(
-                    words.matches("the system did not confirm it").count(),
-                    1,
-                    "Show the creation warning alongside any path and choice faults"
-                );
                 assert!(
                     page.open_file().is_none()
                         && !page.entry_draft()
@@ -7409,23 +7308,17 @@ mod tests {
                     == later_bytes,
             "Undo restores only the original folder and keeps the copy and its ticket"
         );
-        splat_campaign::file_batch::fail_folder_sync(true);
         separate(&mut repairs, &campaigns, &later[..1]);
         assert!(
             repairs.kept.identities_at(&later_ticket).is_none(),
             "A write to one shared file ends the other owner’s batch"
         );
-        let written = repairs.error.take();
         let undo = batch(&repairs, &campaigns).unwrap();
         repairs.press_footer(undo, &StateContext::new(), &mut campaigns);
-        splat_campaign::file_batch::fail_folder_sync(false);
         assert!(
-            [written, repairs.error.take()].iter().all(|error| error
-                .as_ref()
-                .is_some_and(|e| e.words().contains("the system did not confirm it")))
-                && batch(&repairs, &campaigns).is_none()
+            batch(&repairs, &campaigns).is_none()
                 && fs::read(campaign.path.join(&later[0])).unwrap() == later_bytes[0],
-            "Bulk separation and Undo report folder warnings and spend the ticket"
+            "Undo restores the separated entry and spends the ticket"
         );
         // Discarded, by `reload_note_from_disk` of a changed file under a draft (twice), then by
         // the editor's Discard (twice); Removed, by the reload of a file that has gone under a
@@ -7597,21 +7490,15 @@ mod tests {
             "The same package ID at another path cannot show the repair"
         );
         // PackageUse, by `Use whole package now` (`choose_all`) for the open campaign.
-        splat_campaign::file_batch::fail_folder_sync(true);
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::PackageUse);
             library.choose_all(&m, &campaigns);
             replaced(&library, KeptKind::PackageUse, before);
         }
-        let chosen = library.error.take();
         library.undo_package_use(&campaigns);
-        splat_campaign::file_batch::fail_folder_sync(false);
         assert!(
-            [chosen, library.error.take()].iter().all(|error| error
-                .as_ref()
-                .is_some_and(|e| e.words().contains("the system did not confirm it")))
-                && library.kept.package_use().is_none(),
-            "Use whole package now and Undo keep the campaign manifest warnings"
+            library.kept.package_use().is_none(),
+            "Undo spends the package choice"
         );
         library.choose_all(&m, &campaigns);
         // Copy, by `copy_dependency`: one result per copy, the newest first, the first kept.
@@ -8276,7 +8163,7 @@ mod tests {
         let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
         fs::rename(
             module.path.join("Package.md"),
-            module.path.join("Module.md"),
+            module.path.join("Marches.md"),
         )
         .unwrap();
         fs::write(
@@ -8284,7 +8171,11 @@ mod tests {
             note_text("Package Wolf", "creature", None),
         )
         .unwrap();
-        fs::write(module.path.join("Module.md"), "---\nsplat_id: [\n---\n").unwrap();
+        fs::write(
+            module.path.join("Marches.md"),
+            "---\nsplat_kind: package\nsplat_id: [\n---\n",
+        )
+        .unwrap();
         let loaded = load_all(std::slice::from_ref(&module), None).unwrap();
         let wolf = loaded
             .notes

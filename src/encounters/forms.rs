@@ -224,7 +224,7 @@ impl Encounters {
                     && let Some(draft) = self.draft.as_ref()
                     && copy.destination(draft) == CopyTarget::Choose
                 {
-                    copy.encounter = Some(draft.id);
+                    copy.encounter = draft.id;
                     copy.target = CopyTarget::NewRow;
                 }
             }
@@ -390,10 +390,8 @@ impl design::results::Kept for Chosen {
     }
 }
 
-impl design::results::FileResult for Chosen {
-    type Before = Option<String>;
-    type After = String;
-    fn act(&self) -> &splat_campaign::file_batch::FileAct<Self::Before, Self::After> {
+impl Chosen {
+    pub(super) fn act(&self) -> &splat_campaign::file_batch::FileAct<Option<String>, String> {
         self.made.act()
     }
 }
@@ -416,7 +414,6 @@ impl Encounters {
             .into_iter()
             .find(|item| item.package == package && item.entry == entry)
             .map_or_else(|| "This creature".to_owned(), |item| item.name);
-        self.write_warning = choice.act().warning().map(str::to_owned);
         self.package_choices.record(Chosen {
             owner: ChoiceOwner {
                 root: active.path.clone(),
@@ -458,16 +455,16 @@ impl Encounters {
         use design::results::ByTicket;
         match self
             .package_choices
-            .undo_in(&active.path, ticket, |choice| choice.made.undo(campaigns))
+            .undo(&ticket, &active.path)
+            .apply(|choice| choice.made.undo(campaigns))
         {
-            Ok((_, warning)) => {
+            Ok((_, ())) => {
                 self.error = None;
-                self.write_warning = warning;
                 self.saved = true;
             }
             Err(ByTicket::Failed(MadeRefusal::Changed(error))) => {
                 self.package_choices
-                    .sweep_files(&design::results::FileEvent::Reload);
+                    .files_changed(&design::results::FileEvent::Reload, Chosen::act);
                 self.act_failed(error);
             }
             Err(ByTicket::Failed(MadeRefusal::Retry(error))) => self.act_failed(error),

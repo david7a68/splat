@@ -319,7 +319,6 @@ pub struct Board {
     receipt: Arc<Receipt>,
     layout: Revised<Layout>,
     saved: Undos<Saved>,
-    warning: Option<String>,
 }
 
 impl Board {
@@ -355,7 +354,6 @@ impl Board {
             bytes: Vec::new(),
             layout: Revised::default(),
             saved: Undos::default(),
-            warning: None,
         })
     }
 
@@ -372,7 +370,6 @@ impl Board {
         }
         self.layout = Revised::new(Layout::read(&self.name, &bytes)?);
         self.bytes = bytes;
-        self.warning = None;
         Ok(true)
     }
 
@@ -440,11 +437,9 @@ impl Board {
     }
 
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref().or_else(|| {
-            let file = &self.layout.document;
-            (file.nodes.len() != self.cards().len() || file.edges.len() != self.edges().len())
-                .then_some("This canvas has items Splat keeps but cannot show.")
-        })
+        let file = &self.layout.document;
+        (file.nodes.len() != self.cards().len() || file.edges.len() != self.edges().len())
+            .then_some("This canvas has items Splat keeps but cannot show.")
     }
 
     pub fn result<'f>(&self, frame: &'f PaneFrame) -> Option<KeptLine<'f, ()>> {
@@ -469,12 +464,9 @@ impl Board {
     /// `Some(true)` when undoing creation removed this file. `None` when nothing changed: the
     /// result's line says why, or the press was stale and reaches no other tab or newer act.
     pub fn undo(&mut self, ticket: &Ticket) -> Result<Option<bool>, String> {
-        let Undone::Done(saved, warning) =
-            undo::press(self, Self::saved, ticket, &(), |_, _| Ok(()))
-        else {
+        let Undone::Done(saved) = undo::press(self, Self::saved, ticket, &(), |_, _| Ok(())) else {
             return Ok(None);
         };
-        self.warning = warning;
         // Rename creates the destination before retiring the original. Undo
         // runs in reverse, so there is a copy on disk after either first step.
         let Some((path, bytes)) = saved
@@ -501,7 +493,6 @@ impl Board {
     }
 
     fn record(&mut self, act: FileAct, verb: Verb, object: &'static str) {
-        self.warning = act.warning().map(str::to_owned);
         self.receipt = Receipt::watch(&self.path);
         let did = Did { verb, object };
         self.saved

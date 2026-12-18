@@ -82,7 +82,7 @@ fn version_one_timeline_is_unreadable_and_kept() {
     assert_eq!(check.status.code(), Some(1));
     let output = String::from_utf8(check.stdout).unwrap();
     assert!(
-        output.contains("Timeline.md:2: Unsupported timeline version (expected 2)."),
+        output.contains("Timeline.md:2: Unsupported timeline version (expected 3)."),
         "{output}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
@@ -97,18 +97,14 @@ fn malformed_run_is_reported() {
         "{\n \"state\": [",
     )
     .unwrap();
-    // A saved entry copy keeps its flags' sentences: one an older Splat wrote, with its line at the
-    // end, and one Splat writes now, with its line first. Each is given with its entry and names its
-    // line once.
-    let old =
-        "Hit Points “about twenty” not read (line 19). Start with a number, such as 22 (4d8 + 4).";
-    let new = "Line 19: Hit Points “about twenty” was not read. Start with a number, such as 22 (4d8 + 4).";
+    // A saved flag names its line once, alongside the entry it came from.
+    let words = "Line 19: Hit Points “about twenty” was not read. Start with a number, such as 22 (4d8 + 4).";
     let entry = serde_json::json!({
         "path": "Wolf.md", "id": "00000000-0000-0000-0000-000000000002", "key": null,
         "name": "Wolf", "kind": "world",
         "fields": {"splat_schema": 2, "splat_world": {}}, "body": "",
         "inventory": [], "inventory_containers": [],
-        "flags": [{"line": 19, "message": old}, {"line": 19, "message": new}],
+        "flags": [{"line": 19, "message": words}],
     });
     fs::write(
         dir.path().join("Encounter Runs/Flagged.json"),
@@ -123,13 +119,7 @@ fn malformed_run_is_reported() {
         .lines()
         .filter(|line| line.contains("(entry Wolf.md"))
         .collect();
-    assert_eq!(flags.len(), 2, "{output}");
-    for words in [old, new] {
-        let line = flags.iter().find(|line| line.contains(words));
-        assert_eq!(
-            line.map(|line| line.matches("19").count()),
-            Some(1),
-            "{words} in {output}"
-        );
-    }
+    assert_eq!(flags.len(), 1, "{output}");
+    assert!(flags[0].contains(words), "{output}");
+    assert_eq!(flags[0].matches("19").count(), 1, "{output}");
 }

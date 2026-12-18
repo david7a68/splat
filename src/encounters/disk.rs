@@ -346,11 +346,11 @@ struct Note {
 
 impl Note {
     fn of(text: &str) -> Self {
-        let text = text.replace("\r\n", "\n");
+        let text = splat_content::normalise_line_endings(text);
         let (front, body) = text
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
-            .unwrap_or(("", text.as_str()));
+            .unwrap_or(("", text.as_ref()));
         let properties = serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(front)
             .unwrap_or_default()
             .into_iter()

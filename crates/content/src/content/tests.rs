@@ -610,9 +610,7 @@ fn iter8_e_campaign_plain_root_manifest_names_are_ignored() {
         "Campaign",
     );
     std::fs::write(temp.path().join("Campaign.md"), campaign).unwrap();
-    for filename in ["Module.md", "Package.md"] {
-        std::fs::write(temp.path().join(filename), "Notes on this adventure.").unwrap();
-    }
+    std::fs::write(temp.path().join("Package.md"), "Notes on this adventure.").unwrap();
     let folder = read_folder(temp.path()).unwrap();
     assert!(folder.errors.is_empty(), "{:?}", folder.errors);
     assert_eq!(folder.entries.len(), 1);

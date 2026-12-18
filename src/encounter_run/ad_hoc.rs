@@ -302,7 +302,7 @@ impl AdHoc {
             && !run.participants.iter().any(|p| {
                 p.added_from
                     .as_ref()
-                    .is_some_and(|from| from.group_id == form.arrival)
+                    .is_some_and(|from| Some(from.group_id) == form.arrival)
             })
         {
             *self = form;

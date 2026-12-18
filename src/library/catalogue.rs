@@ -550,8 +550,8 @@ impl Loaded {
 pub enum PageError {
     Own(Sentence),
     Outside(String),
-    /// A completed write's warning survives the reload that the write requested.
-    AfterWrite(String),
+    /// Name the files a link update skipped through the reload it requested.
+    SkippedLinks(String),
     /// The app's own words, then the outside words that say why (`because`).
     Because {
         own: Sentence,
@@ -567,22 +567,6 @@ impl From<String> for PageError {
 }
 
 impl PageError {
-    pub fn after_write(words: &str) -> Self {
-        Self::AfterWrite(words.to_owned())
-    }
-
-    /// Registering a package can also write its choice in the campaign.
-    pub fn package_warnings(package: Option<&str>, campaign: Option<&str>) -> Option<Self> {
-        match (package, campaign) {
-            (None, None) => None,
-            (Some(words), None) => Some(Self::after_write(words)),
-            (None, Some(words)) => Some(Self::AfterWrite(format!("Campaign.md: {words}"))),
-            (Some(first), Some(next)) => {
-                Some(Self::AfterWrite(format!("{first} Campaign.md: {next}")))
-            }
-        }
-    }
-
     /// The app's own words `own`, then the outside words `cause`.
     pub fn because(own: &Sentence, cause: String) -> Self {
         Self::Because {
@@ -597,7 +581,7 @@ impl PageError {
     pub fn words(&self) -> &str {
         match self {
             Self::Own(words) => words.as_str(),
-            Self::Outside(words) | Self::AfterWrite(words) | Self::Because { words, .. } => words,
+            Self::Outside(words) | Self::SkippedLinks(words) | Self::Because { words, .. } => words,
         }
     }
 }
@@ -653,7 +637,7 @@ impl<'a> From<&'a PageError> for LibraryFault<'a> {
         match error {
             PageError::Own(words) => Self::Own(words),
             PageError::Outside(words) => Self::Error(words),
-            PageError::AfterWrite(words) => Self::Repair(words, Tone::Warning),
+            PageError::SkippedLinks(words) => Self::Repair(words, Tone::Warning),
             PageError::Because { own, cause, .. } => Self::Because(own, cause),
         }
     }
@@ -942,7 +926,7 @@ impl Note {
             && match &self.entry {
                 Some(entry) => entry.kind == "package",
                 None => {
-                    matches!(self.path.as_str(), "Package.md" | "Module.md")
+                    self.path == "Package.md"
                         || self.text.lines().any(|line| line == "splat_kind: package")
                 }
             }
@@ -3547,7 +3531,6 @@ pub fn package_path_problem(path: &Path, name: &str, namespace: &str) -> Option<
 pub struct CreatedPackage {
     pub module: Module,
     pub choice_failure: Option<(Uuid, String)>,
-    pub warning: Option<PageError>,
 }
 
 impl Campaigns {
@@ -3570,7 +3553,7 @@ impl Campaigns {
         }
         let parent = path.parent().ok_or("Choose a parent folder.")?;
         fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
-        let (module, wrote) = write_module(path, name, namespace)?;
+        let module = write_module(path, name, namespace)?;
         self.register_module(module.clone()).map_err(|reason| format!(
             "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
             path.display()
@@ -3581,18 +3564,9 @@ impl Campaigns {
                     .map_err(|reason| (id, reason))
             })
             .transpose();
-        let warning = PageError::package_warnings(
-            wrote.unsynced(),
-            choice
-                .as_ref()
-                .ok()
-                .and_then(Option::as_ref)
-                .and_then(|choice| choice.warning()),
-        );
         Ok(CreatedPackage {
             module,
             choice_failure: choice.err(),
-            warning,
         })
     }
 }
@@ -3603,25 +3577,20 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
     if let Some(problem) = package_path_problem(path, name, namespace) {
         return Err(problem.into());
     }
-    write_module(path, name, namespace).map(|(module, _)| module)
+    write_module(path, name, namespace)
 }
 
-fn write_module(
-    path: &Path,
-    name: &str,
-    namespace: &str,
-) -> Result<(Module, crate::file_act::Wrote), String> {
+fn write_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(
         clippy::disallowed_methods,
         reason = "create the manifest of a new package"
     )]
-    let (_, wrote) =
-        crate::file_act::save_entry(path, "Package.md", None, &text).inspect_err(|_| {
-            let _ = fs::remove_dir(path);
-        })?;
-    Ok((local_module(path)?, wrote))
+    crate::file_act::save_entry(path, "Package.md", None, &text).inspect_err(|_| {
+        let _ = fs::remove_dir(path);
+    })?;
+    local_module(path)
 }
 
 // Refuse traversal and symlinks, and preserve external edits before atomic replacement.
@@ -3649,8 +3618,9 @@ pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFaul
 
 /// Both ways to add a creature must still point at the saved note the DM saw.
 pub fn saved_note_matches(root: &Path, relative: &str, expected: &str) -> bool {
-    read_disk(root, relative)
-        .is_ok_and(|on_disk| on_disk.is_some_and(|text| text.replace("\r\n", "\n") == expected))
+    read_disk(root, relative).is_ok_and(|on_disk| {
+        on_disk.is_some_and(|text| splat_content::normalise_line_endings(&text) == expected)
+    })
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -3898,7 +3868,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     if let Some(campaign) = campaign {
         let owner = Owner::Campaign(campaign.clone());
-        let read = crate::content_workspace::read_campaign_folder(&campaign.path);
+        let read = content::read_folder(&campaign.path);
         if let Ok(folder) = &read {
             for entry in folder.entries.iter().filter(|e| {
                 e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)

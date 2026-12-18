@@ -70,14 +70,7 @@ pub fn web_link(destination: &str) -> bool {
     destination.starts_with("https://") || destination.starts_with("http://")
 }
 
-/// `text` with `\r\n` and every lone `\r` turned into `\n`: line endings are not words. The
-/// one function that does it, for the model and for a session draft.
-pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains('\r') {
-        return std::borrow::Cow::Borrowed(text);
-    }
-    std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-}
+pub use splat_content::normalise_line_endings;
 
 /// Byte `at` of `text` in [`normalise_line_endings`]'s result: less one for each `\r\n`
 /// before it (a byte between the `\r` and the `\n` goes to the line ending).

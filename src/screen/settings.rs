@@ -2,7 +2,7 @@
 //! (it follows the monitor), and the grid shown, kept for this window and campaign. Both are in
 //! the UI state ([`Kept`]); callers read them through [`settings`] and [`Kept::shown`], so the
 //! place they are kept can change without a change to a caller.
-use super::{GridId, PinRef, Screen, TabId, TileId};
+use super::{GridId, Screen, TabId, TileId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -52,39 +52,10 @@ pub struct Kept {
 
 /// The tab shown in one tile, by its grid, tile and tab IDs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(from = "StoredTab")]
 pub struct ShownTab {
     pub grid: String,
     pub tile: String,
     pub tab: TabId,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredTab {
-    Current {
-        grid: String,
-        tile: String,
-        tab: TabId,
-    },
-    Legacy {
-        grid: String,
-        tile: String,
-        pin: PinRef,
-    },
-}
-
-impl From<StoredTab> for ShownTab {
-    fn from(value: StoredTab) -> Self {
-        match value {
-            StoredTab::Current { grid, tile, tab } => Self { grid, tile, tab },
-            StoredTab::Legacy { grid, tile, pin } => Self {
-                grid,
-                tile,
-                tab: TabId::legacy_entry(&pin),
-            },
-        }
-    }
 }
 
 impl Kept {

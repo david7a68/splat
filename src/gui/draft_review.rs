@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 #[derive(Clone, Eq, PartialEq)]
 pub(super) enum DraftId {
-    Import(String),
     EntryName(links::NameKey),
     Npc(links::Host),
     Thread(Uuid, Uuid),
@@ -26,7 +25,7 @@ design::results::result_scope!(Owner, 0: Option<Uuid>);
 
 impl Owner {
     fn current(&self, active: Option<Uuid>) -> bool {
-        self.0 == active || matches!(self.1, DraftId::Import(_))
+        self.0 == active
     }
 }
 
@@ -99,11 +98,7 @@ impl SplatRoot {
         words: String,
         discard: impl Fn(&mut Self) -> Option<DiscardedDraft> + 'static,
     ) {
-        // Imports live in the global draft file even with a campaign open.
-        let campaign = match id {
-            DraftId::Import(_) => None,
-            _ => self.app.campaigns.active_id(),
-        };
+        let campaign = self.app.campaigns.active_id();
         self.draft_review.refusal = None;
         self.draft_review.view = View::Reading(
             Rc::new(Review {
@@ -125,11 +120,6 @@ impl SplatRoot {
         let results = &self.draft_review.discarded;
         results
             .newest_first(active)
-            .chain(
-                results
-                    .newest_first(&None)
-                    .filter(move |line| active.is_some() && line.value().owner.current(*active)),
-            )
             .filter(|line| (line.value().action.live)(&self.app, &self.pages))
     }
 
@@ -175,13 +165,17 @@ impl SplatRoot {
     }
 
     fn restore_review(&mut self, ticket: design::results::Ticket) {
-        let result = self.draft_review.discarded.undo_by(ticket, |line| {
-            (line.owner.current(self.app.campaigns.active_id())
-                && (line.action.live)(&self.app, &self.pages)
-                && (line.action.undo)(&mut self.app, &mut self.pages))
-            .then_some(())
-            .ok_or(())
-        });
+        let active = self.app.campaigns.active_id();
+        let result = self
+            .draft_review
+            .discarded
+            .undo(&ticket, &active)
+            .apply(|line| {
+                ((line.action.live)(&self.app, &self.pages)
+                    && (line.action.undo)(&mut self.app, &mut self.pages))
+                .then_some(())
+                .ok_or(())
+            });
         if result.is_ok() {
             self.draft_review.view = View::Closed;
             self.checkpoint();

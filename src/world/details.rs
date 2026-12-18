@@ -5,10 +5,10 @@ use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
 macro_rules! text_fields {
-    ($($(#[$attr:meta])* $id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
+    ($($id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
         /// Stable order for property editors and keyboard movement.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
-        pub enum InlineField { $($(#[$attr])* $id,)+ }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+        pub enum InlineField { $($id,)+ }
 
         impl InlineField {
             pub(super) const ALL: &'static [Self] = &[$(Self::$id,)+];
@@ -59,7 +59,6 @@ text_fields! {
     Image: "image", "Image", "E.g. Art/Harbor.png";
     Visibility: "visibility", "Visibility", "DM only, Known to party or Partially revealed";
     Relationships: "relationships", "Relationships", "Mentor of [[Mara]]; Owes [[Rook]]";
-    #[default]
     Status: "status", "Status", super::edit::STATUS_HINT;
 }
 

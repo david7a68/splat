@@ -441,11 +441,9 @@ fn session_notes_main_states() {
     );
     shell.type_in("New template", "Downtime");
     assert!(
-        !shell.update(|root, window, cx| root.should_close(window, cx)),
-        "the template name waits for Create"
+        shell.update(|root, window, cx| root.should_close(window, cx)),
+        "a proposed template name alone need not block closing"
     );
-    assert!(shell.bounds("Keep editing").is_some() && shell.bounds("Save and close").is_none());
-    shell.press("escape");
     assert_eq!(
         shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
         Some("Downtime".to_owned())
@@ -3979,6 +3977,7 @@ fn close_retries_the_note_and_template() {
     ] {
         let mut shell =
             Shell::with_size("session-close-drafts", Seed::Campaign, size(px(w), px(h)));
+        shell.block_campaign_drafts();
         new_session_on_page(&mut shell, TITLE);
         let note = session_file(&mut shell);
         shell.click_through(&["Templates", "New template"]);
@@ -4023,17 +4022,13 @@ fn close_retries_the_note_and_template() {
         shell.expect_unclipped("Template “Journey” is not saved.");
         shell.expect_unclipped("Notes in “Session 1: Ash on the Road” are not saved.");
         shell.capture(&format!("session-close__01-retry__{w}x{h}"));
-        let later = shell.expect_unclipped("Keep drafts and close");
         let stay = shell.expect_unclipped("Stay here");
         let edit = shell.expect_unclipped("Keep editing in Session");
         let save = shell.expect_unclipped("Save and close");
         let lose = shell.expect_unclipped("Close and lose changes");
         assert!(
-            stay.right() < edit.left()
-                && edit.right() < later.left()
-                && later.right() < save.left()
-                && save.right() < lose.left(),
-            "the close choices stay in order: {stay:?} {edit:?} {later:?} {save:?} {lose:?}"
+            stay.right() < edit.left() && edit.right() < save.left() && save.right() < lose.left(),
+            "the close choices stay in order: {stay:?} {edit:?} {save:?} {lose:?}"
         );
         if (w, h) != (1200., 800.) {
             continue;
@@ -4320,6 +4315,7 @@ fn resume_the_chosen_session_form() {
 #[test]
 fn note_typing_saves_at_ctrl_s() {
     let mut shell = Shell::new("session-note-typing", Seed::Campaign);
+    shell.block_campaign_drafts();
     new_session_on_page(&mut shell, TITLE);
     shell.click("Note text");
     shell.press("ctrl-end");
@@ -6659,14 +6655,8 @@ fn template_delete_and_undo() {
     shell.update_app(|app| app.check_files());
     shell.click("id:template-delete");
     assert!(!path.exists());
-    splat_campaign::file_batch::fail_folder_sync(true);
     shell.click("Undo delete Downtime");
-    splat_campaign::file_batch::fail_folder_sync(false);
     assert_eq!(file(), synced, "Undo puts back the exact bytes");
-    assert!(
-        shell.has_text(|line| line.contains("the system did not confirm it")),
-        "Template Undo reports a failed folder sync"
-    );
     // Undo refuses when a file is at the template's path, and that file keeps its words.
     shell.click("id:template-delete");
     std::fs::write(&path, "Another computer’s template.").expect("a new file");

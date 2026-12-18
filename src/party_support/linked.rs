@@ -98,9 +98,8 @@ impl Party {
             splat_content::recovery::Kind::PARTY_SHEET_EDITS,
         );
         if let Some(saved) = draft_work {
-            // A single stop in older drafts is enough to keep the entire party off.
-            // Do this before restoring even the first edit, independent of file order.
-            if saved.iter().any(|draft| draft.stopped) {
+            // A checkpoint saves one campaign-wide switch on every sheet.
+            if saved.first().is_some_and(|draft| draft.stopped) {
                 self.set_combat_sync(false);
             }
             for draft in saved {

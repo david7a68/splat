@@ -18,7 +18,6 @@ pub struct UserData {
     pub version: u32,
     pub active_campaign_id: Option<Uuid>,
     pub campaigns: Vec<Campaign>,
-    #[serde(default)]
     pub modules: Vec<Module>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unregistered_modules: Vec<Module>,
@@ -146,58 +145,8 @@ impl UserData {
 }
 
 fn decode(bytes: &[u8]) -> Result<UserData, String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct LegacyProject {
-        id: Uuid,
-        name: String,
-        path: PathBuf,
-        #[serde(default)]
-        dndbeyond_campaign_ids: Vec<String>,
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Legacy {
-        version: u32,
-        #[serde(default)]
-        active_project_id: Option<Uuid>,
-        #[serde(default)]
-        active_project_ids: Vec<Uuid>,
-        projects: Vec<LegacyProject>,
-    }
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|_| "The settings file is invalid. It has not been changed.".to_owned())?;
-    if matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2)) {
-        let legacy: Legacy = serde_json::from_value(value)
-            .map_err(|_| "The old settings file is invalid. It has not been changed.".to_owned())?;
-        let mut campaigns = Vec::new();
-        for project in legacy.projects {
-            if project.dndbeyond_campaign_ids.len() > 1 {
-                return Err("Old settings contain multiple D&D Beyond links for one campaign. Keep one ID per entry in settings.json, then reload. The file has not been changed.".into());
-            }
-            campaigns.push(Campaign {
-                id: project.id,
-                name: project.name,
-                path: project.path,
-                dndbeyond_campaign_id: project.dndbeyond_campaign_ids.into_iter().next(),
-                dndbeyond_campaign_name: None,
-            });
-        }
-        Ok(UserData {
-            version: 3,
-            active_campaign_id: if legacy.version == 1 {
-                legacy.active_project_id
-            } else {
-                legacy.active_project_ids.first().copied()
-            },
-            campaigns,
-            modules: Vec::new(),
-            unregistered_modules: Vec::new(),
-        })
-    } else {
-        serde_json::from_value(value)
-            .map_err(|_| "The settings file is invalid. It has not been changed.".to_owned())
-    }
+    serde_json::from_slice(bytes)
+        .map_err(|_| "The settings file is invalid. It has not been changed.".to_owned())
 }
 
 pub struct Store {
@@ -205,8 +154,6 @@ pub struct Store {
     // A load error blocks writes. Saving also detects changes made by another instance.
     baseline: Option<Vec<u8>>,
     loaded: bool,
-    /// The last completed settings write, including Undo. A refusal leaves it alone.
-    pub(crate) warning: Option<(String, Vec<PathBuf>)>,
 }
 
 impl Store {
@@ -228,7 +175,6 @@ impl Store {
             path,
             baseline: None,
             loaded: false,
-            warning: None,
         }
     }
 
@@ -286,7 +232,7 @@ impl Store {
             before: Some(written.to_vec()),
             after: Some(before.to_vec()),
         };
-        self.write(&[change])?;
+        crate::file_batch::apply(&[change]).done()?;
         self.baseline = Some(before.to_vec());
         Ok(data)
     }
@@ -294,35 +240,6 @@ impl Store {
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self, data: &UserData) -> Result<(), String> {
         self.save_with(data, Vec::new())
-    }
-
-    fn write(&mut self, changes: &[crate::file_batch::Change]) -> Result<(), String> {
-        self.warning = crate::file_batch::apply(changes).done()?.map(|words| {
-            let folders = changes
-                .iter()
-                .filter_map(|change| change.path.parent().map(PathBuf::from))
-                .collect();
-            (words, folders)
-        });
-        Ok(())
-    }
-
-    /// The rename succeeded. Retry only the missing directory sync, never the action
-    /// that wrote the files. An outside edit is still a reason to reload.
-    pub(crate) fn retry_save(&mut self, data: &UserData) {
-        let checked = self.check_save(data);
-        if let Some((words, folders)) = &mut self.warning {
-            if let Err(error) = checked.and_then(|()| {
-                folders.iter().try_for_each(|folder| {
-                    crate::file_batch::sync_folder(folder)
-                        .map_err(|error| crate::file_batch::unsynced_words(folder, &error))
-                })
-            }) {
-                *words = error;
-            } else {
-                self.warning = None;
-            }
-        }
     }
 
     pub(crate) fn save_with(
@@ -341,7 +258,7 @@ impl Store {
             before: self.baseline.clone(),
             after: Some(bytes.clone()),
         });
-        self.write(&changes)?;
+        crate::file_batch::apply(&changes).done()?;
         self.baseline = Some(bytes);
         Ok(())
     }
@@ -365,68 +282,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_versions_preserve_ids_paths_and_unique_links_without_rewriting() {
-        let dir = tempfile::tempdir().unwrap();
-        for version in [1, 2] {
-            let id = Uuid::new_v4();
-            let mut old = serde_json::json!({"version":version,"projects":[{"id":id,"name":"Old","path":dir.path(),"dndbeyond_campaign_ids":["12"]}]});
-            if version == 1 {
-                old["active_project_id"] = serde_json::json!(id);
-            } else {
-                old["active_project_ids"] = serde_json::json!([id]);
-            }
-            let path = dir.path().join("settings.json");
-            let bytes = serde_json::to_vec(&old).unwrap();
-            fs::write(&path, &bytes).unwrap();
-            let mut store = Store::at(path.clone());
-            let data = store.load().unwrap();
-            assert_eq!(data.version, 3);
-            assert_eq!(data.active_campaign_id, Some(id));
-            assert_eq!(data.campaigns[0].id, id);
-            assert_eq!(data.campaigns[0].path, dir.path());
-            assert_eq!(
-                data.campaigns[0].dndbeyond_campaign_id.as_deref(),
-                Some("12")
-            );
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-            store.save(&data).unwrap();
-            let saved: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            assert!(saved.get("projects").is_none());
-            assert_eq!(Store::at(path).load().unwrap(), data);
-        }
-    }
-
-    #[test]
-    fn ambiguous_legacy_links_block_writes_and_preserve_file() {
-        let dir = tempfile::tempdir().unwrap();
-        for duplicate in [false, true] {
-            let mut entries = vec![
-                serde_json::json!({"id":Uuid::new_v4(),"name":"One","path":dir.path(),"dndbeyond_campaign_ids":if duplicate { vec!["12"] } else { vec!["12","34"] }}),
-            ];
-            if duplicate {
-                entries.push(serde_json::json!({"id":Uuid::new_v4(),"name":"Two","path":dir.path(),"dndbeyond_campaign_ids":["12"]}));
-            }
-            let bytes = serde_json::to_vec(
-                &serde_json::json!({"version":2,"active_project_ids":[],"projects":entries}),
-            )
-            .unwrap();
-            let path = dir.path().join("settings.json");
-            fs::write(&path, &bytes).unwrap();
-            let mut store = Store::at(path.clone());
-            assert!(store.load().is_err());
-            assert!(store.save(&UserData::default()).is_err());
-            assert_eq!(fs::read(path).unwrap(), bytes);
-        }
-    }
-
-    #[test]
     fn invalid_and_future_settings_are_preserved() {
         let dir = tempfile::tempdir().unwrap();
         for content in [
             "broken",
-            r#"{"version":4,"active_campaign_id":null,"campaigns":[]}"#,
-            r#"{"version":3,"active_campaign_id":null,"campaigns":[],"future":true}"#,
+            r#"{"version":4,"active_campaign_id":null,"campaigns":[],"modules":[]}"#,
+            r#"{"version":3,"active_campaign_id":null,"campaigns":[],"modules":[],"future":true}"#,
         ] {
             let path = dir.path().join("settings.json");
             fs::write(&path, content).unwrap();
@@ -483,24 +344,6 @@ mod tests {
         let mut store = Store::at(path.clone());
         assert!(store.load().unwrap().campaigns.is_empty());
         fs::write(&path, "external edit").unwrap();
-        assert!(store.save(&UserData::default()).is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), "external edit");
-
-        let path = dir.path().join("retry.json");
-        let mut store = Store::at(path.clone());
-        store.load().unwrap();
-        crate::file_batch::fail_folder_sync(true);
-        store.save(&UserData::default()).unwrap();
-        crate::file_batch::fail_folder_sync(false);
-        fs::write(&path, "external edit").unwrap();
-        store.retry_save(&UserData::default());
-        assert!(
-            store
-                .warning
-                .as_ref()
-                .is_some_and(|(words, _)| words.contains("changed outside")),
-            "retry must report an outside edit"
-        );
         assert!(store.save(&UserData::default()).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "external edit");
     }

@@ -27,17 +27,6 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
     use Editor::*;
     let campaign = shell.campaign();
     match editor {
-        Campaigns => {
-            shell.update_app(|app| {
-                app.campaigns.start_edit(&campaign, false);
-                app.campaigns.set_form_name("Winter");
-            });
-            Case {
-                close: &["Campaign details have unsaved changes."],
-                rail: &["Campaign details draft"],
-                ..local(key::CAMPAIGN_DETAILS)
-            }
-        }
         Recording => {
             shell.update_app(|app| app.processing.set_input(Some("table.mic".into())));
             Case {
@@ -83,14 +72,17 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         }
         Sessions => {
             shell.update_app(|app| {
-                app.sessions.gv_new_template();
-                app.sessions.gv_set_new_template_name("Winter");
+                app.sessions.gv_open_form();
+                app.sessions.gv_form_set(
+                    crate::sessions::page::gpui_facade::FormField::Title,
+                    "Winter",
+                );
             });
             Case {
-                key: key::SESSION_TEMPLATE,
-                lock: Some("Finish the new template before changing campaigns."),
-                close: &["The new template is not made yet."],
-                rail: &["Template draft"],
+                key: key::SESSION_FORM,
+                lock: Some("Finish the session details before changing campaigns."),
+                close: &["The new session “Winter” is not made yet."],
+                rail: &["Session draft"],
             }
         }
         Timeline => {
@@ -210,9 +202,14 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             }
         }
         Screen => {
-            shell.click_through(&["DM screen", "Arrange the DM screen"]);
-            shell.press("f2");
-            shell.replace_in("id:screen-rename-name", "Winter");
+            shell.click_through(&[
+                "DM screen",
+                "Arrange the DM screen",
+                "Add tile",
+                "Section",
+                "Choose another note…",
+            ]);
+            shell.replace_in("id:screen-section-heading", "Winter");
             local("screen-settings")
         }
         Trackers => {
@@ -275,7 +272,7 @@ fn unfinished_work_follows_its_editor() {
         });
         let saved =
             checkpoint(&mut shell, case.key).unwrap_or_else(|| panic!("{editor:?} kept no draft"));
-        if editor == Editor::Sessions {
+        if matches!(editor, Editor::Sessions | Editor::Timeline | Editor::World) {
             assert!(
                 shell.read_app(|app| app.unsaved_items().is_empty()),
                 "a local copy clears the close warning"
@@ -301,7 +298,8 @@ fn unfinished_work_follows_its_editor() {
     blocked.press("ctrl-q");
     blocked.expect_unclipped("Trackers · Changes left unchecked");
     blocked.click_starting("DM screen · ");
-    blocked.expect_unclipped("id:screen-rename-name");
+    blocked.expect_unclipped("id:screen-section-heading");
+    blocked.click("id:screen-section-heading");
     blocked.press("ctrl-a ctrl-c");
     assert_eq!(blocked.clipboard_text().as_deref(), Some("Winter"));
 
