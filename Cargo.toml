@@ -127,7 +127,6 @@ splat-trackers = { path = "src/trackers", features = ["test-support"] }
 # Model tests of a page against a shared part's state machine model (ruling M29; see
 # `src/design/Cargo.toml`).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
-proptest-state-machine = "0.3"
 
 # The visual suite also uses jemalloc on other platforms that support it.
 [target.'cfg(all(not(target_os = "linux"), not(target_env = "msvc")))'.dev-dependencies]

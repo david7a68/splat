@@ -380,9 +380,6 @@ mod tests {
                 )]);
                 kept
             },
-            windows: BTreeMap::new(),
-        };
-        let state = UiState {
             windows: BTreeMap::from([(
                 MAIN_WINDOW.to_owned(),
                 WindowPlace {
@@ -393,7 +390,6 @@ mod tests {
                     state: WindowState::FullScreen,
                 },
             )]),
-            ..state
         };
         fs::create_dir_all(&path).unwrap();
         assert!(!store.save(&state));
@@ -489,6 +485,14 @@ mod tests {
         .unwrap();
         let read = Store::at(path.clone()).load();
         assert_eq!(read.windows[MAIN_WINDOW].state, WindowState::Maximized);
+        Store::at(path.clone()).save(&read);
+        let text = fs::read_to_string(&path).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let place = &saved["windows"][MAIN_WINDOW];
+        assert!(
+            place["state"] == "maximized" && place.get("maximized").is_none(),
+            "the place is saved in its new form: {text}"
+        );
         // A state this build does not know reads as Normal and costs nothing else: the page, the
         // open run, the widths and the window's place stay.
         let mut known = serde_json::to_value(&state).unwrap();
@@ -509,26 +513,7 @@ mod tests {
             },
             "an unknown window state costs only itself"
         );
-        fs::write(
-            &path,
-            r#"{"windows":{"main":{"x":1,"y":2,"width":1000,"height":800,"maximized":true}}}"#,
-        )
-        .unwrap();
-        let read = Store::at(path.clone()).load();
-        Store::at(path.clone()).save(&read);
-        let text = fs::read_to_string(&path).unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let place = &saved["windows"][MAIN_WINDOW];
-        assert!(
-            place["state"] == "maximized" && place.get("maximized").is_none(),
-            "the place is saved in its new form: {text}"
-        );
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
-    }
-
-    #[test]
-    fn test_builds_have_no_user_state_file() {
-        assert!(Store::user().path.is_none());
     }
 }

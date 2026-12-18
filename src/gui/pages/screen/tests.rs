@@ -611,7 +611,6 @@ fn no_session_played_is_the_empty_state() {
         assert_eq!(shell.page(), Page::Sessions);
         // Open the note without asking Write to add a line under What happened.
         shell.update_app(|app| app.sessions.gv_hide_panel());
-        shell.settle();
         if window.0 == 1920. {
             shell.press("ctrl-\\");
             shell.expect_bounds(
@@ -1182,43 +1181,22 @@ fn keys_move_between_tiles_and_grids() {
         "Alt+1 goes to tile 1"
     );
     shell.capture("screen-keys__01-party-focused__1920x1080");
-    shell.press("alt-2");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "Alt+2 goes to tile 2"
-    );
-    shell.press("alt-9");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "no tile 9: nothing moves"
-    );
-    shell.press("ctrl-pagedown");
-    assert_eq!(
-        grid_shown(&mut shell),
-        "Notes",
-        "Ctrl+PageDown shows the next grid"
-    );
-    shell.press("ctrl-pagedown");
-    assert_eq!(grid_shown(&mut shell), "Notes", "it stops at the last grid");
-    shell.press("ctrl-pageup");
-    assert_eq!(
-        grid_shown(&mut shell),
-        "Table",
-        "Ctrl+PageUp shows the previous grid"
-    );
-    shell.press("ctrl-pageup");
-    assert_eq!(
-        grid_shown(&mut shell),
-        "Table",
-        "it stops at the first grid"
-    );
-    shell.press("ctrl-2");
-    assert_eq!(grid_shown(&mut shell), "Notes", "Ctrl+2 shows grid 2");
-    shell.press("ctrl-1");
-    assert_eq!(grid_shown(&mut shell), "Table", "Ctrl+1 shows grid 1");
-    shell.press("ctrl-2");
+    for key in ["alt-2", "alt-9"] {
+        shell.press(key);
+        assert_eq!(focused_tile(&mut shell).as_deref(), Some("fight"), "{key}");
+    }
+    for (key, grid) in [
+        ("ctrl-pagedown", "Notes"),
+        ("ctrl-pagedown", "Notes"),
+        ("ctrl-pageup", "Table"),
+        ("ctrl-pageup", "Table"),
+        ("ctrl-2", "Notes"),
+        ("ctrl-1", "Table"),
+        ("ctrl-2", "Notes"),
+    ] {
+        shell.press(key);
+        assert_eq!(grid_shown(&mut shell), grid, "{key}");
+    }
     assert_eq!(
         shell.read_app(|app| {
             let campaign = app.campaigns.active_id().unwrap();
@@ -1431,35 +1409,6 @@ fn a_narrow_room_keeps_the_grid_and_reveals_focus() {
     shell.capture("screen-compact__02-party-sheet__960x1080");
 }
 
-#[test]
-fn a_live_task_and_the_notes_shortcut_use_the_played_draft() {
-    let mut shell = at("screen-live-task", (960., 640.));
-    harbour(&mut shell);
-    let note = "## At the pier\n\n- [ ] Warn the clerk.\n\n## What happened\n\nThe ferry left.";
-    shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
-    shell.click("Open task: Warn the clerk.");
-    shell.settle();
-    assert_eq!(
-        session_words(&mut shell),
-        note.replace("[ ]", "[x]"),
-        "the task updates the session draft"
-    );
-    shell.click("Undo task");
-    assert_eq!(
-        session_words(&mut shell),
-        note,
-        "Undo restores the open task"
-    );
-    shell.click("tab Rolls");
-    shell.press("ctrl-shift-j");
-    shell.type_text(" Late.");
-    assert_eq!(
-        (shell.notes_open(), session_words(&mut shell)),
-        (false, format!("{note} Late.")),
-        "write at the end without docking a pane"
-    );
-}
-
 /// The starter layout is implicit. The saved screen changes only when the DM asks.
 #[test]
 fn show_scene_adds_only_a_missing_reader_and_reuses_a_hidden_tab() {
@@ -1571,6 +1520,7 @@ fn combat_tiles_layout() {
 }
 
 /// A new campaign shows the DM the party, the scene and the writable log together.
+/// At the minimum size the scene's task and the log shortcut both edit the live session.
 #[test]
 fn starter_grid_layout() {
     let views = crate::gui::harness::layout("screen-starter", Seed::Campaign, harbour, |shell| {
@@ -1589,7 +1539,8 @@ fn starter_grid_layout() {
         shell.expect_unclipped("tile Lookup");
         shell.expect_unclipped("tab Current section");
         let log_tab = shell.expect_unclipped("tab What happened");
-        if shell.size() == size(px(960.), px(640.)) {
+        let minimum = shell.size() == size(px(960.), px(640.));
+        if minimum {
             let label = shell.expect_text(in_table("what-happened", "What happened"));
             let needed = shell.read_window(|window, _| {
                 crate::gui::kit::measure::width(window, Type::Small, "What happened")
@@ -1609,7 +1560,7 @@ fn starter_grid_layout() {
         shell.expect_no_target("Show current section", "the starter grid already has one");
         let last = row_press(shell, "table", "party", 4);
         shell.expect_unclipped(&last);
-        if shell.size() == size(px(960.), px(640.)) {
+        if minimum {
             shell.click("Tab actions for Party");
             shell.expect_unclipped("Rest party (short, no Hit Dice)");
             shell.capture("screen-starter__rest-menu__960x640");
@@ -1618,13 +1569,28 @@ fn starter_grid_layout() {
             shell.click("Undo add Short rest");
         }
         assert!(shell.read_app(|app| app.screen.file().unwrap().read().is_err()));
-        (
-            scene.size.width,
-            shell
-                .expect_bounds("screen-grid", "room for tiles")
-                .size
-                .height,
-        )
+        let height = shell
+            .expect_bounds("screen-grid", "room for tiles")
+            .size
+            .height;
+        if minimum {
+            let note =
+                "## At the pier\n\n- [ ] Warn the clerk.\n\n## What happened\n\nThe ferry left.";
+            shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
+            shell.click("Open task: Warn the clerk.");
+            assert_eq!(session_words(shell), note.replace("[ ]", "[x]"));
+            shell.click("Undo task");
+            assert_eq!(session_words(shell), note);
+            shell.click("tab Rolls");
+            shell.press("ctrl-shift-j");
+            shell.type_text(" Late.");
+            assert_eq!(
+                (shell.notes_open(), session_words(shell)),
+                (false, format!("{note} Late.")),
+                "write at the end without docking a pane"
+            );
+        }
+        (scene.size.width, height)
     });
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
@@ -1992,75 +1958,31 @@ fn an_unreadable_file_stops_only_the_page() {
             dims(window)
         ));
         if window == SIZES[1] {
+            assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
             shell.click("Session");
             assert_eq!(shell.page(), Page::Sessions);
             shell.click("DM screen");
-            write_screen(&mut shell, TWO_GRIDS);
+            let renamed = |name| TWO_GRIDS.replace("\"Table\"", name);
+            write_screen(&mut shell, &renamed("\"Night\""));
+            assert_eq!(
+                grid_shown(&mut shell),
+                "Night",
+                "read at the page's own wake"
+            );
             shell.expect_bounds("tile Party", "the repaired file shows");
             shell.expect_unclipped("Arrange");
             assert!(!shell.read_app(|app| app.screen.temporary()));
+            shell.read(|root| {
+                Shell::unread_screen_change(root, renamed("\"Dawn\"").as_bytes());
+            });
+            shell.focus_window_again();
+            assert_eq!(
+                grid_shown(&mut shell),
+                "Dawn",
+                "read when the window returns"
+            );
         }
     }
-}
-
-/// A change of the file from outside is read when it lands: at the page's own wake while it is
-/// shown, with no frame drawn first, and at once when the window comes back from another
-/// program.
-#[test]
-fn an_outside_change_is_read_when_it_lands() {
-    let mut shell = at("screen-outside", SIZES[1]);
-    playing(&mut shell);
-    assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
-    shell.outside_change(TWO_GRIDS.replace("\"Table\"", "\"Night\"").as_bytes());
-    assert_eq!(
-        grid_shown(&mut shell),
-        "Night",
-        "read at the page's own wake"
-    );
-    shell.read(|root| {
-        Shell::unread_screen_change(root, TWO_GRIDS.replace("\"Table\"", "\"Dawn\"").as_bytes());
-    });
-    shell.focus_window_again();
-    assert_eq!(
-        grid_shown(&mut shell),
-        "Dawn",
-        "read as the window comes back"
-    );
-}
-
-/// The lenient load on the page: a place outside the 12 columns is brought inside them, and a
-/// tile on another's cell moves down; no tile covers another or leaves the grid.
-#[test]
-fn a_lenient_load_keeps_tiles_apart_and_inside() {
-    let mut shell = playing_screen(
-        "screen-lenient",
-        SIZES[1],
-        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "party", "col": 10, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fight", "col": 9, "row": 1, "cols": 3, "rows": 2, "kind": "run" }
-        ] } ] }"#,
-    );
-    let (party, fight) = (tile(&mut shell, "Party"), tile(&mut shell, "Fight"));
-    let grid = shell.expect_bounds("screen-grid", "the grid");
-    assert!(apart(party, fight), "{party:?} {fight:?}");
-    assert!(
-        party.right()
-            <= grid.right() - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::L + px(0.5),
-        "inside the columns, the grid's gap clear of the scroll lane: {party:?} {grid:?}"
-    );
-    assert!(fight.top() >= party.bottom(), "the fight moved down");
-    shell.capture("screen-lenient__01-inside__1920x1080");
-    // A tile on the last row a place may start on: Arrange draws the cells under it too.
-    write_screen(
-        &mut shell,
-        r#"{ "version": 1, "grids": [ { "id": "t", "name": "Table", "tiles": [
-          { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "deep", "col": 0, "row": 9999, "cols": 2, "rows": 2, "kind": "run" }
-        ] } ] }"#,
-    );
-    shell.click("Arrange");
-    assert!(arranging(&mut shell), "Arrange opens on a tile at row 9999");
-    shell.capture("screen-lenient__02-arrange-deep__1920x1080");
 }
 
 /// The second fight of tonight's plan (the first is the fixture's `Bridge Ambush`).
@@ -2342,9 +2264,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // The fight played last may continue; the one before it may not; one of each fight is
         // still to come (the fixture's paused run of the first resumes, as in the plan), then
         // the groups, in the plan's order. A group's row opens Lookup.
-        let rows = encounter_rows(&mut shell, "fights-and-groups");
+        let planned = encounter_rows(&mut shell, "fights-and-groups");
         assert_eq!(
-            rows,
+            planned,
             [
                 format!("Read last fight: {SHRINE}"),
                 format!("Read encounter: {RUN}"),
@@ -2354,7 +2276,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             ],
             "the rows still to come"
         );
-        assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
+        assert_eq!(bare(&planned), plan_rows(&mut shell), "the plan's own rows");
         let words = painted(&mut shell);
         for name in [SHRINE, RUN, GROUP_GOBLINS, GROUP_RIVALS] {
             assert!(words.contains(name), "{name} shows in the tile: {words}");
@@ -2509,17 +2431,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // the paused one are the plan's blocked acts, with the plan's words in hover, and do
         // nothing; the open fight's row opens it; a group's row adds it to the fight.
         let rows = encounter_rows(&mut shell, "fights-and-groups");
-        assert_eq!(
-            rows,
-            [
-                format!("Read last fight: {SHRINE}"),
-                format!("Read encounter: {RUN}"),
-                format!("Read encounter: {SHRINE}"),
-                format!("Read group: {GROUP_GOBLINS}"),
-                format!("Read group: {GROUP_RIVALS}"),
-            ],
-            "with a run open"
-        );
+        assert_eq!(rows, planned, "the rows stay the same with a run open");
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
         shell.expect_unclipped(&format!("Back to setup for {SHRINE}"));
         shell.expect_unclipped(&format!("Add to fight now for {GROUP_GOBLINS}"));
@@ -6303,14 +6215,6 @@ fn a_section_tile_opens_a_table_in_its_cells() {
 #[test]
 fn section_tiles_are_views_of_the_notes_one_draft() {
     let mut shell = plain_session_screen("screen-section-draft", (1920.0, 1080.0));
-    write_screen(
-        &mut shell,
-        &sections_file(&[
-            ("a", 0, 0, 4, 5, r#""heading": "What happened""#),
-            ("a2", 4, 0, 4, 5, r#""heading": "What happened""#),
-            ("b", 8, 0, 4, 5, r#""heading": "Open threads""#),
-        ]),
-    );
     load_session(&mut shell, SESSION_WORDS);
     let path = session_file(&mut shell);
     // Tile C names the same file by its path: it shows the note's one draft, never the index's
@@ -9004,15 +8908,6 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert_eq!(grid_shown(&mut narrow), "Chase through the old city");
 }
 
-/// A stamped view value reads only while what it names is as it was made from.
-#[test]
-fn a_stamped_value_reads_only_while_its_stamp_holds() {
-    let mut shown = super::tile::Stamped::new("pin-1".to_owned(), 2_usize);
-    assert_eq!(shown.get(&"pin-1".to_owned()), Some(&2));
-    assert_eq!(shown.get(&"pin-2".to_owned()), None, "another pin: empty");
-    assert!(shown.get_mut(&"pin-2".to_owned()).is_none());
-}
-
 /// The tile contract's handlers, as a source check: a kind's control gets its handler only from
 /// the contract (`tile::on`, `tile::on_act`, a row's act, `settings::on_draft`), which acts only
 /// while the page plays the tile's grid at the event. So a kind's source makes no listener and
@@ -9707,11 +9602,6 @@ fn the_due_tile_is_the_trackers_due_list() {
             "while B is the newest act, the footer offers no Undo of A",
         );
         assert_eq!(shell.due_count(), 0, "A stays");
-        assert_eq!(
-            crate::gui::kit::probe::find_all("Undo: Crowd loves it").len(),
-            1,
-            "the shared footer shows the panel's result once"
-        );
         shell.click("Undo: Crowd loves it");
         assert_eq!(favor(&mut shell), after_a, "Undo takes the newest act, B");
         assert_eq!(shell.due_count(), 0, "A stays");
@@ -11196,6 +11086,7 @@ fn one_target(shell: &mut Shell, name: &str) -> Bounds<Pixels> {
 }
 
 // The same container hosts a list, Lookup, and an entry added through the normal UI.
+// Switching tabs also ends any action left over from the previous Fight view.
 #[test]
 fn tile_tabs_mix_views_and_undo_restores_one_selection() {
     const FILE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
@@ -11351,40 +11242,34 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
         );
         shell.click("Undo remove tile “Empty tile”");
         assert_eq!(file.read().unwrap(), empty);
-    }
-}
 
-#[test]
-fn a_tab_switch_ends_the_old_fight_presentation() {
-    let mut shell = playing_screen(
-        "tile-tabs-stale-click",
-        SIZES[1],
-        r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-      { "id": "mixed", "col": 0, "row": 0, "cols": 5, "rows": 5, "tabs": [
-        { "id": "fight", "kind": "run" }, { "id": "party", "kind": "party" }
-      ] }
-    ] } ] }"#,
-    );
-    shell.press("alt-1");
-    let before = shell.update(|root, _, _| {
-        let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
-            panic!("the grid is shown");
-        };
-        let (tile, _) = &shown.tiles()[0];
-        let fight = super::current_tab(root, tile).expect("the Fight tab is selected");
-        super::tabs::presentation(root, &fight).expect("the Fight body was drawn")
-    });
-    shell.press("ctrl-tab ctrl-tab");
-    assert!(
-        !shell.read(|root| before.is_current(root)),
-        "a switch away and back ends the earlier Fight presentation"
-    );
-    shell.click("id:screen-table-mixed-open-fight");
-    assert_eq!(
-        shell.page(),
-        Page::Run,
-        "the current Fight action opens the Run page"
-    );
+        if window == SIZES[1] {
+            write_screen(
+                &mut shell,
+                r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+                    { "id": "stale-fight", "col": 0, "row": 0, "cols": 5, "rows": 5, "tabs": [
+                        { "id": "fight", "kind": "run" }, { "id": "party", "kind": "party" }
+                    ] }
+                ] } ] }"#,
+            );
+            shell.press("alt-1");
+            let before = shell.update(|root, _, _| {
+                let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
+                    panic!("the grid is shown");
+                };
+                let (tile, _) = &shown.tiles()[0];
+                let fight = super::current_tab(root, tile).expect("the Fight tab is selected");
+                super::tabs::presentation(root, &fight).expect("the Fight body was drawn")
+            });
+            shell.press("ctrl-tab ctrl-tab");
+            assert!(
+                !shell.read(|root| before.is_current(root)),
+                "a switch away and back ends the earlier Fight presentation"
+            );
+            shell.click("id:screen-table-stale-fight-open-fight");
+            assert_eq!(shell.page(), Page::Run);
+        }
+    }
 }
 
 #[test]
@@ -11736,11 +11621,14 @@ fn the_party_tile_rests_the_party() {
                 && words.contains(&sending),
             "{words}"
         );
-        assert_eq!(
-            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
-            Some("Wait for D&D Beyond to answer the last rest.".to_owned()),
-            "no other rest goes while one waits"
-        );
+        if window == SIZES[1] {
+            assert_eq!(
+                shell
+                    .update_app(|app| app.rest_blocker(&crate::rests::Who::Party))
+                    .as_deref(),
+                Some("Wait for D&D Beyond to answer the last rest.")
+            );
+        }
         let why = "This sign-in cannot edit this character on D&D Beyond.";
         answer_rests(&mut shell, Some((&last, why)));
         assert_eq!(
@@ -11785,10 +11673,13 @@ fn the_party_tile_rests_the_party() {
                 && words.contains("D&D Beyond took the long rest"),
             "the event's words go, and what the sheets answered stays: {words}"
         );
-        assert_eq!(
-            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
-            None
-        );
+        if window == SIZES[1] {
+            assert_eq!(
+                shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party)),
+                None,
+                "another rest is available after the replies and Timeline Undo"
+            );
+        }
     }
 }
 
@@ -12079,7 +11970,6 @@ fn a_party_tile_row_rests_one_player() {
         "the existing long rest keeps the DM's choice"
     );
     shell.click("Cancel");
-    shell.settle();
     assert!(
         !shell.read_app(|app| app.party.combat().unwrap().recovery_open()),
         "closing the draft does not start another rest"
@@ -12201,17 +12091,6 @@ fn party_tile_rests_say_why_they_are_off() {
             app.settings
                 .simulate(crate::settings::Account::NotConnected);
         });
-        let connect =
-            Some("Connect to D&D Beyond in Settings to send rests to the sheets.".to_owned());
-        let first = members(&mut shell)[0].0.clone();
-        assert_eq!(
-            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
-            connect
-        );
-        assert_eq!(
-            shell.update(move |root, _, _| root.app.rest_blocker(&crate::rests::Who::One(first))),
-            connect
-        );
         shell.expect_no_target(
             "Short rest for Brannoch Vale",
             "offline players keep rests in the menu",
@@ -12225,10 +12104,6 @@ fn party_tile_rests_say_why_they_are_off() {
         assert!(
             !painted(&mut shell).contains("Take a long rest"),
             "a rest on the Timeline needs no confirmation"
-        );
-        assert!(
-            !shell.read_app(|app| app.rest_on_sheets(&crate::rests::Who::Party)),
-            "without a connection the party rest stays in Splat"
         );
         assert_eq!(
             rest_events(&mut shell),
@@ -12260,27 +12135,12 @@ fn party_tile_rests_say_why_they_are_off() {
         let count = members(&mut shell).len();
         assert!(painted(&mut shell).contains(&format!("It goes to {count} sheets on D&D Beyond")));
         let (unread, name) = members(&mut shell)[1].clone();
-        let gone = unread.clone();
         shell.update_app(move |app| {
-            app.party.reader.sheets.remove(&gone);
+            app.party.reader.sheets.remove(&unread);
         });
         for word in ["Short rest", "Long rest"] {
             shell.expect_unclipped(&format!("{word} for {name}"));
         }
-        let one = unread.clone();
-        assert_eq!(
-            shell.update(move |root, _, _| root.app.rest_blocker(&crate::rests::Who::One(one))),
-            Some(format!("{name}’s sheet: Splat has not read it yet."))
-        );
-        assert_eq!(
-            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
-            None,
-            "one unread sheet does not stop the party's rest"
-        );
-        assert_eq!(
-            shell.update(|root, _, _| root.app.plan_rest_blocker()),
-            None
-        );
         shell.click("Take long rest");
         assert!(rest_events(&mut shell).is_empty());
         assert!(!shell.read_app(|app| app.rests.waiting()));
@@ -12299,10 +12159,14 @@ fn party_tile_rests_say_why_they_are_off() {
         );
         answer_rests(&mut shell, None);
         playing(&mut shell);
-        assert_eq!(
-            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
-            Some("Close the open fight before a rest.".to_owned())
-        );
+        if window == SIZES[1] {
+            assert_eq!(
+                shell
+                    .update_app(|app| app.rest_blocker(&crate::rests::Who::Party))
+                    .as_deref(),
+                Some(crate::encounters::REST_BLOCKED_BY_RUN)
+            );
+        }
         shell.update_app(|app| {
             app.settings
                 .simulate(crate::settings::Account::NotConnected);

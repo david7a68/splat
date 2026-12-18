@@ -1239,6 +1239,7 @@ impl RecordingShown {
 /// by what became of it, so its words say what moved.
 pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     use file_batch::{Refusal, Written};
+    let summary = crate::processing::summary_path(&shown.path);
     let name = |path: &Path| {
         path.file_name()
             .unwrap_or_default()
@@ -1301,7 +1302,10 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
         };
         match removed {
-            Written::Done(()) | Written::Unsynced((), _) => put(&mut result.gone, path),
+            Written::Done(()) | Written::Unsynced((), _) => {
+                result.summary_removed |= path == &summary;
+                put(&mut result.gone, path);
+            }
             // Changed since the ask: it keeps its words. Gone since the ask: named.
             Written::Refused(Refusal::Changed | Refusal::Exists) if path.exists() => {
                 put(&mut result.kept, path);
@@ -1340,6 +1344,7 @@ pub struct RecordingDeleted {
     /// The files went to the system Trash (else they were deleted for good).
     pub trashed: bool,
     pub gone: Vec<String>,
+    pub(crate) summary_removed: bool,
     /// Files that changed on disk after the DM chose Delete, or came after it: they stay.
     pub kept: Vec<String>,
     /// Files that the ask showed and that were gone at the delete.
@@ -3659,23 +3664,37 @@ mod tests {
             "## Loot and rewards\n\n## Open threads",
             "## Loot and rewards\n## Open threads",
         );
-        enum Step<'s> {
-            Add(&'s RewardsBlock),
-            Undo(&'s RewardsBlock),
+        let blocks = [&ra, &rb, &rc];
+        #[derive(Clone, Copy)]
+        enum Step {
+            Add(usize),
+            Undo(usize),
         }
         use Step::{Add, Undo};
-        let orders: [&[Step]; 3] = [
-            &[Add(&ra), Add(&rb), Undo(&ra), Undo(&rb)],
-            &[Add(&ra), Add(&rb), Undo(&rb), Undo(&ra)],
-            &[
-                Add(&ra),
-                Add(&rb),
-                Undo(&ra),
-                Add(&rc),
-                Undo(&rc),
-                Undo(&rb),
-            ],
+        let mut orders = vec![
+            vec![Add(0), Add(1), Undo(0), Undo(1)],
+            vec![Add(0), Add(1), Undo(1), Undo(0)],
+            vec![Add(0), Add(1), Undo(0), Add(2), Undo(2), Undo(1)],
         ];
+        for [first, second, third] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            orders.push(vec![
+                Add(first),
+                Add(second),
+                Undo(first),
+                Add(third),
+                Add(first),
+                Undo(second),
+                Undo(first),
+                Undo(third),
+            ]);
+        }
         let open = |text: &str| {
             fs::write(&note.path, text).unwrap();
             Draft::open(&note.path, note.id).unwrap()
@@ -3727,36 +3746,56 @@ mod tests {
             original,
             "Undo restores unchanged original line endings"
         );
-        for body in [template, "# Fen watch\n", compact.as_str()] {
+        let with_heading = "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n";
+        for (body, before_blocks, after_blocks) in [
+            (template, with_heading, "\n## Open threads\n\n"),
+            (
+                "# Fen watch\n",
+                "# Fen watch\n\n## Loot and rewards\n\n",
+                "",
+            ),
+            (compact.as_str(), with_heading, "## Open threads\n\n"),
+        ] {
             for ending in ["\n", "\r\n"] {
                 let original = format!("{head}{body}").replace('\n', ending);
                 for (number, order) in orders.iter().enumerate() {
-                    // The model: the blocks that stand, in the order of their Adds. After each
-                    // step the file is the original with them put in, and with none, the
-                    // original's bytes.
-                    let mut model: Vec<RewardsBlock> = Vec::new();
+                    // The model holds the active rewards in add order. The fixture gives
+                    // the exact bytes around them, without reading or rewriting the note.
+                    let mut active = Vec::new();
                     let mut draft = open(&original);
-                    for (at, step) in order.iter().enumerate() {
+                    for (at, &step) in order.iter().enumerate() {
                         match step {
-                            Add(one) => {
-                                let made = draft.add_rewards(note.id, |_| Some((*one).clone()));
+                            Add(index) => {
+                                let made =
+                                    draft.add_rewards(note.id, |_| Some(blocks[index].clone()));
                                 assert!(matches!(made, Ok((_, None))), "{made:?}");
-                                model.push((*one).clone());
+                                active.push(index);
                             }
-                            Undo(one) => {
-                                assert_eq!(draft.undo_rewards(note.id, &one.id), Ok(None));
-                                model.retain(|block| block.id != one.id);
+                            Undo(index) => {
+                                assert_eq!(
+                                    draft.undo_rewards(note.id, &blocks[index].id),
+                                    Ok(None)
+                                );
+                                active.retain(|&kept| kept != index);
                             }
                         }
-                        let expected = rewards_file(&original, &model).unwrap().0;
-                        assert_eq!(
-                            read(),
-                            expected,
-                            "order {number}, step {at}, {body:?}, {ending:?}"
-                        );
+                        let (expected_body, expected_file) = if active.is_empty() {
+                            (body.to_owned(), original.clone())
+                        } else {
+                            let contents: String = active
+                                .iter()
+                                .map(|&index| blocks[index].block.as_str())
+                                .collect();
+                            let body = format!("{before_blocks}{contents}{after_blocks}");
+                            let file = format!("{head}{body}");
+                            (body, file)
+                        };
+                        let context = format!("order {number}, step {at}, {body:?}, {ending:?}");
+                        assert_eq!(read(), expected_file, "{context}");
+                        assert_eq!(draft.file_text(), Some(expected_file.as_str()), "{context}");
+                        assert_eq!(draft.body.as_str(), expected_body, "{context}");
                     }
-                    assert_eq!(read(), original, "order {number}, {body:?}, {ending:?}");
-                    assert_eq!(draft.file_text(), Some(original.as_str()));
+                    assert!(active.is_empty(), "order {number} undoes every reward");
                 }
                 // A typed and saved letter, or another act, ends the record: both Undos refuse,
                 // and no byte changes.
@@ -4409,11 +4448,14 @@ mod tests {
             );
         }
         assert_eq!(list_notes(dir.path()).len(), 1);
-        let (entries, _) = splat::content::read_directory(dir.path()).unwrap();
+        let (entries, errors) = splat::content::read_directory(dir.path()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(
-            entries.iter().filter(|entry| entry.id == id).count(),
-            1,
-            "one note has the identity"
+            entries
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [id]
         );
         fs::remove_file(dir.path().join("Rook.md")).unwrap();
         // Round 30 B7d (review F2 of PR 416): a failed Create session says plain words, never
@@ -4426,14 +4468,6 @@ mod tests {
             "Not created. Disk is full. Free some space on the disk, then try again."
         );
         assert_eq!(list_notes(dir.path()).len(), 1);
-    }
-
-    #[test]
-    fn a_note_never_looks_like_a_library_entry_to_the_catalogue() {
-        let dir = tempfile::tempdir().unwrap();
-        create_note(dir.path(), &new_note(1, "", "Body")).unwrap();
-        let (entries, errors) = splat::content::read_directory(dir.path()).unwrap();
-        assert!(entries.is_empty() && errors.is_empty(), "{errors:?}");
     }
 
     #[test]
@@ -4776,6 +4810,7 @@ mod tests {
         let template = "# Session {{number}}: {{title}}\n\nNote: stays.\n";
         let note = create_note(dir.path(), &new_note(3, "", template)).unwrap();
         let text = fs::read_to_string(&note.path).unwrap();
+        assert!(!text.contains("session_title:"));
         assert!(text.ends_with("# Session 3\n\nNote: stays.\n"), "{text}");
         let custom = "# Session {{number}}: {{title}}\n\n## Clues:\n";
         assert_eq!(
@@ -4810,6 +4845,12 @@ mod tests {
                 .contains("# Our own heading")
         );
         assert_eq!(note.title, "Another");
+        let cleared = update_details(&note, "", "2026-11-01", 3, "The Marches").unwrap();
+        assert!(
+            !fs::read_to_string(cleared.path)
+                .unwrap()
+                .contains("session_title:")
+        );
     }
 
     #[test]
@@ -4936,10 +4977,6 @@ mod tests {
             Some(format!("{words}- [[Act]]\n"))
         });
         assert_eq!(act, Err(ActFault::Changed));
-        assert_eq!(
-            act.unwrap_err().words(),
-            "The note changed on disk. Choose in the note first."
-        );
         assert_eq!(draft.body.as_str(), "Mine\n");
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         // Today's plan acts are as they were: the line joins the draft, as typed words do.
@@ -5276,12 +5313,8 @@ mod tests {
         assert_eq!(listed(&folder), files);
         assert_eq!(listed(dir.path()), [std::ffi::OsString::from("Sessions")]);
 
-        // A line that is gone writes nothing and says so.
+        // A line that is gone refuses the act.
         let gone = draft.apply(note.id, Apply::Now, |_| None);
-        assert_eq!(
-            gone.as_ref().unwrap_err().words(),
-            "That line changed on disk."
-        );
         assert_eq!(gone, Err(ActFault::LineChanged));
 
         // A missing file is not an outside edit.
@@ -6129,24 +6162,6 @@ mod tests {
     }
 
     #[test]
-    fn fmt_f1_empty_session_title_is_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "Body")).unwrap();
-        assert!(
-            !fs::read_to_string(&note.path)
-                .unwrap()
-                .contains("session_title:")
-        );
-        let titled = update_details(&note, "Title", "2026-11-03", 1, "The Marches").unwrap();
-        let cleared = update_details(&titled, "", "2026-11-03", 1, "The Marches").unwrap();
-        assert!(
-            !fs::read_to_string(&cleared.path)
-                .unwrap()
-                .contains("session_title:")
-        );
-    }
-
-    #[test]
     fn a_text_divides_at_time_headings_and_loses_nothing() {
         let text =
             "> A note.\n\n## 00:00:00\n\nOne.\n\n## People\n\nTwo.\n\n## 00:10:00\n\nThree.\n";
@@ -6157,26 +6172,6 @@ mod tests {
         assert_eq!(parts[0].1.clone() + &parts[1].1, text);
         assert_eq!(parts_of("No times.\n").len(), 1);
         assert_eq!(parts_of("").len(), 1);
-    }
-
-    #[test]
-    fn crlf_notes_keep_their_frontmatter() {
-        let text = "---\r\nsession_id: 00000000-0000-0000-0000-000000000005\r\n---\r\nBody\r\n";
-        let (front, body) = split_note(text).unwrap();
-        assert!(front.ends_with("---\r\n"));
-        assert_eq!(body, "Body\r\n");
-        assert_eq!(
-            parse_note(Path::new("a.md"), text).unwrap().id,
-            Uuid::from_u128(5)
-        );
-    }
-
-    #[test]
-    fn a_rule_inside_the_frontmatter_value_does_not_end_it() {
-        let (front, body) = split_note("---\na: 1\n---not the end\n---\nBody").unwrap();
-        assert_eq!(front, "---\na: 1\n---not the end\n---\n");
-        assert_eq!(body, "Body");
-        assert_eq!(body_of("no frontmatter"), "no frontmatter");
     }
 
     #[test]

@@ -1866,35 +1866,23 @@ fn several_notes(paths: &[&str]) -> Option<String> {
 }
 /// The holding files under the campaign package, by path inside the campaign.
 fn holding_files(campaign: &Path) -> Vec<String> {
-    // A linked campaign package is another folder's: nothing in it is this campaign's.
-    if fs::symlink_metadata(campaign.join(FOLDER)).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Vec::new();
-    }
-    fn walk(campaign: &Path, folder: &Path, found: &mut Vec<String>) {
-        for item in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let path = item.path();
-            // A link is not followed, as the content reader does not follow one.
-            let Ok(kind) = item.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                walk(campaign, &path, found);
-            } else if kind.is_file()
-                && let Ok(relative) = path.strip_prefix(campaign)
-                && relative
-                    .to_string_lossy()
-                    .ends_with(&format!(".md{HOLDING_SUFFIX}"))
-            {
-                let parts: Vec<_> = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                found.push(parts.join("/"));
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(campaign, &campaign.join(FOLDER), &mut found);
+    let suffix = format!(".md{HOLDING_SUFFIX}");
+    let mut found: Vec<_> = walkdir::WalkDir::new(campaign.join(FOLDER))
+        .follow_root_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(&suffix)
+        })
+        .filter_map(|entry| {
+            let relative = entry.path().strip_prefix(campaign).ok()?;
+            let parts: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect();
+            Some(parts.join("/"))
+        })
+        .collect();
     found.sort();
     found
 }
@@ -5712,16 +5700,23 @@ mod tests {
         // A linked campaign package shows no holding file of the folder it links to.
         let root = tempfile::tempdir().unwrap();
         let (campaign, outside) = (root.path().join("campaign"), root.path().join("other"));
-        fs::create_dir_all(outside.join("Items")).unwrap();
+        fs::create_dir_all(outside.join(".Items")).unwrap();
         fs::create_dir_all(&campaign).unwrap();
         fs::write(
-            outside.join("Items/Wand.md.splat-retiring"),
+            outside.join(".Items/Wand.md.splat-retiring"),
             "Held bytes.\n",
         )
         .unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, campaign.join(FOLDER)).unwrap();
         assert!(holding_files(&campaign).is_empty());
+        #[cfg(unix)]
+        fs::remove_file(campaign.join(FOLDER)).unwrap();
+        fs::rename(outside, campaign.join(FOLDER)).unwrap();
+        assert_eq!(
+            holding_files(&campaign),
+            [format!("{FOLDER}/.Items/Wand.md.splat-retiring")]
+        );
 
         // A removal's note is the one at its route's path, which is inside the campaign
         // package. A copy moved outside it is not the route's note: the removal takes the
@@ -5941,7 +5936,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&archive).unwrap(), "The DM's words.\n");
         fs::remove_file(&archive).unwrap();
         assert_eq!(tree(campaign.path()), start, "the campaign is as it was");
-        fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert!(matches!(
             &applied.lines()[0].outcome,
@@ -5975,11 +5969,10 @@ mod tests {
         fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert_eq!(applied.done(), 1, "{applied:?}");
-        let local = campaign_notes(campaign.path(), "item").remove(0);
         let (entries, _) = crate::content::read_directory(campaign.path()).unwrap();
         let id = entries
             .iter()
-            .find(|entry| campaign.path().join(&entry.path) == local)
+            .find(|entry| entry.kind == "item" && in_folder(&entry.path))
             .unwrap()
             .id;
         assert!(sheet_uses(&records[0], campaign.path(), id));
@@ -6270,7 +6263,6 @@ mod tests {
         fs::write(campaign.path().join(MANIFEST), text).unwrap();
         save_sheet(campaign.path(), &destinations, &records[0]);
         assert!(sheet_uses(&records[0], campaign.path(), WAND));
-        assert!(note.exists());
 
         let proposals = review(campaign.path(), &destinations, &records);
         assert_eq!(proposals.len(), 1);

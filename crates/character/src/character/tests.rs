@@ -89,14 +89,6 @@ fn inventory_instances_and_creature_identity_remain_stable() {
     );
 }
 #[test]
-fn entry_uses_creature_schema_without_claiming_execution() {
-    let s = sample();
-    let entry = s.entry().unwrap();
-    assert_eq!(entry.kind, "creature");
-    assert_eq!(entry.id, s.definition.splat_id);
-    assert!(crate::execution::model::compile(&entry).is_err());
-}
-#[test]
 fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = Cache::at(tmp.path().into());

@@ -61,6 +61,11 @@ mod tests {
             ("---\nid: 1\r---", "---\nid: 1\r---", ""),
             ("\u{feff}---\nid: 1\n---\n", "\u{feff}---\nid: 1\n---\n", ""),
             ("---\n\n---\nBody", "---\n\n---\n", "Body"),
+            (
+                "---\na: 1\n---not the end\n---\nBody",
+                "---\na: 1\n---not the end\n---\n",
+                "Body",
+            ),
         ] {
             assert_eq!(split_note(text), Some((front, body)), "{text:?}");
         }

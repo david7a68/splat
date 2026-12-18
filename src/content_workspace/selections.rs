@@ -1,6 +1,7 @@
 //! A checkpoint shares the ordered choices and only the edits made since the
 //! last bulk operation. Restoring a tick cancels every removal of that id.
 use super::{Catalogue, EntryRef, PackageSelection, Selection};
+use petgraph::{algo::kosaraju_scc, graphmap::DiGraphMap};
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
@@ -141,50 +142,11 @@ impl WorkingChoices {
 use super::{Closure, Edges};
 use std::collections::{BTreeSet, HashSet};
 
-/// Kosaraju's two traversals, with explicit stacks for long dependency chains.
-/// Singletons need no storage unless they refer to themselves.
-pub(super) fn cycles(edges: &HashMap<Uuid, Vec<Uuid>>) -> Vec<Vec<Uuid>> {
-    let mut reverse = HashMap::<_, Vec<_>>::new();
-    let mut seen = HashSet::new();
-    let mut order = Vec::new();
-    for &root in edges.keys() {
-        let mut stack = vec![(root, false)];
-        while let Some((id, finish)) = stack.pop() {
-            if finish {
-                order.push(id);
-            } else if seen.insert(id) {
-                stack.push((id, true));
-                for &target in edges.get(&id).into_iter().flatten() {
-                    reverse.entry(target).or_default().push(id);
-                    stack.push((target, false));
-                }
-            }
-        }
-    }
-    let mut groups = Vec::new();
-    for root in order.into_iter().rev() {
-        if !seen.remove(&root) {
-            continue;
-        }
-        let mut group = vec![root];
-        let mut at = 0;
-        while at < group.len() {
-            for &id in reverse.get(&group[at]).into_iter().flatten() {
-                if seen.remove(&id) {
-                    group.push(id);
-                }
-            }
-            at += 1;
-        }
-        if group.len() > 1
-            || edges
-                .get(&root)
-                .is_some_and(|targets| targets.contains(&root))
-        {
-            groups.push(group);
-        }
-    }
-    groups
+/// The iterative traversal supports long chains. A singleton is a cycle only with a self-link.
+pub(super) fn cycles(graph: &DiGraphMap<Uuid, ()>) -> impl Iterator<Item = Vec<Uuid>> + '_ {
+    kosaraju_scc(graph)
+        .into_iter()
+        .filter(|group| group.len() > 1 || graph.contains_edge(group[0], group[0]))
 }
 
 /// A cycle lives as one unit while a direct choice or an outside edge supports it.
@@ -202,16 +164,14 @@ pub struct Dependencies {
 impl Dependencies {
     pub fn new(catalogue: &Catalogue) -> Self {
         let mut index = Self::default();
-        let mut edges = HashMap::new();
-        let mut rules = HashMap::new();
+        let mut edges = DiGraphMap::new();
+        let mut rules = DiGraphMap::new();
         for (&id, entry) in &catalogue.entries {
             let outgoing = catalogue.edges(id);
             if entry.entry.kind == "rule_group" {
-                rules.insert(id, outgoing.groups(catalogue));
+                rules.extend(outgoing.groups(catalogue).map(|target| (id, target)));
             }
-            if !outgoing.targets.is_empty() {
-                edges.insert(id, outgoing.targets.iter().copied().collect());
-            }
+            edges.extend(outgoing.targets.iter().map(|&target| (id, target)));
             if !outgoing.targets.is_empty() || !outgoing.faults.is_empty() {
                 index.edges.insert(id, outgoing);
             }
@@ -223,7 +183,7 @@ impl Dependencies {
                 .extend(group.iter().map(|&member| (member, unit)));
             index.groups.insert(unit, group);
         }
-        index.invalid = cycles(&rules).into_iter().flatten().collect();
+        index.invalid = cycles(&rules).flatten().collect();
         index
     }
 

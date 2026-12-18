@@ -224,7 +224,6 @@ fn standalone_samples() {
         } else {
             shell.click("a clue");
         }
-        shell.settle();
         shell.capture_layout(if keyboard {
             "gallery-jump-enter"
         } else {

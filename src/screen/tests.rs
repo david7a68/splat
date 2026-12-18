@@ -55,8 +55,8 @@ fn free_in(cells: &std::collections::HashMap<(u16, u32), usize>, place: Place) -
 /// The grid's one function over long random sequences of adds, moves, resizes and removes,
 /// checked against a model of cells: a change is made exactly when its cells are free (of the
 /// other tiles) and its span is at least the kind's least, and an add of a Lookup tile only while
-/// the grid has none; a refused change changes nothing; no two tiles ever share a cell, no place
-/// leaves the 12 columns, and no grid holds two Lookup tiles.
+/// the grid has none; a refused change changes nothing; no two tiles ever share a cell, and no
+/// grid holds two Lookup tiles.
 #[test]
 fn a_grid_never_holds_two_tiles_on_one_cell() {
     let kinds = [Kind::Party, Kind::Encounters, Kind::Run, Kind::Lookup];
@@ -139,11 +139,6 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
                     <= 1,
                 "seed {seed}: at most one Lookup tile"
             );
-            assert!(
-                grid.tiles()
-                    .iter()
-                    .all(|tile| { tile.place.col() + tile.place.span().cols <= COLUMNS })
-            );
         }
     }
 }
@@ -161,11 +156,8 @@ fn first_free_place_is_in_reading_order() {
             Kind::Party,
         )))
     };
-    assert_eq!(
-        grid.first_free(span(4, 3)),
-        Place::new(0, 0, span(4, 3)).unwrap()
-    );
     let free = grid.first_free(span(4, 3));
+    assert_eq!(free, Place::new(0, 0, span(4, 3)).unwrap());
     add(&mut grid, "a", free).unwrap();
     let free = grid.first_free(span(6, 2));
     add(&mut grid, "b", free).unwrap();

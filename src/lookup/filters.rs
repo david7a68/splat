@@ -247,19 +247,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn removing_one_filter_keeps_the_other_words() {
-        let ordinary = Query::parse("Dawn: Ära begin:here");
-        let search =
-            Query::parse(r#"Dawn: Ära TYPE:npc mentions:"Old quay" begin:here mentions:Venn"#);
-        assert!(
-            !ordinary.filtered()
-                && search.text == ordinary.text
-                && search.without(1) == "Dawn: Ära TYPE:npc begin:here mentions:Venn",
-            "remove only the chosen filter, preserving case, prose and the other mention"
-        );
-    }
-
-    #[test]
     fn a_partial_filter_accepts_a_quoted_path() {
         let words = Query::parse("reliquary").adding(Op::In);
         let empty = Query::parse(&words);
@@ -284,5 +271,43 @@ mod tests {
                 && done.suggesting().is_none(),
             "keep the partial name until selection, then round-trip a quoted path and resume typing"
         );
+    }
+
+    #[test]
+    fn a_filter_edit_leaves_other_clauses_and_prose_intact() {
+        for (value, written) in [
+            ("Ära", "Ära"),
+            ("Old Quay", r#""Old Quay""#),
+            ("Ferry.md", r#""Ferry.md""#),
+            ("North/Ferry", r#""North/Ferry""#),
+            (r#"North/Old "Quay".md"#, r#""North/Old \"Quay\".md""#),
+            (r"Quay\North", r#""Quay\\North""#),
+        ] {
+            for (gap, followed) in [(" ", false), ("  ", true), ("\t", false), ("\u{a0}", true)] {
+                let prefix = format!("Dawn:{gap}Ära{gap}TYPE:npc");
+                let tail = if followed {
+                    format!("{gap}begin:here{gap}mentions:Venn")
+                } else {
+                    String::new()
+                };
+                let query = Query::parse(&format!("{prefix}{gap}MENTIONS:\"Old quay\"{tail}"));
+                assert_eq!(query.without(1), format!("{prefix}{tail}"));
+                let end = if followed { tail.as_str() } else { " " };
+                let completed = query.complete(1, value);
+                assert_eq!(completed, format!("{prefix}{gap}MENTIONS:{written}{end}"));
+                let parsed = Query::parse(&completed);
+                let expected = if followed {
+                    format!("Dawn:{gap}Ära{gap}begin:here")
+                } else {
+                    format!("Dawn:{gap}Ära")
+                };
+                assert_eq!(parsed.text, expected);
+                let clause = &parsed.filters[1];
+                assert_eq!(
+                    (clause.op, clause.value.as_str(), clause.complete()),
+                    (Op::Mentions, value, true)
+                );
+            }
+        }
     }
 }

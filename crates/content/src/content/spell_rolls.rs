@@ -383,16 +383,16 @@ mod tests {
             })
         );
         let moonbeam = "A silvery beam of pale light shines down in a 5-foot-radius, 40-foot-high Cylinder centered on a point within range.\n\nWhen the Cylinder appears, each creature in it makes a Constitution saving throw. On a failed save, a creature takes 2d10 Radiant damage, and if the creature is shape-shifted, it reverts to its true form. On a successful save, a creature takes half as much damage only.\n\nUsing a Higher-Level Spell Slot. The damage increases by 1d10 for each spell slot level above 2.";
-        assert_eq!(
+        assert!(matches!(
             spell_roll("Moonbeam", moonbeam, 2, 2, &CASTER),
             Some(RollLink::SaveDc {
-                label: "Moonbeam".into(),
-                ability: "Constitution".into(),
+                ability,
                 dc: 13,
                 success: OnSave::Half,
-                damage: vec![part("2d10", "Radiant")],
-            })
-        );
+                damage,
+                ..
+            }) if ability == "Constitution" && damage == [part("2d10", "Radiant")]
+        ));
         for (increase, dice) in [("1d10", "4d10"), ("4294967295d10", "8589934592d10")] {
             let rules = moonbeam.replace("by 1d10", &format!("by {increase}"));
             assert!(matches!(
@@ -402,16 +402,16 @@ mod tests {
         }
         // A failure and a success may each be on a line of their own.
         let befuddle = "You blast the mind of a creature. The target makes an Intelligence saving throw.\nOn a failed save, the target takes 10d12 Psychic damage and can’t cast spells.\nOn a successful save, the target takes half as much damage only.";
-        assert_eq!(
+        assert!(matches!(
             spell_roll("Befuddlement", befuddle, 8, 8, &CASTER),
             Some(RollLink::SaveDc {
-                label: "Befuddlement".into(),
-                ability: "Intelligence".into(),
+                ability,
                 dc: 13,
                 success: OnSave::Half,
-                damage: vec![part("10d12", "Psychic")],
-            })
-        );
+                damage,
+                ..
+            }) if ability == "Intelligence" && damage == [part("10d12", "Psychic")]
+        ));
         // A growth that names two types grows both.
         let burst = "Each creature makes a Dexterity saving throw, taking 2d10 Radiant damage and 2d10 Thunder damage on a failed save.\n\nUsing a Higher-Level Spell Slot. The Radiant and Thunder damage increase by 1d10 for each spell slot level above 5.";
         let Some(RollLink::SaveDc { damage, .. }) = spell_roll("Storm Burst", burst, 5, 6, &CASTER)
@@ -465,40 +465,44 @@ mod tests {
             dc: Some(23),
             modifier: Some(8),
         };
-        let attack = RollLink::D20 {
-            what: D20::Attack,
-            bonus: 15,
-            label: "Ice Knife".into(),
-            damage: vec![part("1d10", "Piercing")],
+        let rolls = spell_rolls("Ice Knife", knife, 1, 2, &dragon);
+        let [attack, save] = rolls.as_slice() else {
+            panic!("Ice Knife needs an attack followed by a save, got {rolls:?}");
         };
+        assert!(matches!(
+            attack,
+            RollLink::D20 {
+                what: D20::Attack,
+                bonus: 15,
+                damage,
+                ..
+            } if damage == &[part("1d10", "Piercing")]
+        ));
+        assert!(matches!(
+            save,
+            RollLink::SaveDc {
+                ability,
+                dc: 23,
+                success: OnSave::NoDamage,
+                damage,
+                ..
+            } if ability == "Dexterity" && damage == &[part("3d6", "Cold")]
+        ));
         assert_eq!(
-            spell_rolls("Ice Knife", knife, 1, 2, &dragon),
-            vec![
-                attack.clone(),
-                RollLink::SaveDc {
-                    label: "Ice Knife".into(),
-                    ability: "Dexterity".into(),
-                    dc: 23,
-                    success: OnSave::NoDamage,
-                    damage: vec![part("3d6", "Cold")],
-                },
-            ]
-        );
-        assert_eq!(
-            spell_rolls("Ice Knife", knife, 1, 2, &Caster { dc: None, ..dragon }),
-            vec![attack]
+            spell_rolls("Ice Knife", knife, 1, 2, &Caster { dc: None, ..dragon }).as_slice(),
+            std::slice::from_ref(attack)
         );
         // Arcane Hand's save belongs to another action.
         let hand = "Clenched Fist. Make a melee spell attack. On a hit, the target takes 5d8 Force damage.\nForceful Hand. The target must succeed on a Strength saving throw, or the hand pushes the target.";
-        assert_eq!(
-            spell_rolls("Arcane Hand", hand, 5, 5, &CASTER),
-            vec![RollLink::D20 {
+        assert!(matches!(
+            spell_rolls("Arcane Hand", hand, 5, 5, &CASTER).as_slice(),
+            [RollLink::D20 {
                 what: D20::Attack,
                 bonus: 5,
-                label: "Arcane Hand".into(),
-                damage: vec![part("5d8", "Force")],
-            }]
-        );
+                damage,
+                ..
+            }] if damage == &[part("5d8", "Force")]
+        ));
         // Damage `equal to` dice, plus the caster's spellcasting ability modifier when known.
         let blade = "As a Magic action, you can make a melee spell attack with the fiery blade. On a hit, the target takes Fire damage equal to 3d6 plus your spellcasting ability modifier.\n\nUsing a Higher-Level Spell Slot. The damage increases by 1d6 for each spell slot level above 2.";
         let Some(RollLink::D20 { damage, .. }) = spell_roll("Flame Blade", blade, 2, 2, &CASTER)
@@ -568,16 +572,16 @@ mod tests {
         let druidcraft = "Whispering to the spirits of nature, you create one of the following effects within range.";
         assert_eq!(spell_roll("Druidcraft", druidcraft, 0, 0, &CASTER), None);
         let hold = "Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the Paralyzed condition for the duration.\n\nUsing a Higher-Level Spell Slot. You can target one additional Humanoid for each spell slot level above 2.";
-        assert_eq!(
+        assert!(matches!(
             spell_roll("Hold Person", hold, 2, 2, &CASTER),
             Some(RollLink::SaveDc {
-                label: "Hold Person".into(),
-                ability: "Wisdom".into(),
+                ability,
                 dc: 13,
                 success: OnSave::Unknown,
-                damage: Vec::new(),
-            })
-        );
+                damage,
+                ..
+            }) if ability == "Wisdom" && damage.is_empty()
+        ));
         // A cantrip's damage grows with a level a stat block does not give.
         let flame = "the target must succeed on a Dexterity saving throw or take 1d8 Radiant damage.\n\nCantrip Upgrade. The damage increases by 1d8 when you reach levels 5 (2d8), 11 (3d8), and 17 (4d8).";
         assert_eq!(spell_roll("Sacred Flame", flame, 0, 0, &CASTER), None);

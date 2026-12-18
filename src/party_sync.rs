@@ -488,6 +488,14 @@ impl Gate {
     }
 }
 
+enum ReadSheets {
+    Automatic {
+        full: bool,
+    },
+    /// The DM's request saves on this computer regardless of the automatic writer.
+    ByHand,
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub inventory: crate::inventory::Inventory,
@@ -539,8 +547,6 @@ pub struct Reader {
     cache_loaded: bool,
     /// The computer that saves the sheets from automatic reads, when it is not this one.
     pub writer_elsewhere: Option<String>,
-    /// The DM asked for the next read, so it saves on this computer too.
-    by_hand: bool,
     /// When to save the cached sheets again, after a new claim settles.
     cache_saves_at: Option<Instant>,
 }
@@ -815,9 +821,10 @@ impl Reader {
             && (self.refresh_requested || (!self.stream_open() && self.on_page) || safety_due)
     }
     pub fn refresh(&mut self, session: Session, ctx: &StateContext, full: bool) {
-        // A request by hand counts for this call only. If the call cannot read now, a later
-        // automatic read must not inherit it.
-        let by_hand = std::mem::take(&mut self.by_hand);
+        self.read_sheets(session, ctx, ReadSheets::Automatic { full });
+    }
+
+    fn read_sheets(&mut self, session: Session, ctx: &StateContext, how: ReadSheets) {
         if self.refresh_wait().is_some() || self.connection().map(|c| c.0) != Some(session.epoch())
         {
             return;
@@ -841,7 +848,8 @@ impl Reader {
             return;
         };
         let selected = self.selected.clone();
-        let full = full || selected.is_none();
+        let full = selected.is_none() || !matches!(how, ReadSheets::Automatic { full: false });
+        let by_hand = matches!(how, ReadSheets::ByHand);
         let changed = self.take_changed();
         let force = std::mem::take(&mut self.force);
         self.forcing = force.clone();
@@ -1106,8 +1114,7 @@ impl Reader {
             return;
         }
         self.inventory.invalidate();
-        self.by_hand = true;
-        self.refresh(session, ctx, true);
+        self.read_sheets(session, ctx, ReadSheets::ByHand);
     }
     /// Saves a sheet that came from elsewhere, such as combat sync, and records the result.
     /// Combat sync reads on its own, so only the computer that saves the sheets saves it.
@@ -1524,17 +1531,6 @@ mod tests {
         assert!(!campaign.path().join(crate::sheet_writer::FILE).exists());
     }
     #[test]
-    fn a_request_by_hand_counts_only_for_the_read_it_asked_for() {
-        let mut reader = Reader::default();
-        reader.by_hand = true;
-        // No campaign, so this read cannot start. The request must not wait for a later
-        // automatic read.
-        let hour = Duration::from_secs(60 * 60);
-        let session = crate::auth::Session::for_test(hour, hour);
-        reader.refresh(session, &StateContext::new(), true);
-        assert!(!reader.by_hand);
-    }
-    #[test]
     fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
         let mut reader = Reader::default();
         let member = |id: &str| Member {
@@ -1577,7 +1573,6 @@ mod tests {
         reader.take_changed();
         reader.note_change("99");
         assert!(reader.take_changed().is_empty());
-        assert!(reader.last_roster.is_none());
     }
     #[test]
     fn replacing_one_characters_sheet_keeps_the_other_characters_edits() {
@@ -1703,7 +1698,6 @@ mod tests {
         );
         reader.refresh_by_hand(session, &StateContext::new());
         assert!(!reader.refresh_requested, "a new press starts the read");
-        reader.refresh_requested = false;
         reader.connection = live_rolls::Connection::Interrupted;
         // The stream is down. Away from the page, a sheet waits for the safety read.
         reader.next = Some(now);

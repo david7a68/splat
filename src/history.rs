@@ -112,76 +112,155 @@ impl<T> Trail<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use std::collections::VecDeque;
 
-    /// Go with `here` open, where every place but "gone" is found.
-    fn go(trail: &mut Trail<&'static str>, step: Step, here: &'static str) -> Option<&'static str> {
-        trail
-            .go(step, Some(here), |place| (*place != "gone").then_some(()))
-            .map(|(place, ())| place)
+    #[derive(Clone, Copy, Debug)]
+    enum Command {
+        Leave(Option<u8>),
+        Go(Step, Option<u8>, Option<u8>),
+        RetainExcept(u8),
+        Limit(usize),
     }
 
-    #[test]
-    fn a_step_swaps_the_open_entry_with_where_it_goes() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "c"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-        assert_eq!(go(&mut trail, Step::Back, "a"), None);
-        assert_eq!(go(&mut trail, Step::Forward, "a"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Forward, "b"), Some("c"));
-        assert_eq!(go(&mut trail, Step::Forward, "c"), None);
-        assert_eq!(trail.peek(Step::Back), Some(&"b"));
+    #[derive(Default)]
+    struct History {
+        past: VecDeque<u8>,
+        future: VecDeque<u8>,
     }
 
-    #[test]
-    fn leaving_for_a_new_entry_drops_what_was_ahead() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("b"));
-        go(&mut trail, Step::Back, "c");
-        trail.leave(Some("b"));
-        assert_eq!(trail.peek(Step::Forward), None);
-        assert_eq!(go(&mut trail, Step::Back, "d"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-    }
-
-    #[test]
-    fn retain_and_a_limit_keep_the_open_entry_between_its_neighbours() {
-        let mut trail = Trail::default();
-        for place in ["a", "gone", "b", "c"] {
-            trail.leave(Some(place));
+    impl History {
+        fn go(&mut self, step: Step, here: Option<u8>, missing: Option<u8>) -> Option<u8> {
+            let target = match step {
+                Step::Back => self.past.pop_back(),
+                Step::Forward => self.future.pop_front(),
+            }?;
+            if Some(target) == missing {
+                return None;
+            }
+            if let Some(here) = here {
+                match step {
+                    Step::Back => self.future.push_front(here),
+                    Step::Forward => self.past.push_back(here),
+                }
+            }
+            Some(target)
         }
-        go(&mut trail, Step::Back, "d");
-        // a, gone, b | d (open: c)
-        trail.retain(|place| *place != "gone");
-        assert_eq!(
-            trail.ahead(Step::Back).copied().collect::<Vec<_>>(),
-            ["b", "a"]
-        );
-        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
-        trail.keep_last(2);
-        assert_eq!(trail.ahead(Step::Back).copied().collect::<Vec<_>>(), ["b"]);
-        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
+
+        fn limit(&mut self, max: usize) {
+            while self.past.len() + self.future.len() > max {
+                let _ = self.past.pop_front().or_else(|| self.future.pop_front());
+            }
+        }
+    }
+
+    fn check_walk(commands: &[Command]) {
+        use Command::*;
+        let mut trail = Trail::default();
+        let mut expected = History::default();
+        for (at, &command) in commands.iter().enumerate() {
+            let walked = &commands[..=at];
+            match command {
+                Leave(here) => {
+                    expected.future.clear();
+                    expected.past.extend(here);
+                    trail.leave(here);
+                }
+                Go(step, here, missing) => {
+                    let actual = trail
+                        .go(step, here, |&place| (Some(place) != missing).then_some(()))
+                        .map(|(place, ())| place);
+                    assert_eq!(actual, expected.go(step, here, missing), "{walked:?}");
+                }
+                RetainExcept(place) => {
+                    expected.past.retain(|&past| past != place);
+                    expected.future.retain(|&future| future != place);
+                    trail.retain(|&kept| kept != place);
+                }
+                Limit(max) => {
+                    expected.limit(max);
+                    trail.keep_last(max);
+                }
+            }
+            let past: Vec<_> = expected.past.iter().rev().copied().collect();
+            let future: Vec<_> = expected.future.iter().copied().collect();
+            for (step, places) in [(Step::Back, past), (Step::Forward, future)] {
+                assert_eq!(trail.peek(step), places.first(), "{step:?}: {walked:?}");
+                assert_eq!(
+                    trail.ahead(step).copied().collect::<Vec<_>>(),
+                    places,
+                    "{step:?}: {walked:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn a_place_that_is_gone_is_dropped() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("gone"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), None);
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-        assert_eq!(trail.peek(Step::Forward), Some(&"b"));
-        go(&mut trail, Step::Forward, "a");
-        assert_eq!(trail.peek(Step::Back), Some(&"a"));
-        assert_eq!(trail.peek(Step::Forward), None);
-        // With nothing open, a step drops the place it went to; nothing is left to return to.
-        let found = trail.go(Step::Back, None, |_| Some(()));
-        assert_eq!(found.map(|(place, ())| place), Some("a"));
-        assert_eq!(
-            (trail.peek(Step::Back), trail.peek(Step::Forward)),
-            (None, None)
-        );
+    fn history_examples_match_two_queues() {
+        use Command::*;
+        let leave = |place| Leave(Some(place));
+        let back = |here| Go(Step::Back, Some(here), None);
+        let forward = |here| Go(Step::Forward, Some(here), None);
+
+        check_walk(&[
+            leave(1),
+            leave(2),
+            back(3),
+            back(2),
+            back(1),
+            forward(1),
+            forward(2),
+            forward(3),
+        ]);
+        check_walk(&[leave(1), leave(2), back(3), leave(2), back(4), back(2)]);
+        check_walk(&[
+            leave(1),
+            leave(0),
+            leave(2),
+            leave(3),
+            back(4),
+            RetainExcept(0),
+            Limit(2),
+        ]);
+        check_walk(&[
+            leave(1),
+            leave(0),
+            Go(Step::Back, Some(2), Some(0)),
+            back(2),
+            forward(1),
+            Go(Step::Back, None, None),
+        ]);
+        // A small limit can remove the nearest forward entry too.
+        check_walk(&[
+            leave(1),
+            leave(2),
+            leave(3),
+            back(4),
+            back(3),
+            back(2),
+            Limit(1),
+            forward(1),
+        ]);
+    }
+
+    fn command() -> impl Strategy<Value = Command> {
+        use Command::*;
+        let place = || 0_u8..5;
+        let optional_place = || proptest::option::of(place());
+        prop_oneof![
+            3 => optional_place().prop_map(Leave),
+            5 => (any::<bool>(), optional_place(), optional_place()).prop_map(
+                |(back, here, missing)| Go(if back { Step::Back } else { Step::Forward }, here, missing)
+            ),
+            1 => place().prop_map(RetainExcept),
+            1 => (0_usize..6).prop_map(Limit),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn generated_history_matches_two_queues(commands in proptest::collection::vec(command(), 1..40)) {
+            check_walk(&commands);
+        }
     }
 }

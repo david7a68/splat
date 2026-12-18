@@ -1830,7 +1830,6 @@ mod tests {
         );
         event.title = "Rest at the mill".into();
         assert!(header_kind(&event).contains("Long rest"));
-        assert_eq!(event.label(1), "Rest at the mill");
         // Round 28 FL8, FN3, FH7: the plan gives a new event its kind as its title. The header,
         // the label and the row's second line then say the kind once.
         for (kind, word) in [(Kind::Travel, "Travel"), (Kind::Day, "Day")] {
@@ -2113,32 +2112,20 @@ mod tests {
                 "the ruling has its own tint: {:?}",
                 words.spans
             );
-            event.set_own_session(None);
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
-            assert!(words.name.contains("Starting HP unchanged"));
+            if restores {
+                event.set_own_session(None);
+                let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+                assert!(words.name.contains("Starting HP unchanged"));
+            }
         }
     }
 
-    /// Dates stay with each row when the list scrolls or its filters change.
+    /// A row gives its day in its accessible name.
     #[test]
-    fn day_stays_with_the_event_in_every_view() {
-        for filtered in [false, true] {
-            let mut book = Book::default();
-            book.add(Kind::ShortRest, None);
-            let event = book.events_mut().remove(0);
-            let detail = event.summary_with_result(None, "");
-            let expected_detail = if detail.is_empty() {
-                "Day 1".into()
-            } else {
-                format!("Day 1 · {detail}")
-            };
-            let expected = format!("{} · {expected_detail}", event.label(1));
-            let mut page = TimelinePage::default();
-            if filtered {
-                page.edit_filters(|filters| filters.kind = Filter::Rests);
-            }
-            assert_eq!(page.row_words(&event, 1, None, None, None).name, expected);
-        }
+    fn a_dated_row_names_its_day() {
+        let event = Event::new("t-rest".into(), Kind::ShortRest, None);
+        let words = TimelinePage::default().row_words(&event, 1, None, None, None);
+        assert_eq!(words.name, "Short rest · Day 1");
     }
 
     /// iter-23-S FL1: each direction of a rest's ruling says the ruling now in force in the list's

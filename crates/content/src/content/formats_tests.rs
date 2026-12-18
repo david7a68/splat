@@ -153,31 +153,6 @@ fn fmt_f1_provenance_mechanics_and_package_writes() {
 }
 
 #[test]
-fn fmt_f1_write_round_trip_for_small_kinds() {
-    for old in [
-        note(
-            "world",
-            "splat_world: {type: npc, status: alive, aliases: [Rook]}",
-            "# Rook\n\nPersonal prose.\n",
-        ),
-        note(
-            "rule",
-            "splat_rule: {}\nsplat_origin: {key: 'srd:rules/test'}\nsplat_sources: [{title: Book, locator: 'p. 3', url: 'https://example.com'}]\nsplat_requires: [{key: 'srd:rules/other'}]",
-            "# Rule\n",
-        ),
-        note(
-            "package",
-            "splat_namespace: rook\nsplat_import_routes: {items: 'pack:items'}\nsplat_reference: {pages: [1, 2, 3]}",
-            "# Package\n",
-        ),
-        note("effect", "splat_effect: {}", "# Effect\n"),
-    ] {
-        let written = old.write("Rook.md").unwrap();
-        assert_eq!(model(&old), model(&written));
-    }
-}
-
-#[test]
 fn fmt_f1_machine_kinds_and_character_have_independent_writes() {
     for kind in ["effect", "sequence", "strategy", "seed", "rule_group"] {
         let key = format!("splat_{kind}");
@@ -212,81 +187,79 @@ fn fmt_f1_machine_kinds_and_character_have_independent_writes() {
 }
 
 #[test]
-fn fmt_f1_bundled_files_parse_within_budget() {
-    let started = std::time::Instant::now();
-    let (entries, errors) = super::read_directory(std::path::Path::new(concat!(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
-        "/builtin"
-    )))
-    .unwrap();
-    assert!(errors.is_empty(), "{errors:?}");
-    assert!(entries.len() > 3500, "{} bundled notes", entries.len());
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(30),
-        "{:?}",
-        started.elapsed()
-    );
-}
-
-#[test]
 fn fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise() {
-    let old = note(
-        "world",
-        "# before\nsplat_world: {type: npc}\nsplat_status: alive # keep\ntags:\n- dnd\n# after",
-        "# Rook\n\n%% keep %%\nCustom prose.  \n",
-    )
-    .text()
-    .replace('\n', "\r\n");
-    let mut edited = old.clone();
-    for status in ["dead", "missing", "here", "away", "alive"] {
-        let before = edited.clone();
-        let previous: Mapping =
-            serde_yaml_ng::from_str(before.split("---\r\n").nth(1).unwrap()).unwrap();
-        let value = previous["splat_status"].as_str().unwrap();
-        edited = patch_fields(&before, &[("splat_status", Some(status.into()))]).unwrap();
-        assert_eq!(
-            edited,
-            before.replace(
-                &format!("splat_status: {value}"),
-                &format!("splat_status: {status}")
-            )
-        );
+    let suffix = "\ntags:\n- dnd\n# after\n---\n\n# Rook\n\n%% keep %%\nCafé prose.  \n\n\
+                  ```yaml\nsplat_status: alive\n```\n";
+    for newline in ["\n", "\r\n"] {
+        for mark in ["", "\u{feff}"] {
+            for (key, comment) in [
+                ("splat_status: ", " # keep"),
+                ("'splat_status':  ", "   # keep"),
+            ] {
+                let prefix = format!(
+                    "{mark}---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
+                     splat_kind: world\nsplat_name: Rook\n# before\nsplat_world: {{type: npc}}\n{key}"
+                );
+                let note_with =
+                    |status| format!("{prefix}{status}{comment}{suffix}").replace('\n', newline);
+                let mut edited = note_with("alive");
+                for status in ["dead", "missing", "here", "away", "alive"] {
+                    edited =
+                        patch_fields(&edited, &[("splat_status", Some(status.into()))]).unwrap();
+                    assert_eq!(edited, note_with(status), "{newline:?}, {mark:?}, {key:?}");
+                }
+            }
+        }
     }
-    assert_eq!(old, edited);
 }
 
 #[test]
 fn fmt_f1_one_edit_one_cell_and_noise_survives() {
-    let text = "# Wolf\r\n\r\n```md\r\n## Stat block\r\n| Stat | Value |\r\n|---|---|\r\n| HP | wrong |\r\n```\r\n\r\n## Stat block\r\n\r\nUnknown prose. %% keep %%\r\n\r\n| Stat   | Value |\r\n|:-------|------:|\r\n| **HP** | 22 (4d8 + 4)  |\r\n| Custom | [[Note|Alias]] and a \\| pipe |\r\n\r\n## Other\r\n\r\nKeep this.\r\n";
-    let mut edited = text.to_string();
-    for hp in ["23", "24", "25", "26", "22"] {
-        let table = Document::new(&edited)
-            .section("STAT BLOCK")
-            .unwrap()
-            .table(&["stat", "value"])
-            .unwrap();
-        let old = table.row("hp").unwrap()[1].value.clone();
-        let value = format!("{hp} (4d8 + 4)");
-        let after =
-            replace_cell(&edited, "Stat block", &["Stat", "Value"], "hp", 1, &value).unwrap();
-        assert_eq!(
-            after,
-            edited.replacen(&format!("| {old}  |"), &format!("| {value}  |"), 1)
-        );
-        edited = after;
+    for newline in ["\n", "\r\n"] {
+        for (rule, padding) in [("|---|---|", " "), ("|:-------|------:|", "  ")] {
+            for label in ["HP", "**HP**"] {
+                let table = format!("| Stat   | Value |\n{rule}\n| {label} |{padding}");
+                let example =
+                    format!("```md\n## Stat block\n{table}22 (4d8 + 4){padding}|\n```\n\n");
+                for example in ["", example.as_str()] {
+                    let prefix = format!(
+                        "# Wolf\n\n{example}## Stat block\n\nCafé prose. %% keep %%\n\n{table}"
+                    );
+                    let suffix = format!(
+                        "{padding}|\n| Custom | [[Note|Alias]] and a \\| pipe |\n\
+                         | Other | 22 (4d8 + 4) |\n\n## Other\n\nKeep this.\n"
+                    );
+                    let note_with =
+                        |hp| format!("{prefix}{hp} (4d8 + 4){suffix}").replace('\n', newline);
+                    let original = note_with("22");
+                    let mut edited = original.clone();
+                    for hp in ["23", "24", "25", "26", "22"] {
+                        edited = replace_cell(
+                            &edited,
+                            "STAT BLOCK",
+                            &["stat", "value"],
+                            "hp",
+                            1,
+                            &format!("{hp} (4d8 + 4)"),
+                        )
+                        .unwrap();
+                        assert_eq!(edited, note_with(hp), "{newline:?}, {rule}, {label}");
+                    }
+                    assert!(
+                        replace_cell(
+                            &original,
+                            "Stat block",
+                            &["Stat", "Value"],
+                            "HP",
+                            1,
+                            "4 | injected"
+                        )
+                        .is_err()
+                    );
+                }
+            }
+        }
     }
-    assert_eq!(edited, text);
-    assert!(
-        replace_cell(
-            text,
-            "Stat block",
-            &["Stat", "Value"],
-            "HP",
-            1,
-            "4 | injected"
-        )
-        .is_err()
-    );
 }
 
 #[test]

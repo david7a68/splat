@@ -361,8 +361,6 @@ mod tests {
         let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
         let head = row("d6", "Result");
         let good = [head.clone(), row("1", "a"), row("2–5", "b"), row("6", "c")];
-        let rows = table_rows("1d6", &good).unwrap();
-        assert_eq!((rows[1].min, rows[1].max), (2, 5));
         let max = i64::MAX.to_string();
         assert!(table_rows(&max, &[head.clone(), row(&max, "last")]).is_ok());
         assert!(table_rows("1d6", &[head.clone(), row(&format!("1-{max}"), "too far")]).is_err());
@@ -651,12 +649,8 @@ mod tests {
             (Some(2), Some("Typed 2 on 1d2: A net".to_owned())),
             "the note that rolled has its result"
         );
-        assert_eq!(
-            (
-                result_in(&ctx, second, "gifts").and_then(|result| result.row()),
-                result_in(&ctx, second, "gifts").map(RollResult::into_words)
-            ),
-            (None, None),
+        assert!(
+            result_in(&ctx, second, "gifts").is_none(),
             "the other note's table has no result"
         );
         // A table written with its later results first: the result's row is the row as

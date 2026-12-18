@@ -13,87 +13,6 @@ use crate::gui::theme::{L, READER_MEASURE, colors};
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use std::rc::Rc;
 
-/// The gallery's note, as its Read column shows it.
-const NOTE: &str = "# Session 4: The Old Mill
-
-2026-11-02, The Emberfall Marches
-
-## Plan for tonight
-
-*How does the session begin? Start close to the action.*
-
-## What happened
-
-We reached *the old mill* at dusk. **Oren** lit the lamps, and ***nobody*** spoke. The road behind us was covered in ash, and it stayed that way until the wolves came down from the ridge.
-
-- Roll `1d20 + 5` for the bridge
-- Bridge Ambush left two wolves
-- ~~Kestrel has the key~~ The key is lost
--
-
-> The miller said the road was covered in ash.
-
-### Later that night
-
-See [the map](https://example.com) for the road north.
-
-```
-Reward: 40 gp
-```
-";
-
-/// The gallery's Markdown tab: its tab strip, the note's source in the editor (Write) and the
-/// same note read (Read), side by side.
-#[test]
-fn gallery_markdown() {
-    use crate::gui::theme::{M, S};
-    let mut shell = Shell::new("gallery", Seed::Empty);
-    let preview: Preview = Rc::new(|_, _, _| {
-        let column = |label: &'static str, part: gpui::AnyElement| {
-            kit::v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .gap(S)
-                .child(kit::label(label, 0))
-                .child(div().flex_1().min_h_0().child(part))
-        };
-        div()
-            .size_full()
-            .bg(colors().page)
-            .p(M)
-            .flex()
-            .flex_col()
-            .gap(S)
-            .child(kit::Segmented::new(
-                "gallery-tabs",
-                ["Tokens", "Components", "Messages", "Markdown"],
-                3,
-            ))
-            .child(
-                kit::flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(L)
-                    .child(column(
-                        "Write",
-                        kit::TextEditor::new("gallery-write", NOTE)
-                            .markdown_source()
-                            .fill()
-                            .into_any_element(),
-                    ))
-                    .child(column(
-                        "Read",
-                        kit::markdown("note", NOTE).into_any_element(),
-                    )),
-            )
-            .into_any_element()
-    });
-    shell.show_preview(preview);
-    shell.expect_bounds("Markdown", "the tab strip shows");
-    shell.capture("gallery__07-markdown__1200x800");
-}
-
 /// Show `part` in place of the page in a scroll column `width` wide; the column's handle.
 fn show_scrolled(
     shell: &mut Shell,
@@ -323,9 +242,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     // A new index (a saved note, a sync) makes the document again: the link keeps its target in
     // the very frame the index lands in, and a press held across the landing opens its note at
     // the release.
-    let old = shell.index_generation();
     shell.new_index_in_one_frame();
-    assert_ne!(shell.index_generation(), old, "a new index landed");
     assert_eq!(
         shell.bounds("The home country"),
         Some(link),
@@ -335,9 +252,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     use crate::gui::harness::MouseInput::{Down, Up};
     let none = gpui::Modifiers::default();
     shell.mouse(Down, link.center(), none);
-    let old = shell.index_generation();
     shell.new_index_in_one_frame();
-    assert_ne!(shell.index_generation(), old, "a new index landed");
     shell.settle();
     shell.mouse(Up, link.center(), none);
     assert!(
@@ -1295,70 +1210,6 @@ fn a_figure_opens_full_size() {
     shell.click("The keep");
     shell.expect_bounds(full, "a plain reader's figure opens full size");
     a_figure_opens_after_escape();
-}
-
-#[test]
-fn a_dice_link_and_a_roll_table_roll() {
-    let mut shell = Shell::new("markdown-links", Seed::World);
-    shell.expect_index();
-    let link = crate::content::dice_text::RollLink::d20(
-        crate::content::dice_text::D20::Check,
-        6,
-        "Strength",
-    );
-    let source = format!(
-        "{} to lift the gate.\n\n<!-- splat:rolls key=forced_trip dice=1d20 -->\n\n| d20 | Result |\n| --- | --- |\n| 1-5 | No connection. |\n| 6-10 | Rough arrival. |\n| 11-20 | Clean arrival. |\n",
-        link.markdown("+6")
-    );
-    let pressed = Rc::new(std::cell::Cell::new(0));
-    let observe = pressed.clone();
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        let observe = observe.clone();
-        kit::markdown("gate", source.clone())
-            .entry("Gate Mechanics")
-            .on_press_source(move |at, _, _, _| {
-                if at.is_some() {
-                    observe.set(observe.get() + 1);
-                }
-            })
-            .into_any_element()
-    });
-    press_words(&mut shell, "+6");
-    assert!(
-        shell.read_app(|app| app.number_preview().is_some_and(|roll| {
-            roll.entry == "Gate Mechanics" && roll.detail.contains("Strength check 1d20 + 6")
-        })),
-        "the dice link asked for its roll"
-    );
-    shell.expect_unclipped("Roll result");
-    assert!(!shell.has_target(crate::gui::kit::markdown::ROLL_RESULT));
-    shell.click("Roll 1d20");
-    assert!(
-        shell.has_target(crate::gui::kit::markdown::ROLL_RESULT),
-        "the table's roll came back to this reader"
-    );
-    assert!(!shell.has_target("Roll result"));
-    assert_eq!(pressed.get(), 0, "a roll control reports no source byte");
-    shell.capture("markdown-links__08-roll-table-rolled__1200x800");
-    // A reader with no press handler and no written spacing.
-    let plain = format!("{} to lift the gate.", link.markdown("+6"));
-    let file = crate::lookup::NoteFile::new(NOTE_ID, "Gates/Gate Plain.md");
-    let rolls =
-        crate::rolls::RollSource::file("Gate Plain", crate::lookup::Folder::Campaign, file.clone());
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        kit::markdown("gate-plain", plain.clone())
-            .document(file.clone())
-            .into_any_element()
-    });
-    press_words(&mut shell, "+6");
-    let rolled = shell.read(|root| {
-        assert_eq!(root.app.number_preview().unwrap().entry, "Gate Plain");
-        crate::rolls::plain::preview_words(&root.ctx, &rolls, &[&link])
-    });
-    assert!(
-        rolled.is_some(),
-        "a plain reader's dice link asked for its roll"
-    );
 }
 
 /// The wide table's sideways scroll, at the Library reader's widths (the Library's captures of

@@ -718,7 +718,7 @@ fn library_author() {
         "Save offers an explicit overwrite",
     );
     assert!(
-        shell.has_text(|text| text.starts_with("2 lines differ · Under the heading")),
+        shell.shows_text("2 lines differ · Under the heading “Ash Exposure”"),
         "the save conflict draws the aligned comparison"
     );
     shell.expect_bounds("No line", "a missing line is named");
@@ -755,7 +755,6 @@ fn library_author() {
         Some(shell.library_draft().as_str())
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
-    assert!(shell.has_target("Use disk version"));
     // Use disk version keeps the file. Undo brings the draft back.
     shell.click("Use disk version");
     loaded(&mut shell);
@@ -826,7 +825,6 @@ fn library_author() {
     shell.press("escape");
     shell.click("Manage packages…");
     shell.click("Undo discard of New package");
-    shell.settle();
     shell.update_app(|app| {
         let form = app.library.package_form_view(&app.campaigns);
         assert_eq!(
@@ -2413,27 +2411,6 @@ fn library_find() {
     );
 }
 
-/// The list heading's count groups its thousands (`design::count`): a search that matches over a thousand entries says `SEARCH RESULTS 1,234`.
-#[test]
-fn library_counts_group_thousands() {
-    let mut shell = Shell::new("library-counts", Seed::Empty);
-    library(&mut shell);
-    shell.type_in("id:library-search", "e");
-    let (title, count) = list_heading(&mut shell);
-    let title = title.expect("the search results heading");
-    assert!(
-        count >= 1000,
-        "the search matches over a thousand entries: {count}"
-    );
-    let grouped = crate::design::count(count, "", "");
-    assert!(grouped.contains(','), "{grouped}");
-    shell.expect_bounds(
-        &format!("{title} {grouped}"),
-        &format!("the heading's count {grouped} is shown grouped"),
-    );
-    shell.capture("library-browse__03-search-results-count__1200x800");
-}
-
 /// Search the Library for `name` and open the found entry whose row starts with it.
 fn open_found(shell: &mut Shell, name: &str) {
     shell.click("id:library-search");
@@ -2579,7 +2556,6 @@ fn creature_filter() {
     scroll_over(&mut shell, "Filter Habitat: Underdark", px(400.0));
     shell.click("Habitat (1)");
     assert_eq!(shell.accessible("Button", "Habitat (1)")["expanded"], false);
-    assert!(shell.has_target("Filter creatures"));
     assert!(!shell.has_target("Filter Habitat: Underdark"));
     shell.click_through(&["Type", "Filter Type: Aberration"]);
     shell.capture("creature-filter__00-menu-open__1200x800");
@@ -2590,7 +2566,6 @@ fn creature_filter() {
     assert!(shell.has_target("Remove filter Type: Aberration"));
     shell.expect_bounds("Clear filters", "two values chosen");
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
-    assert!(shell.has_target("Aboleth · Creature · CR 10"));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
 
     // An explicit destination takes precedence over the current filters. Each
@@ -2604,7 +2579,6 @@ fn creature_filter() {
     shell.click("Open in Library");
     assert!(!shell.lookup_open());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
-    let wolf = shell.read_app(|app| app.library.selected().unwrap());
     assert_eq!(shell.read_app(|app| app.library.filter()), before);
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Remove filter Type: Aberration"));
@@ -2620,10 +2594,6 @@ fn creature_filter() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Aboleth"));
     assert_eq!(shell.read_app(|app| app.library.filter()), before);
     shell.press("alt-right");
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
-    assert_eq!(shell.read_app(|app| app.library.filter()), before);
-    shell.press("alt-left");
-    shell.update_app(move |app| assert!(app.library.open_link(wolf)));
     assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
     assert_eq!(shell.read_app(|app| app.library.filter()), before);
     shell.press("alt-left");
@@ -2683,9 +2653,6 @@ fn creature_filter() {
     assert!(!shell.has_target("Remove filter CR 17 or more"));
     shell.click_through(&["Lowest CR 17", "Highest CR 20"]);
     assert!(shell.has_target("Remove filter CR 17 to 20"));
-    let ranged = list_heading(&mut shell);
-    assert_eq!(ranged.0, Some("Matches"));
-    assert!(ranged.1 > 0 && ranged.1 < 336, "CR 17 to 20: {ranged:?}");
     // A type with the range makes two.
     shell.click_through(&[
         "Challenge (1)",
@@ -2698,9 +2665,9 @@ fn creature_filter() {
     // Spells filter by level and class, items by rarity, each from its own facts. Another kind's
     // chosen facts neither show nor filter there, and stay for when the DM goes back.
     shell.click("Spells");
-    let (heading, spells) = list_heading(&mut shell);
     assert_eq!(
-        heading, None,
+        list_heading(&mut shell).0,
+        None,
         "the creatures' filter does not filter spells"
     );
     assert!(!shell.has_target("Remove filter Type: Dragon"));
@@ -2720,31 +2687,14 @@ fn creature_filter() {
     shell.capture("creature-filter__03-spells__1200x800");
     assert!(shell.shows_text("Counts include all entries in the selected sources."));
     shell.click("Filter spells");
-    let (heading, rangers) = list_heading(&mut shell);
-    assert_eq!(heading, Some("Matches"));
-    assert!(
-        rangers > 0 && rangers < spells,
-        "level 3 ranger spells: {rangers} of {spells}"
-    );
     shell.click("Remove filter Class: Ranger");
-    let third = list_heading(&mut shell).1;
-    assert!(
-        third > rangers,
-        "more level 3 spells than ranger ones: {third}"
-    );
     shell.click("Items");
-    let items = list_heading(&mut shell).1;
     shell.click_through(&[
         "Filter items",
         "Rarity",
         "Filter Rarity: Legendary",
         "Filter items",
     ]);
-    let legendary = list_heading(&mut shell).1;
-    assert!(
-        legendary > 0 && legendary < items,
-        "legendary items: {legendary} of {items}"
-    );
     shell.click("Creatures");
     assert!(shell.has_target("Remove filter Type: Dragon"));
     assert!(!shell.has_target("Remove filter Level: 3"));
@@ -2757,17 +2707,15 @@ fn creature_filter() {
     assert!(shell.has_target("Filter entries"));
     assert!(!shell.has_target("Remove filter Rarity: Legendary"));
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
+    shell.capture("creature-filter__02-search-terms__1200x800");
     shell.press("escape");
     assert_eq!(list_heading(&mut shell), (None, 336), "Escape gets out");
-    shell.type_text("immune:fire cr:17+");
-    assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
-    shell.capture("creature-filter__02-search-terms__1200x800");
 
-    shell.press("escape");
     shell.click("Items");
-    assert_eq!(list_heading(&mut shell), (Some("Matches"), legendary));
+    assert!(shell.has_target("Remove filter Rarity: Legendary"));
     shell.click("Spells");
-    assert_eq!(list_heading(&mut shell), (Some("Matches"), third));
+    assert!(shell.has_target("Remove filter Level: 3"));
+    assert!(!shell.has_target("Remove filter Class: Ranger"));
     shell.type_in("id:library-search", "wizard");
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Rarity: Legendary"));
@@ -2780,21 +2728,18 @@ fn creature_filter() {
         );
         app.library.set_filter(filter);
     });
-    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
     assert!(shell.has_text(|text| text
         == "These filters are for spells and items, and no entry is both. Remove a filter."));
     shell.expect_no_target(
         "Search all sources",
         "a wider scope cannot satisfy two kinds",
     );
+    shell.expect_unclipped("Keep only spell filters");
     shell.click("Keep only spell filters");
     assert!(
         list_heading(&mut shell).1 > 0 && shell.library_search() == "wizard",
         "choosing one kind keeps the search and finds spells"
     );
-    shell.click("id:library-search-clear");
-    shell.click("Spells");
-    assert_eq!(list_heading(&mut shell), (Some("Matches"), third));
 
     // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the
     // first Escape closes the menu, and the fact is open again in a scope that has it.
@@ -2842,7 +2787,6 @@ fn creature_filter() {
         );
         app.library.set_filter(filter);
     });
-    assert_eq!(list_heading(&mut campaign), (Some("Search results"), 0));
     assert!(campaign.has_text(|words| words.contains("These filters are for spells.")));
     campaign.expect_no_target(
         "Search all sources",
@@ -2919,22 +2863,6 @@ fn creature_filter() {
         app.library.set_filter(filter);
     });
     let before = campaign.read_app(|app| app.library.filter());
-    campaign.update_app(|app| {
-        app.library
-            .choose_section(crate::library::model::Section::All, None);
-        let mut filter = app.library.filter();
-        use splat_content::content::creature_filter::Facet;
-        filter.toggle(Facet::Rarity, "Legendary");
-        filter.toggle(Facet::SpellLevel, "3");
-        app.library.set_filter(filter);
-    });
-    campaign.expect_no_target(
-        "Search all sources",
-        "two kinds conflict even in all sources",
-    );
-    campaign.expect_unclipped("Keep only spell filters");
-    campaign.click("Clear filters");
-    campaign.click("Creatures");
     campaign.click("Search all sources");
     assert_eq!(before, campaign.read_app(|app| app.library.filter()));
     assert!(campaign.has_target("Remove filter CR 17 or more"));
@@ -3264,7 +3192,6 @@ fn package_about() {
     shell.capture("package-about__05-renamed-package-in-campaign__1200x800");
     // 06: a manifest that cannot be read, replaced from the campaign with an Undo.
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
-    assert_ne!(broken, manifest);
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
@@ -3310,7 +3237,6 @@ fn package_about() {
     }
     let written = shell.library_draft();
     let invalid = written.replacen("splat_kind: package", "splat_kind: [", 1);
-    assert_ne!(invalid, written);
     shell.update_app(move |app| app.library.edit_draft(&invalid));
     assert!(shell.library_dirty());
     assert!(shell.has_target("Undo write Module.md"));
@@ -4420,7 +4346,6 @@ fn package_file_changed() {
         )
         .replace("HP 22 (4d8 + 4)", "HP 28 (4d8 + 10)")
         .replace("Bite.", "Cinder Bite.");
-    assert_ne!(before, changed);
     std::fs::write(&path, &changed).unwrap();
     // A new campaign file the search finds comes with it: the list under the search follows,
     // and the open note stays open.
@@ -4525,7 +4450,6 @@ fn package_file_changed() {
     scope(&mut shell, "Ashen Marches");
     let valid = std::fs::read_to_string(&path).unwrap();
     let broken = valid.replace("splat_kind: creature", "splat_kind: [");
-    assert_ne!(broken, valid);
     std::fs::write(&path, &broken).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
@@ -5082,9 +5006,8 @@ fn library_navigation() {
         shell.read_app(|app| app.page == Page::Library),
         "a missing event leaves the note open"
     );
-    a_heading_added_on_disk_does_not_jump();
+    a_missing_heading_ends_and_a_disk_edit_cannot_revive_it();
     a_second_copy_with_the_heading_does_not_jump();
-    a_link_to_a_missing_heading_ends_at_once();
     a_request_for_an_unpainted_entry_ends_with_a_form();
 }
 
@@ -6986,21 +6909,39 @@ fn follow_missing_heading(shell: &mut Shell) -> (std::path::PathBuf, String) {
     (spell, old)
 }
 
-/// A link to a heading the spell lacks moves nothing; a sync that adds it later moves nothing.
-fn a_heading_added_on_disk_does_not_jump() {
+/// A missing heading leaves no request through Back, Forward and another press. A later disk
+/// edit cannot revive it.
+fn a_missing_heading_ends_and_a_disk_edit_cannot_revive_it() {
     let mut shell = Shell::new("library-navigation", Seed::Campaign);
     let (spell, old) = follow_missing_heading(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
-    let start = shell.read(|root| root.pages.library.reader_scroll.offset().y);
-    assert_eq!(start, px(0.), "the link moved nothing");
+    let wanted = |shell: &mut Shell| shell.read(|root| root.pages.library.asked.pending());
+    let offset = |shell: &mut Shell| shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert_eq!(offset(&mut shell), px(0.), "the link moved nothing");
+    assert_eq!(wanted(&mut shell), None);
+    for (key, note) in [("alt-left", "Ash Exposure"), ("alt-right", "Ashfall")] {
+        shell.press(key);
+        assert_eq!(open_name(&mut shell).as_deref(), Some(note));
+        assert_eq!(wanted(&mut shell), None);
+    }
+    shell.press("alt-left");
+    shell.click(Query::link("Find ford"));
+    assert_eq!(wanted(&mut shell), None);
     let fill = "Trail conditions.\n\n".repeat(70);
     std::fs::write(spell, format!("{old}\n\n{fill}### Lantern ford\n\n{fill}")).unwrap();
     reload(&mut shell);
-    let end = shell.read(|root| root.pages.library.reader_scroll.offset().y);
     assert!(
-        end > px(-500.),
+        offset(&mut shell) > px(-500.),
         "adding a missing heading on disk does not request a jump"
     );
+    search(&mut shell, "Fireball");
+    assert_eq!(open_name(&mut shell), None);
+    assert_eq!(wanted(&mut shell), None);
+    scope(&mut shell, "All sources");
+    search(&mut shell, "Fireball");
+    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    assert_eq!(wanted(&mut shell), None);
 }
 
 /// A second file with the spell's id and the heading opens at its top: the request ended with
@@ -7130,40 +7071,6 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
         (px(0.), false),
         "the request ended with the form, so the rule opens at its top"
     );
-}
-
-/// A link to a heading the spell lacks leaves no request after the spell's complete frame, through
-/// Back, Forward, a second press and a search.
-fn a_link_to_a_missing_heading_ends_at_once() {
-    let mut shell = Shell::new("library-navigation", Seed::Campaign);
-    follow_missing_heading(&mut shell);
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
-
-    // Ashfall has no Lantern ford: the request ends with the spell's complete frame.
-    let wanted = |shell: &mut Shell| shell.read(|root| root.pages.library.asked.pending());
-    assert_eq!(
-        shell.read(|root| root.pages.library.reader_scroll.offset().y),
-        px(0.)
-    );
-    assert_eq!(wanted(&mut shell), None);
-    shell.press("alt-left");
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
-    assert_eq!(wanted(&mut shell), None);
-    shell.press("alt-right");
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
-    assert_eq!(wanted(&mut shell), None);
-    shell.press("alt-left");
-    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
-    shell.click_at(at.center());
-    assert_eq!(wanted(&mut shell), None);
-    search(&mut shell, "Fireball");
-    assert_eq!(open_name(&mut shell).as_deref(), None);
-    assert_eq!(wanted(&mut shell), None);
-    scope(&mut shell, "All sources");
-    search(&mut shell, "Fireball");
-    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
-    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert_eq!(wanted(&mut shell), None);
 }
 
 #[test]

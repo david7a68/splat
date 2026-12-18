@@ -58,7 +58,7 @@ pub enum Mode<F> {
     Editing(F),
     /// An open Play form waiting for its grid to read again.
     WaitingToEdit(F),
-    /// Tiles can move; none acts. A drag in progress and the form open are held here.
+    /// Tiles can move; none acts. Arrange holds a drag or an open form.
     Arrange(Arranging<F>),
     /// Arrange, while `DM screen.json` cannot be read: no grid shows, so nothing moves, and the
     /// form that was open is kept here with its words, where no draw, field or save reaches it.
@@ -67,18 +67,10 @@ pub enum Mode<F> {
 }
 
 /// What Arrange mode holds: a drag in progress, or one small form open (never both).
-pub struct Arranging<F> {
-    drag: Option<Box<Dragging>>,
-    form: Option<F>,
-}
-
-impl<F> Arranging<F> {
-    fn new() -> Self {
-        Self {
-            drag: None,
-            form: None,
-        }
-    }
+pub enum Arranging<F> {
+    Idle,
+    Dragging(Box<Dragging>),
+    Editing(F),
 }
 
 /// A tile being dragged: moved by its body, or given a new span by its corner handle. It holds
@@ -236,16 +228,15 @@ impl<F> Mode<F> {
     /// The drag in progress, if any.
     pub fn drag(&self) -> Option<&Dragging> {
         match self {
-            Self::Arrange(arranging) => arranging.drag.as_deref(),
-            Self::Play | Self::Editing(_) | Self::WaitingToEdit(_) | Self::Waiting { .. } => None,
+            Self::Arrange(Arranging::Dragging(drag)) => Some(drag),
+            _ => None,
         }
     }
 
     /// The form open, if any.
     pub fn form(&self) -> Option<&F> {
         match self {
-            Self::Arrange(arranging) => arranging.form.as_ref(),
-            Self::Editing(form) => Some(form),
+            Self::Arrange(Arranging::Editing(form)) | Self::Editing(form) => Some(form),
             _ => None,
         }
     }
@@ -253,8 +244,7 @@ impl<F> Mode<F> {
     /// The form open, to change its words.
     pub fn form_mut(&mut self) -> Option<&mut F> {
         match self {
-            Self::Arrange(arranging) => arranging.form.as_mut(),
-            Self::Editing(form) => Some(form),
+            Self::Arrange(Arranging::Editing(form)) | Self::Editing(form) => Some(form),
             _ => None,
         }
     }
@@ -266,8 +256,7 @@ impl<F> Mode<F> {
     {
         match self {
             Self::Arrange(arranging) => {
-                arranging.drag = None;
-                arranging.form = Some(form);
+                *arranging = Arranging::Editing(form);
                 true
             }
             Self::Play if form.opens_in_play() => {
@@ -280,15 +269,14 @@ impl<F> Mode<F> {
 
     /// Close the form open, with no write. A form that waits stays.
     pub fn close(&mut self) -> Option<F> {
-        if let Self::Arrange(arranging) = self {
-            return arranging.form.take();
-        }
-        match std::mem::take(self) {
-            Self::Editing(form) => Some(form),
-            other => {
-                *self = other;
-                None
-            }
+        let closed = match self {
+            Self::Arrange(Arranging::Editing(_)) => Self::Arrange(Arranging::Idle),
+            Self::Editing(_) => Self::Play,
+            _ => return None,
+        };
+        match std::mem::replace(self, closed) {
+            Self::Arrange(Arranging::Editing(form)) | Self::Editing(form) => Some(form),
+            _ => unreachable!(),
         }
     }
 
@@ -317,7 +305,7 @@ impl<F: ScreenForm> Mode<F> {
     pub fn go(&mut self, to: Move, screen: &DmScreen) -> Option<Release> {
         match (&mut *self, to) {
             (Self::Play, Move::Arrange) => {
-                *self = Self::Arrange(Arranging::new());
+                *self = Self::Arrange(Arranging::Idle);
             }
             (Self::Editing(_) | Self::WaitingToEdit(_), Move::LeftPlay | Move::NotPlayed) => {
                 *self = Self::Play;
@@ -344,15 +332,18 @@ impl<F: ScreenForm> Mode<F> {
                 }
             }
             // Escape drops a drag in progress; with none, it ends Arrange.
-            (Self::Arrange(arranging), Move::Escape) if arranging.drag.is_some() => {
-                arranging.drag = None;
+            (Self::Arrange(Arranging::Dragging(_)), Move::Escape) => {
+                *self = Self::Arrange(Arranging::Idle);
             }
             (Self::Arrange(_), Move::Done | Move::NotPlayed | Move::Escape) => {
                 *self = Self::Play;
             }
             // The file cannot be read: the drag drops, the form waits.
             (Self::Arrange(arranging), Move::Unreadable) => {
-                let form = arranging.form.take();
+                let form = match std::mem::replace(arranging, Arranging::Idle) {
+                    Arranging::Editing(form) => Some(form),
+                    Arranging::Dragging(_) | Arranging::Idle => None,
+                };
                 *self = Self::Waiting { form };
             }
             // It reads again: Arrange comes back on the grid shown, with its form when the form
@@ -366,37 +357,33 @@ impl<F: ScreenForm> Mode<F> {
                         form.read_again();
                         form
                     });
-                *self = Self::Arrange(Arranging { drag: None, form });
+                *self = Self::Arrange(form.map_or(Arranging::Idle, Arranging::Editing));
             }
             (Self::Waiting { .. }, Move::NotPlayed) => {
                 *self = Self::Play;
             }
-            (Self::Arrange(arranging), Move::Shown(grid))
-                if arranging
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| *drag.key().grid() != grid) =>
+            (Self::Arrange(Arranging::Dragging(drag)), Move::Shown(grid))
+                if *drag.key().grid() != grid =>
             {
-                arranging.drag = None;
+                *self = Self::Arrange(Arranging::Idle);
             }
-            (Self::Arrange(arranging), Move::Read) => {
-                let drag = arranging.drag.as_deref_mut()?;
+            (Self::Arrange(Arranging::Dragging(drag)), Move::Read) => {
                 if screen.still_as_held(&drag.held) {
                     drag.resize(screen);
                 } else {
-                    arranging.drag = None;
+                    *self = Self::Arrange(Arranging::Idle);
                 }
             }
             // A form open takes the pointer: no drag starts under it.
             (
-                Self::Arrange(arranging),
+                Self::Arrange(arranging @ (Arranging::Idle | Arranging::Dragging(_))),
                 Move::Grab {
                     held,
                     resize,
                     cell,
                     gauge,
                 },
-            ) if arranging.form.is_none() => {
+            ) => {
                 let from = held.was().place;
                 let grip = if resize {
                     Grip::Corner(None)
@@ -406,7 +393,7 @@ impl<F: ScreenForm> Mode<F> {
                         row: cell.row.saturating_sub(from.row()),
                     }
                 };
-                arranging.drag = Some(Box::new(Dragging {
+                *arranging = Arranging::Dragging(Box::new(Dragging {
                     held: *held,
                     revision: screen.revision(),
                     to: from,
@@ -416,21 +403,20 @@ impl<F: ScreenForm> Mode<F> {
             }
             // The measures changed since the drag began: its cells are of another layout, and it
             // drops with no write.
-            (Self::Arrange(arranging), Move::Over { gauge, .. } | Move::Release { gauge })
-                if arranging
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| drag.gauge != gauge) =>
-            {
-                arranging.drag = None;
+            (
+                Self::Arrange(Arranging::Dragging(drag)),
+                Move::Over { gauge, .. } | Move::Release { gauge },
+            ) if drag.gauge != gauge => {
+                *self = Self::Arrange(Arranging::Idle);
             }
-            (Self::Arrange(arranging), Move::Over { cell, .. }) => {
-                if let Some(drag) = arranging.drag.as_deref_mut() {
-                    drag.over(cell, screen);
-                }
+            (Self::Arrange(Arranging::Dragging(drag)), Move::Over { cell, .. }) => {
+                drag.over(cell, screen);
             }
-            (Self::Arrange(arranging), Move::Release { .. }) => {
-                let mut ended = arranging.drag.take()?;
+            (Self::Arrange(arranging @ Arranging::Dragging(_)), Move::Release { .. }) => {
+                let Arranging::Dragging(mut ended) = std::mem::replace(arranging, Arranging::Idle)
+                else {
+                    unreachable!();
+                };
                 // A release may precede the next frame's Read.
                 ended.resize(screen);
                 if ended.to == ended.from() {

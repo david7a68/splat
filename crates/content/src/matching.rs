@@ -403,21 +403,19 @@ mod tests {
     #[test]
     fn words_match_in_any_order_without_small_words() {
         let potion = name("potion of healing (50 gp)");
-        for typed in [
-            "potion of healing",
-            "healing potion",
-            "potion healing",
-            "heal pot",
+        for (typed, expected) in [
+            ("potion of healing", Fit::Exact),
+            ("healing potion", Fit::Exact),
+            ("potion healing", Fit::Exact),
+            ("heal pot", Fit::Start),
+            ("of", Fit::Exact),
         ] {
-            assert!(
-                Typed::new(typed).in_name(potion.iter().copied()) <= Some(Fit::Start),
+            assert_eq!(
+                Typed::new(typed).in_name(potion.iter().copied()),
+                Some(expected),
                 "{typed}"
             );
         }
-        assert_eq!(
-            Typed::new("of").in_name(potion.iter().copied()),
-            Some(Fit::Exact)
-        );
     }
 
     #[test]
@@ -428,6 +426,10 @@ mod tests {
         assert_eq!(
             Typed::new("pot pot").in_name(name("potion of healing")),
             None
+        );
+        assert_eq!(
+            Typed::new("wolf wolf").in_name(name("dire wolf wolf")),
+            Some(Fit::Exact)
         );
     }
 
@@ -458,6 +460,47 @@ mod tests {
             Typed::new("pot potion").in_name(name("potion pots")),
             Some(Fit::Start)
         );
+        assert_eq!(
+            Typed::new("pot po potion").in_name(name("potion potioner pots")),
+            Some(Fit::Start)
+        );
+
+        // Try each one-to-one assignment and take the smallest worst fit. With at most
+        // three words on each side this is small, even though trying all assignments does
+        // not scale to real searches.
+        fn best(fits: &[Vec<Option<Fit>>], used: usize, worst: Fit) -> Option<Fit> {
+            let Some((choices, remaining)) = fits.split_first() else {
+                return Some(worst);
+            };
+            choices
+                .iter()
+                .enumerate()
+                .filter(|&(at, _)| used & (1 << at) == 0)
+                .filter_map(|(at, &fit)| best(remaining, used | (1 << at), worst.max(fit?)))
+                .min()
+        }
+
+        let ranks = [Fit::Exact, Fit::Start, Fit::Typo];
+        let edges = [None, Some(Fit::Exact), Some(Fit::Start), Some(Fit::Typo)];
+        // Two queries and three candidate words allow a spare match and a reassignment.
+        for mut encoded in 0..edges.len().pow(6) {
+            let fits: Vec<Vec<_>> = (0..2)
+                .map(|_| {
+                    (0..3)
+                        .map(|_| {
+                            let edge = edges[encoded % edges.len()];
+                            encoded /= edges.len();
+                            edge
+                        })
+                        .collect()
+                })
+                .collect();
+            assert_eq!(
+                ranks.into_iter().find(|&rank| assign(&fits, rank)),
+                best(&fits, 0, Fit::Exact),
+                "{fits:?}"
+            );
+        }
     }
 
     #[test]
@@ -570,8 +613,7 @@ mod tests {
     #[test]
     fn text_ranks_after_the_name_and_a_typo_in_text_comes_last() {
         let typed = Typed::new("smugglers");
-        let text = "the smugglers hide here";
-        let set = text;
+        let set = "the smugglers hide here";
         assert_eq!(
             typed.with_text(Some(Rank::typed(2)), set, 7),
             Some(Rank::typed(2))
@@ -615,15 +657,6 @@ mod tests {
             Typed::new("the red dragon").in_name(dragon.iter().copied()),
             Some(Fit::Exact)
         );
-    }
-
-    #[test]
-    fn a_row_found_another_way_is_not_a_typo() {
-        assert_eq!(with_other(Some(Rank::typed(4)), true), Some(Rank::typed(4)));
-        assert_eq!(with_other(Some(Rank::typo(0)), true), Some(Rank::typed(6)));
-        assert_eq!(with_other(None, true), Some(Rank::typed(6)));
-        assert_eq!(with_other(Some(Rank::typo(0)), false), Some(Rank::typo(0)));
-        assert_eq!(with_other(None, false), None);
     }
 
     #[test]

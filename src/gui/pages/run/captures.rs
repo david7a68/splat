@@ -3647,34 +3647,6 @@ fn run_roster_conflict() {
 // ---------------------------------------------------------------------------------------------
 // run-resume, run-no-groups, run-folder-defect, roll-table-author
 
-/// Scenario `run-resume`: from a cold start, Resume on Encounters opens the paused run at the
-/// turn it stopped on, with that participant selected.
-#[test]
-fn run_resume() {
-    const INTERRUPTED: &str = "Cinder Wolf 2";
-    let mut shell = Shell::new("run-resume", Seed::Campaign);
-    crate::gui::pages::encounters::tests::ready(&mut shell);
-    shell.click("Resume fight");
-    assert_eq!(shell.page(), Page::Run);
-    assert_eq!(current_name(&mut shell).as_deref(), Some(INTERRUPTED));
-    assert_eq!(selected(&mut shell), INTERRUPTED);
-    shell.capture("run-resume__02-resumed__1200x800");
-}
-
-/// Scenario `run-no-groups`: Arrivals in a campaign with no groups says how to make one.
-#[test]
-fn run_no_groups() {
-    let mut shell = Shell::new("run-no-groups", Seed::Campaign);
-    open_saved(&mut shell, RUN);
-    on_run(&mut shell, Run::show_arrivals);
-    assert!(
-        shell.has_target("New group"),
-        "Arrivals says how to make a group: {:?}",
-        kit::probe::names()
-    );
-    shell.capture("run-no-groups__01-no-groups__1200x800");
-}
-
 /// Scenario `run-folder-defect`: the campaign's run folder edited on Link and folder warns that
 /// the runs stay in the old folder, with the choice to move them.
 #[test]

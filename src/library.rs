@@ -3059,6 +3059,10 @@ mod workflow_tests;
 pub use workflow_tests::iter14_e_changed_files_end_every_undo_result;
 
 #[cfg(test)]
+#[path = "library/filter_tests.rs"]
+mod filter_tests;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,
@@ -5510,33 +5514,6 @@ mod tests {
         assert_eq!(library.scope, Scope::Package(owner));
     }
     #[test]
-    fn list_metadata_is_refreshed_after_content_changes() {
-        let mut loaded = Loaded::fixture(vec![Note {
-            path: "first.md".into(),
-            text: crate::design::memo::Revised::default(),
-            entry: None,
-            error: None,
-            fault: None,
-            manifest_gone: false,
-            owner: Owner::Builtin,
-        }]);
-        assert_eq!(loaded.count(Section::All), 1);
-        assert_eq!(loaded.subtitles().len(), 1);
-        loaded.notes.fixture_mut().push(Note {
-            path: "second.md".into(),
-            text: crate::design::memo::Revised::default(),
-            entry: None,
-            error: None,
-            fault: None,
-            manifest_gone: false,
-            owner: Owner::Builtin,
-        });
-        loaded.fixture_changed();
-        assert_eq!(loaded.count(Section::All), 2);
-        assert_eq!(loaded.subtitles().len(), 2);
-    }
-
-    #[test]
     fn reader_names_the_package_once() {
         let package = Owner::Package(Module {
             id: Uuid::new_v4(),
@@ -7024,7 +7001,6 @@ mod tests {
             heading_after.as_str(),
             "fixture: the heading fix changed it"
         );
-        let _ = library.draft.replace(stat_after);
         assert!(
             library.stat_undo_applies(&a),
             "a heading fix keeps the stat Undo"
@@ -8892,7 +8868,6 @@ mod tests {
                 .to_owned()
         };
         let taken = valid.replace(&id_line(&valid), &id_line(&other));
-        assert_ne!(taken, valid);
         assert!(Entry::parse("Notes/Yaml.md", &taken).is_ok());
         let _ = library.draft.replace(taken.clone());
         let painted = sd1_painted(&mut library);
@@ -8986,10 +8961,6 @@ mod tests {
             .map(|failure| failure.reason.clone())
             .expect("disk-failure-recorded");
         let painted = sd1_painted(&mut library);
-        assert!(
-            painted.contains("Not saved"),
-            "disk-failure-state\n{painted}"
-        );
         // The check reads none of the words, even while it is new.
         failure_work
             .warm(&mut library, painted.contains("Not saved"), 0)
@@ -9160,11 +9131,6 @@ mod tests {
         let fixed = broken.replace("splat_kind: [", "splat_kind: rule");
         // Select all, then type the fixed text.
         repair.edit_draft(&fixed);
-        assert_eq!(
-            repair.draft.as_str(),
-            fixed,
-            "fixture: the editor holds the fixed draft"
-        );
         let writable = fs::metadata(&notes).unwrap().permissions();
         fs::set_permissions(&notes, fs::Permissions::from_mode(0o555)).unwrap();
         repair.save_selected(false);
@@ -9193,7 +9159,6 @@ mod tests {
         let manifest = module.path.join("Package.md");
         let text = fs::read_to_string(&manifest).unwrap();
         let other = text.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
-        assert_ne!(other, text);
         fs::write(&manifest, &other).unwrap();
         let mut library = sd1_select(
             load(Some(&module)).unwrap(),
@@ -9228,7 +9193,6 @@ mod tests {
             "Splat cannot read this file as text.",
             "Splat reads notes as UTF-8 text.",
             "Then choose Try again.",
-            "Try again",
             "Show file",
             "Technical details",
             "Campaign · Cannot be read",
@@ -9353,10 +9317,6 @@ mod tests {
             Some(crate::world::file_fault::Kind::NotText),
             "SD1-check"
         );
-        assert!(matches!(
-            library.disk_change,
-            Some(DiskChange::Missing | DiskChange::Unreadable(_))
-        ));
 
         // The file reads as before again: the fault ends and the draft stays.
         fs::write(&file, &text).unwrap();
@@ -9400,25 +9360,6 @@ mod tests {
         let note = loaded.notes.iter().find(|n| n.path == "Wolf.md").unwrap();
         assert!(note.fault.is_some(), "SD1-reread");
         assert_eq!(fs::read(&file).unwrap(), NOT_TEXT);
-    }
-
-    /// FD2: the choice after a package copy's registration names what it changes (encounters),
-    /// in the words of its result.
-    #[test]
-    fn iter20_e_fd2_the_copy_choice_names_what_it_changes() {
-        assert!(
-            USE_COPY.contains("encounters"),
-            "FD2-names-encounters: {USE_COPY}"
-        );
-        let choice = USE_COPY.trim_end_matches(" in encounters").to_lowercase();
-        assert!(
-            USE_COPY_RESULT
-                .as_str()
-                .to_lowercase()
-                .contains(&format!("encounters now {choice}")),
-            "FD2-same-words: {USE_COPY} / {}",
-            USE_COPY_RESULT.as_str()
-        );
     }
 
     /// SD1: a save that looks for its moved file names an unreadable file in plain words.

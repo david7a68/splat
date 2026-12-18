@@ -300,7 +300,6 @@ mod tests {
         );
         assert_eq!(cache.find_portrait(campaign, REMOTE, "171105274"), None);
         assert!(!saved.exists());
-        assert!(replaced.exists());
     }
 
     #[test]

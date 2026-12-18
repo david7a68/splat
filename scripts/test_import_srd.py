@@ -29,16 +29,17 @@ class JoinedTests(unittest.TestCase):
         srd.ATTESTED.clear()
         srd.ATTESTED.update({'foot', 'wide', 'description', 'battle', 'field'})
 
-    def test_printed_word_break_goes(self):
-        self.assertEqual(srd.joined("the descrip-", "tion here"), "the description here")
-        self.assertEqual(srd.joined('this descrip-', 'tion'), 'this description')
-
-    def test_real_compound_keeps_its_hyphen(self):
-        self.assertEqual(srd.joined('a 5-foot-', 'wide Line'), 'a 5-foot-wide Line')
-        self.assertEqual(srd.joined('ten 10-foot-by-', '10-foot panels'), 'ten 10-foot-by-10-foot panels')
-
-    def test_known_cut_word_joins(self):
-        self.assertEqual(srd.joined('the battle-', 'field'), 'the battlefield')
+    def test_printed_lines_join_without_losing_real_hyphens(self):
+        cases = [
+            ('word break inside a line', 'the descrip-', 'tion here', 'the description here'),
+            ('word break at the end', 'this descrip-', 'tion', 'this description'),
+            ('compound', 'a 5-foot-', 'wide Line', 'a 5-foot-wide Line'),
+            ('compound before a number', 'ten 10-foot-by-', '10-foot panels', 'ten 10-foot-by-10-foot panels'),
+            ('known split word', 'the battle-', 'field', 'the battlefield'),
+        ]
+        for case, before, after, expected in cases:
+            with self.subTest(case=case):
+                self.assertEqual(srd.joined(before, after), expected)
 
 
 class AttestTests(unittest.TestCase):
@@ -124,45 +125,38 @@ class WrappedRowTests(unittest.TestCase):
 
 
 class HeaderRowTests(unittest.TestCase):
-    def test_mixed_labels_on_both_sides_are_a_header(self):
-        self.assertTrue(srd.header_row([
-            cell(101, 46, 'Terrain', True), cell(204, 94, 'Maximum Pace', True), cell(343, 117, 'Encounter Distance'),
-            cell(503, 70, 'Foraging DC'), cell(605, 80, 'Navigation DC'), cell(724, 60, 'Search DC')]))
-
-    def test_plain_cells_only_on_the_right_are_another_table(self):
-        self.assertFalse(srd.header_row([
-            cell(100, 40, 'Spell', True), cell(200, 40, 'School', True), cell(300, 40, 'Special', True),
-            cell(476, 70, 'Cure Wounds'), cell(600, 70, 'Abjuration'), cell(740, 7, 'C')]))
+    def test_headers_can_span_both_columns(self):
+        for expected, cells in [
+            (True, [
+                cell(101, 46, 'Terrain', True), cell(204, 94, 'Maximum Pace', True), cell(343, 117, 'Encounter Distance'),
+                cell(503, 70, 'Foraging DC'), cell(605, 80, 'Navigation DC'), cell(724, 60, 'Search DC'),
+            ]),
+            (False, [
+                cell(100, 40, 'Spell', True), cell(200, 40, 'School', True), cell(300, 40, 'Special', True),
+                cell(476, 70, 'Cure Wounds'), cell(600, 70, 'Abjuration'), cell(740, 7, 'C'),
+            ]),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertEqual(srd.header_row(cells), expected)
 
 
 class FullWidthTests(unittest.TestCase):
-    def test_header_row_across_the_gutter_is_a_block(self):
-        fragments = [
-            fragment(100, 600, 'Lever', semibold=True),
-            fragment(500, 600, 'Down', semibold=True),
-            fragment(100, 620, 'One'), fragment(500, 620, 'Two'),
-            fragment(100, 640, 'Three'), fragment(500, 640, 'Four'),
-        ]
-        self.assertEqual(srd.full_width_blocks(fragments, 445), [(599, 641)])
-
-    def test_tables_side_by_side_are_not_a_block(self):
-        fragments = [
-            fragment(100, 600, 'Item', semibold=True),
-            fragment(500, 600, 'Ink Pen'),
-            fragment(100, 620, 'Acid'), fragment(500, 620, 'Jug'),
-            fragment(100, 640, 'Bell'), fragment(500, 640, 'Lamp'),
-        ]
-        self.assertEqual(srd.full_width_blocks(fragments, 445), [])
-
-    def test_a_second_caption_means_two_tables(self):
-        fragments = [
-            fragment(500, 570, 'Fiend Spells', semibold=True, caption=True, size=16),
-            fragment(100, 600, 'Spell', semibold=True),
-            fragment(500, 600, 'Warlock Level', semibold=True),
-            fragment(100, 620, 'Gate'), fragment(500, 620, '3'),
-            fragment(100, 640, 'Weird'), fragment(500, 640, '5'),
-        ]
-        self.assertEqual(srd.full_width_blocks(fragments, 445), [])
+    def test_headers_and_captions_distinguish_full_width_tables(self):
+        for right_header, caption, expected in [
+            (True, False, [(599, 641)]),
+            (False, False, []),
+            (True, True, []),
+        ]:
+            with self.subTest(right_header=right_header, caption=caption):
+                fragments = [
+                    fragment(100, 600, 'Lever', semibold=True),
+                    fragment(500, 600, 'Down', semibold=right_header),
+                    fragment(100, 620, 'One'), fragment(500, 620, 'Two'),
+                    fragment(100, 640, 'Three'), fragment(500, 640, 'Four'),
+                ]
+                if caption:
+                    fragments.insert(0, fragment(500, 570, 'Levers', semibold=True, caption=True, size=16))
+                self.assertEqual(srd.full_width_blocks(fragments, 445), expected)
 
 
 if __name__ == '__main__':
