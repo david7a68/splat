@@ -405,22 +405,6 @@ impl Condition {
         Some(format!("{verb} at the {edge} of {whose} turn"))
     }
 
-    /// Every form the count can take, so that its place is as wide as the widest one and a
-    /// change of count moves no word.
-    pub fn count_forms(&self) -> Vec<String> {
-        match self.time() {
-            Some(Time::Rounds { rounds, .. }) => vec![
-                rounds.to_string(),
-                "· last round".to_owned(),
-                "· time is up".to_owned(),
-            ],
-            Some(Time::Uses { uses, .. }) => vec![format!("{uses} of {uses}")],
-            Some(Time::Recharge { .. }) => vec!["ready".to_owned(), "spent".to_owned()],
-            Some(Time::AtCount { at_count }) => vec![format!("at {at_count}")],
-            Some(Time::OnTurn { .. }) | None => Vec::new(),
-        }
-    }
-
     /// The words of the notice line on the participant's turn. Only an effect with a time
     /// reminds: a count of rounds, or `on its turn`.
     pub fn reminder(&self) -> Option<String> {

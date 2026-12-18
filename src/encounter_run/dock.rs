@@ -324,9 +324,9 @@ mod tests {
     #[test]
     fn enter_on_amount_acts_on_every_target_or_keeps_the_words_with_a_reason() {
         let mut run = run();
-        let hp = |run: &super::Run, i: usize| run.fight.state().participants[i].hp();
+        let hp = |run: &super::Run, i: usize| run.row(i).hp();
         let start = hp(&run, 0).unwrap();
-        run.fight.fixture_state().participants[0].temporary_hp = 0;
+        run.fixture_row(0).temporary_hp = 0;
         run.page.select_row(0);
         run.dock.step(Move::Amount("-5".into()));
         run.use_amount(Press::Enter);
@@ -342,10 +342,10 @@ mod tests {
         run.undo();
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
-        let steps = run.fight.history().len();
+        let steps = run.step_count();
         run.dock.step(Move::Amount("+3".into()));
         run.use_amount(Press::Damage);
-        assert_eq!(run.fight.history().len(), steps);
+        assert_eq!(run.step_count(), steps);
         assert_eq!(run.dock.amount, "+3");
         assert!(
             run.amount_refusal()
@@ -368,10 +368,8 @@ mod tests {
             Some("Enter heals 2 targets.")
         );
         assert!(!run.can_toggle_half(0));
-        let blocked = run.fight.state().participants[1].shown_name();
-        run.fight.fixture_state().participants[1]
-            .set_health(Some(8), Some(8))
-            .unwrap();
+        let blocked = run.row(1).shown_name();
+        run.fixture_row(1).set_health(Some(8), Some(8)).unwrap();
         run.edit_amount("=9".into());
         assert_eq!(
             run.target_hint(run.page.panel()).as_deref(),
@@ -383,7 +381,7 @@ mod tests {
         assert_eq!(run.dock.amount, "=9");
         assert_eq!(run.targets(), targets);
         assert!(run.page.halved().contains(&0));
-        assert_eq!(run.fight.history().len(), steps);
+        assert_eq!(run.step_count(), steps);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(
             run.amount_refusal(),

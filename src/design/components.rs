@@ -176,12 +176,6 @@ pub fn parse_signed(text: &str) -> Option<i64> {
     text.trim().replace('\u{2212}', "-").parse().ok()
 }
 
-/// A character of a typed whole number: a digit, `+`, `-` or a true minus (`−`, as [`signed`]
-/// writes it). The number fields keep these and drop the rest; [`parse_signed`] reads them.
-pub fn number_char(c: char) -> bool {
-    c.is_ascii_digit() || matches!(c, '+' | '-' | '\u{2212}')
-}
-
 /// A modifier, with a true minus sign: `+3`, `−1`.
 pub fn signed(value: i64) -> String {
     if value < 0 {
@@ -351,15 +345,6 @@ fn adjacent_draft_lines_form_one_change() {
         comparison_changes("one\ntwo\nthree", "x\ntwo\ny"),
         (2, vec![0, 2])
     );
-}
-
-/// The comparison's summary: the count, then the nearest heading at or above `line` of the left
-/// column (`5 lines differ · Under the heading “Actions”`).
-pub fn comparison_summary_words(count: &str, lines: &[Option<&str>], line: usize) -> String {
-    under_heading(
-        count.to_owned(),
-        lines.iter().take(line + 1).rev().flatten().copied(),
-    )
 }
 
 fn under_heading<'a>(count: String, mut above: impl Iterator<Item = &'a str>) -> String {

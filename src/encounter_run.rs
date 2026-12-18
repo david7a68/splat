@@ -4048,9 +4048,7 @@ impl Run {
     pub fn simulate_rename(&mut self, name: &str, to: &str) {
         self.fight.simulate_rename(name, to)
     }
-    /// A read of this sheet with the damage it had at the last match, plus `more_damage`. Test
-    /// builds have no live sheet, so this goes through the same comparison that a live read does.
-    pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
+    fn simulated_player(&self, name: &str) -> (usize, &Participant, u64, i64) {
         let (index, participant) = self
             .fight
             .rows()
@@ -4060,6 +4058,18 @@ impl Run {
             .expect("participant in this run");
         let (_, character) = remote_identity(participant).expect("D&D Beyond participant");
         let max_hp = participant.max_hp.unwrap_or(1);
+        (
+            index,
+            participant,
+            character.parse().expect("numeric ID"),
+            max_hp,
+        )
+    }
+
+    /// A read of this sheet with the damage it had at the last match, plus `more_damage`. Test
+    /// builds have no live sheet, so this goes through the same comparison that a live read does.
+    pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
+        let (index, participant, character, max_hp) = self.simulated_player(name);
         let damage = participant
             .combat_values
             .get("hp")
@@ -4067,11 +4077,7 @@ impl Run {
             .unwrap_or(0);
         let sync = self.fight.sync_editor(index).expect("a running sync");
         sync.stop_simulating();
-        sync.simulate_read(
-            character.parse().expect("numeric ID"),
-            max_hp,
-            damage + more_damage,
-        );
+        sync.simulate_read(character, max_hp, damage + more_damage);
     }
     #[cfg(test)]
     fn stop_simulating_sync(&mut self) {
@@ -4090,24 +4096,11 @@ impl Run {
     }
     /// Show one participant in a sync state test builds cannot reach by themselves.
     pub fn simulate_sync_state(&mut self, name: &str, state: crate::combat_sync::SyncState) {
-        let (index, participant) = self
-            .fight
-            .rows()
-            .iter()
-            .enumerate()
-            .find(|(_, p)| p.name == name)
-            .expect("participant in this run");
-        let (_, character) = remote_identity(participant).expect("D&D Beyond participant");
-        let max_hp = participant.max_hp.unwrap_or(1);
+        let (index, participant, character, max_hp) = self.simulated_player(name);
         let damage = max_hp - participant.hp().unwrap_or(max_hp);
         self.fight.fixture_syncs().insert(
             index,
-            crate::combat_sync::CombatSync::simulated_state(
-                state,
-                character.parse().expect("numeric ID"),
-                max_hp,
-                damage,
-            ),
+            crate::combat_sync::CombatSync::simulated_state(state, character, max_hp, damage),
         );
     }
     /// Give one participant a D&D Beyond conflict, as the sync panel would show it.

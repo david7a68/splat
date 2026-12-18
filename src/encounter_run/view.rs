@@ -28,8 +28,6 @@ pub const FIGHT_AFTER: &str = "Fight after: ";
 pub const DOCK_HEIGHT: f32 = 36.0 + 4.0 + 28.0 + 8.0;
 /// Room for the note under a long roster, past the scroll area's clip margin.
 pub const OVERFLOW_LINE: f32 = 22.0;
-/// A name-only row when the list has no other way to fit. Still a 24 px target and more.
-pub const TIGHT_ROW: f32 = 25.0;
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
 pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
@@ -2942,26 +2940,6 @@ pub struct RowColumns {
     pub bar_inset: f32,
 }
 
-/// The height that makes these rows, none shorter than it is now, fill `room`, up to `cap`.
-/// Rows taller than that keep their own height. Zero if the rows already fill `room`.
-pub fn even_height(heights: &[f32], room: f32, cap: f32) -> f32 {
-    let mut sorted = heights.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    let mut rest = room;
-    let mut left = sorted.len();
-    for &height in sorted.iter().rev() {
-        if height <= rest / left as f32 {
-            break;
-        }
-        rest -= height;
-        left -= 1;
-    }
-    if left == 0 || rest <= 0.0 {
-        return 0.0;
-    }
-    (rest / left as f32).min(cap)
-}
-
 /// The fixed columns of a run row, and its second line, which grows rather than cuts.
 pub const PICTURE_GAP: f32 = 6.0;
 
@@ -3128,7 +3106,7 @@ mod tests {
     fn the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six() {
         let mut run = super::super::tests::run();
         let level = |run: &Run| {
-            run.fight.state().participants[0]
+            run.row(0)
                 .conditions
                 .iter()
                 .find(|c| c.name().starts_with("Exhaustion"))
@@ -3136,20 +3114,20 @@ mod tests {
         };
         // A row with no Exhaustion has no stepper: a press changes nothing.
         run.step_exhaustion(0, ExhaustionStep::Raise);
-        assert_eq!((level(&run), run.fight.history().len()), (None, 0));
+        assert_eq!((level(&run), run.step_count()), (None, 0));
         run.run_command(Command::Condition(0, "Exhaustion".into()));
         for _ in 0..5 {
             run.step_exhaustion(0, ExhaustionStep::Raise);
         }
         assert_eq!(level(&run), Some(6));
-        let at_six = run.fight.history().len();
+        let at_six = run.step_count();
         run.step_exhaustion(0, ExhaustionStep::Raise);
         assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
-        assert_eq!(run.fight.history().len(), at_six);
+        assert_eq!(run.step_count(), at_six);
         assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
         run.step_exhaustion(0, ExhaustionStep::Lower);
         assert_eq!(level(&run), Some(5));
-        assert_eq!(run.fight.history().len(), at_six + 1, "one step a press");
+        assert_eq!(run.step_count(), at_six + 1, "one step a press");
         run.undo();
         assert_eq!(level(&run), Some(6), "Undo takes back one level");
         // Lower at level 1 takes Exhaustion away.
@@ -3171,21 +3149,21 @@ mod tests {
         assert!(run.setup_tie_directions(1).is_some());
         // The third keeps the total with a roll of its own: it ties with the other two. The
         // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
-        run.fight.fixture_state().participants[2].shared_roll = None;
-        let each = (0..run.fight.state().participants.len())
+        run.fixture_row(2).shared_roll = None;
+        let each = (0..run.participant_count())
             .filter(|&index| run.setup_tied(index))
             .count();
         assert_eq!(each, 3);
         assert_eq!(run.tied_count(), each);
-        run.fight.fixture_state().participants[2].present = false;
+        run.fixture_row(2).present = false;
         assert_eq!(run.tied_count(), 0);
         assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
-        run.fight.fixture_state().participants[2].present = true;
-        run.fight.fixture_state().participants[1].present = false;
+        run.fixture_row(2).present = true;
+        run.fixture_row(1).present = false;
         assert_eq!(run.setup_tie_directions(0), Some((0, None, Some(2))));
         assert!(run.setup_tie_directions(1).is_none());
-        run.fight.fixture_state().participants[0].present = false;
-        run.fight.fixture_state().participants[2].present = false;
+        run.fixture_row(0).present = false;
+        run.fixture_row(2).present = false;
         assert_eq!(
             run.setup_blocked().as_deref(),
             Some("Mark at least one participant present.")
@@ -3199,9 +3177,9 @@ mod tests {
     #[test]
     fn hidden_independent_equal_rolls_say_two_tied() {
         let mut run = super::super::tests::run();
-        run.fight.fixture_state().participants[0].initiative = Some(17);
-        run.fight.fixture_state().participants[1].initiative = Some(17);
-        run.fight.fixture_state().participants[2].initiative = Some(12);
+        run.fixture_row(0).initiative = Some(17);
+        run.fixture_row(1).initiative = Some(17);
+        run.fixture_row(2).initiative = Some(12);
         assert_eq!(run.tied_count(), 2);
         assert_eq!(run.setup_hidden_attention(&[0, 1]), ", 2 tied");
         run.fight.fixture_initiative().roster_ties = true;
@@ -3233,15 +3211,15 @@ mod tests {
     #[test]
     fn closing_lists_changes_with_their_targets() {
         let mut run = super::super::tests::run();
-        run.fight.fixture_state().participants[0].set_hp(Some(11));
-        run.fight.fixture_state().participants[0].temporary_hp = 0;
-        let name = run.fight.state().participants[0].name.clone();
-        run.apply(Command::Damage(0, 3)).unwrap();
+        run.fixture_row(0).set_hp(Some(11));
+        run.fixture_row(0).temporary_hp = 0;
+        let name = run.row(0).name.clone();
+        run.play(Command::Damage(0, 3));
         assert_eq!(
             run.unsaved_summary(),
             vec![format!("3 damage to {name} (8 HP left)")]
         );
-        run.apply(Command::Condition(0, "Prone".into())).unwrap();
+        run.play(Command::Condition(0, "Prone".into()));
         assert_eq!(run.unsaved_summary().len(), 2);
         assert_eq!(run.unsaved_summary()[1], format!("add Prone on {name}"));
         run.undo();
@@ -3381,7 +3359,7 @@ mod tests {
         // words. A row named `2` is not the `2` of `DC 12`, so the effect keeps two words and
         // the row.
         let mut run = super::super::tests::run();
-        run.fight.fixture_state().participants[0].name = "2".into();
+        run.fixture_row(0).name = "2".into();
         let (label, target) = run.fight.describe_named(&Command::Condition(
             0,
             "Wis save DC 12 Against the Ancient Archmage on its turn".into(),
@@ -3397,7 +3375,7 @@ mod tests {
             &format!("Undo: {label}"),
             target.as_deref(),
             false,
-            &run.fight.state().participants,
+            &run.state().participants,
         );
         assert!(
             forms
@@ -3411,8 +3389,8 @@ mod tests {
     #[test]
     fn iter4_b_party_sync_off_is_once_in_header_and_mixed_rows_keep_their_state() {
         let mut run = super::super::tests::run();
-        while run.fight.state().participants.len() < 6 {
-            let first = run.fight.state().participants[0].clone();
+        while run.participant_count() < 6 {
+            let first = run.row(0).clone();
             run.fight.fixture_state().participants.push(first);
         }
         for index in 0..5 {
