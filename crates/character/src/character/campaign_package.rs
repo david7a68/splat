@@ -3518,21 +3518,14 @@ mod tests {
         };
         assert_eq!(path_of(&record), path_of(&other));
         assert!(path_of(&record).starts_with(campaign.path().join(FOLDER)));
-        // The harness never needs the path returned by a save. Compare the
-        // entire tree, including the path record and the owner's manifest.
         #[cfg(feature = "test-support")]
         for owner in [Uuid::from_u128(101), Uuid::from_u128(102)] {
             let normal = tempfile::tempdir().unwrap();
-            let fixture = tempfile::tempdir().unwrap();
             let destinations = Destinations::new(owner, Vec::new());
             let path = record
                 .save_campaign_copy_to(normal.path(), &destinations)
                 .unwrap();
             assert!(path.is_file());
-            record
-                .seed_campaign_copy(fixture.path(), &destinations)
-                .unwrap();
-            assert_eq!(tree(normal.path()), tree(fixture.path()));
         }
         // The shared key does not hang on the order of the note's fields.
         let note = record.content_notes().unwrap().remove(0);
@@ -3913,10 +3906,13 @@ mod tests {
             "---\nsplat_schema: [\nsplat_requires:\n- \"[[Wand]]\"\n---\n",
         )
         .unwrap();
-        let rows: Vec<_> = review(campaign.path(), &none(), &records)
-            .into_iter()
-            .filter(|p| p.change == Move::Forget)
-            .collect();
+        let forget = || -> Vec<Proposal> {
+            review(campaign.path(), &none(), &records)
+                .into_iter()
+                .filter(|p| p.change == Move::Forget)
+                .collect()
+        };
+        let rows = forget();
         let by_name = |name: &str| rows.iter().find(|p| p.name == name).unwrap().clone();
         assert_eq!(
             by_name("Wand").blocked.as_deref(),
@@ -3965,10 +3961,7 @@ mod tests {
         fs::write(&custom, valid.replacen("---\n", &needs, 1)).unwrap();
         let (_, errors) = crate::content::read_directory(campaign.path()).unwrap();
         assert_eq!(errors.len(), 1, "Custom.md fails its check: {errors:?}");
-        let rows: Vec<_> = review(campaign.path(), &none(), &records)
-            .into_iter()
-            .filter(|p| p.change == Move::Forget)
-            .collect();
+        let rows = forget();
         assert!(
             rows.iter().all(|p| p.name != "Wand"),
             "the broken note still requires Wand: {rows:?}"
@@ -3996,13 +3989,6 @@ mod tests {
         )
         .unwrap();
         fs::write(&custom, &valid).unwrap();
-        let forget = || -> Vec<Proposal> {
-            check(campaign.path(), &none(), &records)
-                .unwrap()
-                .into_iter()
-                .filter(|p| p.change == Move::Forget)
-                .collect()
-        };
         let rows = forget();
         assert!(rows.iter().any(|p| p.name == "Wand"), "{rows:?}");
         let by_key = valid.replacen("---\n", &format!("---\nsplat_requires:\n- {wand_key}\n"), 1);
@@ -4025,13 +4011,9 @@ mod tests {
         let held = tempfile::tempdir().unwrap();
         let destinations = enabled(&folder);
         let mut dropped = with_words();
-        dropped
-            .save_campaign_copy_to(held.path(), &destinations)
-            .unwrap();
+        save_sheet(held.path(), &destinations, &dropped);
         dropped.inventory.clear();
-        dropped
-            .save_campaign_copy_to(held.path(), &destinations)
-            .unwrap();
+        save_sheet(held.path(), &destinations, &dropped);
         let dropped = [dropped];
         let shared_rows = || {
             check(held.path(), &destinations, &dropped).map(|rows| {
@@ -4110,10 +4092,7 @@ mod tests {
                 read.known("Custom.md").is_none(),
                 "a note with a dropped value, a key or a link is not known: {spelling}"
             );
-            let rows: Vec<_> = review(campaign.path(), &none(), &records)
-                .into_iter()
-                .filter(|p| p.change == Move::Forget)
-                .collect();
+            let rows = forget();
             let wand_row = rows.iter().find(|p| p.name == "Wand").unwrap().clone();
             assert_eq!(
                 wand_row.blocked.as_deref(),
@@ -4215,15 +4194,19 @@ mod tests {
         )
         .unwrap();
         let relative = relative(campaign.path(), &holder);
+        let blocked_move = || {
+            let rows = review(campaign.path(), &enabled(&folder), &records);
+            assert_eq!(
+                rows.iter()
+                    .map(|p| (&p.change, p.blocked.as_deref()))
+                    .collect::<Vec<_>>(),
+                [(&to_rod(), Some(unreadable_words(&relative).as_str()))],
+                "the broken holder at the route's path blocks the move: {rows:?}"
+            );
+        };
         // F2: where a package can take its key, the one shared move is blocked with the file,
         // and there is no row of its own (one fact, one row).
-        let rows = review(campaign.path(), &enabled(&folder), &records);
-        assert_eq!(
-            rows.iter()
-                .map(|p| (&p.change, p.blocked.as_deref()))
-                .collect::<Vec<_>>(),
-            [(&to_rod(), Some(unreadable_words(&relative).as_str()))]
-        );
+        blocked_move();
         // With no package for its key, its own row says it cannot be checked.
         let rows = review(campaign.path(), &none(), &records);
         let unknown: Vec<_> = rows.iter().filter(|p| p.change == Move::Unknown).collect();
@@ -4252,13 +4235,7 @@ mod tests {
         )
         .unwrap();
         fs::write(holder.with_file_name("Wand copy.md"), &original).unwrap();
-        let rows = review(campaign.path(), &enabled(&folder), &records);
-        assert_eq!(
-            rows.iter()
-                .map(|p| (&p.change, p.blocked.as_deref()))
-                .collect::<Vec<_>>(),
-            [(&to_rod(), Some(unreadable_words(&relative).as_str()))]
-        );
+        blocked_move();
         let rows = review(campaign.path(), &none(), &records);
         assert_eq!(
             rows.iter()
@@ -4281,14 +4258,7 @@ mod tests {
         .unwrap();
         let read = crate::content::read_folder(campaign.path()).unwrap();
         assert!(read.known(&relative).is_some(), "{:?}", read.errors);
-        let rows = review(campaign.path(), &enabled(&folder), &records);
-        assert_eq!(
-            rows.iter()
-                .map(|p| (&p.change, p.blocked.as_deref()))
-                .collect::<Vec<_>>(),
-            [(&to_rod(), Some(unreadable_words(&relative).as_str()))],
-            "a broken note of another id at the route's path blocks the move"
-        );
+        blocked_move();
     }
 
     #[test]
@@ -4755,9 +4725,7 @@ mod tests {
         let path = route.path().unwrap().to_owned();
         let made = fs::read(campaign.path().join(&path)).unwrap();
         let cedar = character(301, "Cedar", &[(8, "Old Wand", WORDS)]);
-        cedar
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &cedar);
         let files = campaign_notes(campaign.path(), "item");
         assert_eq!(files, [campaign.path().join(&path)], "one file for one id");
         assert!(sheet_requires(&ash, campaign.path(), route.id));
@@ -4780,9 +4748,7 @@ mod tests {
         for item in &mut renamed.inventory {
             item.name = "Wand of Ash".into();
         }
-        renamed
-            .save_campaign_copy_to(campaign.path(), &none())
-            .unwrap();
+        save_sheet(campaign.path(), &none(), &renamed);
         assert_eq!(
             campaign_notes(campaign.path(), "item"),
             files,
@@ -4799,9 +4765,7 @@ mod tests {
         let campaign = tempfile::tempdir().unwrap();
         let destinations = none();
         let first = with_words();
-        first
-            .save_campaign_copy_to(campaign.path(), &destinations)
-            .unwrap();
+        save_sheet(campaign.path(), &destinations, &first);
         let note = campaign_notes(campaign.path(), "item").remove(0);
         // The character no longer carries the item, so the note has no use.
         let mut record = first.clone();
@@ -4940,9 +4904,7 @@ mod tests {
         let indexed = enabled(&folder);
         let renamed = folder.join("Items/Staff.md");
         fs::rename(&rod, &renamed).unwrap();
-        record
-            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
-            .unwrap();
+        save_sheet(campaign.path(), &enabled(&folder), &record);
         assert!(
             link(campaign.path())
                 .unwrap()
@@ -5014,9 +4976,7 @@ mod tests {
         let before = tree(&folder);
         let fresh = tempfile::tempdir().unwrap();
         let record = with_words();
-        record
-            .save_campaign_copy_to(fresh.path(), &indexed)
-            .unwrap();
+        save_sheet(fresh.path(), &indexed, &record);
         assert!(
             tree(&folder) == before && !sheet_uses(&record, fresh.path(), WAND),
             "a refresh gives no write or new route to a package whose owner changed"

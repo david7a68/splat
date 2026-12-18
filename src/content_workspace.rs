@@ -1421,6 +1421,20 @@ pub struct MissingFault<'a> {
 }
 
 impl MissingDependency {
+    fn missing_object(&self, reason: &str) -> String {
+        if self.names.is_empty() {
+            let kind = if self.creature {
+                "a creature"
+            } else {
+                "an entry"
+            };
+            format!("{kind} that {reason}.")
+        } else {
+            let was = if self.names.len() == 1 { "was" } else { "were" };
+            format!("{}, which {was} deleted.", needed_by(&self.names))
+        }
+    }
+
     /// The fault's parts: `Lost Patrol · line 13: Needs a creature that is not in this
     /// campaign’s packages.`, or with several owners the whole sentence and no place.
     pub fn fault(&self) -> MissingFault<'_> {
@@ -1430,17 +1444,10 @@ impl MissingDependency {
                 cause: self.message.clone(),
             };
         };
-        let cause = if self.names.is_empty() {
-            let kind = if self.creature {
-                "a creature"
-            } else {
-                "an entry"
-            };
-            format!("Needs {kind} that is not in this campaign’s packages.")
-        } else {
-            let was = if self.names.len() == 1 { "was" } else { "were" };
-            format!("Needs {}, which {was} deleted.", needed_by(&self.names))
-        };
+        let cause = format!(
+            "Needs {}",
+            self.missing_object("is not in this campaign’s packages")
+        );
         MissingFault {
             place: Some((owner.as_str(), self.line)),
             cause,
@@ -2383,22 +2390,10 @@ impl Catalogue {
             } else {
                 "need"
             };
-            issue.message = if issue.names.is_empty() {
-                let kind = if issue.creature {
-                    "a creature"
-                } else {
-                    "an entry"
-                };
-                format!("{owners} {needs} {kind} that cannot be found.")
-            } else {
-                let names = needed_by(&issue.names);
-                let was = if issue.names.len() == 1 {
-                    "was"
-                } else {
-                    "were"
-                };
-                format!("{owners} {needs} {names}, which {was} deleted.")
-            };
+            issue.message = format!(
+                "{owners} {needs} {}",
+                issue.missing_object("cannot be found")
+            );
             if let [only] = issue.owners.iter().collect::<Vec<_>>()[..] {
                 issue.owner = Some(self.entries[only].entry.name.clone());
             } else {
@@ -2707,23 +2702,19 @@ impl CampaignDocument {
     }
 
     fn with_metadata(text: &str, campaign: &Campaign) -> Result<String, String> {
+        let optional =
+            |value: &Option<String>| Some(value.clone().map_or(Value::Null, Value::String));
         content::formats::patch_model(
             text,
             &[
                 ("splat_name", Some(campaign.name.clone().into())),
                 (
                     "splat_dndbeyond_campaign_id",
-                    Some(
-                        serde_yaml_ng::to_value(&campaign.dndbeyond_campaign_id)
-                            .map_err(|e| e.to_string())?,
-                    ),
+                    optional(&campaign.dndbeyond_campaign_id),
                 ),
                 (
                     "splat_dndbeyond_campaign_name",
-                    Some(
-                        serde_yaml_ng::to_value(&campaign.dndbeyond_campaign_name)
-                            .map_err(|e| e.to_string())?,
-                    ),
+                    optional(&campaign.dndbeyond_campaign_name),
                 ),
             ],
         )
@@ -2736,37 +2727,22 @@ impl CampaignDocument {
             "campaign",
             Some(&format!("campaign_{}", campaign.id.simple())),
         );
+        let builtin = builtin_manifest();
+        let defaults = [PackageSelection::all(
+            Some(builtin.name.clone()),
+            builtin.id,
+        )];
+        let packages = serde_yaml_ng::to_value(defaults).map_err(|e| e.to_string())?;
         let text = content::formats::patch_model(
             &text,
             &[
                 ("splat_id", Some(campaign.id.to_string().into())),
-                (
-                    "splat_packages",
-                    Some(
-                        serde_yaml_ng::to_value(vec![PackageSelection::all(
-                            Some(builtin_manifest().name.clone()),
-                            builtin_manifest().id,
-                        )])
-                        .map_err(|e| e.to_string())?,
-                    ),
-                ),
+                ("splat_packages", Some(packages)),
             ],
         )?;
         let text = Self::with_metadata(&text, campaign)?;
-        let selections = serde_yaml_ng::from_value(
-            Entry::parse("Campaign.md", &text)?.fields["splat_packages"].clone(),
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(Self {
-            campaign: campaign.clone(),
-            path: "Campaign.md".into(),
-            baseline: None,
-            text,
-            selections,
-            keep_by_name: BTreeMap::new(),
-            companions: BTreeMap::new(),
-            unresolved: Vec::new(),
-        })
+        let entry = Entry::parse("Campaign.md", &text)?;
+        Self::from_entry(campaign.clone(), &entry, text, None)
     }
 
     pub fn load(campaign: &Campaign) -> Result<Self, String> {
@@ -2778,33 +2754,34 @@ impl CampaignDocument {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<Self, String> {
-        let (path, baseline, text) = if let Some(manifest) =
-            campaign_manifest_in(folder, Some(campaign.id))?
-        {
-            if manifest.id != campaign.id {
-                return Err(format!(
-                    "Campaign “{}” does not match its folder. Settings has ID {}, but {} in {} has ID {}. Correct the ID or folder in settings.json, then reload.",
-                    campaign.name,
-                    campaign.id,
-                    manifest.path,
-                    campaign.path.display(),
-                    manifest.id,
-                ));
-            }
-            let text =
-                fs::read_to_string(note_path(&campaign.path, &manifest.path)?).map_err(|e| {
-                    splat_content::file_fault::FileFault::read(&manifest.path, &e).message()
-                })?;
-            (manifest.path.clone(), Some(text.clone()), text)
-        } else {
-            return Err(
-                "Campaign.md is missing. Write Campaign.md again, or restore it from a backup."
-                    .into(),
-            );
-        };
-        let entry = Entry::parse(&path, &text)?;
+        let manifest = campaign_manifest_in(folder, Some(campaign.id))?.ok_or(
+            "Campaign.md is missing. Write Campaign.md again, or restore it from a backup.",
+        )?;
+        if manifest.id != campaign.id {
+            return Err(format!(
+                "Campaign “{}” does not match its folder. Settings has ID {}, but {} in {} has ID {}. Correct the ID or folder in settings.json, then reload.",
+                campaign.name,
+                campaign.id,
+                manifest.path,
+                campaign.path.display(),
+                manifest.id,
+            ));
+        }
+        let text = fs::read_to_string(note_path(&campaign.path, &manifest.path)?).map_err(|e| {
+            splat_content::file_fault::FileFault::read(&manifest.path, &e).message()
+        })?;
+        let entry = Entry::parse(&manifest.path, &text)?;
         let metadata = campaign_metadata(&entry, &campaign.path)?;
-        let selections = selections_of(&entry)?;
+        Self::from_entry(metadata, &entry, text.clone(), Some(text))
+    }
+
+    fn from_entry(
+        campaign: Campaign,
+        entry: &Entry,
+        text: String,
+        baseline: Option<String>,
+    ) -> Result<Self, String> {
+        let selections = selections_of(entry)?;
         let mut seen = BTreeSet::new();
         for selection in &selections {
             if selection.package.link.is_none() {
@@ -2822,8 +2799,8 @@ impl CampaignDocument {
             }
         }
         Ok(Self {
-            campaign: metadata,
-            path,
+            campaign,
+            path: entry.path.clone(),
             baseline,
             text,
             selections,
@@ -4086,27 +4063,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn broken_or_deleted_package_manifest_keeps_entries_and_reports_repair() {
-        let temp = tempfile::tempdir().unwrap();
+    fn test_module(path: &Path) -> (Module, String) {
         let module = Module {
             id: Uuid::new_v4(),
             name: "Test".into(),
-            path: temp.path().into(),
+            path: path.into(),
         };
+        let manifest = fixture(&format!(
+            "splat_id: {}\nsplat_kind: package\nsplat_name: Test\nsplat_namespace: test\n",
+            module.id
+        ));
+        (module, manifest)
+    }
+
+    fn fixture(fields: &str) -> String {
+        content::formats::fixture("Fixture.md", fields, "").expect("schema-2 fixture")
+    }
+
+    #[test]
+    fn broken_or_deleted_package_manifest_keeps_entries_and_reports_repair() {
+        let temp = tempfile::tempdir().unwrap();
+        let (module, before) = test_module(temp.path());
         let text = note_text("Wolf", "creature", None);
         let id = Entry::parse("Wolf.md", &text).unwrap().id;
         fs::write(temp.path().join("Wolf.md"), text).unwrap();
         let manifest = temp.path().join("Package.md");
-        let before = splat::content::formats::fixture(
-            "Fixture.md",
-            &format!(
-                "splat_id: {}\nsplat_kind: package\nsplat_name: Test\nsplat_namespace: test\n",
-                module.id
-            ),
-            "",
-        )
-        .expect("schema-2 fixture");
         fs::write(&manifest, "---\nsplat_id: [\n---\n").unwrap();
         for deleted in [false, true] {
             if deleted {
@@ -4140,24 +4121,8 @@ mod tests {
     #[test]
     fn unreadable_package_note_keeps_its_id_path_and_file_line() {
         let temp = tempfile::tempdir().unwrap();
-        let module = Module {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: temp.path().into(),
-        };
-        fs::write(
-            module.path.join("Package.md"),
-            splat::content::formats::fixture(
-                "Fixture.md",
-                &format!(
-                    "splat_id: {}\nsplat_kind: package\nsplat_name: Test\nsplat_namespace: test\n",
-                    module.id
-                ),
-                "",
-            )
-            .expect("schema-2 fixture"),
-        )
-        .unwrap();
+        let (module, before) = test_module(temp.path());
+        fs::write(module.path.join("Package.md"), before).unwrap();
         let id = Uuid::new_v4();
         let text = format!(
             "---\nsplat_schema: 2\nsplat_id: '{id}' # keep identity\nsplat_kind: [\nsplat_key: test:creatures/wolf\n---\n"
@@ -4193,6 +4158,15 @@ mod tests {
         assert_eq!(note_id("---\nsplat_id: [\nsplat_name: x\n---\n"), None);
     }
 
+    fn standalone(entry: Entry, text: String) -> CopySource {
+        CopySource {
+            entry,
+            text,
+            root: None,
+            campaign: None,
+        }
+    }
+
     #[test]
     fn copied_aboleth_keeps_book_stats_in_readable_tables() {
         let catalogue = Catalogue::load(&[], None).unwrap();
@@ -4203,12 +4177,8 @@ mod tests {
             .unwrap()
             .entry
             .clone();
-        let source = CopySource {
-            text: catalogue.text_of(entry.id).unwrap(),
-            entry,
-            root: None,
-            campaign: None,
-        };
+        let text = catalogue.text_of(entry.id).unwrap();
+        let source = standalone(entry, text);
         let temp = tempfile::tempdir().unwrap();
         let plan =
             CopyPlan::prepare(&source, temp.path(), None, "Watch Aboleth", "", &catalogue).unwrap();
@@ -4872,12 +4842,7 @@ mod tests {
     fn unrelated_parse_errors_do_not_block_independent_copy() {
         let temp = tempfile::tempdir().unwrap();
         let text = note_text("Item", "item", None);
-        let source = CopySource {
-            entry: Entry::parse("Item.md", &text).unwrap(),
-            text,
-            root: None,
-            campaign: None,
-        };
+        let source = standalone(Entry::parse("Item.md", &text).unwrap(), text);
         let mut catalogue = Catalogue::default();
         catalogue.errors.push("Unrelated invalid note".into());
         assert!(CopyPlan::prepare(&source, temp.path(), None, "Copy", "", &catalogue).is_ok());
@@ -5168,12 +5133,10 @@ mod tests {
                 .find(|e| e.entry.key.as_deref() == Some(key.as_str()))
                 .unwrap_or_else(|| panic!("{key} is built in"));
             let name = &indexed.entry.name;
-            let source = CopySource {
-                entry: indexed.entry.clone(),
-                text: catalogue.text_of(indexed.entry.id).unwrap(),
-                root: None,
-                campaign: None,
-            };
+            let source = standalone(
+                indexed.entry.clone(),
+                catalogue.text_of(indexed.entry.id).unwrap(),
+            );
             let plan = CopyPlan::prepare(
                 &source,
                 temp.path(),
@@ -5215,24 +5178,14 @@ mod tests {
         let mut original = entry("Original", "creature");
         require(&mut original, shared_id);
         let text = note_text("Original", "creature", None);
-        let source = CopySource {
-            entry: original.clone(),
-            text,
-            root: None,
-            campaign: None,
-        };
+        let source = standalone(original.clone(), text);
         let error = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat)
             .err()
             .unwrap();
         assert!(error.contains("Secret rule"));
         let text = note_text("Original", "creature", None);
         let original = Entry::parse("Original.md", &text).unwrap();
-        let source = CopySource {
-            entry: original.clone(),
-            text,
-            root: None,
-            campaign: None,
-        };
+        let source = standalone(original.clone(), text);
         let plan = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat).unwrap();
         let copy = plan.save().unwrap();
         assert_ne!(copy.id, original.id);
@@ -5251,12 +5204,7 @@ mod tests {
     fn a_copy_keeps_an_independent_heading_and_the_rest_of_the_prose() {
         let text = note_text("Wolf", "rule", None).replace("# Wolf", "# Road notes")
             + "\nWolf tracks.\n\n# Wolf\n";
-        let source = CopySource {
-            entry: Entry::parse("Wolf.md", &text).unwrap(),
-            text,
-            root: None,
-            campaign: None,
-        };
+        let source = standalone(Entry::parse("Wolf.md", &text).unwrap(), text);
         let folder = tempfile::tempdir().unwrap();
         let plan = CopyPlan::prepare(
             &source,
@@ -5281,14 +5229,12 @@ mod tests {
             .values()
             .find(|e| e.entry.key.as_deref() == Some("dnd2024:creatures/guard"))
             .unwrap();
-        let source = CopySource {
-            entry: guard.entry.clone(),
-            text: content::definitions::source_file(&guard.entry.path)
+        let source = standalone(
+            guard.entry.clone(),
+            content::definitions::source_file(&guard.entry.path)
                 .unwrap()
                 .into(),
-            root: None,
-            campaign: None,
-        };
+        );
         let temp = tempfile::tempdir().unwrap();
         let plan = CopyPlan::prepare(
             &source,
@@ -5331,7 +5277,7 @@ mod tests {
         fs::create_dir(folder).unwrap();
         fs::write(
             folder.join("Package.md"),
-            splat::content::formats::fixture("Fixture.md", &format!("splat_id: \"{id}\"\nsplat_kind: \"package\"\nsplat_key: \"{namespace}:package\"\nsplat_name: \"{name}\"\nsplat_namespace: \"{namespace}\"\nsplat_requires:\n  - key: \"{requires}\"\n"), "").expect("schema-2 fixture"),
+            fixture(&format!("splat_id: \"{id}\"\nsplat_kind: \"package\"\nsplat_key: \"{namespace}:package\"\nsplat_name: \"{name}\"\nsplat_namespace: \"{namespace}\"\nsplat_requires:\n  - key: \"{requires}\"\n")),
         )
         .unwrap();
     }
@@ -5468,25 +5414,20 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             root.path().join("Campaign.md"),
-            splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: campaign\nsplat_name: Test\nsplat_namespace: test_campaign\n"), "").expect("schema-2 fixture"),
+            fixture(&format!("splat_id: {id}\nsplat_kind: campaign\nsplat_name: Test\nsplat_namespace: test_campaign\n")),
         )
         .unwrap();
         fs::write(
             root.path().join("Campaign Package/Package.md"),
-            splat::content::formats::fixture("Fixture.md", &format!("splat_id: {package}\nsplat_kind: package\nsplat_name: Campaign Package\nsplat_namespace: test_campaign_package\n"), "").expect("schema-2 fixture"),
+            fixture(&format!("splat_id: {package}\nsplat_kind: package\nsplat_name: Campaign Package\nsplat_namespace: test_campaign_package\n")),
         )
         .unwrap();
         let rule = Uuid::new_v4();
         fs::write(
             folder.join("Rule.md"),
-            splat::content::formats::fixture(
-                "Fixture.md",
-                &format!(
-                    "splat_id: {rule}\nsplat_kind: rule\nsplat_name: Rule\nsplat_rule: {{}}\n"
-                ),
-                "",
-            )
-            .expect("schema-2 fixture"),
+            fixture(&format!(
+                "splat_id: {rule}\nsplat_kind: rule\nsplat_name: Rule\nsplat_rule: {{}}\n"
+            )),
         )
         .unwrap();
         let discovered = CampaignDocument::discover(root.path()).unwrap().unwrap();
@@ -5513,20 +5454,15 @@ mod tests {
         );
         fs::write(
             folder.join("Package.md"),
-            splat::content::formats::fixture(
-                "Fixture.md",
-                &format!(
-                    "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\n"
-                ),
-                "",
-            )
-            .expect("schema-2 fixture"),
+            fixture(&format!(
+                "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\n"
+            )),
         )
         .unwrap();
         let item = |id: Uuid, name: &str, extra: &str| {
             fs::write(
                 folder.join(format!("{name}.md")),
-                splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: item\nsplat_name: {name}\nsplat_item:\n  category: gear\n{extra}"), "").expect("schema-2 fixture"),
+                fixture(&format!("splat_id: {id}\nsplat_kind: item\nsplat_name: {name}\nsplat_item:\n  category: gear\n{extra}")),
             )
             .unwrap();
         };
@@ -5539,7 +5475,7 @@ mod tests {
         item(other, "Other", "splat_dndbeyond_ids:\n- item:other\n");
         fs::write(
             campaign_root.join("Campaign.md"),
-            splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n", Uuid::new_v4()), "").expect("schema-2 fixture"),
+            fixture(&format!("splat_id: {}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n", Uuid::new_v4())),
         )
         .unwrap();
         let modules = [Module {

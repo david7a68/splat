@@ -30,7 +30,7 @@ crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
-crates/character/src/character/cache.rs ban-allow 3
+crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
 src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
@@ -74,7 +74,7 @@ crates/campaign/src/file_batch.rs raw-write 12
 crates/campaign/src/file_batch/owned.rs raw-write 2
 crates/campaign/src/file_batch/trash.rs raw-write 3
 crates/campaign/src/file_batch/wav.rs raw-write 1
-crates/character/src/character/cache.rs raw-write 4
+crates/character/src/character/cache.rs raw-write 2
 src/gui/harness.rs raw-write 3
 src/gui/harness/capture.rs raw-write 1
 src/hermetic.rs raw-write 1

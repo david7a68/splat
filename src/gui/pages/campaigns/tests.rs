@@ -157,7 +157,7 @@ fn link_and_folder() {
     std::fs::rename(&active.path, &moved).unwrap();
     shell.click("Packages");
     shell.expect_campaign_content();
-    assert!(shell.shows_text("The campaign folder is missing."));
+    shell.expect_words("The campaign folder is missing.");
     assert!(shell.shows_text(&active.path.display().to_string()));
     assert!(!shell.has_text(|text| text.contains("moved or deleted outside Splat")));
     let choose = shell.expect_bounds("Choose the new folder…", "the first choice");
@@ -428,25 +428,21 @@ fn packages_choose_and_discard() {
     shell.type_in("Find an entry in this package", "Wraith");
     assert!(shell.has_text(|s| s.starts_with("1 of ") && s.ends_with(" match")));
     shell.click("Choose whole package");
-    assert!(shell.shows_text("Whole package, including future additions"));
-    shell.click("Use Ash Wraith");
-    shell.click("Undo change to Ashen Marches");
-    assert!(shell.shows_text("Whole package, including future additions"));
-    shell.click("id:content-discard");
-    shell.click("Choose whole package");
+    shell.expect_words("Whole package, including future additions");
+    shell.click_through(&["Use Ash Wraith", "Undo change to Ashen Marches"]);
+    shell.expect_words("Whole package, including future additions");
+    shell.click_through(&["id:content-discard", "Choose whole package"]);
     let other = format!("id:content-use-{}", rows[builtin_row].id);
     shell.click(&other);
-    shell.click("1 older result");
-    shell.click("Undo use Ashen Marches");
+    shell.click_through(&["1 older result", "Undo use Ashen Marches"]);
     expect_mixed_package(&mut shell);
     assert_ne!(
         shell
             .read_app(|app| app.campaign_content.package_rows(&app.campaigns)[builtin_row].checked),
         checked
     );
-    shell.click("id:content-discard");
-    shell.click("Clear whole package");
-    assert!(shell.shows_text("Required entries only"));
+    shell.click_through(&["id:content-discard", "Clear whole package"]);
+    shell.expect_words("Required entries only");
     assert!(!shell.shows_text("Not used"));
     let required = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     assert_eq!(required[marches].detail, "0 of 6 chosen · 3 required");
@@ -493,8 +489,8 @@ fn packages_choose_and_discard() {
     );
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
     assert_eq!(now[marches].detail, "5 of 6 chosen · 1 required");
-    assert!(shell.shows_text("Current choices only"));
-    assert!(shell.has_text(|line| line.contains("package entries after saving")));
+    shell.expect_words("Current choices only");
+    shell.expect_contains("package entries after saving");
     shell.capture("campaign-content__04-selection-changed__1200x800");
     let (id, checked) = (rows[0].id, rows[0].checked);
     shell.click("id:content-discard");
@@ -841,7 +837,7 @@ fn campaign_tab_layouts() {
     shell.expect_unclipped("Entries in this package");
     shell.click_starting("Ashen Marches · ");
     shell.press("end up enter");
-    assert!(shell.shows_text("Not used"));
+    shell.expect_words("Not used");
     let image = shell.capture_pixels("campaign-package-selection__unchecked__960x640");
     expect_package_highlight(&mut shell, &image);
 
@@ -905,8 +901,7 @@ fn campaign_tab_layouts() {
     shell.click("Reload from disk");
     shell.expect_campaign_content();
     shell.click_starting("other · Spare · ");
-    shell.click("Use Current rule");
-    shell.click("Undo change to other · Spare");
+    shell.click_through(&["Use Current rule", "Undo change to other · Spare"]);
     add("Future rule");
     shell.click("Reload from disk");
     shell.expect_campaign_content();
@@ -1097,19 +1092,11 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.click_through(&["Discard", "Undo discard of Run settings"]);
     shell.click("Characters");
     shell.press("ctrl-a ctrl-c");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("11"),
-        "recover the rejected party size"
-    );
+    shell.expect_clipboard("11", "recover the rejected party size");
     shell.type_text("1");
     shell.click("Level");
     shell.press("ctrl-a ctrl-c");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("21"),
-        "recover the rejected level"
-    );
+    shell.expect_clipboard("21", "recover the rejected level");
     shell.press("ctrl-s");
     assert!(text() == original, "the level alone blocks Save");
     shell.replace_in("Level", "2");
@@ -1155,7 +1142,7 @@ fn rules_and_runs_discard_and_undo() {
         save.right(),
         shell.expect_unclipped("Save run settings").right()
     );
-    assert!(shell.shows_text("Run settings saved"));
+    shell.expect_words("Run settings saved");
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
     // Row 10: the stated party a fight is weighed for, while the campaign has none. Its switch
     // starts it at four at level 1, and its steppers change it.
@@ -1189,7 +1176,7 @@ fn rules_and_runs_discard_and_undo() {
         "a temporary switch keeps the last level"
     );
     assert_eq!(before.top(), shell.expect_unclipped(make).top());
-    assert!(shell.shows_text("Save or discard the changes in Rules and runs first."));
+    shell.expect_words("Save or discard the changes in Rules and runs first.");
     shell.capture("campaign-rules__01b-stated-party__1200x800");
     let ties = |shell: &mut Shell| {
         shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
@@ -1247,9 +1234,8 @@ fn rules_and_runs_discard_and_undo() {
     shell.capture("campaign-rules__03b-both-folders__1200x800");
     shell.press("ctrl-s");
     assert!(!shell.read(|root| root.app.sessions.folder_unsaved()));
-    assert!(shell.shows_text("to refresh the list."));
-    shell.click("D&D Beyond campaign link");
-    shell.click("Not linked");
+    shell.expect_words("to refresh the list.");
+    shell.click_through(&["D&D Beyond campaign link", "Not linked"]);
     let active = |shell: &mut Shell| {
         shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"))
     };
@@ -1512,9 +1498,7 @@ fn packages_repair_an_invalid_note() {
         "only the disk write still waits"
     );
     shell.capture("campaign-content__13-repair-dirty__1200x800");
-    shell.click("Close repair");
-    shell.click("Rules and runs");
-    shell.click("Repair draft · Broken.md");
+    shell.click_through(&["Close repair", "Rules and runs", "Repair draft · Broken.md"]);
     shell.expect_unclipped("Save repaired note");
     assert_eq!(open(&mut shell)[0].draft, valid);
     // Discard: the file's text comes back, with its Undo in the footer.
@@ -1584,6 +1568,14 @@ fn checked(shell: &mut Shell) {
         !root.app.campaign_content.busy()
     });
     shell.settle();
+}
+
+fn recheck(shell: &mut Shell) {
+    shell.update(|root, _, _| {
+        let crate::gui::SplatRoot { app, ctx, .. } = root;
+        app.campaign_content.check_now(ctx, &app.campaigns);
+    });
+    checked(shell);
 }
 
 /// A generated campaign package note, as Splat writes one: its words, then the stamp of their
@@ -1727,13 +1719,12 @@ fn packages_review_and_apply() {
         Some("1 to review".to_owned()),
         "the rail counts only changes that can apply"
     );
-    shell.click("Link and folder");
-    shell.click("1 to review");
+    shell.click_through(&["Link and folder", "1 to review"]);
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_unclipped("Kept Rod · On hold · It has personal notes.");
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
     // The save row above names its own subject, so it does not read as the review's.
-    assert!(shell.shows_text("Selections saved"));
+    shell.expect_words("Selections saved");
     assert!(
         shell.shows_text("Saving selections leaves these changes for review."),
         "say what Apply changes separately from Save selections"
@@ -1781,11 +1772,14 @@ fn packages_review_and_apply() {
             .map(|row| (row.id, row.checked))
             .expect("a package")
     });
-    shell.update(move |root, _, _| {
-        root.app
-            .campaign_content
-            .toggle_package(active_id(root), package.0, !package.1);
-    });
+    let toggle = |shell: &mut Shell| {
+        shell.update(move |root, _, _| {
+            root.app
+                .campaign_content
+                .toggle_package(active_id(root), package.0, !package.1);
+        });
+    };
+    toggle(&mut shell);
     assert_eq!(
         review(&mut shell).2,
         Some("Save or discard your selection changes first.")
@@ -1839,11 +1833,7 @@ fn packages_review_and_apply() {
         "the failed Apply changed no file"
     );
     std::fs::write(&manifest, &kept_manifest).unwrap();
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    recheck(&mut shell);
     // Apply: the old note goes to its archive, the footer says so, and the blocked change stays.
     let old_words = std::fs::read(active.path.join(OLD)).unwrap();
     shell.click("Apply 1 change");
@@ -1908,11 +1898,7 @@ fn packages_review_and_apply() {
         .join("Campaign Package/Items/Old Rod.md.splat-archive");
     let campaign_md = active.path.join("Campaign.md");
     let before_b = std::fs::read(&campaign_md).unwrap();
-    shell.update(move |root, _, _| {
-        root.app
-            .campaign_content
-            .toggle_package(active_id(root), package.0, !package.1);
-    });
+    toggle(&mut shell);
     shell.press("ctrl-s");
     shell.expect_campaign_content();
     let saved_b = std::fs::read(&campaign_md).unwrap();
@@ -1975,11 +1961,7 @@ fn packages_review_and_apply() {
         (None, ticked(&before_b)),
         "a package turned off and saved, then on and saved, is saved"
     );
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    recheck(&mut shell);
     shell.click("Apply 1 change");
     checked(&mut shell);
     assert!(
@@ -2111,11 +2093,7 @@ fn packages_review_and_apply() {
         }
     };
     spare_rods(&active.path);
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    recheck(&mut shell);
     let (rows, apply, _) = review(&mut shell);
     assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
     let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.get();
@@ -2151,7 +2129,7 @@ fn packages_review_and_apply() {
     shell.click("Select all");
     assert_eq!(review(&mut shell).1, "Apply 16 changes");
     shell.click("Clear all");
-    assert!(shell.shows_text("0 selected on other pages"));
+    shell.expect_words("0 selected on other pages");
     shell.click("Spare Rod 00 (item): remove; no current entry uses it");
     shell.click("Apply 1 change");
     checked(&mut shell);
@@ -2260,7 +2238,7 @@ fn packages_review_and_apply() {
     assert!(!close, "the window waits while Apply writes");
     assert!(!shell.closed_after_a_frame(), "still open during the Apply");
     shell.expect_unclipped("Stay open");
-    assert!(shell.shows_text("Closing after Apply"));
+    shell.expect_words("Closing after Apply");
     assert!(
         shell.read_app(|app| app.sessions.modal),
         "Save waits behind the close prompt"
@@ -2277,7 +2255,7 @@ fn packages_review_and_apply() {
     held.vanish();
     assert!(!shell.idle_until_closed(std::time::Duration::from_secs(1)));
     assert_eq!(shell.page(), Page::Campaign);
-    assert!(shell.has_text(|line| line.contains("campaign package check stopped")));
+    shell.expect_contains("campaign package check stopped");
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
     assert!(!shell.close_window());
     held.finish();
@@ -2332,8 +2310,6 @@ fn active_id(root: &crate::gui::SplatRoot) -> uuid::Uuid {
 fn data_integrity() {
     use std::fs;
     let mut shell = Shell::new("data-integrity", Seed::Campaign);
-    let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
-    let all_texts = |shell: &mut Shell| shell.visible_words().collect::<Vec<_>>();
     let campaign = shell.campaign();
     // 01: the encounter's references written as list format, then a draft of it while the file
     // changes on disk: Save compares the draft with the file.
@@ -2366,13 +2342,9 @@ fn data_integrity() {
         shell.has_target("Overwrite with my draft") && shell.has_target("Use disk version"),
         "the two ways on"
     );
-    assert!(shown(&mut shell, "your draft says “Cinders at dawn”"));
+    shell.expect_contains("your draft says “Cinders at dawn”");
     shell.click("Compare source text");
-    assert!(
-        shown(&mut shell, "1 line differs"),
-        "only the name differs in the disk's layout: {:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains("1 line differs");
     shell.capture("data-integrity__01-encounter-disk-comparison__1200x800");
     // Keeping the draft keeps the disk's own properties.
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
@@ -2394,20 +2366,13 @@ fn data_integrity() {
         note.path.file_name().unwrap().to_string_lossy()
     );
     let separate = "Make Session 0.md a separate session";
-    assert!(
-        shown(&mut shell, &claim) && shell.has_target(separate),
-        "{:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains(&claim);
+    shell.expect_target(separate, "available after an outside change");
     shell.capture("data-integrity__02-session-copy__1200x800");
     // 03: the copy made a separate session, with an Undo.
     shell.click(separate);
-    assert!(
-        shown(&mut shell, "Session 0.md is now a separate session.")
-            && shell.has_target("Undo separate session"),
-        "{:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains("Session 0.md is now a separate session.");
+    shell.expect_target("Undo separate session", "available after an outside change");
     assert_eq!(crate::sessions::list_notes(&folder).len(), 2);
     shell.capture("data-integrity__03-session-copy-repaired__1200x800");
     // Undo keeps the original as the known session.
@@ -2434,14 +2399,10 @@ fn data_integrity() {
         app.sessions.select(Some(id));
     });
     shell.choose_menu("Left panel view", "Recordings");
-    assert!(
-        shown(&mut shell, "Audio removed")
-            && shell.has_target("Summary")
-            && shell.has_target("Raw transcript"),
-        "{:?}",
-        all_texts(&mut shell)
-    );
-    assert!(!shown(&mut shell, "Audio removed ·"));
+    shell.expect_contains("Audio removed");
+    shell.expect_target("Summary", "available after an outside change");
+    shell.expect_target("Raw transcript", "available after an outside change");
+    assert!(!shell.has_text(|words| words.contains("Audio removed ·")));
     shell.capture("data-integrity__04-recording-audio-removed__1200x800");
     // 05: the Timeline keeps a paragraph the DM wrote in its file.
     shell.click("Timeline");
@@ -2466,11 +2427,7 @@ fn data_integrity() {
         app.timeline.save();
     });
     assert_eq!(fs::read_to_string(&timeline).unwrap(), text);
-    assert!(
-        shown(&mut shell, "1 event"),
-        "the page counts the one journey: {:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains("1 event");
     shell.capture("data-integrity__05-timeline-keeps-outside-prose__1200x800");
     // 06: the run folder moved away: Encounters says so once, and offers Edit run folder.
     let runs = shell.read_app(|app| app.encounters.saved_runs());
@@ -2504,21 +2461,13 @@ fn data_integrity() {
     const UNFINISHED_GONE: &str =
         "Splat cannot find the run folder, so it cannot show unfinished runs.";
     const ENDED_GONE: &str = "Splat cannot find the run folder, so it cannot show ended fights.";
-    assert!(
-        shown(&mut shell, "Splat cannot find the run folder ")
-            && shell.has_target("Edit run folder"),
-        "{:?}",
-        all_texts(&mut shell)
-    );
-    assert!(
-        shown(&mut shell, UNFINISHED_GONE)
-            && shown(&mut shell, ENDED_GONE)
-            && !shown(&mut shell, "No unfinished runs")
-            && !shown(&mut shell, "No unfinished fights")
-            && !shown(&mut shell, "No ended fights yet"),
-        "the lists say the folder cannot be found: {:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains("Splat cannot find the run folder ");
+    shell.expect_target("Edit run folder", "available after an outside change");
+    shell.expect_contains(UNFINISHED_GONE);
+    shell.expect_contains(ENDED_GONE);
+    assert!(!shell.has_text(|words| words.contains("No unfinished runs")));
+    assert!(!shell.has_text(|words| words.contains("No unfinished fights")));
+    assert!(!shell.has_text(|words| words.contains("No ended fights yet")));
     shell.expect_no_target("Resume fight", "no Resume");
     shell.capture("data-integrity__06-run-folder-gone__1200x800");
     // Edit run folder opens the run folder, with the Session folder on Link and folder.
@@ -2549,11 +2498,8 @@ fn data_integrity() {
     shell.click("id:nav-Encounters");
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
-    assert!(
-        !shown(&mut shell, UNFINISHED_GONE) && !shown(&mut shell, ENDED_GONE),
-        "Encounters no longer says the folder is gone: {:?}",
-        all_texts(&mut shell)
-    );
+    assert!(!shell.has_text(|words| words.contains(UNFINISHED_GONE)));
+    assert!(!shell.has_text(|words| words.contains(ENDED_GONE)));
     shell.expect_bounds(
         "Resume fight",
         "the paused run's row and its Resume are back",
@@ -2564,15 +2510,11 @@ fn data_integrity() {
     shell.click("Session");
     fs::rename(&folder, campaign.path.join("Moved sessions")).unwrap();
     shell.update_app(|app| app.sessions.refresh());
-    assert!(
-        shown(&mut shell, "Session folder not found")
-            && shown(&mut shell, "It may have been moved or renamed.")
-            && shell.has_target("Edit session folder"),
-        "{:?}",
-        all_texts(&mut shell)
-    );
+    shell.expect_contains("Session folder not found");
+    shell.expect_contains("It may have been moved or renamed.");
+    shell.expect_target("Edit session folder", "available after an outside change");
     assert!(!shell.has_target("New session"));
-    assert!(!shown(&mut shell, "1 session"));
+    assert!(!shell.has_text(|words| words.contains("1 session")));
     shell.capture("data-integrity__07-session-folder-gone__1200x800");
     shell.click("Edit session folder");
     shell.expect_unclipped("Session folder");
@@ -2872,8 +2814,7 @@ fn list_formats_campaign() {
                 "Repair gives the keyboard to the row for {id}"
             );
             if size == "1200x800" && at == 1 {
-                shell.click("Campaign");
-                shell.click("Add package…");
+                shell.click_through(&["Campaign", "Add package…"]);
                 assert_eq!(
                     shell.page(),
                     Page::Campaign,

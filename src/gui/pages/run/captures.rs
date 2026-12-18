@@ -6,7 +6,9 @@
 use crate::encounter_settings::CombatFolder;
 
 use super::test_open::{open_saved, start};
-use super::tests::{conflict_choice, current_name};
+use super::tests::{
+    conflict_choice, count, current_name, index, index_in, on_run, phase, selected,
+};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
@@ -16,37 +18,6 @@ use crate::gui::theme::TypeFace;
 use gpui::{point, px};
 
 const SHRINE: &str = "Encounters/Shrine of Cinders.md";
-
-/// Change the open run, then settle.
-fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
-    shell.update(|root, _, cx| {
-        let result = change(root.app.encounters.run_mut().expect("an open run"));
-        cx.notify();
-        result
-    })
-}
-
-fn index(shell: &mut Shell, name: &str) -> usize {
-    shell.read_run(|run| {
-        run.state()
-            .participants
-            .iter()
-            .position(|p| p.name == name)
-            .unwrap_or_else(|| panic!("no participant {name}"))
-    })
-}
-
-fn phase(shell: &mut Shell) -> Phase {
-    shell.read_run(|run| run.state().phase.clone())
-}
-
-fn count(shell: &mut Shell) -> usize {
-    shell.read_run(|run| run.state().participants.len())
-}
-
-fn selected(shell: &mut Shell) -> String {
-    shell.read_run(|run| run.state().participants[run.page.selected()].name.clone())
-}
 
 fn row_text(shell: &mut Shell, name: &str) -> String {
     let at = index(shell, name);
@@ -293,7 +264,7 @@ fn run_rolls() {
         "leaving Conditions keeps the outstanding save"
     );
     shell.click("Half damage for Cinder Wolf 2");
-    assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
+    shell.expect_contains("Enter applies full damage");
     assert!(shell.read_run(|run| run.page.halved().is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
     shell.click("Half for those at or above DC");
@@ -301,7 +272,7 @@ fn run_rolls() {
         shell.read_run(|run| run.page.halved().clone()),
         [target].into()
     );
-    assert!(shell.has_text(|words| words.contains("the damage shown for each target")));
+    shell.expect_contains("the damage shown for each target");
     shell.capture("run-rolls__07c-save-half__1200x800");
     shell.press("enter");
     let after = shell.read_run(|run| {
@@ -343,7 +314,7 @@ fn run_rolls() {
     );
     shell.click(ATTACKER);
     assert!(shell.read_run(|run| run.armed().is_some()));
-    assert!(shell.shows_text("Action by Iselle Marrowind"));
+    shell.expect_words("Action by Iselle Marrowind");
     shell.expect_unclipped("Iselle Marrowind · sheet");
     assert!(
         shell.expect_unclipped("Stop").bottom()
@@ -460,7 +431,7 @@ fn run_rolls() {
             _ => "Cinder Wolf 1 · Bite · Disadvantage",
         };
         assert!(shell.shows_text(title), "the mode stays with the attack");
-        assert!(shell.shows_text("Click a target."));
+        shell.expect_words("Click a target.");
         shell.expect_unclipped("Stop");
         assert_eq!(
             shell.read_run(|run| run.armed().map(|armed| (armed.actor, armed.mode))),
@@ -482,7 +453,7 @@ fn run_rolls() {
     shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
     shell.click(TARGET);
-    assert!(shell.shows_text("Ember Cultist · Blue · Ember Burst"));
+    shell.expect_words("Ember Cultist · Blue · Ember Burst");
     shell.expect_unclipped("Roll damage");
     shell.click("Roll damage");
     shell.expect_unclipped("Half for those at or above DC");
@@ -771,8 +742,8 @@ fn save_damage_layout() {
             shell.expect_unclipped("Half damage for Cinder Wolf 2");
             shell.expect_unclipped("Cinder Wolf 2 · Saved · 3 damage (half)");
             shell.expect_unclipped("Cinder Wolf 1 · Failed · 7 damage");
-            assert!(shell.shows_text("H halves one share."));
-            assert!(shell.shows_text("2 targets. Enter applies the damage shown for each target."));
+            shell.expect_words("H halves one share.");
+            shell.expect_words("2 targets. Enter applies the damage shown for each target.");
             assert_eq!(
                 shell
                     .visible_words()
@@ -786,7 +757,7 @@ fn save_damage_layout() {
                 shell.shows_text("Recent log"),
             );
             shell.click("id:run-edit");
-            assert!(shell.shows_text("2 targets. Enter deals damage. H halves one share."));
+            shell.expect_words("2 targets. Enter deals damage. H halves one share.");
             shell.click("id:run-edit");
             for key in ["ctrl-k", "ctrl-j"] {
                 shell.press(key);
@@ -918,14 +889,6 @@ fn reader_drags(shell: &mut Shell) {
             }
         }
     }
-}
-
-fn index_in(run: &Run, name: &str) -> usize {
-    run.state()
-        .participants
-        .iter()
-        .position(|p| p.name == name)
-        .unwrap_or_else(|| panic!("no participant {name}"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1411,7 +1374,7 @@ fn package_wolves(shell: &mut Shell) {
     shell.capture("run-add-creature__09b-two-sources__1200x800");
     let hp = |id| if id == module { 22 } else { 11 };
     let before = count(shell);
-    assert!(shell.shows_text("Several creatures have this name. Choose one from the list."));
+    shell.expect_words("Several creatures have this name. Choose one from the list.");
     shell.type_in("New creature HP", "99");
     shell.press("enter");
     assert_eq!(count(shell), before, "HP alone cannot choose a source");
@@ -1467,8 +1430,7 @@ fn run_add_creature() {
         "typing damage shows the selected participant"
     );
     shell.expect_bounds("Amount", "the typed amount is visible");
-    shell.press("ctrl-a backspace");
-    shell.press("ctrl-g");
+    shell.press("ctrl-a backspace ctrl-g");
 
     shell.type_text("Mist");
     shell.press("escape");
@@ -1538,7 +1500,7 @@ fn run_add_creature() {
     );
     assert_eq!(shell.read_run(Run::log_len), log);
     assert_eq!(shell.read_run(|run| run.ad_hoc.total.clone()), "9x");
-    assert!(shell.has_text(|words| words.contains("Enter a whole number")));
+    shell.expect_contains("Enter a whole number");
     shell.capture("run-add-creature__03b-invalid-total__1200x800");
     shell.click("New creature initiative total");
     shell.press("end backspace");
@@ -1837,12 +1799,7 @@ fn run_conditions_layout() {
                 .text_bounds(|text| text.split_whitespace().collect::<String>() == "HIT")
                 .expect("odds replace PP");
             assert_eq!(hit.left(), header.left());
-            let size = shell.size();
-            shell.capture(&format!(
-                "run-conditions__aiming__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
+            shell.capture_step("run-conditions__aiming");
             shell.click("Stop");
             select(shell, EDGE_TARGET);
             let before = shell.expect_unclipped(EDGE_TARGET);
@@ -1880,13 +1837,8 @@ fn run_conditions_layout() {
             let width = shell.expect_unclipped(EDGE_TARGET).size.width;
             shell.click_through(&["id:run-dock-conditions", ATTACKER]);
             shell.click_starting("Bite");
-            let size = shell.size();
-            shell.capture(&format!(
-                "run-conditions__aiming-with-effects__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
-            if size.width == px(1920.) {
+            shell.capture_step("run-conditions__aiming-with-effects");
+            if shell.size().width == px(1920.) {
                 assert!(
                     shell.has_target("Wreathed in the cinders…"),
                     "aiming keeps the second effect"
@@ -1924,14 +1876,6 @@ fn fight_phases_layout() {
         "fight-phases",
         Seed::Groups,
         |shell| {
-            let capture = |shell: &mut Shell, step: &str| {
-                let size = shell.size();
-                shell.capture(&format!(
-                    "fight-phases__{step}__{}x{}",
-                    f32::from(size.width),
-                    f32::from(size.height)
-                ));
-            };
             start(shell, SHRINE);
             check_back(shell);
             for name in ["Log", "Prep", "Close fight", "Add to fight"] {
@@ -1939,7 +1883,7 @@ fn fight_phases_layout() {
             }
             shell.expect_unclipped("Add to fight…");
             shell.expect_unclipped("Sync on · Not connected");
-            capture(shell, "01-setup");
+            shell.capture_step("fight-phases__01-setup");
             open_saved(shell, RUN);
             check_back(shell);
             shell.click("Add to fight");
@@ -1947,13 +1891,12 @@ fn fight_phases_layout() {
             shell.click(FIELD);
             shell.fixture_text("Ghost of the Mill");
             shell.expect_unclipped("Clear the creature search");
-            capture(shell, "02-add");
+            shell.capture_step("fight-phases__02-add");
             shell.click("Close Add to fight");
             let row =
                 shell.read_run(|run| run.state().participants[run.state().order[0]].name.clone());
             shell.click(&row);
-            shell.click("Correct");
-            shell.click("DM note");
+            shell.click_through(&["Correct", "DM note"]);
             shell.fixture_text("Holds the door");
             let note = shell.expect_unclipped("DM note");
             let add = shell.expect_unclipped("Add note");
@@ -1962,7 +1905,7 @@ fn fight_phases_layout() {
                     && note.top() < add.bottom()
                     && add.top() < note.bottom()
             );
-            capture(shell, "03-note");
+            shell.capture_step("fight-phases__03-note");
             shell.press("enter");
             shell.click("Close Correct");
             let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
@@ -1974,7 +1917,7 @@ fn fight_phases_layout() {
             );
             shell.expect_unclipped("Outcome");
             shell.expect_unclipped("Back to fight");
-            capture(shell, "04-outcome");
+            shell.capture_step("fight-phases__04-outcome");
             shell.press("enter");
             assert!(shell.read_run(Run::ended));
         },
@@ -2072,7 +2015,7 @@ fn run_edge_states() {
     );
     shell.capture("run-edge-states__05-all-absent__1200x800");
     shell.show_page(Page::Encounters);
-    assert!(shell.shows_text("Nobody present"));
+    shell.expect_words("Nobody present");
     let before = shell.read_run(|run| (run.state().round, run.error.clone()));
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click_at(next.center());
@@ -2123,7 +2066,7 @@ fn run_edge_states() {
     // as a new run beside it; a third, to the new file, opens the same close choices for it.
     shell.press("escape");
     assert!(!shell.has_target("Back to fight"), "Escape keeps the run");
-    assert!(shell.has_text(|words| words.contains("could not save a new file")));
+    shell.expect_contains("could not save a new file");
     shell.click("Replace the file with this fight");
     assert!(shell.read_run(|run| run.copy_failure.is_none()));
     assert!(!shell.read_run(Run::has_disk_conflict));
@@ -2549,12 +2492,7 @@ fn run_lookup_layout() {
             if hidden {
                 shell.press("ctrl-shift-d");
                 shell.expect_unclipped("Roll dice");
-                let window = shell.size();
-                shell.capture(&format!(
-                    "run-lookup-dock__temp-dice__{}x{}",
-                    f32::from(window.width),
-                    f32::from(window.height)
-                ));
+                shell.capture_step("run-lookup-dock__temp-dice");
                 let lines = shell.read_run(Run::log_len);
                 shell.press("enter enter escape");
                 assert_eq!(
@@ -2628,7 +2566,7 @@ fn run_lookup() {
     shell.press("ctrl-a");
     shell.type_text("captain varra");
     assert_eq!(shell.lookup_query(), "captain varra");
-    assert!(shell.shows_text("Creature · Campaign"));
+    shell.expect_words("Creature · Campaign");
     shell.capture("run-lookup__05-found-package-and-campaign-entries__1200x800");
 
     shell.press("escape");
@@ -2646,45 +2584,29 @@ fn run_lookup() {
 
     // With the keyboard outside Lookup, Alt+Left and Alt+Right step the window between the
     // pages, and Lookup keeps its spell.
-    let page = |shell: &mut Shell| shell.page();
-    let spell = |shell: &mut Shell| {
-        shell.read_app(|app| {
-            let crate::lookup::panel_view::Showing::Entry(at) = app.lookup.showing() else {
-                return None;
-            };
-            let index = app.lookup.index()?;
-            Some(index.items.get(at)?.entry.name.clone())
-        })
-    };
-    let beside = spell(&mut shell);
+    let beside = shell.lookup_entry_name();
     assert_eq!(beside.as_deref(), Some("Ashfall"));
     shell.click("Timeline");
     shell.press("alt-left");
     assert_eq!(
-        page(&mut shell),
+        shell.page(),
         crate::Page::Run,
         "Alt+Left returns to the run"
     );
     shell.press("alt-right");
     assert_eq!(
-        page(&mut shell),
+        shell.page(),
         crate::Page::Timeline,
         "Alt+Right on the run steps the window, not Lookup"
     );
     shell.press("alt-left");
-    assert_eq!(page(&mut shell), crate::Page::Run);
-    assert_eq!(spell(&mut shell), beside, "Lookup keeps the spell");
+    assert_eq!(shell.page(), crate::Page::Run);
+    assert_eq!(shell.lookup_entry_name(), beside, "Lookup keeps the spell");
     // Ctrl+K moves the keyboard into the open Lookup; there Alt+Left is Lookup's Back.
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Ctrl+K keeps the open Lookup open");
     shell.press("alt-left");
-    let shown = shell.read_app(|app| {
-        let crate::lookup::panel_view::Showing::Entry(at) = app.lookup.showing() else {
-            return None;
-        };
-        let index = app.lookup.index()?;
-        Some(index.items.get(at)?.entry.name.clone())
-    });
+    let shown = shell.lookup_entry_name();
     assert_eq!(
         shown.as_deref(),
         Some("Captain Varra"),
@@ -2798,7 +2720,7 @@ fn run_lookup() {
     on_run(&mut shell, |run| run.target(target, None));
     for (words, hp) in [("=2", 2), ("+5", 7)] {
         shell.replace_in("Amount", words);
-        assert!(shell.has_text(|text| text.contains("Enter applies Amount.")));
+        shell.expect_contains("Enter applies Amount.");
         shell.press("enter");
         assert_eq!(
             shell.read_run(|run| run.state().participants[target].hp()),
@@ -3079,7 +3001,7 @@ fn run_large_roster() {
         Seed::LargeRosters,
         |shell| {
             open_saved(shell, RUN_20);
-            assert!(shell.shows_text("Printed: AC 13 ·\u{a0}HP 22 (4d8 + 4) ·\u{a0}Init +2"));
+            shell.expect_words("Printed: AC 13 ·\u{a0}HP 22 (4d8 + 4) ·\u{a0}Init +2");
             let (first, second) = shell.read_run(|run| {
                 (
                     run.state().order[0],
@@ -4071,15 +3993,14 @@ fn live_spellbook() {
         );
         capture(&mut shell, "04-prep");
         assert_eq!(shell.read_run(|run| run.page.selected()), mage);
-        shell.click("Close Prep");
-        shell.click("Spells");
+        shell.click_through(&["Close Prep", "Spells"]);
         capture(&mut shell, "05-spells");
         if w == 1200 {
             let tile = shell.expect_unclipped(Query::under("run-reader", "Prestidigitation"));
             crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
             shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
             shell.expect_unclipped("Link card");
-            assert!(shell.shows_text("Components: V, S"));
+            shell.expect_words("Components: V, S");
         }
         shell.click(Query::under("run-reader", "Prestidigitation"));
         shell.expect_no_target("Link card", "the expanded action takes over");
@@ -4162,8 +4083,8 @@ fn live_spellbook() {
                 .text_bounds(|s| s.contains("12d6") && s.contains("DC 17"))
                 .expect("the current cast");
             assert!(card.contains(&summary.center()));
-            assert!(shell.shows_text("Press the name to read the spell."));
-            assert!(shell.shows_text("Printed rules · Level 3"));
+            shell.expect_words("Press the name to read the spell.");
+            shell.expect_words("Printed rules · Level 3");
             capture(&mut shell, "05-bolt-card");
         }
         shell.click(Query::under("run-reader", "Lightning Bolt"));
@@ -4219,8 +4140,7 @@ fn live_spellbook() {
             "selecting a new target retires copied damage"
         );
         shell.click(Query::under("run-reader", "Lightning Bolt"));
-        shell.click("12d6");
-        shell.click("id:run-transfer");
+        shell.click_through(&["12d6", "id:run-transfer"]);
         let total = shell.read_run(|run| run.card_roll().unwrap().total);
         shell.click(&format!("Put {total} in Amount for Archmage"));
         shell.click("12d6");
@@ -4372,9 +4292,9 @@ fn live_spellbook() {
             crate::gui::pages::reader::tests::rest_pointer(&mut shell, knife);
             shell.wait(kit::link_card::WAIT + std::time::Duration::from_millis(50));
             shell.expect_unclipped("Link card");
-            assert!(shell.has_text(|s| s.contains("+15 · 1d10 piercing")));
-            assert!(shell.has_text(|s| s.contains("Hit or miss · DC 23 Dexterity · 3d6 cold")));
-            assert!(shell.shows_text("Components: S"));
+            shell.expect_contains("+15 · 1d10 piercing");
+            shell.expect_contains("Hit or miss · DC 23 Dexterity · 3d6 cold");
+            shell.expect_words("Components: S");
             capture(&mut shell, "12-knife-card");
         }
         shell.click(Query::under("run-reader", "Ice Knife"));

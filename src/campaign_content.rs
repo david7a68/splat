@@ -1527,18 +1527,12 @@ struct PackageWarnings {
 /// A whole package also chooses future additions. Locked entries are available
 /// without being explicit choices, so keep their number separate.
 fn package_count(ticked: usize, required: usize, total: usize, whole: bool) -> String {
-    if whole {
-        return if total == 0 {
-            "Future additions included".to_owned()
-        } else {
-            format!("All chosen · {}", design::count(total, "entry", "entries"))
-        };
-    }
-    if ticked == 0 {
-        return if total == 0 {
-            "None chosen".to_owned()
-        } else {
-            format!("None chosen · {}", design::count(total, "entry", "entries"))
+    if whole || ticked == 0 {
+        let choice = if whole { "All chosen" } else { "None chosen" };
+        return match (whole, total) {
+            (true, 0) => "Future additions included".into(),
+            (false, 0) => choice.into(),
+            _ => format!("{choice} · {}", design::count(total, "entry", "entries")),
         };
     }
     let mut detail = design::outcome::chosen_count(ticked.saturating_sub(required), total, "");
@@ -2298,86 +2292,79 @@ impl CampaignContent {
 
     /// A load that came in: its repairs, its snapshot or its error (`show`'s step).
     fn take_load(&mut self, campaigns: &Campaigns, active: &Campaign) {
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok((mut repairs, result)) => {
-                    self.pending = None;
-                    // A repair can start a fresh read while another editor still holds a
-                    // draft. Keep its original bytes for the checked write, even if a sync
-                    // has since repaired or removed its file.
-                    let mut by_path: std::collections::HashMap<_, _> = repairs
-                        .iter()
-                        .enumerate()
-                        .map(|(at, row)| (row.path.clone(), at))
-                        .collect();
-                    for draft in self.repairs.drain(..).filter(Repair::dirty) {
-                        if let Some(&at) = by_path.get(&draft.path) {
-                            repairs[at] = draft;
-                        } else {
-                            by_path.insert(draft.path.clone(), repairs.len());
-                            repairs.push(draft);
-                        }
-                    }
-                    self.repairs = repairs;
-                    // A partial folder read can omit a repair. Check its own file before
-                    // dropping the only copy of the discarded words.
-                    let campaign = active.id;
-                    end_results(&mut self.results, campaign, |payload| {
-                        let Payload::RepairDiscard { path, baseline, .. } = payload else {
-                            return false;
-                        };
-                        match by_path.get(path) {
-                            Some(&at) => self.repairs[at].baseline.as_str() != baseline,
-                            None => {
-                                FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
-                                    .changed_file()
-                                    .is_some()
-                            }
-                        }
-                    });
-                    self.forget_discard_of_changed_file(
-                        campaign,
-                        result.as_ref().map(|s| &*s.document),
-                    );
-                    match result {
-                        Ok(mut snapshot) => {
-                            self.error = None;
-                            self.uses.loaded(&snapshot);
-                            self.user_pages.clear();
-                            campaigns.remember_campaign_document(&snapshot.document);
-                            let saved = snapshot.document.choices.base().clone();
-                            if self.saved_selections != saved {
-                                end_results(&mut self.results, campaign, |payload| {
-                                    matches!(payload, Payload::Package { .. })
-                                });
-                            }
-                            self.forget_changed_removal(&snapshot.document);
-                            if let Some(previous) = self.snapshot.take()
-                                && previous.document.changed()
-                            {
-                                let before = previous
-                                    .conflicting_choices
-                                    .unwrap_or_else(|| std::mem::take(&mut self.saved_selections));
-                                let choices = previous.document.ordered();
-                                snapshot.conflicting_choices =
-                                    (before != saved && choices != *saved).then_some(before);
-                                snapshot.document.replace(&snapshot.catalogue, choices);
-                            }
-                            self.saved_selections = saved;
-                            if self.module.is_none() {
-                                self.dependencies = true;
-                            }
-                            self.snapshot = Some(snapshot);
-                        }
-                        Err(e) => self.error = Some(e),
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.error = Some("Loading stopped. Try again.".into());
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
+        let (mut repairs, result) = match self.pending.as_ref().map(|rx| rx.try_recv()) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.pending = None;
+                self.error = Some("Loading stopped. Try again.".into());
+                return;
             }
+            Some(Ok(loaded)) => loaded,
+        };
+        self.pending = None;
+        // A repair can start a fresh read while another editor still holds a
+        // draft. Keep its original bytes for the checked write, even if a sync
+        // has since repaired or removed its file.
+        let mut by_path: std::collections::HashMap<_, _> = repairs
+            .iter()
+            .enumerate()
+            .map(|(at, row)| (row.path.clone(), at))
+            .collect();
+        for draft in self.repairs.drain(..).filter(Repair::dirty) {
+            if let Some(&at) = by_path.get(&draft.path) {
+                repairs[at] = draft;
+            } else {
+                by_path.insert(draft.path.clone(), repairs.len());
+                repairs.push(draft);
+            }
+        }
+        self.repairs = repairs;
+        // A partial folder read can omit a repair. Check its own file before
+        // dropping the only copy of the discarded words.
+        let campaign = active.id;
+        end_results(&mut self.results, campaign, |payload| {
+            let Payload::RepairDiscard { path, baseline, .. } = payload else {
+                return false;
+            };
+            match by_path.get(path) {
+                Some(&at) => self.repairs[at].baseline.as_str() != baseline,
+                None => FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
+                    .changed_file()
+                    .is_some(),
+            }
+        });
+        self.forget_discard_of_changed_file(campaign, result.as_ref().map(|s| &*s.document));
+        match result {
+            Ok(mut snapshot) => {
+                self.error = None;
+                self.uses.loaded(&snapshot);
+                self.user_pages.clear();
+                campaigns.remember_campaign_document(&snapshot.document);
+                let saved = snapshot.document.choices.base().clone();
+                if self.saved_selections != saved {
+                    end_results(&mut self.results, campaign, |payload| {
+                        matches!(payload, Payload::Package { .. })
+                    });
+                }
+                self.forget_changed_removal(&snapshot.document);
+                if let Some(previous) = self.snapshot.take()
+                    && previous.document.changed()
+                {
+                    let before = previous
+                        .conflicting_choices
+                        .unwrap_or_else(|| std::mem::take(&mut self.saved_selections));
+                    let choices = previous.document.ordered();
+                    snapshot.conflicting_choices =
+                        (before != saved && choices != *saved).then_some(before);
+                    snapshot.document.replace(&snapshot.catalogue, choices);
+                }
+                self.saved_selections = saved;
+                if self.module.is_none() {
+                    self.dependencies = true;
+                }
+                self.snapshot = Some(snapshot);
+            }
+            Err(e) => self.error = Some(e),
         }
     }
 
@@ -2598,16 +2585,11 @@ impl CampaignContent {
                 } else {
                     write.undo().map(|_| ())
                 };
-                match result {
-                    Ok(()) => {
-                        self.manifest_changed();
-                        return Ok(());
-                    }
-                    Err(error) => {
-                        self.fail(Cause::Failed, undo_failed(&error));
-                        return Err(());
-                    }
+                if let Err(error) = result {
+                    return self.reject_undo(&error);
                 }
+                self.manifest_changed();
+                return Ok(());
             }
             Payload::Recovered { module, previous } => {
                 // Keep the result until the settings write succeeds.
@@ -2629,8 +2611,7 @@ impl CampaignContent {
                     FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
                         .verify(FileAction::Edit(path))
                 {
-                    self.fail(Cause::Failed, undo_failed(&error));
-                    return Err(());
+                    return self.reject_undo(&error);
                 }
                 let Some(repair) = self.repairs.iter_mut().find(|r| &r.path == path) else {
                     self.fail(Cause::Failed, format!("Reload {path} before undoing."));
@@ -2659,8 +2640,7 @@ impl CampaignContent {
                 if let Err(error) = FileState::read(file, baseline.as_deref().map(str::as_bytes))
                     .verify(FileAction::Write)
                 {
-                    self.fail(Cause::Failed, undo_failed(&error));
-                    return Err(());
+                    return self.reject_undo(&error);
                 }
                 let snapshot = self.snapshot_for_undo()?;
                 snapshot
@@ -2678,16 +2658,11 @@ impl CampaignContent {
                     );
                     return Err(());
                 }
-                match document.save(&snapshot.catalogue, removed.before.clone()) {
-                    Ok(()) => {
-                        self.saved_selections = document.choices.base().clone();
-                        self.wrote_choices();
-                    }
-                    Err(error) => {
-                        self.fail(Cause::Failed, undo_failed(&error));
-                        return Err(());
-                    }
+                if let Err(error) = document.save(&snapshot.catalogue, removed.before.clone()) {
+                    return self.reject_undo(&error);
                 }
+                self.saved_selections = document.choices.base().clone();
+                self.wrote_choices();
             }
             Payload::Applied(report) => {
                 // Its Undo is locked while an Apply or another Undo writes.
@@ -2701,6 +2676,11 @@ impl CampaignContent {
         // The Undo worked: a newer answer than any failure before it, also its own failed try.
         self.answer = None;
         Ok(())
+    }
+
+    fn reject_undo(&mut self, error: &str) -> Result<(), ()> {
+        self.fail(Cause::Failed, undo_failed(error));
+        Err(())
     }
 
     /// How often the page prepared a package removal's words.

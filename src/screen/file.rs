@@ -19,9 +19,7 @@
 //! Tiles hold geometry and ordered tabs. A tab holds its kind and settings. Unknown fields
 //! survive a checked write, including the content of a tab this Splat cannot show.
 use super::grid::Refused;
-use super::{
-    CannotShow, Change, Grid, GridId, Kind, Place, Screen, Tabs, Tile, TileId, Unreadable,
-};
+use super::{Change, Grid, GridId, Kind, Place, Screen, Tabs, Tile, TileId, Unreadable};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
@@ -177,7 +175,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
                 .ok_or_else(|| fault("has an invalid position or size."))?;
             let mut has_lookup = laid.has_lookup();
             let tabs = Tabs::from_fields(tile.tabs.into_iter().map(|tab| {
-                let (kind, extra) = read_kind(tab.fields, &mut has_lookup);
+                let (kind, extra) = Kind::read(tab.fields, &mut has_lookup);
                 (tab.id, kind, extra)
             }))
             .map_err(|why| fault(&why))?;
@@ -196,16 +194,6 @@ pub(super) fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let mut screen = Screen::new(grids);
     screen.extra = file.extra;
     Ok(screen)
-}
-
-fn read_kind(fields: Map<String, Value>, has_lookup: &mut bool) -> (Kind, Map<String, Value>) {
-    if fields.get("kind").and_then(Value::as_str) == Some("lookup") {
-        if *has_lookup {
-            return (Kind::kept(fields, CannotShow::SecondLookup), Map::new());
-        }
-        *has_lookup = true;
-    }
-    Kind::read(fields)
 }
 
 #[derive(Serialize)]

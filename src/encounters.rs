@@ -1078,6 +1078,36 @@ impl Draft {
         let source = format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
         );
+        Self::from_source(id, source, name, Setup::default(), String::new())
+    }
+
+    fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
+        let entry = Entry::parse(path, &text)?;
+        if entry.kind != "encounter" {
+            return Err("Select an encounter note.".into());
+        }
+        let setup: Setup = serde_yaml_ng::from_value(entry.fields["splat_encounter"].clone())
+            .map_err(|e| format!("This encounter needs repair in Library → Campaign only: {e}"))?;
+        let prose = splat::content::list_formats::prose(&entry);
+        Ok(Self {
+            path: path.into(),
+            origin: design::save_row::DraftOrigin::Saved,
+            baseline: Some(text.clone()),
+            flags: entry.flags.clone(),
+            groups_read: false,
+            ..Self::from_source(entry.id, text, entry.name.clone(), setup, prose)
+        })
+    }
+
+    fn from_source(id: Uuid, source: String, name: String, setup: Setup, prose: String) -> Self {
+        let loot_before = splat::content::loot::heading_after(&prose);
+        let list::Notes {
+            body,
+            loot,
+            loot_owned,
+        } = list::notes_and_loot(prose);
         Self {
             recovery: Default::default(),
             id,
@@ -1085,17 +1115,17 @@ impl Draft {
             origin: design::save_row::DraftOrigin::New,
             baseline: None,
             source,
-            name: name.clone(),
-            saved_name: name,
-            setup: Setup::default(),
-            body: NoteBody::new(""),
-            saved_setup: Setup::default(),
-            saved_body: Revised::default(),
+            saved_name: name.clone(),
+            name,
+            saved_setup: setup.clone(),
+            setup,
+            saved_body: Revised::new(body.clone()),
             same_body: KeptCompare::default(),
-            loot: Vec::new(),
-            saved_loot: Vec::new(),
-            loot_owned: true,
-            loot_before: None,
+            body: NoteBody::new(&body),
+            saved_loot: loot.clone(),
+            loot,
+            loot_owned,
+            loot_before,
             flags: Vec::new(),
             groups: Vec::new(),
             deleted_groups: Vec::new(),
@@ -1112,57 +1142,6 @@ impl Draft {
             results_ended: false,
             results_key: results_key::ResultsKey::new(),
         }
-    }
-    fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?)
-            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-        let entry = Entry::parse(path, &text)?;
-        if entry.kind != "encounter" {
-            return Err("Select an encounter note.".into());
-        }
-        let setup: Setup = serde_yaml_ng::from_value(entry.fields["splat_encounter"].clone())
-            .map_err(|e| format!("This encounter needs repair in Library → Campaign only: {e}"))?;
-        let prose = splat::content::list_formats::prose(&entry);
-        let loot_before = splat::content::loot::heading_after(&prose);
-        let list::Notes {
-            body,
-            loot,
-            loot_owned,
-        } = list::notes_and_loot(prose);
-        Ok(Self {
-            recovery: Default::default(),
-            id: entry.id,
-            path: path.into(),
-            origin: design::save_row::DraftOrigin::Saved,
-            baseline: Some(text.clone()),
-            source: text,
-            saved_name: entry.name.clone(),
-            name: entry.name.clone(),
-            saved_setup: setup.clone(),
-            setup,
-            saved_body: Revised::new(body.clone()),
-            same_body: KeptCompare::default(),
-            body: NoteBody::new(&body),
-            saved_loot: loot.clone(),
-            loot,
-            loot_owned,
-            loot_before,
-            flags: entry.flags.clone(),
-            groups: Vec::new(),
-            deleted_groups: Vec::new(),
-            pending_move: None,
-            groups_read: false,
-            group_faults: Vec::new(),
-            add_to: None,
-            focus_group: None,
-            reveal_added: None,
-            groups_written: false,
-            new_results: Vec::new(),
-            added_sides: Mapping::new(),
-            drop_refusal: None,
-            results_ended: false,
-            results_key: results_key::ResultsKey::new(),
-        })
     }
     /// Whether the text is the saved text: compared once per pair of revisions.
     fn body_saved(&self) -> bool {
@@ -1831,7 +1810,7 @@ enum CreatureStep {
 }
 
 /// What the DM can change on a creature, as they typed it.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct CreatureFields {
     name: String,
     hp: String,
@@ -1936,14 +1915,7 @@ impl CreatureEditor {
     /// A creature the DM makes up beside the roster: no file yet, its name to type first.
     fn made_up() -> Self {
         let id = Uuid::new_v4();
-        let fields = CreatureFields {
-            name: String::new(),
-            hp: String::new(),
-            armor_class: String::new(),
-            initiative: String::new(),
-            cr: String::new(),
-            body: TextDraft::default(),
-        };
+        let fields = CreatureFields::default();
         Self {
             recovery: Default::default(),
             origin: design::save_row::DraftOrigin::New,
@@ -4251,22 +4223,10 @@ impl design::results::Kept for MemberMark {
 /// What the saved runs say that a kept result reads (`timeline::fights_that_keep_hp`: which
 /// fights keep their saved HP): which read of the run list it is, and the open run's own facts
 /// over it (its id, and whether it is running). Its revision changes when either changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RunFacts {
     listed: Option<crate::design::memo::Revision>,
     open: Option<(Uuid, bool)>,
-}
-
-/// [`RunFacts`] with its revision, kept by the page.
-struct RunFactsRevised(crate::design::memo::Revised<RunFacts>);
-
-impl Default for RunFactsRevised {
-    fn default() -> Self {
-        Self(crate::design::memo::Revised::new(RunFacts {
-            listed: None,
-            open: None,
-        }))
-    }
 }
 
 /// The Session plan's fights and groups, shared, not copied (`Encounters::plan_kept`).
@@ -4313,7 +4273,7 @@ pub struct Encounters {
     row_focus: Option<String>,
     /// The saved-run facts that the Session plan's and the Timeline's Add results read, with
     /// their revision (`saved_runs_revision`). Noted at the end of each `poll`.
-    run_facts: RunFactsRevised,
+    run_facts: Revised<RunFacts>,
     /// The snapshot that `plan_fights` lists, as its revision: a new read or a save of an
     /// encounter makes a new snapshot revision, and so a new revision here.
     plan_fights_read: crate::design::memo::Revised<Option<Uuid>>,
@@ -6297,7 +6257,7 @@ impl Encounters {
     /// saved HP keys its words by it (`sessions::page::Plan::saved_runs_revision`, the Timeline's
     /// `set_saved_runs`).
     pub fn saved_runs_revision(&self) -> crate::design::memo::Revision {
-        self.run_facts.0.revision()
+        self.run_facts.revision()
     }
 
     /// Note the saved-run facts: a revision and the open run's id and running flag, constant
@@ -6313,7 +6273,7 @@ impl Encounters {
                 .as_ref()
                 .map(crate::encounter_run::Run::keeps_saved_hp),
         };
-        self.run_facts.0.set(facts);
+        self.run_facts.set(facts);
     }
 
     /// The one install of the window's open run: from now on it holds its file
@@ -8933,6 +8893,23 @@ mod tests {
     )]
     use super::*;
     use crate::encounters::model::Roster;
+
+    // The campaign owns the draft's kept results.
+    pub(super) fn editor_with_draft(active: &Campaign, draft: Draft) -> Encounters {
+        Encounters {
+            active: Some(active.clone()),
+            draft: Some(draft),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn loaded_editor(active: &Campaign, draft: Draft) -> Encounters {
+        Encounters {
+            snapshot: Some(Snapshot::load(active, &[]).unwrap()),
+            ..editor_with_draft(active, draft)
+        }
+    }
+
     /// A read made now (after a save, or `refresh_now`) ends the older read still in flight, so
     /// that read's result cannot land later and put back the campaign as it was before.
     #[test]
@@ -9033,11 +9010,7 @@ mod tests {
             false,
         );
         draft.save(active, &[]).unwrap();
-        let editor = Encounters {
-            active: Some(active.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let editor = editor_with_draft(active, draft);
         let mut run = editor.start_run(active, &[]).unwrap();
         for index in 0..run.state().participants.len() {
             run.apply(crate::encounter_run::Command::Initiative(index, Some(10)))
@@ -11716,12 +11689,7 @@ mod tests {
             .overrides
             .insert("note".into(), "Limp".into());
         d.groups.push(GroupDraft::for_encounter(d.id));
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            draft: Some(d),
-            ..Default::default()
-        };
+        let mut page = loaded_editor(&campaign, d);
         page.edit_group_at(model::GroupAt::Owned(0), |group| {
             group.notes("Arrive on turn two")
         });
@@ -11820,13 +11788,7 @@ mod tests {
         assert!(draft.save(&campaign, &[]).is_err());
         assert!(draft.recovery.file_gone());
         let name = draft.name.clone();
-        let mut editor = Encounters {
-            // The kept results are the campaign's (`KeptOwner`).
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            ..Default::default()
-        };
+        let mut editor = loaded_editor(&campaign, draft);
         let ctx = StateContext::new();
         let view = editor.encounter_disk().expect("the gone file's conflict");
         assert!(view.disk.is_none());
@@ -11943,11 +11905,7 @@ mod tests {
         let id = creature(dir.path(), "Hero", true);
         let mut draft = Draft::new();
         draft.add(id, true);
-        let mut editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&campaign, draft);
         assert!(editor.start_run(&campaign, &[]).is_err());
         // A party row brings its one character, whatever its Count says (`RowCount::brings`).
         editor.draft.as_mut().unwrap().setup.roster[0].count = RowCount::new(2);
@@ -12298,11 +12256,7 @@ mod tests {
             );
         }
         // A fault found when the fight starts names the row too.
-        let mut editor = Encounters {
-            active: Some(active.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&active, draft);
         editor.draft.as_mut().unwrap().setup.roster[1]
             .extra
             .insert("initial_presence".into(), Value::from("maybe"));
@@ -12441,11 +12395,7 @@ mod tests {
         draft.add(wolf, false);
         draft.save(&campaign, &[]).unwrap();
         let template = draft.path.clone();
-        let mut editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&campaign, draft);
         let ended = editor.start_run(&campaign, &[]).unwrap();
         let path = ended.path().unwrap().to_path_buf();
         let mut saved: serde_json::Value =
@@ -12735,11 +12685,7 @@ mod tests {
         let mut draft = Draft::new();
         draft.add(stat_creature(dir.path(), "Wolf", 20), false);
         draft.save(&campaign, &[]).unwrap();
-        let mut editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&campaign, draft);
         let run = editor.start_run(&campaign, &[]).unwrap();
         let folder = run.path().unwrap().parent().unwrap().to_owned();
         drop(run);
@@ -12821,11 +12767,7 @@ mod tests {
         let mut draft = Draft::new();
         draft.add(wolf, false);
         draft.save(&campaign, &[]).unwrap();
-        let mut editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&campaign, draft);
         let run = editor.start_run(&campaign, &[]).unwrap();
         let path = run.path().unwrap().to_path_buf();
         editor.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
@@ -12915,12 +12857,7 @@ mod tests {
         settings.rules.initiative.grouping = Grouping::Individual;
         let document = CampaignDocument::load(&campaign).unwrap();
         settings.save(&campaign, &document.text).unwrap();
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(Draft::new()),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            ..Default::default()
-        };
+        let mut page = loaded_editor(&campaign, Draft::new());
         page.add_result(Roster::Encounter, guard);
         page.add_result(Roster::Encounter, guard);
         let draft = page.draft.as_mut().unwrap();
@@ -12975,11 +12912,7 @@ mod tests {
                 .unwrap()
                 .contains("| Side | Count | Creature | Name | Changes | Note |")
         );
-        let editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(reopened),
-            ..Default::default()
-        };
+        let editor = editor_with_draft(&campaign, reopened);
         let mut run = editor.start_run(&campaign, &[]).unwrap();
         let rolls = run.individual_roll_keys();
         let apart: BTreeSet<&String> = rolls.iter().collect();
@@ -13153,11 +13086,7 @@ mod tests {
             Draft::open(dir.path(), &d.path).unwrap().setup.sides["rivals"]["hostile_to"],
             yaml("[enemies]")
         );
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(Draft::open(&campaign.path, &d.path).unwrap()),
-            ..Default::default()
-        };
+        let mut page = editor_with_draft(&campaign, Draft::open(&campaign.path, &d.path).unwrap());
         let mut run = page.start_run(&campaign, &[]).unwrap();
         run.apply(crate::encounter_run::Command::Initiative(0, Some(10)))
             .unwrap();
@@ -13340,11 +13269,7 @@ mod tests {
         );
         d.setup.roster.truncate(1);
         slot_override(&mut d, 0, "{side: party}");
-        let editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(Draft::open(dir.path(), &d.path).unwrap()),
-            ..Default::default()
-        };
+        let editor = editor_with_draft(&campaign, Draft::open(dir.path(), &d.path).unwrap());
         assert!(editor.start_run(&campaign, &[]).is_ok());
     }
     #[test]
@@ -13445,11 +13370,7 @@ mod tests {
             slot.initial.insert("hp".into(), 7.into());
         }
         draft.save(&campaign, &[]).unwrap();
-        let mut editor = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut editor = editor_with_draft(&campaign, draft);
         let run = editor.start_run(&campaign, &[]).unwrap();
         assert!(run.keeps_party_synced());
         assert_eq!(

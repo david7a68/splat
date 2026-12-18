@@ -81,11 +81,12 @@ mod schema_tests;
 mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(try_from = "EntryWire")]
+#[serde(try_from = "Arc<EntryData>")]
 pub struct Entry(Arc<EntryData>);
 
 /// All views of a parsed note share one record. Editing a view gives it a private copy.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename(deserialize = "EntryWire"))]
 pub struct EntryData {
     pub path: String,
     pub id: Uuid,
@@ -95,7 +96,7 @@ pub struct EntryData {
     pub fields: Fields,
     pub body: SharedText,
     /// Physical source line of the body, for flags resolved after all notes load.
-    #[serde(skip)]
+    #[serde(skip, default = "first_line")]
     pub body_line: usize,
     pub inventory: Vec<InventoryRow>,
     pub inventory_containers: Vec<String>,
@@ -123,41 +124,25 @@ impl std::ops::DerefMut for Entry {
     }
 }
 
-// Saved runs contain parsed entry copies. They obey the same schema boundary as notes.
-#[derive(Deserialize)]
-struct EntryWire {
-    path: String,
-    id: Uuid,
-    key: Option<String>,
-    name: String,
-    kind: String,
-    fields: Fields,
-    body: SharedText,
-    inventory: Vec<InventoryRow>,
-    inventory_containers: Vec<String>,
-    #[serde(default)]
-    flags: Vec<layout::Flag>,
+// A saved run carries the body without the frontmatter.
+fn first_line() -> usize {
+    1
 }
-impl TryFrom<EntryWire> for Entry {
+
+fn check_schema(fields: &Mapping) -> Result<(), String> {
+    match fields.get("splat_schema").and_then(Value::as_u64) {
+        Some(2) => Ok(()),
+        _ => Err("Unsupported content schema; expected 2".into()),
+    }
+}
+
+// Saved runs contain parsed entry copies. They obey the same schema boundary as notes.
+impl TryFrom<Arc<EntryData>> for Entry {
     type Error = String;
-    fn try_from(wire: EntryWire) -> Result<Self, String> {
-        match wire.fields.get("splat_schema").and_then(Value::as_u64) {
-            Some(2) => {}
-            _ => return Err("Unsupported content schema; expected 2".into()),
-        }
-        let entry = Self::from(EntryData {
-            path: wire.path,
-            id: wire.id,
-            key: wire.key,
-            name: wire.name,
-            kind: wire.kind,
-            fields: wire.fields,
-            body: wire.body,
-            body_line: 1,
-            inventory: wire.inventory,
-            inventory_containers: wire.inventory_containers,
-            flags: wire.flags,
-        });
+
+    fn try_from(data: Arc<EntryData>) -> Result<Self, String> {
+        check_schema(&data.fields)?;
+        let entry = Self(data);
         entry.validate_shape()?;
         Ok(entry)
     }
@@ -203,11 +188,16 @@ pub struct Report {
     pub limitations: Vec<String>,
 }
 
-fn field<'a>(map: &'a Mapping, name: &str) -> Option<&'a Value> {
-    map.get(Value::String(name.into()))
+fn sequence<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_sequence)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
+
 fn string<'a>(map: &'a Mapping, name: &str) -> Result<&'a str, String> {
-    field(map, name)
+    map.get(name)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{name} must be a string"))
 }
@@ -278,7 +268,7 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
     if required_field(&kind).is_none() {
         return Err(format!("Unknown kind {kind}"));
     }
-    let key = match field(fields, "splat_key") {
+    let key = match fields.get("splat_key") {
         Some(v) => {
             let k = v.as_str().ok_or("splat_key must be a string")?;
             if !resource_key(k) {
@@ -358,7 +348,7 @@ impl FileId {
 pub fn file_id(text: &str) -> FileId {
     let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
     if let Ok(front) = front(text) {
-        return match field(&front.fields, "splat_id") {
+        return match front.fields.get("splat_id") {
             None => FileId::NoId,
             Some(value) => value
                 .as_str()
@@ -461,14 +451,7 @@ impl Entry {
             end,
         } = front(text).map_err(Failed::unknown)?;
         let rest = &text["---\n".len()..];
-        match fields.get("splat_schema").and_then(Value::as_u64) {
-            Some(2) => {}
-            _ => {
-                return Err(Failed::unknown(
-                    "Unsupported content schema; expected 2".into(),
-                ));
-            }
-        }
+        check_schema(&fields).map_err(Failed::unknown)?;
         let Identity {
             id,
             name,
@@ -558,13 +541,16 @@ impl Entry {
     }
     pub fn category(&self) -> &str {
         self.reference_metadata()
-            .and_then(|m| field(m, "category"))
+            .and_then(|m| m.get("category"))
             .and_then(Value::as_str)
             .unwrap_or(&self.kind)
     }
     fn validate_shape(&self) -> Result<(), String> {
         if let Some(name) = required_field(&self.kind) {
-            let value = field(&self.fields, name).ok_or_else(|| format!("Missing {name}"))?;
+            let value = self
+                .fields
+                .get(name)
+                .ok_or_else(|| format!("Missing {name}"))?;
             if name == "splat_namespace" {
                 let ns = value.as_str().ok_or("splat_namespace must be a string")?;
                 if !resource_key(&format!("{ns}:entry")) {
@@ -575,7 +561,9 @@ impl Entry {
             }
         }
         if self.kind == "encounter"
-            && let Some(roster) = field(&self.fields, "splat_encounter")
+            && let Some(roster) = self
+                .fields
+                .get("splat_encounter")
                 .and_then(|encounter| encounter.get("roster"))
                 .and_then(Value::as_sequence)
         {
@@ -596,7 +584,7 @@ impl Entry {
                 .ok_or("splat_reference must be a mapping")?;
             string(meta, "source")?;
             string(meta, "category")?;
-            if field(meta, "executable").and_then(Value::as_bool) != Some(false) {
+            if meta.get("executable").and_then(Value::as_bool) != Some(false) {
                 return Err("Reference notes must explicitly be non-executable".into());
             }
         }
@@ -615,17 +603,17 @@ impl Entry {
                 ));
             }
         }
-        if let Some(stats) = field(&self.fields, "splat_stats") {
+        if let Some(stats) = self.fields.get("splat_stats") {
             for (key, value) in stats.as_mapping().ok_or("splat_stats must be a mapping")? {
                 let stat = value
                     .as_mapping()
                     .ok_or("Stat definition must be a mapping")?;
-                if field(stat, "value").is_some() == field(stat, "derive").is_some() {
+                if stat.contains_key("value") == stat.contains_key("derive") {
                     return Err(format!("Stat {key:?} requires exactly one of value/derive"));
                 }
             }
         }
-        if let Some(resources) = field(&self.fields, "splat_resources") {
+        if let Some(resources) = self.fields.get("splat_resources") {
             for (key, value) in resources
                 .as_mapping()
                 .ok_or("splat_resources must be a mapping")?
@@ -635,12 +623,12 @@ impl Entry {
                     return Err(format!("Invalid pool key {key}"));
                 }
                 let pool = value.as_mapping().ok_or("Pool must be a mapping")?;
-                let max = field(pool, "max").ok_or("Pool requires max")?;
+                let max = pool.get("max").ok_or("Pool requires max")?;
                 if !max.is_mapping() && max.as_u64().is_none() {
                     return Err(format!("Invalid pool maximum {key}"));
                 }
-                if let Some(max) = field(pool, "max").and_then(Value::as_u64)
-                    && let Some(initial) = field(pool, "initial")
+                if let Some(max) = max.as_u64()
+                    && let Some(initial) = pool.get("initial")
                     && initial.as_u64().is_none_or(|i| i > max)
                 {
                     return Err(format!("Invalid initial pool amount {key}"));
@@ -648,7 +636,7 @@ impl Entry {
             }
         }
         for name in ["splat_actions", "splat_effects", "splat_budgets"] {
-            if let Some(value) = field(&self.fields, name) {
+            if let Some(value) = self.fields.get(name) {
                 for key in value
                     .as_mapping()
                     .ok_or_else(|| format!("{name} must be a mapping"))?
@@ -826,8 +814,8 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
                         .is_some_and(|s| ["id", "key", "link"].contains(&s))
                 })
             {
-                let id = field(map, "id");
-                let key = field(map, "key");
+                let id = map.get("id");
+                let key = map.get("key");
                 if id.is_some() && key.is_some() {
                     return Err("Reference has both id and key".into());
                 }
@@ -843,7 +831,7 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
                 } else {
                     return Err("Reference requires id or key".into());
                 }
-                if let Some(link) = field(map, "link")
+                if let Some(link) = map.get("link")
                     && !link.is_string()
                 {
                     return Err("Reference link must be string".into());
@@ -934,6 +922,15 @@ fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
     Ok(result)
 }
 
+impl Report {
+    fn error(&mut self, entry: &Entry, message: String) {
+        self.errors.push(Diagnostic {
+            path: entry.path.clone(),
+            message,
+        });
+    }
+}
+
 pub fn validate(entries: &[Entry]) -> Report {
     validate_all(&entries.iter().collect::<Vec<_>>())
 }
@@ -955,25 +952,11 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             .as_ref()
             .is_some_and(|key| keys.insert(key.clone(), e).is_some());
         validate_identity(e, later_id, later_key, &mut report);
-        let mut error = |path: &str, message: String| {
-            report.errors.push(Diagnostic {
-                path: path.into(),
-                message,
-            })
-        };
-        if ["package", "campaign"].contains(&e.kind.as_str()) {
-            match e
-                .fields
-                .get("splat_namespace")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "splat_namespace must be a string".to_owned())
-            {
-                Ok(ns) => {
-                    if !namespaces.insert(ns) {
-                        error(&e.path, format!("Duplicate namespace {ns}"))
-                    }
-                }
-                Err(msg) => error(&e.path, msg),
+        if matches!(e.kind.as_str(), "package" | "campaign") {
+            match e.fields.get("splat_namespace").and_then(Value::as_str) {
+                Some(ns) if namespaces.insert(ns) => {}
+                Some(ns) => report.error(e, format!("Duplicate namespace {ns}")),
+                None => report.error(e, "splat_namespace must be a string".into()),
             }
         }
     }
@@ -989,16 +972,10 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
 /// A duplicate is reported on each file after the first, in catalogue order.
 pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report: &mut Report) {
     if later_id {
-        report.errors.push(Diagnostic {
-            path: entry.path.clone(),
-            message: format!("Duplicate UUID {}", entry.id),
-        });
+        report.error(entry, format!("Duplicate UUID {}", entry.id));
     }
     if later_key && let Some(key) = &entry.key {
-        report.errors.push(Diagnostic {
-            path: entry.path.clone(),
-            message: format!("Duplicate key {key}"),
-        });
+        report.error(entry, format!("Duplicate key {key}"));
     }
 }
 
@@ -1026,15 +1003,12 @@ fn check_fields(fields: &Mapping) -> FieldChecks {
             required_fields.swap_remove(at);
         }
     }
-    if let Some(origin) = field(fields, "splat_origin")
-        && let Err(msg) = references(origin, &mut Vec::new())
-    {
-        checks.errors.push(msg);
-    }
-    if let Some(optional) = field(fields, "splat_optional")
-        && let Err(msg) = references(optional, &mut Vec::new())
-    {
-        checks.errors.push(msg);
+    for key in ["splat_origin", "splat_optional"] {
+        if let Some(value) = fields.get(key)
+            && let Err(msg) = references(value, &mut Vec::new())
+        {
+            checks.errors.push(msg);
+        }
     }
     // The fields are named splat_*, so the top level is never a reference itself.
     if let Err(msg) = required_fields
@@ -1053,16 +1027,18 @@ pub fn validate_contents<'a>(
     resolve: impl Fn(&Reference) -> Option<&'a Entry>,
     report: &mut Report,
 ) {
-    let mut error = |path: &str, message: String| {
-        report.errors.push(Diagnostic {
-            path: path.into(),
-            message,
-        })
+    let has_containment = |entry: &Entry| {
+        entry
+            .fields
+            .get("splat_item")
+            .and_then(Value::as_mapping)
+            .is_some_and(|item| item.contains_key("containment"))
     };
     for &e in entries {
+        let mut error = |message| report.error(e, message);
         let checks = e.fields.validation();
         for message in &checks.errors {
-            error(&e.path, message.clone());
+            error(message.clone());
         }
         for r in checks
             .targets
@@ -1070,7 +1046,7 @@ pub fn validate_contents<'a>(
             .chain(e.inventory.iter().map(|row| &row.item))
         {
             if resolve(r).is_none() {
-                error(&e.path, format!("Unresolved reference {r:?}"))
+                error(format!("Unresolved reference {r:?}"))
             }
         }
         if e.kind == "encounter_group"
@@ -1078,19 +1054,18 @@ pub fn validate_contents<'a>(
         {
             for member in &group.members {
                 if resolve(&member.creature).is_some_and(|entry| entry.kind != "creature") {
-                    error(
-                        &e.path,
-                        format!("{} must reference a creature entry", member.creature),
-                    );
+                    error(format!(
+                        "{} must reference a creature entry",
+                        member.creature
+                    ));
                 }
             }
             if let Some(owner) = group.encounter
                 && resolve(&Reference::Id(owner)).is_some_and(|entry| entry.kind != "encounter")
             {
-                error(
-                    &e.path,
-                    format!("A group’s encounter {owner} must reference an encounter entry"),
-                );
+                error(format!(
+                    "A group’s encounter {owner} must reference an encounter entry"
+                ));
             }
         }
         if let Some(character) = e.fields.get("splat_character") {
@@ -1100,123 +1075,99 @@ pub fn validate_contents<'a>(
                         if resolve(&Reference::Id(spell.entry.id))
                             .is_some_and(|e| e.kind != "spell")
                         {
-                            error(
-                                &e.path,
-                                format!("{} must reference a spell entry", spell.name),
-                            );
+                            error(format!("{} must reference a spell entry", spell.name));
                         }
                     }
                 }
-                Err(message) => error(&e.path, message.to_string()),
+                Err(message) => error(message.to_string()),
             }
         }
         for row in &e.inventory {
             if let Some(item) = resolve(&row.item) {
                 if !["item", "container"].contains(&item.kind.as_str()) {
-                    error(
-                        &e.path,
-                        format!("Inventory {} must reference item or container", row.key),
-                    )
+                    error(format!(
+                        "Inventory {} must reference item or container",
+                        row.key
+                    ))
                 }
                 if item.kind == "container" && row.quantity != 1 {
-                    error(
-                        &e.path,
-                        "Container setup placements require quantity one".into(),
-                    )
+                    error("Container setup placements require quantity one".into())
                 }
                 if e.inventory_containers.contains(&row.key) {
                     if row.quantity != 1 {
-                        error(&e.path, "Populated containers require quantity one".into())
+                        error("Populated containers require quantity one".into())
                     }
                     if item.kind == "container" {
-                        error(
-                            &e.path,
-                            "Referenced setup and local contents cannot merge".into(),
-                        )
+                        error("Referenced setup and local contents cannot merge".into())
                     }
-                    if item
-                        .fields
-                        .get("splat_item")
-                        .and_then(Value::as_mapping)
-                        .and_then(|m| field(m, "containment"))
-                        .is_none()
-                    {
-                        error(&e.path, format!("{} is not a container item", row.key))
+                    if !has_containment(item) {
+                        error(format!("{} is not a container item", row.key))
                     }
                 }
             }
         }
-        if let Some(details) = e.fields.get("splat_inventory_details") {
-            if let Some(details) = details.as_mapping() {
-                for (key, detail) in details {
-                    let Some(row) = key
-                        .as_str()
-                        .and_then(|key| e.inventory.iter().find(|r| r.key == key))
-                    else {
-                        error(
-                            &e.path,
-                            format!("Inventory details name unknown row {key:?}"),
-                        );
-                        continue;
-                    };
-                    let Some(detail) = detail.as_mapping() else {
-                        error(&e.path, "Inventory details must be a mapping".into());
-                        continue;
-                    };
-                    let Some(resources) = field(detail, "resources") else {
-                        continue;
-                    };
-                    let Some(resources) = resources.as_mapping() else {
-                        error(&e.path, "Item resource amounts must be a mapping".into());
-                        continue;
-                    };
-                    if row.quantity != 1 {
-                        error(
-                            &e.path,
-                            format!("Per-item resources require quantity one: {}", row.key),
-                        );
-                    }
-                    let Some(mut item) = resolve(&row.item) else {
-                        continue;
-                    };
-                    if item.kind == "container" {
-                        let mut underlying = Vec::new();
-                        if let Some(value) = item.fields.get("splat_item") {
-                            let _ = references(value, &mut underlying);
-                        }
-                        let Some(definition) = underlying.first().and_then(&resolve) else {
-                            continue;
-                        };
-                        item = definition;
-                    }
-                    let pools = item
-                        .fields
-                        .get("splat_resources")
-                        .and_then(Value::as_mapping);
-                    for (pool, amount) in resources {
-                        let definition =
-                            pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
-                        match definition {
-                            None => {
-                                error(&e.path, format!("Unknown item pool {}.{pool:?}", row.key))
-                            }
-                            Some(definition) => {
-                                let max = field(definition, "max").and_then(Value::as_u64);
-                                if amount
-                                    .as_u64()
-                                    .is_none_or(|amount| max.is_some_and(|max| amount > max))
-                                {
-                                    error(
-                                        &e.path,
-                                        format!("Invalid item pool amount {}.{pool:?}", row.key),
-                                    );
-                                }
-                            }
-                        }
-                    }
+        let Some(details) = e.fields.get("splat_inventory_details") else {
+            continue;
+        };
+        let Some(details) = details.as_mapping() else {
+            error("splat_inventory_details must be a mapping".into());
+            continue;
+        };
+        for (key, detail) in details {
+            let Some(row) = key
+                .as_str()
+                .and_then(|key| e.inventory.iter().find(|r| r.key == key))
+            else {
+                error(format!("Inventory details name unknown row {key:?}"));
+                continue;
+            };
+            let Some(detail) = detail.as_mapping() else {
+                error("Inventory details must be a mapping".into());
+                continue;
+            };
+            let Some(resources) = detail.get("resources") else {
+                continue;
+            };
+            let Some(resources) = resources.as_mapping() else {
+                error("Item resource amounts must be a mapping".into());
+                continue;
+            };
+            if row.quantity != 1 {
+                error(format!(
+                    "Per-item resources require quantity one: {}",
+                    row.key
+                ));
+            }
+            let Some(mut item) = resolve(&row.item) else {
+                continue;
+            };
+            if item.kind == "container" {
+                let mut underlying = Vec::new();
+                if let Some(value) = item.fields.get("splat_item") {
+                    let _ = references(value, &mut underlying);
                 }
-            } else {
-                error(&e.path, "splat_inventory_details must be a mapping".into());
+                let Some(definition) = underlying.first().and_then(&resolve) else {
+                    continue;
+                };
+                item = definition;
+            }
+            let pools = item
+                .fields
+                .get("splat_resources")
+                .and_then(Value::as_mapping);
+            for (pool, amount) in resources {
+                let definition = pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
+                let Some(definition) = definition else {
+                    error(format!("Unknown item pool {}.{pool:?}", row.key));
+                    continue;
+                };
+                let max = definition.get("max").and_then(Value::as_u64);
+                if amount
+                    .as_u64()
+                    .is_none_or(|amount| max.is_some_and(|max| amount > max))
+                {
+                    error(format!("Invalid item pool amount {}.{pool:?}", row.key));
+                }
             }
         }
     }
@@ -1248,26 +1199,22 @@ pub fn validate_contents<'a>(
     let mut done = BTreeSet::new();
     for entry in entries.iter().filter(|e| e.kind == "container") {
         if setup_cycle(entry, &resolve, &mut BTreeSet::new(), &mut done) {
-            error(&entry.path, "Container setup reference cycle".into());
+            report.error(entry, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();
         if let Some(value) = entry.fields.get("splat_item")
             && let Err(message) = references(value, &mut underlying)
         {
-            error(&entry.path, message);
+            report.error(entry, message);
         }
         if underlying.len() != 1
-            || underlying.first().and_then(&resolve).is_none_or(|e| {
-                e.kind != "item"
-                    || e.fields
-                        .get("splat_item")
-                        .and_then(Value::as_mapping)
-                        .and_then(|m| field(m, "containment"))
-                        .is_none()
-            })
+            || underlying
+                .first()
+                .and_then(&resolve)
+                .is_none_or(|e| e.kind != "item" || !has_containment(e))
         {
-            error(
-                &entry.path,
+            report.error(
+                entry,
                 "Container setup must reference one item with containment".into(),
             );
         }

@@ -43,10 +43,6 @@ impl Cache {
             .directory(campaign, remote)?
             .join(format!("{character}.json")))
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the character cache is in the user cache folder, outside every campaign"
-    )]
     pub fn save(&self, campaign: Uuid, record: &EntitySnapshot) -> Result<PathBuf, String> {
         record.validate()?;
         let path = self.path(
@@ -73,35 +69,17 @@ impl Cache {
                 &record.source.character_id,
             )?;
         }
-        let mut temp = tempfile::NamedTempFile::new_in(parent)
-            .map_err(|_| "Could not stage the character cache.")?;
-        temp.write_all(&bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|_| "Could not write the character cache.")?;
-        temp.persist(&path)
-            .map_err(|_| "Could not replace the character cache.")?;
+        store(parent, &path, &bytes, "the character cache")?;
         Ok(path)
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the character cache is in the user cache folder, outside every campaign"
-    )]
     pub fn save_roster(&self, campaign: Uuid, remote: &str, ids: &[String]) -> Result<(), String> {
         for id in ids {
             valid_id(id)?;
         }
         let dir = self.directory(campaign, remote)?;
         fs::create_dir_all(&dir).map_err(|_| "Could not create roster cache.")?;
-        let mut temp =
-            tempfile::NamedTempFile::new_in(&dir).map_err(|_| "Could not stage roster cache.")?;
-        serde_json::to_writer(temp.as_file_mut(), ids)
-            .map_err(|_| "Could not encode roster cache.")?;
-        temp.as_file()
-            .sync_all()
-            .map_err(|_| "Could not write roster cache.")?;
-        temp.persist(dir.join("roster-index"))
-            .map_err(|_| "Could not replace roster cache.")?;
-        Ok(())
+        let bytes = serde_json::to_vec(ids).map_err(|_| "Could not encode roster cache.")?;
+        store(&dir, &dir.join("roster-index"), &bytes, "roster cache")
     }
     /// Where a character's portrait is kept. The name changes with the portrait's address.
     pub fn portrait_path(
@@ -154,13 +132,7 @@ impl Cache {
             .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)
             .map_err(|_| "Could not encode the portrait.")?;
         fs::create_dir_all(parent).map_err(|_| "Could not create the portrait cache.")?;
-        let mut temp =
-            tempfile::NamedTempFile::new_in(parent).map_err(|_| "Could not stage the portrait.")?;
-        temp.write_all(&encoded)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|_| "Could not write the portrait.")?;
-        temp.persist(&path)
-            .map_err(|_| "Could not replace the portrait.")?;
+        store(parent, &path, &encoded, "the portrait")?;
         let older = format!("{character}-");
         for item in fs::read_dir(parent).map_err(|_| "Could not read the portrait cache.")? {
             let other = item
@@ -228,6 +200,21 @@ impl Cache {
         Ok(records)
     }
 }
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the character cache is in the user cache folder, outside every campaign"
+)]
+fn store(dir: &Path, path: &Path, bytes: &[u8], name: &str) -> Result<(), String> {
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|_| format!("Could not stage {name}."))?;
+    temp.write_all(bytes)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|_| format!("Could not write {name}."))?;
+    temp.persist(path)
+        .map_err(|_| format!("Could not replace {name}."))?;
+    Ok(())
+}
+
 fn valid_id(id: &str) -> Result<(), String> {
     if id.parse::<u64>().ok().is_none_or(|v| v == 0) || !id.bytes().all(|b| b.is_ascii_digit()) {
         Err("Invalid D&D Beyond ID.".into())

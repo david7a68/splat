@@ -286,19 +286,19 @@ fn id(value: &Value) -> Option<String> {
     value.as_u64().filter(|n| *n > 0).map(|n| n.to_string())
 }
 
-/// Normalize the counters combat sync reads and writes. An absent group leaves
-/// the calculated values alone. Beyond sends a null counter for zero.
+/// D&D Beyond sends a null counter for zero.
+pub fn combat_counter(value: &Value, field: &str) -> Result<i64, String> {
+    if value.is_null() {
+        return Ok(0);
+    }
+    value
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
+}
+
+/// An absent group leaves the calculated values alone.
 pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
-    let counter = |value: &Value, field: &str| {
-        if value.is_null() {
-            Ok(0)
-        } else {
-            value
-                .as_i64()
-                .filter(|n| *n >= 0)
-                .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
-        }
-    };
     let mut groups = BTreeMap::new();
     if let (Some(removed), Some(temp)) =
         (raw.get("removedHitPoints"), raw.get("temporaryHitPoints"))
@@ -306,8 +306,8 @@ pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
         groups.insert(
             "hp".into(),
             json!({
-                "removedHitPoints": counter(removed, "HP")?,
-                "temporaryHitPoints": counter(temp, "temporary HP")?,
+                "removedHitPoints": combat_counter(removed, "HP")?,
+                "temporaryHitPoints": combat_counter(temp, "temporary HP")?,
             }),
         );
     }
@@ -316,13 +316,13 @@ pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
             (0, 0)
         } else {
             (
-                counter(
+                combat_counter(
                     death
                         .get("successCount")
                         .ok_or("Missing death save successes.")?,
                     "death saves",
                 )?,
-                counter(
+                combat_counter(
                     death
                         .get("failCount")
                         .ok_or("Missing death save failures.")?,

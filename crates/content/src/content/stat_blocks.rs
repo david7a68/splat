@@ -1192,6 +1192,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
             .unwrap_or_default()
             .to_owned()
     };
+    let list = |key: &str| super::sequence(spell, key).iter().filter_map(Value::as_str);
     for &name in SPELL_ROWS {
         let value = match name {
             "Level" => spell
@@ -1205,17 +1206,10 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     }
                 }),
             "School" => title_words(word("school")),
-            "Classes" => spell
-                .get("classes")
-                .and_then(Value::as_sequence)
-                .map(|s| {
-                    s.iter()
-                        .filter_map(Value::as_str)
-                        .map(|value| title_words(value.into()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default(),
+            "Classes" => list("classes")
+                .map(|value| title_words(value.into()))
+                .collect::<Vec<_>>()
+                .join(", "),
             "Casting Time" => {
                 let mut s = word("casting_time");
                 if let Some(time) = spell.get("casting_time").and_then(Value::as_mapping) {
@@ -1252,22 +1246,15 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                 }
             }
             "Components" => {
-                let mut s = spell
-                    .get("components")
-                    .and_then(Value::as_sequence)
-                    .map(|s| {
-                        s.iter()
-                            .filter_map(Value::as_str)
-                            .map(|s| match s {
-                                "verbal" => "V",
-                                "somatic" => "S",
-                                "material" => "M",
-                                _ => s,
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                let mut s = list("components")
+                    .map(|s| match s {
+                        "verbal" => "V",
+                        "somatic" => "S",
+                        "material" => "M",
+                        _ => s,
                     })
-                    .unwrap_or_default();
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if let Some(description) = spell
                     .get("material")
                     .and_then(|m| {

@@ -633,33 +633,10 @@ impl GroupDraft {
             encounter: None,
             members: Vec::new(),
         };
-        Self {
-            recovery: Default::default(),
-            id,
-            path: format!("{id}.md"),
-            origin: design::save_row::DraftOrigin::New,
-            baseline: None,
-            source: format!(
-                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter_group\nsplat_name: New group\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
-            ),
-            member_lines: Vec::new(),
-            name: name.clone(),
-            saved_name: name,
-            setup: setup.clone(),
-            saved_setup: setup,
-            notes: NoteBody::new(""),
-            saved_notes: Revised::default(),
-            same_notes: KeptCompare::default(),
-            flags: Vec::new(),
-            member_new: Vec::new(),
-            reveal_added: None,
-            drop_refusal: None,
-            results_ended: false,
-            results_key: super::results_key::ResultsKey::new(),
-            untouched_copy: None,
-            revision: next_revision(),
-            members_saved: None,
-        }
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter_group\nsplat_name: New group\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
+        );
+        Self::from_source(id, source, name, setup, String::new())
     }
     /// A new group that belongs to this encounter. Saving it is what makes it so.
     pub(super) fn for_encounter(encounter: Uuid) -> Self {
@@ -700,14 +677,31 @@ impl GroupDraft {
                 .map_err(|e| format!("{path} needs repair in Library → Campaign only: {e}"))?;
         let notes = splat::content::list_formats::prose(&entry);
         Ok(Self {
-            recovery: Default::default(),
-            id: entry.id,
             path: path.into(),
             origin: design::save_row::DraftOrigin::Saved,
             baseline: Some(text.clone()),
             member_lines: splat::content::list_formats::group_member_lines(&text, &entry.flags),
-            source: text,
             flags: entry.flags.clone(),
+            ..Self::from_source(entry.id, text, entry.name.clone(), setup, notes)
+        })
+    }
+
+    fn from_source(
+        id: Uuid,
+        source: String,
+        name: String,
+        setup: GroupSetup,
+        notes: String,
+    ) -> Self {
+        Self {
+            recovery: Default::default(),
+            id,
+            path: format!("{id}.md"),
+            origin: design::save_row::DraftOrigin::New,
+            baseline: None,
+            member_lines: Vec::new(),
+            flags: Vec::new(),
+            source,
             member_new: Vec::new(),
             reveal_added: None,
             drop_refusal: None,
@@ -716,14 +710,14 @@ impl GroupDraft {
             untouched_copy: None,
             revision: next_revision(),
             members_saved: None,
-            saved_name: entry.name.clone(),
-            name: entry.name.clone(),
+            saved_name: name.clone(),
+            name,
             saved_setup: setup.clone(),
             setup,
             saved_notes: Revised::new(notes.clone()),
             same_notes: KeptCompare::default(),
             notes: NoteBody::new(&notes),
-        })
+        }
     }
     pub(super) fn title(&self) -> &str {
         self.name.trim()
@@ -2453,7 +2447,10 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
-    use super::super::Draft;
+    use super::super::{
+        Draft,
+        tests::{editor_with_draft, loaded_editor},
+    };
     use super::*;
 
     use splat_content_ui::test_support::{temp_campaign, with_document};
@@ -2517,11 +2514,7 @@ mod tests {
                 "standalone groups follow Campaign.md"
             );
             let fight_id = fight.id;
-            let mut editor = Encounters {
-                active: Some(campaign.clone()),
-                draft: Some(fight),
-                ..Default::default()
-            };
+            let mut editor = editor_with_draft(&campaign, fight);
             let mut run = editor.start_run(&campaign, &[]).unwrap();
             run.save().unwrap();
             assert!(run.path().unwrap().starts_with(root.join(runs)));
@@ -2649,11 +2642,7 @@ mod tests {
         let mut saved = Draft::new();
         saved.add(wolf, false);
         saved.save(&active, &[]).unwrap();
-        let mut page = Encounters {
-            active: Some(active.clone()),
-            draft: Some(Draft::open(dir.path(), &saved.path).unwrap()),
-            ..Default::default()
-        };
+        let mut page = editor_with_draft(&active, Draft::open(dir.path(), &saved.path).unwrap());
         // A replacement as `Use` makes it: its data on the draft, and the mark.
         let draft = page.draft.as_mut().unwrap();
         let roster = draft.setup.roster.clone();
@@ -3538,12 +3527,7 @@ mod tests {
             .overrides
             .insert("side".into(), "watch".into());
         draft.save(&campaign, &[]).unwrap();
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(Draft::new()),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            ..Default::default()
-        };
+        let mut page = loaded_editor(&campaign, Draft::new());
         let matches = page.find_groups("Rival team").unwrap();
         page.add_saved_group(&matches, 0);
         let xp = |page: &Encounters| {
@@ -4380,12 +4364,7 @@ mod tests {
         let file = dir.path().join(draft.groups[0].path());
         let original = fs::read(&file).unwrap();
         draft.groups[0].notes.loaded("Arrive at night.");
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut page = loaded_editor(&campaign, draft);
         page.owned_act(0, view::OwnedAct::Delete);
         let copy = dir.path().join("Copy.md");
         fs::write(&copy, &original).unwrap();
@@ -4640,11 +4619,7 @@ mod tests {
         let group = &draft.groups[0];
         let (owner, id) = (group.results_key(), group.id);
         let group_path = dir.path().join(group.path());
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            ..Default::default()
-        };
+        let mut page = editor_with_draft(&campaign, draft);
         let link = "[[East gate]]";
         let base = page
             .edit_notes(owner, |body| {
@@ -4749,13 +4724,7 @@ mod tests {
         assert!(draft.save(&campaign, &[]).is_err());
         assert!(draft.groups[0].file_gone());
         draft.groups_read = true;
-        let mut editor = Encounters {
-            // The draft's results are the campaign's (`EditorOwner`).
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            ..Default::default()
-        };
+        let mut editor = loaded_editor(&campaign, draft);
         // Through the model the GPUI page draws: the conflict, the choice, the editor's footer.
         let ctx = StateContext::new();
         let view = editor.encounter_disk().expect("the gone group's conflict");
@@ -4806,12 +4775,7 @@ mod tests {
         draft.groups.push(other);
         draft.groups_read = true;
         let note = dir.path().join(draft.groups[0].path());
-        let mut page = Encounters {
-            active: Some(campaign.clone()),
-            draft: Some(draft),
-            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
-            ..Default::default()
-        };
+        let mut page = loaded_editor(&campaign, draft);
         let ctx = StateContext::new();
         let campaigns = crate::campaigns::Campaigns::default();
         let has = |page: &Encounters, draft| {

@@ -2,7 +2,7 @@
 use super::layout::Document;
 use super::stat_blocks::identity_value;
 use super::{
-    Entry, Identity, Mapping, Value, character, definitions, field, formats, identity, inventory,
+    Entry, Identity, Mapping, Value, character, definitions, formats, identity, inventory,
     markdown, stat_blocks,
 };
 use pulldown_cmark::{Event, Options, Tag};
@@ -43,7 +43,9 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         super::encounter_group::EncounterGroup::of(&entry)?;
     }
     if entry.kind == "world"
-        && field(&entry.fields, "splat_world")
+        && entry
+            .fields
+            .get("splat_world")
             .and_then(|world| world.get("type"))
             .and_then(Value::as_str)
             .is_none_or(|kind| kind.trim().is_empty())

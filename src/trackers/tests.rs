@@ -168,31 +168,67 @@ fn race() -> Race {
     let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
     let mut timeline = crate::timeline::Book::default();
     timeline.open(Some(dir.path()));
-    let mut trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    poll(
-        &mut trackers,
-        Some(index.clone()),
-        Some(&campaign),
-        Some(TONIGHT),
-        &timeline,
-    );
-    Race {
+    let mut race = Race {
         _dir: dir,
         campaign,
-        trackers,
+        trackers: Trackers::with_ids(crate::hermetic::new_uuid),
         index,
         timeline,
+    };
+    race.poll();
+    race
+}
+
+impl Race {
+    fn poll(&mut self) {
+        poll(
+            &mut self.trackers,
+            Some(self.index.clone()),
+            Some(&self.campaign),
+            Some(TONIGHT),
+            &self.timeline,
+        );
+    }
+
+    fn read_again(&mut self) {
+        self.index = Arc::new(ContentIndex::load(&[], Some(&self.campaign)).unwrap());
+        self.poll();
+    }
+
+    fn restart(&self, timeline: &Book) -> Trackers {
+        let mut trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+        poll(
+            &mut trackers,
+            Some(self.index.clone()),
+            Some(&self.campaign),
+            Some(TONIGHT),
+            timeline,
+        );
+        trackers
     }
 }
 
-fn value(race: &Race, key: &str, instance: Option<&str>) -> i64 {
-    race.trackers
-        .state
-        .value(&race.trackers.rules, key, instance)
+fn value(t: &Trackers, key: &str, instance: Option<&str>) -> i64 {
+    t.state.value(&t.rules, key, instance)
 }
 
-fn file(race: &Race) -> String {
-    fs::read_to_string(ledger::path(&race.campaign.path)).unwrap_or_default()
+fn file(campaign: &Campaign) -> String {
+    fs::read_to_string(ledger::path(&campaign.path)).unwrap_or_default()
+}
+
+fn newest_words(t: &Trackers) -> crate::design::outcome::Sentence {
+    result_words(&t.rules, &t.ledger, &t.state, t.newest())
+}
+
+fn add_to_timeline(t: &mut Trackers) {
+    let ticket = t.test_newest_ticket().unwrap();
+    t.press_footer(
+        view::TrackerPress::AddToTimeline,
+        &ticket,
+        t.asker(TRACKERS),
+        |_| None,
+    );
+    t.apply_pressed();
 }
 
 fn newest_label(trackers: &Trackers) -> String {
@@ -238,14 +274,14 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         checked.errors
     );
     assert_eq!(race.trackers.due(), 0);
-    assert_eq!(file(&race), "", "nothing is written before an act");
+    assert_eq!(file(&race.campaign), "", "nothing is written before an act");
 
     // A press that passes a mark raises its notice, and the result line names both.
     let t = &mut race.trackers;
     t.press("race_clock", None, "Cistern or Sands", None);
     assert_eq!(t.unrecorded(), None);
     assert_eq!(t.due(), 1);
-    let words = result_words(&t.rules, &t.ledger, &t.state, t.newest());
+    let words = newest_words(t);
     assert_eq!(words, "Elapsed race time changed to 20. Bell is due.");
     // The result line's label and words are worked out with the act, not in each frame.
     assert_eq!(t.test_result(), Some(("Cistern or Sands".into(), words)));
@@ -270,14 +306,7 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
                 Some("Next Keyring · 1 of 3 rolled"),
                 "next rival"
             );
-            let ticket = t.test_newest_ticket().unwrap();
-            t.press_footer(
-                view::TrackerPress::AddToTimeline,
-                &ticket,
-                t.asker(TRACKERS),
-                |_| None,
-            );
-            t.apply_pressed();
+            add_to_timeline(t);
             let (_, _, notes) = t.wants_timeline.take().unwrap();
             assert!(
                 notes.contains(&format!(
@@ -290,15 +319,14 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         assert_eq!(newest_label(t), "Rival Track roll");
         // The result is a sentence; Undo keeps the label.
         assert_eq!(
-            result_words(&t.rules, &t.ledger, &t.state, t.newest()),
+            newest_words(t),
             format!(
                 "Rolled {} on Rival Track for {name}: {}",
                 roll.value, roll.row
             )
         );
     }
-    let before = file(&race);
-    let t = &mut race.trackers;
+    let before = file(&race.campaign);
     t.roll_notice(&bell, "rival_track", &t.asker(TRACKERS));
     assert_eq!(
         t.unrecorded(),
@@ -309,34 +337,28 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
             Refused::EveryNameRolled
         ))
     );
-    assert_eq!(file(&race), before, "a refused act writes nothing");
+    assert_eq!(file(&race.campaign), before, "a refused act writes nothing");
     // A table with no names rolls as often as it is pressed.
-    let t = &mut race.trackers;
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
     assert_eq!(t.state.notice(&bell.id).unwrap().rolls.len(), 5);
     t.done(&bell, &[], &t.asker(TRACKERS));
     assert_eq!(t.due(), 0);
     assert_eq!(newest_label(t), "Bell done");
-    assert_eq!(
-        result_words(&t.rules, &t.ledger, &t.state, t.newest()),
-        "Bell is done."
-    );
+    assert_eq!(newest_words(t), "Bell is done.");
 
     // `min` blocks a press, and says why beside it.
-    let before = file(&race);
-    let t = &mut race.trackers;
+    let before = file(&race.campaign);
     t.press("favor", None, "Throw a gift", None);
     // The tracker's own limit ends at its cause (M13).
     assert_eq!(
         refused_words(&t.unrecorded()).as_deref(),
         Some("Nothing was recorded for Throw a gift. Crowd Favor cannot go below 0.")
     );
-    assert_eq!(file(&race), before);
-    let t = &mut race.trackers;
+    assert_eq!(file(&race.campaign), before);
     t.press("favor", None, "Crowd loves it", None);
     t.press("favor", None, "Throw a gift", None);
-    let words = result_words(&t.rules, &t.ledger, &t.state, t.newest()).to_string();
+    let words = newest_words(t).to_string();
     assert!(
         words.starts_with("Crowd Favor changed to 0. Rolled ")
             && words.ends_with(": A healing potion."),
@@ -361,9 +383,8 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
 
     // An instance has its own value and its own notice.
     t.press("seals", Some("Old Guard"), "Take seal", None);
-    assert_eq!(value(&race, "seals", Some("Old Guard")), 1);
-    assert_eq!(value(&race, "seals", Some("Party")), 0);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "seals", Some("Old Guard")), 1);
+    assert_eq!(value(t, "seals", Some("Party")), 0);
     assert_eq!(t.due(), 1);
     assert_eq!(
         short_name(&t.rules, "seals", Some("Old Guard"), 1),
@@ -375,7 +396,6 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     let path = ledger::path(&race.campaign.path);
     let before = fs::read_to_string(&path).unwrap();
     fs::write(&path, before.replace("for: Old Guard", "for: Party")).unwrap();
-    let t = &mut race.trackers;
     t.dismiss(&drawn, &t.asker(TRACKERS));
     assert_eq!(
         t.unrecorded(),
@@ -389,7 +409,6 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         before.replace("for: Old Guard", "for: Party")
     );
     fs::write(&path, &before).unwrap();
-    let t = &mut race.trackers;
     t.read_disk();
     assert_eq!(t.state.due[0], drawn);
     let mut renamed = t.rules.clone();
@@ -422,15 +441,14 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     // keeps both presses. The notice the wrong press raised had nothing on it, so the value
     // back below its mark ends it; nothing is written for that.
     t.press("seals", Some("Old Guard"), "Lose seal", None);
-    assert_eq!(value(&race, "seals", Some("Old Guard")), 0);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "seals", Some("Old Guard")), 0);
     assert_eq!(
         t.due(),
         0,
         "a notice with nothing on it ends when its value falls"
     );
     assert_eq!(
-        result_words(&t.rules, &t.ledger, &t.state, t.newest()),
+        newest_words(t),
         "Seals for Old Guard changed to 0. First seal for Old Guard is no longer due."
     );
     // M-S0.1 (M0565): the history says the lowering with a true minus (`signed`).
@@ -471,36 +489,26 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         preview.detail,
         "Collect soul: Elapsed race time +10, Souls in the jar +1"
     );
-    assert_eq!(value(&race, "souls", None), 1);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "souls", None), 1);
     assert_eq!(
-        result_words(&t.rules, &t.ledger, &t.state, t.newest()),
+        newest_words(t),
         "Elapsed race time changed to 30. Souls in the jar changed to 1."
     );
-    let ticket = t.test_newest_ticket().unwrap();
-    t.press_footer(
-        view::TrackerPress::AddToTimeline,
-        &ticket,
-        t.asker(TRACKERS),
-        |_| None,
-    );
-    t.apply_pressed();
+    add_to_timeline(t);
     assert_eq!(
         t.wants_timeline.take().unwrap().2,
         "Elapsed race time changed to 30. Souls in the jar changed to 1.",
         "both changes in the event"
     );
     t.undo(&pressed, &t.asker(TRACKERS));
-    assert_eq!(value(&race, "souls", None), 0);
-    assert_eq!(value(&race, "race_clock", None), 20);
+    assert_eq!(value(t, "souls", None), 0);
+    assert_eq!(value(t, "race_clock", None), 20);
     // The line then names the act before it: Undo steps back, newest first.
-    assert_eq!(newest_label(&race.trackers), "Take seal");
+    assert_eq!(newest_label(t), "Take seal");
     // A dice amount records its roll; `set` records what it replaced.
-    let t = &mut race.trackers;
     t.press("activation", None, "Touch controls", None);
-    let rolled = value(&race, "activation", None);
+    let rolled = value(t, "activation", None);
     assert!((1..=6).contains(&rolled));
-    let t = &mut race.trackers;
     t.press("activation", None, "Missed twice or Ring reset", None);
     assert_eq!(
         t.newest()[0].change().unwrap().amount,
@@ -509,13 +517,12 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
             was: Some(rolled)
         }
     );
-    assert_eq!(value(&race, "activation", None), 0);
+    assert_eq!(value(t, "activation", None), 0);
 
     // The DM types a line's value (#1103): its field opens with the value shown, Enter sets
     // it, a replay of the file gives it, and Undo puts the old value back. The other line of
     // the tracker keeps its own value.
-    let old_guard = value(&race, "seals", Some("Old Guard"));
-    let t = &mut race.trackers;
+    let old_guard = value(t, "seals", Some("Old Guard"));
     let party = view::TrackerLine {
         tracker: "seals".into(),
         line: Some("Party".into()),
@@ -526,14 +533,9 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     t.end_asking(&TRACKERS, true);
     t.apply_pressed();
     assert_eq!(t.unrecorded(), None);
-    assert_eq!(
-        value(&race, "seals", Some("Party")),
-        3,
-        "Enter sets the value"
-    );
-    assert_eq!(value(&race, "seals", Some("Old Guard")), old_guard);
-    let t = &race.trackers;
-    let on_disk = ledger::parse_bytes(Some(file(&race).as_bytes())).unwrap();
+    assert_eq!(value(t, "seals", Some("Party")), 3, "Enter sets the value");
+    assert_eq!(value(t, "seals", Some("Old Guard")), old_guard);
+    let on_disk = ledger::parse_bytes(Some(file(&race.campaign).as_bytes())).unwrap();
     let replayed = replay(&t.rules, &on_disk, t.test_today());
     assert_eq!(
         replayed.value(&t.rules, "seals", Some("Party")),
@@ -548,17 +550,11 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         }
     );
     // Escape sets nothing; a value below `min` sets nothing and keeps the number typed.
-    let t = &mut race.trackers;
     t.ask_value(party.clone(), 3, t.asker(TRACKERS));
     t.set_typed(&TRACKERS, "9");
     t.end_asking(&TRACKERS, false);
     t.apply_pressed();
-    assert_eq!(
-        value(&race, "seals", Some("Party")),
-        3,
-        "Escape sets nothing"
-    );
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "seals", Some("Party")), 3, "Escape sets nothing");
     t.ask_value(party.clone(), 3, t.asker(TRACKERS));
     t.set_typed(&TRACKERS, "-2");
     t.end_asking(&TRACKERS, true);
@@ -570,25 +566,23 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         "the field keeps the number typed"
     );
     t.end_asking(&TRACKERS, false);
-    assert_eq!(value(&race, "seals", Some("Party")), 3);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "seals", Some("Party")), 3);
     let set = t.newest().to_vec();
     t.undo(&set, &t.asker(TRACKERS));
     assert_eq!(
-        value(&race, "seals", Some("Party")),
+        value(t, "seals", Some("Party")),
         0,
         "Undo puts the old value back"
     );
-    assert_eq!(value(&race, "seals", Some("Old Guard")), old_guard);
+    assert_eq!(value(t, "seals", Some("Old Guard")), old_guard);
 
     // An act reads the definitions on disk at the click. Done on a mark whose `at` changed
     // in Obsidian, and a press on a tracker whose note was deleted, write nothing.
-    let drawn = race.trackers.state.due[0].clone();
+    let drawn = t.state.due[0].clone();
     let note = race.campaign.path.join("Tournament.md");
     let text = fs::read_to_string(&note).unwrap();
     fs::write(&note, text.replace("at: 1\n", "at: 2\n")).unwrap();
-    let before = file(&race);
-    let t = &mut race.trackers;
+    let before = file(&race.campaign);
     // The refusal names the notice as the view drew it, before the act read the changed note.
     let shown = drawn.name(&t.rules);
     t.done(&drawn, &[], &t.asker(TRACKERS));
@@ -596,15 +590,14 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
         t.unrecorded(),
         Some(refused(recorded(&shown), Refused::RulesChanged))
     );
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
     fs::remove_file(&note).unwrap();
-    let t = &mut race.trackers;
     t.press("favor", None, "Crowd loves it", None);
     assert_eq!(
         t.unrecorded(),
         Some(refused(recorded("Crowd loves it"), Refused::RulesChanged))
     );
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
 }
 
 /// Two day marks for the Tournament: the month's end every 30 days from Day 2, as the design
@@ -617,15 +610,7 @@ fn with_day_marks(race: &mut Race) {
     let text = fs::read_to_string(&note).unwrap();
     let marked = text.replacen("> trackers:\n", &format!("{DAY_MARKS}> trackers:\n"), 1);
     fs::write(&note, marked).unwrap();
-    race.index = Arc::new(ContentIndex::load(&[], Some(&race.campaign)).unwrap());
-    let index = Some(race.index.clone());
-    poll(
-        &mut race.trackers,
-        index,
-        Some(&race.campaign),
-        Some(TONIGHT),
-        &race.timeline,
-    );
+    race.read_again();
 }
 
 /// An event on the Timeline, saved, and the day count followed as the shell does.
@@ -677,7 +662,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let t = &race.trackers;
     assert_eq!((t.due(), &t.state.due[0].id), (1, &day("wagon", 3)));
     assert_eq!(
-        file(&race),
+        file(&race.campaign),
         "",
         "a day notice is worked out, and raising it writes nothing"
     );
@@ -685,7 +670,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     // Several days in one step: 60 days of travel pass Day 32 and Day 62. One row, oldest
     // first, acts on its first day.
     let travel = add_event(&mut race, Kind::Travel, "60 days");
-    let t = &race.trackers;
+    let t = &mut race.trackers;
     let month = t.state.due[1].clone();
     assert_eq!(
         (t.due(), &month.id, month.days.as_slice()),
@@ -693,10 +678,8 @@ fn day_marks_follow_the_campaigns_day_count() {
     );
     // Done on the wagon applies its change to the line it names; that raises Party's seal.
     let wagon = t.state.due[0].clone();
-    race.trackers
-        .done(&wagon, &[true], &race.trackers.asker(TRACKERS));
-    assert_eq!(value(&race, "seals", Some("Party")), 1);
-    let t = &race.trackers;
+    t.done(&wagon, &[true], &t.asker(TRACKERS));
+    assert_eq!(value(t, "seals", Some("Party")), 1);
     assert_eq!(newest_label(t), "Supply wagon, Day 3 done");
     assert_eq!(
         replay(&t.rules, &t.ledger, &Today::Day(1))
@@ -718,12 +701,10 @@ fn day_marks_follow_the_campaigns_day_count() {
         "Done offers its new notice"
     );
     // Next ends the oldest day only, with today's values.
-    race.trackers
-        .done(&month, &[true], &race.trackers.asker(TRACKERS));
-    let t = &race.trackers;
+    t.done(&month, &[true], &t.asker(TRACKERS));
     assert_eq!(t.unrecorded(), None);
     assert_eq!(newest_label(t), "End of month, Day 32 done");
-    assert_eq!(value(&race, "favor", None), 1);
+    assert_eq!(value(t, "favor", None), 1);
     let rows: Vec<_> = t.state.due.iter().map(|n| n.id.clone()).collect();
     assert_eq!(rows[0], day("month_end", 62), "{rows:?}");
 
@@ -739,8 +720,7 @@ fn day_marks_follow_the_campaigns_day_count() {
         }
     ) && row.entry.press.is_some()
         && row.entry.press == applied.press));
-    race.trackers.remove(note, &applied);
-    let t = &race.trackers;
+    t.remove(note, &applied);
     assert_eq!(
         t.test_removed().as_ref().map(|r| r.words.as_str()),
         Some("Deleted “End of month, Day 32 done: Crowd Favor +1”.")
@@ -753,13 +733,12 @@ fn day_marks_follow_the_campaigns_day_count() {
             .map(|n| n.days.clone()),
         Some(vec![32, 62])
     );
-    assert_eq!(value(&race, "favor", None), 0);
-    race.trackers.test_undo_remove();
-    assert_eq!(value(&race, "favor", None), 1);
-    assert_eq!(race.trackers.state.due[0].id, day("month_end", 62));
+    assert_eq!(value(t, "favor", None), 0);
+    t.test_undo_remove();
+    assert_eq!(value(t, "favor", None), 1);
+    assert_eq!(t.state.due[0].id, day("month_end", 62));
     // A day notice comes from the day count, so no entry raises it: the wagon's Done goes
     // with the seal it applied and the seal's notice, and Day 3 is due again.
-    let t = &race.trackers;
     let wagon = t.test_history()["wagon"]
         .iter()
         .find(|row| {
@@ -774,15 +753,13 @@ fn day_marks_follow_the_campaigns_day_count() {
         .unwrap()
         .entry
         .clone();
-    race.trackers.remove(note, &wagon);
-    let t = &race.trackers;
+    t.remove(note, &wagon);
     assert_eq!(t.test_history_reason(), None);
-    assert_eq!(value(&race, "seals", Some("Party")), 0);
+    assert_eq!(value(t, "seals", Some("Party")), 0);
     assert!(t.state.due.iter().any(|n| n.id == day("wagon", 3)));
     assert!(!t.state.due.iter().any(|n| n.key == "seals"));
-    race.trackers.test_undo_remove();
-    assert_eq!(value(&race, "seals", Some("Party")), 1);
-    let t = &race.trackers;
+    t.test_undo_remove();
+    assert_eq!(value(t, "seals", Some("Party")), 1);
     let rows: Vec<_> = t.state.due.iter().map(|n| n.id.clone()).collect();
     assert_eq!(rows[0], day("month_end", 62), "{rows:?}");
 
@@ -790,80 +767,74 @@ fn day_marks_follow_the_campaigns_day_count() {
     // Done stays in the ledger. Forward again, a done day stays done.
     race.timeline.remove(&travel);
     race.timeline.save();
-    race.trackers.follow_clock(clock(&race.timeline));
-    let t = &race.trackers;
+    t.follow_clock(clock(&race.timeline));
     assert!(
         t.state
             .due
             .iter()
             .all(|n| matches!(n.id, NoticeRef::Value { .. }))
     );
-    assert!(file(&race).contains("day: 32"));
+    assert!(file(&race.campaign).contains("day: 32"));
     add_event(&mut race, Kind::Travel, "90 days");
     add_event(&mut race, Kind::Travel, "1 day");
     let month = race.trackers.state.due[0].clone();
     assert_eq!(month.days, [62, 92]);
 
     // Dismiss all of a row drawn before the clock moved on writes nothing.
-    let before = file(&race);
+    let before = file(&race.campaign);
     add_event(&mut race, Kind::Travel, "30 days");
-    race.trackers
-        .dismiss_all(&month, &race.trackers.asker(TRACKERS));
+    let t = &mut race.trackers;
+    t.dismiss_all(&month, &t.asker(TRACKERS));
     assert_eq!(
-        race.trackers.unrecorded(),
+        t.unrecorded(),
         Some(refused(
-            recorded(&month.name(&race.trackers.rules)),
+            recorded(&month.name(&t.rules)),
             Refused::Changed(Part::DayCount)
         ))
     );
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
     // Dismiss all ends each open day as one act; one Undo takes them back.
-    let month = race.trackers.state.due[0].clone();
+    let month = t.state.due[0].clone();
     assert_eq!(month.days, [62, 92, 122]);
-    race.trackers
-        .dismiss_all(&month, &race.trackers.asker(TRACKERS));
-    let t = &race.trackers;
+    t.dismiss_all(&month, &t.asker(TRACKERS));
     assert_eq!(newest_label(t), "End of month ×3 dismissed");
     assert!(t.state.due.iter().all(|n| n.key != "month_end"));
     let dismissed = t.newest().to_vec();
     assert_eq!(dismissed.len(), 3);
     // A, then an unrelated B with another stamp, then Undo of A: B stays.
-    race.trackers.played = Some(Uuid::from_u128(2));
-    race.trackers.press("race_clock", None, "Enter room", None);
-    race.trackers.played = Some(TONIGHT);
-    race.trackers.test_settle();
-    race.trackers
-        .undo(&dismissed, &race.trackers.asker(TRACKERS));
-    let t = &race.trackers;
+    t.played = Some(Uuid::from_u128(2));
+    t.press("race_clock", None, "Enter room", None);
+    t.played = Some(TONIGHT);
+    t.test_settle();
+    t.undo(&dismissed, &t.asker(TRACKERS));
     assert_eq!(t.state.due[0].days, [62, 92, 122]);
-    assert_eq!(value(&race, "race_clock", None), 10, "B’s change stays");
+    assert_eq!(value(t, "race_clock", None), 10, "B’s change stays");
 
     // An edit in Obsidian a moment before ends Day 62: the click on the row drawn before
     // writes nothing and says so, and the row draws from the file.
-    let month = race.trackers.state.due[0].clone();
+    let month = t.state.due[0].clone();
     let path = ledger::path(&race.campaign.path);
     let outside = format!(
         "{}- id: c-0b51de62\n  notice:\n    mark: month_end\n    day: 62\n  done: true\n- id: c-01dca1e5\n  notice: {{mark: old_calendar, day: 5}}\n  dismissed: true\n---\n",
-        file(&race).trim_end().trim_end_matches("---")
+        file(&race.campaign).trim_end().trim_end_matches("---")
     );
     fs::write(&path, &outside).unwrap();
-    race.trackers
-        .done(&month, &[true], &race.trackers.asker(TRACKERS));
+    t.done(&month, &[true], &t.asker(TRACKERS));
     assert_eq!(
-        race.trackers.unrecorded(),
+        t.unrecorded(),
         Some(refused(
-            recorded(&month.name(&race.trackers.rules)),
+            recorded(&month.name(&t.rules)),
             Refused::NoLongerDue
         ))
     );
-    assert_eq!(file(&race), outside);
-    assert_eq!(race.trackers.state.due[0].days, [92, 122]);
+    assert_eq!(file(&race.campaign), outside);
+    assert_eq!(t.state.due[0].days, [92, 122]);
     // An entry for a day mark that no note in play has is kept and named, as a tracker's.
-    assert_eq!(race.trackers.state.unknown, [("old_calendar".into(), 1)]);
+    assert_eq!(t.state.unknown, [("old_calendar".into(), 1)]);
 
     // A failed save records nothing and keeps nothing. A user whom file modes do not stop
     // (root) has no failed save to check.
-    let month = race.trackers.state.due[0].clone();
+    let month = t.state.due[0].clone();
     let mut mode = fs::metadata(&race.campaign.path).unwrap().permissions();
     mode.set_mode(0o555);
     fs::set_permissions(&race.campaign.path, mode.clone()).unwrap();
@@ -871,18 +842,14 @@ fn day_marks_follow_the_campaigns_day_count() {
     let modes_hold = fs::write(&probe, "").is_err();
     let _ = fs::remove_file(&probe);
     if modes_hold {
-        race.trackers
-            .done(&month, &[true], &race.trackers.asker(TRACKERS));
+        t.done(&month, &[true], &t.asker(TRACKERS));
     }
     mode.set_mode(0o755);
     fs::set_permissions(&race.campaign.path, mode).unwrap();
     if modes_hold {
-        assert!(matches!(
-            race.trackers.unrecorded(),
-            Some(Unrecorded::NotSaved(_))
-        ));
-        assert_eq!(file(&race), outside);
-        assert_eq!(race.trackers.state.due[0].days, [92, 122]);
+        assert!(matches!(t.unrecorded(), Some(Unrecorded::NotSaved(_))));
+        assert_eq!(file(&race.campaign), outside);
+        assert_eq!(t.state.due[0].days, [92, 122]);
     }
 
     // A Timeline that cannot be read: no day notice shows, never an old one, the Due list
@@ -892,8 +859,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     // A user who may read anything (root) reads it: then there is no failed read to check.
     if fs::read(&timeline).is_err() {
         race.timeline.reload();
-        race.trackers.follow_clock(clock(&race.timeline));
-        let t = &race.trackers;
+        t.follow_clock(clock(&race.timeline));
         let why = t.state.clock_not_read.clone().unwrap_or_default();
         // The cause in plain words, from the error's kind (`file_fault`): never the system's.
         assert!(
@@ -902,16 +868,15 @@ fn day_marks_follow_the_campaigns_day_count() {
         );
         assert!(!why.contains("os error"), "{why}");
         assert_eq!(t.due(), 1, "Party's First seal");
-        race.trackers
-            .dismiss(&month, &race.trackers.asker(TRACKERS));
+        t.dismiss(&month, &t.asker(TRACKERS));
         assert_eq!(
-            race.trackers.unrecorded(),
+            t.unrecorded(),
             Some(refused(
-                recorded(&month.name(&race.trackers.rules)),
+                recorded(&month.name(&t.rules)),
                 Refused::TimelineUnreadable
             ))
         );
-        assert_eq!(file(&race), outside);
+        assert_eq!(file(&race.campaign), outside);
     }
     fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -925,14 +890,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     other.save();
     let mut book = Book::default();
     book.open(Some(&race.campaign.path));
-    let mut again = Trackers::with_ids(crate::hermetic::new_uuid);
-    poll(
-        &mut again,
-        Some(race.index.clone()),
-        Some(&race.campaign),
-        Some(TONIGHT),
-        &book,
-    );
+    let again = race.restart(&book);
     assert_eq!(again.state.due[0].days, [92, 122, 152]);
     assert_eq!(newest_label(&again), "End of month, Day 32 done");
 
@@ -952,7 +910,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     assert_eq!(app.trackers.unrecorded(), None);
     assert_eq!(app.trackers.state.due[0].days, [122, 152]);
     let month = app.trackers.state.due[0].clone();
-    let before = file(&race);
+    let before = file(&race.campaign);
     // A Timeline edit waits for its pause, and under it the file changes on disk: the day count
     // is not known. One answer serves the act and the view: the click records nothing, no day
     // row shows, the Due list says why, and the draft is kept. When the DM keeps the draft, the
@@ -988,7 +946,7 @@ fn day_marks_follow_the_campaigns_day_count() {
         ))
     );
     assert_eq!((day_rows(t), t.due()), (0, value_rows));
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
     assert!(app.timeline.unsaved() && app.timeline.events()[0].title == "Dawn");
     let compared = app.timeline.conflict_comparison().unwrap();
     app.timeline.overwrite(compared.ask_to_overwrite());
@@ -1020,7 +978,7 @@ fn day_marks_follow_the_campaigns_day_count() {
             Refused::NoLongerDue
         ))
     );
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
     assert!(app.trackers.state.due.iter().all(|n| n.key != "month_end"));
 }
 
@@ -1273,18 +1231,13 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         None,
     );
     ledger::commit(&path, |_| Ok(Op::Append(vec![back.clone()]))).unwrap();
-    let t = &mut race.trackers;
     t.read_disk();
     assert_eq!(
-        (
-            value(&race, "race_clock", None),
-            race.trackers.state.due.len()
-        ),
+        (value(t, "race_clock", None), t.state.due.len()),
         (0, 1),
         "the rolled bell stays"
     );
     ledger::commit(&path, |_| Ok(Op::Remove(vec![back]))).unwrap();
-    let t = &mut race.trackers;
     t.read_disk();
     let target = t.newest().to_vec();
     assert_eq!(target[0], raised[0]);
@@ -1362,8 +1315,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     );
     // The first room is what the second room's crossing depends on: Remove of it would
     // leave the roll and the Done with no notice, so it writes nothing and names them.
-    let before = file(&race);
-    let t = &mut race.trackers;
+    let before = file(&race.campaign);
     let first = t.test_history()["race_clock"][0].entry.clone();
     t.remove(note, &first);
     assert_eq!(
@@ -1380,11 +1332,10 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         ))
     );
     assert_eq!(
-        (file(&race), race.trackers.test_removed().clone()),
+        (file(&race.campaign), t.test_removed().clone()),
         (before, None)
     );
     // The crossing itself leaves with its notice's roll and Done, as Undo of it would.
-    let t = &mut race.trackers;
     let second = t.test_history()["race_clock"][1].entry.clone();
     let preview = t.test_deletion(note, &second);
     assert_eq!(preview.label, "Delete 3 tracker changes");
@@ -1405,18 +1356,13 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         )
     );
     assert_eq!(t.ledger.changes, kept.changes[..1]);
-    assert_eq!(
-        (value(&race, "race_clock", None), race.trackers.due()),
-        (10, 0)
-    );
+    assert_eq!((value(t, "race_clock", None), t.due()), (10, 0));
     // A notice raised since needs the removal: its bell crosses 20 only while the room is
     // out. Undo remove would leave its roll with no notice, so it writes nothing.
-    let t = &mut race.trackers;
     t.press("race_clock", None, "Cistern or Sands", None);
     let bell = t.state.due[0].clone();
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
-    let before = file(&race);
-    let t = &mut race.trackers;
+    let before = file(&race.campaign);
     t.test_undo_remove();
     assert_eq!(
         t.test_history_reason(),
@@ -1432,7 +1378,7 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         t.test_removed().is_some(),
         "the Undo stays for when that roll is gone"
     );
-    assert_eq!(file(&race), before);
+    assert_eq!(file(&race.campaign), before);
 
     // A notice with a roll on it stays, whatever puts a fall before the roll: a Remove, an
     // Undo, an `Undo remove` or an edit in Obsidian. Rooms of an older session: A to 20
@@ -1479,7 +1425,6 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         ]
     };
     write(rooms(older));
-    let t = &mut race.trackers;
     t.read_disk();
     let b = t.test_history()["race_clock"]
         .iter()
@@ -1489,22 +1434,15 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         .clone();
     t.remove(note, &b);
     assert_eq!(t.test_history_reason(), None);
-    assert_eq!(value(&race, "race_clock", None), 10);
-    assert!(
-        bell_with_roll(&race.trackers),
-        "Remove of B keeps the bell and its roll"
-    );
+    assert_eq!(value(t, "race_clock", None), 10);
+    assert!(bell_with_roll(t), "Remove of B keeps the bell and its roll");
     write(rooms(Some(TONIGHT)));
-    let t = &mut race.trackers;
     t.read_disk();
     let newest = t.newest().to_vec();
     assert_eq!(newest.len(), 1, "B is tonight's newest act");
     t.undo(&newest, &t.asker(TRACKERS));
     assert_eq!(t.unrecorded(), None);
-    assert!(
-        bell_with_roll(&race.trackers),
-        "Undo of B keeps the bell and its roll"
-    );
+    assert!(bell_with_roll(t), "Undo of B keeps the bell and its roll");
     // A correction that took the clock back to 0 is removed, the bell is rolled, and then
     // `Undo remove` puts the correction back before the roll: the bell stays, with its roll,
     // also as the saved file rebuilds it.
@@ -1512,7 +1450,6 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         room("c-0000000a", 20, older),
         room("c-0000000e", -20, older),
     ]);
-    let t = &mut race.trackers;
     t.read_disk();
     let correction = t.test_history()["race_clock"][1].entry.clone();
     t.remove(note, &correction);
@@ -1520,12 +1457,8 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     t.roll_notice(&bell, "wander_early", &t.asker(TRACKERS));
     t.test_undo_remove();
     assert_eq!(t.test_history_reason(), None);
-    assert_eq!(value(&race, "race_clock", None), 0);
-    assert!(
-        bell_with_roll(&race.trackers),
-        "Undo remove keeps the bell and its roll"
-    );
-    let t = &race.trackers;
+    assert_eq!(value(t, "race_clock", None), 0);
+    assert!(bell_with_roll(t), "Undo remove keeps the bell and its roll");
     let saved = ledger::parse_bytes(Some(&fs::read(&path).unwrap())).unwrap();
     assert_eq!(replay(&t.rules, &saved, t.test_today()).due, t.state.due);
     // An Undo that would leave a roll with no notice writes nothing and names it: D crosses
@@ -1536,7 +1469,6 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
         room("c-0000000f", 10, older),
         rolled("c-00000010", "c-0000000f", 40, "wander_middle"),
     ]);
-    let t = &mut race.trackers;
     t.read_disk();
     let newest = t.newest().to_vec();
     t.undo(&newest, &t.asker(TRACKERS));
@@ -1555,12 +1487,10 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     let forced =
         "---\ntrackers_version: 1\nchanges:\n- id: c-0b51de01\n  tracker: favor\n  add: -2\n---\n";
     fs::write(&path, forced).unwrap();
-    let t = &mut race.trackers;
     t.read_disk();
-    assert_eq!(value(&race, "favor", None), -2);
+    assert_eq!(value(t, "favor", None), -2);
     assert!(
-        race.trackers
-            .test_problems()
+        t.test_problems()
             .contains(&(Some(note), "Crowd Favor is -2, below its min of 0.".into()))
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), forced);
@@ -1580,10 +1510,9 @@ fn each_write_path_of_the_ledger_holds() {
     t.press("favor", None, "Throw a gift", None);
     assert_eq!(t.unrecorded(), None);
     assert_eq!(t.ledger.changes[0].id, "c-0b51de00");
-    assert_eq!(value(&race, "favor", None), 1);
+    assert_eq!(value(t, "favor", None), 1);
 
     // A, then an unrelated B with another stamp, then Undo of A: B's change stays.
-    let t = &mut race.trackers;
     t.press("favor", None, "Crowd loves it", None);
     let a = t.newest().to_vec();
     // Each session's newest act keeps the order its act issued: switching sessions records
@@ -1679,7 +1608,6 @@ fn each_write_path_of_the_ledger_holds() {
     t.played = Some(TONIGHT);
     t.test_settle();
     // A campaign switch hides the kept acts; switching back finds A with its order.
-    let index = Some(race.index.clone());
     poll(
         &mut race.trackers,
         None,
@@ -1688,13 +1616,7 @@ fn each_write_path_of_the_ledger_holds() {
         &race.timeline,
     );
     assert!(!race.trackers.test_has_played_owner());
-    poll(
-        &mut race.trackers,
-        index,
-        Some(&race.campaign),
-        Some(TONIGHT),
-        &race.timeline,
-    );
+    race.poll();
     let t = &mut race.trackers;
     t.read_disk();
     assert_eq!(t.newest(), a.as_slice());
@@ -1704,13 +1626,12 @@ fn each_write_path_of_the_ledger_holds() {
         "after a campaign switch, A keeps its order"
     );
     t.undo(&a, &t.asker(TRACKERS));
-    assert_eq!(value(&race, "favor", None), 1);
-    assert_eq!(value(&race, "race_clock", None), 10, "B’s change stays");
+    assert_eq!(value(t, "favor", None), 1);
+    assert_eq!(value(t, "race_clock", None), 10, "B’s change stays");
 
     // `Remove` on a row with another stamp, in the reader of its note. The entry it was
     // drawn from must be on disk as it was read; its words stay in that reader, not on the
     // view's result line.
-    let t = &mut race.trackers;
     let note = t.rules.trackers[0].note;
     let older = t.test_history()["favor"][0].entry.clone();
     assert_eq!(older.id, "c-0b51de00");
@@ -1735,15 +1656,13 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(fs::read_to_string(&path).unwrap(), edited);
     fs::write(&path, &text).unwrap();
     // Remove A, an unrelated act B, then Undo of A: A goes back where it was, and B stays.
-    let t = &mut race.trackers;
     t.read_disk();
     t.remove(note, &older);
     assert_eq!(
         t.test_removed().as_ref().map(|r| r.words.as_str()),
         Some("Deleted “Typed in Obsidian: Crowd Favor +2”.")
     );
-    assert_eq!(value(&race, "favor", None), -1, "Splat clamps nothing");
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "favor", None), -1, "Splat clamps nothing");
     assert!(
         t.test_problems()
             .contains(&(Some(note), "Crowd Favor is -1, below its min of 0.".into()))
@@ -1754,8 +1673,7 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(t.test_removed(), None);
     assert_eq!(t.ledger.changes[0], older);
     assert_eq!(t.ledger.changes.last(), b.last());
-    assert_eq!(value(&race, "favor", None), 1);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "favor", None), 1);
     t.undo(&b, &t.asker(TRACKERS));
     // An Undo whose entry changed on disk puts nothing back, says so, and ends.
     t.remove(note, &older);
@@ -1768,44 +1686,46 @@ fn each_write_path_of_the_ledger_holds() {
         Ok(Op::Append(vec![edited]))
     })
     .unwrap();
-    let outside = fs::read_to_string(&path).unwrap();
-    let t = &mut race.trackers;
-    t.read_disk();
-    let removed_name = t.test_removed_name();
-    t.test_undo_remove();
-    assert_eq!(
-        t.test_history_reason(),
-        Some((
-            note,
-            refused(history(&removed_name, true), Refused::Changed(Part::Entry))
-        ))
-    );
-    assert_eq!(
-        (
-            t.test_removed().is_none(),
-            fs::read_to_string(&path).unwrap()
-        ),
-        (true, outside)
-    );
+    let refused_undo = |t: &mut Trackers, part, outside: String| {
+        t.read_disk();
+        let removed_name = t.test_removed_name();
+        t.test_undo_remove();
+        assert_eq!(
+            t.test_history_reason(),
+            Some((
+                note,
+                refused(history(&removed_name, true), Refused::Changed(part))
+            ))
+        );
+        assert_eq!(
+            (
+                t.test_removed().is_none(),
+                fs::read_to_string(&path).unwrap()
+            ),
+            (true, outside)
+        );
+    };
+    refused_undo(t, Part::Entry, fs::read_to_string(&path).unwrap());
     fs::write(&path, &text).unwrap();
-    race.trackers.read_disk();
-    assert_eq!(value(&race, "favor", None), 1);
+    t.read_disk();
+    assert_eq!(value(t, "favor", None), 1);
     // M0566 (SH7, AH7): a Remove that takes a notice off the Due list says so in its result,
     // as an act's fall does; a Remove that ends none says nothing more.
-    let t = &mut race.trackers;
     t.press("seals", Some("Old Guard"), "Take seal", None);
     let due = t.due();
-    let seal = t.test_history()["seals"]
-        .iter()
-        .find(|row| {
-            row.entry
-                .change()
-                .and_then(|change| change.instance.as_deref())
-                == Some("Old Guard")
-        })
-        .unwrap()
-        .entry
-        .clone();
+    let seals = |t: &Trackers| {
+        t.test_history()["seals"]
+            .iter()
+            .filter(|row| {
+                row.entry
+                    .change()
+                    .and_then(|change| change.instance.as_deref())
+                    == Some("Old Guard")
+            })
+            .map(|row| row.entry.clone())
+            .collect::<Vec<_>>()
+    };
+    let seal = seals(t).remove(0);
     t.remove(note, &seal);
     let words = t.test_removed().map(|removed| removed.words).unwrap();
     assert!(
@@ -1816,28 +1736,16 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(t.due(), due - 1);
     // Review of PR 703: of two seals, Remove of the first leaves the first seal due, now
     // raised by the second, and says nothing of it.
-    let t = &mut race.trackers;
     t.press("seals", Some("Old Guard"), "Take seal", None);
     t.press("seals", Some("Old Guard"), "Take seal", None);
-    let first = t.test_history()["seals"]
-        .iter()
-        .find(|row| {
-            row.entry
-                .change()
-                .and_then(|change| change.instance.as_deref())
-                == Some("Old Guard")
-        })
-        .unwrap()
-        .entry
-        .clone();
+    let first = seals(t).remove(0);
     t.remove(note, &first);
     let words = t.test_removed().map(|removed| removed.words).unwrap();
     assert!(
         !words.contains("First seal for Old Guard is no longer due"),
         "{words}"
     );
-    assert_eq!(value(&race, "seals", Some("Old Guard")), 1);
-    let t = &mut race.trackers;
+    assert_eq!(value(t, "seals", Some("Old Guard")), 1);
     assert!(
         t.state
             .due
@@ -1845,29 +1753,12 @@ fn each_write_path_of_the_ledger_holds() {
             .any(|notice| notice.name(&t.rules) == "First seal for Old Guard"),
         "the first seal stays due"
     );
-    let rest: Vec<_> = t.test_history()["seals"]
-        .iter()
-        .filter(|row| {
-            row.entry
-                .change()
-                .and_then(|change| change.instance.as_deref())
-                == Some("Old Guard")
-        })
-        .map(|row| row.entry.clone())
-        .collect();
-    for entry in rest {
-        race.trackers.remove(note, &entry);
+    for entry in seals(t) {
+        t.remove(note, &entry);
     }
     // Start a fresh app session for the stale predecessor case. Unrelated
     // seal deletions now keep their own Undo through subsequent deletions.
-    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    poll(
-        &mut race.trackers,
-        Some(race.index.clone()),
-        Some(&race.campaign),
-        Some(TONIGHT),
-        &race.timeline,
-    );
+    race.trackers = race.restart(&race.timeline);
     // An Undo whose place changed on disk: the entry before the removed one was edited in
     // Obsidian. It puts nothing back, says so, and ends.
     let t = &mut race.trackers;
@@ -1877,39 +1768,19 @@ fn each_write_path_of_the_ledger_holds() {
         .unwrap()
         .replace("row: A healing potion.", "row: A healing potion, edited.");
     fs::write(&path, &edited).unwrap();
-    t.read_disk();
-    let removed_name = t.test_removed_name();
-    t.test_undo_remove();
-    assert_eq!(
-        t.test_history_reason(),
-        Some((
-            note,
-            refused(
-                history(&removed_name, true),
-                Refused::Changed(Part::EntryBefore)
-            )
-        ))
-    );
-    assert_eq!(
-        (
-            t.test_removed().is_none(),
-            fs::read_to_string(&path).unwrap()
-        ),
-        (true, edited)
-    );
+    refused_undo(t, Part::EntryBefore, edited);
     fs::write(&path, &text).unwrap();
-    race.trackers.read_disk();
+    t.read_disk();
 
     // A failed save writes nothing and keeps nothing: the file stays byte for byte, and the
     // value and the result line stay as the file gives them. The result line says why.
-    let entries = race.trackers.ledger.changes.len();
+    let entries = t.ledger.changes.len();
     let before = fs::read(&path).unwrap();
-    let shown = race.trackers.test_result().clone();
+    let shown = t.test_result().clone();
     let mut readonly = fs::metadata(&race.campaign.path).unwrap().permissions();
     use std::os::unix::fs::PermissionsExt;
     readonly.set_mode(0o555);
     fs::set_permissions(&race.campaign.path, readonly.clone()).unwrap();
-    let t = &mut race.trackers;
     t.press("favor", None, "Crowd loves it", None);
     assert_eq!(fs::read(&path).unwrap(), before);
     let unrecorded = t.unrecorded();
@@ -1923,9 +1794,8 @@ fn each_write_path_of_the_ledger_holds() {
         "{words}"
     );
     assert_eq!(t.test_result(), shown);
-    assert_eq!(value(&race, "favor", None), 1);
+    assert_eq!(value(t, "favor", None), 1);
     // A failed Undo keeps the act's entry and its order.
-    let t = &mut race.trackers;
     let kept = t.test_kept();
     assert!(kept.is_some(), "the newest act is kept");
     let newest = t.newest().to_vec();
@@ -1937,7 +1807,6 @@ fn each_write_path_of_the_ledger_holds() {
         "a failed Undo keeps the entry and its order"
     );
     // A `Remove` whose save fails records nothing, and nothing waits.
-    let t = &mut race.trackers;
     t.remove(note, &older);
     assert!(matches!(
         t.test_history_reason(),
@@ -1953,13 +1822,12 @@ fn each_write_path_of_the_ledger_holds() {
         "  add: 8\n  why: Typed in Obsidian",
     );
     fs::write(&path, &outside).unwrap();
-    let t = &mut race.trackers;
     t.press("favor", None, "Crowd loves it", None);
     assert_eq!(fs::read_to_string(&path).unwrap(), outside);
     assert!(matches!(t.unrecorded(), Some(Unrecorded::NotSaved(_))));
-    assert_eq!(value(&race, "favor", None), 7);
+    assert_eq!(value(t, "favor", None), 7);
     fs::write(&path, &before).unwrap();
-    race.trackers.read_disk();
+    t.read_disk();
     // A number typed for `add: ask` stays in its field when the save fails.
     let note = race.campaign.path.join("Tournament.md");
     let text = fs::read_to_string(&note).unwrap();
@@ -1985,11 +1853,10 @@ fn each_write_path_of_the_ledger_holds() {
     // The next press is one more act, and writes exactly one entry.
     readonly.set_mode(0o755);
     fs::set_permissions(&race.campaign.path, readonly.clone()).unwrap();
-    let t = &mut race.trackers;
     t.press("favor", None, "Crowd loves it", None);
     assert_eq!(t.unrecorded(), None);
     assert_eq!(t.ledger.changes.len(), entries + 1);
-    assert_eq!(value(&race, "favor", None), 2);
+    assert_eq!(value(t, "favor", None), 2);
 
     // `Add to Timeline` whose Timeline save fails says the Timeline's own words, not
     // success. The event waits in the Timeline's draft, and saves later.
@@ -2085,15 +1952,8 @@ fn each_write_path_of_the_ledger_holds() {
     race.trackers = std::mem::take(&mut app.trackers);
 
     // A restart: the values, the result line and its Undo come from the file.
-    let mut again = Trackers::with_ids(crate::hermetic::new_uuid);
-    poll(
-        &mut again,
-        Some(race.index.clone()),
-        Some(&race.campaign),
-        Some(TONIGHT),
-        &race.timeline,
-    );
-    assert_eq!(again.state.value(&again.rules, "favor", None), 2);
+    let mut again = race.restart(&race.timeline);
+    assert_eq!(value(&again, "favor", None), 2);
     assert_eq!(
         again
             .test_result()
@@ -2103,7 +1963,7 @@ fn each_write_path_of_the_ledger_holds() {
     );
     let newest = again.newest().to_vec();
     again.undo(&newest, &again.asker(TRACKERS));
-    assert_eq!(again.state.value(&again.rules, "favor", None), 1);
+    assert_eq!(value(&again, "favor", None), 1);
     // The other Trackers still holds the old Undo, and the file no longer has it as the
     // newest act of tonight: it writes nothing and says so.
     let before = fs::read(&path).unwrap();
@@ -2121,7 +1981,7 @@ fn each_write_path_of_the_ledger_holds() {
     // `Campaign.md` that cannot be read is no empty list of rules: the act writes nothing,
     // no value shows, and the words name the file.
     let readable = fs::read(&path).unwrap();
-    assert_eq!(value(&race, "favor", None), 1);
+    assert_eq!(value(&race.trackers, "favor", None), 1);
     let manifest = race.campaign.path.join("Campaign.md");
     fs::set_permissions(&manifest, fs::Permissions::from_mode(0o000)).unwrap();
     let t = &mut race.trackers;
@@ -2149,15 +2009,14 @@ fn each_write_path_of_the_ledger_holds() {
     let why = t.rules.unreadable.clone().unwrap_or_default();
     assert!(why.starts_with("Campaign.md cannot be read: "), "{why}");
     assert!(t.in_play() && t.rules.unreadable.is_some());
-    assert_eq!((t.due(), value(&race, "favor", None)), (0, 0));
+    assert_eq!((t.due(), value(t, "favor", None)), (0, 0));
 
     // A file that cannot be read shows nothing old, and is never written over.
     fs::write(&path, "---\nchanges: [\n---\n").unwrap();
-    let t = &mut race.trackers;
     t.read_disk();
     assert!(t.unreadable.is_some());
     assert_eq!(t.due(), 0);
-    assert_eq!(t.state.value(&t.rules, "favor", None), 0);
+    assert_eq!(value(t, "favor", None), 0);
     t.press("favor", None, "Crowd loves it", None);
     assert_eq!(fs::read_to_string(&path).unwrap(), "---\nchanges: [\n---\n");
 }
@@ -2180,17 +2039,7 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         text.replacen("> trackers:\n", &format!("{TWO}> trackers:\n"), 1),
     )
     .unwrap();
-    let read_again = |race: &mut Race| {
-        race.index = Arc::new(ContentIndex::load(&[], Some(&race.campaign)).unwrap());
-        poll(
-            &mut race.trackers,
-            Some(race.index.clone()),
-            Some(&race.campaign),
-            Some(TONIGHT),
-            &race.timeline,
-        );
-    };
-    read_again(&mut race);
+    race.read_again();
     add_event(&mut race, Kind::Day, "");
     add_event(&mut race, Kind::Travel, "2 days");
     assert_eq!(race.trackers.due(), 1, "the wagon is due");
@@ -2216,7 +2065,7 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         text.replacen(">     - {tracker: favor, add: 1}\n", "", 1),
     )
     .unwrap();
-    read_again(&mut race);
+    race.read_again();
     assert!(
         key(&race.trackers, "Crowd Favor +1").is_none(),
         "the first change is gone"
@@ -2240,14 +2089,18 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
     );
     let mut drafts = splat_content::recovery::Drafts::new(Some(race.campaign.id));
     race.trackers.recover(&mut drafts);
-    let before = file(&race);
+    let before = file(&race.campaign);
     race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    read_again(&mut race);
+    race.read_again();
     assert!(race.trackers.ticked(&one));
     drafts.restart();
     race.trackers.recover(&mut drafts);
     assert!(!race.trackers.ticked(&one) && race.trackers.ticked(&two));
-    assert_eq!(file(&race), before, "recovery did not act on the notice");
+    assert_eq!(
+        file(&race.campaign),
+        before,
+        "recovery did not act on the notice"
+    );
     // Keep +1 off through Done, Undo, and Done from the other view.
     let t = &mut race.trackers;
     for from in [
@@ -2261,7 +2114,7 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         t.press_done(&row.notice, &row.parts.ticks, t.asker(from));
         t.apply_pressed();
         assert_eq!(
-            t.state.value(&t.rules, "seals", Some("Party")),
+            value(t, "seals", Some("Party")),
             2,
             "only the checked change applied"
         );
@@ -2271,7 +2124,7 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
     let text = fs::read_to_string(&note).unwrap();
     let without = text.replacen(">     - {tracker: seals, for: Party, add: 1}\n", "", 1);
     fs::write(&note, without).unwrap();
-    read_again(&mut race);
+    race.read_again();
     assert!(
         key(&race.trackers, PLUS_ONE).is_none(),
         "same-line-reached: +1 is gone"
@@ -2296,7 +2149,7 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
     );
     t.dismiss(&wagon, &t.asker(TRACKERS));
     race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    read_again(&mut race);
+    race.read_again();
     let t = &mut race.trackers;
     let dismissed = t.newest().to_vec();
     t.undo(&dismissed, &t.asker(TRACKERS));
@@ -2340,13 +2193,13 @@ fn a_broken_rule_keeps_unrelated_notices_and_blocks_ambiguous_keys() {
     let a = t.deletion(&t.history_rows("race_clock")[0]).unwrap();
     t.remove_shown(&a);
     assert_eq!(
-        t.state.value(&t.rules, "race_clock", None),
+        value(t, "race_clock", None),
         1,
         "delete the earlier unstamped press alone"
     );
     t.test_undo_remove();
     assert_eq!(
-        t.state.value(&t.rules, "race_clock", None),
+        value(t, "race_clock", None),
         21,
         "restore A without disturbing B"
     );
@@ -2378,7 +2231,6 @@ fn no_note_in_play_reads_no_ledger_and_shows_nothing() {
     );
     let ledger_before = fs::read(ledger::path(&race.campaign.path)).unwrap();
     fs::rename(&file_now, &renamed).unwrap();
-    let t = &mut race.trackers;
     t.remove(note, &other);
     assert_eq!(
         fs::read(ledger::path(&race.campaign.path)).unwrap(),
@@ -2605,6 +2457,6 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
     t.test_settle();
     t.press_footer(TrackerPress::UndoSet, &set, t.asker(TRACKERS), |_| None);
     t.apply_pressed();
-    assert_eq!(value(&race, "favor", None), 1);
-    assert_eq!(value(&race, "race_clock", None), 10);
+    assert_eq!(value(t, "favor", None), 1);
+    assert_eq!(value(t, "race_clock", None), 10);
 }

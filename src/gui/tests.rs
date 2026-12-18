@@ -100,12 +100,12 @@ fn the_shell_at_its_sizes() {
     std::fs::write(&path, "incomplete draft").unwrap();
     let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
     shell.click("Draft not read");
-    assert!(shell.shows_text("Splat cannot read drafts for Settings."));
+    shell.expect_words("Splat cannot read drafts for Settings.");
     let copy = shell.expect_unclipped("Copy global draft path");
     shell.click("Copy global draft path");
     assert_eq!(copy, shell.expect_unclipped("Copied"));
     assert_eq!(shell.clipboard_text().as_deref(), path.to_str());
-    assert!(shell.has_text(|s| s.contains("reopen Splat")));
+    shell.expect_contains("reopen Splat");
     check_draft_advice(&mut shell);
     shell.capture("gpui-shell__02-draft-not-read__960x640");
     shell.press("escape");
@@ -134,7 +134,7 @@ fn the_shell_at_its_sizes() {
     std::fs::remove_dir(blocked).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
     shell.click("Draft not read");
-    assert!(shell.has_text(|s| s.contains("reopen Splat")));
+    shell.expect_contains("reopen Splat");
     assert!(!shell.has_text(|s| s.contains(&file)));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "incomplete draft");
 }
@@ -154,7 +154,7 @@ fn window_settings_retry_without_a_page_change() {
         })
     };
     retry(&mut shell);
-    assert!(shell.shows_text("Window layout not saved"));
+    shell.expect_words("Window layout not saved");
     std::fs::remove_dir(&path).unwrap();
     retry(&mut shell);
     assert!(!shell.shows_text("Window layout not saved"));
@@ -237,6 +237,15 @@ fn check_draft_advice(shell: &mut Shell) {
 #[test]
 fn each_page_says_what_it_is_for() {
     let shows = |shell: &mut Shell, words: &str| shell.has_text(|text| text.starts_with(words));
+    let campaign_pages = [
+        Page::Encounters,
+        Page::Screen,
+        Page::Sessions,
+        Page::Timeline,
+        Page::World,
+        Page::Party,
+        Page::Campaign,
+    ];
     let slug = |page: Page| page.name().to_lowercase().replace(' ', "-");
     for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
         let mut shell = Shell::sized("gpui-empty", Seed::Empty, w, h);
@@ -245,15 +254,7 @@ fn each_page_says_what_it_is_for() {
             Page::Encounters,
             "a first launch opens on the no-campaign state"
         );
-        for page in [
-            Page::Encounters,
-            Page::Screen,
-            Page::Sessions,
-            Page::Timeline,
-            Page::World,
-            Page::Party,
-            Page::Campaign,
-        ] {
+        for page in campaign_pages {
             shell.show_page(page);
             assert!(
                 shows(&mut shell, page.purpose()),
@@ -303,16 +304,7 @@ fn each_page_says_what_it_is_for() {
                     && !app.campaigns.all().is_empty()),
             "a campaign exists and none is open"
         );
-        for page in [
-            Page::Encounters,
-            Page::Screen,
-            Page::Sessions,
-            Page::Timeline,
-            Page::World,
-            Page::Party,
-            Page::Campaign,
-            Page::Library,
-        ] {
+        for page in campaign_pages.into_iter().chain([Page::Library]) {
             shell.show_page(page);
             assert!(
                 shows(&mut shell, page.purpose()),
@@ -1000,18 +992,17 @@ fn the_global_keys_open_and_close_panels() {
     assert!(!keys_open(&mut shell), "Escape closes it");
     // From a field with words: the panel takes the keyboard, so what is typed under it changes
     // nothing behind it, and its close gives the keyboard back to the field.
-    let query = |shell: &mut Shell| shell.lookup_query();
     shell.press("ctrl-k");
     shell.type_text("Ash");
     assert_eq!(
-        query(&mut shell),
+        shell.lookup_query(),
         "Ash",
         "the keyboard is in Lookup's search"
     );
     shell.press("f1");
     shell.type_text("zz");
     assert_eq!(
-        query(&mut shell),
+        shell.lookup_query(),
         "Ash",
         "typing under the Keys panel reaches no field"
     );
@@ -1019,7 +1010,7 @@ fn the_global_keys_open_and_close_panels() {
     assert!(!keys_open(&mut shell));
     shell.type_text("y");
     assert_eq!(
-        query(&mut shell),
+        shell.lookup_query(),
         "Ashy",
         "the close gave the keyboard back to the field"
     );
@@ -1151,13 +1142,15 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     );
     // The typed title is work a close would lose: the close button asks first, and so does
     // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
-    let close = |shell: &mut Shell| shell.close_window();
-    assert!(!close(&mut shell), "the typed title keeps the window open");
+    assert!(
+        !shell.close_window(),
+        "the typed title keeps the window open"
+    );
     let file = format!("drafts-{}.json", shell.campaign().id);
     let cause = shell.read_app(|app| app.recovery.error().unwrap().to_owned());
     assert!(cause.contains(&file));
     let warning = format!("Splat cannot save drafts for {}.", shell.campaign().name);
-    assert!(shell.shows_text(&warning));
+    shell.expect_words(&warning);
     shell.expect_unclipped("Copy campaign draft path");
     shell.press("escape");
     assert!(form_open(&mut shell), "Keep editing keeps the form");
@@ -1177,7 +1170,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
         "and its title"
     );
     shell.click_through(&["Library", "Draft not saved"]);
-    assert!(shell.shows_text(&warning));
+    shell.expect_words(&warning);
     check_draft_advice(&mut shell);
     shell.capture("gpui-escape__01-local-write-error__1200x800");
     shell.press("escape");
@@ -1418,8 +1411,7 @@ fn the_switcher_changes_the_campaign() {
             .path
             .ends_with("more-8")
     }));
-    shell.click("id:active-campaign");
-    shell.click("Quiet Harbor");
+    shell.click_through(&["id:active-campaign", "Quiet Harbor"]);
     let after = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
     // The campaign owns these fields until the DM submits or cancels them.
@@ -1465,11 +1457,10 @@ fn the_switcher_changes_the_campaign() {
     shell.capture("gpui-switcher__02-switch-failed__960x1080");
     shell.click("Switch failed");
     assert_eq!(shell.page(), Page::Settings);
-    assert!(shell.has_text(|s| s.contains("Settings changed outside this window")));
+    shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Harbor draft"));
-    shell.click("Discard");
-    shell.click("id:campaigns-reload");
+    shell.click_through(&["Discard", "id:campaigns-reload"]);
     assert!(!shell.has_target("Switch failed"));
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
@@ -1491,8 +1482,7 @@ fn the_switcher_changes_the_campaign() {
         data
     );
     shell.click_through(&["id:active-campaign", "Quiet Harbor"]);
-    shell.click("Session");
-    shell.click("New session");
+    shell.click_through(&["Session", "New session"]);
     let empty = locked(&mut shell);
     shell.type_text("The winter court");
     let session = locked(&mut shell);
@@ -1512,8 +1502,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click("id:plan-scene-cancel");
     let cancelled = locked(&mut shell);
     shell.click("Templates");
-    shell.click("New template");
-    shell.type_text("Winter");
+    shell.type_in("New template", "Winter");
     let template = locked(&mut shell);
     shell.click_through(&["Library", "Template draft"]);
     assert_eq!(
@@ -1586,9 +1575,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Package folder");
     shell.press("ctrl-a backspace escape");
     assert!(!locked(&mut shell));
-    shell.click("Session");
-    shell.click("id:active-campaign");
-    shell.click("The Emberfall Marches");
+    shell.click_through(&["Session", "id:active-campaign", "The Emberfall Marches"]);
     assert_eq!(
         shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name)),
         before
@@ -1665,15 +1652,15 @@ fn long_dialog_layout() {
                 .filter(|(text, _)| text.starts_with("Session "))
                 .count();
             assert!(lines > 0 && lines < 120);
-            assert!(shell.shows_text("Session 1 has unsaved changes."));
+            shell.expect_words("Session 1 has unsaved changes.");
             shell.press("shift-tab pagedown");
             assert!(!shell.shows_text("Session 1 has unsaved changes."));
             shell.press("end");
-            assert!(shell.shows_text("Session 120 has unsaved changes."));
+            shell.expect_words("Session 120 has unsaved changes.");
             assert_eq!(safe, shell.expect_unclipped("Keep editing"));
             assert_eq!(loss, shell.expect_unclipped("Close and lose changes"));
             shell.press("home");
-            assert!(shell.shows_text("Session 1 has unsaved changes."));
+            shell.expect_words("Session 1 has unsaved changes.");
             lines
         },
     );
@@ -1946,29 +1933,20 @@ fn the_kit_parts_work() {
     assert!(!packages_selected(&mut shell));
     // With the keyboard on a tab, Right and Left choose the next and the one before, and wrap.
     let tab = |shell: &mut Shell| gallery(shell, |g| g.tab.to_string());
-    shell.press("right");
-    assert_eq!(tab(&mut shell), "2", "Right chose the next tab");
-    shell.press("right");
-    assert_eq!(
-        tab(&mut shell),
-        "0",
-        "Right on the last tab wrapped to the first"
-    );
-    shell.press("left");
-    assert_eq!(
-        tab(&mut shell),
-        "2",
-        "Left on the first tab wrapped to the last"
-    );
-    // Ctrl+Tab and Ctrl+Shift+Tab do the same, from the same table.
-    shell.press("ctrl-tab");
-    assert_eq!(
-        tab(&mut shell),
-        "0",
-        "Ctrl+Tab on the last tab wrapped to the first"
-    );
-    shell.press("ctrl-shift-tab");
-    assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
+    for (key, expected) in [
+        ("right", "2"),
+        ("right", "0"),
+        ("left", "2"),
+        ("ctrl-tab", "0"),
+        ("ctrl-shift-tab", "2"),
+    ] {
+        shell.press(key);
+        assert_eq!(
+            tab(&mut shell),
+            expected,
+            "{key} selects the adjacent tab and wraps at the ends"
+        );
+    }
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
     shell.click("Name");
     shell.press("end left");
@@ -2458,8 +2436,7 @@ fn columns_keep_the_widths_the_dm_drags() {
         Some(px(416.0)),
         "Notes uses the same dragged width"
     );
-    shell.press("ctrl-j ctrl-k");
-    shell.press("escape");
+    shell.press("ctrl-j ctrl-k escape");
     assert_eq!(shell.read_root_window(super::SplatRoot::side_width), None);
     // A page's splitter (the Library's entry list) keeps its width under `library_entries`.
     shell.click("Library");
@@ -2513,18 +2490,22 @@ fn columns_keep_the_widths_the_dm_drags() {
         (left - (right - 32.0)).abs() <= 1.0,
         "Left narrows it: {left}"
     );
+    let expect_default = |shell: &mut Shell, action: &str| {
+        assert_eq!(
+            saved(shell, "library_entries"),
+            None,
+            "{action} forgets the dragged width"
+        );
+        let list = shell.expect_bounds("column library_entries", "the list");
+        assert!(
+            (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
+            "{action} gives back the default width: {:?}",
+            list.size.width
+        );
+        list
+    };
     shell.press("home");
-    assert_eq!(
-        saved(&mut shell, "library_entries"),
-        None,
-        "Home forgets the dragged width"
-    );
-    let list = shell.expect_bounds("column library_entries", "the list");
-    assert!(
-        (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
-        "Home gives back the default width: {:?}",
-        list.size.width
-    );
+    let list = expect_default(&mut shell, "Home");
     // A double-click on the splitter does what Home does.
     let splitter = point(list.right(), list.center().y);
     shell.drag(splitter, point(splitter.x + px(50.0), splitter.y));
@@ -2533,17 +2514,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     let splitter = point(list.right(), list.center().y);
     shell.click_at_count(splitter, 1);
     shell.click_at_count(splitter, 2);
-    assert_eq!(
-        saved(&mut shell, "library_entries"),
-        None,
-        "a double-click forgets the dragged width"
-    );
-    let list = shell.expect_bounds("column library_entries", "the list");
-    assert!(
-        (f32::from(list.size.width) - (width - 50.0)).abs() <= 2.0,
-        "a double-click gives back the default width: {:?}",
-        list.size.width
-    );
+    expect_default(&mut shell, "a double-click");
 }
 
 /// A menu keeps inside the pane that holds its trigger: near the pane's foot it
@@ -2933,16 +2904,7 @@ fn a_focused_field_shows_its_caret() {
     );
 }
 
-/// Ctrl+S has one owner. A rail item can save the only draft on the page.
-/// A menu or a field in Lookup keeps both page drafts untouched.
-#[test]
-fn ctrl_s_saves_only_the_page_shown() {
-    let mut shell = Shell::new("gpui-ctrl-s", Seed::Campaign);
-    let library_dirty = |shell: &mut Shell| shell.library_dirty();
-    let encounter_dirty = |shell: &mut Shell| shell.encounter_dirty();
-    // A Library draft: a local entry's Markdown, typed into.
-    shell.click("Library");
-    super::pages::library::tests::loaded(&mut shell);
+fn draft_ash_rule(shell: &mut Shell, words: &str) {
     shell.click_through(&[
         "id:library-scope",
         "Ashen Marches",
@@ -2951,8 +2913,19 @@ fn ctrl_s_saves_only_the_page_shown() {
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
-    shell.type_text(" More ash.");
-    assert!(library_dirty(&mut shell));
+    shell.type_text(words);
+    assert!(shell.library_dirty());
+}
+
+/// Ctrl+S has one owner. A rail item can save the only draft on the page.
+/// A menu or a field in Lookup keeps both page drafts untouched.
+#[test]
+fn ctrl_s_saves_only_the_page_shown() {
+    let mut shell = Shell::new("gpui-ctrl-s", Seed::Campaign);
+    // A Library draft: a local entry's Markdown, typed into.
+    shell.click("Library");
+    super::pages::library::tests::loaded(&mut shell);
+    draft_ash_rule(&mut shell, " More ash.");
     // An Encounters draft: a saved encounter's roster, reordered.
     shell.click("Encounters");
     assert!(
@@ -2961,9 +2934,8 @@ fn ctrl_s_saves_only_the_page_shown() {
     );
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     shell.click(&format!("id:edit:{}", paused.display()));
-    shell.click("id:roster-menu:actor_wolf_1-button");
-    shell.click("Move down");
-    assert!(encounter_dirty(&mut shell));
+    shell.click_through(&["id:roster-menu:actor_wolf_1-button", "Move down"]);
+    assert!(shell.encounter_dirty());
     // The campaign cannot change with a draft open: the switcher shows its lock.
     shell.expect_bounds(
         "Active campaign: The Emberfall Marches (locked)",
@@ -3014,21 +2986,18 @@ fn ctrl_s_saves_only_the_page_shown() {
     // A menu over the page: Ctrl+S waits.
     shell.click("id:roster-menu:actor_wolf_1-button");
     shell.press("ctrl-s");
-    assert!(encounter_dirty(&mut shell), "no save under an open menu");
+    assert!(shell.encounter_dirty(), "no save under an open menu");
     shell.press("escape");
     // The keyboard in Lookup's field leaves both page drafts alone.
     shell.press("ctrl-k ctrl-s");
+    assert!(shell.encounter_dirty(), "Lookup kept the encounter pending");
     assert!(
-        encounter_dirty(&mut shell),
-        "Lookup kept the encounter pending"
-    );
-    assert!(
-        library_dirty(&mut shell),
+        shell.library_dirty(),
         "Lookup kept the Library draft pending"
     );
     shell.press("escape ctrl-s");
-    assert!(!encounter_dirty(&mut shell), "Ctrl+S saved the encounter");
-    assert!(library_dirty(&mut shell), "and not the Library's draft");
+    assert!(!shell.encounter_dirty(), "Ctrl+S saved the encounter");
+    assert!(shell.library_dirty(), "and not the Library's draft");
     // Give the Library rail item the keyboard. Enter leaves it there and Ctrl+S
     // saves the one visible draft.
     shell.click("id:active-campaign");
@@ -3047,10 +3016,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert_eq!(shell.page(), Page::Library);
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);
-    assert!(
-        !library_dirty(&mut shell),
-        "Ctrl+S saved the Library's draft"
-    );
+    assert!(!shell.library_dirty(), "Ctrl+S saved the Library's draft");
 }
 
 #[test]
@@ -3413,19 +3379,22 @@ fn a_wrapped_link_gives_way_in_a_row() {
 /// where Escape and Enter both keep editing.
 #[test]
 fn dialogs() {
+    let open_copy = |shell: &mut Shell| {
+        shell.click("Copy to…");
+        shell.wait_until("the copy plan", |root| {
+            root.app
+                .copy_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.plan().is_some())
+        });
+    };
     let mut shell = Shell::new("dialogs", Seed::Campaign);
     shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
     shell.click_starting("Aboleth ·");
-    shell.click("Copy to…");
-    shell.wait_until("the copy plan", |root| {
-        root.app
-            .copy_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.plan().is_some())
-    });
+    open_copy(&mut shell);
     shell.capture("dialogs__01-copy-dialog__1200x800");
     // A press on the backdrop over the list's splitter is the dialog's: the splitter under it
     // does not take the keyboard, and Right moves nothing.
@@ -3451,8 +3420,7 @@ fn dialogs() {
         field.contains(&chevron.center()) && chevron.right() <= field.right(),
         "the chevron {chevron:?} is inside the Folder field {field:?}"
     );
-    shell.click("Suggestions for Folder");
-    shell.click("Main folder");
+    shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(
         shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
         Some(String::new()),
@@ -3496,13 +3464,7 @@ fn dialogs() {
         !dialog_open(&mut shell),
         "the second Escape closes the dialog"
     );
-    shell.click("Copy to…");
-    shell.wait_until("the copy plan", |root| {
-        root.app
-            .copy_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.plan().is_some())
-    });
+    open_copy(&mut shell);
     assert_eq!(destination(&mut shell), first);
     shell.click("Copy name");
     // Ctrl+F in the dialog finds only in it: the keyboard stays in Copy name, and the Library's
@@ -3547,20 +3509,10 @@ fn dialogs() {
     });
     shell.capture("dialogs__05-edit-the-copy__1200x800");
     // A Library draft, and the window's close button.
-    shell.click_through(&[
-        "id:library-scope",
-        "Ashen Marches",
-        "Ash Exposure · Rule",
-        "Edit Markdown",
-        "Markdown editor",
-    ]);
-    shell.press("ctrl-end");
-    shell.type_text(" Draft ruling.");
-    assert!(shell.library_dirty());
+    draft_ash_rule(&mut shell, " Draft ruling.");
     // The last input is the mouse's, as when the DM presses the window's close button.
     shell.click("Markdown editor");
-    let close = |shell: &mut Shell| shell.close_window();
-    assert!(!close(&mut shell), "the draft keeps the window open");
+    assert!(!shell.close_window(), "the draft keeps the window open");
     assert!(shell.read_app(|app| app.close_state.prompting()));
     let picture = shell.capture_pixels("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
@@ -3574,7 +3526,7 @@ fn dialogs() {
     assert!(shell.library_dirty());
     shell.capture("dialogs__07-kept-editing__1200x800");
     shell.show_page(Page::Timeline);
-    assert!(!close(&mut shell));
+    assert!(!shell.close_window());
     shell.press("escape");
     assert_eq!(
         shell.page(),
@@ -3583,7 +3535,7 @@ fn dialogs() {
     );
     // As with Escape, an immediate Enter stays on the page. Keep editing
     // has its own stop and tells the DM which page it opens.
-    assert!(!close(&mut shell));
+    assert!(!shell.close_window());
     assert!(
         shell.has_text(|line| line.starts_with("Keep editing opens Library.")
             && line.ends_with("Press Escape to stay here."))
@@ -3595,7 +3547,7 @@ fn dialogs() {
         "Enter stays on the original page"
     );
     assert!(!shell.read_app(|app| app.close_state.prompting()));
-    assert!(!close(&mut shell));
+    assert!(!shell.close_window());
     shell.expect_unclipped("Keep editing in Library");
     shell.press("tab enter");
     assert!(
@@ -3701,7 +3653,7 @@ fn dialogs() {
             .unwrap()
             .contains("Draft ruling.")
     );
-    assert!(!close(&mut shell));
+    assert!(!shell.close_window());
     assert!(
         shell.click_to_close("Save and close"),
         "Save and close closes the window"
@@ -3722,16 +3674,7 @@ fn discard_and_close_leaves_the_file() {
     shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click_through(&[
-        "id:library-scope",
-        "Ashen Marches",
-        "Ash Exposure · Rule",
-        "Edit Markdown",
-        "Markdown editor",
-    ]);
-    shell.press("ctrl-end");
-    shell.type_text(" Draft ruling.");
-    assert!(shell.library_dirty());
+    draft_ash_rule(&mut shell, " Draft ruling.");
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
     assert!(!shell.close_window());
@@ -3743,8 +3686,7 @@ fn discard_and_close_leaves_the_file() {
         "a reopened warning needs a fresh decision"
     );
     shell.press("escape");
-    shell.click("id:nav-Session");
-    shell.click("New session");
+    shell.click_through(&["id:nav-Session", "New session"]);
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     // A pending edit arrives while the same warning is open. Only its contents change.
@@ -3832,8 +3774,7 @@ fn nav_state() {
     shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click("id:party-member-9100002");
-    shell.click("Equipment");
+    shell.click_through(&["id:party-member-9100002", "Equipment"]);
     let party = |root: &super::SplatRoot| {
         (
             root.app.party.reader.selected.clone(),
@@ -4052,7 +3993,7 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         "the first press only reveals the latest result"
     );
     shell.expect_unclipped(newest);
-    assert!(shell.shows_text("Press Ctrl+Z again to undo."));
+    shell.expect_words("Press Ctrl+Z again to undo.");
     shell.press("ctrl-z");
     assert!(!shell.shows_text("Press Ctrl+Z again to undo."));
     assert_eq!(undone.get(), Some(200), "scrolling never retargets Undo");
@@ -4316,13 +4257,16 @@ fn a_list_keeps_its_place_after_a_visit() {
         "Session: the row and the pixels into it come back after another campaign"
     );
     // A quiet frame asks the place for one or two row keys, whatever the count of rows.
-    let keys = crate::design::list_place::keys_made();
-    shell.settle();
-    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
-    assert!(
-        per_frame <= 2,
-        "Session: a quiet frame made {per_frame} row keys"
-    );
+    let check_quiet_frame = |shell: &mut Shell, page: &str| {
+        let keys = crate::design::list_place::keys_made();
+        shell.settle();
+        let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+        assert!(
+            per_frame <= 2,
+            "{page}: a quiet frame made {per_frame} row keys"
+        );
+    };
+    check_quiet_frame(&mut shell, "Session");
     // Visit the other campaign's Timeline. Back here, a link from Session
     // must select its event and scroll to it on the first visit.
     shell.update_and_notify(move |root| root.app.campaigns.choose(Some(other)));
@@ -4381,11 +4325,5 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Encounters: the list keeps its place after a visit to another page"
     );
-    let keys = crate::design::list_place::keys_made();
-    shell.settle();
-    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
-    assert!(
-        per_frame <= 2,
-        "Encounters: a quiet frame made {per_frame} row keys"
-    );
+    check_quiet_frame(&mut shell, "Encounters");
 }

@@ -2,7 +2,7 @@
 //! [`Kind`], its row in [`Kind::spec`] and its word in the file ([`Kind::read`]), and one module
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
-use super::{Pin, Span};
+use super::{Pin, Span, state::sentence};
 
 /// A tile's title, by whose words it is: the tile draws a kind's name in the title's capitals
 /// and the DM's words as they wrote them (`NPCs`, never `NPCS`).
@@ -224,57 +224,37 @@ impl QuickActions {
 }
 
 /// The note a section tile reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, from = "Option<String>")]
 pub enum Target {
+    #[default]
     /// The note of the session being played: the tile follows to the next session.
     ThisSession,
     /// One note of the campaign, by its path from the campaign's root.
     Note(String),
 }
 
+impl From<Option<String>> for Target {
+    fn from(path: Option<String>) -> Self {
+        path.map_or(Self::ThisSession, Self::Note)
+    }
+}
+
+impl Target {
+    fn is_session(&self) -> bool {
+        matches!(self, Self::ThisSession)
+    }
+}
+
 /// A section tile's settings: the note and the heading whose words it shows. In the file, a
 /// tile's `heading` and, for a note of the campaign, its `note` (a path from the campaign's
 /// root); with no `note`, the tile is on this session's note.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "SectionFields", into = "SectionFields")]
 pub struct Section {
+    #[serde(rename = "note", default, skip_serializing_if = "Target::is_session")]
     pub target: Target,
     /// The heading's words, found without regard to case (`sessions::section`).
     pub heading: String,
-}
-
-/// A section tile's settings as the file holds them.
-#[derive(Serialize, Deserialize)]
-struct SectionFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-    heading: String,
-}
-
-impl SectionFields {
-    /// Its fields' names in the file: the tile keeps the others (`Tile::extra`).
-    const NAMES: &[&str] = &["note", "heading"];
-}
-
-impl From<SectionFields> for Section {
-    fn from(fields: SectionFields) -> Self {
-        Self {
-            target: fields.note.map_or(Target::ThisSession, Target::Note),
-            heading: fields.heading,
-        }
-    }
-}
-
-impl From<Section> for SectionFields {
-    fn from(section: Section) -> Self {
-        Self {
-            note: match section.target {
-                Target::ThisSession => None,
-                Target::Note(path) => Some(path),
-            },
-            heading: section.heading,
-        }
-    }
 }
 
 impl Section {
@@ -431,35 +411,19 @@ impl Kind {
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| self.spec().title.to_owned()),
             ),
-            Self::Section(_)
-            | Self::Party
-            | Self::Encounters
-            | Self::Run
-            | Self::QuickActions(_)
-            | Self::Due
-            | Self::Rolls
-            | Self::CurrentScene
-            | Self::Lookup => Title::Kind(self.spec().title.to_owned()),
+            _ => Title::Kind(self.spec().title.to_owned()),
         }
     }
 
     /// The Arrange title hint when the settings say more than the title alone.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party
-            | Self::Encounters
-            | Self::Run
-            | Self::Due
-            | Self::Rolls
-            | Self::CurrentScene
-            | Self::Lookup => None,
             Self::QuickActions(quick) => Some(match quick.held().as_slice().len() {
                 0 => "None chosen".to_owned(),
                 1 => "1 action chosen".to_owned(),
                 n => format!("{n} actions chosen"),
             }),
             Self::Section(section) => Some(section.summary()),
-            Self::Entry(_) => None,
             Self::Unknown(unknown) => Some(
                 match unknown.why() {
                     CannotShow::Newer => "Needs a newer Splat",
@@ -468,70 +432,69 @@ impl Kind {
                 }
                 .to_owned(),
             ),
+            _ => None,
         }
     }
 
     /// Read the tab's kind and settings, leaving all other fields on the tab.
     /// An unknown kind or unreadable settings keep every field in [`Kind::Unknown`].
-    pub(super) fn read(mut tile: Map<String, Value>) -> (Self, Map<String, Value>) {
-        let known = match tile.get("kind").and_then(Value::as_str) {
+    pub(super) fn read(
+        mut tile: Map<String, Value>,
+        has_lookup: &mut bool,
+    ) -> (Self, Map<String, Value>) {
+        match Self::decode(&mut tile, has_lookup) {
+            Ok(kind) => {
+                tile.remove("kind");
+                if matches!(kind, Self::QuickActions(_)) {
+                    tile.remove("actions");
+                }
+                (kind, tile)
+            }
+            Err(why) => (Self::Unknown(Unknown { raw: tile, why }), Map::new()),
+        }
+    }
+
+    /// Remove a setting only after all of this kind's settings have been read.
+    fn decode(tile: &mut Map<String, Value>, has_lookup: &mut bool) -> Result<Self, CannotShow> {
+        let unreadable =
+            |error: serde_json::Error| CannotShow::Unreadable(sentence(&error.to_string()));
+        Ok(match tile.get("kind").and_then(Value::as_str) {
             Some("party") => Self::Party,
             Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             Some("due") => Self::Due,
             Some("rolls") => Self::Rolls,
             Some(CURRENT_SCENE) => Self::CurrentScene,
-            // Settings that do not read keep the whole tile, and say why.
-            Some(QUICK_ACTIONS) => match tile
-                .get("actions")
-                .map(|actions| serde_json::from_value(actions.clone()))
-                .transpose()
-            {
-                Ok(actions) => {
-                    Self::QuickActions(QuickActions::from_list(actions.unwrap_or_default()))
-                }
-                Err(reason) => {
-                    let why = CannotShow::Unreadable(sentence(&reason.to_string()));
-                    return (Self::kept(tile, why), Map::new());
-                }
-            },
-            Some("lookup") => Self::Lookup,
-            Some("entry") => match tile.get("pin").cloned().map(serde_json::from_value) {
-                Some(Ok(pin)) => {
-                    tile.remove("pin");
-                    Self::Entry(pin)
-                }
-                Some(Err(reason)) => {
-                    let why = CannotShow::Unreadable(sentence(&reason.to_string()));
-                    return (Self::kept(tile, why), Map::new());
-                }
-                None => {
-                    let why = CannotShow::Unreadable("The pin field is missing.".to_owned());
-                    return (Self::kept(tile, why), Map::new());
-                }
-            },
-            Some("section") => {
-                match serde_json::from_value::<Section>(Value::Object(tile.clone())) {
-                    Ok(section) => {
-                        for field in SectionFields::NAMES {
-                            tile.remove(*field);
-                        }
-                        Self::Section(section)
-                    }
-                    Err(reason) => {
-                        let why = CannotShow::Unreadable(sentence(&reason.to_string()));
-                        return (Self::kept(tile, why), Map::new());
-                    }
-                }
+            Some("lookup") if *has_lookup => return Err(CannotShow::SecondLookup),
+            Some("lookup") => {
+                *has_lookup = true;
+                Self::Lookup
             }
-            _ => return (Self::kept(tile, CannotShow::Newer), Map::new()),
-        };
-        tile.remove("kind");
-        // A kind's own settings leave what it keeps as unknown.
-        if let Self::QuickActions(_) = known {
-            tile.remove("actions");
-        }
-        (known, tile)
+            Some(QUICK_ACTIONS) => {
+                let actions = tile
+                    .get("actions")
+                    .map(Vec::deserialize)
+                    .transpose()
+                    .map_err(unreadable)?
+                    .unwrap_or_default();
+                Self::QuickActions(QuickActions::from_list(actions))
+            }
+            Some("entry") => {
+                let pin = tile.get("pin").ok_or_else(|| {
+                    CannotShow::Unreadable("The pin field is missing.".to_owned())
+                })?;
+                let pin = Pin::deserialize(pin).map_err(unreadable)?;
+                tile.remove("pin");
+                Self::Entry(pin)
+            }
+            Some("section") => {
+                let section = Section::deserialize(&*tile).map_err(unreadable)?;
+                tile.remove("note");
+                tile.remove("heading");
+                Self::Section(section)
+            }
+            _ => return Err(CannotShow::Newer),
+        })
     }
 
     /// Its `kind` and that kind's settings, as the file holds them (a tile this Splat cannot
@@ -567,27 +530,8 @@ impl Kind {
         }
     }
 
-    /// A tile Splat cannot show (a kind it does not know, a second Lookup tile, settings that do
-    /// not read): the whole tile kept, so a write keeps it as the file had it.
-    pub(super) fn kept(raw: Map<String, Value>, why: CannotShow) -> Self {
-        Self::Unknown(Unknown { raw, why })
-    }
-
     /// Whether it is the Lookup tile, of which a grid holds at most one.
     pub fn is_lookup(&self) -> bool {
         matches!(self, Self::Lookup)
     }
-}
-
-/// A reader's words as a sentence: a capital and an end mark.
-fn sentence(words: &str) -> String {
-    let mut letters = words.trim().chars();
-    let mut sentence: String = letters
-        .next()
-        .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default();
-    if !sentence.ends_with(['.', '?', '!']) {
-        sentence.push('.');
-    }
-    sentence
 }

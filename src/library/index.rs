@@ -1665,54 +1665,24 @@ mod tests {
             let mut coastal = Filter::default();
             coastal.toggle(Facet::Habitat, "Coastal");
             let mut asked = Vec::new();
+            let all = (Scope::All, Section::All, None);
+            let creatures = (Scope::Builtin, Section::Creatures, None);
+            let filter = Filter::default();
             for (place, query, filter) in [
-                (
-                    (Scope::All, Section::All, None),
-                    "tidecaller",
-                    Filter::default(),
-                ),
-                (
-                    (Scope::All, Section::All, None),
-                    "tideclaler",
-                    coastal.clone(),
-                ),
-                (
-                    (Scope::All, Section::All, None),
-                    "saltrun",
-                    Filter::default(),
-                ),
-                (
-                    (Scope::All, Section::All, None),
-                    "saltrunner 2",
-                    Filter::default(),
-                ),
-                (
-                    (Scope::All, Section::All, None),
-                    "saltrunnr",
-                    Filter::default(),
-                ),
-                (
-                    (Scope::All, Section::All, None),
-                    "type:pirate",
-                    Filter::default(),
-                ),
-                (
-                    (Scope::Builtin, Section::Creatures, None),
-                    "",
-                    gargantuan.clone(),
-                ),
-                ((Scope::All, Section::All, None), "salt", coastal.clone()),
-                // One letter is in most notes' words; the filter's posting is the smallest, so
-                // the search starts there and reads three notes.
-                ((Scope::All, Section::All, None), "d", gargantuan.clone()),
-                (
-                    (Scope::Builtin, Section::Creatures, None),
-                    "d",
-                    gargantuan.clone(),
-                ),
+                (all, "tidecaller", &filter),
+                (all, "tideclaler", &coastal),
+                (all, "saltrun", &filter),
+                (all, "saltrunner 2", &filter),
+                (all, "saltrunnr", &filter),
+                (all, "type:pirate", &filter),
+                (creatures, "", &gargantuan),
+                (all, "salt", &coastal),
+                // The filter narrows a common letter to three notes.
+                (all, "d", &gargantuan),
+                (creatures, "d", &gargantuan),
             ] {
                 crate::matching::POSTINGS_READ.set(0);
-                let found = index.find(&loaded, place, query, &filter);
+                let found = index.find(&loaded, place, query, filter);
                 let read = NOTES_READ.replace(0);
                 let posted = crate::matching::POSTINGS_READ.replace(0);
                 assert!(
@@ -1756,8 +1726,6 @@ mod tests {
             if count == 100_000 {
                 let mut job = BodySearch::default();
                 let ctx = crate::state_context::StateContext::new();
-                let all = (Scope::All, Section::All, None);
-                let filter = Filter::default();
                 for q in ["neverfound", "tidecaller"] {
                     let interim = job
                         .find(Some(&ctx), &loaded, all, q, &filter, false)

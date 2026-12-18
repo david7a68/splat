@@ -2577,7 +2577,7 @@ impl Sessions {
         let blocked = || (REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing);
         let read = || {
             let directory = directory.ok_or_else(blocked)?;
-            let campaign = self.campaign.as_ref().ok_or_else(blocked)?.id;
+            let campaign = self.campaign_id().ok_or_else(blocked)?;
             let path = saved
                 .recheck(directory, campaign, run)
                 .map_err(|fault| match fault {
@@ -2919,12 +2919,12 @@ impl Sessions {
         if refused {
             return;
         }
+        let root = self.campaign_root();
+        let campaign = self.campaign_id();
         let draft = (self.selected == Some(note))
             .then_some(self.draft.as_mut())
             .flatten();
         let own_draft = draft.is_none();
-        let root = self.campaign.as_ref().map(|campaign| campaign.path.clone());
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         self.travel
             .planned
             .undo(&ticket, &campaign)
@@ -2967,7 +2967,7 @@ impl Sessions {
         look: impl FnOnce(design::results::Shown<'_, PlannedLine>) -> R,
     ) -> Option<R> {
         self.reconcile_plan_owners();
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         self.travel
             .planned
             .newest_first(&campaign)
@@ -3025,7 +3025,7 @@ impl Sessions {
     /// file is (its Undo is never offered again, R45). It runs only when the campaign or the
     /// folder's listing changed (`notes_revision`), never on an unchanged frame.
     fn reconcile_plan_owners(&mut self) {
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         let key = (campaign, self.notes_revision);
         if self.travel.owners_seen == Some(key) {
             return;
@@ -3087,7 +3087,7 @@ impl Sessions {
         if let Some(draft) = self.session_draft(note) {
             return NoteSource::Draft(draft.revision());
         }
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         let tick = self.last_check;
         let fresh = self.travel.watched.get(&note).is_some_and(|watched| {
             watched.campaign == campaign && watched.path == path && watched.tick == tick
@@ -3117,7 +3117,7 @@ impl Sessions {
     }
 
     fn see_words(&mut self, note: Uuid, path: &Path, body: Option<String>) {
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         let same = self.travel.watched.get(&note).is_some_and(|watched| {
             watched.campaign == campaign && watched.path == path && watched.body == body
         });
@@ -3165,7 +3165,7 @@ impl Sessions {
     /// attempt's life is not its Undo's). A quiet frame compares no words.
     pub(super) fn follow_plan_line(&mut self) {
         self.reconcile_plan_owners();
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         // Nothing to look at unless the store, the selection, the open draft's words or the disk
         // check changed since the last look: an unchanged frame walks no entry.
         let key = (
@@ -3329,7 +3329,7 @@ impl Sessions {
         };
         let source = self.note_source(note, &path);
         let key = (
-            self.campaign.as_ref().map(|campaign| campaign.id),
+            self.campaign_id(),
             note,
             path,
             source,
@@ -3369,16 +3369,12 @@ impl Sessions {
         names: &PlanNames,
     ) -> Result<(), String> {
         let session = book
-            .events()
-            .iter()
-            .find(|event| event.id == journey)
-            .and_then(|event| event.own_session());
-        let Some((note, path, number)) = session.and_then(|id| {
-            self.notes
-                .iter()
-                .find(|note| note.id == id)
-                .map(|note| (note.id, note.path.clone(), note.number))
-        }) else {
+            .position(journey)
+            .and_then(|at| book.events()[at].own_session());
+        let Some((note, path, number)) = session
+            .and_then(|id| self.gv_note_of(id))
+            .map(|note| (note.id, note.path.clone(), note.number))
+        else {
             return Err(format!("{NOT_ADDED} This journey’s session note is gone."));
         };
         // An act on this note's plan line for this journey ends that line's refused Undo,
@@ -3442,7 +3438,7 @@ impl Sessions {
         undo: A,
     ) -> Vec<KeptLine<'f, A>> {
         self.follow_plan_line();
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         let planned = &self.travel.planned;
         let rows = self
             .travel
@@ -3517,7 +3513,7 @@ impl Sessions {
             .find(|known| known.id == note)
             .map(crate::sessions::Note::label)
             .unwrap_or_default();
-        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = self.campaign_id();
         let alike: Vec<(&str, u32, Option<&str>)> = self
             .travel
             .planned
@@ -4566,6 +4562,16 @@ mod tests {
         .unwrap()
     }
 
+    fn open_plan(folder: &std::path::Path, note: &crate::sessions::Note) -> Sessions {
+        Sessions {
+            selected: Some(note.id),
+            notes: crate::design::memo::Revised::new(vec![note.clone()]),
+            folder: Some(folder.to_owned()),
+            draft: Some(Draft::open(&note.path, note.id).unwrap()),
+            ..Sessions::default()
+        }
+    }
+
     fn planned_fight(name: &str, path: &str) -> PlanFight {
         PlanFight::unprepared(uuid::Uuid::new_v4(), name.into(), path.into())
     }
@@ -4606,13 +4612,7 @@ mod tests {
             ..Plan::empty(still)
         };
         let mut book = Book::default();
-        let mut page = Sessions {
-            selected: Some(note.id),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            folder: Some(dir.path().to_owned()),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            ..Sessions::default()
-        };
+        let mut page = open_plan(dir.path(), &note);
         let words = |page: &Sessions| page.draft.as_ref().unwrap().body.as_str().to_owned();
         let projection = page.plan_projection(&book, Some(note.id), &plan, None);
         let rows: Vec<&str> = projection
@@ -5465,24 +5465,26 @@ mod tests {
         let runs = &SavedRuns::new(vec![ended_run(&fights[0], 8), ended_run(&fights[1], 9)]);
         let body = "# The Crossing\n\n## Plan for tonight\n\n- [[Wolf Pack]]\n- [[Bridge Ambush]]\n\n## What happened\n\n[[Wolf Pack]] came.\n";
         let mut book = Book::default();
-        let played = book.add(Kind::Encounter, Some(session));
-        let event = book
-            .events_mut()
-            .iter_mut()
-            .find(|event| event.id == played)
-            .unwrap();
-        event.title = "Wolf Pack".into();
-        event.run = Some(Uuid::from_u128(8));
+        let play = |book: &mut Book, title: &str, run| {
+            let id = book.add(Kind::Encounter, Some(session));
+            let event = book.event_mut(&id).unwrap();
+            event.title = title.into();
+            event.run = Some(Uuid::from_u128(run));
+        };
+        let plan_wolves = |book: &Book| {
+            plan_first(
+                body,
+                "- [[Wolf Pack]]",
+                book.events(),
+                Some(session),
+                &names,
+                runs,
+            )
+            .unwrap()
+        };
+        play(&mut book, "Wolf Pack", 8);
         // The first Wolf Pack was played, so Bridge Ambush is the first line to come.
-        let after = plan_first(
-            body,
-            "- [[Wolf Pack]]",
-            book.events(),
-            Some(session),
-            &names,
-            runs,
-        )
-        .unwrap();
+        let after = plan_wolves(&book);
         assert_eq!(
             after,
             body.replace(
@@ -5523,23 +5525,8 @@ mod tests {
         let marked = plan_first(body, &line, book.events(), Some(session), &names, runs).unwrap();
         assert_eq!(unlink_planned_fight(&marked, "Wolf Pack", 1), body);
         // With every fight played, the line goes at the plan's end, before the next heading.
-        let all = book.add(Kind::Encounter, Some(session));
-        let event = book
-            .events_mut()
-            .iter_mut()
-            .find(|event| event.id == all)
-            .unwrap();
-        event.title = "Bridge Ambush".into();
-        event.run = Some(Uuid::from_u128(9));
-        let after = plan_first(
-            body,
-            "- [[Wolf Pack]]",
-            book.events(),
-            Some(session),
-            &names,
-            runs,
-        )
-        .unwrap();
+        play(&mut book, "Bridge Ambush", 9);
+        let after = plan_wolves(&book);
         assert_eq!(
             after,
             body.replace(
@@ -5797,6 +5784,17 @@ mod tests {
             name: name.into(),
             check: check.clone(),
         };
+        let plan_shrine = |sessions: &mut Sessions, book: &Book, journey: &str| {
+            sessions.plan_from_timeline(book, journey, &chosen("Shrine of Cinders"), &names)
+        };
+        let shrine_planned = |sessions: &mut Sessions, book: &Book| {
+            sessions
+                .journey_plan(book, &road, &names)
+                .get("Shrine of Cinders")
+        };
+        let check_disk = |sessions: &mut Sessions| {
+            sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        };
         let campaign =
             |name: &str| crate::persistence::Campaign::local(Uuid::new_v4(), name, dir.path());
         let mut sessions = Sessions {
@@ -5831,16 +5829,9 @@ mod tests {
             );
             text
         };
-        assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
-            Some(false)
-        );
+        assert_eq!(shrine_planned(&mut sessions, &book), Some(false));
         // Point 1: the press writes B's note, and A is as it was.
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         b_file(1);
         assert_eq!(sessions.selected, Some(a));
         assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
@@ -5856,12 +5847,7 @@ mod tests {
         );
         assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));
         assert_eq!(sessions.open_event.as_deref(), Some("an event of A"));
-        assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
-            Some(true)
-        );
+        assert_eq!(shrine_planned(&mut sessions, &book), Some(true));
         assert!(sessions.planned_live(), "the result is B's, and holds");
         // An unrelated act on A leaves B's result; Undo takes back only B's line.
         sessions
@@ -5887,9 +5873,7 @@ mod tests {
             .body
             .own(|body| body.push_str("The sand ferry is late.\n"));
         draft.edited();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert!(b_file(1).contains("The sand ferry is late."));
         sessions.select(Some(a));
         assert_eq!(sessions.try_plan_undo(), None);
@@ -5914,22 +5898,15 @@ mod tests {
             "## Plan for tonight\n",
             "## Plan for tonight\n- [[Shrine of Cinders]]\n",
         ));
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
+            shrine_planned(&mut sessions, &book),
             Some(true),
             "an outside edit with the same file time changes the offer"
         );
         edit_keeping_time(text.clone());
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
-        assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
-            Some(false)
-        );
+        check_disk(&mut sessions);
+        assert_eq!(shrine_planned(&mut sessions, &book), Some(false));
         // Point 3: a line for Bridge Ambush, then Shrine of Cinders added outside before the
         // press that the offer still shows: no second line, and Bridge Ambush's Undo stays.
         sessions
@@ -5944,9 +5921,7 @@ mod tests {
             ),
         )
         .unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         b_file(1);
         assert_eq!(
             sessions.planned_fight().as_deref(),
@@ -5956,7 +5931,7 @@ mod tests {
         // Point 5: B changed on disk; the failed Undo names its journey.
         let changed = b_file(1).replace("[[Shrine of Cinders]]", "[[Shrine of Cinders]] (moved)");
         fs::write(&b_note.path, changed).unwrap();
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         let words = sessions.try_plan_undo().expect("the Undo is refused");
         assert_eq!(
             words,
@@ -5965,7 +5940,7 @@ mod tests {
         );
         // Review 3, point 4: the answer stays while its journey stands, also after the change
         // that caused it is seen; it ends with its journey.
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         sessions.follow_plan_line();
         sessions.end_plan_answers_of_lost_journeys(&book);
         assert_eq!(
@@ -5993,8 +5968,7 @@ mod tests {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
         };
         read_only(true);
-        let refused =
-            sessions.plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names);
+        let refused = plan_shrine(&mut sessions, &book, &road);
         read_only(false);
         assert!(
             refused
@@ -6004,15 +5978,11 @@ mod tests {
         );
         b_file(0);
         assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
+            shrine_planned(&mut sessions, &book),
             Some(false),
             "unsaved words are not taken for saved ones"
         );
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         read_only(true);
         let failed = sessions.try_plan_undo();
         read_only(false);
@@ -6030,9 +6000,7 @@ mod tests {
         assert_eq!(sessions.selected, Some(a), "R26: B is not selected");
         b_file(1);
         assert_eq!(
-            sessions
-                .journey_plan(&book, &road, &names)
-                .get("Shrine of Cinders"),
+            shrine_planned(&mut sessions, &book),
             Some(true),
             "the line that stays in the file is in the plan"
         );
@@ -6045,9 +6013,7 @@ mod tests {
         // Review 4: the plan's own `Undo add plan line`, with the journey's block closed, fails;
         // the plan's footer says why while the journey stands, and the fault ends with it.
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert_ne!(sessions.open_event.as_deref(), Some(road.as_str()));
         read_only(true);
         let said = sessions.try_plan_undo();
@@ -6085,8 +6051,7 @@ mod tests {
             notes[1].path = moved.clone();
             crate::design::memo::Changed::Yes
         });
-        let refused =
-            sessions.plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names);
+        let refused = plan_shrine(&mut sessions, &book, &road);
         assert!(
             refused
                 .as_ref()
@@ -6112,8 +6077,7 @@ mod tests {
         fs::write(&b_note.path, &text).unwrap();
         sessions.select(Some(b));
         read_only(true);
-        let unsaved =
-            sessions.plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names);
+        let unsaved = plan_shrine(&mut sessions, &book, &road);
         read_only(false);
         assert!(unsaved.is_err(), "{unsaved:?}");
         b_file(0);
@@ -6124,9 +6088,7 @@ mod tests {
         // Final review point 2: planned for the journey in B while A is open. Wherever the
         // journey goes, A's plan shows neither B's result nor its Undo; B's keeps them, and B's
         // note keeps its line.
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert!(!sessions.plan_line_shown_in(Some(a)), "not in A's plan");
         assert!(sessions.plan_line_shown_in(Some(b)));
         b_file(1);
@@ -6142,9 +6104,7 @@ mod tests {
         // The open session is the journey's: the act goes through its draft, as on the plan.
         fs::write(&b_note.path, &text).unwrap();
         sessions.select(Some(b));
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap_or_else(|fault| panic!("{fault}"));
+        plan_shrine(&mut sessions, &book, &road).unwrap_or_else(|fault| panic!("{fault}"));
         assert!(
             sessions
                 .draft
@@ -6192,9 +6152,7 @@ mod tests {
         // A live result first (the edit cycle above ended the last one).
         sessions.select(Some(a));
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert!(sessions.planned_live(), "a live result before the change");
         sessions.campaign = Some(campaign("Other"));
         assert!(!sessions.planned_live(), "another campaign ends it");
@@ -6205,9 +6163,7 @@ mod tests {
         sessions.travel.planned = design::Results::new();
         sessions.select(Some(a));
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert!(sessions.planned_live());
         sessions.notes.revise(|notes| {
             notes.retain(|note| note.id != b);
@@ -6222,16 +6178,14 @@ mod tests {
         sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
         sessions.notes_revision += 1;
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         assert!(sessions.planned_live());
         let home = sessions.campaign.clone().unwrap();
         sessions.open_campaign(Some(&campaign("Other")));
         sessions.open_campaign(Some(&home));
         sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
         sessions.notes_revision += 1;
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         assert!(!sessions.planned_live(), "the result ended at the change");
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(1);
@@ -6244,17 +6198,14 @@ mod tests {
         book.event_mut(&keep).unwrap().checks = road_checks;
         let a_file = || fs::read_to_string(&a_note.path).unwrap();
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         let as_left = b_file(1);
         fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         let refused = sessions.try_plan_undo_for(Some(b)).expect("A is refused");
         let before = a_file();
         read_only(true);
-        let failed =
-            sessions.plan_from_timeline(&book, &keep, &chosen("Shrine of Cinders"), &names);
+        let failed = plan_shrine(&mut sessions, &book, &keep);
         read_only(false);
         assert!(failed.is_err(), "{failed:?}");
         assert_eq!(a_file(), before);
@@ -6263,9 +6214,7 @@ mod tests {
             Some(refused.as_str()),
             "a failed act on another line keeps A's answer"
         );
-        sessions
-            .plan_from_timeline(&book, &keep, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &keep).unwrap();
         assert!(a_file().contains("[[Shrine of Cinders]]"));
         assert_eq!(
             sessions.plan_line_refusal_for(Some(b)).as_deref(),
@@ -6283,7 +6232,7 @@ mod tests {
         // N1: the same fight in two sessions: Timeline's two lines and their Undos name their
         // sessions.
         let painted = |sessions: &mut Sessions| -> Vec<(String, String)> {
-            let campaign = sessions.campaign.as_ref().map(|campaign| campaign.id);
+            let campaign = sessions.campaign_id();
             sessions
                 .travel
                 .planned
@@ -6351,7 +6300,7 @@ mod tests {
             .map(|line| format!("{line}\n"))
             .collect();
         fs::write(&b_note.path, &by_hand).unwrap();
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         sessions.follow_plan_line();
         assert_eq!(
             sessions.plan_line_refusal_for(Some(b)),
@@ -6368,12 +6317,10 @@ mod tests {
         // found by a listing, keeps it (R45: its Undo is never offered again, so no file is
         // followed); an unrelated dirty draft stays as it was.
         fs::write(&b_note.path, &text).unwrap();
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         let as_left = b_file(1);
         fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         let refused = sessions.try_plan_undo_for(Some(b)).expect("refused");
         sessions.select(Some(a));
         let dirty = format!(
@@ -6421,9 +6368,7 @@ mod tests {
         // both readers' lines take (`Shown::outcome`). Each is a fresh plan line's first Undo.
         let fresh_line = |sessions: &mut Sessions| {
             fs::write(&b_note.path, &text).unwrap();
-            sessions
-                .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-                .unwrap();
+            plan_shrine(sessions, &book, &road).unwrap();
         };
         fresh_line(&mut sessions);
         {
@@ -6458,13 +6403,11 @@ mod tests {
         // (`Try to save again`), not a plan refusal. A's unrelated answer stays.
         let before_a = a_file();
         fs::write(&a_note.path, format!("{before_a}Outside A.\n")).unwrap();
-        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+        check_disk(&mut sessions);
         let a_refused = sessions.try_plan_undo_for(Some(a)).expect("A is refused");
         fs::write(&b_note.path, &text).unwrap();
         sessions.select(Some(b));
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
+        plan_shrine(&mut sessions, &book, &road).unwrap();
         b_file(1);
         read_only(true);
         let undone = sessions.try_plan_undo_for(Some(b));
@@ -6508,11 +6451,9 @@ mod tests {
         sessions.select(Some(a));
         fs::write(&b_note.path, &text).unwrap();
         for journey in [&road, &twin_road] {
-            sessions
-                .plan_from_timeline(&book, journey, &chosen("Shrine of Cinders"), &names)
-                .unwrap();
+            plan_shrine(&mut sessions, &book, journey).unwrap();
         }
-        let campaign = sessions.campaign.as_ref().map(|campaign| campaign.id);
+        let campaign = sessions.campaign_id();
         let painted: Vec<String> = sessions
             .travel
             .planned
@@ -6525,7 +6466,7 @@ mod tests {
         // Review N6: a third alike line, from a journey titled like another line's numbered
         // words (`Travel · 2`), gets words of its own; the kept lines keep theirs.
         let kept = |sessions: &Sessions, notes: &[Uuid]| -> Vec<Option<String>> {
-            let campaign = sessions.campaign.as_ref().map(|campaign| campaign.id);
+            let campaign = sessions.campaign_id();
             sessions
                 .travel
                 .planned
@@ -6885,13 +6826,7 @@ mod tests {
             saved_runs: &listed,
             ..Plan::empty(still)
         };
-        let mut page = Sessions {
-            selected: Some(note.id),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            folder: Some(dir.path().to_owned()),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            ..Sessions::default()
-        };
+        let mut page = open_plan(dir.path(), &note);
         let before = crate::saved_runs::rows_walked();
         let rows = page.gv_plan(&mut played, &plan, None).rows;
         let walked = crate::saved_runs::rows_walked() - before;
@@ -7001,16 +6936,12 @@ mod tests {
         let (a, b) = (id("Bridge"), id("Shrine"));
         let read = || fs::read_to_string(&note.path).unwrap();
         let mut page = Sessions {
-            selected: Some(note.id),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            folder: Some(sessions.clone()),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
             campaign: Some(crate::persistence::Campaign::local(
                 campaign,
                 "Marches",
                 root.path(),
             )),
-            ..Sessions::default()
+            ..open_plan(&sessions, &note)
         };
         let still = crate::design::memo::Revised::new(()).revision();
         let plan = Plan {
@@ -7046,6 +6977,14 @@ mod tests {
                 .iter()
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
+        };
+        let undo_rewards = |page: &mut Sessions, book: &mut Book, fight: &str| {
+            let press = press_of(page, book, fight).unwrap();
+            page.gv_plan_press(press, book, &plan);
+        };
+        let reopen = |page: &mut Sessions, text: &str| {
+            fs::write(&note.path, text).unwrap();
+            page.draft = Some(Draft::open(&note.path, note.id).unwrap());
         };
         let mut history = Book::default();
         assert!(
@@ -7215,8 +7154,7 @@ mod tests {
                 .unwrap()
                 .contains("A question for the mayor.")
         );
-        let take_back = press_of(&mut page, &mut book, "Bridge").unwrap();
-        page.gv_plan_press(take_back, &mut book, &plan);
+        undo_rewards(&mut page, &mut book, "Bridge");
         assert_eq!(read(), before_probe, "the plan shares Run’s Undo");
 
         let copied = sessions.join("sync copy.md");
@@ -7292,8 +7230,7 @@ mod tests {
         assert_eq!(existing.status, RewardStatus::InNotes);
         assert_eq!(existing.session, other.label());
         page.select(Some(other.id));
-        let take_back = press_of(&mut page, &mut book, "Bridge").unwrap();
-        page.gv_plan_press(take_back, &mut book, &plan);
+        undo_rewards(&mut page, &mut book, "Bridge");
         assert_eq!(fs::read_to_string(&other.path).unwrap(), other_before);
         page.select(Some(note.id));
         book.edit_event(&a, |event| {
@@ -7316,8 +7253,7 @@ mod tests {
             "## Loot and rewards\n",
             &format!("## Loot and rewards\n\n{block_b}"),
         );
-        fs::write(&note.path, &prior).unwrap();
-        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+        reopen(&mut page, &prior);
         page.gv_set_reward_xp(bridge.id, note.id, false, &mut book);
         page.rewards.see(page.draft.as_ref(), page.selected, &book);
         let offer = page.plan_offer(note.id, &a, bridge.id, &book).unwrap();
@@ -7333,8 +7269,7 @@ mod tests {
             &block_b,
             &format!("- [[Timeline#^{b}|Shrine]]\n  - Iron key\n"),
         );
-        fs::write(&note.path, &prior).unwrap();
-        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+        reopen(&mut page, &prior);
         page.gv_set_reward_xp(bridge.id, note.id, true, &mut book);
         let offer = show(&mut page, &mut book);
         press(&mut page, &mut book, &offer);
@@ -7342,8 +7277,7 @@ mod tests {
             read().contains(&block_a),
             "History respects the XP choice over a loot-only default"
         );
-        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
-        page.gv_plan_press(undo, &mut book, &plan);
+        undo_rewards(&mut page, &mut book, "Bridge");
         assert_eq!(read(), prior, "Plan undoes only the new award");
 
         let compact = before_probe.replace(
@@ -7352,8 +7286,7 @@ mod tests {
         );
         assert_ne!(compact, before_probe);
         let no_heading = before_probe.replace("## Loot and rewards\n", "");
-        fs::write(&note.path, &before_probe).unwrap();
-        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+        reopen(&mut page, &before_probe);
         page.rewards = Rewards::default();
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let after_a = read();
@@ -7365,8 +7298,7 @@ mod tests {
         assert_eq!(read(), after_a);
         assert_eq!(draft.text(), after_a);
         add_rewards(&mut page, &mut book, &b, shrine.id);
-        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
-        page.gv_plan_press(undo, &mut book, &plan);
+        undo_rewards(&mut page, &mut book, "Bridge");
         let now = read();
         assert!(now.contains(&block_b));
         assert!(
@@ -7382,8 +7314,7 @@ mod tests {
             ("CRLF, B then A", &original, true, false),
             ("failed Add, successful retry", &before_probe, false, true),
         ] {
-            fs::write(&note.path, start).unwrap();
-            page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+            reopen(&mut page, start);
             page.rewards = Rewards::default();
             if fail_add {
                 page.draft.as_mut().unwrap().failing_write = Some(28);
@@ -7422,8 +7353,7 @@ mod tests {
             };
             for fight in order {
                 page.save_pending();
-                let press = press_of(&mut page, &mut book, fight).unwrap();
-                page.gv_plan_press(press, &mut book, &plan);
+                undo_rewards(&mut page, &mut book, fight);
             }
             if &read() != start {
                 discrepancies.push((label, read()));
@@ -7451,8 +7381,7 @@ mod tests {
         );
         let updated = read();
         assert!(updated.contains("Drift ridge") && updated.contains(&block_a));
-        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
-        page.gv_plan_press(undo, &mut book, &plan);
+        undo_rewards(&mut page, &mut book, "Bridge");
         assert_eq!(read(), updated, "a refused Undo changes no byte");
         let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
         let refused =
@@ -7483,8 +7412,7 @@ mod tests {
         page.save_pending();
         assert_eq!(read(), spaced);
         for fight in ["Bridge", "Shrine"] {
-            let press = press_of(&mut page, &mut book, fight).unwrap();
-            page.gv_plan_press(press, &mut book, &plan);
+            undo_rewards(&mut page, &mut book, fight);
             assert_eq!(read(), spaced, "the saved blank line ends both Undos");
             assert!(press_of(&mut page, &mut book, fight).is_none());
         }

@@ -1,5 +1,5 @@
 //! Markdown parser profiles and the reader for explicitly marked body data.
-use super::{field, local_key};
+use super::local_key;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -632,10 +632,11 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
     };
     *fields = resolved;
     // A normal note does not need a package report to declare its adapter.
-    if field(fields, "splat_requires_mechanics").is_none()
-        && let Some(id) = field(fields, "splat_rule")
+    if fields.get("splat_requires_mechanics").is_none()
+        && let Some(id) = fields
+            .get("splat_rule")
             .and_then(Value::as_mapping)
-            .and_then(|r| field(r, "implementation"))
+            .and_then(|r| r.get("implementation"))
             .and_then(Value::as_str)
             .map(str::to_owned)
     {

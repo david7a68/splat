@@ -354,11 +354,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         let span = |cols| Span { cols, rows: 4 };
         let move_fight = |screen: &mut DmScreen, col| {
             assert_eq!(
-                act(
-                    screen,
-                    |s| tile_key(s, "fight"),
-                    OnTile::Move { col, row: 0 }
-                ),
+                screen.on_tile("fight", OnTile::Move { col, row: 0 }),
                 Ok(Committed::Written)
             );
         };
@@ -381,15 +377,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
         fs::write(&path, first).unwrap();
-        let look = |screen: &mut DmScreen| {
-            screen.follow(
-                Some(dir.path()),
-                false,
-                true,
-                &crate::state_context::StateContext::new(),
-            )
-        };
-        look(&mut screen);
+        screen.follow_folder(&dir, true);
         let mut mode = Mode::<()>::default();
         // The model of the drag: whether it resizes, the grabbed cell from the tile's top left
         // cell, and the measures of its cells.
@@ -465,7 +453,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                     }
                     fs::write(&path, file::write(&outside)).unwrap();
                     if dice.roll(2) == 0 {
-                        look(&mut screen);
+                        screen.follow_folder(&dir, true);
                         unread = false;
                     } else {
                         unread = true;
@@ -1336,12 +1324,7 @@ fn three_tiles() -> Screen {
 fn following() -> (tempfile::TempDir, DmScreen) {
     let dir = tempfile::tempdir().expect("a folder");
     let mut screen = DmScreen::default();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        false,
-        &crate::state_context::StateContext::new(),
-    );
+    screen.follow_folder(&dir, false);
     (dir, screen)
 }
 
@@ -1383,22 +1366,33 @@ fn shown_at(screen: &DmScreen, at: usize) -> ShownGrid {
 /// The key of tile `id` of the first grid.
 fn tile_key(screen: &DmScreen, id: &str) -> TileKey {
     shown_at(screen, 0)
-        .tiles()
-        .into_iter()
-        .find(|(_, tile)| tile.id.0 == id)
-        .map(|(key, _)| key)
+        .tile_key(&TileId(id.to_owned()))
         .expect("the tile")
 }
 
-/// Hold `target` and commit `act` in one go, as a one-event act does.
-fn act<T: super::hold::Target>(
-    screen: &mut DmScreen,
-    target: impl FnOnce(&DmScreen) -> T,
-    act: T::Act,
-) -> Result<Committed, Reason> {
-    let target = target(screen);
-    let held = screen.hold(target).ok_or(Reason::Gone)?;
-    screen.commit(held, act).map_err(|refused| refused.reason)
+impl DmScreen {
+    fn follow_folder(&mut self, dir: &tempfile::TempDir, look: bool) {
+        self.follow(
+            Some(dir.path()),
+            false,
+            look,
+            &crate::state_context::StateContext::new(),
+        );
+    }
+
+    /// Hold and commit in one go, as a one-event act does.
+    fn act<T: super::hold::Target>(&mut self, target: T, act: T::Act) -> Result<Committed, Reason> {
+        let held = self.hold(target).ok_or(Reason::Gone)?;
+        self.commit(held, act).map_err(|refused| refused.reason)
+    }
+
+    fn on_tile(&mut self, id: &str, act: OnTile) -> Result<Committed, Reason> {
+        self.act(tile_key(self, id), act)
+    }
+
+    fn rename_first(&mut self, name: &str) -> Result<Committed, Reason> {
+        self.act(shown_at(self, 0).grid_key(), OnGrid::Rename(name.into()))
+    }
 }
 
 /// A later change to the same tile replaces its ticket. An unrelated change stays
@@ -1419,15 +1413,10 @@ fn each_tile_keeps_its_last_undo() {
     // A: remove the fight. B: move the party. C: add a grid.
     for step in 0..3 {
         let made = match step {
-            0 => act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove),
-            1 => act(
-                &mut screen,
-                |s| tile_key(s, "party"),
-                OnTile::Move { col: 2, row: 3 },
-            ),
-            _ => act(
-                &mut screen,
-                |s| shown_at(s, 0).screen_key(),
+            0 => screen.on_tile("fight", OnTile::Remove),
+            1 => screen.on_tile("party", OnTile::Move { col: 2, row: 3 }),
+            _ => screen.act(
+                shown_at(&screen, 0).screen_key(),
                 OnScreen::AddGrid(GridId("second".into())),
             ),
         };
@@ -1449,31 +1438,16 @@ fn each_tile_keeps_its_last_undo() {
     // D: a new span for the party, replacing B alone.
     let before_resize = disk();
     assert_eq!(
-        act(
-            &mut screen,
-            |s| tile_key(s, "party"),
-            OnTile::Resize(Span { cols: 5, rows: 3 }),
-        ),
+        screen.on_tile("party", OnTile::Resize(Span { cols: 5, rows: 3 })),
         Ok(Committed::Written)
     );
     assert_ne!(disk(), before_resize);
     tickets.push(footer_of(&screen).1.unwrap());
     // A refused act writes nothing.
     let held = disk();
+    assert_eq!(screen.rename_first("  "), Err(Reason::Rule(Why::BlankName)));
     assert_eq!(
-        act(
-            &mut screen,
-            |s| shown_at(s, 0).grid_key(),
-            OnGrid::Rename("  ".into())
-        ),
-        Err(Reason::Rule(Why::BlankName))
-    );
-    assert_eq!(
-        act(
-            &mut screen,
-            |s| tile_key(s, "party"),
-            OnTile::Move { col: 10, row: 0 }
-        ),
+        screen.on_tile("party", OnTile::Move { col: 10, row: 0 }),
         Err(Reason::Rule(Why::Outside)),
         "a place past the columns"
     );
@@ -1505,14 +1479,11 @@ fn each_tile_keeps_its_last_undo() {
     // A blocked Undo preserves the occupying tile and can be tried after its move is undone.
     fs::write(&path, LAYOUT).unwrap();
     screen.read_file();
-    act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove).unwrap();
+    screen.on_tile("fight", OnTile::Remove).unwrap();
     let remove = footer_of(&screen).1.unwrap();
-    act(
-        &mut screen,
-        |s| tile_key(s, "party"),
-        OnTile::Move { col: 4, row: 0 },
-    )
-    .unwrap();
+    screen
+        .on_tile("party", OnTile::Move { col: 4, row: 0 })
+        .unwrap();
     let moved = footer_of(&screen).1.unwrap();
     let occupied = disk();
     assert_eq!(screen.undo(remove), Undone::Blocked);
@@ -1533,9 +1504,9 @@ fn each_tile_keeps_its_last_undo() {
         .replace("\"run\"", "\"party\"");
     fs::write(&path, &twins).unwrap();
     screen.read_file();
-    act(&mut screen, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
+    screen.on_tile("party", OnTile::Remove).unwrap();
     let left = footer_of(&screen).1.unwrap();
-    act(&mut screen, |s| tile_key(s, "fight"), OnTile::Remove).unwrap();
+    screen.on_tile("fight", OnTile::Remove).unwrap();
     let (lines, right) = footer_of(&screen);
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("column 5") && lines[1].contains("column 1"));
@@ -1546,7 +1517,7 @@ fn each_tile_keeps_its_last_undo() {
 
     // The first act's Undo takes the file away again.
     let (dir2, mut fresh) = following();
-    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
+    fresh.on_tile("party", OnTile::Remove).unwrap();
     let file = dir2.path().join(FILE);
     assert!(file.exists());
     let ticket = footer_of(&fresh).1.unwrap();
@@ -1562,14 +1533,7 @@ fn each_tile_keeps_its_last_undo() {
 fn a_write_keeps_a_change_from_outside() {
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    let rename = |screen: &mut DmScreen, name: &str| {
-        act(
-            screen,
-            |s| shown_at(s, 0).grid_key(),
-            OnGrid::Rename(name.into()),
-        )
-    };
-    rename(&mut screen, "Night").unwrap();
+    screen.rename_first("Night").unwrap();
     let ticket = footer_of(&screen).1.unwrap();
     let outside = fs::read_to_string(&path).unwrap().replace("Night", "Dawn");
     fs::write(&path, &outside).unwrap();
@@ -1587,14 +1551,9 @@ fn a_write_keeps_a_change_from_outside() {
     // The old bytes back from outside: nothing can run that Undo again.
     let before = fs::read_to_string(&path).unwrap().replace("Dawn", "Night");
     fs::write(&path, &before).unwrap();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        true,
-        &crate::state_context::StateContext::new(),
-    );
+    screen.follow_folder(&dir, true);
     assert!(footer_of(&screen).1.is_none());
-    rename(&mut screen, "Evening").unwrap();
+    screen.rename_first("Evening").unwrap();
     let ticket = footer_of(&screen).1.unwrap();
     fs::remove_file(&path).unwrap();
     let undone = screen.undo(ticket);
@@ -1611,7 +1570,7 @@ fn a_write_keeps_a_change_from_outside() {
     // A write over a change Splat has not read yet keeps it and says so.
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    rename(&mut screen, "Night").unwrap();
+    screen.rename_first("Night").unwrap();
     let outside = fs::read_to_string(&path).unwrap().replace("Night", "Dawn");
     fs::write(&path, &outside).unwrap();
     let held = screen.hold(shown_at(&screen, 0).screen_key()).unwrap();
@@ -1646,7 +1605,7 @@ fn a_write_keeps_a_change_from_outside() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
-        rename(&mut screen, "Night").unwrap();
+        screen.rename_first("Night").unwrap();
         let written = fs::read(&path).unwrap();
         let ticket = footer_of(&screen).1.unwrap();
         let open = fs::metadata(dir.path()).unwrap().permissions();
@@ -1693,7 +1652,7 @@ fn a_write_keeps_a_change_from_outside() {
         // a failed read for other bytes.
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
-        rename(&mut screen, "Night").unwrap();
+        screen.rename_first("Night").unwrap();
         let written = fs::read(&path).unwrap();
         let ticket = footer_of(&screen).1.unwrap();
         let readable = fs::metadata(&path).unwrap().permissions();
@@ -1743,7 +1702,7 @@ fn a_write_keeps_a_change_from_outside() {
     // no such target, so the hold stays, and writes once the file parses again.
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    rename(&mut screen, "Night").unwrap();
+    screen.rename_first("Night").unwrap();
     let good = fs::read(&path).unwrap();
     let held = screen.hold(shown_at(&screen, 0).grid_key()).unwrap();
     fs::write(&path, br#"{ "version": 2, "grids": ["#).unwrap();
@@ -1818,30 +1777,19 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
         let (dir, mut screen) = following();
         let path = dir.path().join(FILE);
         fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
-        screen.follow(
-            Some(dir.path()),
-            false,
-            true,
-            &crate::state_context::StateContext::new(),
-        );
+        screen.follow_folder(&dir, true);
         let shown = shown_at(&screen, 0);
         let made = match dice.roll(3) {
-            0 => act(
-                &mut screen,
-                |_| shown.screen_key(),
+            0 => screen.act(
+                shown.screen_key(),
                 OnScreen::AddGrid(GridId("added".into())),
             ),
-            1 => act(
-                &mut screen,
-                |_| shown.grid_key(),
-                OnGrid::Rename("Renamed".into()),
-            ),
+            1 => screen.act(shown.grid_key(), OnGrid::Rename("Renamed".into())),
             _ => {
                 let (key, tile) = shown.tiles().swap_remove(0);
                 let to = Place::new(0, 20, tile.place.span()).expect("inside");
-                act(
-                    &mut screen,
-                    |_| key,
+                screen.act(
+                    key,
                     OnTile::Move {
                         col: to.col(),
                         row: to.row(),
@@ -1902,9 +1850,12 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     let tile = tile_key(&screen, "what-happened");
     let fight = tile.tab_key(&screen.tile(&tile).unwrap().tabs().as_slice()[0]);
     let unchanged = || Section::this_session(crate::sessions::WHAT_HAPPENED);
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
+    let section_draft = |screen: &DmScreen| {
+        screen
+            .tab_settings::<Section, _>(fight.clone(), |_| ())
+            .expect("a draft")
+    };
+    let mut draft = section_draft(&screen);
     // Unchanged: the same settings write nothing and the draft is done.
     assert_eq!(
         screen.commit_pending(&mut draft, unchanged()),
@@ -1912,9 +1863,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     assert!(!path.exists(), "the same settings write nothing");
     // A sync changes the tile's fields after the draft began.
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
+    let mut draft = section_draft(&screen);
     fs::write(
         &path,
         br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
@@ -1923,12 +1872,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         ] } ] }"#,
     )
     .unwrap();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        true,
-        &crate::state_context::StateContext::new(),
-    );
+    screen.follow_folder(&dir, true);
     let held = fs::read(&path).unwrap();
     assert_eq!(
         screen.commit_pending(&mut draft, unchanged()),
@@ -1940,9 +1884,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     assert!(draft.target_here());
     assert!(screen.commit_pending(&mut draft, unchanged()).is_ok());
     // An invalid edit blocks Save and keeps both the file and the open draft.
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
+    let mut draft = section_draft(&screen);
     let edited = fs::read_to_string(&path)
         .unwrap()
         .replace(r#""col": 4, "row": 0"#, r#""col": 4, "row": -1"#);
@@ -1967,9 +1909,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         Ok(Committed::Unchanged)
     );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
-    let mut draft = screen
-        .tab_settings::<Section, _>(fight.clone(), |_| ())
-        .expect("a draft");
+    let mut draft = section_draft(&screen);
     assert!(
         screen
             .tab_settings::<QuickActions, _>(fight.clone(), |_| ())
@@ -1981,12 +1921,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [] } ] }"#,
     )
     .unwrap();
-    screen.follow(
-        Some(dir.path()),
-        false,
-        true,
-        &crate::state_context::StateContext::new(),
-    );
+    screen.follow_folder(&dir, true);
     assert_eq!(
         screen.commit_pending(&mut draft, unchanged()),
         Err(Reason::Gone)
@@ -2006,22 +1941,12 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
 #[test]
 fn an_undo_never_reaches_another_campaigns_file() {
     let (a, mut screen) = following();
-    act(
-        &mut screen,
-        |s| shown_at(s, 0).grid_key(),
-        OnGrid::Rename("Night".into()),
-    )
-    .unwrap();
+    screen.rename_first("Night").unwrap();
     let ticket = footer_of(&screen).1.expect("its Undo");
     let b = tempfile::tempdir().unwrap();
     let bytes = fs::read(a.path().join(FILE)).unwrap();
     fs::write(b.path().join(FILE), &bytes).unwrap();
-    screen.follow(
-        Some(b.path()),
-        false,
-        false,
-        &crate::state_context::StateContext::new(),
-    );
+    screen.follow_folder(&b, false);
     assert_eq!(screen.undo(ticket), Undone::Gone);
     assert_eq!(
         fs::read(b.path().join(FILE)).ok(),
@@ -2035,18 +1960,18 @@ fn an_undo_never_reaches_another_campaigns_file() {
 fn a_screen_keeps_one_grid() {
     let (_dir, mut screen) = following();
     assert_eq!(
-        act(&mut screen, |s| shown_at(s, 0).grid_key(), OnGrid::Remove),
+        screen.act(shown_at(&screen, 0).grid_key(), OnGrid::Remove),
         Err(Reason::Rule(Why::LastGrid)),
         "A DM screen has at least one grid."
     );
-    act(
-        &mut screen,
-        |s| shown_at(s, 0).screen_key(),
-        OnScreen::AddGrid(GridId("second".into())),
-    )
-    .unwrap();
+    screen
+        .act(
+            shown_at(&screen, 0).screen_key(),
+            OnScreen::AddGrid(GridId("second".into())),
+        )
+        .unwrap();
     assert_eq!(
-        act(&mut screen, |s| shown_at(s, 1).grid_key(), OnGrid::Remove),
+        screen.act(shown_at(&screen, 1).grid_key(), OnGrid::Remove),
         Ok(Committed::Written)
     );
     assert_eq!(screen.screen().unwrap().grids().len(), 1);
@@ -2103,11 +2028,7 @@ fn a_tab_that_does_not_fit_is_refused_before_writing() {
     fs::write(&path, before).unwrap();
     screen.read_file();
     assert_eq!(
-        act(
-            &mut screen,
-            |screen| tile_key(screen, "short"),
-            OnTile::add_tab(Kind::Lookup, None)
-        ),
+        screen.on_tile("short", OnTile::add_tab(Kind::Lookup, None)),
         Err(Reason::Rule(Why::Grid(Refused::UnderLeast))),
         "a background tab must fit before it is written"
     );

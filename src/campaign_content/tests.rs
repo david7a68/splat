@@ -293,13 +293,13 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
             blocked,
         )
     };
-    finished(
-        &mut content,
+    let review = || {
         Checked::review(Ok(vec![
             proposal("a", None),
             proposal("b", Some("It has personal notes.")),
-        ])),
-    );
+        ]))
+    };
+    finished(&mut content, review());
     assert_eq!(content.review_detail().as_deref(), Some("1 to review"));
     let sheet = |path: &str| {
         let mut proposal =
@@ -354,13 +354,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         rows.rows[3].blocked.as_deref(),
         Some("Wand.md cannot be read, so Splat cannot tell whether it uses this.")
     );
-    finished(
-        &mut content,
-        Checked::review(Ok(vec![
-            proposal("a", None),
-            proposal("b", Some("It has personal notes.")),
-        ])),
-    );
+    finished(&mut content, review());
     assert!(!content.refresh_pending);
     // Reading the page starts nothing. Only the DM's click applies a change.
     let _ = content.issues(&active);
@@ -650,6 +644,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
         );
         assert_eq!(document.ordered(), choices, "Remove keeps the draft");
     };
+    let unchanged = |reason: &str| assert_eq!(fs::read(&manifest).unwrap(), before, "{reason}");
     let wait = "Save or discard package selections first.";
 
     fs::write(
@@ -665,11 +660,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     content.save_now();
     remove(&mut content, wait);
     remove(&mut loaded_page(&active), "Fix Notes/Broken.md first.");
-    assert_eq!(
-        fs::read(&manifest).unwrap(),
-        before,
-        "no write of the choices drops one while a file of unknown content stands"
-    );
+    unchanged("no write of the choices drops one while a file of unknown content stands");
 
     // A fresh read after a successful repair must retain other pending work,
     // including the original bytes of a repair another program is editing.
@@ -713,11 +704,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
         bar.changed && bar.repair.is_none(),
         "the fresh dependency check unlocks Save"
     );
-    assert_eq!(
-        fs::read(&manifest).unwrap(),
-        before,
-        "the pending choices have not been written"
-    );
+    unchanged("the pending choices have not been written");
 
     // #1085: a note that parses, whose requirements Splat cannot read, may need any package.
     // It changes outside Splat after the page loaded: Save and Remove ask the files at the
@@ -745,11 +732,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     assert_eq!(content.failure_words(), Some("Fix Notes/Ledger.md first."));
     remove(&mut content, wait);
     remove(&mut clean, "Fix Notes/Ledger.md first.");
-    assert_eq!(
-        fs::read(&manifest).unwrap(),
-        before,
-        "no write of the choices drops one while a note's requirements are unknown"
-    );
+    unchanged("no write of the choices drops one while a note's requirements are unknown");
     let (_, bar, _) = load();
     assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Ledger.md first."));
 
@@ -1048,7 +1031,8 @@ fn closure_follows_a_selection_change() {
             "the two headers use the kept counts"
         );
         let mut row = Vec::new();
-        for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
+        let searches = ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"];
+        for words in searches {
             content.set_search(words);
             let found = content.needed_found();
             let read = tested();
@@ -1072,7 +1056,7 @@ fn closure_follows_a_selection_change() {
                 assert!(read <= 2, "{words:?} reads its needed matches only: {read}");
             }
         }
-        for words in ["mill", "MILL P", "smugglers d", "stone", "ill", "Mile"] {
+        for words in searches {
             content.set_search(words);
             let before = names_read();
             let found = content.entry_ids();
@@ -1241,6 +1225,19 @@ fn undo_discard_stays_in_its_campaign() {
         "a missing file ends it"
     );
 }
+
+#[cfg(test)]
+fn removed(before: Vec<PackageSelection>, after: Vec<PackageSelection>) -> Payload {
+    Payload::Removed(RemovedPackage {
+        name: "Gone".into(),
+        words: removal_words("Gone", &Default::default()).0,
+        warning: None,
+        before,
+        after,
+        users: Default::default(),
+    })
+}
+
 /// Wave 2 d (C) review: each recovery's Undo owns its own folder and registration. A finds
 /// P and Q; B finds P again; back in A, A's P result is gone (its Undo would put back the
 /// registration B's replaced), A's Q line names A's folder and its Undo acts on A's data, and
@@ -1494,20 +1491,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
     // (the package choices it would restore are not the file's), then a refusal (first,
     // above that older result), then the failed Undo: its error is first and the refusal
     // is gone.
-    {
-        let content = &mut page.content;
-        new_result!(
-            content,
-            Payload::Removed(RemovedPackage {
-                name: "Gone".into(),
-                words: removal_words("Gone", &Default::default()).0,
-                warning: None,
-                before: Vec::new(),
-                after: Vec::new(),
-                users: Default::default(),
-            })
-        );
-    }
+    new_result_of(&mut page.content, removed(Vec::new(), Vec::new()));
     page.frame();
     pick(&mut page, "toll-a");
     let kept = page.undo("Undo remove Gone").expect("the kept result");
@@ -1576,17 +1560,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
             .document
             .selections
             .clone();
-        new_result!(
-            content,
-            Payload::Removed(RemovedPackage {
-                name: "Gone".into(),
-                words: removal_words("Gone", &Default::default()).0,
-                warning: None,
-                before: selections.clone(),
-                after: selections,
-                users: Default::default(),
-            })
-        );
+        new_result_of(content, removed(selections.clone(), selections));
     }
     fs::write(&file, format!("{text}\nA line written outside Splat.\n")).unwrap();
     page.frame();
@@ -1727,19 +1701,11 @@ fn iter14_e_changed_choices_end_undo_package_removal() {
     let before = vec![selection("Gone")];
     document.selections = Vec::new();
     document.save().unwrap();
-    let removed = || RemovedPackage {
-        name: "Gone".into(),
-        words: removal_words("Gone", &Default::default()).0,
-        warning: None,
-        before: before.clone(),
-        after: Vec::new(),
-        users: Default::default(),
-    };
     let mut content = CampaignContent {
         active: Some(active.clone()),
         ..Default::default()
     };
-    new_result!(content, Payload::Removed(removed()));
+    new_result!(content, removed(before.clone(), Vec::new()));
     // A reload of the file as the removal left it keeps Undo, and other edits keep it too.
     let file = active.path.join(&document.path);
     let text = format!("{}\nA later note.\n", fs::read_to_string(&file).unwrap());
@@ -1756,7 +1722,7 @@ fn iter14_e_changed_choices_end_undo_package_removal() {
     assert_eq!(fs::read(&file).unwrap(), bytes, "the check writes nothing");
     // A removal from another campaign is not judged by this campaign's file.
     content.active = Some(other.clone());
-    new_result!(content, Payload::Removed(removed()));
+    new_result!(content, removed(before.clone(), Vec::new()));
     content.forget_changed_removal(&CampaignDocument::load(&active).unwrap());
     assert!(content.removal(other.id).is_some());
 }

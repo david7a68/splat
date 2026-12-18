@@ -322,7 +322,7 @@ impl Reader {
         // Leave pending words open for the usual conflict check on save.
         if let Some(id) = self.showing
             && let Some(at) = index.position(id)
-            && let Some(fields) = self.held.fields.write().inline.drafts.get_mut(&id)
+            && let Some(fields) = self.inline.drafts.get_mut(&id)
         {
             fields.retain(|draft| {
                 let entry = &index.items[at].entry;
@@ -353,7 +353,7 @@ impl Reader {
                         unchanged(campaign.path.join(&change.path), change.after())
                     }
                     ReaderResult::Reloaded(_, id) => {
-                        let mut inputs = self.held.fields.write();
+                        let mut inputs = self.held.inputs.borrow_mut();
                         let Some((path, expected)) = inputs
                             .forms
                             .get(id)
@@ -476,7 +476,13 @@ impl Reader {
             }
             TitleAct::AddToLog => {
                 if let Some(campaign) = campaign.filter(|_| facts.add_log) {
-                    if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign.id, id)) {
+                    if let Some(open) = self
+                        .held
+                        .inputs
+                        .borrow_mut()
+                        .logs
+                        .get_mut(&(campaign.id, id))
+                    {
                         open.field.focus = true;
                         return;
                     }
@@ -502,8 +508,8 @@ impl Reader {
             crate::roll_table::TableAct::Log(roll) => {
                 if self
                     .held
-                    .fields
-                    .read()
+                    .inputs
+                    .borrow()
                     .logs
                     .get(&(campaign.id, item.entry.id))
                     .is_some_and(|open| {
@@ -752,7 +758,7 @@ impl Reader {
         waker: crate::state_context::Waker,
     ) {
         self.held.renames.step(RenameMove::Press {
-            reader: self.held.fields.number,
+            reader: self.held.number,
             campaign,
             item,
             index,
@@ -776,7 +782,7 @@ impl Reader {
             return None;
         }
         match self.held.renames.step(RenameMove::Frame {
-            reader: self.held.fields.number,
+            reader: self.held.number,
             campaign,
             texts: &self.held.texts,
             others_unsaved,
@@ -820,7 +826,7 @@ impl Reader {
     /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rename_busy(&self) -> bool {
-        !self.hold_rename && self.held.renames.busy_for(self.held.fields.number)
+        !self.hold_rename && self.held.renames.busy_for(self.held.number)
     }
 
     /// Give only the copy named by this choice a new identity.
@@ -965,15 +971,7 @@ impl Reader {
             });
         }
         for &field in InlineField::ALL {
-            let open = reader.is_some_and(|reader| {
-                reader
-                    .held
-                    .fields
-                    .read()
-                    .inline
-                    .get(entry.id, field)
-                    .is_some()
-            });
+            let open = reader.is_some_and(|reader| reader.inline.get(entry.id, field).is_some());
             let key = field.key();
             let unread = field.unread(entry);
             let words = field.read(entry);
@@ -1019,8 +1017,8 @@ impl Reader {
         let id = item.entry.id;
         if self
             .held
-            .fields
-            .read()
+            .inputs
+            .borrow()
             .forms
             .get(&id)
             .is_some_and(|draft| draft.dirty())
@@ -1032,7 +1030,7 @@ impl Reader {
                 return;
             }
             self.picker = None;
-            self.held.fields.write().inline.open(item, field);
+            self.inline.open(item, field);
         } else if unread_field(&item.entry, key).is_none() || self.has_creation(id, key) {
             self.picker = Some(Picker {
                 key,
@@ -1417,7 +1415,7 @@ impl Reader {
         if !takes_log(item, index) || self.reviewing(item.entry.id, campaign) {
             return None;
         }
-        let inputs = self.held.fields.read();
+        let inputs = self.held.inputs.borrow();
         let open = inputs.logs.get(&key)?;
         let current = self.current_stamp();
         Some(LogFieldView {
@@ -1472,7 +1470,7 @@ impl Reader {
 
     /// The Log field took the keyboard and selected its words, as it was asked.
     pub fn log_selected(&mut self, campaign: Uuid, id: Uuid) {
-        if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign, id)) {
+        if let Some(open) = self.held.inputs.borrow_mut().logs.get_mut(&(campaign, id)) {
             open.select = false;
             open.field.focus = false;
         }
@@ -1480,7 +1478,7 @@ impl Reader {
 
     pub fn set_log_words(&mut self, campaign: Uuid, id: Uuid, words: &str) {
         let key = (campaign, id);
-        let mut inputs = self.held.fields.write();
+        let mut inputs = self.held.inputs.borrow_mut();
         let Some(open) = inputs
             .logs
             .get_mut(&key)
@@ -1499,7 +1497,7 @@ impl Reader {
 
     pub fn use_current_stamp(&mut self, campaign: Uuid, id: Uuid) {
         let now = self.current_stamp();
-        if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign, id))
+        if let Some(open) = self.held.inputs.borrow_mut().logs.get_mut(&(campaign, id))
             && !matches!(open.source, LogSource::Scene(_))
             && open.stamp.is_some()
         {
@@ -1509,7 +1507,7 @@ impl Reader {
 
     pub fn reconnect_reminder(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         {
-            let mut inputs = self.held.fields.write();
+            let mut inputs = self.held.inputs.borrow_mut();
             let open = inputs.logs.get_mut(&(campaign.id, item.entry.id))?;
             open.source = LogSource::Reminder(open.moved.take()?);
         }
@@ -1519,13 +1517,13 @@ impl Reader {
     /// Enter (or `Add`) in the Log field keeps an empty line open for typing.
     pub fn log_enter(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         let key = (campaign.id, item.entry.id);
-        if self.held.fields.pending.reviewing(key) {
+        if self.reviewing(item.entry.id, campaign) {
             return None;
         }
         let words = self
             .held
-            .fields
-            .read()
+            .inputs
+            .borrow()
             .logs
             .get(&key)
             .filter(|open| open.offer.is_none())?
@@ -1534,10 +1532,16 @@ impl Reader {
             .trim()
             .to_owned();
         if words.is_empty() {
-            self.held.fields.write().logs.get_mut(&key)?.field.focus = true;
+            self.held
+                .inputs
+                .borrow_mut()
+                .logs
+                .get_mut(&key)?
+                .field
+                .focus = true;
             return None;
         }
-        let origin = self.held.fields.read().logs.get(&key)?.from;
+        let origin = self.held.inputs.borrow().logs.get(&key)?.from;
         let go = self.add_log_line(campaign, item, &words)?;
         if let Some(show) = origin {
             return Some(Nav::Return {
@@ -1551,7 +1555,7 @@ impl Reader {
     /// Escape and Cancel close only empty lines. Discard keeps the whole composer for Undo.
     pub fn discard_log(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
         let key = (campaign, id);
-        let logs = &mut self.held.fields.write().logs;
+        let logs = &mut self.held.inputs.borrow_mut().logs;
         if logs
             .get(&key)
             .is_some_and(|open| open.field.words == expected)
@@ -1769,8 +1773,8 @@ impl Reader {
                 .map(|gone| Effect::Copy(gone.words.clone())),
             FooterAct::LostCopy(id) => self
                 .held
-                .fields
-                .read()
+                .inputs
+                .borrow()
                 .forms
                 .get(id)
                 .map(|draft| Effect::Copy(draft.typed().to_owned())),
@@ -1802,13 +1806,7 @@ impl Reader {
                 let shown = self.held.results.get_by(&ticket)?;
                 match shown.value() {
                     ReaderResult::InlineDiscarded((_, id), draft)
-                        if self
-                            .held
-                            .fields
-                            .read()
-                            .inline
-                            .get(*id, draft.field)
-                            .is_some()
+                        if self.inline.get(*id, draft.field).is_some()
                             || self.showing != Some(*id) =>
                     {
                         return None;
@@ -1935,7 +1933,7 @@ mod tests {
         let mut reader = Reader::default();
         reader.open_item(item);
         reader.press_change("status", item);
-        assert_eq!(reader.field_words(InlineField::Status).as_deref(), Some(""));
+        assert_eq!(reader.field_words(InlineField::Status), Some(""));
         reader.set_field_text(campaign.id, InlineField::Status, "safe");
         let captured = before.replace(
             "splat_type: npc",
@@ -2068,7 +2066,7 @@ mod tests {
                     (InlineField::Tags, "harbor; ferry"),
                 ];
                 for (key, words) in fields {
-                    assert_eq!(reader.field_words(key).as_deref(), Some(""));
+                    assert_eq!(reader.field_words(key), Some(""));
                     reader.set_field_text(campaign.id, key, words);
                 }
                 reader.press_change("relationships", item);
@@ -2100,7 +2098,7 @@ mod tests {
                 assert!(InlineField::Relationships.read(&saved).is_empty());
                 reader.open_item(item);
                 assert_eq!(
-                    reader.field_words(InlineField::Relationships).as_deref(),
+                    reader.field_words(InlineField::Relationships),
                     Some("Owes [[Gate]]")
                 );
                 reader
@@ -2119,10 +2117,7 @@ mod tests {
                 reader.set_field_text(campaign.id, InlineField::Tags, "harbor;");
                 let due = reader.next_field_save().unwrap();
                 reader.save_fields_due(due, &index, &campaign);
-                assert_eq!(
-                    reader.field_words(InlineField::Tags).as_deref(),
-                    Some("harbor;")
-                );
+                assert_eq!(reader.field_words(InlineField::Tags), Some("harbor;"));
                 assert!(!reader.field_unsaved(InlineField::Tags));
                 let saved =
                     Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
@@ -2160,10 +2155,7 @@ mod tests {
                 .save_field(InlineField::Relationships, item, &index, &campaign)
                 .is_none()
         );
-        assert_eq!(
-            reader.field_words(InlineField::Relationships).as_deref(),
-            Some("Owes")
-        );
+        assert_eq!(reader.field_words(InlineField::Relationships), Some("Owes"));
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         reader.discard_inline(campaign.id, guild, InlineField::Relationships, "Owes");
         assert!(reader.field_error(InlineField::Relationships).is_none());
@@ -2254,10 +2246,7 @@ mod tests {
         );
         unchanged();
         lookup.open_item(target);
-        assert_eq!(
-            lookup.field_words(InlineField::Occupation).as_deref(),
-            Some("Captain")
-        );
+        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Captain"));
         lookup.discard_inline(campaign.id, made.id, InlineField::Occupation, "Captain");
         let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
         lookup.open_item(unrelated);
@@ -2326,10 +2315,7 @@ mod tests {
         lookup.press_change("occupation", unrelated);
         lookup.set_field_text(campaign.id, InlineField::Occupation, "Scout");
         assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
-        assert_eq!(
-            lookup.field_words(InlineField::Occupation).as_deref(),
-            Some("Scout")
-        );
+        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
         assert!(!created.exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 

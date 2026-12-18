@@ -703,17 +703,23 @@ impl Campaigns {
     pub(crate) fn check_copy_folder(&self, root: &std::path::Path) -> Result<(), String> {
         self.data
             .check_folders(Some((root, FolderKind::Campaign)))?;
-        self.check_registration()
+        self.check_settings(&self.data)
     }
 
-    fn check_registration(&self) -> Result<(), String> {
-        if !self.writable {
-            return Err("Reload valid campaign settings before saving.".into());
+    fn require_writable(&self) -> Result<(), String> {
+        if self.writable {
+            Ok(())
+        } else {
+            Err("Reload valid campaign settings before saving.".into())
         }
+    }
+
+    fn check_settings(&self, data: &UserData) -> Result<(), String> {
+        self.require_writable()?;
         self.store
             .as_ref()
             .ok_or("Settings are unavailable.")?
-            .check_save(&self.data)
+            .check_save(data)
     }
 
     fn write_campaign_copy(&mut self) -> Result<(), String> {
@@ -737,9 +743,8 @@ impl Campaigns {
         let copy = crate::content_workspace::PackageCopy::write_campaign(self, &path, &self.name)?;
         let campaign = CampaignDocument::discover(&path)?.ok_or("Campaign.md is missing.")?;
         let id = campaign.id;
-        let before = self.data.clone();
-        let mut after = before.clone();
-        after.active_campaign_id = Some(campaign.id);
+        let mut after = self.data.clone();
+        let before = after.active_campaign_id.replace(id);
         after.campaigns.push(campaign);
         if let Err(error) = self.persist(after) {
             return Err(copy.roll_back(error));
@@ -749,7 +754,7 @@ impl Campaigns {
             words: copy_registered(&name),
             copy: Some(copy),
             id,
-            before: before.active_campaign_id,
+            before,
         });
         self.error = None;
         Ok(())
@@ -793,8 +798,8 @@ impl Campaigns {
         if self.data.active_campaign_id != data.active_campaign_id {
             self.results.reconcile(&FormEvent::Switched);
         }
-        let old: HashMap<_, _> = self.data.campaigns.iter().map(|c| (c.id, c)).collect();
-        let new: HashMap<_, _> = data.campaigns.iter().map(|c| (c.id, c)).collect();
+        let old = self.data.by_id();
+        let new = data.by_id();
         self.results.end_unreachable(|entry| match entry {
             FormKept::Removed(removal) => !new.contains_key(&removal.campaign.id),
             FormKept::Added { id, .. } => old.get(id) == new.get(id),
@@ -819,7 +824,7 @@ impl Campaigns {
         }
         // Remove and Undo register can take the form's owner out of the list.
         if let Some(id) = self.editing()
-            && !data.campaigns.iter().any(|c| c.id == id)
+            && !new.contains_key(&id)
         {
             self.hold_form();
             self.clear_form();
@@ -882,11 +887,7 @@ impl Campaigns {
             ));
         }
         self.check_package(&module.path, Self::module_namespace(&module).as_deref())?;
-        let mut data = self.data.clone();
-        data.unregistered_modules
-            .retain(|known| known.id != module.id);
-        data.modules.push(module);
-        self.persist(data)
+        self.restore_module(module, None)
     }
 
     fn module_namespace(module: &crate::persistence::Module) -> Option<String> {
@@ -920,7 +921,7 @@ impl Campaigns {
                 "The namespace {namespace} is already registered. Use a different namespace."
             ));
         }
-        self.check_registration()
+        self.check_settings(&self.data)
     }
 
     /// A recovery may replace the folder it saw. A stale choice or Undo cannot
@@ -1005,35 +1006,35 @@ impl Campaigns {
     fn reload(&mut self) {
         self.form_error = None;
         self.folder = Folder::Unchecked;
-        if let Some(store) = &mut self.store {
-            match store.load() {
-                Ok(mut data) => {
-                    self.manifest_errors.clear();
-                    for campaign in &mut data.campaigns {
-                        self.read_registration(campaign);
-                    }
-                    if let Err(error) = data.validate() {
-                        self.list_result(Some(error));
-                        self.writable = false;
-                        return;
-                    }
-                    // Compare with the old values before taking the new ones from disk.
-                    if let Some(id) = self.editing()
-                        && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
-                    {
-                        self.start_edit(saved, false);
-                    }
-                    self.replace_data(data);
-                    self.results.reconcile(&FormEvent::Reload);
-                    self.show_manifest_errors();
-                    self.writable = true;
-                }
-                Err(error) => {
-                    self.list_result(Some(error));
-                    self.writable = false;
-                }
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let loaded = store.load().and_then(|mut data| {
+            self.manifest_errors.clear();
+            for campaign in &mut data.campaigns {
+                self.read_registration(campaign);
             }
+            data.validate()?;
+            Ok(data)
+        });
+        let data = match loaded {
+            Ok(data) => data,
+            Err(error) => {
+                self.list_result(Some(error));
+                self.writable = false;
+                return;
+            }
+        };
+        // Compare with the old values before taking the new ones from disk.
+        if let Some(id) = self.editing()
+            && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
+        {
+            self.start_edit(saved, false);
         }
+        self.replace_data(data);
+        self.results.reconcile(&FormEvent::Reload);
+        self.show_manifest_errors();
+        self.writable = true;
     }
 
     /// A missing file leaves the last good copy available for repair. Only a
@@ -1067,16 +1068,11 @@ impl Campaigns {
     }
 
     fn persist(&mut self, data: UserData) -> Result<(), String> {
-        if !self.writable {
-            return Err("Reload valid campaign settings before saving.".into());
-        }
-        self.store
-            .as_ref()
-            .ok_or("Settings are unavailable.")?
-            .check_save(&data)?;
+        self.check_settings(&data)?;
+        let existing = self.data.by_id();
         let mut changes = Vec::new();
         for campaign in &data.campaigns {
-            let previous = self.data.campaigns.iter().find(|c| c.id == campaign.id);
+            let previous = existing.get(&campaign.id).copied();
             if previous != Some(campaign) {
                 if let Some(reason) = self.selection_block_for(campaign.id) {
                     return Err(reason.into());
@@ -1170,7 +1166,7 @@ impl Campaigns {
         if self.active_campaign().as_ref() != Some(campaign) {
             return Err("The campaign changed. Check the folder again.".into());
         }
-        self.check_registration()
+        self.check_settings(&self.data)
     }
 
     fn refresh_manifest(&mut self, id: Uuid) {
@@ -1516,9 +1512,7 @@ impl Campaigns {
         }
         let restored = CampaignDocument::load(campaign)
             .map_err(|error| format!("Undo cannot put {} back: {error}", campaign.name))?;
-        if !self.writable {
-            return Err("Reload valid campaign settings before saving.".into());
-        }
+        self.require_writable()?;
         let mut data = self.data.clone();
         data.campaigns
             .insert(removal.at.min(data.campaigns.len()), restored.campaign);
@@ -1550,9 +1544,7 @@ impl Campaigns {
             data.active_campaign_id =
                 active.filter(|active| data.campaigns.iter().any(|c| c.id == *active));
         }
-        if !self.writable {
-            return Err("Reload valid campaign settings before saving.".into());
-        }
+        self.require_writable()?;
         let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
         store.check_save(&data)?;
         copy.undo()?;
@@ -1910,6 +1902,20 @@ mod tests {
     use crate::state_context::StateContext;
 
     impl Campaigns {
+        fn add_folder(&mut self, name: &str, path: &std::path::Path) {
+            self.name = name.into();
+            self.path = path.to_string_lossy().into_owned();
+            self.save_form().unwrap();
+        }
+
+        fn register_copy(&mut self, name: &str, path: &std::path::Path) {
+            self.name = name.into();
+            self.inspect_path(path);
+            assert!(self.save_form().is_err());
+            self.register_campaign_copy(self.copy_ticket().unwrap())
+                .unwrap();
+        }
+
         fn inspect_path(&mut self, path: &std::path::Path) {
             self.set_form_path(&path.to_string_lossy());
             self.inspect_folder(&StateContext::new());
@@ -1926,9 +1932,7 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
-        campaigns.name = "Original".into();
-        campaigns.path = original.to_string_lossy().into_owned();
-        campaigns.save_form().unwrap();
+        campaigns.add_folder("Original", &original);
         let campaign = campaigns.active_campaign().unwrap();
         let before = std::fs::read_to_string(original.join("Campaign.md"))
             .unwrap()
@@ -2051,22 +2055,11 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
-        campaigns.name = "Original".into();
-        campaigns.path = original.to_string_lossy().into_owned();
-        campaigns.save_form().unwrap();
+        campaigns.add_folder("Original", &original);
         let first = campaigns.active_campaign().unwrap().id;
         let manifest = std::fs::read_to_string(original.join("Campaign.md")).unwrap();
         std::fs::write(copied.join("Campaign.md"), &manifest).unwrap();
-        let register = |campaigns: &mut Campaigns| {
-            campaigns.name = "Copy of Original".into();
-            campaigns.inspect_path(&copied);
-            assert!(campaigns.save_form().is_err());
-            campaigns
-                .register_campaign_copy(campaigns.copy_ticket().unwrap())
-                .unwrap();
-        };
-
-        register(&mut campaigns);
+        campaigns.register_copy("Copy of Original", &copied);
         let result = "Added “Copy of Original” as a new campaign (a copy of a folder Splat knows). Its D&D Beyond link is off.";
         assert_eq!(campaigns.added(), Some(result), "SD2-named");
 
@@ -2112,13 +2105,11 @@ mod tests {
         );
 
         // An unrelated Add keeps this copy's inverse.
-        register(&mut campaigns);
+        campaigns.register_copy("Copy of Original", &copied);
         let ticket = campaigns.added_ticket();
         campaigns.inspect_path(&copied);
         campaigns.save_form().unwrap();
-        campaigns.name = "Third".into();
-        campaigns.path = third.to_string_lossy().into_owned();
-        campaigns.save_form().unwrap();
+        campaigns.add_folder("Third", &third);
         campaigns
             .undo_campaign_copy(ticket)
             .expect("A retained its own Undo after Add B");
@@ -2148,9 +2139,7 @@ mod tests {
         }
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
         for (name, folder) in [("Original", &original), ("Third", &third)] {
-            campaigns.name = name.into();
-            campaigns.path = folder.to_string_lossy().into_owned();
-            campaigns.save_form().unwrap();
+            campaigns.add_folder(name, folder);
         }
         let first = campaigns.all()[0].id;
         let before_copy = campaigns.active_campaign().unwrap().id;
@@ -2167,12 +2156,7 @@ mod tests {
             "a save of another campaign's details opens nothing"
         );
         std::fs::copy(original.join("Campaign.md"), copied.join("Campaign.md")).unwrap();
-        campaigns.name = "Copy".into();
-        campaigns.inspect_path(&copied);
-        assert!(campaigns.save_form().is_err());
-        campaigns
-            .register_campaign_copy(campaigns.copy_ticket().unwrap())
-            .unwrap();
+        campaigns.register_copy("Copy", &copied);
         campaigns.select(Some(first));
         campaigns
             .undo_campaign_copy(campaigns.added_ticket())
@@ -2193,9 +2177,7 @@ mod tests {
         for name in ["Broken", "Healthy"] {
             let folder = temp.path().join(name);
             std::fs::create_dir(&folder).unwrap();
-            campaigns.name = name.into();
-            campaigns.path = folder.to_string_lossy().into_owned();
-            campaigns.save_form().unwrap();
+            campaigns.add_folder(name, &folder);
         }
         let healthy = campaigns.active_campaign().unwrap();
         let path = temp.path().join("Broken/Campaign.md");
@@ -2216,9 +2198,7 @@ mod tests {
     fn deleted_campaign_manifest_needs_explicit_repair_and_keeps_held_choices() {
         let temp = tempfile::tempdir().unwrap();
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
-        campaigns.name = "Home".into();
-        campaigns.path = temp.path().to_string_lossy().into_owned();
-        campaigns.save_form().unwrap();
+        campaigns.add_folder("Home", temp.path());
         campaigns.link(Some("12".into())).unwrap();
         let campaign = campaigns.active_campaign().unwrap();
         let path = campaign.path.join("Campaign.md");

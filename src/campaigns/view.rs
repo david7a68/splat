@@ -85,19 +85,11 @@ impl Campaigns {
             data.active_campaign_id = data.campaigns.first().map(|c| c.id);
             data.active_campaign_id
         });
-        let before = self
-            .store
-            .as_ref()
-            .and_then(|store| store.baseline())
-            .map(<[u8]>::to_vec);
+        let baseline = |campaigns: &Self| campaigns.store.as_ref()?.baseline().map(<[u8]>::to_vec);
+        let before = baseline(self);
         match self.persist(data) {
             Ok(()) => {
-                let written = self
-                    .store
-                    .as_ref()
-                    .and_then(|store| store.baseline())
-                    .map(<[u8]>::to_vec);
-                if let (Some(before), Some(written)) = (before, written) {
+                if let (Some(before), Some(written)) = (before, baseline(self)) {
                     let opened_label = opened.flatten().and_then(|id| self.campaign_label(id));
                     self.results.record(FormKept::Removed(super::Removal {
                         campaign,

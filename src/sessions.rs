@@ -404,17 +404,11 @@ pub(crate) fn move_storage(
             }
         }
         if stranded {
-            let folder_name = |path: &Path| {
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            };
             errors.push(format!(
                 "The session folder is still {}. Move the files named above back into it, or \
                  choose {} again.",
-                folder_name(&old),
-                folder_name(&new)
+                path_name(&old),
+                path_name(&new)
             ));
         }
         return Err(errors.join(" "));
@@ -456,13 +450,7 @@ impl TransferFault {
     /// refused storage move had already moved.
     pub fn words(&self, back: bool) -> String {
         use crate::world::file_fault::FileFault;
-        let name = |path: &Path| {
-            path.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        };
-        let folder = |path: &Path| path.parent().map_or_else(String::new, &name);
+        let folder = |path: &Path| path.parent().map_or_else(String::new, path_name);
         let fault = |read: bool, error: &std::io::Error| {
             let fault = if read {
                 FileFault::read("", error)
@@ -479,7 +467,7 @@ impl TransferFault {
                 error,
             } => format!(
                 "{} was not {moved}. It is still in {}. {}",
-                name(source),
+                path_name(source),
                 folder(source),
                 fault(*read, error)
             ),
@@ -490,7 +478,7 @@ impl TransferFault {
             } => format!(
                 "{} was copied to {} but not removed from {}, so it is in both. {} Then delete \
                  the copy you do not need.",
-                name(source),
+                path_name(source),
                 folder(target),
                 folder(source),
                 fault(false, error)
@@ -507,7 +495,7 @@ impl TransferFault {
                 let mut words = format!(
                     "{} was not {moved}: it is no longer in {}. It was moved or deleted outside \
                      Splat.",
-                    name(source),
+                    path_name(source),
                     folder(source)
                 );
                 if let Some(copy) = copy {
@@ -521,7 +509,7 @@ impl TransferFault {
 
 /// Where a test's failing transfer fails.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailAt {
     /// Before anything moves.
     Start,
@@ -539,13 +527,9 @@ thread_local! {
 
 /// The test's failure for this transfer at `at`, if it is set there.
 #[cfg(test)]
-fn failing_transfer(at: &str) -> Option<std::io::Error> {
+fn failing_transfer(at: FailAt) -> Option<std::io::Error> {
     let (left, code, step) = FAILING_TRANSFERS.with(std::cell::Cell::get)?;
-    let here = matches!(
-        (step, at),
-        (FailAt::Start, "start") | (FailAt::Remove, "remove")
-    );
-    if !here {
+    if step != at {
         return None;
     }
     if left == 0 {
@@ -562,26 +546,23 @@ fn transfer_file(
     force_copy: bool,
     before_delete: impl FnOnce(),
 ) -> Result<(), TransferFault> {
-    let refused = |read: bool| {
-        let source = source.to_owned();
+    let refused = |read| {
         move |error| TransferFault::Refused {
-            source,
+            source: source.to_owned(),
             read,
             error,
         }
     };
-    // A step on the original itself: one that finds it gone does not say where it is.
-    let refused_source = |read: bool| {
-        let source = source.to_owned();
+    // Only errors from the source itself tell us it is gone.
+    let refused_source = |read| {
         move |error: std::io::Error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                TransferFault::Gone { source, copy: None }
-            } else {
-                TransferFault::Refused {
-                    source,
-                    read,
-                    error,
+                TransferFault::Gone {
+                    source: source.to_owned(),
+                    copy: None,
                 }
+            } else {
+                refused(read)(error)
             }
         }
     };
@@ -590,7 +571,7 @@ fn transfer_file(
         copy: Some(target.to_owned()),
     };
     #[cfg(test)]
-    if let Some(error) = failing_transfer("start") {
+    if let Some(error) = failing_transfer(FailAt::Start) {
         return Err(refused_source(false)(error));
     }
     let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
@@ -626,19 +607,18 @@ fn transfer_file(
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
     use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
-    let removed = {
-        #[cfg(test)]
-        if let Some(error) = failing_transfer("remove") {
-            Written::Refused(Refusal::Io(file_batch::Failed::new(
-                file_batch::Act::Delete,
-            )(error)))
+    let remove_failed = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            gone_after_copy()
         } else {
-            remove_read(source, &bytes).forget_own(OwnFile::Moved)
+            both(error)
         }
-        #[cfg(not(test))]
-        remove_read(source, &bytes).forget_own(OwnFile::Moved)
     };
-    match removed {
+    #[cfg(test)]
+    if let Some(error) = failing_transfer(FailAt::Remove) {
+        return Err(remove_failed(error));
+    }
+    match remove_read(source, &bytes).forget_own(OwnFile::Moved) {
         Written::Done(()) => Ok(()),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
             if !source.exists() =>
@@ -651,12 +631,7 @@ fn transfer_file(
                 target: target.to_owned(),
             })
         }
-        Written::Refused(Refusal::Io(failed))
-            if failed.error.kind() == std::io::ErrorKind::NotFound =>
-        {
-            Err(gone_after_copy())
-        }
-        Written::Refused(Refusal::Io(failed)) => Err(both(failed.error)),
+        Written::Refused(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
         Written::NotRestored { kept, error } => Err(both(std::io::Error::other(
             splat_campaign::file_batch::not_restored_words(source, &kept, &error),
         ))),
@@ -1213,12 +1188,6 @@ impl RecordingShown {
 pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     use file_batch::{Refusal, Written};
     let summary = crate::processing::summary_path(&shown.path);
-    let name = |path: &Path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
     let trashed = shown.bin.is_trash();
     let mut result = RecordingDeleted {
         trashed,
@@ -1238,9 +1207,9 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     // The audio first in each list: the DM reads its name first.
     let put = |list: &mut Vec<String>, path: &Path| {
         if path == shown.path {
-            list.insert(0, name(path));
+            list.insert(0, path_name(path));
         } else {
-            list.push(name(path));
+            list.push(path_name(path));
         }
     };
     let files: Vec<_> = shown
@@ -2311,11 +2280,6 @@ impl Draft {
         Self::open_for(path, None).map_err(|error| error.words())
     }
 
-    /// The same note's file read again: a new draft for the same note, path and campaign.
-    fn reopen(&self) -> Result<Self, ReadError> {
-        Ok(Self::open_for(&self.path, self.core.owner())?.in_campaign(self.core.root.as_deref()))
-    }
-
     /// The campaign folder, whose read-only state refuses a save as `save_entry`'s does.
     pub fn in_campaign(mut self, root: Option<&Path>) -> Self {
         self.core.root = root.map(Path::to_owned);
@@ -2756,7 +2720,7 @@ impl Draft {
         block: impl FnOnce(&str) -> Option<RewardsBlock>,
     ) -> Result<(usize, Option<String>), RewardsFault> {
         self.check_for_act(note, Apply::Now)?;
-        let record = self
+        let mut record = self
             .rewards_now()
             .cloned()
             .unwrap_or_else(|| RewardsRecord {
@@ -2769,16 +2733,8 @@ impl Draft {
                 live: Vec::new(),
             });
         let block = block(&self.body).ok_or(ActFault::LineChanged)?;
-        let mut live = record.live;
-        live.push(block);
-        let (text, at) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
-        self.write_rewards(
-            text,
-            RewardsRecord {
-                base: record.base,
-                live,
-            },
-        );
+        record.live.push(block);
+        let at = self.write_rewards(record)?;
         Ok((at, self.save_notice()))
     }
 
@@ -2795,31 +2751,19 @@ impl Draft {
             return Err(ActFault::LineChanged.into());
         }
         self.check_for_act(note, Apply::Now)?;
-        let record = self
+        let mut record = self
             .rewards_now()
             .filter(|record| record.live.iter().any(|block| block.id == id))
             .cloned()
             .ok_or(ActFault::LineChanged)?;
-        let live: Vec<_> = record
-            .live
-            .into_iter()
-            .filter(|block| block.id != id)
-            .collect();
-        let (text, _) = rewards_file(&record.base, &live).map_err(RewardsFault::NotRead)?;
-        self.write_rewards(
-            text,
-            RewardsRecord {
-                base: record.base,
-                live,
-            },
-        );
+        record.live.retain(|block| block.id != id);
+        self.write_rewards(record)?;
         Ok(self.save_notice())
     }
 
-    /// The one write of a rewards act: the draft takes `text` as an act whose Undo is the record
-    /// (`NoteBody::rewards_act`), and the file gets exactly `text`, with `record` as its record
-    /// once written.
-    fn write_rewards(&mut self, text: String, record: RewardsRecord) {
+    /// Rebuild the note from the remaining rewards and keep the same record for Undo.
+    fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, RewardsFault> {
+        let (text, at) = rewards_file(&record.base, &record.live).map_err(RewardsFault::NotRead)?;
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
         let (prefix, body) = (prefix.to_owned(), body.to_owned());
         self.body.rewards_act(&body);
@@ -2829,6 +2773,7 @@ impl Draft {
         // the act's own save writes it (`FileDraft::wait`).
         self.core.wait(text, Writer::Record(Box::new(record)));
         drop(self.save_as(Writer::Act));
+        Ok(at)
     }
 }
 
@@ -3458,6 +3403,11 @@ mod tests {
     }
     use super::*;
 
+    fn replace_draft(draft: &mut Draft, words: &str) {
+        let _ = draft.body.own(|body| body.replace(words));
+        draft.edited();
+    }
+
     /// F7: a block goes at the end of `## Loot and rewards`, or under that heading added at the
     /// end. The file is the record's base with its live blocks put in (`rewards_file`), so Undo
     /// in any order is exact, and the last one puts back the base's bytes, line endings too.
@@ -3958,12 +3908,15 @@ mod tests {
     #[test]
     fn integrity_d14_save_again_keeps_an_arriving_file() {
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "Before")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.own(|body| body.replace("My draft"));
-        draft.edited();
-        draft.save();
+        let missing = |number| {
+            let note = create_note(dir.path(), &new_note(number, "", "Before")).unwrap();
+            let mut draft = Draft::open(&note.path, note.id).unwrap();
+            fs::remove_file(&note.path).unwrap();
+            replace_draft(&mut draft, "My draft");
+            draft.save();
+            (note, draft)
+        };
+        let (note, mut draft) = missing(1);
         fs::write(&note.path, "DM's restored file").unwrap();
         draft.save_again();
         assert!(draft.unsaved());
@@ -3973,12 +3926,7 @@ mod tests {
         );
         // Review of PR 255, item 1: through Discard, a failed creation, Undo and a retry, the
         // arriving file keeps its bytes and the draft keeps its identity until a file is made.
-        let note = create_note(dir.path(), &new_note(2, "", "Before")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.own(|body| body.replace("My draft"));
-        draft.edited();
-        draft.save();
+        let (note, mut draft) = missing(2);
         assert_eq!(draft.state, DraftState::MISSING);
         let identity = draft.header().to_owned();
         draft.discard();
@@ -4015,8 +3963,7 @@ mod tests {
         let mut draft = Draft::open(&note.path, note.id).unwrap();
         fs::rename(&note.path, dir.path().join("Moved.md")).unwrap();
         let prose = "---\nLocation: Coast\n---\nPlan\n";
-        let _ = draft.body.own(|body| body.replace(prose));
-        draft.edited();
+        replace_draft(&mut draft, prose);
         draft.save();
         draft.save_again();
         let saved = fs::read_to_string(&note.path).unwrap();
@@ -4041,8 +3988,7 @@ mod tests {
         let mut draft = Draft::open(&nested, note.id).unwrap();
         let moved = dir.path().join("Moved.md");
         fs::rename(&nested, &moved).unwrap();
-        let _ = draft.body.own(|body| body.replace("My draft"));
-        draft.edited();
+        replace_draft(&mut draft, "My draft");
         draft.save();
         assert_eq!(
             draft.state,
@@ -4928,8 +4874,7 @@ mod tests {
             .replace("Start", "From Obsidian");
         fs::write(&note.path, &outside).unwrap();
 
-        let _ = draft.body.own(|body| body.replace("Mine\n"));
-        draft.edited();
+        replace_draft(&mut draft, "Mine\n");
         // A note act beside unsaved words and a changed file is not applied, and says so.
         // The words and the file stay as they were, and the conflict view decides.
         let act = draft.apply(note.id, Apply::Now, |words| {
@@ -5007,8 +4952,7 @@ mod tests {
         );
 
         fs::write(&note.path, &outside).unwrap();
-        let _ = draft.body.own(|body| body.replace("Kept for one step\n"));
-        draft.edited();
+        replace_draft(&mut draft, "Kept for one step\n");
         draft.save();
         draft.reload_keeping_undo().unwrap();
         assert!(matches!(draft.dropped, Some(Dropped::Reloaded(_))));
@@ -5028,8 +4972,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         draft.overwrite();
         fs::write(&note.path, &outside).unwrap();
-        let _ = draft.body.own(|body| body.replace("Lost\n"));
-        draft.edited();
+        replace_draft(&mut draft, "Lost\n");
         draft.save();
         draft.reload().unwrap();
         assert_eq!(draft.state, DraftState::Clean);
@@ -5043,8 +4986,7 @@ mod tests {
         fs::write(&note.path, &theirs).unwrap();
         draft.follow_disk();
         assert!(draft.body.contains("From Obsidian"), "Y1: no follow");
-        let _ = draft.body.own(|body| body.replace("Mine again\n"));
-        draft.edited();
+        replace_draft(&mut draft, "Mine again\n");
         draft.save();
         // A missing note holds no bytes for the conflict view (`DraftState::Missing`).
         assert_eq!(draft.state, DraftState::MISSING, "Y1: gone from its path");
@@ -5059,8 +5001,7 @@ mod tests {
         let overwrite = |words: &str| {
             fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
             let mut template = Draft::without_id(&path).unwrap();
-            let _ = template.body.own(|body| body.replace(words));
-            template.edited();
+            replace_draft(&mut template, words);
             fs::write(&path, "From Obsidian\n").unwrap();
             template.save();
             template.overwrite();
@@ -5375,8 +5316,7 @@ mod tests {
         let note = create_note(dir.path(), &new_note(5, "", "Start\n")).unwrap();
         let mut draft = Draft::open(&note.path, note.id).unwrap();
         fs::remove_file(&note.path).unwrap();
-        let _ = draft.body.own(|body| body.replace("My words\n"));
-        draft.edited();
+        replace_draft(&mut draft, "My words\n");
         draft.save();
         assert_eq!(draft.state, DraftState::MISSING);
         assert!(!note.path.exists());
@@ -5416,8 +5356,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("Past")).unwrap();
         let renamed = dir.path().join("Past/Renamed.md");
         fs::rename(&note.path, &renamed).unwrap();
-        let _ = draft.body.own(|body| body.replace("My words\n"));
-        draft.edited();
+        replace_draft(&mut draft, "My words\n");
         draft.save();
         assert_eq!(
             draft.state,
@@ -5595,8 +5534,7 @@ mod tests {
         fs::write(&note.path, &outside).unwrap();
         draft.follow_disk();
         assert!(draft.body.contains("Elsewhere"));
-        let _ = draft.body.own(|body| body.replace("Mine"));
-        draft.edited();
+        replace_draft(&mut draft, "Mine");
         fs::write(&note.path, "---\nsession_id: x\n---\nAgain").unwrap();
         draft.follow_disk();
         assert_eq!(draft.body.as_str(), "Mine");

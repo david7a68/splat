@@ -80,10 +80,7 @@ fn a_saved_conflict_does_not_cover_a_lost_settings_draft() {
 
 #[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
-    use super::pages::{
-        lookup::tests::world_entry,
-        sessions::tests::{new_session, session_file},
-    };
+    use super::pages::sessions::tests::{new_session, session_file};
 
     const NAME: &str = "unfinished-session";
     let mut shell = Shell::new(NAME, Seed::Campaign);
@@ -129,8 +126,8 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
         "cancelled work stays cancelled"
     );
 
-    let ira = world_entry(&mut shell, "NPCs/Ira.md", "Ira", "npc", "");
-    let esen = world_entry(&mut shell, "NPCs/Esen.md", "Esen", "npc", "");
+    let ira = shell.world_entry("NPCs/Ira.md", "npc", "");
+    let esen = shell.world_entry("NPCs/Esen.md", "npc", "");
     shell.show_page(crate::Page::Sessions);
     new_session(&mut shell, "The crossing");
     shell.click("Play session");
@@ -303,9 +300,9 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
 
 #[test]
 fn thread_write_fault_leads_back_to_the_editor() {
-    use super::pages::{lookup::tests::world_entry, sessions::tests::new_session_on_page};
+    use super::pages::sessions::tests::new_session_on_page;
     let mut shell = Shell::small("thread-fault", Seed::Campaign);
-    let ira = world_entry(&mut shell, "Ira.md", "Ira", "npc", "");
+    let ira = shell.world_entry("Ira.md", "npc", "");
     new_session_on_page(&mut shell, "Bridge");
     shell.click("Play session");
     shell.show_page(crate::Page::World);

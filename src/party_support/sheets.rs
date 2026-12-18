@@ -419,7 +419,13 @@ impl Party {
     /// The strongest source any member's HP has (`Glance::hp_from`); when the members' sources
     /// differ, the words say so, and each member's hover says its own.
     pub fn glance_source(&self, glances: &[crate::party_bar::Glance]) -> crate::party_bar::Source {
-        let c = colors();
+        let source = |icon, word, short| crate::party_bar::Source {
+            icon,
+            word,
+            short,
+            sheet_age: None,
+            color: colors().muted,
+        };
         let strongest = glances.iter().map(|glance| glance.hp_from).min();
         let mixed = glances
             .iter()
@@ -440,57 +446,38 @@ impl Party {
             || has(HpFrom::LongRest)
             || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight))
         {
-            let mixed = mixed || varied || different_fights;
-            return crate::party_bar::Source {
-                icon: if mixed {
-                    icons::PARTY
-                } else {
-                    icons::LONG_REST
-                },
-                word: if mixed {
-                    "HP sources vary by character".to_owned()
-                } else {
-                    "After the long rest".to_owned()
-                },
-                sheet_age: None,
-                short: if mixed { "Mixed HP" } else { "Long rest" },
-                color: c.muted,
+            return if mixed || varied || different_fights {
+                source(
+                    icons::PARTY,
+                    "HP sources vary by character".into(),
+                    "Mixed HP",
+                )
+            } else {
+                source(icons::LONG_REST, "After the long rest".into(), "Long rest")
             };
         }
         if strongest == Some(HpFrom::Fight) {
-            return crate::party_bar::Source {
-                icon: icons::RUN,
-                word: if mixed {
-                    "From the open fight, else as each sheet says".to_owned()
-                } else {
-                    "From the open fight".to_owned()
-                },
-                sheet_age: None,
-                short: if mixed {
-                    "Fight and sheets"
-                } else {
-                    "This fight"
-                },
-                color: c.muted,
+            return if mixed {
+                source(
+                    icons::RUN,
+                    "From the open fight, else as each sheet says".into(),
+                    "Fight and sheets",
+                )
+            } else {
+                source(icons::RUN, "From the open fight".into(), "This fight")
             };
         }
         if strongest == Some(HpFrom::Tonight)
             && let Some(name) = first
         {
-            return crate::party_bar::Source {
-                icon: icons::ENCOUNTERS,
-                word: if mixed {
-                    format!("After {name}, else as each sheet says")
-                } else {
-                    format!("After {name}")
-                },
-                sheet_age: None,
-                short: if mixed {
-                    "Fights and sheets"
-                } else {
-                    "Last fight"
-                },
-                color: c.muted,
+            return if mixed {
+                source(
+                    icons::ENCOUNTERS,
+                    format!("After {name}, else as each sheet says"),
+                    "Fights and sheets",
+                )
+            } else {
+                source(icons::ENCOUNTERS, format!("After {name}"), "Last fight")
             };
         }
         match glances
@@ -511,20 +498,10 @@ impl Party {
                     color: fresh.color,
                 }
             }
-            None if !self.by_hand.members().is_empty() => crate::party_bar::Source {
-                icon: icons::PARTY,
-                word: "From the Party page".to_owned(),
-                sheet_age: None,
-                short: "Party page",
-                color: c.muted,
-            },
-            None => crate::party_bar::Source {
-                icon: icons::WARN,
-                word: "No sheets yet".to_owned(),
-                sheet_age: None,
-                short: "No sheets",
-                color: c.muted,
-            },
+            None if !self.by_hand.members().is_empty() => {
+                source(icons::PARTY, "From the Party page".into(), "Party page")
+            }
+            None => source(icons::WARN, "No sheets yet".into(), "No sheets"),
         }
     }
 
@@ -817,9 +794,7 @@ pub fn fetch_age(seconds: u64) -> String {
 pub fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("—")
 }
-pub fn array(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
+pub use splat::character::list as array;
 
 fn compact_age(seconds: u64) -> String {
     match seconds {
@@ -848,11 +823,7 @@ pub fn signed(record: &EntitySnapshot, key: &str) -> String {
 }
 pub fn skill_order(record: &EntitySnapshot) -> Vec<usize> {
     let mut order: Vec<_> = (0..record.character.skills.len()).collect();
-    order.sort_by(|&a, &b| {
-        record.character.skills[a]
-            .name
-            .cmp(&record.character.skills[b].name)
-    });
+    order.sort_by_key(|&i| &record.character.skills[i].name);
     order
 }
 pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) -> Option<String> {

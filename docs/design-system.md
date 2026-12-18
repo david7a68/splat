@@ -806,8 +806,8 @@ window's state does not go in one.
   is the verb (`+5` heals 5, `−7` deals 7, `=20` sets current HP to 20), a number or a sum (`3+4`) keeps the
   pressed key's or button's verb, and words it cannot read stay in Amount with the reason in place of the
   dock's second line until they change. A press whose verb the sign contradicts (Damage on `+5`) is refused
-  the same way, so a heal is never damage. A number field keeps digits, `+`, `-` and the true minus
-  (`design::number_char`), so the DM can type what the app shows. A field never drops a sign from what was
+  the same way, so a heal is never damage. A number field keeps digits, `+`, `-` and the true minus,
+  so the DM can type what the app shows. A field never drops a sign from what was
   typed: `3−5` stays as typed and reads as nothing, so no other number is applied.
 - A count that can reach the thousands (`Stepper::grouped`) shows its digits grouped (`1,000`, as
   `design::count` writes them) and reads back what the DM types with or without the commas.
@@ -3744,9 +3744,9 @@ With changes, Escape leaves the words in place. Discard offers Undo for that fie
 
 Free text saves after two idle seconds or ten seconds from the first edit, whichever comes
 first. During play, keep Status as a local draft until Enter, **Save status** or Ctrl+S commits the
-value and one Log line together. Keep the editor open through a timer save. The window keeps
-pending edits and reviews for both readers. Each note can have separate words and save deadlines
-for the same property in World and Lookup. A relationship or visibility choice still needs
+value and one Log line together. Keep the editor open through a timer save. World and Lookup
+keep separate drafts and save deadlines for the same property. Both readers check for a review
+before adding a Log entry. A relationship or visibility choice still needs
 an explicit action. Restore unfinished words with their original values so the next save can
 detect an outside change. Only a new edit restarts the timer after recovery. The note's prose
 keeps its own autosave throughout.
