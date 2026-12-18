@@ -1755,28 +1755,25 @@ impl Library {
         let Some(note) = self.open_note() else {
             return;
         };
-        let editable = note.owner.editable();
-        let conflict = self.disk_change.is_some();
-        let file: FileId = (note.owner.key(), note.path.clone());
-        let current = fix
-            .then(|| Entry::parse(&note.path, &self.draft).ok())
-            .flatten()
-            .filter(|_| editable && !conflict);
-        let heading_now = HeadingChoice::new(
-            current.as_ref(),
-            &self.draft,
-            self.kept.heading(),
-            &file,
-            &self.same_heading,
-        );
-        let pressed = (
-            fix && heading_now.fix.is_some(),
-            !fix && self.heading_undo_applies(&file),
-        );
-        let save = heading_now.apply(pressed, &file, &mut self.draft, &mut self.kept);
-        if save {
-            self.save_selected(false);
+        let file = Loaded::file_key(note);
+        if fix {
+            if !note.owner.editable() || self.disk_change.is_some() {
+                return;
+            }
+            let Ok(entry) = Entry::parse(&note.path, &self.draft) else {
+                return;
+            };
+            if !Self::fix_heading(&mut self.draft, &mut self.kept, file, &entry) {
+                return;
+            }
+        } else if self.heading_undo_applies(&file)
+            && let Some((_, before, _)) = self.kept.take_heading()
+        {
+            let _ = self.draft.replace(before);
+        } else {
+            return;
         }
+        self.save_selected(false);
     }
 
     /// `Use <value>`: the stat fix, computed again from the current text.
@@ -1784,7 +1781,7 @@ impl Library {
         let Some(note) = self.open_note() else {
             return;
         };
-        let file: FileId = (note.owner.key(), note.path.clone());
+        let file = Loaded::file_key(note);
         let current = Entry::parse(&note.path, &self.draft)
             .ok()
             .filter(|_| note.owner.editable())
@@ -1808,8 +1805,8 @@ impl Library {
         let Some(note) = self.open_note() else {
             return;
         };
-        let file: FileId = (note.owner.key(), note.path.clone());
-        if self.stat_undo_applies(&file)
+        let file = Loaded::file_key(note);
+        if self.stat_result_for(&file).is_some()
             && let Some((_, before, _, _)) = self.kept.take_vital()
         {
             let _ = self.draft.replace(before);
@@ -1909,7 +1906,7 @@ impl Library {
         let note = self.open_note()?;
         Some(Reading {
             id: note.entry.as_ref()?.id,
-            file: (note.owner.key(), note.path.clone()),
+            file: Loaded::file_key(note),
         })
     }
 
@@ -2086,20 +2083,10 @@ impl Library {
             });
         let repair_line = repair_line.or(missing_link.as_ref().map(|(line, _)| *line));
         // A Save that failed on the disk, while this is still the draft it tried to write.
-        if let Some(failure) = &self.save_failure {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let (checks, reads) = self.failure_checks.get();
-                self.failure_checks.set((checks + 1, reads));
-            }
-            let draft = DraftView::new(
-                &self.draft,
-                #[cfg(any(test, feature = "test-support"))]
-                &self.failure_checks,
-            );
-            if !failure.owns(note, self.draft.key(), draft) {
-                self.save_failure = None;
-            }
+        if let Some(failure) = &self.save_failure
+            && !failure.owns(note.owner.key(), &note.path, self.draft.key())
+        {
+            self.save_failure = None;
         }
         let failed = self
             .save_failure
@@ -2420,20 +2407,13 @@ impl Library {
             DiskView {
                 tone,
                 words,
-                file: (note.owner.key(), note.path.clone()),
+                file: Loaded::file_key(note),
                 change: change.clone(),
             }
         });
         // The footer (`editor_pane`'s typed footer, built the same way).
-        let heading = HeadingChoice::new(
-            (editable && !conflict)
-                .then(|| parsed.as_ref().ok())
-                .flatten(),
-            &self.draft,
-            self.kept.heading(),
-            &(note.owner.key(), note.path.clone()),
-            &self.same_heading,
-        );
+        let heading = parsed.as_ref().ok().filter(|_| editable && !conflict);
+        let file = Loaded::file_key(note);
         let choices_in_reader = !self.source && !conflict;
         let dependencies: Vec<(Uuid, Sentence, (String, String))> = match (&note.owner, &note.entry)
         {
@@ -2461,9 +2441,7 @@ impl Library {
             _ => Vec::new(),
         };
         let edit = editable && (self.source || dirty) && !conflict;
-        let vital_result = edit
-            .then(|| self.stat_result_for(&(note.owner.key(), note.path.clone())))
-            .flatten();
+        let vital_result = edit.then(|| self.stat_result_for(&file).cloned()).flatten();
         let vitals = match (edit, parsed) {
             (true, Ok(entry)) => creature::vital_checks(entry),
             _ => Vec::new(),
@@ -2512,12 +2490,16 @@ impl Library {
         } else {
             None
         };
-        if let Some(words) = &heading.undo
+        if let Some(entry) = heading
+            && self.heading_undo_applies(&file)
             && let Some(line) = self.kept.outcome(frame, KeptKind::Heading, || {
                 Some(
-                    Said::new(words.clone())
-                        .undo(undo(HEADING_CHANGE_UNDO))
-                        .into(),
+                    Said::new(crate::sentence!(
+                        "The first heading now says {}.",
+                        entry.name
+                    ))
+                    .undo(undo(HEADING_CHANGE_UNDO))
+                    .into(),
                 )
             })
         {
@@ -2591,9 +2573,16 @@ impl Library {
                 )));
             }
         }
-        if let Some((words, name, _)) = &heading.fix {
-            messages.outcome(Notice::warning(words.clone()).choice(Choice::named(
-                crate::choice!("Use {}", name),
+        if let Some(entry) = heading
+            && let Some((old, _)) = presentation::heading_fix(&self.draft, entry)
+        {
+            let words = crate::sentence!(
+                "The first heading says {}, but the name is {}.",
+                old,
+                entry.name
+            );
+            messages.outcome(Notice::warning(words).choice(Choice::named(
+                crate::choice!("Use {}", entry.name),
                 LibraryPress::FixHeading,
             )));
         }
@@ -2615,7 +2604,7 @@ impl Library {
         Some((
             ReaderView {
                 note: i,
-                key: (note.owner.key(), note.path.clone()),
+                key: file,
                 title,
                 subtitle: body_subtitle,
                 toolbar,
@@ -2729,7 +2718,7 @@ impl Library {
         }
         let note = self.open_note()?;
         Some(ToolbarOwner(
-            (note.owner.key(), note.path.clone()),
+            Loaded::file_key(note),
             note.entry.as_ref().map(|e| e.id),
         ))
     }

@@ -3,8 +3,7 @@
 //! [`CachedWork`] proves that a cache keeps input-sized work (a parse, a lookup, a read of the
 //! whole draft) off frames that change nothing. It only keeps counts and gives verdicts. The
 //! work count lives inside the function or access that does the work, for example
-//! `library::repair_row` and `library::draft_view::DraftView`. So a second, uncounted call
-//! cannot hide behind a counted decision to refresh.
+//! `library::repair_row`. This counts the work even when a caller bypasses the cache.
 //!
 //! Each step gives its own verdict, for its own assertion:
 //!
