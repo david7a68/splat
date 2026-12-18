@@ -673,6 +673,11 @@ impl Story {
         self.pieces.items().get(at)
     }
 
+    /// Each event with the words that spell it, in story order.
+    pub fn pieces(&self) -> &[Piece<Event>] {
+        self.pieces.items()
+    }
+
     /// Undo an edit.
     pub fn put_back(&mut self, at: usize, piece: Piece<Event>) {
         self.unsaved.insert(piece.item.id.clone());

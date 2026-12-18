@@ -10,8 +10,9 @@ use crate::design::{
     icons,
     memo::{Changed, Memo, Revised, Revision},
     results::{
-        Cause, Ends, FailedAct, Fallback, File, Kept, Kind as ResultKind, Name, Part, Position,
-        Recovery, Refusal, Shown, Step, Thing, Ticket,
+        Cause, FailedAct, Fallback, File, Kind as ResultKind, Name, Part, Position, Recovery,
+        Refusal, Shown, Step, Thing, Ticket,
+        undo::{self, How, ItemAct, Items, Undone, Undos},
     },
 };
 use crate::stamp::Stamp;
@@ -27,7 +28,6 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -84,11 +84,34 @@ impl Reloaded {
     }
 }
 
-impl Kept for Reloaded {
-    type Owner = TimelineFile;
-    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> TimelineFile {
+impl undo::Act for Reloaded {
+    type Object = TimelineFile;
+    type World = Book;
+    type Done = ();
+    fn object(&self) -> TimelineFile {
         self.file.clone()
+    }
+    /// A file that changed since the reload refuses: the DM sees the new file first. Another
+    /// campaign's reload stands: the open book is not its file.
+    fn stands(&self, book: &Book) -> Result<(), Refusal> {
+        if book.path() != Some(self.file.0.as_path()) {
+            return Ok(());
+        }
+        let file = File::Timeline;
+        let refusal = Refusal::new(
+            FailedAct::NothingPutBack,
+            Cause::ChangedAfter(file),
+            Recovery::First(Step::Check(file)),
+        );
+        book.file_unchanged()
+            .unwrap_or(false)
+            .then_some(())
+            .ok_or(refusal)
+    }
+    /// The draft comes back, and the DM chooses again. It never authorizes a write.
+    fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
+        book.hold(self.draft.clone(), self.events.clone());
+        Ok(())
     }
 }
 
@@ -103,14 +126,13 @@ crate::design::results::result_scope!(OfEvent, file.0: Path);
 
 /// The DM's last act on one event, with its Undo: one slot for each event, in one store
 /// (`BookResults::acts`), so a new act on the event replaces the older one. Every act has the
-/// same inverse: the event's piece from before it. So the act stands while its event is as it
-/// left it, and another event's act, a selection, a page change and a clock leave it.
+/// same inverse (`ItemAct`): the event's piece from before it. So the act stands while its
+/// event is as it left it, and another event's act, a selection, a page change and a clock
+/// leave it.
 pub struct EventAct {
     owner: OfEvent,
-    /// The event's words before the act; none for an add.
-    before: Option<Piece<Event>>,
-    /// The event as the act left it; a removal has the event that went.
-    after: Piece<Event>,
+    /// The event's piece as the act left it (a removal has the event that went), and its Undo.
+    item: ItemAct<Piece<Event>>,
     /// Its label then (`Day 2 · Long rest`).
     label: String,
     what: Act,
@@ -182,12 +204,8 @@ enum Act {
     /// `<event> added.`, on Timeline or in a plan.
     Added,
     Removed(Removal),
-    /// One event moved. The saved order guards both places until Undo.
-    Placed {
-        from: usize,
-        to: usize,
-        order: Rc<[String]>,
-    },
+    /// One event moved. The saved order guards both places until Undo (`How::Place`).
+    Placed,
 }
 
 /// What the notice of a removal says besides the event.
@@ -199,8 +217,6 @@ pub struct Removal {
     pub mentions: Vec<(Uuid, String)>,
     /// The event was open, and its Undo opens it again.
     pub reopen: bool,
-    /// The event it followed: its place if a re-read lost its place in the text.
-    follows: Option<String>,
 }
 
 impl EventAct {
@@ -210,7 +226,7 @@ impl EventAct {
 
     /// The event as the act left it.
     pub fn event(&self) -> &Event {
-        &self.after.item
+        &self.item.after.item
     }
 
     /// Its label as the act left it.
@@ -231,8 +247,8 @@ impl EventAct {
     }
 
     pub fn placed_up(&self) -> Option<bool> {
-        match self.what {
-            Act::Placed { from, to, .. } => Some(to < from),
+        match self.item.how {
+            How::Place { from, to, .. } => Some(to < from),
             _ => None,
         }
     }
@@ -258,30 +274,6 @@ impl EventAct {
         }
     }
 
-    /// Is the story still as the act left it? `at`: the event's place now. Another file's acts
-    /// stand.
-    fn stands(&self, file: &TimelineFile, story: &Story, events: &[Event], shape: &Shape) -> bool {
-        if self.owner.file != *file {
-            return true;
-        }
-        let run = self.after.item.run;
-        match (&self.what, shape.at.get(self.id()).copied()) {
-            // The event did not come back another way, and nothing else records its run.
-            (Act::Removed(_), None) => run.is_none_or(|run| !shape.runs.contains_key(&run)),
-            (Act::Removed(_), Some(_)) | (_, None) => false,
-            (what, Some(at)) => {
-                events[at] == self.after.item
-                    && story.piece(at) == Some(&self.after)
-                    && match what {
-                        Act::Placed { order, .. } => {
-                            events.iter().map(|event| &event.id).eq(order.iter())
-                        }
-                        _ => true,
-                    }
-            }
-        }
-    }
-
     /// Why its Undo did not act.
     fn refusal(&self) -> Refusal {
         let name = Name::new(&*self.label).unwrap_or(Name::fallback(Fallback::ThisEvent));
@@ -295,7 +287,7 @@ impl EventAct {
                 },
                 Cause::PartChanged(Part::Event),
             ),
-            Act::Placed { .. } => (
+            Act::Placed => (
                 FailedAct::NotMovedBack {
                     what: what(name),
                     within: file(),
@@ -319,12 +311,62 @@ impl EventAct {
     }
 }
 
-impl Kept for EventAct {
-    type Owner = OfEvent;
-    // A new act on the event replaces it. A change of its event, or of a move's order, ends it.
-    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> OfEvent {
+impl undo::Act for EventAct {
+    type Object = OfEvent;
+    type World = Book;
+    type Done = ();
+    fn object(&self) -> OfEvent {
         self.owner.clone()
+    }
+    /// Is the story still as the act left it? Another file's acts stand. A removed event did
+    /// not come back another way, and nothing else records its run.
+    fn stands(&self, book: &Book) -> Result<(), Refusal> {
+        let other_file = self.owner.file.0.as_path() != book.path().unwrap_or(Path::new(""));
+        let run_free = || {
+            let run = self.event().run;
+            run.is_none_or(|run| !book.shape().runs.contains_key(&run))
+        };
+        let removed = matches!(self.what, Act::Removed(_));
+        let stands = self.item.stands(book) && (!removed || run_free());
+        (other_file || stands)
+            .then_some(())
+            .ok_or_else(|| self.refusal())
+    }
+    /// The piece goes back, and the shape is made again for the press's check of the others.
+    fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
+        self.item.put_back(book);
+        book.revision.advance();
+        Ok(())
+    }
+}
+
+/// The events as one list for an act's Undo: the story's pieces, and the events beside them.
+impl Items<Piece<Event>> for Book {
+    fn items(&self) -> &[Piece<Event>] {
+        self.story.pieces()
+    }
+    fn at(&self, id: &str) -> Option<usize> {
+        self.position(id)
+    }
+    fn set(&mut self, at: usize, piece: Piece<Event>) {
+        self.events[at] = piece.item.clone();
+        self.story.put_back(at, piece);
+    }
+    fn insert(&mut self, at: usize, piece: Piece<Event>) {
+        self.story.insert(at, piece.clone());
+        self.events.insert(at, piece.item);
+    }
+    fn remove(&mut self, at: usize) {
+        self.story.take_back(at);
+        self.events.remove(at);
+    }
+    fn place(&mut self, from: usize, to: usize) {
+        self.move_event(from, to);
+    }
+    fn show(&mut self, piece: &Piece<Event>) -> Option<usize> {
+        let at = self.story.show(&piece.item.id)?;
+        self.events.insert(at, piece.item.clone());
+        Some(at)
     }
 }
 
@@ -368,10 +410,10 @@ struct ActIndex {
 #[derive(Default)]
 pub struct BookResults {
     /// Each event's last act, one for each event (`EventAct`).
-    pub acts: crate::design::Results<OfEvent, EventAct>,
+    pub acts: Undos<EventAct>,
     /// Ending the newest Add must not promote an older one to newest.
     latest_add: HashMap<TimelineFile, String>,
-    pub reloaded: crate::design::Results<TimelineFile, Reloaded>,
+    pub reloaded: Undos<Reloaded>,
     /// The story of each campaign that is not open, with the places of its removed events.
     stories: HashMap<TimelineFile, Story>,
 }
@@ -1206,7 +1248,7 @@ impl Book {
     /// Take the file's version in place of the book's.
     fn load(&mut self, read: io::Result<Vec<u8>>, stamp: Option<Stamp>) {
         // Another version of the file ends the Undo of the last reload.
-        self.results.reloaded.owner_changed(&self.file());
+        self.results.reloaded.end(&self.file());
         self.edits = Edits::Saved;
         self.error = None;
         self.checked = stamp;
@@ -1277,12 +1319,8 @@ impl Book {
     /// ends go. A refused Undo's answer ends as at any act; its result stays while it holds.
     fn noted_edit(&mut self) {
         let file = self.file();
-        let (events, story, revision) = (&self.events, &self.story, &self.revision);
-        self.results.acts.end_refusals(
-            |act| act.owner.file == file,
-            |act| act.stands(&file, story, events, revision.shape(events)),
-        );
-        self.results.reloaded.owner_changed(&file);
+        undo::answered(self, Self::acts, |act| act.owner.file == file);
+        self.results.reloaded.end(&file);
         self.run = None;
         self.edits = self.edits.edited();
     }
@@ -1301,30 +1339,31 @@ impl Book {
         }
     }
 
+    /// The events' acts, for the one Undo path (`design::results::undo`).
+    fn acts(&mut self) -> &mut Undos<EventAct> {
+        &mut self.results.acts
+    }
+
     /// An event's last act ends at any change that its Undo cannot put back (`EventAct::stands`).
     fn end_acts_that_changed(&mut self) {
-        if self.results.acts.is_empty() {
-            return;
-        }
-        let file = self.file();
-        let (events, story) = (&self.events, &self.story);
-        let shape = self.revision.shape(events);
-        self.results
-            .acts
-            .source_changed(|act| act.stands(&file, story, events, shape));
+        undo::changed(self, Self::acts);
     }
 
     /// The DM's act on the event at `at`: change it, and keep the act with its Undo.
     fn act(&mut self, at: usize, what: Act, change: impl FnOnce(&mut Event)) -> Ticket {
         self.story.spell(&self.events, &self.session_links);
-        let before = self.story.piece(at).cloned();
+        let before = self
+            .story
+            .piece(at)
+            .cloned()
+            .expect("the story has each event");
         change(&mut self.events[at]);
         self.touch();
-        self.record(at, before, what)
+        self.record(at, How::Edit(before), what)
     }
 
     /// Keep an act on the event at `at`, as it is now, in place of its older one.
-    fn record(&mut self, at: usize, before: Option<Piece<Event>>, what: Act) -> Ticket {
+    fn record(&mut self, at: usize, how: How<Piece<Event>>, what: Act) -> Ticket {
         self.story.spell(&self.events, &self.session_links);
         let after = self
             .story
@@ -1337,10 +1376,9 @@ impl Book {
             let file = self.file();
             self.results.latest_add.insert(file, owner.id.clone());
         }
-        self.results.acts.record_ticketed(EventAct {
+        self.results.acts.record(EventAct {
             owner,
-            before,
-            after,
+            item: ItemAct { after, how },
             label,
             what,
         })
@@ -1350,7 +1388,7 @@ impl Book {
     /// holds the Undo of an add it made.
     pub fn record_added(&mut self, id: &str) -> Option<Ticket> {
         let at = self.position(id)?;
-        Some(self.record(at, None, Act::Added))
+        Some(self.record(at, How::Add, Act::Added))
     }
 
     /// The version of the events' acts: a page that holds an act's ticket reads it again only
@@ -1432,55 +1470,23 @@ impl Book {
     /// the story is as the act left it; else the result stays and says why, on every page that
     /// holds the ticket. The event's id, when it worked.
     pub fn undo(&mut self, ticket: &Ticket) -> Option<String> {
-        self.act_view(ticket)?;
-        // The read must not end the act before its answer is on it, so the acts stand aside.
-        let mut acts = std::mem::take(&mut self.results.acts);
-        // An Undo needs the file as it is: one that went or does not parse refuses it too.
-        let read = self.read_if_changed() && self.unreadable().is_none();
-        self.story.spell(&self.events, &self.session_links);
         let file = self.file();
-        let shape = self.shape();
-        let undone = acts.undo_or_refuse_kept(ticket, |act| {
-            if !read || !act.stands(&file, &self.story, &self.events, &shape) {
-                return Err(act.refusal());
-            }
-            Ok(shape.at.get(act.id()).copied())
-        });
-        self.results.acts = acts;
-        let Ok((act, at)) = undone else {
-            self.end_acts_that_changed();
+        // An Undo needs the file as it is: one that went or does not parse refuses it too.
+        let read = |book: &mut Self, act: &EventAct| {
+            let read = book.read_if_changed() && book.unreadable().is_none();
+            book.story.spell(&book.events, &book.session_links);
+            read.then_some(()).ok_or_else(|| act.refusal())
+        };
+        let Undone::Done(act, ()) = undo::press(self, Self::acts, ticket, &file.0, read) else {
             return None;
         };
-        let id = act.owner.id;
-        // A journey's checks are saved at once, and so is their Undo.
-        let saves = matches!(act.what, Act::Checks(_));
-        match (act.what, at, act.before) {
-            (Act::Removed(removal), ..) => {
-                let at = self.story.show(&id).unwrap_or_else(|| {
-                    let follows = removal.follows.as_deref().and_then(|id| self.position(id));
-                    let at = follows.map_or(0, |at| at + 1);
-                    self.story.insert(at, act.after.clone());
-                    at
-                });
-                self.events.insert(at, act.after.item);
-            }
-            (Act::Added, Some(at), _) => {
-                self.story.take_back(at);
-                self.events.remove(at);
-            }
-            (Act::Placed { from, to, .. }, ..) => self.move_event(to, from),
-            (_, Some(at), Some(before)) => {
-                self.events[at] = before.item.clone();
-                self.story.put_back(at, before);
-            }
-            _ => return None,
-        }
         self.touch();
-        self.story.undone(&id);
-        if saves {
+        self.story.undone(&act.owner.id);
+        // A journey's checks are saved at once, and so is their Undo.
+        if matches!(act.what, Act::Checks(_)) {
             self.save();
         }
-        Some(id)
+        Some(act.owner.id)
     }
 
     /// The whole file as the book has it.
@@ -1853,7 +1859,7 @@ impl Book {
             return true;
         }
         // An edit is the next act on the event: its last act ends.
-        self.results.acts.owner_changed(&self.of_event(id));
+        self.results.acts.end(&self.of_event(id));
         if !words_only(&before, after) {
             self.touch();
             return true;
@@ -1939,27 +1945,11 @@ impl Book {
         Some(shown.value().count())
     }
 
-    /// The draft comes back, and the DM chooses again. It never authorizes a write. A file
-    /// that changed since the reload refuses: the DM sees the new file first.
+    /// The Undo of the last reload (`Reloaded`).
     pub fn undo_reload(&mut self, ticket: Ticket) {
         let file = self.file();
-        let shown = self.results.reloaded.get_by(&ticket);
-        if shown.is_none_or(|shown| shown.value().file != file) {
-            return;
-        }
-        let same = self.file_unchanged().unwrap_or(false);
-        let undone = self.results.reloaded.undo_or_refuse(ticket, |_| {
-            same.then_some(()).ok_or_else(|| {
-                Refusal::new(
-                    FailedAct::NothingPutBack,
-                    Cause::ChangedAfter(File::Timeline),
-                    Recovery::First(Step::Check(File::Timeline)),
-                )
-            })
-        });
-        if let Ok((undo, ())) = undone {
-            self.hold(undo.draft, undo.events);
-        }
+        let reloaded: undo::Store<Reloaded> = |book| &mut book.results.reloaded;
+        undo::press(self, reloaded, &ticket, &file.0, |_, _| Ok(()));
     }
 
     pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
@@ -2217,13 +2207,11 @@ impl Book {
             }
         };
         if at != index {
-            self.story.spell(&self.events, &self.session_links);
-            let before = self.story.piece(index).cloned();
             self.move_event(index, at);
             self.touch();
             let order = self.events.iter().map(|event| event.id.clone()).collect();
             let (from, to) = (index, at);
-            self.record(at, before, Act::Placed { from, to, order });
+            self.record(at, How::Place { from, to, order }, Act::Placed);
         }
         Ok(())
     }
@@ -2266,14 +2254,15 @@ impl Book {
         self.touch();
         self.results.acts.record(EventAct {
             owner,
-            before: None,
-            after,
+            item: ItemAct {
+                after,
+                how: How::Remove { follows },
+            },
             label,
             what: Act::Removed(Removal {
                 action: REMOVAL_ACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 mentions,
                 reopen,
-                follows,
             }),
         });
     }
@@ -2486,7 +2475,7 @@ impl Book {
         }
         let at = self.session_end(session);
         self.add_at(at, event);
-        Some(self.record(at, None, Act::Added))
+        Some(self.record(at, How::Add, Act::Added))
     }
 
     /// One event, to change: the book's revision moves first, so nothing kept by it (the page's

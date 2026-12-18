@@ -15,15 +15,15 @@
 //!   caller never holds a bare order, so it cannot keep orders by kind and show one result with
 //!   another's order. A draw, which has `&Results`, cannot issue or renew an order.
 //! - **Its end events.** [`Kept::ENDS`] says, for every end event, what it does to this kind.
-//!   An Undo leaves the store only when it works: [`Results::undo`] keeps the entry on `Err`.
+//!   An Undo leaves the store only when it works: [`undo::press`] keeps the entry on `Err`.
 //!
 //! **The one escape** is interior mutability: a store inside a `RefCell`, `Cell`, `Mutex` or
 //! `RwLock` can be changed through `&`, so a draw could record. The source scan
 //! `results_are_never_behind_interior_mutability` fails on such a store.
 //!
-//! Pages report owner changes and reloads. A whole-file result uses [`FileResult`]:
-//! [`Results::sweep_files`] owns its disk event and the byte check. A partial edit
-//! (one event in a book, for example) needs the owner's own check instead.
+//! An act with Undo uses [`undo`]: its one `stands` check serves the reload and the press. The
+//! older entry points ([`FileResult`], [`Results::sweep_files`], [`Results::undo_by`]) go when
+//! their last caller moves.
 //!
 //! # What does not compile
 //!
@@ -57,8 +57,8 @@
 //!     results.get(a).map(|shown| shown.value().words.clone())
 //! }
 //! assert!(draw(&results, &a).is_some());
-//! let undone = results.undo(&a, |_| Ok::<(), String>(()));
-//! assert!(matches!(undone, Some(Ok(_))));
+//! let ticket = results.record_ticketed(Done { entry: a.clone(), words: "B.".into() });
+//! assert!(results.undo_by(ticket, |_| Ok::<(), String>(())).is_ok());
 //! ```
 //!
 //! A draw gets `&Results`, so it cannot record a result or issue its order:
@@ -83,7 +83,7 @@
 //! # struct Done { entry: Entry, words: String }
 //! # impl Kept for Done { type Owner = Entry; const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Undo }; fn owner(&self) -> Entry { self.entry.clone() } }
 //! fn draw(results: &Results<Entry, Done>, a: &Entry) {
-//!     let _ = results.revise(a, |done| done.words.clear()); // <- changes a result while drawing
+//!     results.source_changed(|done| { done.words.clear(); true }); // <- changes a result while drawing
 //! }
 //! ```
 //!
@@ -133,7 +133,8 @@
 //! # impl Kept for Done { type Owner = Entry; const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Undo }; fn owner(&self) -> Entry { self.entry.clone() } }
 //! # let a = Entry { id: 1, root: "campaign".into() };
 //! # let mut results: Results<Entry, Done> = Results::new();
-//! let used = results.use_press(&a); // <- an Undo result taken without its Undo
+//! let ticket = results.record_ticketed(Done { entry: a.clone(), words: String::new() });
+//! let used = results.use_press_by(ticket); // <- an Undo result taken without its Undo
 //! ```
 //!
 //! ```compile_fail
@@ -144,7 +145,8 @@
 //! impl Kept for Offer { type Owner = Entry; const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Use }; fn owner(&self) -> Entry { self.entry.clone() } }
 //! # let a = Entry { id: 1, root: "campaign".into() };
 //! let mut offers: Results<Entry, Offer> = Results::new();
-//! let undone = offers.undo(&a, |_| Ok::<(), String>(())); // <- an offer has no Undo
+//! let ticket = offers.record_ticketed(Offer { entry: a.clone() });
+//! let undone = offers.undo_by(ticket, |_| Ok::<(), String>(())); // <- an offer has no Undo
 //! ```
 //!
 //! Only a plain notice ends by time: a result with an Undo stays until the next action on its
@@ -179,13 +181,13 @@
 //! ```
 use super::components::ResultOrder;
 use super::memo::Revision;
-use super::outcome::Sentence;
 use crate::state_context::StateContext;
 use splat_campaign::file_batch::{FileAct, FileBytes};
 use std::time::Duration;
 
 mod projection;
 mod refusal;
+pub mod undo;
 #[cfg(any(test, feature = "test-support"))]
 pub use projection::work as projection_work;
 pub use projection::{Mismatch, Projection, Retained};
@@ -465,7 +467,6 @@ pub struct Shown<'a, T> {
     order: ResultOrder,
     value: &'a T,
     refused: Option<&'a Refused>,
-    lock: Option<&'a Sentence>,
 }
 
 impl<'a, T> Shown<'a, T> {
@@ -489,11 +490,6 @@ impl<'a, T> Shown<'a, T> {
     /// ([`Results::undo_or_refuse`]).
     pub fn refusal(&self) -> Option<&'a Refusal> {
         self.refused.map(|refused| &refused.refusal)
-    }
-
-    /// Why its Undo waits now, while it waits ([`Results::set_locks`]).
-    pub fn lock(&self) -> Option<&'a Sentence> {
-        self.lock
     }
 
     /// This result as a typed footer line for this frame's pane (package M), made from its own
@@ -601,8 +597,6 @@ struct Entry<O, T> {
     refused: Option<Refused>,
     /// When its act was done, on the frame clock, for a kind with a [`Kept::LIFE`].
     born: f64,
-    /// Why its Undo waits now ([`Results::set_locks`]); `None` while it is open.
-    lock: Option<Sentence>,
 }
 
 impl<O: Owner, T: Kept> Entry<O, T> {
@@ -622,9 +616,9 @@ impl<O: Owner, T: Kept> Entry<O, T> {
 ///
 /// **Its revision** ([`Results::revision`]) names one version of the whole collection, for a
 /// retained [`Projection`]: it advances at every change that a projection reads (an entry came
-/// or left, a refusal was set or ended, a lock changed, a value was changed in place, a life
-/// ended at [`Results::expire`]) and never at a read. A ticket's order is not this revision: a
-/// refusal or a lock changes the words of an entry that keeps its ticket.
+/// or left, a refusal was set or ended, a value was changed in place, a life ended at
+/// [`Results::expire`]) and never at a read. A ticket's order is not this revision: a refusal
+/// changes the words of an entry that keeps its ticket.
 pub struct Results<O, T> {
     entries: Vec<Entry<O, T>>,
     revision: Revision,
@@ -740,7 +734,6 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             value,
             refused: None,
             born: crate::frame_clock::now(),
-            lock: None,
         });
         self.changed();
         order
@@ -797,24 +790,6 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
                 self.oldest = Some((self.revision, born));
                 born
             }
-        }
-    }
-
-    /// The owner's locks: `lock` says, for each result, why its Undo waits now (`None`: it is
-    /// open). The revision advances only when one differs from what the store holds. A
-    /// projection reads it through [`Shown::lock`]. It visits every entry: call it in the
-    /// owner's update when the lock's source changed (its own revision), not on every frame.
-    pub fn set_locks(&mut self, mut lock: impl FnMut(&T) -> Option<Sentence>) {
-        let mut changed = false;
-        for entry in &mut self.entries {
-            let now = lock(&entry.value);
-            if entry.lock != now {
-                entry.lock = now;
-                changed = true;
-            }
-        }
-        if changed {
-            self.changed();
         }
     }
 
@@ -903,12 +878,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             order: entry.order,
             value: &entry.value,
             refused: entry.refused.as_ref(),
-            lock: entry.lock.as_ref(),
         }
-    }
-
-    fn position(&self, owner: &O) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.is(owner))
     }
 
     fn position_by(&self, order: ResultOrder) -> Option<usize> {
@@ -918,18 +888,6 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     fn remove_at(&mut self, at: usize) -> T {
         self.changed();
         self.entries.remove(at).value
-    }
-
-    /// Undo the owner's result with `run`. The result leaves the store only when `run` returns
-    /// `Ok`; then it is returned with `run`'s value. On `Err` it stays, with its order, so its
-    /// Undo can be pressed again. `None`: the owner has no result.
-    pub fn undo<R, E>(
-        &mut self,
-        owner: &O,
-        run: impl FnOnce(&T) -> Result<R, E>,
-    ) -> Option<Result<(T, R), E>> {
-        const { Self::assert_undo() };
-        self.position(owner).map(|at| self.undo_at(at, run))
     }
 
     /// A press outside the current scope cannot act on a hidden entry.
@@ -947,9 +905,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.undo_at(at, run).map_err(ByTicket::Failed)
     }
 
-    /// The Undo of the entry `ticket` names, as `undo` does by owner: it leaves only when `run`
-    /// works. An entry replaced or ended since the ticket was made is `Gone`, and `run` does not
-    /// run.
+    /// The Undo of the entry `ticket` names: it leaves only when `run` works. An entry replaced or
+    /// ended since the ticket was made is `Gone`, and `run` does not run.
     pub fn undo_by<R, E>(
         &mut self,
         ticket: Ticket,
@@ -1068,13 +1025,6 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         Some(self.remove_at(at))
     }
 
-    /// The owner's offer, used up by its press whatever the action's outcome.
-    pub fn use_press(&mut self, owner: &O) -> Option<T> {
-        const { Self::assert_use() };
-        let at = self.position(owner)?;
-        Some(self.remove_at(at))
-    }
-
     const fn assert_use() {
         assert!(
             matches!(T::ENDS.press, Press::Use),
@@ -1097,41 +1047,10 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         Ok(self.revise_at(at, change))
     }
 
-    /// `revise_by` for the owner's entry, whichever it is now. [`Gone`] when the owner has none.
-    /// Banned outside `src/design/` and counted (`Ban::ByOwner(n)`), as `undo` is: late work
-    /// that revises by owner changes a newer result of that owner. Use it only for a check made
-    /// in the same frame as the read it follows (Sessions' `end_what_changed` holds only the
-    /// session, not a ticket).
-    pub fn revise<R>(&mut self, owner: &O, change: impl FnOnce(&mut T) -> R) -> Result<R, Gone> {
-        let at = self.position(owner).ok_or(Gone)?;
-        Ok(self.revise_at(at, change))
-    }
-
     fn revise_at<R>(&mut self, at: usize, change: impl FnOnce(&mut T) -> R) -> R {
         let done = change(&mut self.entries[at].value);
         self.changed();
         done
-    }
-
-    /// `revise_by` for every entry whose value `holds` (a note file moved, and each Undo that
-    /// names it follows it), in every scope; how many were revised. Banned and counted as
-    /// `revise` is (Sessions' `Carries::moved` holds paths, not tickets).
-    pub fn revise_where(
-        &mut self,
-        mut holds: impl FnMut(&T) -> bool,
-        mut change: impl FnMut(&mut T),
-    ) -> usize {
-        let mut revised = 0;
-        for entry in &mut self.entries {
-            if holds(&entry.value) {
-                change(&mut entry.value);
-                revised += 1;
-            }
-        }
-        if revised > 0 {
-            self.changed();
-        }
-        revised
     }
 
     /// The one event for a kind whose words or Undo rest on state that a later write or a
@@ -1529,15 +1448,10 @@ mod tests {
             .collect()
     }
 
-    /// A retained footer line of a `Done` (ruling L9): its words, and `Undo add` locked while
-    /// the store's lock for it holds.
+    /// A retained footer line of a `Done` (ruling L9): its words and `Undo add`.
     fn line_of(shown: Shown<'_, Done>) -> super::super::outcome::KeptOutcome<u8> {
         use super::super::outcome::{Said, UndoStep, Verb};
         let undo = UndoStep::verb(Verb::Add).pressed_as(1_u8);
-        let undo = match shown.lock() {
-            Some(reason) => undo.blocked(reason.clone()),
-            None => undo,
-        };
         Said::new(crate::sentence!(
             "{}.",
             shown.value().words.trim_end_matches('.')
@@ -1582,10 +1496,6 @@ mod tests {
     /// Review of PR 299: a failed Undo dropped its change. Here A's Undo fails after an
     /// unrelated B; A stays with its order, and B is untouched. Then A's Undo works.
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the test of the by-owner Undo, staged until its callers use `undo_by`"
-    )]
     fn a_failed_undo_keeps_its_entry_and_its_order() {
         let mut results = Results::new();
         results.record(done(A, "A."));
@@ -1596,8 +1506,8 @@ mod tests {
         );
         // Ruling L9: a failed plain Undo changes nothing a projection reads.
         let revision = results.revision();
-        let failed = results.undo(&A, |_| Err::<(), _>("A's file changed."));
-        assert_eq!(failed, Some(Err("A's file changed.")));
+        let failed = results.undo_by(Ticket { order: a }, |_| Err::<(), _>("A's file changed."));
+        assert_eq!(failed, Err(ByTicket::Failed("A's file changed.")));
         assert_eq!(results.revision(), revision, "a failed Undo is no change");
         assert_eq!(
             results.get(&A).unwrap().order(),
@@ -1606,10 +1516,11 @@ mod tests {
         );
         assert_eq!(results.get(&B).unwrap().order(), b);
         assert_eq!(words(&results, "Tidewater"), ["B.", "A."]);
-        let undone = results.undo(&A, |value| Ok::<_, ()>(value.words.len()));
-        assert_eq!(undone, Some(Ok((done(A, "A."), 2))));
+        let undone = results.undo_by(Ticket { order: a }, |value| Ok::<_, ()>(value.words.len()));
+        assert_eq!(undone, Ok((done(A, "A."), 2)));
         assert_eq!(words(&results, "Tidewater"), ["B."]);
-        assert_eq!(results.undo(&A, |_| Ok::<(), ()>(())), None, "A has gone");
+        let gone = results.undo_by(Ticket { order: a }, |_| Ok::<(), ()>(()));
+        assert_eq!(gone, Err(ByTicket::Gone), "A has gone");
 
         // M1: the recorded Undo. A refused attempt keeps the entry and its ticket, holds the
         // refusal with an order of its own, and outlives the change that caused it.
@@ -1659,16 +1570,6 @@ mod tests {
             "made again, it says the refusal: {:?}",
             after.words()
         );
-        // A lock is a change too, and only a change of it: the Undo's lock comes with it.
-        let revision = results.revision();
-        results.set_locks(|_| Some(crate::sentence!("Save the note first.")));
-        assert_ne!(results.revision(), revision, "a new lock");
-        let locked = results.revision();
-        results.set_locks(|_| Some(crate::sentence!("Save the note first.")));
-        assert_eq!(results.revision(), locked, "the same lock is no change");
-        assert!(view.refresh(&results, &A, inputs, line_of).undo_locked());
-        results.set_locks(|_| None);
-        assert!(!view.refresh(&results, &A, inputs, line_of).undo_locked());
         let shown = results.get_by(&Ticket { order: a }).unwrap();
         assert_eq!(shown.order(), a, "the ticket stays");
         assert_eq!(shown.refusal(), Some(&changed()));
@@ -1886,12 +1787,9 @@ mod tests {
         links.record(Linked(a.clone(), "A."));
         let a_order = links.get(&a).unwrap().order();
         assert!(links.get(&b).is_none(), "B reads A");
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the test of the by-owner Undo, staged until its callers use `undo_by`"
-        )]
-        let b_undoes_a = links.undo(&b, |_| Ok::<(), ()>(()));
-        assert!(b_undoes_a.is_none(), "B undoes A");
+        let a_ticket = links.get(&a).unwrap().ticket_for_caller_test();
+        let b_undoes_a = links.undo_in(b.scope(), a_ticket, |_| Ok::<(), ()>(()));
+        assert_eq!(b_undoes_a.err(), Some(ByTicket::Gone), "B undoes A");
         // B's saved edit leaves A: A's entry keeps its order below.
         links.owner_changed(&b);
         links.record(Linked(b.clone(), "B."));
@@ -1902,22 +1800,15 @@ mod tests {
             "B's result replaces A's"
         );
         assert_eq!(links.get(&b).unwrap().value().1, "B.");
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the test of the by-owner Undo, staged until its callers use `undo_by`"
-        )]
-        let undone = links.undo(&b, |_| Ok::<(), ()>(()));
-        assert!(matches!(undone, Some(Ok(_))));
+        let b_ticket = links.get(&b).unwrap().ticket_for_caller_test();
+        let undone = links.undo_in(b.scope(), b_ticket, |_| Ok::<(), ()>(()));
+        assert!(undone.is_ok());
         assert_eq!(links.get(&a).unwrap().value().1, "A.", "B's Undo takes A");
     }
 
     /// A ticket names one entry: after its owner's later action replaced it, or an end event
     /// ended it, the ticket's Undo is `Gone` and changes nothing; the other entries stay.
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the test of the by-owner revisions against the ticket's"
-    )]
     fn a_ticket_reaches_only_its_own_entry() {
         let mut results = Results::<Note, Done>::new();
         let (a, b) = (A, B);
@@ -2013,7 +1904,7 @@ mod tests {
             Some(ByTicket::Gone)
         );
 
-        // M3 gap 3: a kept entry changes in place. Revise A (by its ticket, then by its owner):
+        // M3 gap 3: a kept entry changes in place. Revise A by its ticket:
         // the unrelated B stays, A keeps its order and its place, its old ticket still acts and
         // the action gets the revised value; a revised entry keeps its kind's end events; an
         // ended entry is `Gone`.
@@ -2023,16 +1914,9 @@ mod tests {
         let order = results.get(&a).unwrap().order();
         let before = ticket(&results, &a);
         assert_eq!(results.revise_by(&before, |v| v.words = "A moved"), Ok(()));
-        assert_eq!(results.revise(&a, |v| v.words), Ok("A moved"));
         assert_eq!(words(&results, "Tidewater"), ["B", "A moved"]);
         assert_eq!(results.get(&a).unwrap().order(), order);
         assert_eq!(results.get(&b).map(|shown| shown.value().words), Some("B"));
-        assert_eq!(results.revise(&OTHER, |_| ()), Err(Gone), "another scope");
-        assert_eq!(
-            results.revise_where(|v| v.note == b, |v| v.words = "B moved"),
-            1
-        );
-        assert_eq!(words(&results, "Tidewater"), ["B moved", "A moved"]);
         assert_eq!(
             results
                 .undo_by(before, |v| Ok::<_, ()>(v.words))
@@ -2043,7 +1927,6 @@ mod tests {
         let b_ticket = ticket(&results, &b);
         results.owner_changed(&b);
         assert_eq!(results.revise_by(&b_ticket, |_| ()), Err(Gone));
-        assert_eq!(results.revise(&b, |_| ()), Err(Gone));
         assert!(
             results.is_empty(),
             "the revised B ended at its owner's change"
@@ -2084,10 +1967,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the test of the by-owner offer press, staged until its callers use `use_press_by`"
-    )]
     fn end_events_do_what_the_kind_says() {
         let mut results = Results::new();
         results.record(done(A, "A."));
@@ -2108,9 +1987,10 @@ mod tests {
         offers.record(Offer(A));
         offers.record(Offer(B));
         // `owner_changed: Stays`: the press below finds A.
+        let a_offer = offers.get(&A).unwrap().ticket_for_caller_test();
         offers.owner_changed(&A);
         // `press: Use` takes it whatever comes next.
-        assert!(offers.use_press(&A).is_some());
+        assert!(offers.use_press_by(a_offer).is_some());
         assert!(offers.get(&A).is_none() && offers.get(&B).is_some());
         // `disk_changed: Ends` never asks.
         offers.disk_changed(|_| unreachable!("an `Ends` kind is not checked"));

@@ -335,6 +335,10 @@ pub enum File {
     DmScreen,
     /// A party member's note in `Characters`, made by hand.
     CharacterNote,
+    /// A World canvas's `.canvas` file.
+    Canvas,
+    /// The recording and processing settings.
+    RecordingSettings,
 }
 
 struct FileWords {
@@ -382,6 +386,12 @@ impl File {
                 "The character note",
                 "the character note",
                 "the Characters folder",
+            ),
+            Self::Canvas => ("The canvas file", "the canvas file", "the canvas"),
+            Self::RecordingSettings => (
+                "The recording settings",
+                "the recording settings",
+                "the Recording tab",
             ),
             Self::Trackers => return FileWords::named("Trackers.md"),
             Self::CampaignNote => return FileWords::named("Campaign.md"),

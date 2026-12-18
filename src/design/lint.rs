@@ -1591,6 +1591,99 @@ fn list_row_rules(key: &str, file: &syn::File, last_line: usize) -> Vec<&'static
     vec!["list-row-by-hand"; rows.found]
 }
 
+/// An old entry point of the kept-results store (`old-undo-path`): a call of `undo_by`,
+/// `undo_with_ticket`, `undo_or_refuse(_kept)`, `record_held`, `sweep_files`, `sweep_slot`,
+/// `sweep_marked` or the store's `undo_in` (a scope, a ticket and a run; the menu's takes a
+/// scope), and an `impl FileResult`. An act with Undo goes through `design::results::undo`: one
+/// `stands` for the reload and the press, and one press. Each count goes when its last caller
+/// moves.
+fn old_undo_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
+    use syn::spanned::Spanned as _;
+    use syn::visit::Visit;
+    const OLD: [&str; 8] = [
+        "undo_by",
+        "undo_with_ticket",
+        "undo_or_refuse",
+        "undo_or_refuse_kept",
+        "record_held",
+        "sweep_files",
+        "sweep_slot",
+        "sweep_marked",
+    ];
+    fn old(name: &syn::Ident, args: usize) -> bool {
+        OLD.iter().any(|old| name == old) || (name == "undo_in" && args == 3)
+    }
+    struct Old {
+        last_line: usize,
+        found: usize,
+    }
+    impl Old {
+        fn count(&mut self, found: bool, span: proc_macro2::Span) {
+            self.found += usize::from(found && span.start().line <= self.last_line);
+        }
+    }
+    impl<'ast> Visit<'ast> for Old {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            self.count(old(&call.method, call.args.len()), call.span());
+            syn::visit::visit_expr_method_call(self, call);
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            // `Results::undo_by(&mut store, …)`: the store is the first argument.
+            if let syn::Expr::Path(called) = &*call.func
+                && let Some(last) = called.path.segments.last()
+            {
+                let args = call.args.len().saturating_sub(1);
+                self.count(
+                    called.path.segments.len() > 1 && old(&last.ident, args),
+                    call.span(),
+                );
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let file_result = item.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "FileResult")
+            });
+            self.count(file_result, item.span());
+            syn::visit::visit_item_impl(self, item);
+        }
+        /// A macro's arguments are tokens (`matches!(kept.undo_by(t, run), Ok(_))`): a call is
+        /// `.name(…)` or `::name(…)`, with an argument for each comma at its top.
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            fn calls(tokens: proc_macro2::TokenStream, rule: &mut Old) {
+                use proc_macro2::TokenTree as Tree;
+                let tokens: Vec<Tree> = tokens.into_iter().collect();
+                for (at, token) in tokens.iter().enumerate() {
+                    if let Tree::Group(group) = token {
+                        calls(group.stream(), rule);
+                    }
+                    let before = at.checked_sub(1).map(|at| &tokens[at]);
+                    let (Tree::Ident(name), Some(Tree::Punct(before)), Some(Tree::Group(args))) =
+                        (token, before, tokens.get(at + 1))
+                    else {
+                        continue;
+                    };
+                    let comma =
+                        |token: &Tree| matches!(token, Tree::Punct(p) if p.as_char() == ',');
+                    let args = args.stream().into_iter().filter(comma).count() + 1;
+                    let path = before.as_char() == ':';
+                    let call = path || before.as_char() == '.';
+                    rule.count(call && old(name, args - usize::from(path)), name.span());
+                }
+            }
+            calls(mac.tokens.clone(), self);
+        }
+    }
+    let mut old = Old {
+        last_line,
+        found: 0,
+    };
+    old.visit_file(file);
+    vec!["old-undo-path"; old.found]
+}
+
 /// A tile takes its prose from TileProse or the pinned readers. Reject the general
 /// constructors even when a tile imports one under another name.
 fn tile_prose_rules(key: &str, file: &syn::File) -> Vec<&'static str> {
@@ -1715,6 +1808,7 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
         allow_rules(&file, last_line),
         raw_write_rules(&file, last_line),
         raw_io_error_rules(&file, last_line),
+        old_undo_rules(&file, last_line),
         super::layout::bans::syntax_rules(&file),
     ];
     for rule in rules.into_iter().flatten() {
@@ -1800,6 +1894,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "raw-write" => {
                     "Write, move or remove a campaign file through `splat_campaign::file_batch` with the bytes Splat read, or a file that holds no words of a person through `file_batch::owned`. Only the files of `file_batch` and the writers outside every campaign folder have an allowance"
+                }
+                "old-undo-path" => {
+                    "Give the act an Undo through `design::results::undo` (an `Act` with one `stands`, `undo::press`): the old store entry points go when their last caller moves"
                 }
                 "raw-io-error" => {
                     "Say a file or program fault through `splat_content::file_fault` (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `program_fault`, `cause`): the system's own words show `os error` numbers"
@@ -2461,6 +2558,36 @@ fn the_lint_finds_what_it_should() {
             1
         )
         .len(),
+        0
+    );
+
+    // An old entry point of the kept-results store counts, as a method or by its path.
+    let old = |code: &str| old_undo_rules(&syntax(code), code.lines().count()).len();
+    for one in [
+        "fn f() { self.kept.undo_by(ticket, |v| v.act.undo()); }",
+        "fn f() { kept.undo_in(&root, ticket, |v| run(v)); }",
+        "fn f() { Results::undo_or_refuse(&mut kept, ticket, run); }",
+        "fn f() { kept.sweep_files(&event); }",
+        "fn f() { self.hold = kept.record_held(value); }",
+        "impl results::FileResult for Saved { fn act(&self) -> &FileAct { &self.act } }",
+        "fn f() { assert!(matches!(kept.undo_by(ticket, run), Ok(_))); }",
+        "fn f() { debug_assert!(Results::undo_in(&mut kept, &root, t, run).is_ok()); }",
+    ] {
+        assert_eq!(old(one), 1, "{one}");
+    }
+    for none in [
+        "fn f() { undo::press(self, Self::acts, &ticket, &(), |_, _| Ok(())); }",
+        "fn f() { self.acts.record(act); undo::changed(self, Self::acts); }",
+        "fn f() { menu.undo_in(scope); }",
+        "fn f() { assert!(matches!(undo::press(self, s, &t, &(), r), Undone::Done(..))); }",
+        "fn f() { assert!(menu.undo_in(scope).is_some()); }",
+        "fn f() { undo_by(ticket); }",
+        "impl undo::Act for Saved { type Object = Note; }",
+    ] {
+        assert_eq!(old(none), 0, "{none}");
+    }
+    assert_eq!(
+        old_undo_rules(&syntax("fn f() {}\nfn t() { kept.undo_by(t, run); }"), 1).len(),
         0
     );
 }

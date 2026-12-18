@@ -27,8 +27,8 @@ fn banned_paths() -> Vec<(String, String)> {
 }
 
 /// Whether `path` (an import's or an alias's, segment by segment) names a banned owner (a type
-/// whose functions `clippy.toml` bans: `Results`, `Messages`), a banned method by its owner
-/// (`Results::undo`), or a banned free function by its name through any module: its own
+/// whose functions `clippy.toml` bans: `Messages`, `Sentence`), a banned method by its owner
+/// (`Messages::answer`), or a banned free function by its name through any module: its own
 /// (`outcome::check_template`) or one that re-exports it (`design::check_template`).
 fn names_a_ban(path: &[String], bans: &[(String, String)]) -> bool {
     let Some(last) = path.last() else {
@@ -158,9 +158,9 @@ mod tests {
         // or a type alias of any banned owner or function is refused, in an allowed function
         // too.
         for text in [
-            "#[allow(clippy::disallowed_methods)] fn show() { use crate::design::Results as Store; let _ = Store::undo; }",
+            "#[allow(clippy::disallowed_methods)] fn show() { use crate::design::Messages as Store; let _ = Store::answer; }",
             "use crate::design::{Body, ResultOrder as Order};",
-            "type Store = crate::design::results::Results<A, B>;",
+            "type Store = crate::design::outcome::Messages<A>;",
             "use crate::design::outcome::Sentence::outside as words;",
             "use crate::design::outcome::check_template as check;",
             // Round 29 P-1: a free function through a module that re-exports it.

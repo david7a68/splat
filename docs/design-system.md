@@ -1234,9 +1234,9 @@ the note ID or the file path matches. If the draft’s ID is unreadable, every s
 Changes to a session’s number, title or date count as a draft even after leaving the form. Show `Save or discard this draft to undo.` Check again on the press.
 
 **Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
-the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: the store
-acts by it (`Results::undo_by`, `use_press_by`). For files held across campaigns, use `undo_in` with the
-current folder. A hidden, replaced or ended entry is `ByTicket::Gone`, so nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
+the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: an Undo
+goes through `undo::press` with the current scope (campaign or folder), an offer through `use_press_by`.
+A hidden, replaced or ended entry is `Gone`, so nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
 above it moves no focus onto another result's control.
 
 **Order.** One function sorts every footer and every save row's messages (`outcome::footer_order`): the
@@ -1257,12 +1257,20 @@ result with Undo, an offer). A page whose kinds each hold one result keeps one m
 the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
 Library's `LibraryKept`).
 
+- **Undo.** An act with Undo is an `undo::Act` in an `Undos` store (`design::results::undo`): its object,
+  one `stands` check, an optional `waits`, and `put_back`. The same `stands` ends the act at a change
+  (`undo::changed`) and answers the press (`undo::press`). A refused press keeps its answer on the line,
+  also through the change that caused it, until the next act on the object (`Undos::end`,
+  `undo::answered`). A change to another object leaves the act, also in the same file. The ready acts are
+  `ItemAct` (one item of a list: a piece table, or a `Vec` of structs), `FileUndo` (whole files) and
+  `Swap` (a value in memory).
 - A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
-  bytes before and after, and any warning. Undo reverses the changes while those bytes match.
-  A successful write ends earlier file results on the paths it wrote (`FileEvent::Written`).
-  A reload checks the bytes (`FileEvent::Reload`). A read error keeps the result. Undo checks the
-  files again. Use `Results::sweep_files` for a `FileResult`, or `sweep_slot` or `sweep_marked` for data kept
-  beside marks. A result for part of a file checks its own part, so a change elsewhere can leave it in place.
+  bytes before and after, and any warning. Undo reverses the changes while those bytes match. A later
+  write to one of its paths, or other bytes there, ends it; a read error keeps it, and Undo checks the
+  files again. A result for part of a file checks its own part, so a change elsewhere leaves it in place.
+- The older entry points (`undo_by`, `undo_in`, `undo_or_refuse`, `record_held`, `sweep_files`,
+  `sweep_slot`, `sweep_marked`, a `FileResult`) go when their last caller moves to `undo`. The design
+  lint counts their calls for each file (`old-undo-path`).
 - `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
   action of the same owner ends its earlier result. Each kind says what each end event does to it
   (`Ends`: the owner changed, the disk changed, its press). An Undo leaves the store only when it works.
@@ -1274,9 +1282,9 @@ Library's `LibraryKept`).
   key or input (ruling L9, `docs/design/retained-results.md`).
 - A kind that ends by itself declares `Kept::LIFE`, is recorded with `record_timed` (which asks for a
   repaint at its end), and ends in its owner's update (`expire`). No reader and no footer reads the clock.
-- An owner that must revise its own result on an event that is not a press (the Timeline's removal
-  follows the run's updates, M0543) records it with `record_held` and revises with `revise_held`: only
-  that entry, never a newer one of the same owner. `revise` by owner is banned.
+- An owner that must revise its own result on an event that is not a press (a rest's result drops a
+  dismissed fault, M0543) records it with `record_held` and revises with `revise_held`: only
+  that entry, never a newer one of the same owner. No revision goes by owner.
 - A refused act's answer is a `Refusal` (`design::results::refusal`, ruling M7): an act that failed and
   changed nothing (Start fight, Continue fight, Carry over, the plan's scenes, links and run files, a
   tracker's acts and its history, Add to fight). It has three parts, each a bounded enum whose words the
@@ -8544,7 +8552,8 @@ count of effects and the notice line's reminders.
   (`straight-apostrophe`), a phrase, fact, HP fraction or sheet label written outside its owner
   (`phrase-owner`, `fact-owner`, `hp-fraction-owner`, `sheet-label-owner`), a control whose label is only an
   arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), a suppression of a ban (`ban-allow`, counted for
-  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed), and a raw file write by its
+  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed), a call of an old
+  kept-results entry point (`old-undo-path`), and a raw file write by its
   spelling (`raw-write`: `fs::write(`, `fs::rename(`, `File::create`, `OpenOptions`, `.persist(`, a `libc`, `rustix`
   or `nix` rename, link or unlink, `set_len(`, and an import that hides one), whatever `allow` stands over it. Only
   the files of `file_batch` and the writers outside every campaign folder have a `raw-write` count. The shrink-only allowlist is
@@ -8552,8 +8561,8 @@ count of effects and the notice line's reminders.
 - `design::results::STAGED` counts the calls that a part replaces (`Outcome::Refused(`, an Undo with no
   object, a `Ctrl+S` binding outside the root, …) for each file. The counts can only go down
   (`design::results::tests::staged_calls_only_shrink`).
-- `clippy.toml` lists the paths that a design part replaces (kept results by owner instead of by ticket,
-  unchecked sentences and words). `check` runs Clippy with `-D warnings`, so a new call outside
+- `clippy.toml` lists the paths that a design part replaces (an order made by hand, unchecked sentences
+  and words). `check` runs Clippy with `-D warnings`, so a new call outside
   its owner fails. A function that still calls one carries its own
   `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the design lint
   counts each file's (`ban-allow`): a new one fails until its count is raised on purpose. In a function that

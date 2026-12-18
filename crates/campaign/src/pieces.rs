@@ -18,6 +18,12 @@ pub struct Piece<T> {
     pub words: Arc<str>,
 }
 
+impl<T: Item> Item for Piece<T> {
+    fn id(&self) -> &str {
+        self.item.id()
+    }
+}
+
 /// The text between two items, with the items removed from there.
 #[derive(Clone, Debug)]
 struct Gap<T> {
