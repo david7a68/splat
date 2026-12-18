@@ -17,7 +17,6 @@ pub mod messages;
 pub mod notice;
 #[path = "encounter_run/rolling.rs"]
 pub mod rolling;
-use splat_campaign::encounter_run::undo;
 #[path = "encounter_run/start.rs"]
 pub mod start;
 #[path = "encounter_run/view.rs"]
@@ -34,16 +33,8 @@ use splat_campaign::encounter_run::{
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 
-const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
-    1024 * 1024
-} else {
-    undo::SAVED_BYTES
-};
-const UNDO_MEMORY_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
-    32 * 1024 * 1024
-} else {
-    undo::MEMORY_BYTES
-};
+/// The most steps a run's Undo keeps.
+const UNDO_LIMIT: usize = 100;
 
 /// A `.json` file in the run folder, as one read finds it (#1165): a run of this campaign that
 /// reads, ended or not, or a file that does not read. A file that does not read may be a run or
@@ -54,7 +45,7 @@ pub enum RunFile {
 }
 
 impl RunFile {
-    /// Read the file at `path` as a run of `campaign`, without its Undo steps.
+    /// Read the file at `path` as a run of `campaign`.
     pub fn read(path: &Path, campaign: Uuid) -> Self {
         let read = read_saved_bytes(path)
             .map_err(|detail| (UnreadCause::Open, detail))
@@ -67,7 +58,7 @@ impl RunFile {
                 Run::from_saved(path, bytes, saved).map_err(|detail| (UnreadCause::NotARun, detail))
             });
         match read {
-            Ok((run, _)) => Self::Read(Box::new(run)),
+            Ok(run) => Self::Read(Box::new(run)),
             Err((cause, detail)) => Self::Unread(UnreadRunFile::new(path, cause, &detail)),
         }
     }
@@ -929,13 +920,6 @@ pub(crate) fn continue_blocked(
             ContinueFault::LaterPlay => CONTINUE_LATER,
         })
 }
-/// An act that makes an ended fight live again. Both go by `continue_blocked`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Unend {
-    Continue,
-    /// Undo of an ending that came from the run file.
-    Undo,
-}
 /// The Undo step an ending makes. While it is the newest step, Undo is how the fight goes on.
 /// An Undo step's label, and the words in it that name what it acted on (`describe_named`).
 type Named = (String, Option<String>);
@@ -952,12 +936,8 @@ fn step_name(label: &str) -> &str {
 }
 /// The Undo step that takes an ending away.
 const CONTINUE_STEP: &str = "continue fight";
-/// The reason for an empty Undo in a run whose file is from before Splat kept Undo steps.
+/// The reason for an empty Undo in a run opened from its file: its steps ended when it closed.
 const UNDO_NOT_KEPT: &str = "Nothing to undo since reopening";
-/// The reason for an empty Undo after the file's steps could not be read.
-const UNDO_UNREAD_REASON: &str = "Nothing to undo. Splat could not read the saved Undo steps.";
-/// What the run and its log say, once, when the file's Undo steps could not be read.
-pub(crate) const UNDO_UNREAD: &str = "Splat could not read this run’s saved Undo steps, so Undo starts again from here. No turn, HP or condition was lost.";
 /// The result of `Use the saved HP`, until the next step.
 pub const SAVED_HP_USED: &str = "Party HP set to the saved values.";
 pub const CLOSE_BLOCKED: &str =
@@ -1101,12 +1081,8 @@ pub enum Before {
 pub enum Rebuilt {
     /// The run had no file, or changes not on disk, when the step was kept.
     NotOnDisk,
-    /// The step was read from the run file: the bytes before it were never read.
-    Reopened,
     /// A change that is not a step came after it: a roll, a setting, a Prep, a sheet's update.
     Changed,
-    /// The kept bytes went past the memory cap, or the limit dropped a step the file held.
-    Memory,
 }
 
 impl Before {
@@ -1156,42 +1132,10 @@ struct UndoStep {
     /// them back out of the label (a row named `2` is not the `2` of `DC 12`).
     target: Option<String>,
     /// The step's number in this run, the owner of the footer result it gives (the saved HP's
-    /// use, a recharge roll, an arrival). Not saved: a reopened run numbers its steps again
-    /// when it opens.
+    /// use, a recharge roll, an arrival).
     id: u64,
-    /// The run file's bytes from before the step and the step it pushed out at the limit.
-    /// Never saved.
-    file: StepFile,
-}
-
-impl UndoStep {
-    /// The step as the run file writes it (`undo::save`).
-    fn kept(&self) -> undo::Kept<'_> {
-        undo::Kept {
-            before: &self.before,
-            label: &self.label,
-            from_sheet: self.from_sheet,
-        }
-    }
-}
-
-/// What a history step keeps beside its state: the file's bytes from before it, and the
-/// oldest step that its push dropped at the limit, which its Undo puts back, so the run after
-/// the Undo is the run the bytes hold.
-#[derive(Clone)]
-struct StepFile {
-    before: Before,
-    displaced: Option<Box<Displaced>>,
-}
-
-/// A step that a push dropped at the limit, whole: its own `StepFile` without a second
-/// displaced step (its bytes are then `Rebuilt::Memory`).
-#[derive(Clone)]
-struct Displaced {
-    step: UndoStep,
-    arrival: Option<Arrival>,
-    plan: bool,
-    saved: bool,
+    /// The run file's bytes from before the step.
+    file: Before,
 }
 
 /// What Redo can put back. It is one state machine with the Undo steps, and one function
@@ -2009,35 +1953,9 @@ impl Run {
         self.fight.keep_plan_join(name, path, saved);
         Ok(())
     }
-    /// The run file's bytes with `staged` as its newest step: the Undo stack as `push_step`
-    /// leaves it (its oldest step gone at the limit), and the staged state.
+    /// The run file's bytes with `staged` as the run.
     fn with_step(&self, campaign: Uuid, staged: &Staged) -> Result<Bytes, String> {
-        let before = self.fight.state().clone();
-        file_bytes(self.with_newest(campaign, &staged.next, before, &staged.named.0, false))
-            .map(Bytes::New)
-    }
-    /// The run's file form with `after` as the run and `before` as its newest Undo step, named
-    /// `label`: the Undo stack as `push_step` leaves it (its oldest step gone at the limit). A
-    /// staged step's file (`with_step`) and a Redo's.
-    fn with_newest(
-        &self,
-        campaign: Uuid,
-        after: &State,
-        before: State,
-        label: &str,
-        sheet: bool,
-    ) -> Result<SavedRun, String> {
-        let extra = (self.fight.history().len() + 1).saturating_sub(undo::LIMIT);
-        let mut steps: Vec<_> = self.fight.history()[extra..]
-            .iter()
-            .map(UndoStep::kept)
-            .collect();
-        steps.push(undo::Kept {
-            before: &before,
-            label,
-            from_sheet: sheet,
-        });
-        self.saved_form_of(campaign, after, &steps)
+        file_bytes(self.saved_form_of(campaign, &staged.next)).map(Bytes::New)
     }
     /// The Undo of a planned group's add, by its result's ticket, while its step is the newest:
     /// the run's one move (`travel`), which checks the run file, puts back the file's bytes
@@ -2080,10 +1998,6 @@ impl Run {
     pub fn undo_continues(&self) -> bool {
         self.last_step() == Some(END_STEP)
     }
-    /// True while Undo would take away an ending that came from the run file.
-    fn undo_unends_saved(&self) -> bool {
-        self.undo_continues() && self.fight.history().len() <= self.fight.saved_steps()
-    }
     /// Whether this run's encounter is still in the campaign. A run with no encounter, or with
     /// no index read yet, counts as present: only a known deletion changes words.
     fn encounter_exists(&self) -> bool {
@@ -2100,17 +2014,12 @@ impl Run {
         self.continue_blocked
             .map(|reason| continue_reason(reason, self.encounter_exists()))
     }
-    /// Why Undo cannot take the ending away, as far as the app last worked it out.
-    pub fn undo_blocked(&self) -> Option<&'static str> {
-        self.continue_blocked.filter(|_| self.undo_unends_saved())
-    }
     /// Make this ended fight live again, if `continue_blocked` allows it now, with the
     /// Timeline read first if it changed on disk. If it changed under a Timeline edit that is
     /// not saved yet, the act refuses until that save settles it. Continue fight takes the ending away as one
-    /// named step that Undo puts back; Undo takes back an ending from the run file. Play goes
-    /// on from the turn the fight ended on, and sync starts again by the rule for a resumed
-    /// run. Otherwise the run says why and stays ended.
-    pub fn unend(&mut self, act: Unend, timeline: &mut crate::timeline::Book) {
+    /// named step that Undo puts back. Play goes on from the turn the fight ended on, and sync
+    /// starts again by the rule for a resumed run. Otherwise the run says why and stays ended.
+    pub fn unend(&mut self, timeline: &mut crate::timeline::Book) {
         if !self.ended() {
             return;
         }
@@ -2123,29 +2032,21 @@ impl Run {
         let exists = self.encounter_exists();
         self.unend_refused = self
             .continue_blocked
-            .map(|reason| (reason, exists, self.unend_refusal(act, reason)));
-        if self.continue_blocked.is_some() {
-            return;
-        }
-        match act {
-            Unend::Continue => self.run_command(Command::Continue),
-            Unend::Undo if self.undo_unends_saved() => self.undo_said(),
-            Unend::Undo => {}
+            .map(|reason| (reason, exists, self.unend_refusal(reason)));
+        if self.continue_blocked.is_none() {
+            self.run_command(Command::Continue);
         }
     }
-    /// The typed answer to a refused `act` for `reason` (issue #507, ruling M7). It keeps the
+    /// The typed answer to a refused Continue fight for `reason` (issue #507, ruling M7). It keeps the
     /// Timeline's read diagnosis: a file Splat cannot read is an error; a file that changed under
     /// an unsaved edit is a warning, settled on the Timeline page; the run rule's answer comes
     /// from `Refusal::run_rule`, which ends at its cause once the encounter is deleted.
-    fn unend_refusal(&self, act: Unend, reason: &'static str) -> crate::design::results::Refusal {
+    fn unend_refusal(&self, reason: &'static str) -> crate::design::results::Refusal {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Name, Recovery, Refusal, RunRule, Step,
         };
         let fight = Name::new(self.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight));
-        let act = match act {
-            Unend::Continue => FailedAct::NotContinued { fight },
-            Unend::Undo => FailedAct::EndingNotUndone { fight },
-        };
+        let act = FailedAct::NotContinued { fight };
         match reason {
             CONTINUE_NEEDS_TIMELINE => Refusal::new(
                 act,
@@ -2184,8 +2085,8 @@ impl Run {
     /// save: Splat cannot be sure which fight was played last, as `unend` finds it.
     pub(crate) const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
     /// The outcome of the ending that the newest Continue fight took away, for the next
-    /// ending to start from. It is read from the Undo steps, which the run file keeps, so it
-    /// is the same after a close and a restart. None when that ending gave no outcome.
+    /// ending to start from. It is read from the Undo steps, so it lasts while they do. None
+    /// when that ending gave no outcome.
     fn outcome_before_continue(&self) -> Option<&str> {
         let step = self
             .fight
@@ -2510,16 +2411,6 @@ impl Run {
     /// in the run's footer (`undo_refused`).
     pub fn undo(&mut self) {
         self.fight.set_undo_refusal(None);
-        // An ending from the run file can belong to a fight played before another one, so the
-        // app decides it by the Timeline.
-        if self.undo_unends_saved() {
-            self.page.request_unend(Unend::Undo);
-            return;
-        }
-        self.undo_said();
-    }
-    /// The run's one Undo of its newest step, its refusal kept for the run's footer.
-    fn undo_said(&mut self) {
         if let Err(refusal) = self.travel(Travel::Undo) {
             self.fight.set_undo_refusal(Some(refusal));
         }
@@ -2569,51 +2460,27 @@ impl Run {
     /// The run file as a move leaves it (`travel`). Exact bytes (`Before::Exact`: an Undo's
     /// from before the step, a Redo's from while the file held it) go back as they are, so
     /// words that Splat did not write come back. Otherwise (`Before::Rebuilt`) the run as the
-    /// move leaves it is serialized: the Undo stack without the step, with the step its push
-    /// dropped at the limit back as the oldest, as `take_back` leaves it.
+    /// move leaves it is serialized.
     fn moved_file(&self, campaign: Uuid, to: Travel) -> Result<Bytes, String> {
-        let exact = match to {
-            Travel::Undo => self
-                .fight
-                .history()
-                .last()
-                .and_then(|step| step.file.before.exact()),
-            Travel::Redo => self
-                .redo_step()
-                .ok_or("The fight has no step to redo.")?
-                .file
-                .exact(),
-        };
-        if let Some(bytes) = exact {
-            return Ok(Bytes::Kept(bytes.clone()));
-        }
-        let form = match to {
+        let (file, state) = match to {
             Travel::Undo => {
-                let (newest, older) = self
+                let step = self
                     .fight
                     .history()
-                    .split_last()
+                    .last()
                     .ok_or("The fight has no step to undo.")?;
-                let after = self.fight.with_confirmations(&newest.before);
-                let steps: Vec<_> = newest
-                    .file
-                    .displaced
-                    .as_deref()
-                    .map(|displaced| &displaced.step)
-                    .into_iter()
-                    .chain(older)
-                    .map(UndoStep::kept)
-                    .collect();
-                self.saved_form_of(campaign, &after, &steps)?
+                (&step.file, &step.before)
             }
             Travel::Redo => {
                 let step = self.redo_step().ok_or("The fight has no step to redo.")?;
-                let before = self.fight.state().clone();
-                let after = self.fight.with_confirmations(&step.after);
-                self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?
+                (&step.file, &step.after)
             }
         };
-        file_bytes(Ok(form)).map(Bytes::New)
+        if let Some(bytes) = file.exact() {
+            return Ok(Bytes::Kept(bytes.clone()));
+        }
+        let after = self.fight.with_confirmations(state);
+        file_bytes(self.saved_form_of(campaign, &after)).map(Bytes::New)
     }
     /// The step Redo puts back, while the run is as the last Undo or Redo left it.
     pub fn redo_step(&self) -> Option<&Undone> {
@@ -2702,18 +2569,12 @@ impl Run {
         self.saved(receipt, pending);
         Ok(self.fight.storage().and_then(Storage::baseline).cloned())
     }
-    /// Undo can take away an encounter group, and these all hold a participant's place.
+    /// Undo can take away an encounter group, and these all hold a participant's place. The
+    /// words typed for a row (its note, effect, heal and tag fields) stay by its key, so a
+    /// participant that Redo or Undo brings back has them again.
     fn forget_removed_participants(&mut self) {
         let count = self.fight.rows().len();
-        // A draft belongs to its participant: one that left the run takes its words along.
         let keys: BTreeSet<&str> = self.fight.rows().iter().map(|p| p.key.as_str()).collect();
-        self.effect_fields
-            .retain(|key, _| keys.contains(key.as_str()));
-        self.heal_fields
-            .retain(|key, _| keys.contains(key.as_str()));
-        self.tag_fields.retain(|key, _| keys.contains(key.as_str()));
-        self.note_fields
-            .retain(|key, _| keys.contains(key.as_str()));
         if self
             .page
             .effect_open()
@@ -3452,8 +3313,8 @@ pub enum JoinRefused {
 }
 
 /// A run's file form as the bytes Splat writes.
-fn file_bytes(saved: Result<SavedRun, String>) -> Result<Vec<u8>, String> {
-    saved.and_then(|saved| serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string()))
+fn file_bytes(saved: SavedRun) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
 }
 
 pub use storage::Storage;
@@ -3493,11 +3354,6 @@ mod storage {
 
         pub(super) fn print(&self) -> crate::file_batch::Print {
             self.1
-        }
-
-        /// The one copy that clones share, for counting it once (`Run::bound_files`).
-        pub fn id(&self) -> *const () {
-            Arc::as_ptr(&self.0).cast()
         }
     }
 
@@ -3812,21 +3668,13 @@ impl Run {
         (!self.roster_faults.is_empty()).then_some("Fix the unread row first.")
     }
     /// The run in memory as its file holds it.
-    fn saved_form(&self, campaign: Uuid) -> Result<SavedRun, String> {
-        let steps: Vec<_> = self.fight.history().iter().map(UndoStep::kept).collect();
-        self.saved_form_of(campaign, self.fight.state(), &steps)
+    fn saved_form(&self, campaign: Uuid) -> SavedRun {
+        self.saved_form_of(campaign, self.fight.state())
     }
-    /// The run as its file would hold it with `state` and `steps` (its Undo stack, oldest
-    /// first) in place of its own: the one file form of a save, of an Undo (the stack without
-    /// its newest step) and of a step that must be on disk before it shows (the stack with the
-    /// staged step).
-    fn saved_form_of(
-        &self,
-        campaign: Uuid,
-        state: &State,
-        steps: &[undo::Kept<'_>],
-    ) -> Result<SavedRun, String> {
-        Ok(SavedRun {
+    /// The run as its file would hold it with `state` in place of its own: the one file form
+    /// of a save, of an Undo or Redo and of a step that must be on disk before it shows.
+    fn saved_form_of(&self, campaign: Uuid, state: &State) -> SavedRun {
+        SavedRun {
             rest_order: self.rest_order,
             version: 1,
             recovery: self.recovery.clone(),
@@ -3841,8 +3689,7 @@ impl Run {
             keep_party_synced: self.keep_party_synced,
             stopped_players: Vec::new(),
             spent_inspiration: self.fight.spent_inspiration().clone(),
-            undo: Some(undo::save(steps, state, UNDO_FILE_BYTES)?),
-        })
+        }
     }
     /// Whether the run in memory is what `bytes` (a file of it) hold.
     fn is_held_in(&self, bytes: &[u8]) -> bool {
@@ -3850,10 +3697,7 @@ impl Run {
             return false;
         };
         let held = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-        let now = self
-            .saved_form(campaign)
-            .ok()
-            .and_then(|saved| serde_json::to_value(saved).ok());
+        let now = serde_json::to_value(self.saved_form(campaign)).ok();
         held.is_some() && held == now
     }
     pub fn save(&mut self) -> Result<(), String> {
@@ -3975,12 +3819,12 @@ impl Run {
         let mut recovery = self.recovery.clone();
         recovery.copied_from = Some(self.id);
         recovery.copy_number = copy_number;
-        let bytes = file_bytes(self.saved_form(copy.campaign).map(|mut saved| {
-            saved.id = id;
-            saved.recovery = recovery.clone();
-            saved.name = base_name.clone();
-            saved
-        }))
+        let bytes = file_bytes(SavedRun {
+            id,
+            recovery: recovery.clone(),
+            name: base_name.clone(),
+            ..self.saved_form(copy.campaign)
+        })
         .map(Bytes::New);
         let receipt = self.fight.write_copy(&copy, bytes)?;
         self.id = id;
@@ -4065,36 +3909,17 @@ impl Run {
             PartySync::Stop(linked.into_iter().filter(|i| on(i)).collect())
         }
     }
-    /// A saved run with its Undo steps, to go on with it.
+    /// A saved run, to go on with it. It opens with no Undo steps: they end when a run
+    /// closes. A file from before this may still hold steps; they are not read, and the next
+    /// write leaves them out.
     pub fn open(path: &Path, campaign: Uuid) -> Result<Self, String> {
-        let (mut run, saved_undo) = Self::load(path, campaign)?;
-        run.fight.open_history(saved_undo);
-        Ok(run)
-    }
-    /// A saved run without its Undo steps, which stay as the file's text.
-    pub fn load(
-        path: &Path,
-        campaign: Uuid,
-    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
-        Self::from_bytes(path, read_saved_bytes(path)?, campaign)
-    }
-    /// `load` of the bytes `bytes` read from `path`.
-    fn from_bytes(
-        path: &Path,
-        bytes: Vec<u8>,
-        campaign: Uuid,
-    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
+        let bytes = read_saved_bytes(path)?;
         let saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
         Self::from_saved(path, bytes, saved)
     }
 
-    fn from_saved(
-        path: &Path,
-        bytes: Vec<u8>,
-        mut saved: SavedRun,
-    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
+    fn from_saved(path: &Path, bytes: Vec<u8>, saved: SavedRun) -> Result<Self, String> {
         let campaign = saved.campaign;
-        let saved_undo = saved.undo.take();
         let panel = match saved.state.phase {
             Phase::Setup => Panel::Encounter,
             Phase::Running => Panel::Reference,
@@ -4122,7 +3947,7 @@ impl Run {
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll();
         run.reopened = true;
-        Ok((run, saved_undo))
+        Ok(run)
     }
     #[cfg(test)]
     fn list(directory: &Path, campaign: Uuid) -> Result<ListedRuns, RunFolderFault> {
@@ -5017,62 +4842,6 @@ mod tests {
             .map(|step| step.label.as_str())
             .collect()
     }
-    /// A run read from its file has the Undo steps the run in memory has: each one's name,
-    /// and the whole state before it.
-    fn assert_same_undo(run: &Run, reopened: &Run) {
-        assert!(
-            !run.fight.history().is_empty(),
-            "the run has steps to compare"
-        );
-        // One name per step: the same names are the same number of steps.
-        assert_eq!(step_labels(reopened), step_labels(run));
-        let from_sheet = |run: &Run| -> Vec<bool> {
-            run.fight
-                .history()
-                .iter()
-                .map(|step| step.from_sheet)
-                .collect()
-        };
-        assert_eq!(from_sheet(reopened), from_sheet(run));
-        // Each step's row, which its Undo shortens from (review round 1 of PR 286): the file
-        // gives it back from the one row the step changed.
-        let rows: Vec<&str> = run
-            .fight
-            .state()
-            .participants
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect();
-        for (at, (kept, read)) in run
-            .fight
-            .history()
-            .iter()
-            .zip(reopened.fight.history())
-            .enumerate()
-        {
-            if kept
-                .target
-                .as_deref()
-                .is_some_and(|name| rows.contains(&name))
-            {
-                assert_eq!(read.target, kept.target, "the row of step {at}");
-            }
-        }
-        for (at, (kept, read)) in run
-            .fight
-            .history()
-            .iter()
-            .zip(reopened.fight.history())
-            .enumerate()
-        {
-            assert_eq!(
-                serde_json::to_value(&read.before).unwrap(),
-                serde_json::to_value(&kept.before).unwrap(),
-                "the state before step {at}, {}",
-                kept.label
-            );
-        }
-    }
 
     #[test]
     fn remote_choice_undo_names_one_or_many_characters() {
@@ -5325,8 +5094,7 @@ mod tests {
         absent.play(Command::Presence(0, true));
         absent.fight.fixture_state().participants[0].temporary_hp = 0;
         absent.play(Command::Damage(0, 1));
-        // Every saved Undo state reads again, back to the arrival without HP.
-        let mut absent = close_and_reopen(&mut absent, campaign);
+        // Undo goes back to the arrival without HP.
         assert_eq!(absent.fight.state().participants[0].hp(), Some(8));
         for _ in 0..4 {
             absent.undo();
@@ -5378,10 +5146,8 @@ mod tests {
 
         // F2: words with a time at their end are one entry with its count; an official
         // condition already on the row changes its time and adds nothing.
-        let dir = tempfile::tempdir().unwrap();
         let mut run = super::tests::run();
         begin(&mut run);
-        let campaign = stored(&mut run, dir.path());
         let names: Vec<String> = run
             .fight
             .state()
@@ -5419,7 +5185,7 @@ mod tests {
         let reminders = |run: &Run| run.turn_reminders().map(|(whole, ..)| whole);
         assert_eq!(reminders(&run).as_deref(), Some("Poisoned 2"));
         // The count goes down when its participant's turn ends, in the step of Next turn, and
-        // Undo of that step gives it back, also after a restart.
+        // Undo of that step gives it back.
         run.play(Command::Next);
         assert_eq!(
             run.fight.state().participants[0].conditions,
@@ -5430,7 +5196,6 @@ mod tests {
             reminders(&run).as_deref(),
             Some("Wis save DC 15 (Hold Person)")
         );
-        let mut run = close_and_reopen(&mut run, campaign);
         run.undo();
         assert_eq!(
             run.fight.state().participants[0].conditions,
@@ -5974,15 +5739,15 @@ mod tests {
         let stored = fs::read_to_string(&path).unwrap();
         assert!(stored.contains("Guard 2’s turn.") && stored.contains("Bob's turn."));
         assert!(!reopened.needs_save());
-        assert_eq!(reopened.undo_label(), "Undo: note on Ka'ar");
-        assert_eq!(reopened.empty_undo_reason(), "Nothing to undo");
+        // The steps end when the run closes.
+        assert_eq!(reopened.undo_label(), "Undo");
+        assert_eq!(reopened.empty_undo_reason(), UNDO_NOT_KEPT);
         let twice = close_and_reopen(&mut reopened, campaign);
         for read in [&reopened, &twice] {
             assert_eq!(
                 serde_json::to_value(read.fight.state()).unwrap(),
                 serde_json::to_value(run.fight.state()).unwrap()
             );
-            assert_same_undo(&run, read);
             for line in &expected {
                 assert!(
                     read.fight.state().log.contains(line),
@@ -6000,26 +5765,14 @@ mod tests {
         }
         reopened.play(Command::Next);
         reopened.save().unwrap();
-        let mut again = Run::open(&path, campaign).unwrap();
+        let again = Run::open(&path, campaign).unwrap();
         assert_eq!(again.current(), Some(2));
-        // After a second close, Undo goes back through steps from before the first one: the
-        // turn, the two notes and the turn before them.
-        for _ in 0..4 {
-            again.undo();
-        }
-        let guard = again.fight.state().participants[0].name.clone();
-        assert_eq!(again.undo_label(), format!("Undo: 5 damage to {guard}"));
-        again.undo();
-        let whole = &again.fight.state().participants[0];
-        assert_eq!((whole.hp(), whole.temporary_hp), (Some(17), 3));
-        assert_eq!(again.undo_label(), "Undo: start round 1");
         // The checker and the editor each reject valid JSON with a broken turn order.
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
         for row in broken["state"]["participants"].as_array_mut().unwrap() {
             row["definition"]["flags"] = serde_json::json!([]);
         }
-        broken["undo"] = serde_json::Value::Null;
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
@@ -6048,7 +5801,6 @@ mod tests {
             (true, serde_json::json!([4294967295u64]), None, false),
         ] {
             let mut owed: serde_json::Value = serde_json::from_slice(&external).unwrap();
-            owed["undo"] = serde_json::Value::Null;
             let row = &mut owed["state"]["participants"][0];
             row["concentration"] = concentration.into();
             row["conc_saves"] = saves.clone();
@@ -6081,281 +5833,41 @@ mod tests {
             }
         }
     }
-    /// 20 participants with a printed stat block each, and a full Undo of 100 steps of play:
-    /// damage, conditions, a group that arrives, standalone rolls, initiative corrections,
-    /// table rolls and turns.
-    fn long_fight(dir: &Path) -> (Run, PathBuf, Uuid) {
-        let source =
-            splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
-        let aboleth = Entry::parse("Aboleth.md", source).unwrap();
-        let participants = (0..18)
-            .map(|i| {
-                Participant::new(
-                    format!("slot{i}"),
-                    if i < 5 { "party" } else { "enemies" }.into(),
-                    aboleth.clone(),
-                    &Mapping::new(),
-                    true,
-                )
-                .unwrap()
-            })
-            .collect();
-        let mut run = Run::new("Long fight".into(), participants, "DM notes".into()).unwrap();
-        for index in 0..18 {
-            run.play(Command::Initiative(index, Some(20 - index as i64)));
-        }
-        run.play(Command::Begin);
-        run.play(Command::AddGroup(guard_group("Reserve", 2), Some(1)));
-        assert_eq!(run.fight.state().participants.len(), 20);
-        for turn in 0..60 {
-            let target = (turn * 7) % 20;
-            run.play(Command::Damage(target, 1));
-            if turn % 5 == 0 {
-                run.play(Command::Condition(target, format!("Marked {turn}")));
-                run.roll_dice("2d6 + 3").unwrap();
-            }
-            if turn % 12 == 0 {
-                // A wrong initiative is corrected, and a table in a note is rolled on.
-                run.play(Command::Initiative(target, Some(30 - turn as i64)));
-                run.roll_table(crate::roll_table::TableRoll {
-                    key: "gifts".into(),
-                    dice: "1d6".into(),
-                    typed: None,
-                    rows: vec![crate::roll_table::RollRow {
-                        min: 1,
-                        max: 6,
-                        text: "A potion".into(),
-                    }],
-                })
-                .unwrap();
-            }
-            run.play(Command::Next);
-        }
-        assert_eq!(run.fight.history().len(), undo::LIMIT);
-        let campaign = stored(&mut run, dir);
-        let path = run.path().unwrap().to_path_buf();
-        (run, path, campaign)
-    }
-    /// The run saves after every change, so 100 steps must not make the file many times
-    /// larger. Run with `--nocapture` for the size and the save time.
-    #[test]
-    fn a_full_undo_adds_less_to_the_run_file_than_the_run_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut run, path, campaign) = long_fight(dir.path());
-        let with_steps = fs::read(&path).unwrap().len();
-        let time = |run: &mut Run| {
-            let start = Instant::now();
-            for _ in 0..20 {
-                run.fight.save_step(SaveMove::Edit);
-                run.save().unwrap();
-            }
-            start.elapsed() / 20
-        };
-        let save_with = time(&mut run);
-        let reopened = Run::open(&path, campaign).unwrap();
-        assert_same_undo(&run, &reopened);
-        // The same run as it was saved before this change: its state, and no steps.
-        run.fight.fixture_history().clear();
-        let save_without = time(&mut run);
-        let without = fs::read(&path).unwrap().len();
-        eprintln!(
-            "20 participants, 100 steps: {without} bytes and {save_without:?} a save with no \
-             steps; {with_steps} bytes and {save_with:?} a save with them"
-        );
-        assert!(
-            with_steps - without < without / 4,
-            "100 steps add {} bytes to a run of {without} bytes",
-            with_steps - without
-        );
-    }
-    /// Every way a step enters the stack keeps the limit, so that the file never holds more
-    /// steps than a reopen reads.
+    /// Every way a step enters the stack keeps the limit.
     #[test]
     fn the_undo_stack_keeps_its_limit_for_a_sync_choice_and_a_rest() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut run, path, campaign) = long_fight(dir.path());
-        let oldest = run.fight.history()[1].label.clone();
+        let mut run = started();
+        while run.fight.history().len() < UNDO_LIMIT {
+            run.play(Command::Next);
+        }
+        let second = run.fight.history()[1].id;
         // The DM takes the sheet's value in the sync panel: a step that the panel makes.
         let before = run.fight.state().clone();
         run.fight.fixture_state().participants[0].set_hp(Some(1));
         run.reconcile_sync_history(&before, &[], &[0]);
-        assert_eq!(run.fight.history().len(), undo::LIMIT);
-        assert_eq!(run.fight.history()[0].label, oldest, "the oldest step went");
+        assert_eq!(run.fight.history().len(), UNDO_LIMIT);
+        assert_eq!(run.fight.history()[0].id, second, "the oldest step went");
         assert!(run.undo_label().starts_with("Undo: D&D Beyond HP for "));
-        let mut reopened = close_and_reopen(&mut run, campaign);
-        assert_same_undo(&run, &reopened);
-        // The reopened run's Undo writes the file; the cases below read it as `run` saved it.
-        let saved = fs::read(&path).unwrap();
-        reopened.undo();
+        run.undo();
         assert_eq!(
-            reopened.fight.state().participants[0].hp(),
+            run.fight.state().participants[0].hp(),
             before.participants[0].hp()
         );
-        fs::write(&path, saved).unwrap();
 
         // A Setup with a full stack, resumed after a long rest: the rest's step is one more.
         let mut setup = self::run();
-        for step in 0..undo::LIMIT {
+        for step in 0..UNDO_LIMIT {
             setup.play(Command::Initiative(step % 3, Some(step as i64)));
         }
-        assert_eq!(setup.fight.history().len(), undo::LIMIT);
+        assert_eq!(setup.fight.history().len(), UNDO_LIMIT);
         let newest = setup.undo_label();
         setup.rest_saved_setup(1);
-        assert_eq!(setup.fight.history().len(), undo::LIMIT);
+        assert_eq!(setup.fight.history().len(), UNDO_LIMIT);
         assert_eq!(
             setup.undo_label(),
             newest,
             "the rest's fill is no Undo step"
         );
-        let other = stored(&mut setup, dir.path());
-        let reopened = close_and_reopen(&mut setup, other);
-        assert_same_undo(&setup, &reopened);
-
-        // A file with one step too many, as another program can leave it: the newest are read.
-        // The extra step is not a step at all, so that decoding it would lose every step.
-        with_undo_field(&path, |saved| {
-            let steps = saved["undo"]["steps"].as_array_mut().unwrap();
-            steps.insert(0, serde_json::json!({"this": "is not a step"}));
-            assert_eq!(steps.len(), undo::LIMIT + 1);
-        });
-        let reopened = Run::open(&path, campaign).unwrap();
-        assert!(
-            !reopened.fight.undo_unread(),
-            "the step over the limit is never decoded"
-        );
-        assert_same_undo(&run, &reopened);
-    }
-    /// Steps that would make the file too large for a reopen stay out of the file, oldest
-    /// first. Steps that would take too much memory are not read, oldest first.
-    #[test]
-    fn the_newest_steps_are_kept_when_all_of_them_do_not_fit() {
-        let newest = |run: &Run, reopened: &Run| {
-            let kept = reopened.fight.history().len();
-            assert!(kept > 0 && kept < run.fight.history().len(), "{kept} steps");
-            let from = run.fight.history().len() - kept;
-            assert_eq!(step_labels(reopened), step_labels(run)[from..]);
-            for (kept, read) in run.fight.history()[from..]
-                .iter()
-                .zip(reopened.fight.history())
-            {
-                assert_eq!(
-                    serde_json::to_value(&read.before).unwrap(),
-                    serde_json::to_value(&kept.before).unwrap()
-                );
-            }
-        };
-        // Long notes on one row: each step that changes the row saves the row's words.
-        let dir = tempfile::tempdir().unwrap();
-        let mut run = started();
-        run.fight.fixture_state().participants[0].notes = "word ".repeat(8 * 1024);
-        for step in 0..60 {
-            run.play(Command::Health(0, Some(1 + step % 2), Some(20)));
-        }
-        let campaign = stored(&mut run, dir.path());
-        let reopened = close_and_reopen(&mut run, campaign);
-        newest(&run, &reopened);
-        assert!(fs::metadata(run.path().unwrap()).unwrap().len() < 2 * 1024 * 1024);
-
-        // A long log line: every state read from the file holds the log again.
-        let dir = tempfile::tempdir().unwrap();
-        let mut run = self::run();
-        begin(&mut run);
-        run.fight
-            .fixture_state()
-            .log
-            .push("line ".repeat(800 * 1024));
-        for _ in 0..12 {
-            run.play(Command::Next);
-        }
-        let campaign = stored(&mut run, dir.path());
-        let reopened = close_and_reopen(&mut run, campaign);
-        newest(&run, &reopened);
-        // The states that are kept fit the budget: no state goes in after its weight says no.
-        let held: usize = reopened
-            .fight
-            .history()
-            .iter()
-            .flat_map(|step| &step.before.log)
-            .map(String::len)
-            .sum();
-        assert!(held <= UNDO_MEMORY_BYTES, "{held} bytes of log lines");
-        // The first step that does not fit is never built: its state would break the budget
-        // before it could be weighed. Here that step gives a state that no run can have, so
-        // building it would lose every step. The same holds for decoding: a step whose text
-        // alone is too long is passed over, though here it is not a step at all.
-        let path = run.path().unwrap().to_path_buf();
-        let kept = reopened.fight.history().len();
-        let first_out = run.fight.history().len() - kept - 1;
-        with_undo_field(&path, |saved| {
-            saved["undo"]["steps"][first_out]["cursor"] = 99.into();
-        });
-        let again = Run::open(&path, campaign).unwrap();
-        assert!(
-            !again.fight.undo_unread(),
-            "a state over the budget is never built"
-        );
-        assert_eq!(again.fight.history().len(), kept);
-        with_undo_field(&path, |saved| {
-            saved["undo"]["steps"][first_out] = "x".repeat(1024 * 1024).into();
-        });
-        let again = Run::open(&path, campaign).unwrap();
-        assert!(
-            !again.fight.undo_unread(),
-            "text over the budget is never decoded"
-        );
-        assert_eq!(again.fight.history().len(), kept);
-
-        // Long text in a row's starting values, which no step changes: each state read from
-        // the file holds its own copy, and the budget counts it.
-        let dir = tempfile::tempdir().unwrap();
-        let mut run = self::run();
-        run.fight.fixture_state().participants[0]
-            .initial
-            .insert("notes".into(), "x".repeat(512 * 1024).into());
-        begin(&mut run);
-        for _ in 0..96 {
-            run.play(Command::Next);
-        }
-        let campaign = stored(&mut run, dir.path());
-        let reopened = close_and_reopen(&mut run, campaign);
-        newest(&run, &reopened);
-        let copies: usize = reopened
-            .fight
-            .history()
-            .iter()
-            .map(|step| {
-                step.before.participants[0].initial["notes"]
-                    .as_str()
-                    .unwrap()
-                    .len()
-            })
-            .sum();
-        assert!(copies <= UNDO_MEMORY_BYTES, "{copies} bytes of one value");
-
-        // Many short values: a list that is small as text and large in memory. The budget
-        // counts a slot for each item, and not the item's few bytes of text.
-        let dir = tempfile::tempdir().unwrap();
-        let mut run = self::run();
-        begin(&mut run);
-        run.fight.fixture_state().participants[0].conditions =
-            vec![Condition::Label(String::new()); 40_000];
-        for _ in 0..12 {
-            run.play(Command::Next);
-        }
-        let campaign = stored(&mut run, dir.path());
-        assert!(fs::metadata(run.path().unwrap()).unwrap().len() < 1024 * 1024);
-        let reopened = close_and_reopen(&mut run, campaign);
-        newest(&run, &reopened);
-        let slots = reopened.fight.history().len() * 40_000 * std::mem::size_of::<String>();
-        assert!(slots <= UNDO_MEMORY_BYTES, "{slots} bytes of empty strings");
-    }
-    /// Rewrite the saved run's `undo` field, as another version of Splat would leave it.
-    fn with_undo_field(path: &Path, change: impl FnOnce(&mut serde_json::Value)) {
-        let mut saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert!(saved.get("undo").is_some(), "this version saves its steps");
-        change(&mut saved);
-        fs::write(path, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
     }
     fn saved_fight(dir: &Path) -> (Run, PathBuf, Uuid) {
         let mut run = started();
@@ -6632,13 +6144,11 @@ mod tests {
         );
     }
 
+    /// A run opens from its file with no Undo steps: they end when it closes.
     #[test]
-    fn a_run_saved_before_undo_was_kept_still_opens() {
+    fn a_reopened_run_starts_its_undo_again() {
         let dir = tempfile::tempdir().unwrap();
         let (run, path, campaign) = saved_fight(dir.path());
-        with_undo_field(&path, |saved| {
-            saved.as_object_mut().unwrap().remove("undo");
-        });
         let before = fs::read(&path).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
         assert_eq!(
@@ -6652,11 +6162,11 @@ mod tests {
         );
         assert!(old.fight.history().is_empty());
         assert_eq!(old.empty_undo_reason(), UNDO_NOT_KEPT);
-        assert!(!old.fight.undo_unread() && !old.needs_save());
+        assert!(!old.needs_save());
         old.autosave();
         assert_eq!(fs::read(&path).unwrap(), before, "opening changes nothing");
-        // Its first step is kept from then on, and its Undo gives back the file as it was,
-        // without `undo` (#1089); Redo gives back the step's save.
+        // Its first step is kept from then on, and its Undo gives back the file as it was
+        // (#1089); Redo gives back the step's save.
         old.play(Command::Damage(1, 2));
         old.save().unwrap();
         let stepped = fs::read(&path).unwrap();
@@ -6668,68 +6178,6 @@ mod tests {
         );
         old.redo();
         assert_eq!(fs::read(&path).unwrap(), stepped);
-        let reopened = Run::open(&path, campaign).unwrap();
-        assert_same_undo(&old, &reopened);
-        // A field that a later version adds to a step is passed over, and the steps are read.
-        with_undo_field(&path, |saved| {
-            saved["undo"]["steps"][0]["future_field"] = true.into();
-        });
-        let mut later = Run::open(&path, campaign).unwrap();
-        assert!(!later.fight.undo_unread());
-        assert_same_undo(&old, &later);
-        // A new step and its Undo give back the file with that field, whole (#1089).
-        let future = fs::read(&path).unwrap();
-        later.play(Command::Damage(0, 1));
-        later.save().unwrap();
-        later.undo();
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            future,
-            "the whole file, the later version's field too"
-        );
-        // A step can change what a row has now. What a row is stays the run's: a file that
-        // gives a saved row another side, name, AC, definition or starting values changes
-        // none of them, and Undo still takes the step's damage back.
-        with_undo_field(&path, |saved| {
-            let other = saved["state"]["participants"][2]["definition"].clone();
-            let step = &mut saved["undo"]["steps"][0];
-            let row = step["rows"]
-                .as_object_mut()
-                .unwrap()
-                .values_mut()
-                .next()
-                .unwrap();
-            row["side"] = "party".into();
-            row["name"] = "Someone else".into();
-            row["armor_class"] = 30.into();
-            row["definition"] = other;
-            row["definition"]["name"] = "Dragon".into();
-            row["initial"] = serde_json::json!({"hp": 1});
-        });
-        let mut changed = Run::open(&path, campaign).unwrap();
-        assert!(!changed.fight.undo_unread());
-        assert_same_undo(&old, &changed);
-        while !changed.fight.history().is_empty() {
-            changed.undo();
-        }
-        for (now, before) in changed
-            .fight
-            .state()
-            .participants
-            .iter()
-            .zip(&old.fight.state().participants)
-        {
-            assert_eq!(
-                (&now.side, &now.name, now.armor_class, &now.definition.name),
-                (
-                    &before.side,
-                    &before.name,
-                    before.armor_class,
-                    &before.definition.name
-                )
-            );
-            assert_eq!(now.initial, before.initial);
-        }
         // A file cut short does not open, and stays as it is.
         let whole = fs::read(&path).unwrap();
         assert!(Run::open(&path, campaign).is_ok());
@@ -6737,20 +6185,20 @@ mod tests {
         fs::write(&path, cut).unwrap();
         assert!(Run::open(&path, campaign).is_err());
         assert_eq!(fs::read(&path).unwrap(), cut);
-        fs::write(&path, &whole).unwrap();
-        // Only a row of an Undo step may leave its definition out. A run's own row may not.
-        with_undo_field(&path, |saved| {
-            let row = saved["state"]["participants"][0].as_object_mut().unwrap();
-            assert!(row.remove("definition").is_some());
-        });
+        // A row may not leave its definition out.
+        let mut saved: serde_json::Value = serde_json::from_slice(&whole).unwrap();
+        let row = saved["state"]["participants"][0].as_object_mut().unwrap();
+        assert!(row.remove("definition").is_some());
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
         assert!(Run::open(&path, campaign).is_err());
         assert!(fight_summary(&path, campaign).is_err());
     }
-    /// F2: a real run file that a version before effects saved, with its Undo steps: the
-    /// plain campaign's run, as G7 kept it (`tests/fixtures/runs/`). It opens with its steps,
-    /// and its words stay labels: nothing counts and nothing reminds.
+    /// F2: a real run file that a version before effects saved, with the Undo steps that run
+    /// files then held: the plain campaign's run, as G7 kept it (`tests/fixtures/runs/`). It
+    /// opens without its steps, the next write leaves them out, and its words stay labels:
+    /// nothing counts and nothing reminds.
     #[test]
-    fn a_run_file_saved_before_effects_opens_with_its_steps_and_keeps_its_words() {
+    fn a_run_file_saved_before_effects_opens_and_keeps_its_words() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/runs/679b1d94-eafc-8371-af01-5dabde386320.json");
         assert!(
@@ -6762,17 +6210,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(source.file_name().unwrap());
         fs::copy(&source, &path).unwrap();
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let campaign: Uuid = saved["campaign"].as_str().unwrap().parse().unwrap();
-        let steps = saved["undo"]["steps"].as_array().unwrap().len();
+        let steps = saved.as_object_mut().unwrap().remove("undo").unwrap();
+        assert!(!steps["steps"].as_array().unwrap().is_empty());
         let mut run = Run::open(&path, campaign).unwrap();
-        assert!(!run.fight.undo_unread());
-        assert_eq!(run.fight.history().len(), steps.min(undo::LIMIT));
-        // The steps it read are written back as the file holds them, byte for byte.
+        assert!(run.fight.history().is_empty(), "the steps are not read");
         assert_eq!(
-            file_bytes(run.saved_form(campaign)).unwrap(),
-            fs::read(&source).unwrap(),
-            "the run file as Splat writes it"
+            serde_json::to_value(run.saved_form(campaign)).unwrap(),
+            saved,
+            "the run file as Splat writes it: the run, less its steps"
         );
         let row = |run: &Run, name: &str| {
             run.fight
@@ -6807,13 +6255,17 @@ mod tests {
             .map(|p| p.conditions.clone())
             .collect();
         assert_eq!(after, before);
-        // The file's own steps undo, and a save keeps an old label a string.
-        while run.fight.history().len() > steps.min(undo::LIMIT) - 3 {
-            run.undo();
-        }
+        // The next write leaves the steps out, and keeps an old label a string.
         run.fight.save_step(SaveMove::Edit);
         run.save().unwrap();
         let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&text)
+                .unwrap()
+                .get("undo")
+                .is_none(),
+            "the steps are left out"
+        );
         assert!(
             text.contains("\"Bless 10 rounds\""),
             "a label stays a string"
@@ -6822,92 +6274,6 @@ mod tests {
             !text.contains("\"rounds\":"),
             "no old words started to count"
         );
-    }
-    #[test]
-    fn undo_steps_this_version_cannot_read_are_dropped_and_the_run_says_so_once() {
-        type Break = fn(&mut serde_json::Value);
-        let breaks: [(&str, Break); 8] = [
-            ("another version", |saved| {
-                saved["undo"]["version"] = 2.into()
-            }),
-            ("not steps at all", |saved| saved["undo"] = "later".into()),
-            ("a row the state does not have", |saved| {
-                let step = &mut saved["undo"]["steps"][0];
-                let row = step["rows"]["0"].clone();
-                step["rows"]["7"] = row;
-            }),
-            ("a log that does not fit", |saved| {
-                saved["undo"]["steps"][0]["log"]["tail"] = 1000.into();
-            }),
-            ("a state that could not be saved", |saved| {
-                saved["undo"]["steps"][0]["cursor"] = 9.into();
-            }),
-            // A row that a step lacks is one that arrived later, never one of the first roster.
-            (
-                "a step without a participant of the first roster",
-                |saved| {
-                    // The oldest step, so that no older step stands on the missing row.
-                    let oldest = &mut saved["undo"]["steps"][0];
-                    assert_eq!(oldest["count"], 3);
-                    oldest["count"] = 2.into();
-                    oldest["order"] = serde_json::json!([0, 1]);
-                },
-            ),
-            // F2: a condition entry that this version does not know is not read as another.
-            ("a condition this version cannot read", |saved| {
-                let steps = saved["undo"]["steps"].as_array_mut().unwrap();
-                let damage = steps.last_mut().unwrap();
-                damage["rows"]["0"]["conditions"] =
-                    serde_json::json!(["Poisoned", {"name": "Bless", "hours": 8}]);
-            }),
-            // A step changes a row, and never gives its place to another participant.
-            ("a step for a participant the run does not have", |saved| {
-                let steps = saved["undo"]["steps"].as_array_mut().unwrap();
-                let damage = steps.last_mut().unwrap();
-                assert_eq!(damage["rows"]["0"]["key"], "slot0");
-                damage["rows"]["0"]["key"] = "gone-participant".into();
-            }),
-        ];
-        for (what, change) in breaks {
-            let dir = tempfile::tempdir().unwrap();
-            let (run, path, campaign) = saved_fight(dir.path());
-            with_undo_field(&path, change);
-            let mut opened = Run::open(&path, campaign).unwrap_or_else(|e| panic!("{what}: {e}"));
-            // The run itself is whole.
-            assert_eq!(
-                opened.fight.state().participants[0].hp(),
-                run.fight.state().participants[0].hp(),
-                "{what}"
-            );
-            assert_eq!(opened.current(), run.current(), "{what}");
-            // Only the steps are gone, and the run says so: on screen, and in its log.
-            assert!(opened.fight.history().is_empty(), "{what}");
-            assert_eq!(opened.empty_undo_reason(), UNDO_UNREAD_REASON, "{what}");
-            // AI3, FI2: the warning says the cause, so the header beside Undo does not repeat
-            // it while the warning shows. Hover and the accessible name keep the full reason.
-            assert_eq!(opened.empty_undo_words(), "Nothing to undo", "{what}");
-            opened.press_message(view::RunPress::DismissUnread);
-            assert_eq!(opened.empty_undo_words(), UNDO_UNREAD_REASON, "{what}");
-            let said = |run: &Run| {
-                run.fight
-                    .state()
-                    .log
-                    .iter()
-                    .filter(|l| *l == UNDO_UNREAD)
-                    .count()
-            };
-            assert_eq!(said(&opened), 1, "{what}");
-            // The next save leaves the unread steps out, so it is said once.
-            opened.autosave();
-            let mut again = Run::open(&path, campaign).unwrap();
-            assert!(!again.fight.undo_unread(), "{what}");
-            assert_eq!(said(&again), 1, "{what}");
-            assert_eq!(again.empty_undo_reason(), "Nothing to undo", "{what}");
-            // Undo starts again from here.
-            again.play(Command::Next);
-            again.save().unwrap();
-            assert_same_undo(&again, &Run::open(&path, campaign).unwrap());
-        }
     }
     #[test]
     fn a_run_with_a_schema_one_copy_does_not_open_and_is_kept() {
@@ -7098,16 +6464,6 @@ mod tests {
         fs::write(&path, &foreign).unwrap();
         let mut fight = Run::open(&path, campaign).unwrap();
         assert!(!fight.needs_save(), "the run reads as its file");
-        // A reopened step has no bytes from before it, so its Undo writes the run; Redo puts
-        // back the file as it held the step.
-        fight.undo();
-        assert_ne!(fs::read(&path).unwrap(), foreign);
-        fight.redo();
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            foreign,
-            "Redo puts back the file as it held the step"
-        );
         // A: a step, saved.
         fight.play(Command::Damage(0, 2));
         fight.save().unwrap();
@@ -7152,33 +6508,6 @@ mod tests {
             "B stays"
         );
         assert_eq!(state(&reopened), state(&fight), "A went");
-        // The memory cap, each copy counted once: past it the older step's bytes become
-        // `Rebuilt::Memory`. Its Undo still works: the run as Splat serializes it, which
-        // reopens as the run.
-        fight.play(Command::Damage(0, 1));
-        fight.save().unwrap();
-        fight.play(Command::Damage(0, 1));
-        fight.save().unwrap();
-        fight.fight.bound_files(fs::read(&path).unwrap().len());
-        let steps = &fight.fight.history()[fight.fight.history().len() - 2..];
-        assert!(
-            matches!(steps[1].file.before, Before::Exact(_)),
-            "the newest step keeps its bytes"
-        );
-        assert!(
-            matches!(steps[0].file.before, Before::Rebuilt(Rebuilt::Memory)),
-            "the older step's bytes go past the cap"
-        );
-        fight.undo();
-        let newer_undone = fs::read(&path).unwrap();
-        fight.undo();
-        assert_ne!(fs::read(&path).unwrap(), newer_undone);
-        assert_eq!(
-            state(&Run::open(&path, campaign).unwrap()),
-            state(&fight),
-            "the evicted step's Undo writes the run"
-        );
-        assert!(!fight.needs_save());
     }
     /// A planned group's Undo puts back the file's own bytes from before the add, and only
     /// then the roster; a file that changed since refuses it and changes nothing; a later
@@ -7436,43 +6765,6 @@ mod tests {
             None,
             "the Undo of a planned group's add gives no Redo"
         );
-
-        // (e) A full stack, saved: the add pushes out the oldest step. Its Undo gives back the
-        // file from before the add, whole, and the step it pushed out: the run is the one
-        // that file holds, and the file reopens with every step (#1089).
-        while run.fight.history().len() < undo::LIMIT {
-            run.play(Command::Next);
-        }
-        run.save().unwrap();
-        // Bytes that Splat would not write itself: a serialized Undo would not give them back.
-        let value: serde_json::Value =
-            serde_json::from_slice(&fs::read(&new_path).unwrap()).unwrap();
-        let full = serde_json::to_vec(&value).unwrap();
-        fs::write(&new_path, &full).unwrap();
-        run.fight.save_step(SaveMove::Read(full.clone()));
-        let oldest = run.fight.history()[0].label.clone();
-        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
-        assert_eq!(run.fight.history().len(), undo::LIMIT);
-        assert_ne!(
-            run.fight.history()[0].label,
-            oldest,
-            "the add pushed out the oldest step"
-        );
-        run.undo_plan_join(ticket(&run)).unwrap();
-        assert_eq!(
-            fs::read(&new_path).unwrap(),
-            full,
-            "the whole file from before the add"
-        );
-        assert_eq!(
-            run.fight.history()[0].label,
-            oldest,
-            "the oldest step is back"
-        );
-        assert!(!run.needs_save());
-        let reopened = Run::open(&new_path, campaign).unwrap();
-        assert_eq!(reopened.fight.history().len(), undo::LIMIT);
-        assert_same_undo(&run, &reopened);
     }
     #[test]
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
@@ -7532,9 +6824,6 @@ mod tests {
         assert!(!run.strip().not_saved);
         let replaced = Run::open(&path, campaign).unwrap();
         assert_eq!(replaced.fight.state().participants[0].hp(), hp);
-        // The file now has this run's steps, and none of the run it replaced.
-        assert_same_undo(&run, &replaced);
-        assert!(!step_labels(&replaced).contains(&"next turn"));
         // A later change saves by itself, as it did before the conflict.
         run.play(Command::Damage(0, 1));
         run.autosave();
@@ -7582,16 +6871,9 @@ mod tests {
         let new_path = run.path().unwrap().to_path_buf();
         assert_ne!(new_path, path);
         assert_eq!(new_path.parent(), Some(dir.path()));
-        let mut copy = Run::open(&new_path, campaign).unwrap();
+        let copy = Run::open(&new_path, campaign).unwrap();
         assert_eq!(copy.fight.state().participants[0].hp(), hp);
-        // Each file keeps the steps of its own run.
-        assert_same_undo(&run, &copy);
-        let guard = copy.fight.state().participants[0].name.clone();
-        assert_eq!(copy.undo_label(), format!("Undo: 5 damage to {guard}"));
-        copy.undo();
-        assert_eq!(copy.fight.state().participants[0].hp(), Some(17));
         let other = Run::open(&path, campaign).unwrap();
-        assert_eq!(other.undo_label(), "Undo: next turn");
         assert_ne!(copy.id, other.id);
         assert_eq!(copy.name, "Ambush");
         assert!(copy.live_info().unwrap().label.starts_with("Copy 1 · "));
@@ -8447,89 +7729,6 @@ mod tests {
         first_sync(&mut reopened, max, 8);
         assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 8));
         assert!(reopened.fight.syncs()[&0].conflict_keys().is_empty());
-    }
-    /// A fight whose sheet confirmed the DM's 4 damage to the linked guard, with one more
-    /// step for another guard, closed and opened again. Its saved steps are in the file.
-    fn reopened_with_steps(dir: &Path) -> (Run, String, i64) {
-        let (mut run, name, max) = matched_with_sheet(5);
-        let campaign = stored(&mut run, dir);
-        run.play(Command::Damage(0, 4));
-        connected_tick(&mut run);
-        read_sheet(&mut run, max, 9);
-        assert!(!run.pending_sync(), "the sheet has the 4 damage");
-        run.play(Command::Damage(1, 2));
-        let reopened = close_and_reopen(&mut run, campaign);
-        assert_same_undo(&run, &reopened);
-        (reopened, name, max)
-    }
-    #[test]
-    fn a_sheet_change_while_the_run_was_closed_removes_that_characters_saved_steps() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut reopened, name, max) = reopened_with_steps(dir.path());
-        let other = reopened.fight.state().participants[1].name.clone();
-        let own = format!("4 damage to {name}");
-        assert!(step_labels(&reopened).contains(&own.as_str()));
-        // The player took 3 more on the sheet while the run was closed.
-        first_sync(&mut reopened, max, 12);
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 12));
-        assert!(
-            !step_labels(&reopened).contains(&own.as_str()),
-            "no saved step can put back a value the sheet replaced"
-        );
-        assert!(
-            reopened
-                .fight
-                .state()
-                .log
-                .iter()
-                .any(|line| line.contains("removed Undo steps") && line.contains(&own))
-        );
-        // FJ1: the notice says the update took Undo steps away, not only the Log.
-        let summary = reopened.notice_summary.clone().unwrap_or_default();
-        assert!(
-            summary.starts_with(&name)
-                && summary.contains(" · ")
-                && summary.contains(" Undo step")
-                && summary.ends_with(" removed"),
-            "{summary}"
-        );
-        assert_eq!(reopened.removed_steps, 0, "the notice took the count");
-        // The other guard's step stays, and Undo of it leaves the sheet's value alone.
-        assert_eq!(reopened.undo_label(), format!("Undo: 2 damage to {other}"));
-        assert_eq!(reopened.fight.state().participants[1].temporary_hp, 1);
-        reopened.undo();
-        assert_eq!(reopened.fight.state().participants[1].temporary_hp, 3);
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 12));
-        while !reopened.fight.history().is_empty() {
-            reopened.undo();
-        }
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 12));
-        // Must stay true: a later notice that removed nothing says nothing of Undo.
-        reopened.note_sync_changes(&[format!("{name}: HP 1 → 2")], &[]);
-        let later = reopened.notice_summary.clone().unwrap_or_default();
-        assert!(
-            later.starts_with(&name) && !later.contains("removed"),
-            "{later}"
-        );
-    }
-    #[test]
-    fn undo_before_the_first_read_after_a_restart_is_a_conflict_and_not_a_silent_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut reopened, name, max) = reopened_with_steps(dir.path());
-        reopened.undo();
-        assert_eq!(reopened.undo_label(), format!("Undo: 4 damage to {name}"));
-        reopened.undo();
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 5));
-        // The sheet moved on to 12 damage. The run's older value is the DM's change now: it
-        // stays in the run, nothing is sent, and the DM chooses.
-        first_sync(&mut reopened, max, 12);
-        assert_eq!(reopened.fight.state().participants[0].hp(), Some(max - 5));
-        assert_eq!(reopened.fight.syncs()[&0].conflict_keys(), vec!["hp"]);
-        assert_eq!(
-            reopened.fight.state().participants[0].combat_values["hp"]["removedHitPoints"],
-            12,
-            "what the sheet confirmed is its own value"
-        );
     }
     /// A save from before starting values were kept. New fields are optional.
     fn as_older_save(path: &Path, combat_values: Option<serde_json::Value>) {
@@ -9863,7 +9062,6 @@ mod tests {
         );
         let campaign = stored(&mut run, dir.path());
         let reopened = close_and_reopen(&mut run, campaign);
-        assert_same_undo(&run, &reopened);
         let info = reopened.info(PathBuf::new(), None, true);
         assert!(
             info.label.contains(&format!(" · Last: {expected}")),
@@ -10020,7 +9218,11 @@ mod tests {
             ),
             (Some(3), 2)
         );
-        let mut reopened = close_and_reopen(&mut resumed, campaign);
+        // The rest's order is saved, so a reopened run does not take the same rest again.
+        let mut again = close_and_reopen(&mut resumed, campaign);
+        again.rest_saved_setup(1);
+        assert_eq!(again.fight.state().participants[0].hp(), Some(3));
+        let mut reopened = resumed;
         reopened.rest_saved_setup(1);
         assert_eq!(reopened.fight.state().participants[0].hp(), Some(3));
         reopened.rest_saved_setup(2);
@@ -10060,7 +9262,7 @@ mod tests {
         assert_eq!(reopened.saved_hp(), SavedHp::Offered);
         begin(&mut reopened);
         reopened.fight.fixture_state().participants[0].set_hp(Some(4));
-        let mut combat = close_and_reopen(&mut reopened, campaign);
+        let mut combat = reopened;
         let steps = combat.fight.history().len();
         assert_eq!(
             steps, 5,
@@ -10548,7 +9750,7 @@ mod tests {
     }
     #[test]
     fn a_sheet_update_keeps_unrelated_steps_and_never_restores_old_sheet_values() {
-        let (mut run, _, max) = matched_with_sheet(5);
+        let (mut run, name, max) = matched_with_sheet(5);
         let earlier = run.fight.history().len();
         let unrelated_hp = run.fight.state().participants[1].hp();
         let unrelated_temp = run.fight.state().participants[1].temporary_hp;
@@ -10565,6 +9767,16 @@ mod tests {
             run.fight.state().participants[0].hp(),
             run.fight.syncs()[&0].conflict_keys()
         );
+        // FJ1: the notice says the update took Undo steps away, not only the Log.
+        let summary = run.notice_summary.clone().unwrap_or_default();
+        assert!(
+            summary.starts_with(&name)
+                && summary.contains(" · ")
+                && summary.contains(" Undo step")
+                && summary.ends_with(" removed"),
+            "the notice counts the removed steps: {summary}"
+        );
+        assert_eq!(run.removed_steps, 0, "the notice took the count");
         run.undo();
         assert_eq!(run.fight.state().participants[1].hp(), unrelated_hp);
         assert_eq!(
@@ -10578,6 +9790,13 @@ mod tests {
                 .log
                 .iter()
                 .any(|line| line.contains("removed Undo steps"))
+        );
+        // Must stay true: a later notice that removed nothing says nothing of Undo.
+        run.note_sync_changes(&[format!("{name}: HP 1 → 2")], &[]);
+        let later = run.notice_summary.clone().unwrap_or_default();
+        assert!(
+            later.starts_with(&name) && !later.contains("removed"),
+            "{later}"
         );
     }
     #[test]
@@ -10872,27 +10091,16 @@ mod tests {
                 }
             }
         }
-        // The app starts again with A open, as A was when the app closed. A's ending comes
-        // from its file, so Undo of it goes by the rule, as Continue fight does, though no
-        // answer was worked out before: A stays ended, and the next fight still starts from B.
+        // The app starts again with A open, as A was when the app closed. Its steps ended with
+        // the close, so Continue fight is the way on, by the rule, though no answer was worked
+        // out before: A stays ended, and the next fight still starts from B.
         let mut older = Run::open(a.path().unwrap(), campaign).unwrap();
-        assert!(older.undo_continues());
-        older.undo();
+        assert!(!older.undo_continues());
+        older.unend(&mut book);
+        assert!(older.ended(), "Continue fight of an older fight");
+        assert_eq!(answer(&older), later("A did not go on."));
         assert_eq!(
-            older.page.wants_unend(),
-            Some(Unend::Undo),
-            "the app answers it"
-        );
-        for (act, words) in [
-            (Unend::Undo, "The ending of A was not undone."),
-            (Unend::Continue, "A did not go on."),
-        ] {
-            older.unend(act, &mut book);
-            assert!(older.ended(), "{act:?} of an older fight");
-            assert_eq!(answer(&older), later(words), "{act:?}");
-        }
-        assert_eq!(
-            older.undo_blocked(),
+            older.continue_blocked,
             Some(CONTINUE_LATER),
             "the view says why"
         );
@@ -10902,7 +10110,7 @@ mod tests {
         older.content = Some(Arc::new(
             crate::lookup::ContentIndex::load(&[], None).unwrap(),
         ));
-        older.unend(Unend::Continue, &mut book);
+        older.unend(&mut book);
         assert_eq!(
             answer(&older),
             Some((
@@ -10936,12 +10144,11 @@ mod tests {
             continue_blocked(book.events(), true, b.id),
             Some(CONTINUE_LATER)
         );
-        // B's ending from its file is not taken back either, while the rest is later.
+        // B does not go on either, while the rest is later.
         let mut refused = Run::open(b.path().unwrap(), campaign).unwrap();
-        refused.undo();
-        refused.unend(Unend::Undo, &mut book);
+        refused.unend(&mut book);
         assert!(refused.ended());
-        assert_eq!(answer(&refused), later("The ending of B was not undone."));
+        assert_eq!(answer(&refused), later("B did not go on."));
         book.reload();
         assert_eq!(continue_blocked(book.events(), true, b.id), None);
         // The answer belongs to its attempt: once the rule gives another reason (none here),
@@ -10953,7 +10160,7 @@ mod tests {
         // From History or the plan's played row: B opens from its file and goes on.
         let mut b = Run::open(b.path().unwrap(), campaign).unwrap();
         let mut said = None;
-        b.unend(Unend::Continue, &mut book);
+        b.unend(&mut book);
         assert_eq!(answer(&b), None);
         tell(&mut book, &mut said, Some(&mut b), session);
         assert_eq!(standing(&b), Standing::Unfinished);
@@ -10988,7 +10195,8 @@ mod tests {
         if walk != Walk::Outage {
             b_is_last(&book, &b, "Fled, round 2", "Fled · Round 2", true);
         }
-        // Undo goes back through all of it: the ending, the round, and Continue fight.
+        // Undo goes back through all of it: the ending, the round, and Continue fight, the first
+        // step since B opened.
         for step in [
             "Undo: end fight",
             "Undo: 3 damage to Guard 2",
@@ -11001,10 +10209,7 @@ mod tests {
             b.undo();
             tell(&mut book, &mut said, Some(&mut b), session);
         }
-        assert!(
-            b.undo_continues(),
-            "the first ending is the newest step again"
-        );
+        assert_eq!(b.step_count(), 0);
         assert_eq!(standing(&b), Standing::Ended);
         if walk == Walk::Outage {
             // Timeline.md is repaired outside Splat. The open run's last word reaches it.
@@ -11037,12 +10242,12 @@ mod tests {
         other.add_long_rest(played);
         other.save();
         let mut again = Run::open(b.path().unwrap(), campaign).unwrap();
-        again.unend(Unend::Continue, &mut book);
+        again.unend(&mut book);
         assert!(again.ended(), "the act must read the disk first");
         assert_eq!(answer(&again), later("B did not go on."));
         // The file changed under the note, so that copy cannot be sure which fight was played
         // last. The act refuses and keeps the note; the DM's choice on the Timeline settles it.
-        again.unend(Unend::Continue, &mut noted);
+        again.unend(&mut noted);
         assert!(
             again.ended(),
             "an unsaved note must not skip a later rest on disk"
@@ -11065,20 +10270,20 @@ mod tests {
         assert!(noted.conflict(), "a save merges nothing");
         noted.reload_keeping_undo();
         assert!(noted.dropped().is_some());
-        again.unend(Unend::Continue, &mut noted);
+        again.unend(&mut noted);
         assert!(again.ended());
         assert_eq!(answer(&again), later("B did not go on."));
         // #507: a Timeline.md Splat cannot read is an error, fixed on the Timeline page.
         fs::write(&timeline, "---\ntimeline_version: [broken\n---\n").unwrap();
         noted.reload();
         assert!(noted.unreadable().is_some());
-        again.unend(Unend::Undo, &mut noted);
+        again.unend(&mut noted);
         assert!(again.ended());
         assert_eq!(
             answer(&again),
             Some((
-                "The ending of B was not undone. Splat cannot read Timeline.md. Fix Timeline.md \
-                 on the Timeline page first."
+                "B did not go on. Splat cannot read Timeline.md. Fix Timeline.md on the \
+                 Timeline page first."
                     .to_owned(),
                 crate::design::Tone::Error,
             ))
@@ -11200,7 +10405,7 @@ mod tests {
             Some("The fight changed. Choose the loot again.")
         );
 
-        // The ending is the newest step again, so Undo is the one way on, also after a close.
+        // After a close the ending's step is gone, and Continue fight is the way on.
         let dir = tempfile::tempdir().unwrap();
         let campaign = stored(&mut run, dir.path());
         // F7: what the saved run gives the session note, read from its file: the encounter's
@@ -11257,9 +10462,7 @@ mod tests {
             assert_eq!(splat_campaign::note::first_number(&words), Some(expected.1));
         }
         let mut reopened = close_and_reopen(&mut run, campaign);
-        assert_same_undo(&run, &reopened);
-        assert!(reopened.undo_continues());
-        assert_eq!(reopened.undo_label(), "Undo: end fight");
+        assert!(!reopened.undo_continues());
         // After a loot roll, Undo names the roll, and Continue fight takes the ending away.
         let rolled = loot::place("encounter", 1);
         reopened.play(Command::Loot(vec![roll(&rolled, 2)]));
@@ -11302,18 +10505,14 @@ mod tests {
         // Play goes on, and a second ending is an ending like the first.
         reopened.play(Command::Next);
         reopened.undo();
-        // Undo of Continue fight gives the ended fight back whole, also after a close.
-        let mut closed = close_and_reopen(&mut reopened, campaign);
-        assert_same_undo(&reopened, &closed);
+        // Undo of Continue fight gives the ended fight back whole.
+        let mut closed = reopened;
         closed.undo();
         assert_eq!(standing(&closed), Standing::Ended);
         assert_eq!(serde_json::to_value(closed.fight.state()).unwrap(), ended);
         assert_eq!(closed.undo_label(), "Undo: 2 loot rolls on gems");
         closed.run_command(Command::Continue);
-        // The next ending starts from the outcome of the ending that went, also after the
-        // continued fight is closed and opened again.
-        assert_eq!(closed.outcome_before_continue(), Some("Won"));
-        let mut closed = close_and_reopen(&mut closed, campaign);
+        // The next ending starts from the outcome of the ending that went.
         assert_eq!(closed.outcome_before_continue(), Some("Won"));
         closed.play(Command::End("Lost".into()));
         assert_eq!(
@@ -11367,12 +10566,9 @@ mod tests {
         assert!(run.arrivals_in_run().contains_key(&id));
         let dir = tempfile::tempdir().unwrap();
         let campaign = stored(&mut run, dir.path());
-        let mut reopened = Run::open(run.path().unwrap(), campaign).unwrap();
-        assert_same_undo(&run, &reopened);
+        let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
         assert_eq!(run.arrivals_in_run(), reopened.arrivals_in_run());
         assert_eq!(last_arrival_round(&reopened), 1);
-        // Each Undo writes the file: the restart's copy finds the file as it opened it.
-        let saved = fs::read(run.path().unwrap()).unwrap();
         run.open_initiative(3);
         run.undo();
         assert_eq!(
@@ -11380,14 +10576,7 @@ mod tests {
             "Undo drops the departing row’s focus request"
         );
         assert!(!run.arrivals_in_run().contains_key(&id));
-        fs::write(run.path().unwrap(), saved).unwrap();
-        // The same Undo after a restart, and a group added again is a new one.
-        reopened.undo();
-        assert!(!reopened.arrivals_in_run().contains_key(&id));
-        assert_eq!(reopened.fight.state().participants.len(), 3);
-        reopened.play(Command::AddGroup(guard_group("Reserve", 2), None));
-        let again = close_and_reopen(&mut reopened, campaign);
-        assert_same_undo(&reopened, &again);
+        assert_eq!(run.fight.state().participants.len(), 3);
     }
 
     #[test]
@@ -11837,6 +11026,24 @@ mod tests {
         run.fight.fixture_state().random = Random::controlled([10, 4]);
         run.play(Command::AddGroup(guard_group("Wave", 2), None));
         assert_eq!(run.undo_label(), "Undo: add Wave");
+        // Words typed for a row that the Undo takes away, not sent yet.
+        let wave = run.fight.state().participants[4].key.clone();
+        run.note_fields
+            .insert(wave.clone(), "Flank the door".into());
+        run.tag_fields.insert(wave.clone(), "Red".into());
+        run.heal_fields.insert(wave.clone(), "3".into());
+        run.effect_fields.entry(wave.clone()).or_default().words = "Prone".into();
+        let typed = |run: &Run| {
+            (
+                run.note_fields.get(&wave).cloned(),
+                run.tag_fields.get(&wave).cloned(),
+                run.heal_fields.get(&wave).cloned(),
+                run.effect_fields
+                    .get(&wave)
+                    .map(|field| field.words.clone()),
+            )
+        };
+        let words = typed(&run);
         run.page.select_row(4);
         run.setup_inputs.insert(4, "7".into());
         run.fight
@@ -11856,6 +11063,11 @@ mod tests {
         assert!(run.setup_inputs.is_empty() && run.fight.syncs().is_empty());
         assert_eq!(run.sheet_for, None);
         assert_eq!(run.undo_label(), "Undo: next turn");
+        // Redo brings the rows back with the words typed for them.
+        run.redo();
+        assert_eq!(run.fight.state().participants[4].key, wave);
+        assert_eq!(typed(&run), words, "the row's unsent words come back");
+        run.undo();
         // Undo also restores the consumed die, without resetting the source.
         run.play(Command::AddGroup(guard_group("Wave", 1), None));
         assert_eq!(run.fight.state().participants[3].initiative, Some(12));
@@ -11952,31 +11164,25 @@ mod tests {
         run.undo();
         assert_eq!(run.fight.state().participants.len(), before);
         add_from(&mut run, &ghost, &[]);
-        let mut reopened = close_and_reopen(&mut run, first);
+        let reopened = close_and_reopen(&mut run, first);
         let p = &reopened.fight.state().participants[before + 1];
         assert_eq!(p.name, "Ghost of the Mill 2");
         assert_eq!(p.max_hp, Some(22));
         assert_eq!(p.definition.name, "Ghost of the Mill");
-        // After a restart, Undo still takes both of them out of the fight.
-        assert_same_undo(&run, &reopened);
-        assert_eq!(reopened.undo_label(), "Undo: add 2 × Ghost of the Mill");
-        reopened.undo();
-        assert_eq!(reopened.fight.state().participants.len(), before);
-        assert_eq!(reopened.fight.state().order.len(), before);
+        run.undo();
+        assert_eq!(run.fight.state().participants.len(), before);
+        assert_eq!(run.fight.state().order.len(), before);
 
         // Only one place remains for the two creatures in the form.
         let count = (MAX_PARTICIPANTS - before - 1) as u64;
-        reopened.play(Command::AddGroup(guard_group("Wave", count), Some(8)));
-        reopened.page.focus = None;
-        reopened.page.beside(true, false, false);
-        reopened.ad_hoc = ghost;
-        let words = serde_json::to_value(&reopened.ad_hoc).unwrap();
-        reopened.add_creature_from_form();
+        run.play(Command::AddGroup(guard_group("Wave", count), Some(8)));
+        run.page.focus = None;
+        run.page.beside(true, false, false);
+        run.ad_hoc = ghost;
+        let words = serde_json::to_value(&run.ad_hoc).unwrap();
+        run.add_creature_from_form();
         assert_eq!(
-            (
-                serde_json::to_value(&reopened.ad_hoc).unwrap(),
-                reopened.page.focus
-            ),
+            (serde_json::to_value(&run.ad_hoc).unwrap(), run.page.focus),
             (words, None),
             "refused creature keeps form and focus"
         );
@@ -12048,7 +11254,6 @@ mod tests {
         assert_eq!(reopened.ad_hoc.hp, "12x");
         assert_eq!(reopened.outcome, "A truce");
         assert!(!reopened.ended());
-        assert_same_undo(&run, &reopened);
 
         reopened.ad_hoc.hp = "12".into();
         reopened.ad_hoc.total = "8".into();
@@ -12645,29 +11850,30 @@ mod tests {
         // Even a later edit to the reusable group cannot change the run's sides.
         Arc::make_mut(&mut watch).sides.set("watch", true);
         Arc::make_mut(&mut watch).sides.set("rivals", false);
-        reopened.set_reads(Uuid::new_v4(), &Arc::new(vec![watch.clone()]), &level_four);
+        let edited = Arc::new(vec![watch.clone()]);
+        reopened.set_reads(Uuid::new_v4(), &edited, &level_four);
         assert_eq!(
             preview(&mut reopened, &watch),
             (1000, 200),
             "the saved run keeps both sides"
         );
-        reopened.undo();
+        run.set_reads(Uuid::new_v4(), &edited, &level_four);
+        run.undo();
         assert_eq!(
-            preview(&mut reopened, &watch),
+            preview(&mut run, &watch),
             (1000, 200),
             "Undo of the allies keeps the watch neutral"
         );
-        reopened.undo();
+        run.undo();
         assert!(
-            reopened.fight.state().sides.is_empty(),
+            run.fight.state().sides.is_empty(),
             "Undo removes the joining sides"
         );
         assert_eq!(
-            preview(&mut reopened, &watch),
+            preview(&mut run, &watch),
             (2400, 1800),
             "Undo lets the edited group bring its own choices"
         );
-        run = reopened;
         run.set_groups(Arc::new(vec![group.clone(), allies.clone()]));
         // FK3, SK3 (iter-29 G129): after a made-up creature joins, its XP is not known; every
         // joining group keeps its fight, with no word and whose XP it is.

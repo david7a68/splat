@@ -1,6 +1,5 @@
 //! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
-pub mod undo;
 
 use crate::content::{
     Entry,
@@ -97,11 +96,6 @@ pub struct Participant {
     pub initiative_mode: i8,
     pub name: String,
     pub side: String,
-    /// Only a row of a saved Undo step may leave this out: `undo::same_definition`.
-    #[serde(
-        default = "undo::same_definition",
-        skip_serializing_if = "undo::is_same_definition"
-    )]
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
@@ -219,7 +213,7 @@ pub enum Concentration {
         saves: Vec<u32>,
     },
     /// Read from a file that says the row does not concentrate, yet names a spell or owed
-    /// saves beside it. It reads as `Off`, and the values are not kept. No run or Undo step
+    /// saves beside it. It reads as `Off`, and the values are not kept. No run
     /// opens with it (`valid_state`, #1138), so Splat never writes it.
     Leftover,
 }
@@ -751,8 +745,8 @@ impl State {
     }
 
     /// The one rule for a state in a fight: each row is fit for combat
-    /// (`Participant::fit_for_combat`). Begin, every step of a fight, the loader and each
-    /// saved Undo state read it, so what a fight allows can always be saved and read again.
+    /// (`Participant::fit_for_combat`). Begin, every step of a fight and the loader read
+    /// it, so what a fight allows can always be saved and read again.
     /// Its reason names who is not fit: `Mara and Tobin need valid HP.`
     pub fn unfit_for_combat(&self) -> Option<String> {
         let names: Vec<&str> = self
@@ -1053,11 +1047,6 @@ pub struct SavedRun {
     /// Participants whose spent inspiration their sheet does not show yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spent_inspiration: BTreeSet<String>,
-    /// The Undo steps, in the form `undo` writes and reads. Saves from before this have none.
-    /// It stays as text here, so that a list of runs does not read steps it will not use, and
-    /// so that steps this version cannot read do not stop the run from loading.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undo: Option<Box<serde_json::value::RawValue>>,
 }
 const WRONG_RUN: &str = "Unsupported run version or wrong campaign.";
 
@@ -1079,15 +1068,6 @@ impl SavedRun {
         if saved.version != 1 || campaign.is_some_and(|campaign| saved.campaign != campaign) {
             return Err(WRONG_RUN.into());
         }
-        // Only a row of an Undo step may leave its definition out.
-        if saved
-            .state
-            .participants
-            .iter()
-            .any(|p| undo::is_same_definition(&p.definition))
-        {
-            return Err("Invalid saved run: a participant has no definition.".into());
-        }
         Ok(saved)
     }
 
@@ -1103,7 +1083,7 @@ impl SavedRun {
         Ok(saved)
     }
 }
-/// What `Run::open` requires of a saved state, and of each state an Undo step gives back.
+/// What `Run::open` requires of a saved state.
 fn valid_state(state: &State) -> bool {
     let count = state.participants.len();
     let order: BTreeSet<_> = state.order.iter().copied().collect();

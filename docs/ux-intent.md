@@ -251,7 +251,7 @@ Show the active campaign, connection problems and work that needs attention.
 | State | Across navigation | Across restart |
 |---|---|---|
 | Active campaign, page, view and chosen column widths | Keep | Restore |
-| Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn with saved Undo steps |
+| Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn; Undo starts again |
 | Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
 | Library | Keep scope, section, search, entry and scroll | Restore scope and section |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
@@ -484,8 +484,7 @@ for these scenarios was 960 × 640.
 | T17.3 | A closed, ended fight that was played last goes on in ≤ 2 from History and in ≤ 3 from the plan's played row | run-continue | cost, state | New |
 | T17.4 | After Continue fight, Timeline, the plan row and the Encounters lists show a live fight. After Undo, and after a second ending, they show an ended one. Close run puts the last result in `Timeline.md` at once | run-continue | state | New |
 | T18.2 | A line reaches an entry's Log in ≤ 4 from a done scene, stamped as a **Change** at that moment, and one Undo takes back that line. The header's actions follow section 1.2 of the session-cycle design for titles of 10, 13 and 19 letters in Lookup at 960x640 and 1200x800 and on the World page, and every title keeps its width | log-from-play, world-facts, session-plan-scenes, npc-in-lookup | cost, state | New |
-| T17.5 | A run whose saved Undo steps cannot be read opens on its turn, says so once, in the run's message footer, and Undo starts again | run-continue | state | New |
-| T17.6 | The ended view, the History row, the sentence that stands where Continue fight would be, and the unread-steps message are whole with Lookup open and closed at 960x640, and none of their actions closes or changes Lookup. Beside Continue fight or its reason, the ended header's Undo keeps its target, on the second line where the title's line has no room for it. In History the line under Read-only is `S` below it and `M` above Final state | run-continue | view, state | New |
+| T17.6 | The ended view, the History row, and the sentence that stands where Continue fight would be are whole with Lookup open and closed at 960x640, and none of their actions closes or changes Lookup. Beside Continue fight or its reason, the ended header's Undo keeps its target, on the second line where the title's line has no room for it. In History the line under Read-only is `S` below it and `M` above Final state | run-continue | view, state | New |
 | T17.7 | After Continue fight, End encounter starts with the outcome of the ending that Continue removed, selected: Enter keeps it and typing replaces it | run-continue | state | New |
 | T17.8 | Continue fight is offered only for the fight that was played last. After a later fight or long rest, and while `Timeline.md` cannot be read, the ended view and History offer no Continue fight and say why in its place. When that is no longer so, the control is back | run-continue | state | New |
 | T20.1 | An effect with a count joins a row in 3 by the key. Keep `Effect` beside Lookup at 960x640 and with long names. Show its key only while it works. When a hint occupies the line, `E` opens Other effect in Conditions. Keep an invalid draft and focus in its field. | run-effects, run-long-names, encounter-run | cost, state | New |

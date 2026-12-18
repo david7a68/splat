@@ -5508,8 +5508,7 @@ impl Encounters {
         if let Some(run) = &mut self.run
             && run.ended()
         {
-            run.page
-                .request_unend(crate::encounter_run::Unend::Continue);
+            run.page.request_unend();
         }
         self.set_history_read(None);
         self.go_to_run = Some(if open_here {
@@ -12776,11 +12775,8 @@ mod tests {
         timeline.open(Some(dir.path()));
         let answer = |editor: &mut Encounters, timeline: &mut crate::timeline::Book| {
             let run = editor.run_mut().unwrap();
-            let act = run
-                .page
-                .take_unend()
-                .expect("Continue fight waits for the rule");
-            run.unend(act, timeline);
+            assert!(run.page.take_unend(), "Continue fight waits for the rule");
+            run.unend(timeline);
         };
         answer(&mut editor, &mut timeline);
         let run = editor.run().unwrap();
@@ -12890,10 +12886,9 @@ mod tests {
         assert_eq!(run.path(), Some(path.as_path()));
         assert_eq!(run.state_words(false), "Round 3");
         let steps = |editor: &mut Encounters| {
-            editor.run_mut().unwrap().autosave();
-            let saved: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            saved["undo"]["steps"].as_array().unwrap().len()
+            let run = editor.run_mut().unwrap();
+            run.autosave();
+            run.step_count()
         };
         let seen = splat_campaign::changes::Seen::begin([(
             path.parent().unwrap(),

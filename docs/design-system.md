@@ -5271,14 +5271,13 @@ view the footer's pane is a `Body::Content` pane, and its content is one task of
 footer follows the taller column, `S` below it, when both fit the room, and is pinned at the pane's bottom when one is
 taller; each column then scrolls on its own. A message that comes below short columns moves nothing in them (layout
 11c, M23: the shared columns' rule replaces the ended view's own `Fills` body, whose footer was always pinned). The
-notices that come by themselves sit in it: the changed-on-disk choices, an error, and the warning that the saved Undo
-steps cannot be read; in setup also the carry-over warning and the long-rest offer, whose result (`Party HP set to the
-saved values.` with `Undo use saved HP`) leads the footer while its step is the newest. The roster sizes its rows from
+notices that come by themselves sit in it: the changed-on-disk choices and an error; in setup also the carry-over
+warning and the long-rest offer, whose result (`Party HP set to the saved values.` with `Undo use saved HP`) leads the
+footer while its step is the newest. The roster sizes its rows from
 its whole room, so the footer moves no row when it comes or goes. The visible list ends at a whole row above it: a
 row the footer would cut is not drawn, and the overflow line counts it with the rows behind the footer, which scroll
 into view. A stat-block error keeps its one-line band below the
-roster. A run whose saved Undo steps cannot be read says so once, as a warning `message` with a Dismiss button. The
-Log keeps the line.
+roster.
 
 The run remembers inspiration spent on a read-only character. Do not ask the DM to finish
 sync for that spend. If the character becomes read-only after an edit, still warn about
