@@ -337,6 +337,7 @@ fn world_list_and_new_npc() {
             .world_page
             .reader
             .field_words(crate::world::InlineField::Status)
+            .as_deref()
             == Some("alive")),
         "Clicking {status:?} should open Status. New bounds {:?}, targets {:?}",
         shell.bounds("Change Status"),
@@ -347,6 +348,7 @@ fn world_list_and_new_npc() {
         app.world_page
             .reader
             .field_words(crate::world::InlineField::Status)
+            .as_deref()
             == Some("missing")
     }));
     assert!(marked(&mut shell), "the row has the mark");
@@ -2510,6 +2512,7 @@ fn world_edit_round_trip() {
         app.world_page
             .reader
             .field_words(crate::world::InlineField::Status)
+            .as_deref()
             == Some("gone")
     }));
 }
@@ -2676,9 +2679,7 @@ fn inline_world_fields_layout() {
                         } else {
                             &app.world_page.reader
                         };
-                        reader
-                            .field_words(crate::world::InlineField::Species)
-                            .map(str::to_owned)
+                        reader.field_words(crate::world::InlineField::Species)
                     });
                     assert_eq!(
                         words.as_deref(),
@@ -6190,6 +6191,7 @@ fn the_world_draft_link_opens_its_reader() {
             app.lookup
                 .reader
                 .field_words(crate::world::InlineField::Status)
+                .as_deref()
                 == Some("Waiting")
         }));
         shell.click_through(&["Close Lookup", "Change Status"]);
@@ -6322,6 +6324,7 @@ fn world_log_and_inline_fields_in_lookup() {
                 .lookup
                 .reader
                 .field_words(crate::world::InlineField::Status)
+                .as_deref()
                 == Some("Ready"))
     );
     shell.click("Status");
@@ -6808,6 +6811,7 @@ fn world_status_survives_a_crash_while_the_body_saves() {
         app.world_page
             .reader
             .field_words(crate::world::InlineField::Status)
+            .as_deref()
             == Some("Watching")
     }));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
@@ -6852,8 +6856,14 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     assert!(shell.read_app(|app| {
         let reader = &app.world_page.reader;
         reader.next_field_save().is_none()
-            && reader.field_words(crate::world::InlineField::When) == Some("14 years ago")
-            && reader.field_words(crate::world::InlineField::Until) == Some("9 years ago")
+            && reader
+                .field_words(crate::world::InlineField::When)
+                .as_deref()
+                == Some("14 years ago")
+            && reader
+                .field_words(crate::world::InlineField::Until)
+                .as_deref()
+                == Some("9 years ago")
     }));
     shell.click("Discard when");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), dated);
@@ -6873,6 +6883,7 @@ fn world_status_survives_a_crash_while_the_body_saves() {
         app.world_page
             .reader
             .field_words(crate::world::InlineField::Until)
+            .as_deref()
             == Some("9 years ago")
     }));
     shell.click("Undo change to Until");
@@ -7700,16 +7711,28 @@ fn a_link_reaches_the_heading_drawn_beside_the_caret() {
     );
 }
 
-/// An editable note opened for the first time by a link reaches the Reader's far heading.
-fn a_first_open_of_an_editable_note_reaches_its_heading() {
+fn world_link(body: &str) -> (Shell, Uuid) {
     let mut shell = world("world-entry-links", default_size());
     let from = flat_entry(
         &mut shell,
         "NPCs/Linker.md",
         "Linker",
         "splat_type: npc",
-        "[[Fern#Ford|Find Ford]]\n",
+        body,
     );
+    (shell, from)
+}
+
+fn press_link(shell: &mut Shell, words: &str) {
+    let link = shell
+        .text_bounds(|s| s.contains(words))
+        .unwrap_or_else(|| panic!("no text {words}"));
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+}
+
+/// An editable note opened for the first time by a link reaches the Reader's far heading.
+fn a_first_open_of_an_editable_note_reaches_its_heading() {
+    let (mut shell, from) = world_link("[[Fern#Ford|Find Ford]]\n");
     let to = flat_entry(
         &mut shell,
         "NPCs/Fern.md",
@@ -7723,10 +7746,7 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
     );
     shell.reload_index(Some(to));
     shell.update_app(|app| app.world_page.press_note(from));
-    let link = shell
-        .text_bounds(|words| words.contains("Find Ford"))
-        .unwrap();
-    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    press_link(&mut shell, "Find Ford");
     assert_eq!(shell.selected_world_note(), Some(to));
     let offset = shell.update(|root, _, _| root.pages.world.jump.scroll(to).offset().y);
     assert!(
@@ -7798,24 +7818,14 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
 /// A request for a heading the note lacks ends with the note's complete frame: after the DM
 /// leaves World and a sync adds the heading, Lookup opens the note at its top.
 fn a_missing_heading_ends_with_the_complete_frame() {
-    let mut shell = world("world-entry-links", default_size());
-    let from = flat_entry(
-        &mut shell,
-        "NPCs/Linker.md",
-        "Linker",
-        "splat_type: npc",
-        "[[Trailbook#Ford|Find Ford]]\n",
-    );
+    let (mut shell, from) = world_link("[[Trailbook#Ford|Find Ford]]\n");
     let path = shell.campaign().path.join("Trailbook.md");
     let before = format!("# Trailbook\n\n{}", "On the road.\n\n".repeat(70));
     std::fs::write(&path, &before).unwrap();
     shell.reload_index(None);
     let id = note_id(&mut shell, "Trailbook");
     shell.update_app(|app| app.world_page.press_note(from));
-    let link = shell
-        .text_bounds(|words| words.contains("Find Ford"))
-        .unwrap();
-    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    press_link(&mut shell, "Find Ford");
     assert_eq!(shell.selected_world_note(), Some(id));
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Night crossing");
     shell.click("Timeline");
@@ -8203,17 +8213,21 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
     }
 }
 
-/// One source appears in both groups. Its fourth excerpt leads to the actual paragraph.
-#[test]
-fn expand_mentions_and_open_the_source_line() {
-    let mut shell = world("world-from-other-notes", default_size());
-    let id = flat_entry(
-        &mut shell,
+fn quay(shell: &mut Shell) -> Uuid {
+    flat_entry(
+        shell,
         "Quay.md",
         "Quay",
         "splat_type: location",
         "By the sea.",
-    );
+    )
+}
+
+/// One source appears in both groups. Its fourth excerpt leads to the actual paragraph.
+#[test]
+fn expand_mentions_and_open_the_source_line() {
+    let mut shell = world("world-from-other-notes", default_size());
+    let id = quay(&mut shell);
     let body = format!(
         "[[Quay]] sent a letter.\n\nQuay is near.\n\nQuay is quiet.\n\nQuay is small.\n\n{}Quay has lights.\n\n{}",
         "Beside the road.\n\n".repeat(70),
@@ -8282,13 +8296,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
 
     let mut shell = world_over("world-session-passage", Seed::Campaign, default_size());
-    let id = flat_entry(
-        &mut shell,
-        "Quay.md",
-        "Quay",
-        "splat_type: location",
-        "By the sea.",
-    );
+    let id = quay(&mut shell);
     new_session_on_page(&mut shell, "The crossing");
     let file = session_file(&mut shell);
     let source = crate::world::note_id(&crate::world::indexed_path(&shell.campaign().path, &file));
@@ -8447,22 +8455,14 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
 /// A link to a heading in a rule's closed Source text section does not jump, and opening the
 /// section later shows its start.
 fn a_heading_in_a_closed_section_does_not_jump() {
-    let mut shell = world("world-entry-links", default_size());
-    let from = flat_entry(
-        &mut shell,
-        "NPCs/Linker.md",
-        "Linker",
-        "splat_type: npc",
-        "[[Lantern rule#Ford|Find Ford]]\n",
-    );
+    let (mut shell, from) = world_link("[[Lantern rule#Ford|Find Ford]]\n");
     let target = Uuid::from_u128(0xf0ad);
     let file = shell.campaign().path.join("Lantern rule.md");
     let filler = "Trail conditions.\n\n".repeat(90);
     std::fs::write(&file,format!("---\nsplat_schema: 2\nsplat_id: {target}\nsplat_kind: rule\nsplat_name: Lantern rule\nsplat_reading:\n  title: Lantern rule\n  summary: Rain on the trail.\n---\n\n# Lantern rule\n\n## Source text\n\n{filler}### Ford\n\n{filler}")).unwrap();
     shell.reload_index(Some(target));
     shell.update_app(|app| app.world_page.press_note(from));
-    let link = shell.text_bounds(|s| s.contains("Find Ford")).unwrap();
-    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    press_link(&mut shell, "Find Ford");
     assert_eq!(shell.selected_world_note(), Some(target));
     let before = shell.update(|root, _, _| root.pages.world.jump.scroll(target).offset().y);
     shell.click("Source text");
@@ -8476,14 +8476,7 @@ fn a_heading_in_a_closed_section_does_not_jump() {
 
 /// Links to headings the note lacks, pressed one after another, leave no request.
 fn links_to_missing_headings_end_at_once() {
-    let mut shell = world("world-entry-links", default_size());
-    let from = flat_entry(
-        &mut shell,
-        "NPCs/Linker.md",
-        "Linker",
-        "splat_type: npc",
-        "[[Road Log#Ford|Find ford]]\n",
-    );
+    let (mut shell, from) = world_link("[[Road Log#Ford|Find ford]]\n");
     let dir = shell.campaign().path;
     // Following the first link focuses the destination's opening paragraph.
     // Leave both subsequent links in rendered paragraphs for the mouse.
@@ -8496,22 +8489,16 @@ fn links_to_missing_headings_end_at_once() {
     shell.reload_index(None);
     let id = note_id(&mut shell, "Road Log");
     shell.update_app(|app| app.world_page.press_note(from));
-    let press = |shell: &mut Shell, words: &str| {
-        let link = shell
-            .text_bounds(|s| s.contains(words))
-            .unwrap_or_else(|| panic!("no text {words}"));
-        shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
-    };
     let wanted = |shell: &mut Shell| shell.read(|root| root.pages.world.jump.asked.pending());
     // Road Log has neither heading: each request ends with the note's complete frame.
-    press(&mut shell, "Find ford");
+    press_link(&mut shell, "Find ford");
     assert_eq!(shell.selected_world_note(), Some(id));
     assert_eq!(wanted(&mut shell), None, "Ford");
     assert!(shell.has_text(|words| words.contains("no heading “Ford”")));
-    press(&mut shell, "Find mill");
+    press_link(&mut shell, "Find mill");
     assert_eq!(wanted(&mut shell), None, "Mill");
     assert!(shell.has_text(|words| words.contains("no heading “Mill”")));
-    press(&mut shell, "Other book without heading");
+    press_link(&mut shell, "Other book without heading");
     assert_eq!(wanted(&mut shell), None);
     shell.update_app(|app| app.world_page.press_note(id));
     assert_eq!(wanted(&mut shell), None);
@@ -8591,8 +8578,7 @@ fn a_link_to_the_heading_under_the_caret() {
             .set_offset(gpui::point(px(0.), px(0.)))
     });
     shell.update_app(|app| app.world_page.press_note(from));
-    let link = shell.text_bounds(|s| s.contains("Find camp")).unwrap();
-    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    press_link(&mut shell, "Find camp");
     assert_eq!(shell.selected_world_note(), Some(id));
     let pending = shell.read(|root| root.pages.world.jump.asked.pending());
     let early = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
@@ -8617,14 +8603,7 @@ fn a_link_to_the_heading_under_the_caret() {
 /// A `##` section mark that World draws and an earlier `###` heading of the same name that the
 /// Reader draws, on the note's first show.
 fn a_section_mark_and_a_reader_heading_of_one_name() {
-    let mut shell = world("world-entry-links", default_size());
-    let from = flat_entry(
-        &mut shell,
-        "NPCs/Linker.md",
-        "Linker",
-        "splat_type: npc",
-        "[[Fern#Camp|Find camp]]\n",
-    );
+    let (mut shell, from) = world_link("[[Fern#Camp|Find camp]]\n");
     let to = flat_entry(
         &mut shell,
         "NPCs/Fern.md",
@@ -8639,10 +8618,7 @@ fn a_section_mark_and_a_reader_heading_of_one_name() {
     );
     shell.reload_index(Some(to));
     shell.update_app(|app| app.world_page.press_note(from));
-    let link = shell
-        .text_bounds(|words| words.contains("Find camp"))
-        .unwrap();
-    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    press_link(&mut shell, "Find camp");
     let (offset, top) = shell.update(|root, _, _| {
         let scroll = root.pages.world.jump.scroll(to);
         (scroll.offset().y, scroll.bounds().top())

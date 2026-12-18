@@ -322,7 +322,7 @@ impl Reader {
         // Leave pending words open for the usual conflict check on save.
         if let Some(id) = self.showing
             && let Some(at) = index.position(id)
-            && let Some(fields) = self.inline.drafts.get_mut(&id)
+            && let Some(fields) = self.held.fields.write().inline.drafts.get_mut(&id)
         {
             fields.retain(|draft| {
                 let entry = &index.items[at].entry;
@@ -353,8 +353,9 @@ impl Reader {
                         unchanged(campaign.path.join(&change.path), change.after())
                     }
                     ReaderResult::Reloaded(_, id) => {
-                        let Some((path, expected)) = self
-                            .edits
+                        let mut inputs = self.held.fields.write();
+                        let Some((path, expected)) = inputs
+                            .forms
                             .get(id)
                             .and_then(|draft| draft.reload_file(campaign))
                         else {
@@ -365,7 +366,7 @@ impl Reader {
                         {
                             true
                         } else {
-                            self.edits.remove(id);
+                            inputs.forms.remove(id);
                             false
                         }
                     }
@@ -395,7 +396,7 @@ impl Reader {
 
     /// Title actions and roll table controls use the same permission, also during draft review.
     pub fn can_log(&self, item: &Item, index: &ContentIndex, campaign: &Campaign) -> bool {
-        edit::editable(item, index) && !self.editing(item.entry.id, campaign)
+        edit::editable(item, index) && !self.reviewing(item.entry.id, campaign)
     }
 
     /// The title line's words and actions.
@@ -475,11 +476,11 @@ impl Reader {
             }
             TitleAct::AddToLog => {
                 if let Some(campaign) = campaign.filter(|_| facts.add_log) {
-                    if let Some(open) = self.held.log_fields.get_mut(&(campaign.id, id)) {
+                    if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign.id, id)) {
                         open.field.focus = true;
-                    } else {
-                        self.open_log(campaign.id, id, &item.entry.name, "");
+                        return;
                     }
+                    self.open_log(campaign.id, id, &item.entry.name, "");
                 }
             }
         }
@@ -501,7 +502,9 @@ impl Reader {
             crate::roll_table::TableAct::Log(roll) => {
                 if self
                     .held
-                    .log_fields
+                    .fields
+                    .read()
+                    .logs
                     .get(&(campaign.id, item.entry.id))
                     .is_some_and(|open| {
                         !open.field.words.trim().is_empty()
@@ -749,7 +752,7 @@ impl Reader {
         waker: crate::state_context::Waker,
     ) {
         self.held.renames.step(RenameMove::Press {
-            reader: self.held.number,
+            reader: self.held.fields.number,
             campaign,
             item,
             index,
@@ -773,7 +776,7 @@ impl Reader {
             return None;
         }
         match self.held.renames.step(RenameMove::Frame {
-            reader: self.held.number,
+            reader: self.held.fields.number,
             campaign,
             texts: &self.held.texts,
             others_unsaved,
@@ -817,7 +820,7 @@ impl Reader {
     /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rename_busy(&self) -> bool {
-        !self.hold_rename && self.held.renames.busy_for(self.held.number)
+        !self.hold_rename && self.held.renames.busy_for(self.held.fields.number)
     }
 
     /// Give only the copy named by this choice a new identity.
@@ -962,7 +965,15 @@ impl Reader {
             });
         }
         for &field in InlineField::ALL {
-            let open = reader.is_some_and(|reader| reader.inline.get(entry.id, field).is_some());
+            let open = reader.is_some_and(|reader| {
+                reader
+                    .held
+                    .fields
+                    .read()
+                    .inline
+                    .get(entry.id, field)
+                    .is_some()
+            });
             let key = field.key();
             let unread = field.unread(entry);
             let words = field.read(entry);
@@ -1006,7 +1017,14 @@ impl Reader {
     /// `Change` on a value row: its picker opens, or a text field with its words.
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         let id = item.entry.id;
-        if self.edits.get(&id).is_some_and(|draft| draft.dirty()) {
+        if self
+            .held
+            .fields
+            .read()
+            .forms
+            .get(&id)
+            .is_some_and(|draft| draft.dirty())
+        {
             return;
         }
         if let Some(field) = InlineField::of_key(key) {
@@ -1014,7 +1032,7 @@ impl Reader {
                 return;
             }
             self.picker = None;
-            self.inline.open(item, field);
+            self.held.fields.write().inline.open(item, field);
         } else if unread_field(&item.entry, key).is_none() || self.has_creation(id, key) {
             self.picker = Some(Picker {
                 key,
@@ -1298,6 +1316,9 @@ impl Reader {
         if self.showing != Some(guild) || index.campaign.as_ref() != Some(campaign) {
             return Err(stale.into());
         }
+        if self.reviewing(person, campaign) {
+            return Err(FINISH_FIELD_EDIT.as_str().to_owned());
+        }
         let at = index.position(guild).ok_or(stale)?;
         let group = &index.items[at];
         let member = &index.items[index.position(person).ok_or(stale)?];
@@ -1393,13 +1414,11 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<LogFieldView> {
         let key = (campaign.id, item.entry.id);
-        if !takes_log(item, index)
-            || self.editing(item.entry.id, campaign)
-            || self.edited_elsewhere.contains(&item.entry.id)
-        {
+        if !takes_log(item, index) || self.reviewing(item.entry.id, campaign) {
             return None;
         }
-        let open = self.held.log_fields.get(&key)?;
+        let inputs = self.held.fields.read();
+        let open = inputs.logs.get(&key)?;
         let current = self.current_stamp();
         Some(LogFieldView {
             offer: open.offer.as_ref().map(|next| {
@@ -1421,9 +1440,8 @@ impl Reader {
                         },
                     )
             }),
-            more: self
-                .held
-                .log_fields
+            more: inputs
+                .logs
                 .parked
                 .get(&key)
                 .is_some_and(|lines| !lines.is_empty()),
@@ -1454,7 +1472,7 @@ impl Reader {
 
     /// The Log field took the keyboard and selected its words, as it was asked.
     pub fn log_selected(&mut self, campaign: Uuid, id: Uuid) {
-        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id)) {
+        if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign, id)) {
             open.select = false;
             open.field.focus = false;
         }
@@ -1462,10 +1480,10 @@ impl Reader {
 
     pub fn set_log_words(&mut self, campaign: Uuid, id: Uuid, words: &str) {
         let key = (campaign, id);
-        let Some(open) = self
-            .held
-            .log_fields
-            .get(&key)
+        let mut inputs = self.held.fields.write();
+        let Some(open) = inputs
+            .logs
+            .get_mut(&key)
             .filter(|open| open.offer.is_none())
         else {
             return;
@@ -1475,15 +1493,13 @@ impl Reader {
                 .clone()
                 .unwrap_or_else(|| self.initial_stamp(&open.source))
         });
-        if let Some(open) = self.held.log_fields.get_mut(&key) {
-            words.clone_into(&mut open.field.words);
-            open.stamp = stamp;
-        }
+        words.clone_into(&mut open.field.words);
+        open.stamp = stamp;
     }
 
     pub fn use_current_stamp(&mut self, campaign: Uuid, id: Uuid) {
         let now = self.current_stamp();
-        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id))
+        if let Some(open) = self.held.fields.write().logs.get_mut(&(campaign, id))
             && !matches!(open.source, LogSource::Scene(_))
             && open.stamp.is_some()
         {
@@ -1492,20 +1508,25 @@ impl Reader {
     }
 
     pub fn reconnect_reminder(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
-        let open = self
-            .held
-            .log_fields
-            .get_mut(&(campaign.id, item.entry.id))?;
-        open.source = LogSource::Reminder(open.moved.take()?);
+        {
+            let mut inputs = self.held.fields.write();
+            let open = inputs.logs.get_mut(&(campaign.id, item.entry.id))?;
+            open.source = LogSource::Reminder(open.moved.take()?);
+        }
         self.log_enter(item, campaign)
     }
 
     /// Enter (or `Add`) in the Log field keeps an empty line open for typing.
     pub fn log_enter(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         let key = (campaign.id, item.entry.id);
+        if self.held.fields.pending.reviewing(key) {
+            return None;
+        }
         let words = self
             .held
-            .log_fields
+            .fields
+            .read()
+            .logs
             .get(&key)
             .filter(|open| open.offer.is_none())?
             .field
@@ -1513,10 +1534,10 @@ impl Reader {
             .trim()
             .to_owned();
         if words.is_empty() {
-            self.held.log_fields.get_mut(&key)?.field.focus = true;
+            self.held.fields.write().logs.get_mut(&key)?.field.focus = true;
             return None;
         }
-        let origin = self.held.log_fields.get(&key)?.from;
+        let origin = self.held.fields.read().logs.get(&key)?.from;
         let go = self.add_log_line(campaign, item, &words)?;
         if let Some(show) = origin {
             return Some(Nav::Return {
@@ -1530,7 +1551,7 @@ impl Reader {
     /// Escape and Cancel close only empty lines. Discard keeps the whole composer for Undo.
     pub fn discard_log(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
         let key = (campaign, id);
-        let logs = &mut self.held.log_fields;
+        let logs = &mut self.held.fields.write().logs;
         if logs
             .get(&key)
             .is_some_and(|open| open.field.words == expected)
@@ -1747,7 +1768,10 @@ impl Reader {
                 .find(|gone| gone.id == *id && gone.campaign == campaign.id)
                 .map(|gone| Effect::Copy(gone.words.clone())),
             FooterAct::LostCopy(id) => self
-                .edits
+                .held
+                .fields
+                .read()
+                .forms
                 .get(id)
                 .map(|draft| Effect::Copy(draft.typed().to_owned())),
             FooterAct::TextCopy(id) => self.held.texts.words_of(campaign.id, *id).map(Effect::Copy),
@@ -1778,7 +1802,13 @@ impl Reader {
                 let shown = self.held.results.get_by(&ticket)?;
                 match shown.value() {
                     ReaderResult::InlineDiscarded((_, id), draft)
-                        if self.inline.get(*id, draft.field).is_some()
+                        if self
+                            .held
+                            .fields
+                            .read()
+                            .inline
+                            .get(*id, draft.field)
+                            .is_some()
                             || self.showing != Some(*id) =>
                     {
                         return None;
@@ -1905,7 +1935,7 @@ mod tests {
         let mut reader = Reader::default();
         reader.open_item(item);
         reader.press_change("status", item);
-        assert_eq!(reader.field_words(InlineField::Status), Some(""));
+        assert_eq!(reader.field_words(InlineField::Status).as_deref(), Some(""));
         reader.set_field_text(campaign.id, InlineField::Status, "safe");
         let captured = before.replace(
             "splat_type: npc",
@@ -2038,7 +2068,7 @@ mod tests {
                     (InlineField::Tags, "harbor; ferry"),
                 ];
                 for (key, words) in fields {
-                    assert_eq!(reader.field_words(key), Some(""));
+                    assert_eq!(reader.field_words(key).as_deref(), Some(""));
                     reader.set_field_text(campaign.id, key, words);
                 }
                 reader.press_change("relationships", item);
@@ -2070,7 +2100,7 @@ mod tests {
                 assert!(InlineField::Relationships.read(&saved).is_empty());
                 reader.open_item(item);
                 assert_eq!(
-                    reader.field_words(InlineField::Relationships),
+                    reader.field_words(InlineField::Relationships).as_deref(),
                     Some("Owes [[Gate]]")
                 );
                 reader
@@ -2089,7 +2119,10 @@ mod tests {
                 reader.set_field_text(campaign.id, InlineField::Tags, "harbor;");
                 let due = reader.next_field_save().unwrap();
                 reader.save_fields_due(due, &index, &campaign);
-                assert_eq!(reader.field_words(InlineField::Tags), Some("harbor;"));
+                assert_eq!(
+                    reader.field_words(InlineField::Tags).as_deref(),
+                    Some("harbor;")
+                );
                 assert!(!reader.field_unsaved(InlineField::Tags));
                 let saved =
                     Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
@@ -2127,7 +2160,10 @@ mod tests {
                 .save_field(InlineField::Relationships, item, &index, &campaign)
                 .is_none()
         );
-        assert_eq!(reader.field_words(InlineField::Relationships), Some("Owes"));
+        assert_eq!(
+            reader.field_words(InlineField::Relationships).as_deref(),
+            Some("Owes")
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         reader.discard_inline(campaign.id, guild, InlineField::Relationships, "Owes");
         assert!(reader.field_error(InlineField::Relationships).is_none());
@@ -2218,7 +2254,10 @@ mod tests {
         );
         unchanged();
         lookup.open_item(target);
-        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Captain"));
+        assert_eq!(
+            lookup.field_words(InlineField::Occupation).as_deref(),
+            Some("Captain")
+        );
         lookup.discard_inline(campaign.id, made.id, InlineField::Occupation, "Captain");
         let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
         lookup.open_item(unrelated);
@@ -2287,7 +2326,10 @@ mod tests {
         lookup.press_change("occupation", unrelated);
         lookup.set_field_text(campaign.id, InlineField::Occupation, "Scout");
         assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
-        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
+        assert_eq!(
+            lookup.field_words(InlineField::Occupation).as_deref(),
+            Some("Scout")
+        );
         assert!(!created.exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 
@@ -2344,6 +2386,15 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&member_path).unwrap(), malformed);
         fs::write(&member_path, &member_before).unwrap();
+        lookup.begin_edit(&campaign, &index.items[index.position(member).unwrap()]);
+        assert!(
+            matches!(
+                reader.add_member(guild, member, &index, &campaign),
+                Err(why) if why == FINISH_FIELD_EDIT.as_str()
+            ),
+            "the member review blocks the picker"
+        );
+        lookup.discard_draft(member);
         assert!(matches!(
             reader.add_member(guild, member, &index, &campaign),
             Ok(Nav::Return { changed, show }) if changed == member && show == guild

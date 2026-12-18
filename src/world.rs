@@ -4070,9 +4070,7 @@ pub fn next_order() -> u64 {
     ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
-/// A reader's open `Add to Log` fields, by campaign and note. A change of its keys (a field
-/// opens or closes) takes a new stamp, so the other reader rebuilds its copy of the keys only
-/// then (`Reader::sync_forms`), not on each pass. Typing in a field keeps the stamp.
+/// Active and parked Log entries. Each new line belongs to one composer.
 #[derive(Default)]
 struct LogFields {
     fields: HashMap<LogKey, LogField>,
@@ -4155,10 +4153,47 @@ impl std::ops::Deref for LogFields {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Rebuilds of a reader's copy of the other reader's Log keys, on this thread.
-    pub(crate) static LOG_KEY_SHARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+/// All pending property edits and Log entries in a window. A note can have
+/// independently typed words in two panes. Keep the origin with the words so
+/// a save, checkpoint or discard never consumes the other pane's input.
+#[derive(Clone, Default)]
+struct Pending(std::rc::Rc<std::cell::RefCell<HashMap<u64, Inputs>>>);
+
+#[derive(Default)]
+struct Inputs {
+    inline: inline::Fields,
+    forms: HashMap<Uuid, edit::EditDraft>,
+    logs: LogFields,
+    drawn: Option<LogKey>,
+    visible: Option<LogKey>,
+}
+
+impl Inputs {
+    fn reviewing(&self, (campaign, id): LogKey) -> bool {
+        self.forms
+            .get(&id)
+            .is_some_and(|form| form.campaign == campaign && !form.was_reloaded())
+    }
+}
+
+impl Pending {
+    fn reviewing(&self, key: LogKey) -> bool {
+        self.0.borrow().values().any(|input| input.reviewing(key))
+    }
+
+    fn hidden_review(&self, key: LogKey) -> bool {
+        self.0
+            .borrow()
+            .values()
+            .any(|pane| pane.reviewing(key) && pane.visible != Some(key))
+    }
+
+    fn log_open(&self, key: LogKey) -> bool {
+        self.0
+            .borrow()
+            .values()
+            .any(|input| input.logs.contains_key(&key))
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -4168,6 +4203,43 @@ thread_local! {
     pub static READER_FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The origin stays put through a view reset. It also identifies whose
+/// picker or file rename should receive a delayed reply.
+struct InputSlot {
+    pending: Pending,
+    number: u64,
+}
+
+impl Pending {
+    fn attach(&self) -> InputSlot {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.0.borrow_mut().insert(number, Inputs::default());
+        InputSlot {
+            pending: self.clone(),
+            number,
+        }
+    }
+}
+
+impl InputSlot {
+    fn read(&self) -> std::cell::Ref<'_, Inputs> {
+        std::cell::Ref::map(self.pending.0.borrow(), |all| &all[&self.number])
+    }
+
+    fn write(&self) -> std::cell::RefMut<'_, Inputs> {
+        std::cell::RefMut::map(self.pending.0.borrow_mut(), |all| {
+            all.get_mut(&self.number).expect("registered reader")
+        })
+    }
+}
+
+impl Drop for InputSlot {
+    fn drop(&mut self) {
+        self.pending.0.borrow_mut().remove(&self.number);
+    }
+}
+
 /// Lookup's and the World page's reader, and its controls for the item on show.
 /// What a reader holds for the DM that no reset of the reader may drop: the DM's typed words,
 /// and the results whose end events are their own (`Kept::ENDS`). Lookup's Clear and World's
@@ -4175,9 +4247,6 @@ thread_local! {
 /// `Reader::keep_log_lines`), so a new field here is kept by both at once (review of PR 333).
 /// Each result shows only in its own campaign, so it can outlive a campaign change.
 pub struct Held {
-    /// Each open `Add to Log` field, by its entry and the session it was opened in. Its words
-    /// wait while the reader shows another entry. Recovery keeps the stamp of a done scene.
-    log_fields: LogFields,
     /// The Log lines whose entry is gone, for the footer, until the DM dismisses each.
     gone_log_lines: Vec<GoneLog>,
     /// Log lines the DM dismissed with their typed words, each with its Undo (ruling R3): the
@@ -4187,27 +4256,22 @@ pub struct Held {
     /// The kept results with an Undo, one of each kind (`Slot`), each with its order. A
     /// discarded draft's Undo holds the only copy of its words.
     results: kept::Kept,
-    /// Both handles belong to the window, even when a reader resets.
+    /// These handles belong to the window, even when a reader resets.
     texts: texts::Texts,
     renames: rename_file::Renames,
-    /// This reader's number: the reader that pressed a file rename takes its answer.
-    number: u64,
+    fields: InputSlot,
 }
 
 impl Held {
-    fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
+    fn new(texts: texts::Texts, renames: rename_file::Renames, pending: Pending) -> Self {
         Self {
-            log_fields: LogFields::default(),
+            fields: pending.attach(),
             gone_log_lines: Vec::new(),
             dismissed: design::Results::default(),
             dismissed_rows: Default::default(),
             results: kept::Kept::default(),
             texts,
             renames,
-            number: {
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            },
         }
     }
 }
@@ -4225,9 +4289,6 @@ pub struct Reader {
     /// A shortcut to the last added member's own result, while it still applies.
     linked_member: Option<NoteOwner>,
     focus_text: Option<Uuid>,
-    inline: inline::Fields,
-    /// Pending field conflicts and recovered drafts, by note.
-    edits: edit::EditForms,
     /// A field of the reader that owns Escape (Log, Status or Text) had
     /// the keyboard when the reader last drew (`set_fields_focused`).
     form_focused: bool,
@@ -4286,20 +4347,6 @@ pub struct Reader {
     pub played_id: Option<Uuid>,
     /// The campaign's day on the Timeline's clock, when the clock has one.
     pub day: Option<u64>,
-    /// The entries whose edit form is open in the other reader (Lookup's, or the World
-    /// page's). Their Log field waits too, so Splat never makes its own disk conflict.
-    pub edited_elsewhere: imbl::HashSet<Uuid>,
-    /// The other reader's open Log fields, by campaign and note. An edit form here holds them
-    /// back too, so its save row says so (ruling Q-t): the waiting state is the two readers'.
-    pub logs_elsewhere: std::collections::HashSet<LogKey>,
-    /// The other reader's `LogFields` stamp that `logs_elsewhere` was copied from.
-    logs_elsewhere_from: u64,
-    /// The note whose edit form the other reader drew in its last frame. Its save row explains
-    /// a waiting Log field, so this reader's footer does not say it again.
-    pub form_shown_elsewhere: Option<Uuid>,
-    /// The note whose edit form this reader drew in the last frame (`draft_view`); each frame
-    /// starts with none (`begin_draw`).
-    form_drawn: Option<Uuid>,
     /// Whether the entry on show has prose, for the entry and the index's load: its body is
     /// parsed for it once, not in every frame (layout PR 9b-R1a).
     prose: Option<(Uuid, u64, bool)>,
@@ -4761,18 +4808,16 @@ impl Reader {
         self.held.results.end_superseded();
     }
 
-    fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
+    fn new(texts: texts::Texts, renames: rename_file::Renames, pending: Pending) -> Self {
         Self {
             written_files: Default::default(),
             draft_editor: Default::default(),
             field_checkpoint: Default::default(),
-            held: Held::new(texts, renames),
+            held: Held::new(texts, renames, pending),
             showing: None,
             linked_reminder: None,
             linked_member: None,
             focus_text: None,
-            inline: Default::default(),
-            edits: Default::default(),
             form_focused: false,
             compact: false,
             other_types: Default::default(),
@@ -4802,11 +4847,6 @@ impl Reader {
             played: None,
             played_id: None,
             day: None,
-            edited_elsewhere: Default::default(),
-            logs_elsewhere: Default::default(),
-            logs_elsewhere_from: 0,
-            form_shown_elsewhere: None,
-            form_drawn: None,
             prose: None,
             loop_words: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -4975,7 +5015,7 @@ impl Reader {
     }
 
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        match self.held.log_fields.get(&key) {
+        match self.held.fields.read().logs.get(&key) {
             Some(open) => open
                 .stamp
                 .clone()
@@ -5011,7 +5051,7 @@ impl Reader {
         listing: u64,
         mut link: impl FnMut(Uuid) -> Option<String>,
     ) {
-        let logs = &mut self.held.log_fields;
+        let logs = &mut self.held.fields.write().logs;
         let inputs = (campaign, listing, logs.keys);
         if logs.links_from == Some(inputs) {
             return;
@@ -5070,7 +5110,7 @@ impl Reader {
         };
         next.field.words = words.to_owned();
         next.field.focus = true;
-        let logs = &mut self.held.log_fields;
+        let logs = &mut self.held.fields.write().logs;
         let open = logs.open(key);
         if open.field.words.is_empty() {
             *open = next;
@@ -5087,7 +5127,7 @@ impl Reader {
     }
 
     pub fn choose_log(&mut self, key: LogKey, start: bool) {
-        let logs = &mut self.held.log_fields;
+        let logs = &mut self.held.fields.write().logs;
         if let Some(open) = logs.get_mut(&key)
             && let Some(next) = open.offer.take()
         {
@@ -5100,7 +5140,7 @@ impl Reader {
     }
 
     pub fn next_log(&mut self, key: LogKey) {
-        let logs = &mut self.held.log_fields;
+        let logs = &mut self.held.fields.write().logs;
         if let Some(lines) = logs.parked.get_mut(&key)
             && !lines.is_empty()
         {
@@ -5213,14 +5253,14 @@ impl Reader {
         if self.showing != Some(item.entry.id) {
             self.drop_choice();
             self.kept = None;
-            self.inline.leave(self.showing);
+            self.held.fields.write().inline.leave(self.showing);
             self.showing = Some(item.entry.id);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
             self.resume_inline(&item.entry);
             // Only a form with changes is worth keeping. It opens again where it was left.
-            self.edits.leave_note();
+            self.held.fields.write().leave_note();
             self.picker = None;
             self.place_choices_open = None;
             self.error = None;
@@ -5395,8 +5435,9 @@ impl Reader {
                         let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
                         // The inline field hides the note's value. Compare the very bytes
                         // being patched, even if the index has not seen an outside edit yet.
+                        let inputs = self.held.fields.read();
                         if let Some(draft) = InlineField::of_key(key)
-                            .and_then(|field| self.inline.get(item.entry.id, field))
+                            .and_then(|field| inputs.inline.get(item.entry.id, field))
                             && set.after.is_some()
                             && (set.unread
                                 || draft.was_unread
@@ -5458,7 +5499,13 @@ impl Reader {
         // A timer can save a hidden field while the DM is using another note's
         // picker. Keep its focus, notices and errors with their own operation.
         if let Some(field) = InlineField::of_key(key)
-            && self.inline.get(item.entry.id, field).is_some()
+            && self
+                .held
+                .fields
+                .read()
+                .inline
+                .get(item.entry.id, field)
+                .is_some()
         {
             match result {
                 Ok(Some(change)) => self.record_change(item, campaign, change),
@@ -5468,7 +5515,11 @@ impl Reader {
                     }
                 }
                 Err(reason) => {
-                    self.inline.failed(item.entry.id, field, reason);
+                    self.held
+                        .fields
+                        .write()
+                        .inline
+                        .failed(item.entry.id, field, reason);
                     return None;
                 }
             }
@@ -5509,9 +5560,22 @@ impl Reader {
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
         let key = (campaign.id, item.entry.id);
         let line = self.stamped_line(key, words);
-        let from = self.held.log_fields.get(&key).and_then(|field| field.from);
-        let reminder = match self.held.log_fields.get(&key).map(|field| &field.source) {
-            Some(LogSource::Reminder(reminder)) => Some(reminder),
+        let from = self
+            .held
+            .fields
+            .read()
+            .logs
+            .get(&key)
+            .and_then(|field| field.from);
+        let reminder = match self
+            .held
+            .fields
+            .read()
+            .logs
+            .get(&key)
+            .map(|field| &field.source)
+        {
+            Some(LogSource::Reminder(reminder)) => Some(reminder.clone()),
             _ => None,
         };
         let mut moved = None;
@@ -5523,7 +5587,7 @@ impl Reader {
                         campaign,
                         &item.entry.path,
                         item.entry.id,
-                        |before| match reminder {
+                        |before| match &reminder {
                             Some(reminder) => reminder.record(before, &line).inspect_err(|_| {
                                 moved = reminder.unique(before).filter(|cue| cue != reminder);
                             }),
@@ -5543,7 +5607,7 @@ impl Reader {
             };
             written.change(campaign.id, &item.entry.path, message, kind)
         })();
-        if let Some(open) = self.held.log_fields.get_mut(&key) {
+        if let Some(open) = self.held.fields.write().logs.get_mut(&key) {
             open.moved = moved;
         }
         let go = self.written(result, (item, campaign));
@@ -5551,7 +5615,7 @@ impl Reader {
             if from.is_some() {
                 self.linked_reminder = NoteOwner::of(item, campaign);
             }
-            self.held.log_fields.remove(&key);
+            self.held.fields.write().logs.remove(&key);
         }
         go
     }
@@ -5772,7 +5836,12 @@ impl Reader {
             let name = match shown.value() {
                 ReaderResult::TextDiscarded(discarded) => discarded.name(),
                 ReaderResult::Discarded(id, draft)
-                    if self.edits.can_restore(*id, draft, campaign).is_ok() =>
+                    if self
+                        .held
+                        .fields
+                        .read()
+                        .can_restore(*id, draft, campaign)
+                        .is_ok() =>
                 {
                     &draft.name
                 }
@@ -5879,7 +5948,10 @@ impl Reader {
                 ReaderResult::Reloaded(_, at) => {
                     *at == id
                         && self
-                            .edits
+                            .held
+                            .fields
+                            .read()
+                            .forms
                             .get(at)
                             .is_some_and(edit::EditDraft::was_reloaded)
                 }
@@ -5943,10 +6015,17 @@ impl Reader {
             let shows = match shown.value() {
                 ReaderResult::TextOverwritten(..) => true,
                 ReaderResult::LogDiscarded(key, _) => {
-                    !editing && !self.held.log_fields.contains_key(key)
+                    !editing && !self.held.fields.read().logs.contains_key(key)
                 }
                 ReaderResult::InlineDiscarded(_, draft) => {
-                    !editing && self.inline.get(id, draft.field).is_none()
+                    !editing
+                        && self
+                            .held
+                            .fields
+                            .read()
+                            .inline
+                            .get(id, draft.field)
+                            .is_none()
                 }
                 ReaderResult::LinkDiscarded(..) => !editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
@@ -6014,8 +6093,9 @@ impl Reader {
                     .then_some(())
                     .ok_or_else(|| "Open the original note first.".to_owned()),
                 ReaderResult::Reloaded(_, id) => {
-                    let (path, expected) = self
-                        .edits
+                    let inputs = self.held.fields.read();
+                    let (path, expected) = inputs
+                        .forms
                         .get(id)
                         .and_then(|draft| draft.reload_file(campaign))
                         .ok_or("Open the original note first.")?;
@@ -6023,7 +6103,9 @@ impl Reader {
                     batch::FileState::read(&file, Some(expected.as_bytes()))
                         .verify(batch::Action::Edit(path))
                 }
-                ReaderResult::Discarded(id, draft) => self.edits.can_restore(*id, draft, campaign),
+                ReaderResult::Discarded(id, draft) => {
+                    self.held.fields.read().can_restore(*id, draft, campaign)
+                }
                 ReaderResult::TextReloaded(..) => Ok(()),
                 // Consumed only when it can be made: the words never drop.
                 ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
@@ -6033,11 +6115,11 @@ impl Reader {
         }
         match undone {
             Ok((ReaderResult::LogDiscarded(key, log), ())) => {
-                self.held.log_fields.switch(key, *log);
+                self.held.fields.write().logs.switch(key, *log);
                 None
             }
             Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
-                self.inline.restore(id, draft);
+                self.held.fields.write().inline.restore(id, draft);
                 None
             }
             Ok((ReaderResult::LinkDiscarded((_, id), key, draft), ())) => {
@@ -6049,16 +6131,15 @@ impl Reader {
                 None
             }
             Ok((ReaderResult::Discarded(id, draft), ())) => {
-                self.edits.insert(id, *draft);
+                self.held.fields.write().forms.insert(id, *draft);
                 None
             }
             Ok((ReaderResult::Reloaded(_, id), ())) => {
                 self.error = None;
-                self.inline.leave(Some(id));
+                self.held.fields.write().inline.leave(Some(id));
                 self.picker = None;
-                if let Some(mut draft) = self.edits.remove(&id) {
+                if let Some(draft) = self.held.fields.write().forms.get_mut(&id) {
                     draft.undo_reload();
-                    self.edits.insert(id, draft);
                 }
                 None
             }
@@ -9824,7 +9905,7 @@ mod tests {
             original,
             "pause in play"
         );
-        assert_eq!(reader.field_words(field), Some("captured by"));
+        assert_eq!(reader.field_words(field).as_deref(), Some("captured by"));
         reader.set_field_text(campaign.id, field, "captured by the Iron Factors");
         reader.save_field(field, item, &index, &campaign);
         let changed = original.replace(
@@ -9979,8 +10060,15 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         lookup.open_log(campaign.id, hob, "Hob", "the ropes");
-        lookup.held.log_fields.get_mut(&key).unwrap().field.words =
-            "Told who burned the ropes.".into();
+        lookup
+            .held
+            .fields
+            .write()
+            .logs
+            .get_mut(&key)
+            .unwrap()
+            .field
+            .words = "Told who burned the ropes.".into();
 
         // An edit in Obsidian removes the empty Log while the field holds typed words.
         // The line goes after that edit, in a new Log heading.
@@ -10028,7 +10116,8 @@ mod tests {
         );
         fs::write(&path, &edited).unwrap();
         drafts.restart();
-        lookup = reader();
+        let notes = texts::WorldNotes::default();
+        lookup = notes.reader();
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -10105,7 +10194,7 @@ mod tests {
             format!("{edited}\n## Log\n\n- [[Session 1]]: Told who burned the ropes.\n")
         );
         assert!(
-            !lookup.held.log_fields.contains_key(&key),
+            !lookup.held.fields.read().logs.contains_key(&key),
             "Enter closes the field"
         );
         // Crash between writing the note and retiring its local draft.
@@ -10126,7 +10215,10 @@ mod tests {
             "a recorded outcome cannot return as a draft"
         );
         after.open_item(other);
-        assert_eq!(after.field_words(InlineField::Status), Some("on the run"));
+        assert_eq!(
+            after.field_words(InlineField::Status).as_deref(),
+            Some("on the run")
+        );
         // A deliberate repeat starts from the new file and remains a draft.
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
         after.recover(
@@ -10170,7 +10262,8 @@ mod tests {
 
         // Act A in Lookup, an unrelated act B in the World page's reader, then Undo of A: A's
         // line goes, B's stays.
-        let mut world = reader();
+        let mut world = notes.reader();
+        world.played = lookup.played.clone();
         let oren_before = fs::read_to_string(&oren_path).unwrap();
         world
             .add_log_line(&campaign, other, "Paid the toll.")
@@ -10191,7 +10284,15 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];
         lookup.open_log(campaign.id, hob, "Hob", "");
-        lookup.held.log_fields.get_mut(&key).unwrap().field.words = "Kept.".into();
+        lookup
+            .held
+            .fields
+            .write()
+            .logs
+            .get_mut(&key)
+            .unwrap()
+            .field
+            .words = "Kept.".into();
         let folder = dir.path().join("NPCs");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
         let failed = lookup.add_log_line(&campaign, item, "Kept.");
@@ -10204,55 +10305,41 @@ mod tests {
                 .is_some_and(|error| error.contains("NPCs/Hob.md"))
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
-        assert_eq!(lookup.held.log_fields[&key].field.words, "Kept.");
+        assert_eq!(lookup.held.fields.read().logs[&key].field.words, "Kept.");
 
-        // Round 29 FC10, ruling Q-t: a Log field of Hob open in BOTH readers, and an edit form
-        // of Hob in one of them, with its save row on screen: each pass the shell shares the
-        // readers' state. The one save row says the cause; the other reader's footer does not
-        // repeat it. Then the same with the readers exchanged.
+        // A review in either reader holds back the other's Log. No frame
+        // needs to copy open field lists before the decision is effective.
+        let mut temporary = notes.reader();
+        temporary.begin_edit(&campaign, item);
+        assert!(!lookup.can_log(item, &index, &campaign));
+        assert!(
+            lookup.log_enter(item, &campaign).is_none(),
+            "a queued Add must still wait for review"
+        );
+        assert!(!lookup.editing(hob, &campaign));
+        assert!(!lookup.reviewing(
+            hob,
+            &Campaign::local(Uuid::new_v4(), "Elsewhere", dir.path())
+        ));
+        drop(temporary);
+        assert!(lookup.can_log(item, &index, &campaign));
         world.open_log(campaign.id, hob, "Hob", "");
         lookup.compact = true;
         let at = index.position(hob).unwrap();
         let drawn =
             |mut world: Reader, mut lookup: Reader, form_in_world: bool| -> (Reader, Reader) {
-                {
-                    let form = if form_in_world {
-                        &mut world
-                    } else {
-                        &mut lookup
-                    };
-                    form.begin_edit(&campaign, &index.items[at]);
-                }
-                let mut shares = 0;
-                for pass in 1..=6 {
-                    // The form's save row is on screen this pass (the view's record of it).
-                    let form = if form_in_world {
-                        &mut world
-                    } else {
-                        &mut lookup
-                    };
-                    form.begin_draw();
-                    form.form_drawn = Some(hob);
-                    lookup.sync_forms(&mut world);
-                    // Review of f29ef2c0: unchanged passes copy no Log keys again; a field that
-                    // opens or closes in one reader is the only thing that makes the other copy
-                    // them.
-                    if pass == 3 {
-                        shares = LOG_KEY_SHARES.get();
-                    }
-                }
-                assert_eq!(
-                    LOG_KEY_SHARES.get(),
-                    shares,
-                    "no copy of the Log keys on an unchanged pass"
-                );
                 let (form, other) = if form_in_world {
                     (&mut world, &mut lookup)
                 } else {
                     (&mut lookup, &mut world)
                 };
+                form.begin_edit(&campaign, &index.items[at]);
+                assert!(other.footer_names_log(key));
+                assert!(other.log_view(item, &index, &campaign).is_none());
+                let review = form.draft_view(item, &index, &campaign).unwrap();
+                form.begin_draw();
                 assert!(
-                    form.save_row_names_log(key) && !form.footer_names_log(key),
+                    review.log_waits && !form.footer_names_log(key),
                     "one save row says the cause (form in World: {form_in_world})"
                 );
                 assert!(
@@ -10262,19 +10349,17 @@ mod tests {
                 // The form's save row is no longer drawn (its page is hidden): the other reader's
                 // footer says it, once.
                 form.begin_draw();
-                form.sync_forms(other);
                 assert!(other.footer_names_log(key));
-                form.edits.clear();
+                form.held.fields.write().forms.clear();
                 (world, lookup)
             };
         let (world, lookup) = drawn(world, lookup, true);
         let (mut world, mut lookup) = drawn(world, lookup, false);
         // A Log field in Lookup only, the form in World: World's save row says it too.
-        world.held.log_fields.clear();
+        world.held.fields.write().logs.clear();
         world.begin_edit(&campaign, item);
-        lookup.sync_forms(&mut world);
-        assert!(world.save_row_names_log(key));
-        world.edits.clear();
+        assert!(world.draft_view(item, &index, &campaign).unwrap().log_waits);
+        world.held.fields.write().forms.clear();
 
         // A note that cannot be read, and a note renamed or deleted under the open field: the
         // act names the file and writes nothing.
@@ -10296,20 +10381,20 @@ mod tests {
                 .is_some_and(|error| error.contains("NPCs/Hob.md"))
         );
         assert!(!path.exists());
-        assert_eq!(lookup.held.log_fields[&key].field.words, "Kept.");
+        assert_eq!(lookup.held.fields.read().logs[&key].field.words, "Kept.");
 
         // A done scene's words fill only an empty field: words the DM typed stay, and nothing
         // selects them. Clearing Lookup's search keeps them too.
         lookup.open_log(campaign.id, hob, "Hob", "the ropes");
-        assert_eq!(lookup.held.log_fields[&key].field.words, "Kept.");
+        assert_eq!(lookup.held.fields.read().logs[&key].field.words, "Kept.");
         lookup.clear();
-        assert_eq!(lookup.held.log_fields[&key].field.words, "Kept.");
+        assert_eq!(lookup.held.fields.read().logs[&key].field.words, "Kept.");
         // The app gives the reader the session being played again on each frame.
         lookup.played = Some("[[Session 1]]".into());
         // Each field keeps its own request to select its words.
         lookup.open_log(campaign.id, oren, "Oren", "paid the toll");
-        assert!(!lookup.held.log_fields[&key].select);
-        assert!(lookup.held.log_fields[&(campaign.id, oren)].select);
+        assert!(!lookup.held.fields.read().logs[&key].select);
+        assert!(lookup.held.fields.read().logs[&(campaign.id, oren)].select);
 
         // Typed Log words are unsaved work: the campaign switch's guard and the close warning
         // count them, by the entry's name. An empty field holds nothing to lose.
@@ -10336,7 +10421,14 @@ mod tests {
             lookup.log_view(copy, &index, &other).is_none(),
             "another campaign's reader shows this campaign's typed words"
         );
-        assert!(!lookup.held.log_fields.contains_key(&(other.id, hob)));
+        assert!(
+            !lookup
+                .held
+                .fields
+                .read()
+                .logs
+                .contains_key(&(other.id, hob))
+        );
 
         // Every draft that the guards count has a field in view. A renamed played session
         // does not hide typed words. The session is part of the stamp, not the field’s key.
@@ -10355,9 +10447,10 @@ mod tests {
         // Round 29 P-1 review: the same entry open in World's page and in Lookup, each with its
         // own Log draft. Typing, Add and Cancel change only the chosen draft.
         {
+            let notes = texts::WorldNotes::default();
             let reader = || Reader {
                 played: Some("[[Session 1]]".into()),
-                ..Default::default()
+                ..notes.reader()
             };
             let mut page = reader();
             let mut compact = reader();
@@ -10367,7 +10460,9 @@ mod tests {
                 [page, compact].map(|reader| {
                     reader
                         .held
-                        .log_fields
+                        .fields
+                        .read()
+                        .logs
                         .get(&key)
                         .map(|open| open.field.words.clone())
                 })
@@ -10430,7 +10525,15 @@ mod tests {
         lookup.open_log(campaign.id, hob, "Hob", "");
         // The words keep every byte the DM typed, for Copy text (review round 1 of PR 287).
         let again = "  \"Again.\"\nsecond line\n  ";
-        lookup.held.log_fields.get_mut(&key).unwrap().field.words = again.into();
+        lookup
+            .held
+            .fields
+            .write()
+            .logs
+            .get_mut(&key)
+            .unwrap()
+            .field
+            .words = again.into();
         fs::remove_file(&path).unwrap();
         lookup.forget_gone_log_lines(&ContentIndex::load(&[], Some(&campaign)).unwrap());
         assert_eq!(notices(&mut lookup), 2);

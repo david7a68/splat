@@ -39,7 +39,7 @@ fn active_reader<'a>(
 }
 
 fn editing(root: &SplatRoot, id: Uuid, campaign: &Campaign) -> bool {
-    root.app.world_page.reader.editing(id, campaign) || root.app.lookup.reader.editing(id, campaign)
+    root.app.world_page.reader.reviewing(id, campaign)
 }
 
 /// Re-resolve the placement and the note on a press. A switch of canvas,

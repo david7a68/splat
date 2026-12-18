@@ -1691,9 +1691,7 @@ impl WorldPage {
             .ok_or("Splat cannot find the note for this question. Reload and try again.")?;
         let item = &index.items[at];
         let name = &item.entry.name;
-        if reader.editing(item.entry.id, campaign)
-            || reader.edited_elsewhere.contains(&item.entry.id)
-        {
+        if reader.reviewing(item.entry.id, campaign) {
             return Err(format!("Save or discard your edit of {name} first."));
         }
         if !crate::world::edit::editable_text(item, index) {

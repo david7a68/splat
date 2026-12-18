@@ -3744,8 +3744,9 @@ With changes, Escape leaves the words in place. Discard offers Undo for that fie
 
 Free text saves after two idle seconds or ten seconds from the first edit, whichever comes
 first. During play, keep Status as a local draft until Enter, **Save status** or Ctrl+S commits the
-value and one Log line together. Keep the editor open through a timer save. Each reader keeps a separate draft and
-deadline for each property of each note. A relationship or visibility choice still needs
+value and one Log line together. Keep the editor open through a timer save. The window keeps
+pending edits and reviews for both readers. Each note can have separate words and save deadlines
+for the same property in World and Lookup. A relationship or visibility choice still needs
 an explicit action. Restore unfinished words with their original values so the next save can
 detect an outside change. Only a new edit restarts the timer after recovery. The note's prose
 keeps its own autosave throughout.
