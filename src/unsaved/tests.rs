@@ -1,9 +1,7 @@
 use super::*;
 use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Shell};
-use pages::{
-    lookup::tests::world_entry, run::test_open::open_saved, sessions::tests::new_session_on_page,
-};
+use pages::{run::test_open::open_saved, sessions::tests::new_session_on_page};
 
 const CHANGES: &str = "Save or discard your changes to change campaigns.";
 
@@ -98,7 +96,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             }
         }
         World => {
-            let id = world_entry(shell, "Factions/Reed Ferry.md", "Reed Ferry", "faction", "");
+            let id = shell.world_entry("Factions/Reed Ferry.md", "faction", "");
             shell.show_page(Page::World);
             shell.reload_index(Some(id));
             shell.update_and_notify(|root| root.app.world_page.press_note(id));
@@ -123,7 +121,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             }
         }
         Threads => {
-            let id = world_entry(shell, "NPCs/Ira.md", "Ira", "npc", "");
+            let id = shell.world_entry("NPCs/Ira.md", "npc", "");
             new_session_on_page(shell, "The crossing");
             shell.click("Play session");
             shell.show_page(Page::World);
