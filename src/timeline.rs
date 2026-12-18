@@ -241,10 +241,6 @@ impl EventAct {
         matches!(self.what, Act::Added)
     }
 
-    pub fn is_run_move(&self) -> bool {
-        matches!(self.what, Act::RunMoved)
-    }
-
     pub fn placed_up(&self) -> Option<bool> {
         match self.item.how {
             How::Place { from, to, .. } => Some(to < from),
@@ -1338,14 +1334,17 @@ impl Book {
         undo::changed(self, Self::acts);
     }
 
+    fn current_piece(&mut self, at: usize) -> Piece<Event> {
+        self.story.spell(&self.events, &self.session_links);
+        self.story
+            .piece(at)
+            .expect("the story has each event")
+            .clone()
+    }
+
     /// The DM's act on the event at `at`: change it, and keep the act with its Undo.
     fn act(&mut self, at: usize, what: Act, change: impl FnOnce(&mut Event)) -> Ticket {
-        self.story.spell(&self.events, &self.session_links);
-        let before = self
-            .story
-            .piece(at)
-            .cloned()
-            .expect("the story has each event");
+        let before = self.current_piece(at);
         change(&mut self.events[at]);
         self.touch();
         self.record(at, How::Edit(before), what)
@@ -1353,12 +1352,7 @@ impl Book {
 
     /// Keep an act on the event at `at`, as it is now, in place of its older one.
     fn record(&mut self, at: usize, how: How<Piece<Event>>, what: Act) -> Ticket {
-        self.story.spell(&self.events, &self.session_links);
-        let after = self
-            .story
-            .piece(at)
-            .expect("the story has each event")
-            .clone();
+        let after = self.current_piece(at);
         let label = after.item.label(self.shape().days[at]);
         let owner = self.of_event(&after.item.id);
         if matches!(what, Act::Added) {
@@ -2185,7 +2179,7 @@ impl Book {
     /// story's order. Refused with its reason, and nothing moves, when either event is gone (a
     /// sync removed it) or the event would go after itself.
     pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
-        let Some(index) = self.events.iter().position(|event| event.id == id) else {
+        let Some(index) = self.position(id) else {
             return Err("This event is no longer in the timeline. Nothing moved.");
         };
         let at = match place {
@@ -2194,7 +2188,7 @@ impl Book {
                 return Err("An event cannot go after itself. Nothing moved.");
             }
             Place::After(after) => {
-                let Some(before) = self.events.iter().position(|event| event.id == *after) else {
+                let Some(before) = self.position(after) else {
                     return Err("That event is no longer in the timeline. Nothing moved.");
                 };
                 // Its place once the moved event is out of the list, then one on.
@@ -2236,12 +2230,7 @@ impl Book {
         let Some(at) = self.position(id) else {
             return;
         };
-        self.story.spell(&self.events, &self.session_links);
-        let after = self
-            .story
-            .piece(at)
-            .expect("the story has each event")
-            .clone();
+        let after = self.current_piece(at);
         let label = after.item.label(self.shape().days[at]);
         let owner = self.of_event(id);
         let follows = at.checked_sub(1).map(|at| self.events[at].id.clone());
@@ -3173,85 +3162,38 @@ mod tests {
         };
         let keeps_hp: &[&str] = &["Bridge Ambush"];
         let no_fights: &[&str] = &[];
-        let cases = [
-            ("no saved run", owner, vec![], None, no_fights),
-            ("wrong run ID", owner, vec![wrong_id], None, no_fights),
-            (
-                "Setup",
-                owner,
-                vec![run(Standing::Unfinished, 0, "Setup · Paused")],
-                None,
-                no_fights,
-            ),
-            (
-                "copy in Setup",
-                owner,
-                vec![run(Standing::Unfinished, 0, "Copy 2 · Setup · Paused")],
-                None,
-                no_fights,
-            ),
-            (
-                "outside change in Setup",
-                owner,
-                vec![run(
-                    Standing::Unfinished,
-                    0,
-                    "Changed on disk · Setup · Paused",
-                )],
-                None,
-                no_fights,
-            ),
-            (
-                "paused in owner",
-                owner,
-                vec![paused.clone()],
-                None,
-                keeps_hp,
-            ),
-            (
-                "paused in continued session",
-                continued,
-                vec![paused.clone()],
-                None,
-                keeps_hp,
-            ),
-            (
-                "paused elsewhere",
-                elsewhere,
-                vec![paused.clone()],
-                None,
-                no_fights,
-            ),
-            ("ended", owner, vec![ended.clone()], None, no_fights),
-            ("live only", owner, vec![], Some(running.clone()), keeps_hp),
-            (
-                "live did end",
-                owner,
-                vec![paused],
-                Some(ended.clone()),
-                no_fights,
-            ),
-            (
-                "live resumed",
-                owner,
-                vec![ended.clone()],
-                Some(running),
-                keeps_hp,
-            ),
-            (
-                "live ended with a paused copy",
-                owner,
-                vec![other_copy],
-                Some(ended),
-                keeps_hp,
-            ),
-        ];
-        for (name, session, disk, live, expected) in cases {
+        let check = |name: &str, session, disk, live, expected: &[&str]| {
             let disk = SavedRuns::new(disk);
             let runs = RunsNow::new(live, &disk).as_they_stand();
             let names = fights_that_keep_hp(std::slice::from_ref(&fight), session, &runs);
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             assert_eq!(names.as_slice(), expected, "{name}");
+        };
+        check("no saved run", owner, vec![], None, no_fights);
+        check("wrong run ID", owner, vec![wrong_id], None, no_fights);
+        for label in [
+            "Setup · Paused",
+            "Copy 2 · Setup · Paused",
+            "Changed on disk · Setup · Paused",
+        ] {
+            let setup = run(Standing::Unfinished, 0, label);
+            check(label, owner, vec![setup], None, no_fights);
+        }
+        for (name, session, expected) in [
+            ("paused in owner", owner, keeps_hp),
+            ("paused in continued session", continued, keeps_hp),
+            ("paused elsewhere", elsewhere, no_fights),
+        ] {
+            check(name, session, vec![paused.clone()], None, expected);
+        }
+        check("ended", owner, vec![ended.clone()], None, no_fights);
+        check("live only", owner, vec![], Some(running.clone()), keeps_hp);
+        for (name, saved, live, expected) in [
+            ("live did end", paused, ended.clone(), no_fights),
+            ("live resumed", ended.clone(), running, keeps_hp),
+            ("live ended with a paused copy", other_copy, ended, keeps_hp),
+        ] {
+            check(name, owner, vec![saved], Some(live), expected);
         }
     }
 

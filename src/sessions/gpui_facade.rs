@@ -369,7 +369,7 @@ impl Sessions {
 
     fn copy_action(&self, expected: Uuid, path: &Path) -> BannerAct {
         BannerAct::Separate(crate::sessions::SessionCopy {
-            campaign: self.campaign.as_ref().map(|c| c.id),
+            campaign: self.campaign_id(),
             folder: self.page().root,
             path: path.to_owned(),
             expected,
@@ -1691,11 +1691,7 @@ impl Sessions {
             BannerAct::NoticeDismiss => self.end_notice(),
             BannerAct::Separate(copy) => {
                 let root = self.page().root;
-                match crate::sessions::new_identity(
-                    &root,
-                    self.campaign.as_ref().map(|c| c.id),
-                    &copy,
-                ) {
+                match crate::sessions::new_identity(&root, self.campaign_id(), &copy) {
                     Ok((note, undo)) => {
                         self.separate
                             .record(super::kept::Separate::new(root, note, undo));
@@ -1705,12 +1701,7 @@ impl Sessions {
                 }
             }
             BannerAct::CopyDraft { template, revision } => {
-                let draft = if template {
-                    &self.template_draft
-                } else {
-                    &self.draft
-                };
-                let body = &draft.as_ref()?.body;
+                let body = &self.editor_draft(template)?.body;
                 return (body.revision() == revision).then(|| body.snapshot());
             }
             BannerAct::Draft {
@@ -2144,12 +2135,7 @@ impl Sessions {
 
     /// The version that stopped the save, the local draft and the file's words.
     pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
-        let draft = if template {
-            &self.template_draft
-        } else {
-            &self.draft
-        }
-        .as_ref()?;
+        let draft = self.editor_draft(template)?;
         let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
             return None;
         };
