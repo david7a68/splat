@@ -44,12 +44,12 @@ pub(super) enum NoteDid {
 }
 
 /// `Nothing was put back.`, for `cause`, with `step` first.
-fn refused(cause: Cause, step: Step) -> Refusal {
+pub(super) fn refused(cause: Cause, step: Step) -> Refusal {
     Refusal::new(FailedAct::NothingPutBack, cause, Recovery::First(step))
 }
 
 /// A note's name in an answer: `this fight` when it has none.
-fn name(words: &str) -> Name {
+pub(super) fn name(words: &str) -> Name {
     Name::new(words).unwrap_or(Name::fallback(Fallback::ThisFight))
 }
 

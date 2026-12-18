@@ -596,8 +596,9 @@ impl super::Encounters {
             let path = draft.path.clone();
             let old = self.draft.take();
             self.draft = super::Draft::open(&campaign.path, &path).ok();
-            self.discarded = old;
-            self.stamp_kept(super::KeptResult::Discarded);
+            if let Some(mine) = old {
+                self.keep_discard(super::Discarded::Encounter(Box::new(mine)));
+            }
             self.error = None;
         }
     }

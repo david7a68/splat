@@ -1728,8 +1728,9 @@ impl Encounters {
                 Ok(reopened) => reopened,
                 Err(error) => return self.fail(error),
             };
-            self.discarded_group = self.group_draft.take();
-            self.stamp_kept(super::KeptResult::GroupDiscarded);
+            if let Some(mine) = self.group_draft.take() {
+                self.keep_discard(super::Discarded::Group(Box::new(mine)));
+            }
             self.group_draft = reopened;
             self.error = None;
         }
@@ -1964,10 +1965,8 @@ impl Encounters {
                 Err(e) => self.fail(e),
             }
         }
-        self.discarded_group = Some(draft);
-        // The Session plan's footer shows this store's line (`group_discard_line`).
-        self.stamp_kept(super::KeptResult::GroupDiscarded);
-        self.discarded = None;
+        // The Session plan's footer shows this act's line (`group_discard_line`).
+        self.keep_discard(super::Discarded::Group(Box::new(draft)));
         true
     }
 }
@@ -2260,6 +2259,7 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
+        self.discard_lines(messages, frame, root, false);
         self.choice_line(messages, frame, root);
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
@@ -2571,7 +2571,7 @@ mod tests {
                 .all(|shown| shown.value().of.draft != clean),
             "the clean draft that replaced it shows none"
         );
-        page.undo_discard();
+        page.undo_newest_discard();
         page.record_rows();
         assert!(
             page.rows.get(&owner).is_some(),
@@ -2610,7 +2610,7 @@ mod tests {
             page.rows.get(&owner).is_some(),
             "the discarded draft keeps its result while it waits for Undo discard"
         );
-        assert!(page.undo_kept(super::super::KeptResult::GroupDiscarded, None));
+        page.undo_newest_discard();
         page.record_rows();
         let draft = page.group_draft.as_mut().unwrap();
         assert_eq!(draft.setup.members.len(), 1, "the member is still removed");
@@ -2635,10 +2635,9 @@ mod tests {
                 page.rows.get(&owner).is_some(),
                 "kept while Undo discard can bring its draft back"
             );
-            page.group_draft.as_mut().unwrap().name = "Edited".into();
-            let _ = page.kept_results(false);
-            assert!(page.discarded_group.is_none(), "Undo discard expired");
+            page.edit_group(|group| group.name("Edited"));
             page.poll(&ctx, &campaigns);
+            assert!(page.discards.is_empty(), "Undo discard expired");
             assert!(
                 page.rows.is_empty(),
                 "its draft cannot come back: the result ends, and no entry is left behind"
@@ -3205,25 +3204,20 @@ mod tests {
         assert!(encounters.group_open_in_plan());
     }
 
-    /// A plan group's discard as the page's kept store holds it, and the ticket of its line
+    /// A plan group's discard as the page's store holds it, and the ticket of its line
     /// (`group_discard_line`), as the Session plan's footer gets it.
     fn discard_in_plan(encounters: &mut Encounters) -> design::results::Ticket {
-        encounters.discarded_group = encounters.group_draft.take();
-        encounters.stamp_kept(super::super::KeptResult::GroupDiscarded);
+        let group = encounters.group_draft.take().unwrap();
+        encounters.keep_discard(super::super::Discarded::Group(Box::new(group)));
         discard_ticket(encounters)
     }
 
     /// The ticket of the line of the discard the page's store holds now.
     fn discard_ticket(encounters: &Encounters) -> design::results::Ticket {
-        let root = encounters.active.as_ref().unwrap().path.clone();
-        encounters
-            .kept
-            .get(&super::super::KeptOwner {
-                root,
-                kind: super::super::KeptResult::GroupDiscarded,
-            })
-            .expect("the discard is in the page's store")
-            .ticket_for_caller_test()
+        let root = &encounters.active.as_ref().unwrap().path;
+        let mut discards = encounters.discards.newest_first(root);
+        let shown = discards.next().expect("the discard is in the page's store");
+        shown.ticket_for_caller_test()
     }
 
     #[test]

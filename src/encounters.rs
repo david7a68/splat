@@ -317,6 +317,9 @@ fn note_stem(name: &str) -> Result<String, String> {
     Ok(stem.to_owned())
 }
 
+#[path = "encounters/discards.rs"]
+mod discards;
+use discards::{DiscardAct, Discarded};
 #[path = "encounters/disk.rs"]
 mod disk;
 /// The creature pane, replacement and narrow tabs as plain data, for the GPUI page.
@@ -3533,16 +3536,11 @@ fn row_step(
     }
 }
 
-/// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
-/// owned by the state that holds its data (`discarded`, `discarded_group`) and ends with it
-/// (FI1, FJ4). Its footer order is issued when its action is done
-/// (`stamp_kept`).
+/// A kept result on the Encounters page or in an editor's footer. Each is owned by the state
+/// that holds its data (`discarded_rules`, `made_rule`) and ends with it (FI1, FJ4). Its footer
+/// order is issued when its action is done (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
-    Discarded,
-    GroupDiscarded,
-    /// `<name> draft discarded.` for the creature form (`discarded_creature`), with its Undo.
-    CreatureDiscarded,
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
     /// `Run settings draft discarded.` with its Undo (`discarded_rules`): only Rules and runs
@@ -3567,7 +3565,7 @@ enum RemovalView {
 }
 
 /// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
-/// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
+/// kind's data is held once (`discarded_rules`, `made_rule`, …). A campaign switch hides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KeptOwner {
     root: std::path::PathBuf,
@@ -3824,6 +3822,8 @@ impl RefusedStart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterPress {
     Undo,
+    /// The Undo of a discarded draft (`discards`).
+    UndoDiscard,
     /// The Undo of a removed group or encounter (`removals`).
     UndoRemoval,
     UndoDeletedRun,
@@ -4005,8 +4005,8 @@ pub struct Encounters {
     message: Option<String>,
     /// A save can open a fight or return to the plan. Show its warning across that move.
     pub write_warning: Option<String>,
-    /// The draft `Discard changes` last dropped, for one step of undo.
-    discarded: Option<Draft>,
+    /// Each draft that a Discard set aside, for its Undo (`DiscardAct`).
+    discards: design::results::undo::Undos<DiscardAct>,
     /// The rules draft that Discard set aside; its result is in `kept`
     /// (`KeptResult::RulesDiscarded`), which issued its order at the discard.
     discarded_rules: Option<settings_drafts::RulesDraft>,
@@ -4054,14 +4054,8 @@ pub struct Encounters {
     editor_pane: EditorPane,
     expanded: Option<String>,
     group_draft: Option<GroupDraft>,
-    /// The group draft `Discard changes` last dropped, for one step of undo.
-    discarded_group: Option<GroupDraft>,
-    /// When that discard was made, for the plan's footer order.
     /// A creature made the campaign's own, with its text open beside the roster.
     creature: Option<CreatureEditor>,
-    /// The creature form `Discard creature changes` last closed, whole, for `Undo discard`. The
-    /// form owns it: opening another creature form ends it.
-    discarded_creature: Option<CreatureEditor>,
 
     /// The session the open encounter came from, which its way back returns to. The route ends
     /// when the DM leaves the editor by another way (`end_session_route`).
@@ -4089,14 +4083,12 @@ pub struct Encounters {
     separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
-    kept_seen: Option<(design::memo::Revision, [bool; 9], std::path::PathBuf)>,
+    kept_seen: Option<(design::memo::Revision, [bool; 6], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
-    /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
-    /// but drops the removal data (a deleted run, a removed group or encounter), so those lines
-    /// end; a campaign change also drops the discarded drafts and settings; an edit of a new
-    /// draft drops the discard of its kind (`expire_discards`); a successful Undo takes its data
-    /// back. A campaign switch hides the other campaign's lines (the owner's scope).
+    /// leaves it when its data goes (`kept_results`): a campaign change drops the discarded
+    /// settings and the made note; a successful Undo takes its data back. A campaign switch
+    /// hides the other campaign's lines (the owner's scope).
     kept: design::Results<KeptOwner, KeptMark>,
     package_choices: design::Results<forms::ChoiceOwner, forms::Chosen>,
     /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
@@ -4306,7 +4298,7 @@ impl Encounters {
             difficulty_counts: Default::default(),
             message: None,
             write_warning: None,
-            discarded: None,
+            discards: Default::default(),
             discarded_rules: None,
             settings: Default::default(),
             runs_left: None,
@@ -4326,9 +4318,7 @@ impl Encounters {
             editor_pane: Default::default(),
             expanded: None,
             group_draft: None,
-            discarded_group: None,
             creature: None,
-            discarded_creature: None,
             from_session: None,
             plan_on_save: false,
             saved_for_plan: None,
@@ -5161,7 +5151,6 @@ impl Encounters {
     fn begin_group(&mut self, name: &str) {
         self.clear_notice();
         self.new_named_group(name);
-        self.discarded_group = None;
         self.editor_pane = EditorPane::Add;
     }
     /// Open a group in the plan. `Failed` when it cannot be read (Encounters says why);
@@ -5182,7 +5171,6 @@ impl Encounters {
                     self.search.clear();
                 }
                 self.group_draft = Some(draft);
-                self.discarded_group = None;
                 self.group_in_plan = true;
                 self.editor_pane = EditorPane::Roster;
                 self.expanded = None;
@@ -5198,55 +5186,6 @@ impl Encounters {
     }
     pub fn group_open_in_plan(&self) -> bool {
         self.group_in_plan && self.group_draft.is_some()
-    }
-    /// A new group started in the plan was discarded there, and can come back.
-    pub fn group_discarded_in_plan(&self) -> bool {
-        // The plan shows it again, so an encounter draft left open cannot hide it there.
-        self.group_in_plan && self.group_draft.is_none() && self.discarded_group.is_some()
-    }
-    /// The discard the plan shows, as the line of this page's kept store: the store's own
-    /// words, Undo and ticket, so the Session plan's footer orders it by the order the store
-    /// issued at the discard and its press reaches only that entry
-    /// (`undo_group_discard_in_plan`). Its id is `()`: the plan maps it to its own press.
-    pub fn group_discard_line<'f>(
-        &self,
-        frame: &'f design::outcome::PaneFrame,
-    ) -> Option<design::outcome::KeptLine<'f, ()>> {
-        if !self.group_discarded_in_plan() {
-            return None;
-        }
-        let root = self.active.as_ref()?.path.clone();
-        self.kept
-            .get(&KeptOwner {
-                root,
-                kind: KeptResult::GroupDiscarded,
-            })
-            .map(|shown| {
-                shown.outcome(frame, |_| {
-                    let draft = self.discarded_group.as_ref();
-                    discard_outcome(
-                        draft.map_or_else(String::new, GroupDraft::name),
-                        draft.is_some_and(GroupDraft::file_gone),
-                        (),
-                    )
-                })
-            })
-    }
-    /// The plan footer's `Undo discard` of the line `group_discard_line` made, by its ticket: a
-    /// discard replaced or ended since is gone, and nothing changes.
-    pub fn undo_group_discard_in_plan(&mut self, ticket: design::results::Ticket) {
-        let mut kept = std::mem::take(&mut self.kept);
-        let _ = kept.undo_by(ticket, |mark| {
-            if mark.0.kind == KeptResult::GroupDiscarded && self.group_discarded_in_plan() {
-                self.group_draft = self.discarded_group.take();
-                self.message = None;
-                self.error = None;
-                Ok(())
-            } else {
-                Err(())
-            }
-        });
-        self.kept = kept;
     }
     /// The groups a session's plan can offer and link: those for any encounter. A group that
     /// belongs to one encounter comes with that encounter.
@@ -5788,12 +5727,11 @@ impl Encounters {
         self.creature = None;
         self.set_history_read(None);
 
-        // A discarded draft belongs to its campaign. Undo must not save it into another.
+        // A discarded rules draft belongs to its campaign: Undo must not save it into another (a
+        // discarded draft's act is the campaign's by its scope).
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
             self.recent_creatures.clear();
             self.write_warning = None;
-            self.discarded = None;
-            self.discarded_group = None;
             self.discarded_rules = None;
             self.made_rule = None;
             self.rules_saved = None;
@@ -6102,7 +6040,8 @@ impl Encounters {
     /// last one's `Undo discard` ends.
     fn open_creature_form(&mut self, form: CreatureEditor) {
         self.creature = Some(form);
-        self.discarded_creature = None;
+        let creature = |act: &DiscardAct| act.of.kind == discards::Kind::Creature;
+        self.discards.end_where(creature);
         self.editor_pane = EditorPane::Add;
     }
 
@@ -6298,7 +6237,7 @@ impl Encounters {
                             draft.add(id, false);
                         });
                     }
-                    design::results::undo::changed(self, Self::rows);
+                    self.drafts_changed();
                 }
                 self.creature = None;
                 self.focus_search = true;
@@ -6352,8 +6291,7 @@ impl Encounters {
                 // `Undo discard`: a made-up creature or a copy before its first Save has
                 // nowhere else to come back from.
                 if let Some(form) = self.creature.take().filter(CreatureEditor::dirty) {
-                    self.discarded_creature = Some(form);
-                    self.stamp_kept(KeptResult::CreatureDiscarded);
+                    self.keep_discard(Discarded::Creature(Box::new(form)));
                 }
                 self.clear_creature_block();
                 self.focus_search = true;
@@ -6639,26 +6577,8 @@ impl Encounters {
             self.error = None;
         }
         self.validated = None;
-        self.discarded = Some(draft);
-        self.discarded_group = None;
-        self.stamp_kept(KeptResult::Discarded);
+        self.keep_discard(Discarded::Encounter(Box::new(draft)));
         true
-    }
-    /// The undo of `discard_draft`.
-    fn undo_discard(&mut self) {
-        self.draft = self.discarded.take();
-        self.message = None;
-        self.error = None;
-    }
-    /// A discard's result ends when the draft of its kind has changes again: a creature's
-    /// changes and a group's are not this encounter's, and leave its undo alone.
-    fn expire_discards(&mut self) {
-        if self.draft.as_ref().is_some_and(Draft::dirty) {
-            self.discarded = None;
-        }
-        if self.group_draft.as_ref().is_some_and(GroupDraft::dirty) {
-            self.discarded_group = None;
-        }
     }
 
     /// A kept result of `kind` was just made: it is now the newest.
@@ -6682,7 +6602,6 @@ impl Encounters {
     /// of its own kind. A result whose data was dropped (a new draft, a save, another removal)
     /// leaves the store here: its owner changed.
     fn kept_results(&mut self, page: bool) -> Vec<KeptResult> {
-        self.expire_discards();
         // Every kind with whether its data is still held, and whether this view shows it.
         let folder = |kind| {
             (
@@ -6692,21 +6611,6 @@ impl Encounters {
             )
         };
         let alive = [
-            (
-                KeptResult::Discarded,
-                self.discarded.is_some(),
-                self.encounter_undo_ready(),
-            ),
-            (
-                KeptResult::GroupDiscarded,
-                self.discarded_group.is_some(),
-                self.group_undo_ready(),
-            ),
-            (
-                KeptResult::CreatureDiscarded,
-                self.discarded_creature.is_some(),
-                !page && self.creature_undo_ready(),
-            ),
             (KeptResult::Saved, self.message.is_some(), page),
             // Only Rules and runs shows it (`run_settings`).
             (
@@ -6777,22 +6681,7 @@ impl Encounters {
     )]
     fn kept_outcome(&self, kind: KeptResult) -> design::outcome::KeptOutcome<FooterPress> {
         use design::outcome::{Said, Sentence};
-        let discard = |name, gone| discard_outcome(name, gone, FooterPress::Undo);
         match kind {
-            KeptResult::Discarded => self.discarded.as_ref().map_or_else(
-                || discard(String::new(), false),
-                |draft| discard(draft.name.clone(), draft.recovery.file_gone()),
-            ),
-            KeptResult::GroupDiscarded => self.discarded_group.as_ref().map_or_else(
-                || discard(String::new(), false),
-                |draft| discard(draft.name(), draft.file_gone()),
-            ),
-            KeptResult::CreatureDiscarded => discard(
-                self.discarded_creature
-                    .as_ref()
-                    .map_or_else(String::new, CreatureEditor::shown_name),
-                false,
-            ),
             KeptResult::Saved => Said::new(
                 self.message
                     .as_deref()
@@ -6845,6 +6734,7 @@ impl Encounters {
             messages.kept(line);
         }
         if let Some(root) = &self.active {
+            self.discard_lines(messages, frame, &root.path, true);
             self.removal_lines(messages, frame, &root.path, RemovalView::List);
         }
         if let Some(error) = self.error_text() {
@@ -6911,6 +6801,7 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
+        self.discard_lines(messages, frame, root, false);
         let id = self.draft.as_ref().map(|draft| Removal(draft.id));
         self.removal_lines(messages, frame, root, RemovalView::Editor(id));
         self.choice_line(messages, frame, root);
@@ -6984,6 +6875,7 @@ impl Encounters {
         };
         match press.id {
             FooterPress::Undo => self.undo_by_ticket(ticket, Some((active, modules))),
+            FooterPress::UndoDiscard => self.undo_discard(&ticket),
             FooterPress::UndoDeletedRun => match self.deleted_run.undo(ticket) {
                 Ok(()) => {
                     self.error = None;
@@ -7146,49 +7038,7 @@ impl Encounters {
                 None => false,
             },
             KeptResult::FolderDiscarded(kind) => self.settings.folder_mut(kind).undo_discard(),
-            KeptResult::Discarded => {
-                self.undo_discard();
-                true
-            }
-            KeptResult::GroupDiscarded => {
-                self.group_draft = self.discarded_group.take();
-                self.message = None;
-                self.error = None;
-                true
-            }
-            KeptResult::CreatureDiscarded => {
-                if !self.creature_undo_ready() {
-                    return false;
-                }
-                if self.creature_dirty() {
-                    self.fail(BLOCKED_BY_CREATURE.to_owned());
-                    return false;
-                }
-                let Some(editor) = self.discarded_creature.take() else {
-                    return false;
-                };
-                self.creature = Some(editor);
-                self.editor_pane = EditorPane::Add;
-                self.error = None;
-                true
-            }
         }
-    }
-
-    fn encounter_undo_ready(&self) -> bool {
-        self.discarded.is_some() && self.group_draft.is_none()
-    }
-
-    fn group_undo_ready(&self) -> bool {
-        self.discarded_group.is_some() && self.draft.is_none()
-    }
-
-    fn creature_undo_ready(&self) -> bool {
-        self.draft.as_ref().is_some_and(|draft| {
-            self.discarded_creature
-                .as_ref()
-                .is_some_and(|form| form.copy.as_ref().is_none_or(|copy| copy.belongs_to(draft)))
-        })
     }
 
     pub fn clear_notice(&mut self) {}
@@ -9195,7 +9045,7 @@ mod tests {
             "refusal-check-discard"
         );
         // Undo: the draft comes back and its reason with it.
-        encounters.undo_discard();
+        encounters.undo_newest_discard();
         let _ = encounters.editor_frame(&active);
         assert!(shows(&encounters, two), "refusal-check-undo");
         // A check that passes clears the stored refusal.
@@ -9277,19 +9127,40 @@ mod tests {
         }
     }
 
+    /// The kinds of the discards the active campaign shows, newest first, each with whether
+    /// its Undo waits now.
+    fn discard_kinds(page: &Encounters) -> Vec<(discards::Kind, bool)> {
+        use crate::design::results::undo::Act;
+        let root = &page.active.as_ref().unwrap().path;
+        let acts = page.discards.newest_first(root).map(|shown| shown.value());
+        acts.map(|act| (act.of.kind, act.waits(page).is_some()))
+            .collect()
+    }
+
     #[test]
     fn undo_discard_stays_in_its_campaign() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (first, second) = (campaign(a.path()), campaign(b.path()));
         let mut encounters = Encounters {
-            discarded: Some(Draft::new()),
             active: Some(first.clone()),
             ..Default::default()
         };
-        encounters.reload(first);
-        assert!(encounters.discarded.is_some(), "a refresh keeps the undo");
+        encounters.keep_discard(Discarded::Encounter(Box::new(Draft::new())));
+        let undo = [(discards::Kind::Encounter, false)];
+        encounters.reload(first.clone());
+        assert_eq!(discard_kinds(&encounters), undo, "a refresh keeps the undo");
         encounters.reload(second);
-        assert!(encounters.discarded.is_none(), "another campaign drops it");
+        assert_eq!(
+            discard_kinds(&encounters),
+            [],
+            "another campaign does not show it"
+        );
+        encounters.reload(first);
+        assert_eq!(
+            discard_kinds(&encounters),
+            undo,
+            "its campaign shows it again"
+        );
     }
 
     /// Older notes do not change, and a note says so only when the DM turned this on.
@@ -9303,17 +9174,33 @@ mod tests {
         let read: Setup = serde_yaml_ng::from_str(&written).unwrap();
         assert!(read.repeatable);
     }
-    /// Typing in a new group must not cost the DM the undo of an encounter they discarded.
+    /// Typing in a new group must not cost the DM the undo of an encounter they discarded, and
+    /// a discard of one draft leaves another's (survey E3).
     #[test]
     fn a_dirty_draft_of_the_other_kind_does_not_end_an_undo() {
+        use discards::Kind::{Encounter, Group};
+        let (_dir, active) = temp_campaign(campaign);
         let mut encounters = Encounters {
-            discarded: Some(Draft::new()),
+            active: Some(active.clone()),
             group_draft: Some(GroupDraft::new()),
             ..Default::default()
         };
+        encounters.keep_discard(Discarded::Encounter(Box::new(Draft::new())));
         assert!(encounters.draft_dirty());
-        encounters.expire_discards();
-        assert!(encounters.discarded.is_some());
+        encounters.drafts_changed();
+        assert_eq!(discard_kinds(&encounters), [(Encounter, true)]);
+        encounters.discard_group_draft(&active);
+        encounters.draft = Some(Draft::new());
+        encounters.discard_draft(&active);
+        let kinds: Vec<_> = discard_kinds(&encounters)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [Encounter, Group, Encounter],
+            "each discard keeps its Undo"
+        );
     }
 
     /// Reload is how the DM takes a change made outside Splat. Keeping the old value would
@@ -9541,26 +9428,37 @@ mod tests {
     fn undo_discard_waits_while_the_other_kind_of_draft_is_open() {
         let (_dir, active) = temp_campaign(campaign);
         let ctx = StateContext::new();
+        use discards::Kind::{Encounter, Group};
         let mut encounters = Encounters {
-            discarded: Some(Draft::new()),
+            active: Some(active.clone()),
             group_draft: Some(GroupDraft::new()),
             ..Default::default()
         };
+        encounters.keep_discard(Discarded::Encounter(Box::new(Draft::new())));
         // A repeated Discard from the closed editor cannot close the other editor or lose Undo.
         assert!(!encounters.editor_head_act(&ctx, &active, &[], model::HeadAct::Discard));
-        assert!(!encounters.encounter_undo_ready());
+        assert_eq!(discard_kinds(&encounters), [(Encounter, true)]);
         encounters.group_draft = None;
-        assert!(encounters.encounter_undo_ready(), "back at the list");
+        assert_eq!(
+            discard_kinds(&encounters),
+            [(Encounter, false)],
+            "back at the list"
+        );
 
         let mut encounters = Encounters {
-            discarded_group: Some(GroupDraft::new()),
+            active: Some(active.clone()),
             draft: Some(Draft::new()),
             ..Default::default()
         };
+        encounters.keep_discard(Discarded::Group(Box::new(GroupDraft::new())));
         assert!(!encounters.group_head_act(&ctx, &active, &[], model::HeadAct::Discard));
-        assert!(!encounters.group_undo_ready());
+        assert_eq!(discard_kinds(&encounters), [(Group, true)]);
         encounters.draft = None;
-        assert!(encounters.group_undo_ready(), "back at the list");
+        assert_eq!(
+            discard_kinds(&encounters),
+            [(Group, false)],
+            "back at the list"
+        );
     }
     use splat_content_ui::test_support::{temp_campaign, with_document};
 
@@ -10941,7 +10839,7 @@ mod tests {
             .as_ref()
             .expect("Undo remove gives the draft back");
         assert_eq!(back.body.as_str(), "My later words");
-        assert!(editor.discarded.is_none());
+        assert!(editor.discards.is_empty());
         assert!(!path.exists(), "nothing was written");
     }
 

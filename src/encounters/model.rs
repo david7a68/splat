@@ -2101,7 +2101,7 @@ impl Encounters {
         if let Some(draft) = self.draft.as_mut() {
             edit(&mut DraftEdit(draft, self.snapshot.as_ref()));
             draft.keep_sides();
-            design::results::undo::changed(self, Self::rows);
+            self.drafts_changed();
         }
     }
 

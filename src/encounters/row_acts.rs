@@ -476,7 +476,7 @@ impl Encounters {
                 });
             }
         }
-        undo::changed(self, Self::rows);
+        self.drafts_changed();
     }
 
     /// The acts of the drafts in `drafts` (each draft's key, with its group's name for a
@@ -557,6 +557,13 @@ impl Encounters {
     /// end. It runs only after a key was dropped or a group changed (`poll`).
     pub(super) fn end_dead_rows(&mut self) {
         self.rows.end_where(|act| !act.watch.alive());
+        self.drafts_changed();
+    }
+
+    /// A draft changed (an act on it, an edit of its fields, a group's revision): each row act
+    /// and each discard that no longer stands ends.
+    pub(super) fn drafts_changed(&mut self) {
         undo::changed(self, Self::rows);
+        undo::changed(self, Self::discards);
     }
 }
