@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -105,6 +109,10 @@ fn resolve_folder(path: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 impl UserData {
+    pub(crate) fn by_id(&self) -> HashMap<Uuid, &Campaign> {
+        self.campaigns.iter().map(|c| (c.id, c)).collect()
+    }
+
     /// Name and link changes belong to the manifest alone. A save of either
     /// leaves even the hand formatting of the local settings file alone.
     pub(crate) fn same_settings(&self, other: &Self) -> bool {
