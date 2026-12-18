@@ -306,10 +306,9 @@ Runs save as JSON. If the run file has changed on disk, choose **Replace the
 file with this fight** or **Save as a new file**. The new copy keeps your changes
 without replacing the disk version. Undo and Redo put back the run file as it
 was, with any fields another tool added, unless you changed the run since in a
-way that is not a step. Undo usually survives close and restart; after a
-restart, Undo writes the run as Splat saves it.
-If old steps cannot be read, the run still opens and tells you that Undo
-starts again from there.
+way that is not a step. Undo keeps up to 100 steps, with Redo, while the run
+is open. They end when you close the run or Splat; the fight itself stays
+saved.
 
 For NPC initiative, choose identical NPC groups, individual rolls, one
 group per side, or the encounter's initiative groups. **Roll NPC initiative**

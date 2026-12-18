@@ -4,6 +4,7 @@
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::{
     Command, Fight, FocusTarget, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
+    UNDO_NOT_KEPT,
 };
 use crate::{
     combat_sync::SyncState,
@@ -953,20 +954,10 @@ impl Run {
             self.fight
                 .undo_boundary()
                 .unwrap_or("Nothing to undo since the sheets changed")
-        } else if let Some(reason) = self.fight.no_saved_undo() {
-            reason
+        } else if self.reopened {
+            UNDO_NOT_KEPT
         } else {
             "Nothing to undo"
-        }
-    }
-
-    /// The words beside an empty Undo, before any fitting. While the unread-steps warning
-    /// shows, it says the cause, so the header says only `Nothing to undo` (AI3).
-    pub fn empty_undo_words(&self) -> &str {
-        if self.fight.undo_unread() {
-            "Nothing to undo"
-        } else {
-            self.empty_undo_reason()
         }
     }
 
@@ -1125,13 +1116,6 @@ impl Run {
                     RunPress::DismissRefusal,
                 )),
             );
-        }
-        // Said once: the Log keeps the line, and the next save leaves the steps out.
-        if !disk && self.fight.undo_unread() {
-            messages.outcome(FaultMessage::new(&RunFault::UndoUnread).choice(Choice::new(
-                MessageChoice::Dismiss(Lost::Nothing),
-                RunPress::DismissUnread,
-            )));
         }
         if setup
             && let Some(words) = self.carry_missing()
@@ -2326,7 +2310,6 @@ pub enum RunPress {
     /// Dismiss of a refused Continue fight or Undo of the ending.
     DismissRefusal,
     ToPackages,
-    DismissUnread,
     UseSaved,
     UseSheets,
 }
@@ -2337,8 +2320,6 @@ enum RunFault {
     DiskConflict(design::outcome::Sentence),
     /// The run's own error (a write, a stat block that cannot be read), in its own words.
     Error(design::outcome::Sentence),
-    /// The saved Undo steps could not be read.
-    UndoUnread,
     /// Party HP that a carry-over could not bring.
     Carry(design::outcome::Sentence),
     /// A refused Continue fight or Undo of the ending (#507): its tone is its diagnosis's.
@@ -2351,7 +2332,7 @@ impl design::outcome::Fault for RunFault {
         match self {
             Self::DiskConflict(_) => Severity::NotSaved,
             Self::Error(_) => Severity::CannotRead,
-            Self::UndoUnread | Self::Carry(_) => Severity::NeedsFixing,
+            Self::Carry(_) => Severity::NeedsFixing,
             Self::Refused(refusal) => match refusal.tone() {
                 design::Tone::Error => Severity::CannotRead,
                 _ => Severity::NeedsFixing,
@@ -2362,9 +2343,6 @@ impl design::outcome::Fault for RunFault {
         match self {
             Self::DiskConflict(words) | Self::Error(words) | Self::Carry(words) => words.clone(),
             Self::Refused(refusal) => refusal.words(),
-            Self::UndoUnread => crate::sentence!(
-                "Splat could not read this run’s saved Undo steps, so Undo starts again from here. No turn, HP or condition was lost."
-            ),
         }
     }
 }

@@ -3703,7 +3703,6 @@ fn run_folder_defect() {
     });
     let mut foreign = splat_campaign::encounter_run::read_saved(&path, campaign.id).unwrap();
     foreign.campaign = uuid::Uuid::new_v4();
-    foreign.undo = None;
     let bytes = serde_json::to_vec(&foreign).unwrap();
     for n in 0..1999 {
         splat_campaign::file_batch::outside::write(

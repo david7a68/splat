@@ -49,10 +49,6 @@ impl Run {
                 self.page.request_packages();
                 None
             }
-            RunPress::DismissUnread => {
-                self.fight.dismiss_unread();
-                None
-            }
             RunPress::UseSaved => {
                 if let Err(error) = self.use_saved_hp() {
                     self.error = Some(error);
