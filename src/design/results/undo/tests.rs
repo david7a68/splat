@@ -37,37 +37,25 @@ enum Move {
 fn model<W: World>(mut world: W) {
     use Move::*;
     let table = [
-        (Record("a", "two"), ["open", "ended"], ["two", "one"]),
-        (Record("b", "two"), ["open", "open"], ["two", "two"]),
+        (Record("a", "two"), "open ended", "two one"),
+        (Record("b", "two"), "open open", "two two"),
         // A press also ends another act that no longer stands, and leaves its words.
-        (Edit("b", "other"), ["open", "open"], ["two", "other"]),
-        (Press(0, "done"), ["ended", "ended"], ["one", "other"]),
-        (Record("a", "two"), ["open", "ended"], ["two", "other"]),
-        (
-            Edit("a", "by hand"),
-            ["open", "ended"],
-            ["by hand", "other"],
-        ),
-        (
-            Press(2, "refused"),
-            ["refused", "ended"],
-            ["by hand", "other"],
-        ),
+        (Edit("b", "other"), "open open", "two other"),
+        (Press(0, "done"), "ended ended", "one other"),
+        (Record("a", "two"), "open ended", "two other"),
+        (Edit("a", "hand"), "open ended", "hand other"),
+        (Press(2, "refused"), "refused ended", "hand other"),
         // The answer outlives a change, and a stale ticket reaches nothing.
-        (Told("b", "else"), ["refused", "ended"], ["by hand", "else"]),
-        (Press(0, "gone"), ["refused", "ended"], ["by hand", "else"]),
+        (Told("b", "else"), "refused ended", "hand else"),
+        (Press(0, "gone"), "refused ended", "hand else"),
         // The next act on the object ends the answer, and the act that no longer stands.
-        (Answered, ["ended", "ended"], ["by hand", "else"]),
-        (Record("a", "three"), ["open", "ended"], ["three", "else"]),
+        (Answered, "ended ended", "hand else"),
+        (Record("a", "three"), "open ended", "three else"),
         // A change of another object leaves the act; a change of its own ends it.
-        (Told("b", "other"), ["open", "ended"], ["three", "other"]),
-        (
-            Told("a", "by hand"),
-            ["ended", "ended"],
-            ["by hand", "other"],
-        ),
-        (Record("a", "four"), ["open", "ended"], ["four", "other"]),
-        (End, ["ended", "ended"], ["four", "other"]),
+        (Told("b", "other"), "open ended", "three other"),
+        (Told("a", "hand"), "ended ended", "hand other"),
+        (Record("a", "four"), "open ended", "four other"),
+        (End, "ended ended", "four other"),
     ];
     let mut tickets = Vec::new();
     for (step, states, words) in table {
@@ -97,9 +85,9 @@ fn model<W: World>(mut world: W) {
             Some(shown) if shown.refusal().is_some() => "refused",
             Some(_) => "open",
         };
-        let now = [state("a"), state("b")];
-        let said = [world.words("a"), world.words("b")];
-        assert_eq!((now, said), (states, words.map(str::to_owned)), "{step:?}");
+        let now = format!("{} {}", state("a"), state("b"));
+        let said = format!("{} {}", world.words("a"), world.words("b"));
+        assert_eq!((now.as_str(), said.as_str()), (states, words), "{step:?}");
     }
 }
 
