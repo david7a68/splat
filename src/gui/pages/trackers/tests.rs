@@ -236,8 +236,7 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.expect_bounds("Lookup (open)", "the rail switched to Lookup");
     shell.click("id:nav-lookup");
     assert!(!shell.lookup_open());
-    shell.click("id:nav-trackers");
-    shell.click("id:nav-trackers");
+    shell.click_through(&["id:nav-trackers", "id:nav-trackers"]);
     assert!(!shell.trackers_open());
     // Opening Trackers gives it the keyboard. A closed panel always opens
     // on Lookup with Ctrl+K, even when it last showed Trackers.
@@ -279,12 +278,12 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.capture("trackers__00-no-house-rules__1200x800");
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
     shell.update_app(|app| app.set_campaign_tab(crate::CampaignTab::RunSettings));
-    let make_in_rules = format!("id:run-make-rule-{}", campaign_id(&mut shell));
+    let make_in_rules = format!("id:run-make-rule-{}", shell.campaign().id);
     shell.expect_bounds(&make_in_rules, "Rules and runs offers the same step");
     // The press makes the note with its example tracker and puts it in play, and writes
     // nothing else: the initiative choice and its rule file keep their bytes. Rules and runs
     // shows the result with its Undo.
-    let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let root = shell.campaign().path;
     let initiative = root.join("Rules/Encounter Initiative.md");
     let read = |path: &std::path::Path| fs::read(path).ok();
     let (initiative_before, manifest_before) = (read(&initiative), read(&root.join("Campaign.md")));
@@ -429,10 +428,6 @@ fn edit_the_new_rule_and_return_to_trackers() {
     shell.expect_unclipped("Help a stranger");
 }
 
-fn campaign_id(shell: &mut Shell) -> uuid::Uuid {
-    shell.read(|root| root.app.campaigns.active_campaign().unwrap().id)
-}
-
 /// T19.2: a quick action is one press and its result has `Undo: <label>`; a press that passes a
 /// mark raises a Due row; `Done` ends it; an action that asks takes a typed amount on Enter, and
 /// Escape ends the amount without closing Lookup.
@@ -546,8 +541,7 @@ fn quick_actions_notices_and_amounts() {
         "Enter keeps the action's place: {before:?} then {after:?}"
     );
     // Escape ends a typed amount, not Lookup.
-    shell.click("Fight minute…");
-    shell.type_text("5");
+    shell.type_in("Fight minute…", "5");
     shell.click("Find a tracker");
     assert_eq!(
         shell.read_app(|app| app.trackers.test_typed().map(str::to_owned)),
@@ -675,8 +669,7 @@ fn quick_actions_notices_and_amounts() {
         before,
         "an older value undoes its own event first"
     );
-    shell.click("Undo: Crowd Favor change");
-    shell.click("Undo: Enter room");
+    shell.click_through(&["Undo: Crowd Favor change", "Undo: Enter room"]);
 
     // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
     // are taken: three notices are due.
@@ -725,13 +718,7 @@ fn quick_actions_notices_and_amounts() {
 
     // The day marks: the month ends every 30 days from Day 2; Day 1, then 61 days on the road. Done
     // ends Day 32, and the road's Undo takes Day 62's row away.
-    let note = shell.read_app(|app| {
-        app.campaigns
-            .active_campaign()
-            .unwrap()
-            .path
-            .join("Tournament.md")
-    });
+    let note = shell.campaign().path.join("Tournament.md");
     let text = fs::read_to_string(&note).unwrap();
     fs::write(
         &note,
@@ -842,7 +829,7 @@ fn quick_actions_notices_and_amounts() {
         shell.shows_text("This session"),
         "history marks the current session"
     );
-    assert!(shell.shows_text("Missing session"));
+    shell.expect_words("Missing session");
     shell.capture("trackers__07-tracker-history-in-the-reader__1200x800");
     // Return to Trackers. The shortcut finds the rule by id, unfolds the chosen history
     // and leaves the session in place. An older press can be corrected right here.
@@ -853,7 +840,7 @@ fn quick_actions_notices_and_amounts() {
     expect_focus(&mut shell, "Seals history");
     shell.click("id:tracker-history-c-01de5ea1-more");
     shell.expect_unclipped("Delete tracker change");
-    assert!(shell.shows_text("Take seal: Keyring +1"));
+    shell.expect_words("Take seal: Keyring +1");
     shell.click("Delete tracker change");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 0);
     assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
@@ -1050,13 +1037,7 @@ fn tracker_panel_layout() {
         Seed::Campaign,
         |shell| {
             race_in_play(shell);
-            let path = shell.read_app(|app| {
-                app.campaigns
-                    .active_campaign()
-                    .unwrap()
-                    .path
-                    .join("Tournament.md")
-            });
+            let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();
             let (before, rest) = note.split_once("> trackers:\n").unwrap();
             let (_, after) = rest.split_once("> ```\n").unwrap();
@@ -1067,7 +1048,7 @@ fn tracker_panel_layout() {
             });
             shell.press("ctrl-t");
             shell.expect_unclipped("Open note");
-            assert!(shell.shows_text("Tournament has no trackers or day marks."));
+            shell.expect_words("Tournament has no trackers or day marks.");
             let scheduled = change(
                 "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n>   oath: {name: Oath, at: 1, say: Oath.}\n",
             );
@@ -1084,11 +1065,7 @@ fn tracker_panel_layout() {
                 "the completed day keeps its outcome"
             );
             let size = shell.size();
-            shell.capture(&format!(
-                "tracker-dates__done__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
+            shell.capture_step("tracker-dates__done");
             if size.width == px(960.) && size.height == px(640.) {
                 let road = shell.update(|root, _, cx| {
                     let timeline = &mut root.app.timeline;
@@ -1125,8 +1102,7 @@ fn tracker_panel_layout() {
                     root.app.timeline.save();
                 });
             }
-            shell.click("Undo: Oath, Day 1 done");
-            shell.click("Find a tracker");
+            shell.click_through(&["Undo: Oath, Day 1 done", "Find a tracker"]);
             assert!(
                 shell.shows_text("Next on Day 32"),
                 "future day marks show their schedule"
@@ -1193,8 +1169,7 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Open note");
             assert!(!shell.has_text(|words| words.contains("untagged enum")));
             let old_query = shell.lookup_query();
-            shell.click("Find a tracker");
-            shell.type_text("ration");
+            shell.type_in("Find a tracker", "ration");
             shell.press("ctrl-f");
             shell.type_text("water");
             shell.expect_no_target("Set value: Rations", "local find filters only the trackers");
@@ -1206,8 +1181,6 @@ fn tracker_panel_layout() {
         |shell| {
             use crate::trackers::ledger::{self, Delta, Entry, Op};
             let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
-            let size = shell.size();
-            let suffix = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             // The last resupply changed two stores. Either row exposes the same deletion.
             let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
             let supply = |id: &str, tracker: &str| Entry {
@@ -1232,11 +1205,11 @@ fn tracker_panel_layout() {
             shell.click("History of Water");
             expect_focus(shell, "Water history");
             shell.expect_unclipped("id:tracker-history-c-10000002-more");
-            assert!(shell.shows_text("Missing session"));
+            shell.expect_words("Missing session");
             shell.click("id:tracker-history-c-10000002-more");
             shell.expect_unclipped("Delete 2 tracker changes");
-            assert!(shell.shows_text("Resupply: Rations +1, Water +1"));
-            shell.capture(&format!("tracker-panel__delete__{suffix}"));
+            shell.expect_words("Resupply: Rations +1, Water +1");
+            shell.capture_step("tracker-panel__delete");
             shell.click("Delete 2 tracker changes");
             assert_eq!(value(shell, "food", None), 4);
             assert_eq!(value(shell, "good", None), 2);
@@ -1250,13 +1223,7 @@ fn tracker_panel_layout() {
                     && shell.lookup_entry_name().as_deref() == Some("Tournament"),
                 "Open note leaves the panel on the source rule"
             );
-            let note = shell.read_app(|app| {
-                app.campaigns
-                    .active_campaign()
-                    .unwrap()
-                    .path
-                    .join("Tournament.md")
-            });
+            let note = shell.campaign().path.join("Tournament.md");
             let fixed = fs::read_to_string(note)
                 .unwrap()
                 .replace("start: wrong", "start: 5");
@@ -1365,8 +1332,7 @@ fn a_physical_roll_and_its_history_review() {
             .unwrap();
             shell.update_and_notify(|root| root.app.trackers.read_disk());
             shell.press("ctrl-t");
-            shell.click("Find a tracker");
-            shell.type_text("floods");
+            shell.type_in("Find a tracker", "floods");
             shell.expect_unclipped("Roll Rival Track");
             let field = "Enter a roll for Rival Track";
             shell.click(field);
@@ -1389,27 +1355,23 @@ fn a_physical_roll_and_its_history_review() {
             );
             shell.replace_in(field, "6");
             shell.click("Use roll");
-            shell.click("Find a tracker");
-            shell.press("ctrl-a");
-            shell.type_text("wounds");
+            shell.replace_in("Find a tracker", "wounds");
             shell.expect_unclipped("Roll Rival Track");
             shell.press("escape");
             shell.expect_unclipped(field);
         },
         |shell| {
-            let size = shell.size();
-            let suffix = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
             press_in_view(shell, "History of Elapsed race time");
             let menu = "id:tracker-history-c-10000003-more";
             shell.click(menu);
             let delete = "Delete 2 tracker changes…";
             shell.expect_unclipped(delete);
-            shell.capture(&format!("tracker-roll__menu__{suffix}"));
+            shell.capture_step("tracker-roll__menu");
             shell.click(delete);
             assert!(shell.has_text(|s| s.contains("Session 1 · Rolled 6 on Rival Track for Old Guard: Takes a seal and wounds a rival")), "review names the session, table, actor and result");
             shell.expect_unclipped("Delete together");
-            shell.capture(&format!("tracker-roll__review__{suffix}"));
+            shell.capture_step("tracker-roll__review");
             shell.click("Cancel");
             assert_eq!(
                 shell.read_app(|app| app.trackers.ledger.changes.len()),
@@ -1521,8 +1483,7 @@ fn trackers_at_the_smallest_window() {
     shell.type_text("1");
     shell.press("enter");
     press_in_view(&mut shell, "Crowd loves it");
-    shell.click("1 older result");
-    shell.click("Show notice");
+    shell.click_through(&["1 older result", "Show notice"]);
     expect_focus(&mut shell, "Done: First seal for Party");
     shell.press("enter");
     shell.expect_no_target("Show notice", "the typed value’s notice is done");
@@ -1530,7 +1491,7 @@ fn trackers_at_the_smallest_window() {
 
     // Two notes can use the same heading. Each button names its table, and only
     // the second roll goes away on Undo.
-    let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let root = shell.campaign().path;
     let tables = root.join("Undercroft Tables.md");
     let text = fs::read_to_string(&tables).unwrap();
     let (first, rest) = text.split_once("## Wandering, 0:00 to 0:39").unwrap();
@@ -1554,7 +1515,7 @@ fn trackers_at_the_smallest_window() {
     let rival = "Roll Encounters (1, 1d6)";
     let wander = "Roll Encounters (2, 1d8)";
     shell.expect_unclipped(rival);
-    assert!(shell.shows_text("For Old Guard, Keyring, Convicts"));
+    shell.expect_words("For Old Guard, Keyring, Convicts");
     expect_focus(&mut shell, rival);
     let rival_result = shell.text_bounds(|s| s.starts_with("Old Guard: ")).unwrap();
     assert!(rival_result.bottom() <= shell.expect_bounds(wander, "other source").top());
