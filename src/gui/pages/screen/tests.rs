@@ -81,6 +81,75 @@ fn write_screen(shell: &mut Shell, text: &str) {
     shell.outside_change(text.as_bytes());
 }
 
+impl Shell {
+    fn screen_file(&mut self) -> crate::screen::ScreenFile {
+        self.read_app(|app| app.screen.file().expect("the campaign’s DM screen"))
+    }
+
+    #[track_caller]
+    fn expect_painted(&mut self, words: &str, why: &str) {
+        let shown = painted(self);
+        assert!(shown.contains(words), "{why}: missing {words:?} in {shown}");
+    }
+
+    #[track_caller]
+    fn expect_absent(&mut self, words: &str, why: &str) {
+        let shown = painted(self);
+        assert!(!shown.contains(words), "{why}: found {words:?} in {shown}");
+    }
+
+    #[track_caller]
+    fn expect_tile_text(&mut self, id: &str, words: &str, why: &str) {
+        let shown = words_in(self, id);
+        assert!(
+            shown.contains(words),
+            "{why}: missing {words:?} in {id}: {shown}"
+        );
+    }
+
+    #[track_caller]
+    fn expect_tile_focus(&mut self, tile: &str, why: &str) {
+        assert_eq!(focused_tile(self).as_deref(), Some(tile), "{why}");
+    }
+
+    #[track_caller]
+    fn expect_row(&mut self, row: usize, why: &str) {
+        assert_eq!(row_with_keyboard(self), Some(row), "{why}");
+    }
+
+    #[track_caller]
+    fn expect_grid(&mut self, name: &str, why: &str) {
+        assert_eq!(grid_shown(self), name, "{why}");
+    }
+
+    #[track_caller]
+    fn expect_entry(&mut self, name: &str, why: &str) {
+        assert_eq!(self.lookup_entry_name().as_deref(), Some(name), "{why}");
+    }
+
+    #[track_caller]
+    fn expect_lookup(&mut self, place: crate::lookup::Place, why: &str) {
+        assert_eq!(lookup_place(self), place, "{why}");
+    }
+
+    #[track_caller]
+    fn expect_tab(&mut self, name: &str, why: &str) {
+        assert_eq!(tab_shown(self).as_deref(), Some(name), "{why}");
+    }
+}
+
+impl crate::screen::ScreenFile {
+    #[track_caller]
+    fn expect_bytes(&self, expected: &[u8], why: &str) {
+        assert_eq!(self.read().unwrap(), expected, "{why}");
+    }
+
+    #[track_caller]
+    fn expect_pins(&self, pins: &[&str], why: &str) {
+        assert_eq!(pins_in_file(self), pins, "{why}");
+    }
+}
+
 /// The words the page painted, joined.
 fn painted(shell: &mut Shell) -> String {
     shell.visible_words().collect::<Vec<_>>().join("\n")
@@ -232,7 +301,7 @@ fn play_shows_the_party_and_the_fight() {
                 "AC starts at one x in row {row}"
             );
         }
-        shell.capture(&format!("screen-play__01-tiles__{}", dims(window)));
+        shell.capture_step("screen-play__01-tiles");
         let condition = shell.target_starting("conditions ");
         let marker = shell.expect_unclipped(&condition);
         assert!(party.contains(&marker.center()));
@@ -251,7 +320,7 @@ fn play_shows_the_party_and_the_fight() {
             }
             shell.expect_unclipped("Party conditions");
             assert!(painted(&mut shell).contains(condition.trim_start_matches("conditions ")));
-            shell.capture(&format!("screen-play__01a-conditions__{}", dims(window)));
+            shell.capture_step("screen-play__01a-conditions");
             shell.update_and_notify(|root| {
                 let reader = &mut root.app.party.reader;
                 for row in [0, at] {
@@ -260,14 +329,14 @@ fn play_shows_the_party_and_the_fight() {
                         .insert(reader.members[row].id.clone(), "No reply.".into());
                 }
             });
-            assert!(
-                painted(&mut shell).contains("Read failed · Sheet last read 3 h ago"),
-                "the focused player shows the failed read with a condition"
+            shell.expect_painted(
+                "Read failed · Sheet last read 3 h ago",
+                "the focused player shows the failed read with a condition",
             );
             shell.press("alt-1 down");
-            assert!(
-                painted(&mut shell).contains("Read failed · Sheet last read 3 h ago"),
-                "the focused player shows the failed read without a condition"
+            shell.expect_painted(
+                "Read failed · Sheet last read 3 h ago",
+                "the focused player shows the failed read without a condition",
             );
             shell.press("shift-f10");
             shell.expect_no_target(
@@ -292,10 +361,7 @@ fn play_shows_the_party_and_the_fight() {
         );
         assert!(labels.iter().any(|bounds| fight.contains(&bounds.center())));
         shell.expect_unclipped("id:run-strip-next-turn");
-        shell.capture(&format!(
-            "screen-play__01b-turn-reminders__{}",
-            dims(window)
-        ));
+        shell.capture_step("screen-play__01b-turn-reminders");
         shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
         if window == SIZES[1] {
             // A player's conditions show on the row, in the run's words, where the row has room.
@@ -487,7 +553,7 @@ fn no_session_played_is_the_empty_state() {
         shell.expect_no_target("tile Party", "no tile shows");
         shell.expect_unclipped("View grid");
         assert!(words.contains("no session for its events"), "{words}");
-        shell.capture(&format!("screen-empty__01-not-played__{}", dims(window)));
+        shell.capture_step("screen-empty__01-not-played");
         // Even the minimum page fits Resume and New session together. The
         // second probe starts one hairline inside the secondary button.
         let resume = shell.expect_unclipped("id:screen-resume");
@@ -516,13 +582,10 @@ fn no_session_played_is_the_empty_state() {
                 None,
                 "F6 gives no tile the keyboard while the empty state shows"
             );
-            assert!(
-                painted(&mut shell).contains("start round 1"),
-                "the empty state says when a session plays"
-            );
+            shell.expect_painted("start round 1", "the empty state says when a session plays");
             // A narrow room can still arrange the grid while Lookup is open.
             shell.update_app(|app| app.toggle_lookup());
-            shell.capture(&format!("screen-empty__04-compact__{}", dims(window)));
+            shell.capture_step("screen-empty__04-compact");
             shell.click("Arrange the DM screen");
             assert!(shell.read(|root| root.pages.screen.mode.last().arranging()));
             shell.click("Done");
@@ -542,7 +605,7 @@ fn no_session_played_is_the_empty_state() {
                 "the empty state names the file's fault: {words}"
             );
             assert!(shell.has_target("Open the folder"));
-            shell.capture(&format!("screen-empty__03-unreadable__{}", dims(window)));
+            shell.capture_step("screen-empty__03-unreadable");
             shell.click("Arrange the DM screen");
             assert!(
                 !shell.read(|root| root.pages.screen.mode.last().holds_grid()),
@@ -563,14 +626,11 @@ fn no_session_played_is_the_empty_state() {
                 party,
                 "a refusal keeps the grid still"
             );
-            shell.capture(&format!(
-                "screen-empty__02-arrange-not-played__{}",
-                dims(window)
-            ));
+            shell.capture_step("screen-empty__02-arrange-not-played");
             shell.click("Done");
-            assert!(
-                painted(&mut shell).contains("No session is being played"),
-                "Done shows the empty state again"
+            shell.expect_painted(
+                "No session is being played",
+                "Done shows the empty state again",
             );
             shell.click("New session");
             assert_eq!(shell.page(), Page::Sessions);
@@ -599,7 +659,7 @@ fn no_session_played_is_the_empty_state() {
         let before = fs::read(&path).unwrap();
         let id = shell.selected_session().unwrap();
         shell.click("DM screen");
-        shell.capture(&format!("screen-empty__05-prepared__{}", dims(window)));
+        shell.capture_step("screen-empty__05-prepared");
         shell.click("Play Session 1: Harbor raid");
         shell.settle();
         assert_eq!(shell.page(), Page::Screen);
@@ -676,10 +736,7 @@ fn resume_from_the_screen_reports_a_missing_file_and_can_retry() {
         shell.click("Resume fight");
         shell.settle();
         assert_eq!(shell.page(), Page::Encounters, "the refusal is visible");
-        assert!(
-            painted(&mut shell).contains("Splat cannot find"),
-            "the missing file is explained"
-        );
+        shell.expect_painted("Splat cannot find", "the missing file is explained");
         assert!(!shell.read_app(|app| app.encounters.has_run()));
         fs::write(&path, bytes).unwrap();
         shell.update_app(|app| {
@@ -688,10 +745,7 @@ fn resume_from_the_screen_reports_a_missing_file_and_can_retry() {
         });
         shell.click("DM screen");
         if live {
-            assert!(
-                painted(&mut shell).contains("Keep the lantern."),
-                "the draft survives"
-            );
+            shell.expect_painted("Keep the lantern.", "the draft survives");
         }
         shell.click("Resume fight");
         shell.settle();
@@ -727,12 +781,8 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         shell.click("DM screen");
         write_screen(&mut shell, LAYOUT);
         shell.click_through(&["Session", "Play session"]);
-        let file = shell.read_app(|app| app.screen.file().unwrap());
-        assert_eq!(
-            file.read().unwrap(),
-            LAYOUT.as_bytes(),
-            "Play preserves a saved grid"
-        );
+        let file = shell.screen_file();
+        file.expect_bytes(LAYOUT.as_bytes(), "Play preserves a saved grid");
         shell.expect_no_target("id:play-current", "the draft has no headings");
         click_in(&mut shell, "book", "Add tab");
         shell.expect_unclipped("Current section");
@@ -759,11 +809,7 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
             "Tab actions for Current section",
             "Back returns to the reader",
         );
-        assert_eq!(
-            lookup_place(&mut shell),
-            Place::Closed,
-            "Back leaves the reader at full width"
-        );
+        shell.expect_lookup(Place::Closed, "Back leaves the reader at full width");
         if window.0 > 960. {
             shell.press("ctrl-j");
             assert!(shell.notes_open());
@@ -825,8 +871,8 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         );
         assert!(words_in(&mut shell, "book").contains("Cross at dusk."));
         assert!(words_in(&mut shell, "pin").contains("A brass key."));
-        assert_eq!(file.read().unwrap(), saved, "the live choice is not a pin");
-        shell.capture(&format!("screen-scene__01-tab__{}", dims(window)));
+        file.expect_bytes(&saved, "the live choice is not a pin");
+        shell.capture_step("screen-scene__01-tab");
         remove_tab(&mut shell, "Current section");
         shell.expect_no_target("tab Current section", "the reader was removed");
         shell.expect_unclipped("Bridge");
@@ -864,7 +910,7 @@ fn current_scene_keeps_rolls_with_their_session() {
             || probe::unique_name(|name| name.starts_with(&format!("{}: ", markdown::ROLL_RESULT)));
         let rolled = result().expect("the first session shows its roll");
         assert!(rolled.contains("17"), "{rolled}");
-        shell.capture(&format!("scene-rolls__01-rolled__{}", dims(window)));
+        shell.capture_step("scene-rolls__01-rolled");
         let path = crate::world::indexed_path(&shell.campaign().path, &session_file(&mut shell));
         let note_id = crate::world::note_id(&path);
         shell.click("Prep");
@@ -920,13 +966,8 @@ fn two_grids_show_dots_and_a_preview() {
     for window in SIZES {
         let name = sized("screen-grids", window);
         let mut shell = playing_screen(&name, window, TWO_GRIDS);
-        assert_eq!(
-            grid_shown(&mut shell),
-            "Table",
-            "the first grid shows first"
-        );
-        let suffix = dims(window);
-        shell.capture(&format!("screen-grids__01-table__{suffix}"));
+        shell.expect_grid("Table", "the first grid shows first");
+        shell.capture_step("screen-grids__01-table");
         let dot = shell.expect_bounds("Show grid “Notes”", "a dot for each grid");
         assert!(dot.size.width >= px(24.0) && dot.size.height >= px(24.0));
         shell.expect_no_target("preview Notes", "no preview yet");
@@ -936,7 +977,7 @@ fn two_grids_show_dots_and_a_preview() {
             preview.bottom() <= dot.top(),
             "above the dot: {preview:?} {dot:?}"
         );
-        shell.capture(&format!("screen-grids__02-preview-hover__{suffix}"));
+        shell.capture_step("screen-grids__02-preview-hover");
         shell.pointer_batch(vec![pointer::hover(gpui::point(
             dot.center().x,
             dot.top() - px(400.0),
@@ -953,17 +994,17 @@ fn two_grids_show_dots_and_a_preview() {
             "Tab reaches the next dot"
         );
         shell.expect_bounds("preview Notes", "keyboard focus shows the preview");
-        shell.capture(&format!("screen-grids__03-preview-focus__{suffix}"));
+        shell.capture_step("screen-grids__03-preview-focus");
         // The keyboard stays on Notes while the pointer moves to Table.
         let table = shell.expect_unclipped("Show grid “Table”");
         shell.pointer_batch(vec![pointer::hover(table.center())]);
         shell.expect_unclipped("preview Table");
         shell.expect_no_target("preview Notes", "only the hovered grid has a preview");
-        shell.capture(&format!("screen-grids__06-hover-after-focus__{suffix}"));
+        shell.capture_step("screen-grids__06-hover-after-focus");
         shell.pointer_batch(vec![pointer::hover(dot.center())]);
         let small = shell.expect_unclipped("preview tile tray").size;
         shell.click("Show grid “Notes”");
-        assert_eq!(grid_shown(&mut shell), "Notes", "the dot switches grids");
+        shell.expect_grid("Notes", "the dot switches grids");
         let actual = shell.expect_unclipped("id:screen-tile-notes-tray-box").size;
         let scale = small.width / actual.width;
         assert!(
@@ -975,18 +1016,14 @@ fn two_grids_show_dots_and_a_preview() {
             "the named buttons fit without a second chooser",
         );
         shell.click("Show grid “Table”");
-        assert_eq!(
-            grid_shown(&mut shell),
-            "Table",
-            "the named choice switches grids"
-        );
+        shell.expect_grid("Table", "the named choice switches grids");
         shell.click("Show grid “Notes”");
-        assert!(
-            painted(&mut shell).contains("This tile needs a newer Splat."),
-            "a kind this Splat has not built says so"
+        shell.expect_painted(
+            "This tile needs a newer Splat.",
+            "a kind this Splat has not built says so",
         );
         shell.expect_bounds("tile Party", "the other tile works");
-        shell.capture(&format!("screen-grids__04-notes__{suffix}"));
+        shell.capture_step("screen-grids__04-notes");
         // The outer grid scroll belongs to the grid. A short grid must not clamp the
         // reading position of a longer one, whether a key or a dot changes grids.
         if window == SIZES[0] {
@@ -1030,11 +1067,7 @@ fn two_grids_show_dots_and_a_preview() {
             for _ in 0..3 {
                 shell.press("down");
             }
-            assert_eq!(
-                row_with_keyboard(&mut shell),
-                Some(2),
-                "the third player's row has the keyboard"
-            );
+            shell.expect_row(2, "the third player's row has the keyboard");
             let party = tile(&mut shell, "Party");
             let third = row_press(&mut shell, "notes", "party", 2);
             let row = shell
@@ -1175,11 +1208,7 @@ fn keys_move_between_tiles_and_grids() {
         "F6 gives the tile's box itself the keyboard"
     );
     shell.press("alt-1");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("party"),
-        "Alt+1 goes to tile 1"
-    );
+    shell.expect_tile_focus("party", "Alt+1 goes to tile 1");
     shell.capture("screen-keys__01-party-focused__1920x1080");
     for key in ["alt-2", "alt-9"] {
         shell.press(key);
@@ -1209,17 +1238,12 @@ fn keys_move_between_tiles_and_grids() {
     // Tab walks the two title controls, then reaches the first player's row. Down reaches
     // another player, and Enter opens that player's sheet.
     shell.press("alt-1 tab tab tab");
-    assert_eq!(
-        row_with_keyboard(&mut shell),
-        Some(0),
-        "Tab reaches the first player's row after the title controls"
+    shell.expect_row(
+        0,
+        "Tab reaches the first player's row after the title controls",
     );
     shell.press("down down up");
-    assert_eq!(
-        row_with_keyboard(&mut shell),
-        Some(1),
-        "Down and Up move the keyboard"
-    );
+    shell.expect_row(1, "Down and Up move the keyboard");
     let chosen = shell.read_app(|app| app.party.reader.members[1].id.clone());
     shell.press("enter");
     assert_eq!(
@@ -1264,6 +1288,16 @@ fn keys_move_between_tiles_and_grids() {
     small.capture("screen-stacked-keys__01-fight__960x1080");
 }
 
+fn table_scroll(shell: &mut Shell) -> gpui::ScrollHandle {
+    shell.update(|root, _, _| {
+        root.pages
+            .screen
+            .grid(&crate::screen::GridId("table".into()))
+            .scroll
+            .clone()
+    })
+}
+
 /// Each grid keeps both offsets. A panel can reveal a tile temporarily, while a
 /// manual pan, a tile switch or a grid switch leaves the DM at the new place.
 #[test]
@@ -1272,13 +1306,7 @@ fn a_narrow_room_keeps_the_grid_and_reveals_focus() {
         .replace(r#""col": 5, "row": 0"#, r#""col": 9, "row": 30"#)
         .replace(r#""cols": 5, "rows": 3"#, r#""cols": 5, "rows": 2"#);
     let mut shell = playing_screen("screen-stacked", SIZES[0], &deep);
-    let handle = shell.update(|root, _, _| {
-        root.pages
-            .screen
-            .grid(&crate::screen::GridId("table".into()))
-            .scroll
-            .clone()
-    });
+    let handle = table_scroll(&mut shell);
     shell.press("alt-2 alt-up");
     let before = handle.offset();
     assert!(before.y < px(0.0) && before.x == px(0.0));
@@ -1415,7 +1443,7 @@ fn show_scene_adds_only_a_missing_reader_and_reuses_a_hidden_tab() {
     let mut shell = at("screen-show-scene", SIZES[0]);
     harbour(&mut shell);
     write_screen(&mut shell, NO_LOOKUP);
-    let file = shell.read_app(|app| app.screen.file().unwrap());
+    let file = shell.screen_file();
     let before = file.read().unwrap();
     let party = place_of(&mut shell, "party");
     let fight = place_of(&mut shell, "fight");
@@ -1440,11 +1468,7 @@ fn show_scene_adds_only_a_missing_reader_and_reuses_a_hidden_tab() {
     shell.expect_unclipped("tab Current section");
     shell.expect_no_target("Show current section", "the hidden tab was selected");
     assert!(tile_has_keyboard(&mut shell, "behind"));
-    assert_eq!(
-        file.read().unwrap(),
-        hidden.as_bytes(),
-        "selecting a tab writes nothing"
-    );
+    file.expect_bytes(hidden.as_bytes(), "selecting a tab writes nothing");
 }
 
 fn harbour_log() -> String {
@@ -1634,13 +1658,7 @@ fn compact_grid_layout() {
       { "id": "log", "col": 0, "row": 3, "cols": 12, "rows": 12, "tabs": [{ "id": "log", "kind": "section", "heading": "What happened" }] }
     ] } ] }"#;
     let measure = |shell: &mut Shell| {
-        let handle = shell.update(|root, _, _| {
-            root.pages
-                .screen
-                .grid(&crate::screen::GridId("table".into()))
-                .scroll
-                .clone()
-        });
+        let handle = table_scroll(shell);
         let party = shell.expect_unclipped("tile Party");
         let fight = tile(shell, "Fight");
         let log = tile(shell, "What happened");
@@ -1817,9 +1835,9 @@ fn compact_grid_layout() {
                     "closing Notes keeps the new tile"
                 );
                 shell.press("alt-n");
-                assert!(
-                    painted(shell).contains("This tab needs at least 3 columns and 2 rows."),
-                    "the same reason as the disabled Add tab menu choice"
+                shell.expect_painted(
+                    "This tab needs at least 3 columns and 2 rows.",
+                    "the same reason as the disabled Add tab menu choice",
                 );
             }
         }
@@ -1842,10 +1860,7 @@ fn compact_grid_layout() {
                 if arrange {
                     shell.click("Arrange");
                 } else if shell.size().width == px(960.) {
-                    assert!(
-                        painted(shell).contains("Alt+Shift+wheel"),
-                        "Notes keeps the horizontal pan cue"
-                    );
+                    shell.expect_painted("Alt+Shift+wheel", "Notes keeps the horizontal pan cue");
                 }
             },
             measure,
@@ -1939,8 +1954,8 @@ fn an_unreadable_file_stops_only_the_page() {
         shell.expect_unclipped("Open the folder");
         shell.expect_unclipped("Use the built-in screen for now");
         assert!(!shell.has_target("tile Party"));
-        shell.capture(&format!("screen-unreadable__01-fault__{}", dims(window)));
-        let path = shell.read_app(|app| app.screen.file().unwrap());
+        shell.capture_step("screen-unreadable__01-fault");
+        let path = shell.screen_file();
         let unreadable = path.read().unwrap();
         shell.click("Use the built-in screen for now");
         shell.expect_unclipped("tab Party");
@@ -1953,22 +1968,15 @@ fn an_unreadable_file_stops_only_the_page() {
             "temporary tiles cannot change the file"
         );
         assert_eq!(path.read().unwrap(), unreadable);
-        shell.capture(&format!(
-            "screen-unreadable__02-temporary__{}",
-            dims(window)
-        ));
+        shell.capture_step("screen-unreadable__02-temporary");
         if window == SIZES[1] {
-            assert_eq!(grid_shown(&mut shell), "Table", "the built-in DM screen");
+            shell.expect_grid("Table", "the built-in DM screen");
             shell.click("Session");
             assert_eq!(shell.page(), Page::Sessions);
             shell.click("DM screen");
             let renamed = |name| TWO_GRIDS.replace("\"Table\"", name);
             write_screen(&mut shell, &renamed("\"Night\""));
-            assert_eq!(
-                grid_shown(&mut shell),
-                "Night",
-                "read at the page's own wake"
-            );
+            shell.expect_grid("Night", "read at the page's own wake");
             shell.expect_bounds("tile Party", "the repaired file shows");
             shell.expect_unclipped("Arrange");
             assert!(!shell.read_app(|app| app.screen.temporary()));
@@ -1976,11 +1984,7 @@ fn an_unreadable_file_stops_only_the_page() {
                 Shell::unread_screen_change(root, renamed("\"Dawn\"").as_bytes());
             });
             shell.focus_window_again();
-            assert_eq!(
-                grid_shown(&mut shell),
-                "Dawn",
-                "read when the window returns"
-            );
+            shell.expect_grid("Dawn", "read when the window returns");
         }
     }
 }
@@ -1998,7 +2002,7 @@ fn an_invalid_layout_waits_for_repair() {
         "{words}"
     );
     shell.expect_unclipped("Use the built-in screen for now");
-    let file = shell.read_app(|app| app.screen.file().unwrap());
+    let file = shell.screen_file();
     assert_eq!(file.read().unwrap(), invalid.as_bytes());
     shell.capture("screen-invalid__01-position__1920x1080");
     // A tile on the last row a place may start on: Arrange draws the cells under it too.
@@ -2100,49 +2104,52 @@ fn encounter_rows(shell: &mut Shell, id: &str) -> Vec<String> {
     rows.into_iter().map(|(_, name)| name).collect()
 }
 
-/// The plan's own fights and groups still to come, by name, as the Sessions plan draws them.
-fn plan_rows(shell: &mut Shell) -> Vec<String> {
-    use crate::sessions::page::gpui_facade::PlanRow;
+fn session_plan(shell: &mut Shell) -> Option<crate::sessions::page::gpui_facade::PlanView> {
     shell.update(|root, _, _| {
         let index = root.app.lookup.index();
         crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
-            sessions
-                .gv_plan(book, plan, index.as_deref())
-                .rows
-                .into_iter()
-                .filter_map(|(row, _)| match row {
-                    PlanRow::Fight(row) => Some(row.name),
-                    PlanRow::Group(row) => Some(row.name),
-                    PlanRow::Many(row) => Some(row.name),
-                    _ => None,
-                })
-                .collect()
+            sessions.gv_plan(book, plan, index.as_deref())
         })
-        .expect("a plan")
     })
+}
+
+/// The plan's own fights and groups still to come, by name, as the Sessions plan draws them.
+fn plan_rows(shell: &mut Shell) -> Vec<String> {
+    use crate::sessions::page::gpui_facade::PlanRow;
+    session_plan(shell)
+        .expect("a plan")
+        .rows
+        .into_iter()
+        .filter_map(|(row, _)| match row {
+            PlanRow::Fight(row) => Some(row.name),
+            PlanRow::Group(row) => Some(row.name),
+            PlanRow::Many(row) => Some(row.name),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The Sessions plan's row for a line that names several files. `None`
 /// when the plan draws that name as any other row.
 fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::gpui_facade::ManyRow> {
     use crate::sessions::page::gpui_facade::PlanRow;
-    shell.update(|root, _, _| {
-        let index = root.app.lookup.index();
-        crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
-            sessions
-                .gv_plan(book, plan, index.as_deref())
-                .rows
-                .into_iter()
-                .find_map(|(row, _)| match row {
-                    PlanRow::Many(row) if row.name == name => Some(Some(row)),
-                    PlanRow::Fight(row) if row.name == name => Some(None),
-                    PlanRow::Group(row) if row.name == name => Some(None),
-                    _ => None,
-                })
-                .flatten()
+    session_plan(shell)?
+        .rows
+        .into_iter()
+        .find_map(|(row, _)| match row {
+            PlanRow::Many(row) if row.name == name => Some(Some(row)),
+            PlanRow::Fight(row) if row.name == name => Some(None),
+            PlanRow::Group(row) if row.name == name => Some(None),
+            _ => None,
         })
         .flatten()
-    })
+}
+
+fn planned_id(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.strip_prefix("splat_id: "))
+        .expect("its id")
+        .to_owned()
 }
 
 /// The name link of the encounter tile's row whose line's key starts with `key`
@@ -2282,7 +2289,6 @@ fn encounter_actions_layout() {
 fn the_encounter_tile_lists_what_the_plan_has_left() {
     use crate::fixtures::{GROUP_GOBLINS, GROUP_LOST, GROUP_RIVALS, RUN};
     for window in SIZES {
-        let suffix = dims(window);
         let mut shell = Shell::with_size(
             &sized("screen-encounters", window),
             Seed::Groups,
@@ -2332,7 +2338,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 );
             }
         }
-        shell.capture(&format!("screen-encounters__01-rows__{suffix}"));
+        shell.capture_step("screen-encounters__01-rows");
         if window == SIZES[1] {
             // A frame with no change works the rows out none.
             shell.display_frame(std::time::Duration::from_millis(16));
@@ -2352,9 +2358,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             Some("fights-and-groups")
         );
         shell.press("down down down down");
-        assert_eq!(row_with_keyboard(&mut shell), Some(3), "Down moves by rows");
+        shell.expect_row(3, "Down moves by rows");
         // Read a group here. Only the explicit edit button opens the editor.
-        shell.capture(&format!("screen-encounters__02-chosen-group__{suffix}"));
+        shell.capture_step("screen-encounters__02-chosen-group");
         shell.press("enter");
         assert_eq!(shell.page(), Page::Screen);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(GROUP_GOBLINS));
@@ -2362,10 +2368,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert_eq!(shell.page(), Page::Sessions);
         assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
         shell.click_through(&["Back to the plan", "DM screen"]);
-        shell.press("alt-4 down down down down");
-        shell.press("up");
-        assert_eq!(row_with_keyboard(&mut shell), Some(2), "Up moves back");
-        shell.capture(&format!("screen-encounters__02-chosen-row__{suffix}"));
+        shell.press("alt-4 down down down down up");
+        shell.expect_row(2, "Up moves back");
+        shell.capture_step("screen-encounters__02-chosen-row");
         shell.press("up up");
         assert_eq!(row_with_keyboard(&mut shell), Some(0));
         if window != SIZES[0] {
@@ -2436,17 +2441,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             shell.read_app(|app| app.encounters.run().is_none()),
             "a click on the name starts no fight"
         );
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some(SHRINE),
-            "the Lookup tile reads it"
-        );
+        shell.expect_entry(SHRINE, "the Lookup tile reads it");
         shell.press("alt-4 down down down");
-        assert_eq!(
-            row_with_keyboard(&mut shell),
-            Some(2),
-            "back on the fight's row"
-        );
+        shell.expect_row(2, "back on the fight's row");
         // Tab past the link to the distinct Start fight button.
         shell.press("tab tab enter");
         assert_eq!(shell.page(), Page::Run, "Start fight opens the Run page");
@@ -2473,21 +2470,18 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             })
             .flatten()
             .expect("the plan says why no fight can start");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "no reason before Enter"
-        );
+        shell.expect_absent(&blocked, "no reason before Enter");
         shell.press("alt-4 down tab tab enter");
         assert_eq!(
             shell.page(),
             Page::Screen,
             "a blocked Continue fight starts nothing"
         );
-        assert!(
-            painted(&mut shell).contains(&blocked),
-            "Enter on the locked action says why, in the shared footer"
+        shell.expect_painted(
+            &blocked,
+            "Enter on the locked action says why, in the shared footer",
         );
-        shell.capture(&format!("screen-encounters__03-blocked__{suffix}"));
+        shell.capture_step("screen-encounters__03-blocked");
         shell.press("alt-4 down down down down");
         assert_eq!(row_with_keyboard(&mut shell), Some(3));
         let before = shell.read_app(|app| {
@@ -2502,22 +2496,16 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 .map_or(0, |run| run.state().participants.len())
         });
         assert!(after > before, "the group joined the fight");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "the next act ends the refusal"
-        );
+        shell.expect_absent(&blocked, "the next act ends the refusal");
         assert_eq!(shell.page(), Page::Screen, "and the page stays");
         let added = format!("Added “{GROUP_GOBLINS}” to the fight.");
-        assert!(
-            painted(&mut shell).contains(&added),
-            "the run's result in the shared footer"
-        );
+        shell.expect_painted(&added, "the run's result in the shared footer");
         let undo = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("Undo") && name.contains(GROUP_GOBLINS)
         })
         .unwrap_or_else(|| panic!("the add's Undo: {:?}", crate::gui::kit::probe::names()));
         result_at_footer(&mut shell, &undo);
-        shell.capture(&format!("screen-encounters__04-added__{suffix}"));
+        shell.capture_step("screen-encounters__04-added");
         let in_fight = |shell: &mut Shell| {
             shell.read_app(|app| {
                 app.encounters
@@ -2543,10 +2531,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             with_group,
             "the refused Undo keeps the group"
         );
-        assert!(
-            painted(&mut shell)
-                .contains("The run file changed on disk. Choose how to keep this run first."),
-            "the shared footer says why the Undo did not happen"
+        shell.expect_painted(
+            "The run file changed on disk. Choose how to keep this run first.",
+            "the shared footer says why the Undo did not happen",
         );
         assert_eq!(
             fs::read(&run_file).expect("the run's file reads"),
@@ -2560,34 +2547,28 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             before,
             "the tile's Undo takes the group out of the fight"
         );
-        assert!(!painted(&mut shell).contains(&added), "and its line goes");
-        assert!(
-            !painted(&mut shell).contains("Nothing was undone"),
-            "the Undo, once the file is back, ends the refusal"
+        shell.expect_absent(&added, "and its line goes");
+        shell.expect_absent(
+            "Nothing was undone",
+            "the Undo, once the file is back, ends the refusal",
         );
         // An unrelated act in the run is its newest step, and its save is a later write of the
         // run's file: the add's line ends, and the run's own Undo of the later step does not
         // bring it back (its file changed since the add).
         shell.click(&format!("Add to fight now for {GROUP_GOBLINS}"));
-        assert!(painted(&mut shell).contains(&added), "added again");
+        shell.expect_painted(&added, "added again");
         let saved = fs::read(&run_file).unwrap();
         fs::write(&run_file, b"{\"changed\": \"again\"}").unwrap();
         shell.click(&undo);
         let refusal = "The run file changed on disk. Choose how to keep this run first.";
-        assert!(
-            painted(&mut shell).contains(refusal),
-            "Undo was refused again"
-        );
+        shell.expect_painted(refusal, "Undo was refused again");
         fs::write(&run_file, saved).unwrap();
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().expect("the run");
             run.apply(crate::encounter_run::Command::Initiative(0, Some(3)))
                 .expect("an initiative");
         });
-        assert!(
-            !painted(&mut shell).contains(&added),
-            "a later step in the run ends the add's line"
-        );
+        shell.expect_absent(&added, "a later step in the run ends the add's line");
         assert!(
             !painted(&mut shell).contains(refusal)
                 && shell.read_app(|app| app.encounters.run().unwrap().undo_refused().is_none()),
@@ -2598,20 +2579,16 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             run.save().expect("the sync was undone");
             run.undo();
         });
-        assert!(
-            !painted(&mut shell).contains(&added),
-            "the later step's save ended the add's line for good"
+        shell.expect_absent(
+            &added,
+            "the later step's save ended the add's line for good",
         );
         shell.update_and_notify(|root| root.app.encounters.run_mut().expect("the run").undo());
         assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
         // The keyboard is on a row by its plan line, not by its place: a change from outside
         // takes a line before it away, and Enter still acts on its own line.
         shell.press("alt-4 down down down down down");
-        assert_eq!(
-            row_with_keyboard(&mut shell),
-            Some(4),
-            "on the last group's row"
-        );
+        shell.expect_row(4, "on the last group's row");
         change_note_outside(&mut shell, |_, file| {
             file.replacen(&format!("[[{GROUP_GOBLINS}]]"), GROUP_GOBLINS, 1)
         });
@@ -2626,17 +2603,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             Some(&format!("Read group: {GROUP_RIVALS}")),
             "the line before it left: {rows:?}"
         );
-        assert_eq!(
-            row_with_keyboard(&mut shell),
-            Some(3),
-            "the keyboard follows its line"
-        );
+        shell.expect_row(3, "the keyboard follows its line");
         shell.press("tab tab enter");
         let joined = format!("Added “{GROUP_RIVALS}” to the fight.");
-        assert!(
-            painted(&mut shell).contains(&joined),
-            "Enter acts on the row's own line"
-        );
+        shell.expect_painted(&joined, "Enter acts on the row's own line");
         shell.update_and_notify(|root| root.app.encounters.run_mut().expect("the run").undo());
         assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
         // Its own line goes: the keyboard goes back to the tile, and Enter acts on nothing.
@@ -2654,11 +2624,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             None,
             "no row has the keyboard"
         );
-        assert_eq!(
-            focused_tile(&mut shell).as_deref(),
-            Some("fights-and-groups"),
-            "the keyboard is back on the tile"
-        );
+        shell.expect_tile_focus("fights-and-groups", "the keyboard is back on the tile");
         shell.press("enter");
         assert_eq!(in_fight(&mut shell), before, "Enter acts on nothing");
         assert_eq!(shell.page(), Page::Screen);
@@ -2678,7 +2644,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 "the tiles at their spans",
             );
         }
-        shell.capture(&format!("screen-encounters__05-spans__{suffix}"));
+        shell.capture_step("screen-encounters__05-spans");
         if window == SIZES[0] {
             let id = row_press(&mut shell, "table", "least", 0);
             let row = shell.expect_bounds(&id, "the finished fight in the smallest tile");
@@ -2701,13 +2667,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("alt-1");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("least"));
         shell.press("down down down down");
-        assert_eq!(row_with_keyboard(&mut shell), Some(3), "on the group's row");
-        shell.capture(&format!("screen-encounters__05-least-chosen__{suffix}"));
+        shell.expect_row(3, "on the group's row");
+        shell.capture_step("screen-encounters__05-least-chosen");
         shell.press("tab tab enter");
-        assert!(
-            painted(&mut shell).contains(&added),
-            "the add's line, in the least span"
-        );
+        shell.expect_painted(&added, "the add's line, in the least span");
         // The footer's line took room from the rows: the row with the keyboard comes back whole
         // into the rows' view, above the footer.
         let pressed = crate::gui::kit::probe::unique_name(|name| {
@@ -2720,7 +2683,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the row with the keyboard is whole in the rows' view after the footer came: \
              {row:?} {view:?}"
         );
-        shell.capture(&format!("screen-encounters__05-least-added__{suffix}"));
+        shell.capture_step("screen-encounters__05-least-added");
         shell.update_and_notify(|root| root.app.encounters.run_mut().expect("the run").undo());
         assert_eq!(in_fight(&mut shell), before, "the run's Undo takes it out");
         // A second encounter of the same name, in another folder: its plan line names two
@@ -2731,11 +2694,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .expect("its folder")
             .join("Old");
         fs::create_dir_all(shell.campaign().path.join(&old)).expect("another folder");
-        let id = text
-            .lines()
-            .find_map(|line| line.strip_prefix("splat_id: "))
-            .expect("its id")
-            .to_owned();
+        let id = planned_id(&text);
         let other = uuid::Uuid::from_u128(0x5eed_0004).to_string();
         let second = old.join(format!("{RUN}.md")).to_string_lossy().into_owned();
         shell.outside_change_of(&second, text.replace(&id, &other).as_bytes(), {
@@ -2753,7 +2712,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             words.contains("2 files match:") && !words.contains("Resume"),
             "the row names the files and has no act: {words}"
         );
-        shell.capture(&format!("screen-encounters__06-two-files__{suffix}"));
+        shell.capture_step("screen-encounters__06-two-files");
         // A sync copy with the same id, in the same folder, renamed: the same two-files state,
         // on the tile and in the plan. The copy from the step before goes first.
         let (path, text) = planned_file(&mut shell);
@@ -2806,12 +2765,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the copy and the first file: {paths:?}"
         );
         shell.press("alt-1 down down");
-        assert_eq!(
-            row_with_keyboard(&mut shell),
-            Some(1),
-            "on the two-files row"
-        );
-        shell.capture(&format!("screen-encounters__06-two-files-chosen__{suffix}"));
+        shell.expect_row(1, "on the two-files row");
+        shell.capture_step("screen-encounters__06-two-files-chosen");
         shell.expect_bounds(
             in_table("least", &format!("Open Session for {RUN}")),
             "the tile opens the conflicting plan",
@@ -2856,12 +2811,13 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         });
         assert_eq!(encounter_rows(&mut shell, "tall"), Vec::<String>::new());
         assert!(plan_rows(&mut shell).is_empty(), "nor in the plan");
-        assert!(
-            words_in(&mut shell, "tall").contains("No upcoming fights or groups."),
-            "an empty plan need not imply earlier fights"
+        shell.expect_tile_text(
+            "tall",
+            "No upcoming fights or groups.",
+            "an empty plan need not imply earlier fights",
         );
         shell.expect_unclipped(in_table("least", "Open Session"));
-        shell.capture(&format!("screen-encounters__07-empty__{suffix}"));
+        shell.capture_step("screen-encounters__07-empty");
         // A long name at the default span: cut with its end mark, inside the tile, and no
         // narrower than its least width.
         const LONG: &str = "The Long Watch at the Flooded Lantern Market Beneath the Old Quarter \
@@ -2878,11 +2834,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 .map(|fight| campaign.path.join(&fight.path))
                 .expect("an encounter file");
             let text = fs::read_to_string(&file).expect("the encounter");
-            let id = text
-                .lines()
-                .find_map(|line| line.strip_prefix("splat_id: "))
-                .expect("its id")
-                .to_owned();
+            let id = planned_id(&text);
             let other = uuid::Uuid::from_u128(0x5eed_0005).to_string();
             fs::write(
                 file.with_file_name(format!("{LONG}.md")),
@@ -2921,15 +2873,12 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "the linked name is cut on one line inside the tile (a row has one height): \
              {link:?} {tile:?}"
         );
-        shell.capture(&format!("screen-encounters__08-long-name__{suffix}"));
+        shell.capture_step("screen-encounters__08-long-name");
         // A refusal is its tile's own: it ends with the grid it was said in and in Arrange,
         // and is never said in the page's footer.
         let refuse = |shell: &mut Shell| {
             shell.press("alt-1 down tab tab enter");
-            assert!(
-                painted(shell).contains(&blocked),
-                "the held Start fight says why in its tile"
-            );
+            shell.expect_painted(&blocked, "the held Start fight says why in its tile");
         };
         refuse(&mut shell);
         write_screen(
@@ -2940,33 +2889,21 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
   { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] }
 ] } ] }"#,
         );
-        assert!(
-            painted(&mut shell).contains(&blocked),
-            "a read of the same grid keeps it"
-        );
+        shell.expect_painted(&blocked, "a read of the same grid keeps it");
         shell.press("ctrl-pagedown");
         assert_eq!(grid_shown(&mut shell), "Party");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "not on another grid, nor in the page's footer"
-        );
+        shell.expect_absent(&blocked, "not on another grid, nor in the page's footer");
         shell.press("ctrl-pageup");
         assert_eq!(grid_shown(&mut shell), "Table");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "back on its grid, the refusal is over"
-        );
+        shell.expect_absent(&blocked, "back on its grid, the refusal is over");
         refuse(&mut shell);
         shell.click("Arrange");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "Arrange ends it, and the page's footer does not take it"
+        shell.expect_absent(
+            &blocked,
+            "Arrange ends it, and the page's footer does not take it",
         );
         shell.click("Done");
-        assert!(
-            !painted(&mut shell).contains(&blocked),
-            "back in Play, the refusal is over"
-        );
+        shell.expect_absent(&blocked, "back in Play, the refusal is over");
         // A name that an encounter and a group share: the line names both files, on the tile
         // and in the plan, and acts on neither.
         let groups = std::path::Path::new("Encounter Groups");
@@ -2977,11 +2914,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 .join(groups.join(format!("{GROUP_GOBLINS}.md"))),
         )
         .expect("the group");
-        let id = text
-            .lines()
-            .find_map(|line| line.strip_prefix("splat_id: "))
-            .expect("its id")
-            .to_owned();
+        let id = planned_id(&text);
         let other = uuid::Uuid::from_u128(0x5eed_0006).to_string();
         shell.outside_change_of(
             &groups.join(format!("{LONG}.md")).to_string_lossy(),
@@ -3013,7 +2946,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .any(|path| path.starts_with("Encounter Groups/")),
             "the encounter and the group: {paths:?}"
         );
-        shell.capture(&format!("screen-encounters__09-fight-and-group__{suffix}"));
+        shell.capture_step("screen-encounters__09-fight-and-group");
         // #1021: a sync conflict's copy of a group, renamed, with the group's id, and made the
         // group of one encounter (the long one): the group's line names both files, on the
         // tile and in the plan, and acts on neither. The copy that belongs to an encounter is
@@ -3076,7 +3009,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                     .any(|path| path.ends_with(&format!("{GROUP_GOBLINS}.md"))),
             "the copy and the first file: {paths:?}"
         );
-        shell.capture(&format!("screen-encounters__09b-two-group-files__{suffix}"));
+        shell.capture_step("screen-encounters__09b-two-group-files");
         // #1021: the tile reads the played session's plan by itself. An older session that the
         // DM chose on the Sessions page stays chosen, with its scene's result and Undo (which a
         // select ends), while the DM screen shows tonight's rows.
@@ -3171,7 +3104,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert!(
             painted_in(&mut shell, "Fights and groups").contains("keep one copy in the campaign")
         );
-        shell.capture(&format!("screen-encounters__09c-two-note-files__{suffix}"));
+        shell.capture_step("screen-encounters__09c-two-note-files");
         fs::remove_file(&second).expect("the second file goes");
         rescan(&mut shell);
         assert_eq!(
@@ -3207,7 +3140,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         let row = format!("Read group: {GROUP_RIVALS}");
         shell.right_click(&row);
         shell.expect_unclipped("Edit group");
-        shell.capture(&format!("screen-encounters__09d-group-menu__{suffix}"));
+        shell.capture_step("screen-encounters__09d-group-menu");
         shell.click("Edit group");
         assert_eq!(
             shell.page(),
@@ -3242,7 +3175,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             footer_words(&mut shell).contains(reason),
             "the reason is in the shared footer"
         );
-        shell.capture(&format!("screen-encounters__10-group-refused__{suffix}"));
+        shell.capture_step("screen-encounters__10-group-refused");
     }
 }
 
@@ -3255,7 +3188,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
 fn the_lookup_tile_is_the_windows_lookup() {
     use crate::lookup::Place;
     for window in SIZES {
-        let suffix = dims(window);
         let mut shell = at(&sized("screen-lookup", window), window);
         playing(&mut shell);
         shell.expect_index();
@@ -3268,11 +3200,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
             look.left(),
             "Lookup's search starts at the tile's text edge"
         );
-        assert_eq!(
-            lookup_place(&mut shell),
-            Place::Tile,
-            "the built-in grid has it"
-        );
+        shell.expect_lookup(Place::Tile, "the built-in grid has it");
         assert!(!side_panel(&mut shell), "no side panel beside its grid");
         let help = painted(&mut shell);
         assert!(
@@ -3292,16 +3220,12 @@ fn the_lookup_tile_is_the_windows_lookup() {
                 "{title} explains why it is empty and how to start: {words}"
             );
         }
-        shell.capture(&format!("screen-lookup__01-empty__{suffix}"));
+        shell.capture_step("screen-lookup__01-empty");
         shell.click(in_table("what-happened", "Open Session"));
         assert_eq!(shell.page(), Page::Sessions);
         shell.click("DM screen");
         shell.press("ctrl-k");
-        assert_eq!(
-            focused_tile(&mut shell).as_deref(),
-            Some("lookup"),
-            "Ctrl+K gives the tile the keyboard"
-        );
+        shell.expect_tile_focus("lookup", "Ctrl+K gives the tile the keyboard");
         assert!(!side_panel(&mut shell), "Ctrl+K opens no panel");
         assert!(!shell.lookup_open(), "nor marks one open");
         // The short creation actions stand S apart even in the half-window tile.
@@ -3326,7 +3250,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
             "id:lookup-new-0",
             "matching notes take priority over creation",
         );
-        shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
+        shell.capture_step("screen-lookup__02-entry-focused");
         // A second entry gives the tile its own Back and Forward.
         let other = shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
@@ -3338,18 +3262,14 @@ fn the_lookup_tile_is_the_windows_lookup() {
                 .unwrap()
         });
         shell.update_app(|app| app.lookup.open_id(other));
-        shell.capture(&format!("screen-lookup__02-back__{suffix}"));
+        shell.capture_step("screen-lookup__02-back");
         let arrows = |shell: &mut Shell| {
             ["id:lookup-tile-back", "id:lookup-tile-forward"].map(|id| shell.expect_unclipped(id))
         };
         let slots = arrows(&mut shell);
         shell.click("id:lookup-tile-back");
         assert_eq!(slots, arrows(&mut shell));
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some(goblin.as_str()),
-            "the tile's Back goes back to the first entry"
-        );
+        shell.expect_entry(&goblin, "the tile's Back goes back to the first entry");
         shell.expect_unclipped("id:lookup-tile-forward");
         shell.click("id:lookup-tile-forward");
         assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(other));
@@ -3357,7 +3277,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         // Ctrl+T shows Trackers in the tile. Both the rail and Ctrl+K return to Lookup.
         shell.press("ctrl-t");
         assert!(shell.trackers_open());
-        shell.capture(&format!("screen-lookup__03-trackers__{suffix}"));
+        shell.capture_step("screen-lookup__03-trackers");
         shell.expect_no_target("Lookup (open)", "only Trackers is showing in the tile");
         shell.click("id:nav-lookup");
         assert!(!shell.trackers_open());
@@ -3400,11 +3320,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         shell.press("alt-3");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("lookup"));
         shell.press("alt-left");
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some(wolf.as_str()),
-            "Alt+Left is Lookup's Back in the tile"
-        );
+        shell.expect_entry(&wolf, "Alt+Left is Lookup's Back in the tile");
         // The mouse's Forward over the tile's title line is Lookup's too; the window stays.
         let page = shell.page();
         shell.button_at(
@@ -3412,22 +3328,14 @@ fn the_lookup_tile_is_the_windows_lookup() {
             gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
             gpui::Modifiers::default(),
         );
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some("Ashfall"),
-            "the side button over the tile steps Lookup"
-        );
+        shell.expect_entry("Ashfall", "the side button over the tile steps Lookup");
         assert_eq!(shell.page(), page, "not the window");
         shell.button_at(
             gpui::point(look.left() + gpui::px(40.0), look.top() + gpui::px(12.0)),
             gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
             gpui::Modifiers::default(),
         );
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some(wolf.as_str()),
-            "mouse Back in the tile"
-        );
+        shell.expect_entry(&wolf, "mouse Back in the tile");
         assert_eq!(shell.page(), page);
         // Ctrl+T shows Trackers in the tile, and again goes back; no panel opens.
         shell.press("ctrl-t");
@@ -3450,19 +3358,11 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         // Escape does not close a tile.
         shell.press("escape");
-        assert_eq!(
-            lookup_place(&mut shell),
-            Place::Tile,
-            "Escape leaves the tile"
-        );
+        shell.expect_lookup(Place::Tile, "Escape leaves the tile");
         // The rail's Lookup is Ctrl+K here.
         shell.press("f6");
         shell.click("id:nav-lookup");
-        assert_eq!(
-            focused_tile(&mut shell).as_deref(),
-            Some("lookup"),
-            "the rail's Lookup gives the tile the keyboard"
-        );
+        shell.expect_tile_focus("lookup", "the rail's Lookup gives the tile the keyboard");
         assert!(!side_panel(&mut shell), "the rail's Lookup opens no panel");
         // A link anywhere opens its entry through Lookup: here, in the tile.
         let id = shell.read_app(|app| {
@@ -3498,7 +3398,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         assert!(!shell.trackers_open(), "Ctrl+T in Arrange");
         assert!(!side_panel(&mut shell), "no panel in Arrange");
-        assert_eq!(lookup_place(&mut shell), Place::Arranged, "the tile stays");
+        shell.expect_lookup(Place::Arranged, "the tile stays");
         // Back in Play, nothing of them happened: no Trackers, the same entry.
         shell.click("Done");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
@@ -3527,14 +3427,10 @@ fn lookup_follows_the_grid_and_the_page() {
     let goblin = shell.lookup_entry_name().expect("an entry");
     shell.press("ctrl-2");
     assert_eq!(grid_shown(&mut shell), "Notes");
-    assert_eq!(lookup_place(&mut shell), Place::Closed, "no tile, no panel");
+    shell.expect_lookup(Place::Closed, "no tile, no panel");
     assert!(!side_panel(&mut shell));
     shell.press("ctrl-k");
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Panel,
-        "Ctrl+K opens the panel"
-    );
+    shell.expect_lookup(Place::Panel, "Ctrl+K opens the panel");
     assert!(side_panel(&mut shell));
     assert_eq!(
         shell.lookup_query(),
@@ -3551,35 +3447,19 @@ fn lookup_follows_the_grid_and_the_page() {
     );
     assert_eq!(shell.lookup_entry_name().as_deref(), Some(goblin.as_str()));
     shell.press("ctrl-2");
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Panel,
-        "the panel comes back as the DM left it"
-    );
+    shell.expect_lookup(Place::Panel, "the panel comes back as the DM left it");
     // The keyboard is on the grid: Ctrl+K moves it into the panel, and from there closes it.
     shell.press("ctrl-k");
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Panel,
-        "Ctrl+K moves into the open panel"
-    );
+    shell.expect_lookup(Place::Panel, "Ctrl+K moves into the open panel");
     shell.press("ctrl-k");
-    assert_eq!(lookup_place(&mut shell), Place::Closed, "Ctrl+K closes it");
+    shell.expect_lookup(Place::Closed, "Ctrl+K closes it");
     shell.press("ctrl-1");
     shell.click("Session");
     assert_eq!(shell.page(), Page::Sessions);
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Closed,
-        "no panel on another page"
-    );
+    shell.expect_lookup(Place::Closed, "no panel on another page");
     shell.press("ctrl-k");
     assert_eq!(lookup_place(&mut shell), Place::Panel);
-    assert_eq!(
-        shell.lookup_entry_name().as_deref(),
-        Some(goblin.as_str()),
-        "the entry across a change of page"
-    );
+    shell.expect_entry(&goblin, "the entry across a change of page");
     shell.press("ctrl-k");
     shell.click("DM screen");
     assert_eq!(lookup_place(&mut shell), Place::Tile);
@@ -3877,7 +3757,6 @@ fn lookup_filter_hosts_layout() {
             shell.expect_index();
             shell.press("ctrl-2 ctrl-k");
             let window = shell.size();
-            let suffix = dims((f32::from(window.width), f32::from(window.height)));
             if window == size(px(960.), px(640.)) {
                 shell.type_text("mentions:veror");
                 shell.press("escape");
@@ -3891,10 +3770,10 @@ fn lookup_filter_hosts_layout() {
             for action in ["In place", "Note type", "Mentions"] {
                 shell.expect_unclipped(Query::menu(action));
             }
-            shell.capture(&format!("lookup-filters__menu__{suffix}"));
+            shell.capture_step("lookup-filters__menu");
             shell.click(Query::menu("Mentions"));
             shell.type_text("veror");
-            shell.capture(&format!("lookup-filters__suggestions__{suffix}"));
+            shell.capture_step("lookup-filters__suggestions");
             assert!(
                 shell.has_text(|text| text == "Choose a note.")
                     && !shell.has_text(|text| text.contains("No entries or notes match.")),
@@ -3917,8 +3796,7 @@ fn lookup_filter_hosts_layout() {
             });
             shell.press("ctrl-1");
             let window = shell.size();
-            let suffix = dims((f32::from(window.width), f32::from(window.height)));
-            shell.capture(&format!("lookup-filters__tile__{suffix}"));
+            shell.capture_step("lookup-filters__tile");
             shell.expect_unclipped("Filter World notes");
             let width = shell
                 .expect_unclipped(crate::lookup::SEARCH_NAME)
@@ -3931,7 +3809,7 @@ fn lookup_filter_hosts_layout() {
             );
             shell.click("Filter World notes");
             shell.expect_unclipped(Query::menu(chip));
-            shell.capture(&format!("lookup-filters__tile-menu__{suffix}"));
+            shell.capture_step("lookup-filters__tile-menu");
             shell.click(Query::menu(chip));
             assert_eq!(
                 shell.lookup_query(),
@@ -3994,7 +3872,7 @@ fn lookup_filter_hosts_layout() {
                             "{host} distinguishes {end} before selection"
                         );
                     }
-                    shell.capture(&format!("lookup-folders__{host}__{suffix}"));
+                    shell.capture_step(&format!("lookup-folders__{host}"));
                     shell.press("down");
                     let chosen = shell.read_app(|app| {
                         let row = app.lookup.highlighted().unwrap();
@@ -4033,7 +3911,6 @@ fn lookup_tile_spans_and_a_second_one() {
         TALL_WINDOW,
         (3840., 2160.),
     ] {
-        let suffix = dims(window);
         let mut shell = playing_screen(
             &sized("screen-lookup-spans", window),
             window,
@@ -4046,9 +3923,9 @@ fn lookup_tile_spans_and_a_second_one() {
         shell.press("ctrl-k");
         shell.type_text("goblin");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("look"));
-        assert!(
-            painted(&mut shell).contains("This grid has another Lookup tile. A grid shows one."),
-            "the second tile says so"
+        shell.expect_painted(
+            "This grid has another Lookup tile. A grid shows one.",
+            "the second tile says so",
         );
         shell.expect_unclipped("Remove this tile");
         let reader = |shell: &mut Shell| {
@@ -4065,9 +3942,7 @@ fn lookup_tile_spans_and_a_second_one() {
         );
         shell.expect_unclipped("id:lookup-result-0");
         shell.expect_unclipped("id:lookup-show-all");
-        shell.capture(&format!(
-            "screen-lookup-spans__01-least-and-second__{suffix}"
-        ));
+        shell.capture_step("screen-lookup-spans__01-least-and-second");
         shell.press("down");
         assert_eq!(shell.read_app(|app| app.lookup.highlighted()), Some(1));
         shell.expect_unclipped("id:lookup-result-1");
@@ -4084,7 +3959,7 @@ fn lookup_tile_spans_and_a_second_one() {
             reader(&mut shell).height < short.height,
             "Show all opens more rows"
         );
-        let file = shell.read_app(|app| app.screen.file().unwrap());
+        let file = shell.screen_file();
         let before = file.read().unwrap();
         let selected = shell.lookup_entry_name();
         shell.click("Remove this tile");
@@ -4124,7 +3999,7 @@ fn lookup_tile_spans_and_a_second_one() {
         );
         assert!(shell.lookup_entry_name().is_some(), "the entry stays");
         assert!(reader(&mut shell).height > short.height);
-        shell.capture(&format!("screen-lookup-spans__02-tall__{suffix}"));
+        shell.capture_step("screen-lookup-spans__02-tall");
         // The list can start below the first result. Find the spell by name.
         let name = shell.target_starting("Antipathy/Sympathy · Spell");
         let spell = shell.expect_unclipped(&name);
@@ -4382,7 +4257,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         }
         shell.expect_bounds("Tab actions for Gate Mechanics", "the shown tab's close");
         shell.expect_no_target("Tab actions for Setting", "only the shown tab's");
-        shell.capture(&format!("screen-entries__01-tabs__{suffix}"));
+        shell.capture_step("screen-entries__01-tabs");
         let words = painted(&mut shell);
         assert!(
             words.contains("Every forced trip rolls here.") && words.contains("Reliability"),
@@ -4400,14 +4275,10 @@ fn entry_tile_shows_its_pins_as_tabs() {
                 .err(),
         );
         shell.click("tab Lost Lantern");
-        assert_eq!(
-            tab_shown(&mut shell).as_deref(),
-            Some("Lost Lantern"),
-            "a press on a tab shows it"
-        );
-        assert!(
-            painted(&mut shell).contains("Splat cannot find “Lost Lantern”."),
-            "a missing entry's tab says so by name"
+        shell.expect_tab("Lost Lantern", "a press on a tab shows it");
+        shell.expect_painted(
+            "Splat cannot find “Lost Lantern”.",
+            "a missing entry's tab says so by name",
         );
         let entries = tile(&mut shell, "Entries");
         wrong_reference(
@@ -4416,9 +4287,9 @@ fn entry_tile_shows_its_pins_as_tabs() {
             "Splat cannot find “Lost Lantern”.",
             &[],
         );
-        shell.capture(&format!("screen-entries__02-missing__{suffix}"));
+        shell.capture_step("screen-entries__02-missing");
         // The first match is another tab. Only an explicit move changes the choice.
-        let path = shell.read_app(|app| app.screen.file().unwrap());
+        let path = shell.screen_file();
         let original = path.read().unwrap();
         shell.type_in("Replace entry", "goblin");
         shell.press("enter");
@@ -4428,13 +4299,9 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         assert!(painted(&mut shell).contains("Already pinned here"));
         assert_eq!(path.read().unwrap(), original);
-        shell.capture(&format!("screen-entries__08-replace-pinned__{suffix}"));
+        shell.capture_step("screen-entries__08-replace-pinned");
         shell.press("enter");
-        assert_eq!(
-            path.read().unwrap(),
-            original,
-            "a second press cannot replace a different tab"
-        );
+        path.expect_bytes(&original, "a second press cannot replace a different tab");
         assert!(painted(&mut shell).contains("Goblin Minion"));
         shell.press("down enter");
         let names = pins_in_file(&path);
@@ -4447,16 +4314,12 @@ fn entry_tile_shows_its_pins_as_tabs() {
         shell.press("alt-1");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("pins"));
         shell.press("ctrl-tab");
-        assert_eq!(
-            tab_shown(&mut shell).as_deref(),
-            Some("Goblin Boss"),
-            "the other tabs work"
-        );
+        shell.expect_tab("Goblin Boss", "the other tabs work");
         assert!(
             painted(&mut shell).contains("Goblin Boss")
                 && shell.has_target("Tab actions for Goblin Boss")
         );
-        shell.capture(&format!("screen-entries__03-focused__{suffix}"));
+        shell.capture_step("screen-entries__03-focused");
         loud.extend(
             crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the entry tile, an entry")
                 .err(),
@@ -4470,16 +4333,14 @@ fn entry_tile_shows_its_pins_as_tabs() {
         shell.expect_index();
         shell.click("tab Goblin Boss");
         shell.press("alt-1 ctrl-tab");
-        assert_eq!(
-            tab_shown(&mut shell).as_deref(),
-            Some("Gate Mechanics"),
-            "Ctrl+Tab at the last tab goes round to the first"
+        shell.expect_tab(
+            "Gate Mechanics",
+            "Ctrl+Tab at the last tab goes round to the first",
         );
         shell.press("ctrl-shift-tab");
-        assert_eq!(
-            tab_shown(&mut shell).as_deref(),
-            Some("Goblin Boss"),
-            "Ctrl+Shift+Tab at the first goes round to the last"
+        shell.expect_tab(
+            "Goblin Boss",
+            "Ctrl+Shift+Tab at the first goes round to the last",
         );
         shell.click("tab Goblin Boss");
         shell.press("alt-1 ctrl-shift-tab");
@@ -4500,11 +4361,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         assert_eq!(kept[0].tab.as_str(), "gone:thing/lost-lantern");
         shell.click_through(&["tab Setting", "Open in Lookup"]);
-        assert_eq!(
-            shell.lookup_entry_name().as_deref(),
-            Some("Setting"),
-            "Open in Lookup opens the shown entry in Lookup"
-        );
+        shell.expect_entry("Setting", "Open in Lookup opens the shown entry in Lookup");
         assert_eq!(lookup_place(&mut shell), crate::lookup::Place::Tile);
         // A missing tab's `Close tab`, in a narrow tile: the pin is closed in the file, and the
         // result and its Undo fit the shared footer.
@@ -4515,36 +4372,26 @@ fn entry_tile_shows_its_pins_as_tabs() {
         // At the least width the missing tab's mark stands beside `+`, inside the title line.
         let narrow = tile(&mut shell, "Entries");
         wrong_reference(&mut shell, narrow, "Splat cannot find “Lost Lantern”.", &[]);
-        shell.capture(&format!("screen-entries__07-missing-narrow__{suffix}"));
-        let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+        shell.capture_step("screen-entries__07-missing-narrow");
+        let path = shell.screen_file();
         let original = path.read().unwrap();
         shell.type_in("Replace entry", "wolf");
         shell.press("enter");
-        assert_eq!(
-            pins_in_file(&path),
-            ["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
-            "the replacement takes the original position"
+        path.expect_pins(
+            &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
+            "the replacement takes the original position",
         );
-        assert_eq!(
-            tab_shown(&mut shell).as_deref(),
-            Some("Wolf"),
-            "the same tab stays selected by its id"
-        );
+        shell.expect_tab("Wolf", "the same tab stays selected by its id");
         shell.click("Undo replace “Wolf”");
-        assert_eq!(
-            path.read().unwrap(),
-            original,
-            "Undo restores the original bytes"
-        );
+        path.expect_bytes(&original, "Undo restores the original bytes");
         remove_tab(&mut shell, "Lost Lantern");
-        assert_eq!(
-            pins_in_file(&path),
-            ["Gate Mechanics", "Setting", "Goblin Boss"],
-            "Remove tab removes the missing pin from the file"
+        path.expect_pins(
+            &["Gate Mechanics", "Setting", "Goblin Boss"],
+            "Remove tab removes the missing pin from the file",
         );
         let undo = undo_named(&mut shell, "Undo remove");
         result_at_footer(&mut shell, &undo);
-        shell.capture(&format!("screen-entries__08-closed-narrow__{suffix}"));
+        shell.capture_step("screen-entries__08-closed-narrow");
     }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 
@@ -4599,14 +4446,14 @@ fn entry_tile_shows_its_pins_as_tabs() {
                         "a cut tab has a full name above the details"
                     );
                 }
-                least_missing_and_closed(shell, suffix);
+                least_missing_and_closed(shell);
             }
         }
     }
     /// At the least span: the missing tab's mark stands beside `+` in the title line (#1013
     /// item 5); closed, its result's Undo shows `Undo` at 960 × 1080 (item 7), beside its words
     /// when both fit, else under them at their edge (FK3).
-    fn least_missing_and_closed(shell: &mut Shell, suffix: &str) {
+    fn least_missing_and_closed(shell: &mut Shell) {
         shell.press("alt-1");
         for _ in 0..4 {
             if tab_shown(shell).as_deref() == Some("Lost Lantern") {
@@ -4617,7 +4464,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         assert_eq!(tab_shown(shell).as_deref(), Some("Lost Lantern"));
         let least = tile(shell, "Entries");
         wrong_reference(shell, least, "Splat cannot find “Lost Lantern”.", &[]);
-        shell.capture(&format!("screen-entries__04-least-missing__{suffix}"));
+        shell.capture_step("screen-entries__04-least-missing");
         remove_tab(shell, "Lost Lantern");
         let whole = undo_named(shell, "Undo remove");
         let undo = one_target(shell, &whole);
@@ -4626,7 +4473,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             undo.top() >= least.bottom(),
             "the shared result area is below the tile"
         );
-        shell.capture(&format!("screen-entries__04-least-closed__{suffix}"));
+        shell.capture_step("screen-entries__04-least-closed");
     }
 }
 
@@ -4695,16 +4542,13 @@ fn pinned_rolls_follow_the_file_in_lookup() {
         shell.update_app(|app| app.lookup.open_id(wolf));
         shell.expect_unclipped(&other);
         shell.expect_unclipped(&original);
-        shell.capture(&format!(
-            "screen-preview__01-pin-and-lookup__{}",
-            dims(window)
-        ));
+        shell.capture_step("screen-preview__01-pin-and-lookup");
         shell.press("alt-1 ctrl-tab");
         assert_eq!(crate::gui::kit::probe::find_all(&original).len(), 2);
         shell.update_app(|app| app.lookup.open_id(member));
         shell.expect_unclipped(&original);
         shell.expect_unclipped(&other);
-        shell.capture(&format!("screen-preview__02-swapped__{}", dims(window)));
+        shell.capture_step("screen-preview__02-swapped");
     }
 }
 
@@ -4720,10 +4564,7 @@ fn a_grid_before_play_opens_links_without_starting_a_session() {
         "Rest party (short, no Hit Dice)",
         "a rehearsal cannot record a rest",
     );
-    assert!(
-        painted(&mut shell).contains("Play a session to use this tile."),
-        "live controls wait"
-    );
+    shell.expect_painted("Play a session to use this tile.", "live controls wait");
     shell.click("Session choices");
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ferry");
     shell.selected_session().expect("the prepared session");
@@ -4740,11 +4581,7 @@ fn a_grid_before_play_opens_links_without_starting_a_session() {
         None,
         "following a link must not start the prepared session"
     );
-    assert_eq!(
-        shell.lookup_entry_name().as_deref(),
-        Some("Verori"),
-        "rehearse a link in Lookup"
-    );
+    shell.expect_entry("Verori", "rehearse a link in Lookup");
     assert_eq!(lookup_place(&mut shell), crate::lookup::Place::Tile);
     shell.capture("screen-rehearse__link__960x640");
     shell.click("Session choices");
@@ -4768,22 +4605,14 @@ fn entry_tile_links_open_in_lookup() {
     shell.expect_no_target("More tabs after", "two tabs fit: no arrow");
     let link = link_at(&mut shell);
     shell.click_at(link);
-    assert_eq!(
-        shell.lookup_entry_name().as_deref(),
-        Some("Verori"),
-        "a plain press opens the link in Lookup"
-    );
-    assert_eq!(lookup_place(&mut shell), Place::Tile, "in the Lookup tile");
+    shell.expect_entry("Verori", "a plain press opens the link in Lookup");
+    shell.expect_lookup(Place::Tile, "in the Lookup tile");
     assert!(!side_panel(&mut shell), "no panel opens");
     shell.capture("screen-entries-links__00-in-lookup-tile__1920x1080");
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Setting"),
-        "the tile stays"
-    );
+    shell.expect_tab("Setting", "the tile stays");
     // The file, not the grid: a load reads a second pin of one entry as one tab, so only the
     // bytes show a second pin written.
-    let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+    let path = shell.screen_file();
     let held = path.read().unwrap();
     let link = link_at(&mut shell);
     shell.click_at_with(
@@ -4793,16 +4622,11 @@ fn entry_tile_links_open_in_lookup() {
             ..Modifiers::default()
         },
     );
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Verori"),
-        "Ctrl with the press shows the entry's tab, pinned already, not twice"
+    shell.expect_tab(
+        "Verori",
+        "Ctrl with the press shows the entry's tab, pinned already, not twice",
     );
-    assert_eq!(
-        path.read().unwrap(),
-        held,
-        "nothing is pinned twice: the file is not written"
-    );
+    path.expect_bytes(&held, "nothing is pinned twice: the file is not written");
     // A bold name is a link like a note link: Ctrl with the press pins the entry it names.
     let campaign = shell.read_app(|app| {
         let campaign = app.campaigns.active_campaign();
@@ -4831,11 +4655,7 @@ fn entry_tile_links_open_in_lookup() {
             ..Modifiers::default()
         },
     );
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Goblin Boss"),
-        "Ctrl with a press on a bold name pins it"
-    );
+    shell.expect_tab("Goblin Boss", "Ctrl with a press on a bold name pins it");
     // The read-only contents of both tiles in Arrange.
     shell.click("Arrange");
     assert!(arranging(&mut shell));
@@ -4911,11 +4731,7 @@ fn entry_tile_links_open_in_lookup() {
     shell.click("tab Setting");
     let link = link_at(&mut shell);
     shell.click_at(link);
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Panel,
-        "the side panel opens"
-    );
+    shell.expect_lookup(Place::Panel, "the side panel opens");
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Verori"));
     shell.capture("screen-entries-links__01-panel__1920x1080");
     let same = serde_json::json!({"version":2,"grids":[{"id":"table","name":"Table","tiles":[
@@ -4932,16 +4748,8 @@ fn entry_tile_links_open_in_lookup() {
     shell.click_at(link);
     assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lookup"));
     shell.click("id:lookup-tile-back");
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Setting"),
-        "Back returns to the source tab"
-    );
-    assert_eq!(
-        lookup_place(&mut shell),
-        Place::Panel,
-        "Back preserves an open panel"
-    );
+    shell.expect_tab("Setting", "Back returns to the source tab");
+    shell.expect_lookup(Place::Panel, "Back preserves an open panel");
     shell.click("tab Lookup");
     let to = tile(&mut shell, "Due").center();
     let pin = shell.scroll_into_view("Pin to DM screen");
@@ -4953,17 +4761,15 @@ fn entry_tile_links_open_in_lookup() {
     );
     let held = path.read().unwrap();
     let verori = shell.read_app(|app| app.lookup.current_id().unwrap());
-    shell.click("tab Due");
-    shell.click("Pin to DM screen");
-    shell.click("Select existing tab in Due +1");
+    shell.click_through(&[
+        "tab Due",
+        "Pin to DM screen",
+        "Select existing tab in Due +1",
+    ]);
     assert!(painted(&mut shell).contains("Already pinned · Table · Due +1"));
     shell.click("Select existing tab");
     shell.expect_bounds("Tab actions for Verori", "the existing tab is selected");
-    assert_eq!(
-        path.read().unwrap(),
-        held,
-        "selecting an existing pin writes nothing"
-    );
+    path.expect_bytes(&held, "selecting an existing pin writes nothing");
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click("tab Due");
     shell.show_page(Page::Library);
@@ -4985,10 +4791,9 @@ fn entry_tile_links_open_in_lookup() {
     assert!(!painted(&mut shell).contains(answer));
     shell.expect_bounds("Tab actions for Verori", "the selection is ready in Play");
     shell.click(&undo);
-    assert_eq!(
-        path.read_to_string().unwrap(),
-        same.to_string(),
-        "the original pin still owns Undo"
+    path.expect_bytes(
+        same.to_string().as_bytes(),
+        "the original pin still owns Undo",
     );
 
     // On a tall grid a repeat pin can select a tab below the visible rows.
@@ -5018,17 +4823,15 @@ fn entry_tile_links_open_in_lookup() {
     let link = link_at(&mut shell);
     shell.click_at(link);
     shell.expect_unclipped("tile Lookup");
-    assert!(
-        words_in(&mut shell, "look").contains("Verori"),
-        "the distant reader shows the linked entry"
+    shell.expect_tile_text(
+        "look",
+        "Verori",
+        "the distant reader shows the linked entry",
     );
     shell.press("alt-1");
     crate::gui::pages::party::tests::tab_to_entry(&mut shell, "Open in Lookup");
     shell.press("enter");
-    assert!(
-        words_in(&mut shell, "look").contains("Setting"),
-        "Enter reveals the distant reader"
-    );
+    shell.expect_tile_text("look", "Setting", "Enter reveals the distant reader");
 
     let file = campaign.join("Keep.md");
     let keep = uuid::Uuid::from_u128(0x5e55_1012);
@@ -5071,11 +4874,7 @@ fn entry_tile_links_open_in_lookup() {
         "Forward restores Tower"
     );
     shell.press("alt-left alt-left");
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Gate"),
-        "the second Back returns to Gate"
-    );
+    shell.expect_tab("Gate", "the second Back returns to Gate");
     assert_eq!(
         tab_state(&mut shell, "pins", |tab| tab.body.offset().y),
         gate,
@@ -5087,17 +4886,12 @@ fn entry_tile_links_open_in_lookup() {
     shell.click("Pin section…");
     fs::write(&file, format!("{unique}\n## Vault\n\nAnother vault.\n")).unwrap();
     shell.press("enter");
-    assert_eq!(
-        path.read().unwrap(),
-        before,
-        "a new duplicate heading prevents placement"
-    );
+    path.expect_bytes(&before, "a new duplicate heading prevents placement");
     fs::write(&file, unique.replace("## Vault", "## Cellar")).unwrap();
     shell.press("enter");
-    assert_eq!(
-        path.read().unwrap(),
-        before,
-        "a renamed heading prevents placement before Lookup refreshes"
+    path.expect_bytes(
+        &before,
+        "a renamed heading prevents placement before Lookup refreshes",
     );
     assert!(
         shell.shows_text("This heading is gone. Choose another section."),
@@ -5124,10 +4918,9 @@ fn entry_tile_links_open_in_lookup() {
     let layout = path.read().unwrap();
     fs::write(&session, [saved.as_slice(), b"\nOutside edit.\n"].concat()).unwrap();
     shell.press("enter");
-    assert_eq!(
-        path.read().unwrap(),
-        layout,
-        "a draft cannot supply a heading over an outside edit"
+    path.expect_bytes(
+        &layout,
+        "a draft cannot supply a heading over an outside edit",
     );
     fs::write(&session, &saved).unwrap();
     shell.click("Try again");
@@ -5224,11 +5017,7 @@ fn entry_tile_tabs_scroll_sideways() {
     shell.expect_bounds("More tabs after", "‹ scrolled back");
     none_cut(&mut shell, "after ‹");
     shell.press("ctrl-tab");
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some(names[0].as_str()),
-        "round"
-    );
+    shell.expect_tab(&names[0], "round");
     let strip = shell.expect_bounds("tabs pins", "the tabs' line");
     let first = shell
         .bounds(&format!("tab {}", names[0]))
@@ -5362,10 +5151,7 @@ fn entry_tile_search() {
     shell.expect_index();
     write_screen(&mut shell, &entries_screen(&[], 4, 6));
     shell.expect_index();
-    assert!(
-        painted(&mut shell).contains("No tabs"),
-        "an empty tile says No tabs"
-    );
+    shell.expect_painted("No tabs", "an empty tile says No tabs");
     shell.capture("screen-entries-search__01-empty__1920x1080");
     // The field's Escape comes before the shell's, which would close the Notes panel.
     shell.press("ctrl-j");
@@ -5380,11 +5166,7 @@ fn entry_tile_search() {
     assert_eq!(shell.accessible("Link", "Add tab")["expanded"], true);
     shell.click("Entry");
     shell.expect_bounds("Search entries to pin", "choosing Entry opens the search");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("pins"),
-        "choosing Entry gives its tile the keyboard"
-    );
+    shell.expect_tile_focus("pins", "choosing Entry gives its tile the keyboard");
     // With its results showing (a raised layer), F6 and Shift+F6 leave the keyboard in the
     // search, so Escape still goes to the field.
     shell.type_text("gob");
@@ -5472,35 +5254,23 @@ fn entry_tile_search() {
     );
     shell.expect_bounds("id:screen-row-press-table-pins-0", "the results");
     shell.capture("screen-entries-search__02-results__1920x1080");
-    let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+    let path = shell.screen_file();
     let held = path.read().unwrap();
     shell.press("down up enter");
     shell.expect_no_target("Search entries to pin", "Enter closes the field");
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Goblin Boss"),
-        "an entry pinned already is shown"
-    );
-    assert_eq!(path.read().unwrap(), held, "and nothing is written");
+    shell.expect_tab("Goblin Boss", "an entry pinned already is shown");
+    path.expect_bytes(&held, "and nothing is written");
     // A new pin is written at once as the last tab and shown, with its Undo in the shared
     // footer; that Undo puts back the exact bytes from before it, so the pin was one write.
     shell.press("alt-n");
     shell.type_text("wolf");
     shell.press("enter");
-    assert_eq!(
-        pins_in_file(&path),
-        ["Goblin Boss", "Setting", "Wolf"],
-        "Alt+N after a search, and the new pin is written as the last tab"
+    path.expect_pins(
+        &["Goblin Boss", "Setting", "Wolf"],
+        "Alt+N after a search, and the new pin is written as the last tab",
     );
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Wolf"),
-        "the new pin is shown"
-    );
-    assert!(
-        painted(&mut shell).contains("Pinned “Wolf”."),
-        "the pin's result line"
-    );
+    shell.expect_tab("Wolf", "the new pin is shown");
+    shell.expect_painted("Pinned “Wolf”.", "the pin's result line");
     shell.capture("screen-entries-search__03-pinned__1920x1080");
     let undo = undo_named(&mut shell, "Undo pin");
     let (entries, line) = (
@@ -5513,11 +5283,7 @@ fn entry_tile_search() {
         "the pin's Undo is below the tile"
     );
     shell.click(&undo);
-    assert_eq!(
-        path.read().unwrap(),
-        held,
-        "the pin's Undo: the bytes before it"
-    );
+    path.expect_bytes(&held, "the pin's Undo: the bytes before it");
     // Down then Enter pins the second result (Down, Up and Enter above showed the first again).
     let second = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -5537,14 +5303,13 @@ fn entry_tile_search() {
     shell.press("alt-1 alt-n");
     shell.type_text("goblin");
     shell.press("down enter");
-    assert_eq!(
-        pins_in_file(&path),
-        ["Goblin Boss", "Setting", second.as_str()],
-        "Down then Enter pins the second result"
+    path.expect_pins(
+        &["Goblin Boss", "Setting", second.as_str()],
+        "Down then Enter pins the second result",
     );
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
-    assert_eq!(path.read().unwrap(), held, "its Undo");
+    path.expect_bytes(&held, "its Undo");
     // Remove tab removes the shown tab, written at once, and shows the one before it; its Undo puts
     // back the exact bytes.
     shell.press("alt-1 alt-n");
@@ -5556,33 +5321,17 @@ fn entry_tile_search() {
     shell.outside_change(&pinned);
     shell.press("alt-1");
     remove_tab(&mut shell, "Wolf");
-    assert_eq!(
-        pins_in_file(&path),
-        ["Goblin Boss", "Setting"],
-        "Remove tab removes the shown tab in the file"
+    path.expect_pins(
+        &["Goblin Boss", "Setting"],
+        "Remove tab removes the shown tab in the file",
     );
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Setting"),
-        "the tab before it is shown"
-    );
-    assert!(
-        painted(&mut shell).contains("Removed tab “Wolf”."),
-        "the close's result line"
-    );
+    shell.expect_tab("Setting", "the tab before it is shown");
+    shell.expect_painted("Removed tab “Wolf”.", "the close's result line");
     shell.capture("screen-entries-search__04-closed__1920x1080");
     let undo = undo_named(&mut shell, "Undo remove");
     shell.click(&undo);
-    assert_eq!(
-        path.read().unwrap(),
-        pinned,
-        "Undo remove restores the hand-formatted bytes"
-    );
-    assert_eq!(
-        tab_shown(&mut shell).as_deref(),
-        Some("Wolf"),
-        "and its tab is shown again"
-    );
+    path.expect_bytes(&pinned, "Undo remove restores the hand-formatted bytes");
+    shell.expect_tab("Wolf", "and its tab is shown again");
     // A close, then a rename. Undo restores the closed tab and keeps the rename.
     shell.press("alt-1");
     remove_tab(&mut shell, "Wolf");
@@ -5626,10 +5375,9 @@ fn entry_tile_search() {
     shell.press("alt-1 alt-n");
     shell.type_text("goblin b");
     shell.press("enter");
-    assert_eq!(
-        pins_in_file(&path),
-        ["Setting", "Verori", "Goblin Boss"],
-        "the outside change is kept"
+    path.expect_pins(
+        &["Setting", "Verori", "Goblin Boss"],
+        "the outside change is kept",
     );
     // The first match has a sync copy. Clicking it must leave the field ready for Enter.
     // World gives copies separate path identities. A creature and its conflict copy
@@ -5641,13 +5389,7 @@ fn entry_tile_search() {
         format!("{creature}\nOther numbers.\n"),
     )
     .unwrap();
-    let next = crate::gui::pages::lookup::tests::world_entry(
-        &mut shell,
-        "NPCs/Wayglass Guide.md",
-        "Wayglass Guide",
-        "npc",
-        "",
-    );
+    let next = shell.world_entry("NPCs/Wayglass Guide.md", "npc", "");
     shell.reload_index(Some(next));
     let claims = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -5667,11 +5409,7 @@ fn entry_tile_search() {
     assert_eq!(path.read().unwrap(), before);
     shell.capture("screen-entries-search__04-ambiguous__1920x1080");
     shell.press("enter");
-    assert_eq!(
-        path.read().unwrap(),
-        before,
-        "a repeated Enter stays on the ambiguous result"
-    );
+    path.expect_bytes(&before, "a repeated Enter stays on the ambiguous result");
     assert!(painted(&mut shell).contains("Wayglass Guide"));
     shell.press("down enter");
     assert_eq!(tab_shown(&mut shell).as_deref(), Some("Wayglass Guide"));
