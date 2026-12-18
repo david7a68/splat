@@ -4109,8 +4109,9 @@ pub struct Encounters {
     /// Why the last separation, or its Undo, failed, with its campaign and copy. A new
     /// separation or a working Undo ends it; it shows only in its campaign.
     separation_error: Option<SeparationFailure>,
-    /// The count of dropped results keys at the last end of dead acts (`end_dead_rows`).
-    dead_keys_seen: u64,
+    /// The count of dropped results keys and of group revisions at the last end of dead acts
+    /// (`end_dead_rows`).
+    rows_seen: (u64, u64),
     /// Each draft's last act on each row, member and group (`RowAct`), for both editors. It lives
     /// with the page, so a Discard and its Undo, which move the draft, keep the order.
     rows: design::results::undo::Undos<RowAct>,
@@ -4346,7 +4347,7 @@ impl Encounters {
             separations: Default::default(),
             package_choices: Default::default(),
             separation_error: None,
-            dead_keys_seen: 0,
+            rows_seen: (0, 0),
             rows: Default::default(),
             search_ranked: None,
         }
@@ -5931,10 +5932,12 @@ impl Encounters {
         if !held {
             self.follow_run_folder();
         }
-        // Only a dropped key can leave a dead result. Ending a result can drop the last copy of
+        // Only a dropped key can leave a dead act, and only an edit of a group (its revision) can
+        // leave a member act that no longer stands. Ending an act can drop the last copy of
         // another draft (a removed group's Undo holds that group), so it looks again.
-        while self.dead_keys_seen != results_key::dead_keys() {
-            self.dead_keys_seen = results_key::dead_keys();
+        let seen = || (results_key::dead_keys(), groups::revisions_issued());
+        while self.rows_seen != seen() {
+            self.rows_seen = seen();
             self.end_dead_rows();
         }
     }
@@ -6295,6 +6298,7 @@ impl Encounters {
                             draft.add(id, false);
                         });
                     }
+                    design::results::undo::changed(self, Self::rows);
                 }
                 self.creature = None;
                 self.focus_search = true;

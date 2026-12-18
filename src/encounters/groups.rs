@@ -2679,9 +2679,19 @@ mod tests {
         };
         let changed = crate::sentence!("Nothing was put back. That row changed since.");
         assert_eq!(why(&page), Some(changed.clone()), "a refused Undo says why");
-        page.group_draft.as_mut().unwrap().setup = before.clone();
-        page.record_rows();
+        let group = page.group_draft.as_mut().unwrap();
+        group.setup = before.clone();
+        group.touch();
+        page.poll(&ctx, &campaigns);
         assert_eq!(why(&page), Some(changed), "the answer outlasts the change");
+        let quiet = page.rows.revision();
+        page.record_rows();
+        page.poll(&ctx, &campaigns);
+        assert_eq!(
+            page.rows.revision(),
+            quiet,
+            "a frame with no change ends no act"
+        );
 
         // Two removals, then two repairs. Undo of the first leaves the second intact.
         let group = page.group_draft.as_mut().unwrap();

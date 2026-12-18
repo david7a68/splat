@@ -1240,6 +1240,7 @@ impl Encounters {
                 if let Some(index) = draft.slot_index(key) {
                     apply_change(&mut draft.setup.roster[index].overrides, edit);
                     draft.keep_sides();
+                    crate::design::results::undo::changed(self, Self::rows);
                 }
             }
             ChangesOf::Member(target) => {

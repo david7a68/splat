@@ -2096,11 +2096,12 @@ impl Encounters {
     }
 
     /// Change the open encounter draft (its name, options, a row's fields), then keep
-    /// its sides whole.
+    /// its sides whole. A row's act that no longer stands ends.
     pub fn edit_draft(&mut self, edit: impl FnOnce(&mut DraftEdit<'_>)) {
         if let Some(draft) = self.draft.as_mut() {
             edit(&mut DraftEdit(draft, self.snapshot.as_ref()));
             draft.keep_sides();
+            design::results::undo::changed(self, Self::rows);
         }
     }
 

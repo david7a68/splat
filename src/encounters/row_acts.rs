@@ -415,41 +415,44 @@ impl Encounters {
     }
 
     /// Move each open draft's new acts into the store, with their data (the order is issued now,
-    /// in the frame of the act), and end those that no longer stand. A Save ends its draft's acts
-    /// from before it. A discarded draft's acts stay in the store, hidden (its `results_key` is
-    /// not the clean draft's), and show again with Undo discard (review of PR 339).
+    /// in the frame of the act), then end those that no longer stand. A Save ends its draft's
+    /// acts from before it. A frame with no act and no Save reads no row. A discarded draft's
+    /// acts stay in the store, hidden (its `results_key` is not the clean draft's), and show
+    /// again with Undo discard (review of PR 339).
     pub(super) fn record_rows(&mut self) {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return;
         };
         let mut drafts = Vec::new();
         if let Some(draft) = self.draft.as_mut() {
-            let ids: Vec<_> = draft
-                .setup
-                .roster
-                .iter()
-                .map(|row| row.key.clone())
-                .collect();
-            let saved = std::mem::take(&mut draft.results_ended);
-            let key = draft.results_key.id();
-            drafts.push((
-                key,
-                draft.results_key.watch(),
-                saved,
+            let (saved, new) = (
+                std::mem::take(&mut draft.results_ended),
                 draft.take_new_results(),
-                ids,
-            ));
+            );
+            if saved || !new.is_empty() {
+                let rows = draft.setup.roster.iter().map(|row| row.id().to_owned());
+                let (key, watch) = (draft.results_key.id(), draft.results_key.watch());
+                drafts.push((key, watch, saved, new, rows.collect::<Vec<_>>()));
+            }
         }
         let owned = self.draft.iter_mut().flat_map(|draft| &mut draft.groups);
         for group in self.group_draft.iter_mut().chain(owned) {
-            let ids: Vec<_> = group
-                .members()
-                .iter()
-                .map(|row| row.id().to_owned())
-                .collect();
-            let saved = std::mem::take(&mut group.results_ended);
-            let (key, watch) = (group.results_key(), group.results_watch());
-            drafts.push((key, watch, saved, group.take_member_new(), ids));
+            let (saved, new) = (
+                std::mem::take(&mut group.results_ended),
+                group.take_member_new(),
+            );
+            if saved || !new.is_empty() {
+                let rows = group
+                    .members()
+                    .iter()
+                    .map(|row| row.id().to_owned())
+                    .collect();
+                let (key, watch) = (group.results_key(), group.results_watch());
+                drafts.push((key, watch, saved, new, rows));
+            }
+        }
+        if drafts.is_empty() {
+            return;
         }
         for (draft, watch, saved, new, ids) in drafts {
             if saved {
@@ -550,8 +553,10 @@ impl Encounters {
 
     /// The acts whose draft no longer exists end: each watches its draft's key (`results_key`),
     /// which every copy of the draft shares (the open draft, a discard that Undo discard
-    /// restores, a group that a removed group's Undo holds). It runs only after a key was dropped.
+    /// restores, a group that a removed group's Undo holds). Then those that no longer stand
+    /// end. It runs only after a key was dropped or a group changed (`poll`).
     pub(super) fn end_dead_rows(&mut self) {
         self.rows.end_where(|act| !act.watch.alive());
+        undo::changed(self, Self::rows);
     }
 }

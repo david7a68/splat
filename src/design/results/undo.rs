@@ -103,11 +103,10 @@ fn aside<T: Act, R>(
 }
 
 /// The world changed (a read, an edit, a reload): each act that no longer stands ends, unless
-/// it holds a refused press's answer. The store changes only when one ended, so a world that
-/// cannot tell when it changed (a draft's rows) may call it each frame: its acts are few.
+/// it holds a refused press's answer. Call it at the change, never each frame.
 pub fn changed<T: Act>(world: &mut T::World, store: Store<T>) {
     aside(world, store, |world, results| {
-        results.end_unless(|act| act.stands(world).is_ok());
+        results.source_changed(|act| act.stands(world).is_ok());
     });
 }
 
