@@ -3,8 +3,9 @@
 //! (ranges, which rows show, how a change is written) and the words.
 #![warn(deprecated)]
 use super::*;
+use crate::design::results::undo::{Beside, How, ItemAct};
 use crate::encounters::model::NoteField;
-use crate::encounters::{Draft, Template, Templates};
+use crate::encounters::{Addition, Draft, GroupDid, RowDid, Says, Template, Templates};
 use crate::state_context::StateContext;
 use std::ops::RangeInclusive;
 
@@ -1121,8 +1122,7 @@ impl Encounters {
         };
         match act {
             MemberAct::Move(movement) => {
-                let place =
-                    crate::encounters::RowPlace::at(&group.setup.members, index, |row| &row.id.0);
+                let place = Beside::at(&group.setup.members, index);
                 let Some(to) = movement.apply(&mut group.setup.members, index, |row, onto| {
                     MemberTarget::new(target.at, row) == *onto
                 }) else {
@@ -1130,11 +1130,12 @@ impl Encounters {
                 };
                 let member = &group.setup.members[to];
                 let base = member_base(snapshot, &member.creature);
-                group.member_new.push(MemberUndo::Moved {
-                    name: shown_name(&member.overrides, base),
-                    member: member.clone(),
-                    place,
-                });
+                let said = Says::Moved(shown_name(&member.overrides, base));
+                let item = ItemAct {
+                    after: member.clone(),
+                    how: How::Move(place),
+                };
+                group.member_new.push(RowDid::Member { item, said });
                 self.row_focus = Some(member_key(member));
             }
             MemberAct::Duplicate => {
@@ -1152,11 +1153,12 @@ impl Encounters {
                 member.rejected = Default::default();
                 self.row_focus = Some(member_key(&member));
                 let name = shown_name(&member.overrides, entry.name.clone());
-                group.member_new.push(MemberUndo::Added {
-                    name,
-                    member: member.clone(),
-                    whole: true,
-                });
+                let said = Says::Added(Addition::Named(name));
+                let item = ItemAct {
+                    after: member.clone(),
+                    how: How::Add,
+                };
+                group.member_new.push(RowDid::Member { item, said });
                 group.setup.members.insert(index + 1, member);
             }
             MemberAct::Remove => {
@@ -1271,14 +1273,15 @@ impl Encounters {
         let name = shown_name(&member.overrides, member_base(snapshot, &member.creature));
         let chosen = entry_of(snapshot, &reference)
             .map_or_else(|| reference.label(), |entry| entry.name.clone());
-        let result = Replaced {
-            member: member.id,
-            before: std::mem::replace(&mut member.creature, reference.clone()),
-            after: reference,
-            words: format!("Replaced {name} with {chosen}."),
-            name,
+        let before = member.clone();
+        member.creature = reference;
+        let words = format!("Replaced {name} with {chosen}.");
+        let item = ItemAct {
+            after: member.clone(),
+            how: How::Edit(before),
         };
-        group.member_new.push(MemberUndo::Replaced(result));
+        let said = Says::Replaced { words, name };
+        group.member_new.push(RowDid::Member { item, said });
         group.members_saved = None;
         group.touch();
         self.expanded = None;
@@ -1579,12 +1582,14 @@ impl Encounters {
                         label
                     }
                 };
-                draft.new_results.push(super::super::DraftUndo::MovedGroup {
+                draft.new_results.push(RowDid::Group {
                     key: group.results_key(),
-                    watch: group.results_watch(),
                     name: group.name(),
-                    from: group.setup.encounter.clone(),
-                    destination,
+                    did: GroupDid::Moved {
+                        watch: group.results_watch(),
+                        from: group.setup.encounter.clone(),
+                        destination,
+                    },
                 });
                 group.set_owner(owner);
                 draft.add_to.take_if(|target| *target == path);
@@ -1592,12 +1597,14 @@ impl Encounters {
             OwnedAct::Delete => {
                 draft.add_to.take_if(|target| *target == path);
                 let removed = draft.groups.remove(index);
-                draft
-                    .new_results
-                    .push(super::super::DraftUndo::RemovedGroup {
+                draft.new_results.push(RowDid::Group {
+                    key: removed.results_key(),
+                    name: removed.name(),
+                    did: GroupDid::Removed {
                         index,
                         group: Box::new(removed.clone()),
-                    });
+                    },
+                });
                 draft.deleted_groups.push(removed);
             }
         }
@@ -1634,13 +1641,12 @@ impl Encounters {
                     extra: Mapping::new(),
                 })
                 .collect();
-            draft
-                .new_results
-                .push(super::super::DraftUndo::CopiedGroup {
-                    key: group.results_key(),
-                    name: group.name(),
-                    untouched: Arc::downgrade(group.untouched_copy.insert(Arc::new(()))),
-                });
+            let untouched = Arc::downgrade(group.untouched_copy.insert(Arc::new(())));
+            draft.new_results.push(RowDid::Group {
+                key: group.results_key(),
+                name: group.name(),
+                did: GroupDid::Copied(untouched),
+            });
         }
         self.editor_pane = EditorPane::Roster;
         draft.add_to = source.is_none().then(|| group.path.clone());

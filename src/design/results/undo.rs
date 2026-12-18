@@ -80,6 +80,11 @@ impl<T: Act> Undos<T> {
     pub fn end(&mut self, object: &T::Object) {
         self.0.owner_changed(object);
     }
+
+    /// Each act `ends` names ends, with any refused answer (a draft saved, or gone).
+    pub fn end_where(&mut self, mut ends: impl FnMut(&T) -> bool) {
+        self.0.end_unreachable(|act| !ends(act));
+    }
 }
 
 /// The store of an act's kind, in the world it reads.
@@ -98,10 +103,11 @@ fn aside<T: Act, R>(
 }
 
 /// The world changed (a read, an edit, a reload): each act that no longer stands ends, unless
-/// it holds a refused press's answer. Call it at the change, never each frame.
+/// it holds a refused press's answer. The store changes only when one ended, so a world that
+/// cannot tell when it changed (a draft's rows) may call it each frame: its acts are few.
 pub fn changed<T: Act>(world: &mut T::World, store: Store<T>) {
     aside(world, store, |world, results| {
-        results.source_changed(|act| act.stands(world).is_ok());
+        results.end_unless(|act| act.stands(world).is_ok());
     });
 }
 
@@ -213,16 +219,42 @@ pub enum How<T> {
     /// An edit: the item before it.
     Edit(T),
     Add,
-    /// A removal of `after`: the item before it, its place when the list lost the one it had.
-    Remove {
-        follows: Option<String>,
-    },
+    /// A removal of `after`, from its place ([`Beside`]).
+    Remove(Beside),
+    /// A move of `after` away from its place ([`Beside`]). It stands while the item stands.
+    Move(Beside),
     /// A move from `from` to `to`. It stands while the list keeps the order it left.
     Place {
         from: usize,
         to: usize,
         order: Arc<[String]>,
     },
+}
+
+/// An item's place, by the items beside it: before the one it preceded, else after the one it
+/// followed, else first.
+#[derive(Clone, Debug)]
+pub struct Beside {
+    pub follows: Option<String>,
+    pub precedes: Option<String>,
+}
+
+impl Beside {
+    /// The place of the item at `at`.
+    pub fn at<T: Item>(items: &[T], at: usize) -> Self {
+        let id = |at: usize| items.get(at).map(|item| item.id().to_owned());
+        Self {
+            follows: at.checked_sub(1).and_then(id),
+            precedes: id(at + 1),
+        }
+    }
+
+    fn find<T: Item>(&self, list: &(impl Items<T> + ?Sized)) -> usize {
+        let at = |id: &Option<String>| id.as_deref().and_then(|id| list.at(id));
+        at(&self.precedes)
+            .or_else(|| at(&self.follows).map(|at| at + 1))
+            .unwrap_or(0)
+    }
 }
 
 impl<T: Item + Clone + PartialEq> ItemAct<T> {
@@ -250,13 +282,16 @@ impl<T: Item + Clone + PartialEq> ItemAct<T> {
             (How::Edit(before), Some(at)) => list.set(at, before.clone()),
             (How::Add, Some(at)) => list.remove(at),
             (How::Place { from, to, .. }, _) => list.place(*to, *from),
-            (How::Remove { follows }, _) => {
+            (How::Move(beside), Some(at)) => {
+                list.remove(at);
+                list.insert(beside.find(list), self.after.clone());
+            }
+            (How::Remove(beside), _) => {
                 if list.show(&self.after).is_none() {
-                    let follows = follows.as_deref().and_then(|id| list.at(id));
-                    list.insert(follows.map_or(0, |at| at + 1), self.after.clone());
+                    list.insert(beside.find(list), self.after.clone());
                 }
             }
-            (How::Edit(_) | How::Add, None) => {}
+            (How::Edit(_) | How::Add | How::Move(_), None) => {}
         }
     }
 }

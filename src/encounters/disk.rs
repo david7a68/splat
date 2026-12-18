@@ -568,9 +568,13 @@ impl super::Encounters {
                         if draft.add_to.as_deref() == Some(group.path()) {
                             draft.add_to = None;
                         }
-                        draft.new_results.push(super::DraftUndo::RemovedGroup {
-                            index,
-                            group: Box::new(group),
+                        draft.new_results.push(super::RowDid::Group {
+                            key: group.results_key(),
+                            name: group.name(),
+                            did: super::GroupDid::Removed {
+                                index,
+                                group: Box::new(group),
+                            },
                         });
                     }
                     self.error = None;

@@ -1575,42 +1575,44 @@ impl Draft {
             || roster_name(slot, None, &BTreeMap::new()),
             |snapshot| shown_row_name(slot, snapshot),
         );
-        let place = RowPlace::at(roster, i, |slot| &slot.key);
+        let place = undo::Beside::at(roster, i);
         match act {
             RosterAct::Remove => {
-                let slot = roster.remove(i);
-                self.new_results.push(DraftUndo::RemovedRow {
-                    place,
-                    sides: self
-                        .setup
-                        .sides
-                        .iter()
-                        .filter(|(key, _)| key.as_str().is_some_and(|side| slot.uses_side(side)))
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect(),
-                    slot: Box::new(slot),
-                    name,
-                });
+                let after = roster.remove(i);
+                let uses = |key: &&Value| key.as_str().is_some_and(|side| after.uses_side(side));
+                let sides = self.setup.sides.iter().filter(|(key, _)| uses(key));
+                let sides = sides
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let how = undo::How::Remove(place);
+                let items = vec![undo::ItemAct { after, how }];
+                let said = Says::Removed(name);
+                self.new_results.push(RowDid::Roster { items, sides, said });
                 None
             }
             RosterAct::Duplicate => {
                 let mut slot = slot.repeatable(snapshot)?.clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
                 slot.rejected = Default::default();
-                self.new_results.push(DraftUndo::Added {
-                    name: Addition::Named(name),
-                    rows: vec![slot.clone()],
-                });
+                let said = Says::Added(Addition::Named(name));
+                let how = undo::How::Add;
+                let item = undo::ItemAct {
+                    after: slot.clone(),
+                    how,
+                };
+                self.new_results.push(RowDid::roster(said, vec![item]));
                 roster.insert(i + 1, slot);
                 Some(roster[i + 1].key.clone())
             }
             RosterAct::Move(movement) => {
                 let to = movement.apply(roster, i, |slot, key| slot.key == *key)?;
-                self.new_results.push(DraftUndo::MovedRow {
-                    place,
-                    row: Box::new(roster[to].clone()),
-                    name,
-                });
+                let how = undo::How::Move(place);
+                let item = undo::ItemAct {
+                    after: roster[to].clone(),
+                    how,
+                };
+                self.new_results
+                    .push(RowDid::roster(Says::Moved(name), vec![item]));
                 Some(roster[to].key.clone())
             }
         }

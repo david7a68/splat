@@ -494,6 +494,11 @@ pub enum Limit {
     /// `DM screen.json changed since.`: the file holds other bytes than the act wrote, so its
     /// Undo cannot put the old bytes back without losing the new ones.
     ChangedSince(File),
+    /// `That row changed since.`: a draft's row (a roster row, a group's member) is not as the
+    /// act left it, so its Undo would lose the newer words.
+    RowChanged,
+    /// `That group changed since.`: the same, for one of an encounter's groups.
+    GroupChanged,
 }
 
 /// The run rule that refused Continue fight or the Undo of an ending: Continue fight is only
@@ -1444,6 +1449,8 @@ impl Cause {
             Cause::AtLimit(Limit::ChangedSince(file)) => {
                 crate::sentence!("{} changed since.", file.words().subject)
             }
+            Cause::AtLimit(Limit::RowChanged) => crate::sentence!("That row changed since."),
+            Cause::AtLimit(Limit::GroupChanged) => crate::sentence!("That group changed since."),
         }
     }
 }

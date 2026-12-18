@@ -995,6 +995,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.changed();
     }
 
+    /// Each entry that no longer `holds` ends, unless it holds a refused attempt's answer. It
+    /// only reads, so the store changes only when one ended.
+    pub fn end_unless(&mut self, mut holds: impl FnMut(&T) -> bool) {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| entry.refused.is_some() || holds(&entry.value));
+        self.changed_if_fewer(before);
+    }
+
     /// The refused attempt of each entry for which `ends` is true ends (its object went away;
     /// another act on its owner). The entry itself then stays only while `holds` says its result
     /// still holds. How many refusals ended.
@@ -1268,6 +1277,8 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/trackers.rs", 2),
             // The Undo of a DM screen act after an outside change (`Limit::ChangedSince`).
             ("src/screen/write.rs", 1),
+            // The Undo of a draft's row or group after a change of it (`Limit::RowChanged`).
+            ("src/encounters/row_acts.rs", 1),
         ],
     ),
     // A key exists only as a row of a key table (`kit::key_table`): GPUI binds the rows

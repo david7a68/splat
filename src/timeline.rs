@@ -2256,7 +2256,10 @@ impl Book {
             owner,
             item: ItemAct {
                 after,
-                how: How::Remove { follows },
+                how: How::Remove(undo::Beside {
+                    follows,
+                    precedes: None,
+                }),
             },
             label,
             what: Act::Removed(Removal {

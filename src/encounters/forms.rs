@@ -107,12 +107,14 @@ impl Draft {
             .entries
             .get(&creature)
             .map_or_else(|| "the new creature".to_owned(), |e| e.entry.name.clone());
-        self.new_results.push(DraftUndo::Replacement {
-            before,
+        let words = replacement_words(&old, rows, &new);
+        let edit = |(before, after)| undo::ItemAct {
             after,
-            words: replacement_words(&old, rows, &new),
-            replaced: old,
-        });
+            how: undo::How::Edit(before),
+        };
+        let items = before.into_iter().zip(after).map(edit).collect();
+        let said = Says::Replaced { words, name: old };
+        self.new_results.push(RowDid::roster(said, items));
     }
 }
 
