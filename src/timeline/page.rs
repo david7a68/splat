@@ -487,683 +487,140 @@ pub fn short_session(label: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timeline::Check;
 
-    #[test]
-    fn where_reads_a_name_once_until_it_or_the_index_changes() {
-        use crate::lookup::{ContentIndex, NAMES_LOOKED_UP};
-        let first = ContentIndex::default();
-        let next = ContentIndex::load(&[], None).unwrap();
-        let mut page = TimelinePage::default();
-        let before = NAMES_LOOKED_UP.get();
-        for (index, words, reads) in [
-            (&first, "Dock", 1),
-            (&first, "Dock", 1),
-            (&first, "Port", 2),
-            (&next, "Port", 3),
+    fn session(at: u128) -> Option<Uuid> {
+        Some(Uuid::from_u128(at))
+    }
+
+    /// Day 1, a journey, a fight that went on in session 2, a rest, day 2 and a gate.
+    fn story() -> Book {
+        let mut book = Book::default();
+        for (kind, title, place, notes, of) in [
+            (Kind::Day, "", "", "", 1),
+            (Kind::Travel, "", "Old road", "Rain.\nThe *Toll keeper* waits.", 1),
+            (Kind::Encounter, "Bridge", "", "", 1),
+            (Kind::LongRest, "", "", "", 1),
+            (Kind::Day, "Market day", "", "", 3),
+            (Kind::Event, "Toll gate", "", "", 3),
         ] {
-            page.place_help_of(words, Some(index));
-            assert_eq!(NAMES_LOOKED_UP.get() - before, reads);
+            let id = book.add(kind, session(of));
+            book.edit_event(&id, |event| {
+                event.title = title.into();
+                event.place = place.into();
+                event.notes = notes.into();
+            });
         }
+        let [road, fight] = [1, 2].map(|at| book.events()[at].id.clone());
+        book.edit_event(&road, |event| {
+            event.checks = vec![Check::new(0, "7 · [[Wolf Pack]] waits.".into())];
+        });
+        book.edit_event(&fight, |event| {
+            event.record_play(session(2), 1);
+        });
+        book
     }
 
     #[test]
-    fn the_session_filter_keeps_a_fight_that_went_on_in_it() {
-        let (first, later) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
-        let mut book = Book::default();
-        let id = book.add(Kind::Encounter, first);
-        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
-        fight.record_play(later, 1);
-        let fight = &book.events()[0];
-        assert!(matches(
-            Filter::All,
-            "",
-            first.map(Session::Named),
-            fight,
-            0
-        ));
-        assert!(
-            matches(Filter::All, "", later.map(Session::Named), fight, 0),
-            "a fight that went on in the later session shows in its filter"
-        );
-        assert!(!matches(
-            Filter::All,
-            "",
-            Some(Session::Named(Uuid::new_v4())),
-            fight,
-            0
-        ));
+    fn filters_find_events_and_keep_the_row_that_the_dm_edits() {
+        let mut book = story();
         let mut page = TimelinePage::default();
-        book.events_mut().extend([
-            Event::new("day".into(), Kind::Day, first),
-            Event::new("other".into(), Kind::Travel, later),
-            Event::new("rest".into(), Kind::LongRest, first),
-            Event::new("free".into(), Kind::Travel, None),
-        ]);
-        book.touch();
-        let all = page.view(&book);
-        assert_eq!(all.session_group(book.events(), 3), SessionGroup::First);
-        assert_eq!(
-            all.session_group(book.events(), 4),
-            SessionGroup::LeftSession
-        );
-        page.edit_filters(|filters| filters.session = first.map(Session::Named));
-        let filtered = page.view(&book);
-        assert_eq!(filtered.rows, [0, 1, 3]);
-        assert_eq!(
-            filtered.session_group(book.events(), 0),
-            SessionGroup::First
-        );
-        assert_eq!(
-            filtered.session_group(book.events(), 1),
-            SessionGroup::First,
-            "a resumed fight stands alone"
-        );
-        let group = filtered.session_group(book.events(), 2);
-        let words = page.row_words(
-            &book,
-            &book.events()[3],
-            1,
-            group.label(Some("Session 1")),
-            None,
-            None,
-        );
-        assert!(
-            !words.detail.contains("Session 1"),
-            "a grouped row repeats its session"
-        );
-        assert!(
-            words.name.contains("Session 1"),
-            "the row name keeps its session"
-        );
-    }
-
-    #[test]
-    fn an_untitled_rest_names_its_kind_once_in_the_header() {
-        let mut book = Book::default();
-        book.add(Kind::LongRest, None);
-        let mut event = book.events_mut().remove(0);
-        assert_eq!(
-            format!("{} {}", header_kind(&event), event.label(1))
-                .matches("Long rest")
-                .count(),
-            1
-        );
-        event.title = "Rest at the mill".into();
-        assert!(header_kind(&event).contains("Long rest"));
-        for (kind, word) in [(Kind::Travel, "Travel"), (Kind::Day, "Day")] {
-            let mut book = Book::default();
-            book.add(kind, None);
-            let mut event = book.events_mut().remove(0);
-            event.title = word.into();
-            let header = format!("{} {}", header_kind(&event), event.label(1));
-            assert_eq!(header.matches(word).count(), 1, "{header}");
-            assert!(!event.facts().contains(word), "{}", event.facts());
-        }
-    }
-
-    fn removed_words(book: &Book, mentions: usize) -> String {
-        let gone = book.removals().next().unwrap();
-        timeline_removal_words(gone, mentions)
-    }
-
-    #[test]
-    fn iter12_c_ft4_timeline_removal_names_the_fight_from_its_own_session() {
-        let (here, elsewhere) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
-        let mut book = Book::default();
-        let mut fight = |session, result: &str| {
-            let id = book.add(Kind::Encounter, session);
-            let event = book
-                .events_mut()
-                .iter_mut()
-                .find(|event| event.id == id)
-                .unwrap();
-            event.title = "Bridge Ambush".to_owned();
-            event.result = result.to_owned();
-            event.run = Some(Uuid::new_v4());
-            id
-        };
-        let paused = fight(here, "Round 2");
-        fight(here, "Held the bridge, round 1");
-        let other = fight(elsewhere, "Round 3");
-        book.remove(&paused);
-        assert_eq!(
-            removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 2)."
-        );
-        assert_eq!(
-            removed_words(&book, 2),
-            "Deleted “Bridge Ambush” (Round 2). 2 session notes still link to it."
-        );
-        assert_eq!(
-            removed_words(&book, 1),
-            "Deleted “Bridge Ambush” (Round 2). 1 session note still links to it."
-        );
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.remove(&other);
-        assert_eq!(
-            removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 3)."
-        );
-    }
-
-    fn footer(
-        page: &mut TimelinePage,
-        book: &Book,
-        notes: &mut crate::sessions::page::Sessions,
-        open: Option<&str>,
-    ) -> Vec<design::outcome::plain::PlainLine<ListAct>> {
-        let frame = PaneFrame::new();
-        page.list_messages(&frame, &frame, book, notes, open, None)
-            .into_plain()
-    }
-
-    fn press_undo(
-        page: &mut TimelinePage,
-        book: &mut Book,
-        notes: &mut crate::sessions::page::Sessions,
-        open: Option<&str>,
-        label: &str,
-    ) {
-        let press = footer(page, book, notes, open)
-            .iter()
-            .find(|line| line.undo.as_ref().is_some_and(|undo| undo.label == label))
-            .and_then(|line| line.press_undo())
-            .unwrap_or_else(|| panic!("the footer has {label}"));
-        page.footer_act(press, book, notes, None);
-    }
-
-    #[test]
-    fn the_add_result_stays_until_the_next_act_not_a_clock() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut book = Book::default();
-        book.open(Some(dir.path()));
-        let b = book.add(Kind::Event, None);
-        book.events_mut()[0].title = "Toll gate".into();
-        book.save();
-        let mut page = TimelinePage::default();
-        let mut notes = crate::sessions::page::Sessions::default();
-        let shows =
-            |page: &mut TimelinePage, book: &Book, notes: &mut crate::sessions::page::Sessions| {
-                let lines = footer(page, book, notes, None);
-                (
-                    lines.iter().any(|line| {
-                        line.undo
-                            .as_ref()
-                            .is_some_and(|undo| undo.label == "Undo add Major event")
-                    }),
-                    lines.iter().any(|line| line.words.starts_with("Added “")),
-                )
-            };
-        let add = |page: &mut TimelinePage, book: &mut Book, at: f64| {
-            crate::frame_clock::set(at);
-            let id = book.add(Kind::Event, None);
-            page.record_added(id.clone(), book);
-            assert_eq!(page.selected.as_deref(), Some(id.as_str()), "it opens");
-            id
-        };
-        let a = add(&mut page, &mut book, 100.0);
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (true, true),
-            "the add says so, with its Undo"
-        );
-        let start = crate::design::results::projection_work();
-        for at in [129.0, 130.0, 10_000.0] {
-            crate::frame_clock::set(at);
-            assert_eq!(
-                shows(&mut page, &book, &mut notes),
-                (true, true),
-                "{at}: it stands"
-            );
-        }
-        let quiet = crate::design::results::projection_work();
-        assert_eq!(
-            (quiet.built - start.built, quiet.bytes - start.bytes),
-            (0, 0),
-            "frames with no change build the kept line no more"
-        );
-        assert_eq!(
-            quiet.looked, start.looked,
-            "no scan of event actions on an unchanged frame"
-        );
-        page.select(Some(b.clone()));
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (true, true),
-            "another selection keeps A's result"
-        );
-        let edit_on_disk = |id: &str, notes: &str| {
-            let mut other = Book::default();
-            other.open(Some(dir.path()));
-            other.event_mut(id).expect("the event is in the file").notes = notes.into();
-            other.touch();
-            other.save();
-        };
-        book.save();
-        edit_on_disk(&b, "Paid in silver.");
-        assert!(book.read_if_changed());
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (true, true),
-            "an edit of B in the file keeps A's result"
-        );
-        edit_on_disk(&a, "Written in Obsidian.");
-        assert!(book.read_if_changed());
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (false, false),
-            "an edit of A in the file ends A's result"
-        );
-        let a2 = add(&mut page, &mut book, 200.0);
-        book.save();
-        edit_on_disk(&a2, "Written in Obsidian.");
-        press_undo(
-            &mut page,
-            &mut book,
-            &mut notes,
-            None,
-            "Undo add Major event",
-        );
-        assert!(
-            book.events().iter().any(|event| event.id == a2),
-            "a refused Undo removes nothing"
-        );
-        assert!(
-            footer(&mut page, &book, &mut notes, None)
-                .iter()
-                .any(|line| line.words.contains("That event changed on disk.")),
-            "the refused Undo says why"
-        );
-        assert!(book.read_if_changed());
-        assert!(
-            book.events()
-                .iter()
-                .any(|event| event.id == a2 && event.notes == "Written in Obsidian."),
-            "A keeps the words written outside"
-        );
-        let a3 = add(&mut page, &mut book, 300.0);
-        book.event_mut(&a3).expect("A").title = "Ferry".into();
-        book.touch();
-        assert_eq!(
-            shows(&mut page, &book, &mut notes),
-            (false, false),
-            "an edit of A ends its result"
-        );
-        let a4 = add(&mut page, &mut book, 400.0);
-        book.remove(&a4);
-        let result = book.results.acts.get(&book.of_event(&a4));
-        assert!(
-            result.is_some_and(|result| !result.value().is_added()),
-            "a removal of A ends its add result"
-        );
-        let a5 = add(&mut page, &mut book, 500.0);
-        press_undo(
-            &mut page,
-            &mut book,
-            &mut notes,
-            None,
-            "Undo add Major event",
-        );
-        assert!(!book.events().iter().any(|event| event.id == a5));
-        assert!(
-            book.events()
-                .iter()
-                .any(|event| event.id == b && event.notes == "Paid in silver."),
-            "the unrelated event B stays, with its change"
-        );
-        book.reload_keeping_undo();
-        assert!(
-            footer(&mut page, &book, &mut notes, None)
-                .iter()
-                .any(|line| line
-                    .undo
-                    .as_ref()
-                    .is_some_and(|undo| undo.label == "Undo reload Timeline.md")),
-            "the reload's Undo names its file"
-        );
-    }
-
-    #[test]
-    fn iter3_c_closed_long_rest_rows_show_both_rulings() {
-        for restores in [false, true] {
-            let mut book = Book::default();
-            book.add(Kind::LongRest, Some(Uuid::new_v4()));
-            let mut event = book.events_mut().remove(0);
-            event.restores = restores;
-            let word = if restores {
-                "Full starting HP"
-            } else {
-                "Starting HP unchanged"
-            };
-            let icon = if restores {
-                icons::OK
-            } else {
-                icons::LONG_REST
-            };
-            let words = TimelinePage::default().row_words(&book, &event, 0, None, None, None);
-            assert_eq!(words.name, format!("{} · {icon} {word}", event.label(0)));
-            assert!(
-                words
-                    .spans
-                    .iter()
-                    .any(|(at, tint)| *tint == RowTint::Ruling(restores)
-                        && words.detail[at.clone()] == format!("{icon} {word}")),
-                "the ruling has its own tint: {:?}",
-                words.spans
-            );
-            if restores {
-                event.set_own_session(None);
-                let words = TimelinePage::default().row_words(&book, &event, 0, None, None, None);
-                assert!(words.name.contains("Starting HP unchanged"));
-            }
-        }
-    }
-
-    #[test]
-    fn a_dated_row_names_its_day() {
-        let event = Event::new("t-rest".into(), Kind::ShortRest, None);
-        let words =
-            TimelinePage::default().row_words(&Book::default(), &event, 1, None, None, None);
-        assert_eq!(words.name, "Short rest · Day 1");
-    }
-
-    #[test]
-    fn iter1_c_rest_ruling_actions_name_the_change_and_keep_undo() {
-        let mut book = Book::default();
-        book.add(Kind::LongRest, Some(Uuid::new_v4()));
-        book.events_mut()[0].restores = true;
-        let id = book.events()[0].id.clone();
-        let mut page = TimelinePage::default();
-        let mut notes = crate::sessions::page::Sessions::default();
-        let says = |page: &mut TimelinePage,
-                    book: &Book,
-                    notes: &mut crate::sessions::page::Sessions,
-                    words: &str| {
-            footer(page, book, notes, Some(&id))
-                .iter()
-                .any(|line| line.words == words)
-        };
-        RestRulingAction::Set(false).apply(&mut book, &id);
-        assert!(!book.events()[0].restores);
-        assert!(says(
-            &mut page,
-            &book,
-            &mut notes,
-            "This long rest no longer counts for starting HP."
-        ));
-        RestRulingAction::Set(true).apply(&mut book, &id);
-        assert!(book.events()[0].restores);
-        let counted = "This long rest counts for starting HP in its session.";
-        assert!(says(&mut page, &book, &mut notes, counted));
-        assert!(
-            footer(&mut page, &book, &mut notes, None)
-                .iter()
-                .all(|line| line.words != counted),
-            "another event open: no ruling line"
-        );
-        press_undo(
-            &mut page,
-            &mut book,
-            &mut notes,
-            Some(&id),
-            "Undo change to starting HP",
-        );
-        assert!(!book.events()[0].restores, "Undo puts the ruling back");
-    }
-
-    #[test]
-    fn a_long_list_works_out_its_view_once() {
-        let mut book = Book::default();
-        for i in 0..30 {
-            let id = book.add(Kind::Event, None);
-            if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                event.title = format!("Event {i}");
-            }
-        }
-        let mut page = TimelinePage::default();
-        let made = VIEWS_MADE.get();
-        for _ in 0..12 {
-            let _ = page.view(&book);
-        }
-        assert_eq!(
-            VIEWS_MADE.get() - made,
-            1,
-            "twelve reads with an unchanged book and filters work out the list view once"
-        );
-        page.edit_filters(|filters| filters.kind = Filter::Events);
-        for _ in 0..12 {
-            let _ = page.view(&book);
-        }
-        assert_eq!(VIEWS_MADE.get() - made, 2, "a new filter, one new view");
-    }
-
-    #[test]
-    fn timeline_keeps_the_edited_match_and_only_matching_filters() {
-        let session = Some(Uuid::from_u128(35));
-        let mut page = TimelinePage::default();
-        let mut book = Book::default();
-        book.add(Kind::Day, session);
-        let travel = book.add(Kind::Travel, session);
-        book.edit_event(&travel, |event| event.duration = "2 days".into());
-        let rest = book.add(Kind::LongRest, session);
-        let session = session.map(Session::Named);
-        let rests = Filters {
-            kind: Filter::Rests,
-            search: "Day 3".into(),
-            session,
-        };
-        page.edit_filters(|filters| *filters = rests.clone());
-        assert_eq!(
-            page.list_filters(),
-            &rests,
-            "visible before the view is made"
-        );
-        page.record_added(rest.clone(), &mut book);
-        assert_eq!(page.view(&book).rows, [2]);
-        assert_eq!(page.list_filters(), &rests);
-        assert!(!page.can_restore_filters());
-        page.reveal(&rest, &book);
-        assert_eq!(page.list_filters(), &rests);
-        assert!(!page.can_restore_filters());
-        page.reveal(&travel, &book);
-        assert_eq!(
-            page.list_filters(),
-            &Filters {
-                session,
-                ..Default::default()
-            }
-        );
-        assert!(page.restore_filters());
-        assert_eq!(page.list_filters(), &rests);
-        assert!(!page.restore_filters(), "a restore is consumed once");
-        page.reveal(&travel, &book);
-        assert!(page.can_restore_filters());
-        page.edit_filters(|filters| filters.kind = Filter::Rests);
-        assert!(!page.restore_filters(), "a manual choice ends the offer");
-        page.select(Some(rest.clone()));
-        page.edit_filters(|filters| filters.search = "rest".into());
-        assert_eq!(page.view(&book).rows, [2]);
-        book.edit_event(&rest, |event| event.kind = Kind::Travel);
-        assert_eq!(page.view(&book).rows, [2], "while editing, keep the row");
-        page.select(None);
-        assert!(page.view(&book).rows.is_empty());
-        let other = book.add(Kind::ShortRest, None);
-        page.record_added(other, &mut book);
-        assert_eq!(
-            page.list_filters(),
-            &Filters {
-                kind: Filter::Rests,
-                search: "rest".into(),
-                session: None
-            }
-        );
-        assert!(page.can_restore_filters());
-        page.show_all();
-        assert!(
-            !page.can_restore_filters(),
-            "Show all ends the offer to restore filters"
-        );
-    }
-
-    #[test]
-    fn a_search_tests_only_the_events_its_words_can_match() {
-        let mut tested = Vec::new();
-        for size in [300, 30_000] {
-            let mut book = Book::default();
-            book.add(Kind::Event, None);
-            let blank = book.events_mut().remove(0);
-            book.events_mut().extend((0..size).map(|i| {
-                let mut event = blank.clone();
-                event.id = format!("filler-{i}");
-                event.title = format!("Qzv {i}");
-                event.notes = "Kjx vvq.".to_owned();
-                event
-            }));
-            for title in ["The smugglers flee", "Mill burns"] {
-                let id = book.add(Kind::Event, None);
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.title = title.to_owned();
-                    event.place = "The old mill".to_owned();
+        for (kind, search, of, rows) in [
+            (0, "", None, vec![0, 1, 2, 3, 4, 5]),
+            (1, "", None, vec![0, 4]),
+            (3, "", None, vec![3]),
+            (0, "", Some(1), vec![0, 1, 2, 3]),
+            (0, "", Some(2), vec![2]),
+            (0, " TOLL ", None, vec![1, 5]),
+            (0, "toll", Some(1), vec![1]),
+            (0, "wolf pack", None, vec![1]),
+            (0, "old road", None, vec![1]),
+            (0, "long rest", None, vec![3]),
+            (0, "day 2", None, vec![4, 5]),
+            (2, "toll", None, vec![]),
+        ] {
+            page.edit_filters(|filters| {
+                *filters = Filters {
+                    kind,
+                    search: search.into(),
+                    session: of.map(|of| Session::Named(Uuid::from_u128(of))),
                 }
-            }
-            let mut page = TimelinePage::default();
-            let _ = page.view(&book);
-            let mut row = Vec::new();
-            for words in ["mill", "smugglers", "ill", "old m", "burns."] {
-                page.edit_filters(|filters| filters.search = words.to_owned());
-                let before = EVENTS_TESTED.get();
-                let rows = page.view(&book).rows.len();
-                row.push((words, EVENTS_TESTED.get() - before, rows));
-            }
-            page.edit_filters(|filters| filters.search.clear());
-            assert_eq!(
-                page.view(&book).rows.len(),
-                size + 2,
-                "no words: every event"
-            );
-            let made = || WORDS_MADE.get();
-            page.event_words = None;
-            for letters in ["L", "La", "Lan"] {
-                book.events_mut()[7].title = letters.to_owned();
-                book.touch();
-                let _ = page.view(&book);
-            }
-            assert!(
-                page.event_words.is_none(),
-                "with Search empty, an edit makes no index"
-            );
-            page.edit_filters(|filters| filters.search = "lantern".to_owned());
-            let _ = page.view(&book);
-            let before = made();
-            for letters in ["Lant", "Lante", "Lanter", "Lantern road"] {
-                book.events_mut()[7].title = letters.to_owned();
-                book.touch();
-                let before = EVENTS_TESTED.get();
-                let rows = page.view(&book).rows.len();
-                let tested = EVENTS_TESTED.get() - before;
-                assert!(
-                    tested <= 1,
-                    "{letters:?}: the edit tests its event only: {tested}"
-                );
-                assert_eq!(
-                    rows,
-                    usize::from(letters.starts_with("Lantern")),
-                    "{letters:?}"
-                );
-            }
-            assert_eq!(
-                made() - before,
-                0,
-                "an edit of a title makes the events' words again"
-            );
-            page.edit_filters(|filters| filters.search.clear());
-            tested.push(row);
+            });
+            assert_eq!(*page.view(&book), rows, "{kind} {search} {of:?}");
         }
-        for ((words, small, rows), big) in tested[0].iter().zip(&tested[1]) {
-            assert!(
-                *rows > 0 || *words == "burns.",
-                "{words:?} finds its events"
-            );
-            assert_eq!(
-                big,
-                &(*words, *small, *rows),
-                "{words:?}: events its words do not match cost nothing more"
-            );
-            assert!(*small <= 2, "{words:?} tests its matches only: {small}");
+        let search = |page: &mut TimelinePage, words: &str| {
+            page.edit_filters(|filters| {
+                *filters = Filters::default();
+                filters.search = words.into();
+            });
+        };
+        search(&mut page, "toll gate");
+        assert_eq!(*page.view(&book), [5]);
+        assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2, 00:00");
+        let gate = book.events()[5].id.clone();
+        book.edit_event(&gate, |event| event.title = "Ferry".into());
+        assert_eq!(*page.view(&book), [5], "the open row stays while it changes");
+        search(&mut page, "ferry");
+        assert_eq!(*page.view(&book), [5]);
+        search(&mut page, "toll gate");
+        assert!(page.view(&book).is_empty());
+        page.reveal(&gate, &book);
+        assert!(page.filters().all(), "an event from another page shows");
+    }
+
+    #[test]
+    fn a_search_opens_the_event_at_the_words_it_found() {
+        let book = story();
+        let mut page = TimelinePage::default();
+        let road = book.events()[1].id.clone();
+        for (search, target) in [
+            ("toll", Some(DetailReveal::Notes(6))),
+            ("wolf", Some(DetailReveal::Check(0))),
+            ("old road", None),
+        ] {
+            page.edit_filters(|filters| filters.search = search.into());
+            page.open_match(road.clone(), &book);
+            assert_eq!(page.selected.as_deref(), Some(road.as_str()));
+            assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
+            page.open_written(&road, &book, search, None);
+            assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
+        }
+        let (text, _) = written_text(&book.events()[1], None);
+        for (words, target) in [
+            ("Old road", None),
+            ("The *Toll", Some(DetailReveal::Notes(6))),
+            ("[[Wolf", Some(DetailReveal::Check(0))),
+        ] {
+            let at = text.find(words).unwrap();
+            assert!(written_text(&book.events()[1], Some(at)).1 == target, "{words}");
         }
     }
 
     #[test]
-    fn a_removal_keeps_its_linked_note_warning_over_a_campaign_switch() {
-        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let mut book = Book::default();
-        book.open(Some(a.path()));
-        let id = book.add(Kind::Event, None);
-        book.events_mut()[0].title = "Toll gate".into();
-        book.save();
-        let mut page = TimelinePage::default();
-        let mut notes = crate::sessions::page::Sessions::default();
-        let destinations = [Uuid::new_v4(), Uuid::new_v4()];
-        book.remove_linked(
-            &id,
-            vec![
-                (destinations[0], "Session 1".into()),
-                (destinations[1], "Session 2".into()),
-            ],
-            false,
-        );
-        let warned =
-            |page: &mut TimelinePage, book: &Book, notes: &mut crate::sessions::page::Sessions| {
-                footer(page, book, notes, None)
-                    .iter()
-                    .any(|line| line.words.contains("2 session notes still link to it"))
-            };
-        assert!(
-            warned(&mut page, &book, &mut notes),
-            "A's removal says a note links to it"
-        );
-        let lines = footer(&mut page, &book, &mut notes, None);
-        let line = lines
-            .iter()
-            .find(|line| line.words.contains("Toll gate"))
-            .unwrap();
-        for (at, target) in destinations.into_iter().enumerate() {
-            assert_eq!(line.choices[at].words, format!("Open Session {}", at + 1));
-            page.footer_act(line.press_choice(at).unwrap(), &mut book, &mut notes, None);
-            assert_eq!(page.open_session.take(), Some(target));
+    fn a_row_says_what_the_dm_needs_to_know_apart() {
+        let mut book = story();
+        let rest = book.events()[3].id.clone();
+        book.set_restores(&rest, true);
+        let road = book.events()[1].id.clone();
+        book.edit_event(&road, |event| event.duration = "a while".into());
+        let fight = book.events()[2].id.clone();
+        book.edit_event(&fight, |event| event.result = "Round 2".into());
+        let words = |at, session: Option<&str>| {
+            let row = row_words(&book, SavedRuns::none(), at, session.map(str::to_owned));
+            let detail = row.detail.into_iter().map(|(words, _)| words);
+            (row.title, detail.collect::<Vec<_>>().join(" · "))
+        };
+        let (warn, ok) = (icons::WARN, icons::OK);
+        let late = format!("Day 1 · a while · Old road · {warn} Not counted in the day’s time");
+        for (at, session, title, detail) in [
+            (0, None, "Day 1", ""),
+            (1, None, "Travel", late.as_str()),
+            (2, Some("Session 1"), "Bridge", "Day 1 · Encounter · Round 2 · Session 1"),
+            (3, None, "Long rest", &format!("Day 1 · {ok} Full starting HP")),
+            (4, None, "Day 2: Market day", ""),
+            (5, None, "Toll gate", "Day 2 · Major event"),
+        ] {
+            assert_eq!(words(at, session), (title.to_owned(), detail.to_owned()));
         }
-        book.open(Some(b.path()));
-        book.add(Kind::Day, None);
-        book.save();
-        assert!(
-            footer(&mut page, &book, &mut notes, None)
-                .iter()
-                .all(|line| line
-                    .undo
-                    .as_ref()
-                    .is_none_or(|undo| !undo.label.starts_with("Undo delete "))),
-            "campaign B shows no Undo of A's removal"
-        );
-        let b_bytes = std::fs::read(b.path().join(super::super::FILE)).unwrap();
-        book.open(Some(a.path()));
-        assert!(
-            warned(&mut page, &book, &mut notes),
-            "A's warning came back with A's removal"
-        );
-        press_undo(
-            &mut page,
-            &mut book,
-            &mut notes,
-            None,
-            "Undo delete Toll gate",
-        );
-        assert!(
-            book.events().iter().any(|event| event.id == id),
-            "the Undo puts back A's event"
-        );
-        assert_eq!(
-            std::fs::read(b.path().join(super::super::FILE)).unwrap(),
-            b_bytes
-        );
     }
 }

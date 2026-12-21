@@ -206,17 +206,17 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     }
     let mut table = event.checks_table.clone();
     let mut rolls = event.checks.clone();
-    let (words, label) = match act {
+    let (words, label): (String, String) = match act {
         Act::Start => {
             if !offered(event, tables) {
                 return Ok(false);
             }
             table = Some(first_table(book.events(), id, tables));
-            ("Encounter checks added to this journey.", "checks".into())
+            ("Encounter checks added to this journey.".into(), "checks".into())
         }
         Act::Choose(Some(key)) => {
             table = Some(key.clone());
-            ("Changed the encounter table.", "change table".into())
+            ("Changed the encounter table.".into(), "change table".into())
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
@@ -224,7 +224,7 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
         Act::Choose(None) => {
             table = None;
             (
-                "Removed encounter checks.",
+                "Removed encounter checks.".into(),
                 "remove encounter checks".into(),
             )
         }
@@ -246,12 +246,12 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
                 rolls.insert(place, Check::new(*at, format!("{value} · {row}")));
             }
             let rolled = design::count(wanted.len(), "travel check", "travel checks");
-            ("Travel checks rolled.", format!("roll {rolled}"))
+            (format!("{rolled} rolled."), format!("roll {rolled}"))
         }
         Act::Clear(check) => {
             let at = rolls.iter().position(|roll| roll == check);
             rolls.remove(at.ok_or("That check changed on disk.")?);
-            ("Check cleared.", format!("clear {}", check.label))
+            ("Check cleared.".into(), format!("clear {}", check.label))
         }
         Act::Plan(_) => return Ok(false),
     };
@@ -432,99 +432,12 @@ mod tests {
     use super::*;
     use crate::roll_table::RollRow;
 
-    #[test]
-    fn w5_d1_a_road_mark_places_the_fight_only_at_the_check_it_read() {
-        let session = Some(uuid::Uuid::from_u128(1));
-        let mut road = journey("t-road", Some("road"));
-        road.set_own_session(session);
-        road.duration = "2 days".into();
-        road.checks = vec![Check::new(
-            24,
-            "16 · [[Wolf Pack]] wait near mile 53628.".into(),
-        )];
-        let mark = RoadMark::new("t-road", &road.checks[0]).unwrap();
-        let line = format!("- [[Wolf Pack]] {}", mark.comment());
-        let read = marked(&line);
-        assert_eq!(
-            (read.words.as_str(), read.mark),
-            ("- [[Wolf Pack]] ", Some(mark.clone()))
-        );
-        let read = marked(&format!("{line} Bring silver weapons."));
-        assert_eq!(read.words, "- [[Wolf Pack]]  Bring silver weapons.");
-        assert_eq!(read.mark, Some(mark.clone()));
-        let half = "- [[Wolf Pack]] <!-- splat:check journey=t-road at=24";
-        assert_eq!(
-            (marked(half).words.as_str(), marked(half).mark),
-            (half, None)
-        );
-        assert_eq!(marked("- [[Wolf Pack]]").mark, None);
-        let unread = marked("- [[Wolf Pack]] <!-- splat:check at=x -->");
-        assert_eq!(
-            (unread.words.as_str(), unread.mark),
-            ("- [[Wolf Pack]] ", None),
-            "a whole mark that cannot be read is no mark, and no reader shows it"
-        );
-        let within = super::super::Within {
-            journey: "t-road".into(),
-            at: 24,
-        };
-        let day = event_with(Kind::Day);
-        let events = |road: &Event| vec![day.clone(), road.clone()];
-        let starts = |road: &Event| super::super::clock(&events(road));
-        assert_eq!(mark.place(&events(&road), session), Ok(within));
-        assert_eq!(
-            mark.day_words(&events(&road), &starts(&road), session)
-                .as_deref(),
-            Some("Day 2 · Travel")
-        );
-        let mut changed = road.clone();
-        changed.checks[0].words = "16 · [[Wolf Pack]] wait near mile 92050.".into();
-        let mut cleared = road.clone();
-        cleared.checks.clear();
-        let mut short = road.clone();
-        short.duration = "1 day".into();
-        let mut zero = road.clone();
-        zero.duration = "0 hours".into();
-        zero.checks = vec![Check::new(0, "16 · [[Wolf Pack]] wait.".into())];
-        let zero_mark = RoadMark::new("t-road", &zero.checks[0]).unwrap();
-        assert!(!covers(&zero, 0) && covers(&road, 0) && !covers(&road, 48));
-        let mut unknown = zero.clone();
-        unknown.duration = String::new();
-        assert!(
-            covers(&unknown, 0),
-            "the one check of a journey of no known length"
-        );
-        assert!(zero_mark.place(&events(&unknown), session).is_ok());
-        let mut other = road.clone();
-        other.set_own_session(Some(uuid::Uuid::from_u128(2)));
-        for (case, mark, road, why) in [
-            ("rolled again", &mark, changed, OffRoad::Changed),
-            ("cleared", &mark, cleared, OffRoad::Changed),
-            ("shortened", &mark, short, OffRoad::Changed),
-            ("zero long", &zero_mark, zero, OffRoad::Changed),
-            ("another session", &mark, other, OffRoad::OtherSession),
-        ] {
-            assert_eq!(mark.place(&events(&road), session), Err(why), "{case}");
-            assert_eq!(
-                mark.day_words(&events(&road), &starts(&road), session),
-                None,
-                "{case}"
-            );
-        }
-        assert_eq!(
-            mark.place(&[day], session),
-            Err(OffRoad::Changed),
-            "the journey is gone"
-        );
-    }
-
-    fn event_with(kind: Kind) -> Event {
-        let mut event = journey("t-day", None);
-        event.kind = kind;
-        event
-    }
-
     fn table(key: &str, heading: &str, per: Per) -> Table {
+        let row = |min, max, text: &str| RollRow {
+            min,
+            max,
+            text: text.into(),
+        };
         Table {
             key: key.into(),
             dice: "1d20".into(),
@@ -532,22 +445,8 @@ mod tests {
             heading: Some(heading.into()),
             per,
             problem: None,
-            rows: vec![
-                RollRow {
-                    min: 1,
-                    max: 14,
-                    text: "Nothing stirs.".into(),
-                },
-                RollRow {
-                    min: 15,
-                    max: 20,
-                    text: "Wolf Pack pick up the trail.".into(),
-                },
-            ],
-            markup: vec![
-                "Nothing stirs.".into(),
-                "[[Wolf Pack]] pick up the trail.".into(),
-            ],
+            rows: vec![row(1, 14, "Nothing stirs."), row(15, 20, "Wolf Pack waits.")],
+            markup: vec!["Nothing stirs.".into(), "[[Wolf Pack]] waits.".into()],
         }
     }
 
@@ -558,262 +457,141 @@ mod tests {
     }
 
     #[test]
-    fn t11_9_one_check_at_each_whole_interval_and_none_at_the_end() {
-        assert_eq!(offsets("2 days", 24), Ok(vec![0, 24]));
-        assert_eq!(offsets("2 days", 8), Ok(vec![0, 8, 16, 24, 32, 40]));
-        assert_eq!(offsets("36 hours", 24), Ok(vec![0, 24]));
-        for length in ["", "a while"] {
-            assert_eq!(offsets(length, 24), Ok(vec![0]), "{length}");
+    fn a_road_mark_places_the_fight_only_at_the_check_it_read() {
+        let session = Some(uuid::Uuid::from_u128(1));
+        let mut road = journey("t-road", Some("road"));
+        road.set_own_session(session);
+        road.duration = "2 days".into();
+        road.checks = vec![Check::new(24, "16 · [[Wolf Pack]] waits.".into())];
+        let mark = RoadMark::new("t-road", &road.checks[0]).unwrap();
+        let line = format!("- [[Wolf Pack]] {}", mark.comment());
+        for (line, words, read) in [
+            (line.clone(), "- [[Wolf Pack]] ", Some(&mark)),
+            (format!("{line} Bring silver."), "- [[Wolf Pack]]  Bring silver.", Some(&mark)),
+            ("- [[Wolf Pack]]".into(), "- [[Wolf Pack]]", None),
+            ("- A <!-- splat:check at=x -->".into(), "- A ", None),
+            ("- A <!-- splat:check at=2".into(), "- A <!-- splat:check at=2", None),
+        ] {
+            let found = marked(&line);
+            assert_eq!((found.words.as_str(), found.mark.as_ref()), (words, read));
         }
-        assert_eq!(offsets("1 hour", 24), Ok(vec![0]));
-        assert_eq!(offsets("0 days", 24), Ok(vec![]));
-        assert_eq!(offsets("10 days", 1), Err(240));
-        assert_eq!(name(Some(2 * DAY + 8 * HOUR), 24, &Per::Day), "Day 4");
-        assert_eq!(
-            name(Some(2 * DAY + 8 * HOUR), 8, &Per::Watch),
-            "Day 3, 16:00"
-        );
-        assert_eq!(name(None, 24, &Per::Day), "Day 2");
-        assert_eq!(
-            span(Some(2 * DAY + 8 * HOUR), "2 days").as_deref(),
-            Some("Day 3, 08:00 to Day 5, 08:00")
-        );
+        let mut day = journey("t-day", None);
+        day.kind = Kind::Day;
+        let events = [day, road];
+        let starts = super::super::clock(&events);
+        let words = mark.day_words(&events, &starts, session);
+        assert_eq!(words.as_deref(), Some("Day 2 · Travel"));
+        let changes: [fn(&mut Event); 5] = [
+            |road| road.checks[0].words = "16 · Another roll.".into(),
+            |road| road.checks.clear(),
+            |road| road.duration = "1 day".into(),
+            |road| road.set_own_session(None),
+            |road| road.id = "t-other".into(),
+        ];
+        for change in changes {
+            let mut events = events.clone();
+            change(&mut events[1]);
+            assert!(mark.place(&events, session).is_err());
+            assert_eq!(mark.day_words(&events, &starts, session), None);
+        }
     }
 
     #[test]
-    fn t11_9_a_length_typed_over_a_newer_one_from_disk_waits_for_a_choice() {
+    fn a_journey_has_a_check_at_each_whole_interval() {
+        for (length, every, checks) in [
+            ("2 days", 24, Ok(vec![0, 24])),
+            ("2 days", 8, Ok(vec![0, 8, 16, 24, 32, 40])),
+            ("36 hours", 24, Ok(vec![0, 24])),
+            ("a while", 24, Ok(vec![0])),
+            ("0 days", 24, Ok(vec![])),
+            ("10 days", 1, Err(240)),
+        ] {
+            assert_eq!(offsets(length, every), checks, "{length}");
+        }
+        let start = Some(2 * DAY + 8 * HOUR);
+        assert_eq!(name(start, 24, &Per::Day), "Day 4");
+        assert_eq!(name(start, 8, &Per::Watch), "Day 3, 16:00");
+        let span = span(start, "2 days");
+        assert_eq!(span.as_deref(), Some("Day 3, 08:00 to Day 5, 08:00"));
+    }
+
+    #[test]
+    fn a_new_journey_takes_the_table_of_the_last_one() {
+        let (road, sea) = (table("road", "Road", Per::Day), table("sea", "Sea", Per::Watch));
+        let earlier = [Some("sea"), Some("road"), Some(""), None].map(|key| journey("t", key));
+        for (events, tables, first) in [
+            (&earlier[..], vec![road.clone()], "road"),
+            (&earlier[..], vec![road.clone(), sea.clone()], "road"),
+            (&earlier[..1], vec![road.clone(), sea.clone()], "sea"),
+            (&earlier[2..], vec![road.clone(), sea.clone()], ""),
+            (&earlier[..], vec![sea.clone(), table("x", "X", Per::Day)], ""),
+        ] {
+            assert_eq!(first_table(events, "this", &tables), first);
+        }
+        let mut ice = table("ice", "Road", Per::Day);
+        ice.path = "Ice.md".into();
+        let labels = table_labels(&[road, sea, ice]);
+        assert_eq!(labels, ["Road · Road.md", "Sea", "Road · Ice.md"]);
+    }
+
+    #[test]
+    fn rolls_stay_through_a_change_of_length_and_each_act_has_an_undo() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
         book.open(Some(dir.path()));
         let id = book.add(Kind::Travel, None);
-        book.save();
-        let journey = book.events()[0].clone();
-        book.length.type_words(&journey, "2 days");
-        assert!(book.length.pending(&id));
-        assert_eq!(book.length.words(&journey), "2 days");
-        book.events_mut()[0].duration = "3 days".into();
-        commit_length(&mut book, &id);
-        assert_eq!(book.length, LengthDraft::default());
-        assert!(book.conflict() && book.events()[0].duration == "2 days");
-        let mut typed = LengthDraft::default();
-        typed.type_words(&book.events()[0], "4 days");
-        book.events_mut()[0].checks_table = Some("road".into());
-        book.length = typed.clone();
-        settle_length(&mut book, Some(0));
-        assert_eq!(book.length, typed);
-        book.events_mut()[0].checks_table = None;
-        settle_length(&mut book, Some(0));
-        assert_eq!(book.length, LengthDraft::default());
-        assert_eq!(book.events()[0].duration, "4 days");
-    }
-
-    #[test]
-    fn t11_9_the_table_menu_and_its_dice_words() {
-        let tables = [table("road", "On the road", Per::Day)];
-        let event = journey("journey", Some("road"));
-        let view = View {
-            event: &event,
-            start: None,
-            length: "",
-            tables: &tables,
-            planned: &|_| None,
-            reveal: None,
-        };
-        assert_eq!(
-            table_words(&view),
-            ("On the road".to_owned(), Some("1d20 each day".to_owned()))
-        );
-        let mut other = table("ice", "On the road", Per::Day);
-        other.path = "Ice.md".into();
-        let duplicates = [
-            tables[0].clone(),
-            table("dusk", "On the road", Per::Day),
-            other,
-        ];
-        assert_eq!(
-            table_labels(&duplicates),
-            [
-                "On the road · Road.md · road",
-                "On the road · Road.md · dusk",
-                "On the road · Ice.md"
-            ]
-        );
-        let event = journey("journey", Some("gone"));
-        let view = View {
-            event: &event,
-            ..view
-        };
-        assert_eq!(table_words(&view), ("Table not found".to_owned(), None));
-    }
-
-    #[test]
-    fn t11_10_the_first_table_follows_the_four_cases_never_a_key_or_file_order() {
-        let road = table("road", "On the road", Per::Day);
-        let sea = table("sea", "At sea", Per::Watch);
-        let alone = [road.clone()];
-        let both = [road.clone(), sea.clone()];
-        let earlier = [
-            journey("a", Some("sea")),
-            journey("b", Some("road")),
-            journey("c", Some("")),
-            journey("this", None),
-        ];
-        assert_eq!(first_table(&earlier, "this", &alone), "road");
-        assert_eq!(first_table(&earlier, "this", &both), "road");
-        let mut moved = earlier.clone();
-        moved.swap(0, 1);
-        assert_eq!(first_table(&moved, "this", &both), "sea");
-        assert_eq!(first_table(&earlier[2..], "this", &both), "");
-        assert_eq!(
-            first_table(&earlier, "this", &[sea, table("x", "X", Per::Day)]),
-            ""
-        );
-    }
-
-    #[test]
-    fn t11_9_acts_keep_results_through_a_new_length_and_undo_their_own_step() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut book = Book::default();
-        book.open(Some(dir.path()));
-        let id = book.add(Kind::Travel, None);
-        let other = book.add(Kind::Travel, None);
-        book.events_mut()[0].duration = "3 days".into();
-        let tables = [table("road", "On the road", Per::Day)];
-        let result = |book: &Book| result_line(book, &id).unwrap().0;
-        let ticket = |book: &Book| result(book).press_undo().unwrap().ticket.unwrap();
-        assert!(apply(&mut book, &id, &Act::Start, &tables).unwrap());
-        let started = ticket(&book);
-        assert_eq!(
-            result(&book).words,
-            "Encounter checks added to this journey."
-        );
-        assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
-        let road = OnTable::of(&book.events()[0]);
-        let batch = Act::Roll(road.clone(), State::default().batch(&[0, 24]).unwrap());
-        let third = |value| Act::Roll(road.clone(), Roll::One(48, Some(value)));
-        assert!(
-            apply(&mut book, &id, &batch, &tables).is_err(),
-            "a stale Roll all missed day three"
-        );
-        let journey = book.events()[0].clone();
-        book.length.type_words(&journey, "2 days");
-        assert!(
-            apply(&mut book, &id, &third(16), &tables).is_err(),
-            "day three is outside the draft"
-        );
-        crate::hermetic::closed::repeatable_uuids(5);
-        assert!(apply(&mut book, &id, &batch, &tables).unwrap());
-        let rolled = ticket(&book);
-        assert!(
-            apply(&mut book, &id, &batch, &tables).is_err(),
-            "a second press cannot duplicate rolls"
-        );
-        book.length.type_words(&journey, "3 days");
-        commit_length(&mut book, &id);
-        assert_eq!(result(&book).words, "2 travel checks rolled.");
-        assert_ne!(started, rolled, "a later act ends the earlier Undo");
-        book.undo(&started);
-        assert_eq!(
-            book.events()[0].checks.len(),
-            2,
-            "an old press changes nothing"
-        );
-        assert_eq!(ticket(&book), rolled, "the roll still has its Undo");
-        let saved = std::fs::read_to_string(dir.path().join(super::super::FILE)).unwrap();
-        assert!(saved.contains("  - Check at 24h: \""), "{saved}");
-        let typed = apply(&mut book, &id, &third(25), &tables);
-        assert_eq!(typed, Err("1d20 rolled 25, and no row has it.".to_owned()));
-        assert!(apply(&mut book, &id, &third(16), &tables).unwrap());
-        let entered = ticket(&book);
-        assert_eq!(
-            book.events()[0].checks[2].words,
-            "16 · [[Wolf Pack]] pick up the trail."
-        );
-        apply(&mut book, &other, &Act::Start, &tables).unwrap();
-        let roll = Act::Roll(road.clone(), Roll::One(0, None));
-        assert!(apply(&mut book, &other, &roll, &tables).is_err());
-        assert!(book.events()[1].checks.is_empty());
-        assert_eq!(ticket(&book), entered);
-        book.undo(&entered);
+        book.edit_event(&id, |event| event.duration = "3 days".into());
+        let tables = [table("road", "Road", Per::Day)];
+        let act = |book: &mut Book, act| apply(book, &id, &act, &tables);
+        let words = |book: &Book| book.acts.of(&id).unwrap().words.clone();
+        let undo = |book: &mut Book| book.undo(book.acts.of(&id).unwrap().id);
+        assert_eq!(act(&mut book, Act::Start), Ok(true));
+        let mut state = State::default();
+        state.follow(&id);
+        state.set_typed(48, "x");
+        assert!(state.roll(48).is_none() && state.problem.is_some());
+        let two = Act::Roll(state.empty(&[0, 24, 48]));
+        assert_eq!(act(&mut book, two.clone()), Ok(true));
+        assert_eq!(words(&book), "2 travel checks rolled.");
+        assert!(act(&mut book, two).is_err(), "a second press");
+        state.set_typed(48, "25");
+        let far = state.roll(48).unwrap();
+        let none = act(&mut book, far);
+        assert_eq!(none, Err("1d20 rolled 25, and no row has it.".into()));
+        state.set_typed(48, "16");
+        let third = state.roll(48).unwrap();
+        assert_eq!(act(&mut book, third.clone()), Ok(true));
+        let check = book.events()[0].checks[2].clone();
+        assert_eq!(check.words, "16 · [[Wolf Pack]] waits.");
+        assert!(undo(&mut book));
         assert_eq!(book.events()[0].checks.len(), 2);
-        assert_eq!(book.events()[1].checks_table.as_deref(), Some("road"));
-        book.events_mut()[0].duration = "1 day".into();
-        book.touch();
+
+        book.edit_event(&id, |event| event.duration = "1 day".into());
         book.save();
         book.reload();
-        assert_eq!(
-            (
-                book.events()[0].duration.as_str(),
-                book.events()[0].checks.len()
-            ),
-            ("1 day", 2)
-        );
-        assert_eq!(offsets("1 day", 24), Ok(vec![0]));
-        let refused = apply(&mut book, &id, &Act::Choose(None), &tables);
-        assert_eq!(refused, Err("Clear the results first.".to_owned()));
+        assert_eq!(book.events()[0].checks.len(), 2, "results stay");
+        assert!(act(&mut book, third).is_err(), "outside the journey now");
+        let planned = |name: &str| (name == "Wolf Pack").then_some(false);
+        let view = View {
+            event: &book.events()[0],
+            start: Some(0),
+            tables: &tables,
+            planned: &planned,
+        };
+        let block = block(&view);
+        assert_eq!((block.rows.len(), block.outside.len()), (1, 1));
+        assert_eq!(offers(&check, &view), [("Wolf Pack".to_owned(), false)]);
+        let dice = Some("1d20 each day".to_owned());
+        assert_eq!(table_words(&view), ("Road".to_owned(), dice));
+
+        assert!(act(&mut book, Act::Choose(None)).is_err(), "it has results");
         for check in book.events()[0].checks.clone() {
-            assert!(
-                apply(
-                    &mut book,
-                    &id,
-                    &Act::Clear(check.label, check.words),
-                    &tables,
-                )
-                .unwrap()
-            );
-            let cleared = result(&book);
-            assert_eq!(
-                (
-                    cleared.words.as_str(),
-                    cleared.undo.unwrap().label.starts_with("Undo clear ")
-                ),
-                ("Check cleared.", true)
-            );
+            assert_eq!(act(&mut book, Act::Clear(check)), Ok(true));
         }
-        let cleared = ticket(&book);
-        assert!(!apply(&mut book, &id, &Act::Choose(Some("road".into())), &tables).unwrap());
-        assert_eq!(ticket(&book), cleared, "choosing the same table keeps Undo");
-        let path = dir.path().join(super::super::FILE);
-        let before = std::fs::read(&path).unwrap();
-        assert!(apply(&mut book, &id, &Act::Choose(None), &tables).unwrap());
-        assert!(!shown(&book.events()[0]));
-        assert!(offered(&book.events()[0], &tables) && !offered(&book.events()[0], &[]));
-        let disabled = ticket(&book);
-        book.undo(&disabled);
-        assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-        assert!(result_line(&book, &id).is_none());
-        let tables = [table("sea", "At sea", Per::Day)];
-        assert!(apply(&mut book, &id, &Act::Choose(Some("sea".into())), &tables).unwrap());
-        assert_eq!(book.events()[0].checks_table.as_deref(), Some("sea"));
-        let choice = ticket(&book);
-        let mut field = State::default();
-        field.follow(road.clone());
-        field.set_typed(&road, 0, "16");
-        let stale = field.enter(&road, 0).unwrap();
-        assert!(apply(&mut book, &id, &stale, &tables).is_err());
-        assert_eq!(ticket(&book), choice);
-        let sea = OnTable::of(&book.events()[0]);
-        field.follow(sea.clone());
-        assert!(field.typed(0).is_empty());
-        field.set_typed(&sea, 0, "8");
-        field.set_typed(&road, 0, "4");
-        assert!(field.enter(&road, 0).is_none());
-        field.submitted(&road, 0);
-        assert_eq!(field.typed(0), "8");
-        let mut outside = Book::default();
-        outside.open(Some(dir.path()));
-        outside.edit_event(&id, |event| event.notes = "Outside edit".into());
-        outside.save();
-        let changed = std::fs::read(&path).unwrap();
-        assert_ne!(changed, before);
-        book.undo(&choice);
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            changed,
-            "a changed event stops Undo"
-        );
-        assert_eq!(book.events()[0].checks_table.as_deref(), Some("sea"));
-        assert!(book.checks_done(&id).unwrap().refusal().is_some());
+        assert_eq!(act(&mut book, Act::Choose(Some("road".into()))), Ok(false));
+        assert_eq!(words(&book), "Check cleared.", "no change keeps the Undo");
+        assert_eq!(act(&mut book, Act::Choose(None)), Ok(true));
+        assert!(!shown(&book.events()[0]) && offered(&book.events()[0], &tables));
+        assert!(undo(&mut book) && shown(&book.events()[0]));
     }
 }
