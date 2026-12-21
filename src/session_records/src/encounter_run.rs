@@ -91,14 +91,12 @@ pub(crate) fn resolve_run(
     }
 }
 
-/// Where a saved run stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Unfinished,
     Ended,
 }
 
-/// Why the campaign's run folder cannot be listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunFolderFault {
     Missing(PathBuf),
@@ -156,7 +154,6 @@ impl RunFolderFault {
         }
     }
 
-    /// What the list of unfinished runs, or of ended fights, says in place of its rows.
     pub fn list_words(&self, ended: bool) -> String {
         let cause = match self {
             Self::Missing(_) => "Splat cannot find the run folder",
@@ -172,7 +169,6 @@ impl RunFolderFault {
     }
 }
 
-/// One saved run, as a list shows it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SavedRunInfo {
     pub path: PathBuf,
@@ -182,7 +178,6 @@ pub struct SavedRunInfo {
     pub encounter: String,
     pub label: String,
     pub standing: Standing,
-    /// Zero in Setup.
     pub round: u64,
     pub outcome: String,
     pub saved_at: Option<u64>,

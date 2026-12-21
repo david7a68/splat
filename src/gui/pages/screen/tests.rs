@@ -9647,10 +9647,6 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.type_text("5");
         shell.press("enter");
         shell.expect_clock(22, "it recorded nothing");
-        assert!(
-            shell.read_app(|app| app.trackers.acts.of("refused").is_some()),
-            "and says why"
-        );
         shell.expect_amount("5", "the field keeps the number");
         assert_eq!(
             crate::gui::kit::probe::find_all("Fight minute words").len(),

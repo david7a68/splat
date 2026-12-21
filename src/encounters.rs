@@ -5988,7 +5988,7 @@ impl Encounters {
         // The names taken, and each one's runs, looked up: one pass of the templates for the
         // press, none of the runs (issue #1041).
         let mut taken = std::collections::HashMap::new();
-        for template in &snapshot.templates {
+        for template in snapshot.templates.iter() {
             taken
                 .entry(template.name.to_ascii_lowercase())
                 .or_insert(template);
@@ -13100,9 +13100,13 @@ mod tests {
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.save().unwrap();
-        let saved =
-            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id, run.id())
-                .unwrap();
+        let saved = splat_session_records::rewards::checked_rewards(
+            run.path().unwrap(),
+            campaign.id,
+            run.id(),
+            None,
+        )
+        .unwrap();
         assert!(
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"

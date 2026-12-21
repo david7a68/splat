@@ -9,7 +9,6 @@ use ledger::{Action, Delta, Entry, Ledger, NoticeRef};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// One entry of a history, with the value it left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub entry: Entry,
@@ -32,7 +31,6 @@ fn amount(delta: Delta) -> String {
     }
 }
 
-/// Each member's history, by key, in the ledger's order.
 pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Vec<Row>> {
     let mut rows: HashMap<String, Vec<Row>> = HashMap::new();
     let changes = Changes(ledger.changes.iter().map(|e| (e.id.as_str(), e)).collect());
@@ -65,12 +63,6 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
     rows
 }
 
-/// The name of a member whose definition cannot be used, and whether it is pinned.
-pub fn member_name(rules: &Rules, note: Uuid, key: &str) -> (String, bool) {
-    let member = rules.member_names.get(&(note, key.to_owned()));
-    member.cloned().unwrap_or_else(|| (key.to_owned(), false))
-}
-
 /// What does not count, each with its house rule note.
 pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
     let file = ledger::FILE;
@@ -92,7 +84,8 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
         .map(|m| (m.note, &m.key, m.def.as_ref().err()));
     for (note, key, error) in trackers.chain(marks) {
         if let Some(error) = error {
-            let name = member_name(rules, note, key).0;
+            let member = rules.member_names.get(&(note, key.clone()));
+            let name = member.map_or(key, |(name, _)| name);
             out.push((Some(note), format!("{name}: {error}")));
         }
     }
@@ -136,14 +129,12 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
     out
 }
 
-/// Does this note define a member, or is it in play and cannot be used?
 pub fn in_play(rules: &Rules, note: Uuid) -> bool {
     rules.trackers.iter().any(|t| t.note == note)
         || rules.day_marks.iter().any(|m| m.note == note)
         || rules.problems.iter().any(|(owner, _)| *owner == Some(note))
 }
 
-/// `Start: 0`, or each name's start value.
 pub fn start_words(def: &Definition) -> String {
     if let Start::Value(value) = &def.start {
         return format!("Start: {value}");

@@ -20,7 +20,6 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::collections::HashSet;
 
 const HERE: AskedIn = AskedIn::Trackers;
 
@@ -105,40 +104,39 @@ fn warning(words: impl Into<gpui::SharedString>) -> kit::Message {
     kit::Message::new(Tone::Warning, words).small()
 }
 
-/// Show Trackers, at `notice` when there is one.
-pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
-    if super::screen::request_trackers(root, notice.clone()) {
-        return;
+/// Bring Lookup up for Trackers. False: the DM screen took the request, or nothing can show.
+fn reveal(root: &mut SplatRoot, notice: Option<NoticeRef>) -> bool {
+    if super::screen::request_trackers(root, notice) {
+        return false;
     }
     match root.app.lookup.place() {
-        crate::lookup::Place::Arranged => return,
+        crate::lookup::Place::Arranged => return false,
         crate::lookup::Place::Tile => super::screen::reveal_lookup(root),
         _ => root.app.notes_give_way(),
     }
-    root.app.lookup.show_trackers();
-    let state = &mut root.pages.trackers;
-    state.jump = notice;
-    state.find.clear();
-    state.scroll.set_offset(gpui::Point::default());
+    true
+}
+
+pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
+    if reveal(root, notice.clone()) {
+        root.app.lookup.show_trackers();
+        let state = &mut root.pages.trackers;
+        state.jump = notice;
+        state.find.clear();
+        state.scroll.set_offset(gpui::Point::default());
+    }
 }
 
 /// Ctrl+T: open Trackers, or go back.
 pub(crate) fn toggle(root: &mut SplatRoot) {
-    if super::screen::request_trackers(root, None) {
-        return;
+    if reveal(root, None) {
+        root.app.lookup.toggle_trackers();
+        root.app.trackers.end_asking(&HERE, false);
+        root.pages.trackers.jump = None;
+        root.pages.trackers.focus_find = root.app.lookup.on_trackers();
     }
-    match root.app.lookup.place() {
-        crate::lookup::Place::Arranged => return,
-        crate::lookup::Place::Tile => super::screen::reveal_lookup(root),
-        _ => root.app.notes_give_way(),
-    }
-    root.app.lookup.toggle_trackers();
-    root.app.trackers.end_asking(&HERE, false);
-    root.pages.trackers.jump = None;
-    root.pages.trackers.focus_find = root.app.lookup.on_trackers();
 }
 
-/// The words of the Arrange preview.
 pub(crate) fn preview_data(root: &SplatRoot, limit: usize) -> Vec<String> {
     let trackers = &root.app.trackers;
     let due = trackers.due_rows.iter().map(|row| row.words.clone());
@@ -157,7 +155,6 @@ pub(crate) fn preview_data(root: &SplatRoot, limit: usize) -> Vec<String> {
     due.chain(values).take(limit).collect()
 }
 
-/// The results of the trackers' acts, with their Undo.
 pub(crate) fn results(
     root: &SplatRoot,
     scope: &kit::UndoScope,
@@ -273,7 +270,6 @@ fn render_body(
         .into_any_element()
 }
 
-/// The next step while no house rule note is in play.
 fn setup(
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -350,7 +346,6 @@ fn footer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    // The DM screen shows the results in its own footer.
     let mut footer = if root.app.page == crate::Page::Screen {
         Vec::new()
     } else {
@@ -399,19 +394,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         return div().pt(S).child(message).into_any_element();
     }
     let rules = &trackers.rules;
-    let mut view = View {
+    let view = View {
         trackers,
         asking: trackers.asking(&HERE),
         focus_field,
         back,
-        goal: px(0.0),
     };
-    for tracker in &rules.trackers {
-        if let Some(goal) = tracker.def.as_ref().ok().and_then(|def| def.goal) {
-            let width = measure::width(window, Type::Small, &format!("/ {goal}"));
-            view.goal = view.goal.max(width.ceil() + XS);
-        }
-    }
     let mut column = kit::v_flex().w_full();
     if trackers.due_incomplete() {
         let words = "Some notices may be missing. Check the rules below.";
@@ -453,28 +441,13 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let mut pinned = Vec::new();
     let mut more = Vec::new();
     for tracker in &rules.trackers {
-        let (name, pin, lines) = match &tracker.def {
-            Ok(def) => {
-                let label = |quick: &crate::trackers::Quick| matches(&quick.label);
-                let all = matches(&def.name) || def.quick.iter().any(label);
-                let mut lines = def.instances();
-                lines.retain(|line| all || line.is_some_and(matches));
-                (def.name.clone(), def.pin, lines)
-            }
-            Err(_) => {
-                let (name, pin) =
-                    crate::trackers::history::member_name(rules, tracker.note, &tracker.key);
-                let lines = if matches(&name) {
-                    vec![None]
-                } else {
-                    Vec::new()
-                };
-                (name, pin, lines)
-            }
-        };
+        let Ok(def) = &tracker.def else { continue };
+        let all = matches(&def.name) || def.quick.iter().any(|quick| matches(&quick.label));
+        let mut lines = def.instances();
+        lines.retain(|line| all || line.is_some_and(matches));
         if !lines.is_empty() {
-            let list = if pin { &mut pinned } else { &mut more };
-            list.push((tracker, name, lines));
+            let list = if def.pin { &mut pinned } else { &mut more };
+            list.push((&tracker.key, tracker.note, def, lines));
         }
     }
     let scheduled: Vec<_> = rules
@@ -509,8 +482,8 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let heading = kit::group_heading("Pinned", 0, first);
         column = column.child(heading.when(first, |heading| heading.pt(S)));
     }
-    for (tracker, name, lines) in &pinned {
-        column = column.child(view.tracker(tracker, name, lines, window, cx));
+    for (key, note, def, lines) in &pinned {
+        column = column.child(view.tracker((*note, key, def), lines, window, cx));
     }
     let folded = fold && root.pages.trackers.more_folded;
     if fold {
@@ -523,8 +496,8 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             kit::clicked(cx, |root| root.pages.trackers.more_folded ^= true),
         ));
     }
-    for (tracker, name, lines) in more.iter().filter(|_| !folded) {
-        column = column.child(view.tracker(tracker, name, lines, window, cx));
+    for (key, note, def, lines) in more.iter().filter(|_| !folded) {
+        column = column.child(view.tracker((*note, key, def), lines, window, cx));
     }
     for heading in ["Coming up", "Finished", "Day marks"] {
         let mut group = scheduled.iter().filter(|day| day.1 == heading).peekable();
@@ -542,36 +515,20 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 .pt(S)
                 .items_start()
                 .child(kit::body_text(words))
-                .child(kit::button::line([open_note("empty", *note, None, cx)])),
+                .child(kit::button::line([open_note("empty", *note, cx)])),
         );
     }
-    // A bad definition of a tracker has its own line beside its name.
-    let inline: HashSet<_> = rules
-        .trackers
-        .iter()
-        .filter_map(|tracker| {
-            let error = tracker.def.as_ref().err()?;
-            let (name, _) =
-                crate::trackers::history::member_name(rules, tracker.note, &tracker.key);
-            Some((Some(tracker.note), format!("{name}: {error}")))
-        })
-        .collect();
-    for (at, problem) in trackers.problems.iter().enumerate() {
-        if inline.contains(problem) {
-            continue;
-        }
-        let mut message = warning(problem.1.clone());
-        if let Some(note) = problem.0
-            && rules.trackers.iter().any(|tracker| tracker.note == note)
-        {
-            message = message.action(open_note(&format!("problem-{at}"), note, None, cx));
-        }
+    for (at, (note, problem)) in trackers.problems.iter().enumerate() {
+        let id = format!("problem-{at}");
+        let open = note.map(|note| open_note(&id, note, cx));
+        let message = open
+            .into_iter()
+            .fold(warning(problem.clone()), kit::Message::action);
         column = column.child(div().pt(XS).child(message));
     }
     column.into_any_element()
 }
 
-/// A folded section's heading: a press opens or closes it.
 fn focused_heading(
     id: ElementId,
     title: &str,
@@ -718,29 +675,18 @@ fn due_row(
         .child(kit::flex_row().justify_end().child(finish))
 }
 
-fn open_note(
-    id: &str,
-    note: uuid::Uuid,
-    member: Option<String>,
-    cx: &Context<SplatRoot>,
-) -> kit::Button {
+fn open_note(id: &str, note: uuid::Uuid, cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet(name_id(format!("trackers-note-{note}-{id}")), "Open note")
         .density(Density::Read)
-        .on_click(kit::clicked(cx, move |root| match &member {
-            Some(key) => root.app.lookup.open_tracker_history(note, key.clone()),
-            None => root.app.lookup.open_id(note),
-        }))
+        .on_click(kit::clicked(cx, move |root| root.app.lookup.open_id(note)))
 }
 
-/// What the rows of one frame read.
 struct View<'a> {
     trackers: &'a Trackers,
     asking: Option<&'a Asking>,
     focus_field: bool,
     /// The member whose history the DM comes back from.
     back: Option<(uuid::Uuid, String)>,
-    /// The width of the widest goal, so the numbers share one right edge.
-    goal: Pixels,
 }
 
 impl View<'_> {
@@ -793,31 +739,20 @@ impl View<'_> {
         kit::h_flex().gap(S).child(words).child(history)
     }
 
-    /// A tracker: its name, then each line with its value and its actions.
     fn tracker(
         &self,
-        tracker: &crate::trackers::Tracker,
-        name: &str,
+        (note, key, def): (uuid::Uuid, &str, &Definition),
         lines: &[Option<&str>],
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
     ) -> gpui::Div {
-        let (note, key) = (tracker.note, &tracker.key);
         let title = |name: &str| kit::text(Type::Strong, colors().text, name.to_owned());
-        let def = match &tracker.def {
-            Ok(def) => def,
-            Err(error) => {
-                let open = open_note(key, note, Some(key.clone()), cx);
-                let fault = warning(error.clone()).action(open);
-                return kit::v_flex().pb(S).child(title(name)).child(fault);
-            }
-        };
-        let mut history = Some(self.history_button(name, note, key, window, cx));
+        let mut history = Some(self.history_button(&def.name, note, key, window, cx));
         let mut block = kit::v_flex().pb(S);
         let grouped = !def.per.is_empty();
         let row = || kit::h_flex().gap(S).min_h(Density::Read.control());
         if grouped {
-            let name = title(name).flex_1().min_w_0();
+            let name = title(&def.name).flex_1().min_w_0();
             block = block.child(row().child(name).children(history.take()));
         }
         let indent = if grouped { L } else { px(0.0) };
@@ -832,7 +767,7 @@ impl View<'_> {
                     None => div().flex_none().w(Density::Read.control()),
                 });
             let wrong = self.asking.is_some_and(|ask| {
-                ask.invalid && matches!(&ask.asked, Asked::Value(at) if at.tracker == *key && at.line.as_deref() == *line)
+                ask.invalid && matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
             });
             block = block.child(line_row).children(wrong.then(number_help));
             if !def.quick.is_empty() {
@@ -900,11 +835,7 @@ impl View<'_> {
             .aria_description(description.clone())
             .tooltip(kit::tooltip::tip(format!("{name} · {description}").into()))
             .child(kit::text(Type::Numeral, c.text, number.to_string()))
-            .child(
-                div()
-                    .w(self.goal)
-                    .children(goal.map(|goal| kit::secondary_text(goal).pl(XS))),
-            )
+            .children(goal.map(|goal| kit::secondary_text(goal).pl(XS)))
             .child(kit::icon(icons::EDIT, Type::Body, c.muted).ml(XS))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.trackers.ask_value(this.clone(), number, &HERE)

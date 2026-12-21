@@ -178,22 +178,13 @@ impl SavedRuns {
     }
 
     pub fn len(&self) -> usize {
-        let open = self.open();
-        let covered = open.is_some_and(|open| self.covers_a_row(open));
-        self.rows.len() + usize::from(open.is_some()) - usize::from(covered)
+        self.iter().count()
     }
 
-    fn covers_a_row(&self, open: &SavedRunInfo) -> bool {
-        self.on_disk(&open.path)
-            .is_some_and(|row| self.covered(row))
-    }
-
-    /// Every file's row, the open run's own among them.
     pub fn rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         self.rows.values().map(Arc::as_ref)
     }
 
-    /// Every run as it stands.
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         let rows = self.rows().filter(|row| !self.covered(row));
         rows.chain(self.open())
@@ -240,11 +231,9 @@ impl SavedRuns {
     }
 
     pub fn unfinished_count(&self) -> usize {
-        let unfinished = |run: &SavedRunInfo| run.standing == Standing::Unfinished;
-        let open = self.open();
-        let covered = open.and_then(|open| self.on_disk(&open.path));
-        let covered = covered.is_some_and(|row| unfinished(row) && self.covered(row));
-        self.unfinished.len() + usize::from(open.is_some_and(unfinished)) - usize::from(covered)
+        let runs = self.beside(Some(&self.unfinished)).chain(self.open());
+        runs.filter(|run| run.standing == Standing::Unfinished)
+            .count()
     }
 
     /// The runs of encounter `source`, the open one first.

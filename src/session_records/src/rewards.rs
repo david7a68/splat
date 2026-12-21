@@ -92,20 +92,11 @@ pub struct Rewards {
     pub standing: Vec<Option<u64>>,
     pub characters: usize,
     pub loot: Vec<String>,
-    /// How many loot rolls were not made.
     pub not_rolled: usize,
 }
 
-/// The rewards of the run saved at `path`, read now.
-pub fn rewards(
-    path: &std::path::Path,
-    campaign: uuid::Uuid,
-    run: uuid::Uuid,
-) -> Result<Rewards, String> {
-    checked_rewards(path, campaign, run, None)
-}
-
-/// The same, only while the file is the one that `shown` was drawn from.
+/// The rewards of the run saved at `path`, only while its file is the one that `shown` was drawn
+/// from.
 pub fn checked_rewards(
     path: &std::path::Path,
     campaign: uuid::Uuid,
@@ -165,7 +156,6 @@ impl Rewards {
         self.xp(": enter an award here.")
     }
 
-    /// The XP line where no award can be entered.
     pub fn xp_words(&self) -> String {
         self.xp(".").0
     }

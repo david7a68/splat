@@ -19,7 +19,6 @@ pub enum AskedIn {
     },
 }
 
-/// The open number field.
 pub struct Asking {
     pub asked: Asked,
     pub typed: String,
@@ -35,7 +34,6 @@ pub enum Asked {
     Value(TrackerLine),
 }
 
-/// One line of a tracker, by its key and its `per` name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackerLine {
     pub tracker: String,
@@ -58,7 +56,6 @@ pub const RULES_ROUTE: &str = "Campaign → Rules and runs";
 pub const MAKE_HOUSE_RULE: &str = "Make a house rule note";
 pub const HOUSE_RULE_HELP: &str = "A house rule note holds trackers, such as renown or a countdown. Make one with an example tracker to start.";
 
-/// Why an act did nothing, and what to do.
 pub(super) fn refusal(cause: Refused) -> String {
     let note = "Check the house rule note.";
     match cause {
@@ -158,30 +155,19 @@ pub(super) fn result_words(
             });
         }
         let marks = |marks: &[i64]| {
-            let named = marks
-                .iter()
-                .map(|at| (short_name(rules, key, line, *at), *at));
+            let named = marks.iter().map(|at| short_name(rules, key, line, *at));
             named.collect::<Vec<_>>()
         };
         raised.extend(marks(state.raised_by(&entry.id)));
         lowered.extend(marks(state.lowered(&entry.id)));
     }
-    // Two notices with one name say their marks.
-    let names: Vec<String> = raised
-        .iter()
-        .map(
-            |(name, at)| match raised.iter().filter(|(other, _)| other == name).count() {
-                1 => name.clone(),
-                _ => format!("{name} at {at}"),
-            },
-        )
-        .collect();
-    match names.as_slice() {
+    raised.dedup();
+    match raised.as_slice() {
         [] => {}
         [one] => words.push(format!("{one} is due.")),
         [many @ .., last] => words.push(format!("{} and {last} are due.", many.join(", "))),
     }
-    for (name, _) in lowered {
+    for name in lowered {
         words.push(format!("{name} is no longer due."));
     }
     words.join(" ")
@@ -190,7 +176,6 @@ pub(super) fn result_words(
 /// A proposed change's own identity: its tracker, its line, what it does, and which of the equal
 /// changes it is.
 pub type ChangeKey = (String, Option<String>, String, usize);
-/// A proposed change of a notice.
 pub type Tick = (NoticeRef, ChangeKey);
 /// The next roll of a notice on a table: the notice, the table, and the rolls made before it.
 pub type RollKey = (NoticeRef, String, usize);
@@ -246,7 +231,6 @@ pub fn effects(rules: &Rules, action: &ActionRef) -> Option<String> {
         .then(|| changes.iter().map(words).collect::<Vec<_>>().join(", "))
 }
 
-/// A quick action, wherever it is offered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
     pub reference: ActionRef,
@@ -255,7 +239,6 @@ pub struct QuickAction {
     pub effects: Option<String>,
 }
 
-/// The actions on one line of a tracker.
 pub fn line_actions(
     rules: &Rules,
     key: &str,
@@ -303,7 +286,6 @@ impl DueRoll {
         parse_signed(typed).filter(|n| (low..=high).contains(n))
     }
 
-    /// What is wrong with a typed die.
     pub fn warning(&self, typed: &str) -> Option<String> {
         let (low, high) = self.range;
         (!typed.trim().is_empty() && self.number(typed).is_none())
@@ -311,7 +293,6 @@ impl DueRoll {
     }
 }
 
-/// One notice of the Due list.
 #[derive(Clone)]
 pub struct DueRow {
     pub notice: Notice,

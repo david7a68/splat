@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The group IDs in tonight's note.
 pub type PlannedGroups = Revised<Arc<HashSet<Uuid>>>;
 
 /// A link to a campaign file by its path, with the name as its label.
@@ -28,13 +27,11 @@ pub fn file_link(path: &str, name: &str) -> Result<String, String> {
 
 /// One encounter, as a session's plan offers it.
 pub struct PlanFight {
-    /// Its unfinished run.
     pub saved: Option<SavedRunInfo>,
     pub id: Uuid,
     pub name: String,
     pub path: String,
     pub summary: Summary,
-    /// The roster's revision.
     pub revision: Option<Revision>,
     pub difficulty: Difficulty,
 }
@@ -54,7 +51,6 @@ impl PlanFight {
     }
 }
 
-/// The place of the first fight with each saved run.
 pub fn fight_of_run(fights: &[PlanFight]) -> HashMap<Uuid, usize> {
     let mut by_run = HashMap::new();
     for (at, fight) in fights.iter().enumerate() {
@@ -87,7 +83,6 @@ impl PlanForm {
         }
     }
 
-    /// Whether the line can be a fight line for some fights.
     pub fn may_plan(&self) -> bool {
         match self {
             Self::Links(names) => !names.is_empty(),
@@ -103,7 +98,6 @@ impl PlanForm {
         lead.into_iter().chain(links)
     }
 
-    /// Whether the line plans the fight with the bare path `fight`.
     fn plans(&self, fight: &str, names: &PlanNames) -> bool {
         self.links().any(|name| bare_path(name) == fight)
             && match self {
@@ -145,7 +139,6 @@ pub struct PlanNames {
 }
 
 impl PlanNames {
-    /// From the name, the path and the id of each fight and of each group.
     pub fn new<'a>(
         fights: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
         groups: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
@@ -187,7 +180,6 @@ impl PlanNames {
         found.flatten().flat_map(copies).collect()
     }
 
-    /// The name and the path of a target.
     pub fn file(&self, target: PlanTarget) -> (&str, &str) {
         let file = match target {
             PlanTarget::Fight(at) => &self.files[at],
@@ -208,7 +200,6 @@ impl PlanNames {
         named.iter().any(|&at| !self.files[at].0.is_group())
     }
 
-    /// Whether the link target names a fight or a group: a fight line's `known`.
     pub fn knows(&self, name: &str) -> bool {
         !self.named(name).is_empty()
     }
@@ -301,14 +292,12 @@ impl PlannedIn {
         true
     }
 
-    /// Keep only the notes `keep` says yes to. Whether any went.
     pub fn keep_only(&mut self, keep: impl Fn(&Uuid) -> bool) -> bool {
         let gone: Vec<Uuid> = self.notes.keys().filter(|id| !keep(id)).copied().collect();
         gone.iter().for_each(|note| self.take_out(*note));
         !gone.is_empty()
     }
 
-    /// Whether any note was kept.
     pub fn clear(&mut self) -> bool {
         !std::mem::take(self).notes.is_empty()
     }
@@ -386,7 +375,6 @@ impl PlannedIn {
     }
 }
 
-/// One encounter note, as the page lists it.
 pub struct Template {
     pub path: String,
     pub id: Uuid,
@@ -401,7 +389,6 @@ pub struct Template {
 }
 
 impl Template {
-    /// Why Start fight waits for this encounter's roster.
     pub fn start_blocked(&self) -> Option<&'static str> {
         let empty = |roster: &Roster| roster.participants == 0;
         let empty = self.summary.as_ref().is_none_or(empty);
@@ -449,12 +436,10 @@ impl Held {
         self.0.is_empty()
     }
 
-    /// The place of found row `row`.
     pub fn at(&self, row: usize) -> Option<usize> {
         self.0.get(row).copied()
     }
 
-    /// The found row at `place`.
     pub fn row_of(&self, place: usize) -> Option<usize> {
         self.0.binary_search(&place).ok()
     }
@@ -506,7 +491,6 @@ impl Templates {
         }
     }
 
-    /// It changes whenever the rows can.
     pub fn revision(&self) -> Revision {
         self.revision
     }
@@ -558,7 +542,6 @@ impl Templates {
         *self = Self::with_names(rows, names);
     }
 
-    /// The template a run came from.
     pub fn of(&self, run: &SavedRunInfo) -> Option<&Template> {
         self.first_with_id(run.source)
     }
@@ -572,14 +555,6 @@ impl std::ops::Index<usize> for Templates {
     type Output = Template;
     fn index(&self, at: usize) -> &Template {
         &self.rows[at]
-    }
-}
-
-impl<'a> IntoIterator for &'a Templates {
-    type Item = &'a Template;
-    type IntoIter = std::slice::Iter<'a, Template>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 

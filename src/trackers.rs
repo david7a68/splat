@@ -22,7 +22,6 @@ use uuid::Uuid;
 use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, TrackerLine};
 
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
-/// The object of the last act that did nothing.
 
 /// The part of the Timeline that says which day it is.
 pub struct Clock<'a> {
@@ -109,7 +108,6 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
     read_rules(index.loot_sources(), notes, broken)
 }
 
-/// The trackers of the open campaign.
 #[derive(Default)]
 pub struct Trackers {
     draft_editor: Editor,
@@ -127,10 +125,8 @@ pub struct Trackers {
     pub ledger: Ledger,
     /// Why `Trackers.md` cannot be read.
     pub unreadable: Option<String>,
-    /// The session being played.
     pub played: Option<Uuid>,
 
-    // Worked out of the rules and the ledger at each change.
     pub state: State,
     pub due_rows: Vec<DueRow>,
     pub quick_actions: Arc<[QuickAction]>,
@@ -138,7 +134,6 @@ pub struct Trackers {
     pub problems: Vec<(Option<Uuid>, String)>,
     ended: HashSet<NoticeRef>,
 
-    /// The results of the acts, by tracker line or notice.
     pub acts: Acts<Trackers>,
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
@@ -146,15 +141,12 @@ pub struct Trackers {
     pub deleted_in: Option<Uuid>,
     /// The results of the campaigns that were open before.
     shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
-    /// The view of the last press.
     pub pressed_in: AskedIn,
-    /// The open number field.
     pub asking: Option<Asking>,
     focus_asking: bool,
     unticked: HashSet<Tick>,
     rolls: HashMap<RollKey, String>,
 
-    // What the shell does next.
     pub wants_notice: Option<NoticeRef>,
     /// The title and the notes of an event to add.
     pub wants_timeline: Option<(String, String)>,
@@ -250,7 +242,6 @@ impl Trackers {
         Some(ledger::path(&self.campaign.as_ref()?.path))
     }
 
-    /// `Try again` on a ledger that cannot be read.
     pub fn read_again(&mut self) {
         self.baseline = None;
         self.read_disk();
@@ -301,7 +292,6 @@ impl Trackers {
         self.revision.revision()
     }
 
-    /// The next day of a day mark, while the day is known.
     pub fn next_day(&self, day: &Dated) -> Option<u64> {
         match self.today {
             Today::Day(today) if !self.state.too_many_days.contains(&day.key) => {
@@ -311,7 +301,6 @@ impl Trackers {
         }
     }
 
-    /// Why the trackers show nothing and record nothing.
     pub fn fault(&self) -> Option<String> {
         match (&self.unreadable, &self.rules.unreadable) {
             (Some(error), _) => Some(format!(
@@ -442,7 +431,6 @@ impl Trackers {
         true
     }
 
-    /// The shell added `event` for `Add to Timeline`.
     pub fn added_to_timeline(&mut self, event: String, title: &str, ticket: Ticket) {
         let (shown, undone, ticket) = (event.clone(), event.clone(), Rc::new(ticket));
         self.acts.done(
@@ -459,8 +447,6 @@ impl Trackers {
         });
     }
 
-    // Quick actions and values, with the one number field.
-
     fn press(&mut self, action: &ActionRef, asked: Option<i64>, from: &AskedIn) -> bool {
         let object = view::line_object(&action.tracker, action.line.as_deref());
         let act = Act::Press {
@@ -470,17 +456,6 @@ impl Trackers {
             asked,
         };
         self.act(from, object, &action.label, act)
-    }
-
-    fn set_value(&mut self, line: &TrackerLine, value: i64, from: &AskedIn) -> bool {
-        let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
-        let name = place_name(&self.rules, key, instance);
-        let act = Act::Set {
-            key,
-            instance,
-            value,
-        };
-        self.act(from, view::line_object(key, instance), &name, act)
     }
 
     /// An action that asks for an amount opens its field in view `from`. Any other is done now.
@@ -509,7 +484,6 @@ impl Trackers {
         });
     }
 
-    /// The number field open in view `from`.
     pub fn asking(&self, from: &AskedIn) -> Option<&Asking> {
         self.asking.as_ref().filter(|asking| asking.from == *from)
     }
@@ -548,7 +522,16 @@ impl Trackers {
         let done = match (&asking.asked, amount) {
             (_, None) => false,
             (Asked::Amount(action), amount) => self.press(action, amount, from),
-            (Asked::Value(line), Some(value)) => self.set_value(line, value, from),
+            (Asked::Value(line), Some(value)) => {
+                let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
+                let name = place_name(&self.rules, key, instance);
+                let act = Act::Set {
+                    key,
+                    instance,
+                    value,
+                };
+                self.act(from, view::line_object(key, instance), &name, act)
+            }
         };
         if !done {
             asking.invalid = amount.is_none();
@@ -563,8 +546,6 @@ impl Trackers {
             |asking| matches!(&asking.from, AskedIn::Tile { grid, tile } if left(grid, tile)),
         );
     }
-
-    // Notices.
 
     fn act_on(&mut self, drawn: &Notice, from: &AskedIn, act: Act<'_>) -> bool {
         let name = drawn.name(&self.rules);

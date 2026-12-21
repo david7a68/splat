@@ -7048,7 +7048,9 @@ mod tests {
             row
         };
         let path = crate::encounter_run::find_run(&runs, campaign, bridge.id).unwrap();
-        let expected = splat_session_records::rewards::rewards(&path, campaign, bridge.id).unwrap();
+        let expected =
+            splat_session_records::rewards::checked_rewards(&path, campaign, bridge.id, None)
+                .unwrap();
         // A sync leaves a paused copy with this ended run's ID. Both list
         // orders must refuse the row's command and keep both files intact.
         {

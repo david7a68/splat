@@ -137,7 +137,6 @@ fn rows_in_view(
         .into_any_element()
 }
 
-/// The rows within one view's height of `view`.
 fn near_view(
     area: Bounds<Pixels>,
     view: Bounds<Pixels>,
@@ -239,7 +238,6 @@ fn history_row(
         .into_any_element()
 }
 
-/// Ask before a deletion takes other acts with it.
 pub(crate) fn dialog(
     root: &mut SplatRoot,
     window: &Window,
@@ -275,7 +273,6 @@ pub(crate) fn dialog(
     )
 }
 
-/// The results of the deletions in the histories of `note`.
 pub(crate) fn results(
     root: &SplatRoot,
     note: Uuid,
