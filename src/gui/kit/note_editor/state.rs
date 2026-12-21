@@ -22,6 +22,9 @@ use std::rc::Rc;
 /// What a waiting act was offered for: it runs only while this still holds.
 pub(super) type Target = Stamped<(Option<Selection>, Option<Cell>, bool)>;
 
+/// The column that Up and Down keep, and the selection that it belongs to.
+pub(super) type Goal = (Pixels, Stamped<Option<Selection>>);
+
 pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
@@ -72,7 +75,7 @@ pub struct NoteState {
     pub(super) press: Entity<LinkPress>,
     pub(super) pointer: Pointer,
     pub(super) last_click: Option<Stamped<splat_content_ui::note_editor::NoteByte>>,
-    pub(super) goal: Option<(Pixels, Stamped<Option<Selection>>)>,
+    pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) links: Links,
     pub(super) probe: SourceProbe,
@@ -793,6 +796,9 @@ impl NoteState {
     /// After a paint, brings the caret into the column's view. `true`: the column moved.
     pub(super) fn after_paint(&mut self, cx: &mut Context<Self>) -> bool {
         let reveal = self.reveal.take().unwrap_or(Reveal::Nearest);
+        if self.refit {
+            self.reveal = Some(reveal);
+        }
         let Some(caret) = self.caret_line(cx).filter(|_| !self.model.holding()) else {
             return false;
         };

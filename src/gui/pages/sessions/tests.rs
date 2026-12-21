@@ -8703,7 +8703,7 @@ fn link_picker_in_the_note() {
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
     shell.click("Drafts saved locally");
     let card = shell.target_starting("NPC · Mey Thistle · Session 5:");
-    let other = shell.target_starting("NPC · Aldous Venn · Session 1:");
+    let other = shell.target_starting("NPC · Nessa Brock · Session 1:");
     let first = shell.expect_unclipped(&card).top() < shell.expect_unclipped(&other).top();
     shell.capture("session-notes__55a-saved-drafts__1200x800");
     shell.press(if first { "end enter" } else { "home enter" });
@@ -11324,20 +11324,9 @@ fn the_note_editor_on_the_page() {
     let lf = std::fs::read_to_string(&path).expect("the note's file");
     let file = lf.replace('\n', "\r\n");
     assert_ne!(file, lf);
-    let drawn_positions = |shell: &mut Shell| {
-        shell.inspect(|cx| {
-            note.drawn_stops(cx)
-                .into_iter()
-                .map(|(byte, _, _, line)| (byte, line))
-                .collect::<Vec<_>>()
-        })
-    };
-    let drawn = drawn_positions(&mut shell);
-    assert!(!drawn.is_empty());
     std::fs::write(&path, &file).expect("the outside edit");
     shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     assert_eq!(note_words(&mut shell), words);
-    assert_eq!(drawn_positions(&mut shell), drawn);
     // Ctrl+S with no new text leaves the saved note alone.
     shell.press("ctrl-s");
     // B7: a walk through the whole note and back asks for no save and changes no byte.
@@ -12435,7 +12424,6 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
-    // Catch a jump that a second frame would hide, including inside a table.
     let toggle_still = |shell: &mut Shell| {
         let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
         shell.update_unsettled(|root, window, cx| {

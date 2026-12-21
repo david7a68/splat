@@ -68,6 +68,7 @@ impl NoteState {
         self.last_click = None;
         self.hint = None;
         let escaped = std::mem::take(&mut self.escape_armed);
+        let goal = self.goal.take();
         let key = match key {
             Key::Markdown(MarkdownKey::Enter) if self.composing(window, cx) => Key::Native,
             Key::Markdown(_) if self.composing(window, cx) => return true,
@@ -113,7 +114,7 @@ impl NoteState {
             Key::Vertical(toward, false) if cell.is_some() => self.dm(window, cx, |model, _, _| {
                 model.move_cell(Move::Vertical(toward))
             }),
-            Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
+            Key::Vertical(toward, shift) => self.vertical(toward, shift, goal, window, cx),
             Key::Step(back) => {
                 self.dm(window, cx, |model, _, _| model.cancel_style());
                 let step = self.on_step.clone();
@@ -433,6 +434,7 @@ impl NoteState {
         &mut self,
         toward: Toward,
         shift: bool,
+        goal: Option<super::state::Goal>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -442,7 +444,7 @@ impl NoteState {
         };
         let now = self.model.stamp(Some(selection));
         let collapse = !shift && !selection.range().is_empty();
-        let goal = self.goal.take().filter(|goal| goal.1 == now && !collapse);
+        let goal = goal.filter(|goal| goal.1 == now && !collapse);
         let goal = goal.map(|goal| goal.0);
         let to = self
             .beside_row(toward, shift, goal, cx)

@@ -420,15 +420,15 @@ impl NoteEditor {
         let (words, drawn) = (editor.words.clone(), frame.drawn);
         let selection = editor.model.drawn_selection();
         let Range { mut start, end } = frame.window;
+        let body = self.visual.previews.as_ref().map(|items| items.body_start);
+        let mut shown = frame.hole.iter().chain(&selection);
+        if let Some(body) = body.filter(|body| shown.all(|part| part.start >= *body)) {
+            start = start.max(body);
+        }
         let view = if editor.is_source() {
             View::Literal
         } else {
             let mut visual = self.visual.clone().at(editor.read().revision);
-            let body = visual.previews.as_ref().map(|items| items.body_start);
-            let shown = frame.hole.iter().chain(&selection);
-            if let Some(body) = body.filter(|body| shown.clone().all(|part| part.start >= *body)) {
-                start = start.max(body);
-            }
             let edits = state.clone();
             visual.edit_embed = Some(Rc::new(move |range, window, cx| {
                 edits.update(cx, |state, cx| {
