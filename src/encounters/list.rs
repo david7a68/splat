@@ -1,185 +1,829 @@
-//! Words of the encounter list.
+//! The list: fights in progress, encounters ready to play, groups, and played fights.
 
-#![warn(deprecated)]
 use super::*;
-use crate::encounter_run::{FightSummary, SavedRunInfo};
-use std::collections::HashMap;
-use std::path::Path;
+use crate::encounter_run::{
+    DeletedRun, FightSummary, RunTarget, SavedRunInfo, Standing, UnreadRunFile, WordsClock,
+    calendar_date, grouped_number, saved_time,
+};
+use crate::file_batch::{Action, FileAct, Print, Refusal};
+use crate::timeline::{RunEvents, SessionLink};
+use splat_content::matching::NameList;
+use splat_session_records::encounters::{PlanNames, PlannedIn};
+use splat_session_records::rewards::Rewards;
 
-pub(super) struct Notes {
-    pub body: String,
-    pub loot: Vec<String>,
-    pub loot_owned: bool,
+/// The note a row was drawn from. An act on it takes only that file.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub path: String,
+    id: Uuid,
+    group: bool,
+    name: String,
+    print: Option<Print>,
 }
 
-pub(super) fn notes_and_loot(prose: String) -> Notes {
-    use splat::content::loot;
-    let body = loot::without(&prose);
-    let loot_owned = loot::only_items(&prose) && !loot::has_section(&body);
-    if loot_owned {
-        Notes {
-            body,
-            loot: loot::items(&prose),
-            loot_owned,
-        }
-    } else {
-        Notes {
-            body: prose,
-            loot: Vec::new(),
-            loot_owned,
-        }
-    }
+#[derive(Clone, Debug)]
+pub enum ListAction {
+    Resume(RunTarget),
+    ReadHistory(PathBuf),
+    ContinueFight(RunTarget),
+    BackToRun,
+    Delete(RunTarget),
+    Edit(String),
+    KeepReady(Uuid),
+    Run(String),
+    OpenGroup(String),
+    Remove(Shown),
+    Duplicate(Shown),
 }
 
-pub const FIGHT_OPEN: &str = "This fight is open.";
-
-pub(super) fn ready_detail(template: &Template) -> &str {
-    template
-        .summary
-        .as_ref()
-        .map(|roster| roster.words.as_str())
-        .filter(|words| !words.is_empty())
-        .unwrap_or("No participants yet")
+/// A command of a row, in its menu and by key.
+#[derive(Clone)]
+pub struct RowItem {
+    pub words: &'static str,
+    pub action: ListAction,
+    pub key: Option<ItemKey>,
+    pub blocked: Option<&'static str>,
+    pub removes: bool,
 }
 
-pub(super) fn ready_reason(
-    runs: &super::runs::Rows,
-    row: &history::ReadyRow<'_>,
-    live: Option<&SavedRunInfo>,
-) -> (bool, Option<&'static str>) {
-    let template = row.template;
-    let unfinished = runs.unfinished_of(template.id);
-    let open = unfinished.is_some_and(|run| live.is_some_and(|live| live.id == run.id));
-    let reason = if open {
-        Some(FIGHT_OPEN)
-    } else if row.unfinished_run {
-        Some("This fight is unfinished.")
-    } else {
-        template.start_blocked()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ItemKey {
+    Enter,
+    Start,
+}
+
+fn item(words: &'static str, action: ListAction, blocked: Option<&'static str>) -> RowItem {
+    let key = match words {
+        START_FIGHT => Some(ItemKey::Start),
+        "Edit group" => Some(ItemKey::Enter),
+        "Edit encounter" => Some(ItemKey::Enter),
+        _ => None,
     };
-    (open, reason)
+    RowItem {
+        words,
+        key,
+        blocked,
+        removes: matches!(action, ListAction::Delete(_) | ListAction::Remove(_)),
+        action,
+    }
 }
 
-pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, Option<u64>) {
-    let run = past.run;
-    let (date, until) = run.saved_at.map_or_else(
-        || ("Date unknown".to_owned(), None),
-        |at| crate::encounter_run::saved_time(at, now),
-    );
-    let words = format!(
-        "{} · {date}{}",
-        run.label,
-        if past.template.is_none() {
-            " · Encounter deleted"
-        } else {
-            ""
+pub struct ListRow {
+    /// `run:`, `encounter:` or `group:`, then the path.
+    pub id: String,
+    pub name: String,
+    /// The name alone, when `name` also shows the folder.
+    plain_name: Option<String>,
+    pub detail: String,
+    /// The heading it stands under.
+    pub under: String,
+    pub enter: Option<ListAction>,
+    pub items: Vec<RowItem>,
+    pub kind: RowKind,
+}
+
+pub enum RowKind {
+    Run {
+        target: RunTarget,
+        /// The state of the fight that is open now.
+        open: Option<String>,
+        encounter: Option<String>,
+        blocked: Option<&'static str>,
+    },
+    Unread(UnreadRunFile),
+    Ready {
+        note: Shown,
+        context: String,
+        budgets: Option<String>,
+        xp: Option<String>,
+        difficulty: Option<&'static str>,
+        start_blocked: Option<&'static str>,
+        reason: Option<&'static str>,
+        open: bool,
+        planned: Option<String>,
+        plans: Arc<[(String, Uuid)]>,
+    },
+    Group {
+        note: Shown,
+        xp: Option<String>,
+        members: String,
+        summary: String,
+        blocked: Option<&'static str>,
+        warning: Option<&'static str>,
+        /// Words, tone, and whether the campaign's packages repair it.
+        faults: Vec<(String, Tone, bool)>,
+        problems: Vec<String>,
+    },
+    Past {
+        target: RunTarget,
+        encounter: Option<(String, Option<&'static str>)>,
+        blocked: Option<&'static str>,
+    },
+}
+
+pub struct Ledger {
+    pub issues: Vec<String>,
+    /// Runs, unread run files, ready encounters, groups, then played fights.
+    pub rows: Vec<ListRow>,
+    pub runs_order: Option<&'static str>,
+    pub runs_unread: Option<&'static str>,
+    pub history_empty: Option<&'static str>,
+    /// A played encounter could be kept in Ready.
+    pub played: bool,
+    names: NameList,
+}
+
+impl Ledger {
+    /// The rows whose names hold `words`, in list order.
+    pub fn find(&self, words: &str) -> Vec<usize> {
+        let words = words.trim().to_lowercase();
+        if words.is_empty() {
+            return (0..self.rows.len()).collect();
         }
-    );
-    (words, until)
-}
-
-pub(super) struct Twins<'a> {
-    named: HashMap<&'a str, usize>,
-    sessions: Tally<'a, Uuid>,
-    days: Tally<'a, u64>,
-}
-
-struct Tally<'a, K> {
-    all: HashMap<(&'a str, K), usize>,
-    at_path: HashMap<(&'a str, &'a Path, K), usize>,
-}
-
-impl<'a, K: std::hash::Hash + Eq + Copy> Tally<'a, K> {
-    fn new() -> Self {
-        Self {
-            all: HashMap::new(),
-            at_path: HashMap::new(),
-        }
+        let shown = self.names.holding(&words);
+        let mut found: Vec<_> = (0..shown.len()).filter_map(|at| shown.at(at)).collect();
+        found.sort_unstable();
+        found
     }
 
-    fn add(&mut self, run: &'a SavedRunInfo, key: K) {
-        *self.all.entry((&run.encounter, key)).or_default() += 1;
-        *self
-            .at_path
-            .entry((&run.encounter, &run.path, key))
-            .or_default() += 1;
-    }
-
-    fn others(&self, run: &SavedRunInfo, key: K) -> usize {
-        let all = self.all.get(&(run.encounter.as_str(), key)).copied();
-        let here = self
-            .at_path
-            .get(&(run.encounter.as_str(), run.path.as_path(), key))
-            .copied();
-        all.unwrap_or(0) - here.unwrap_or(0)
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.rows.iter().position(|row| row.id == id)
     }
 }
 
-impl<'a> Twins<'a> {
-    pub fn new(runs: &history::Rows<&'a SavedRunInfo>, told: &history::Told<'_>) -> Self {
-        let mut twins = Self {
-            named: HashMap::new(),
-            sessions: Tally::new(),
-            days: Tally::new(),
+#[derive(Clone)]
+pub enum Body {
+    Reading,
+    Nothing,
+    Empty(Vec<String>),
+    Ledger(Arc<Ledger>),
+}
+
+/// What the list tells of the timeline and the sessions.
+pub struct Story<'a> {
+    pub events: RunEvents<'a>,
+    pub sessions: &'a dyn Fn() -> Vec<SessionLink>,
+    pub planned: &'a PlannedIn,
+    pub revision: Option<(Revision, u64, Revision)>,
+}
+
+/// All that a change of the list can come from.
+#[derive(PartialEq, Eq)]
+pub(super) struct LedgerInputs {
+    snapshot: Option<Revision>,
+    runs: Option<Revision>,
+    open: Option<SavedRunInfo>,
+    story: (Revision, u64, Revision),
+    loading: bool,
+    start_blocked: Option<&'static str>,
+    blocked: Option<&'static str>,
+    clock: u64,
+}
+
+/// A played fight, read from its file.
+pub struct ReadRun {
+    pub id: Uuid,
+    pub end_reason: String,
+    pub rows: Vec<FinalRow>,
+    pub log: Vec<String>,
+    pub rewards: Rewards,
+}
+
+pub struct FinalRow {
+    pub name: String,
+    pub hp: String,
+    pub temp: Option<String>,
+    pub rest: Vec<(String, crate::design::Color)>,
+}
+
+struct Told<'a> {
+    events: RunEvents<'a>,
+    sessions: &'a [SessionLink],
+    by_id: HashMap<Uuid, usize>,
+}
+
+impl Told<'_> {
+    /// The newest session that names the run, and the place of its line.
+    fn session_of(&self, run: &SavedRunInfo) -> Option<(usize, usize)> {
+        self.events.of_run(run.id?).rev().find_map(|(line, event)| {
+            let session = self.by_id.get(&event.own_session()?)?;
+            Some((*session, line))
+        })
+    }
+}
+
+/// What a row needs from outside: why a start or an edit cannot run now, and the clock.
+#[derive(Clone, Copy)]
+struct Now {
+    start: Option<&'static str>,
+    edit: Option<&'static str>,
+    loading: Option<&'static str>,
+    clock: u64,
+}
+
+const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
+const DELETE_FIGHT: &str = "Delete the saved fight";
+const CHANGED: &str = "This encounter changed. Reload from disk before keeping it in Ready.";
+
+impl Encounters {
+    pub fn saved_runs(&self) -> SavedRuns {
+        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
+        let live = self.run.as_ref().and_then(crate::encounter_run::Run::live_info);
+        rows.unwrap_or(SavedRuns::none()).with_open(live)
+    }
+
+    /// Why the list cannot open another editor now.
+    pub fn new_blocked(&self) -> Option<&'static str> {
+        let reading = self.reading.busy().then_some(STILL_READING);
+        self.draft_dirty().then_some(BLOCKED_BY_DRAFT).or(reading)
+    }
+
+    pub fn reload_blocked(&self) -> Option<&'static str> {
+        self.new_blocked().or(self.settings_draft_waits())
+    }
+
+    pub fn list_body(&mut self, story: &Story<'_>) -> Body {
+        let Some(snapshot) = &self.snapshot else {
+            return if self.reading.busy() {
+                Body::Reading
+            } else {
+                Body::Nothing
+            };
         };
-        for &run in runs.iter() {
-            *twins.named.entry(&run.encounter).or_default() += 1;
-            if let Some(session) = told.session_of(run) {
-                twins.sessions.add(run, session.id);
-            }
-            if let Some(at) = run.saved_at {
-                twins.days.add(run, at / 86_400);
-            }
+        let runs = self.saved_runs();
+        if snapshot.templates.is_empty()
+            && runs.is_empty()
+            && snapshot.runs.unread_files.is_empty()
+            && snapshot.groups.shared().is_empty()
+        {
+            return Body::Empty(snapshot.issues.clone());
         }
-        twins
+        let now = Now {
+            start: self.start_blocked(),
+            edit: self.draft_dirty().then_some(BLOCKED_BY_DRAFT),
+            loading: self.reading.busy().then_some(STILL_READING),
+            clock: self.ledger_clock.at(crate::hermetic::now()),
+        };
+        let revision = snapshot.revision;
+        let inputs = story.revision.map(|story| LedgerInputs {
+            snapshot: Some(revision),
+            runs: Some(snapshot.runs.read.revision()),
+            open: runs.open().cloned(),
+            story,
+            loading: now.loading.is_some(),
+            start_blocked: now.start,
+            blocked: now.edit,
+            clock: now.clock,
+        });
+        let keyed = inputs.is_some();
+        self.ledger_inputs.set(inputs);
+        let key = self.ledger_inputs.revision();
+        if let Some(ledger) = self.ledger.get(key).filter(|_| keyed) {
+            return Body::Ledger(Arc::clone(ledger));
+        }
+        let names = self.plan_kept().names;
+        let Some(snapshot) = &self.snapshot else {
+            return Body::Nothing;
+        };
+        let (ledger, until) = snapshot.ledger(&runs, story, &names, now);
+        self.ledger_clock = WordsClock::new(now.clock, until);
+        self.ledger.forget();
+        Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
+    }
+
+    pub fn preview(&self, path: &str) -> Option<&Preview> {
+        self.snapshot.as_ref()?.previews.get(path)
+    }
+
+    /// The saved fight at `path`, when it still is the ended one that the row showed.
+    pub fn read_fight(&self, target: &RunTarget, active: &Campaign) -> Result<ReadRun, String> {
+        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        if !summary.ended || Some(summary.id) != target.id {
+            return Err("This saved fight changed. Reload from disk.".into());
+        }
+        Ok(read_run(summary, Rewards::from_saved(&saved)))
+    }
+
+    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
+        let folder = self.run_directory(active);
+        let rows = rows.unwrap_or(SavedRuns::none());
+        target.verify(rows, folder.as_deref(), active.id).map(drop)
+    }
+
+    pub fn list_act(&mut self, action: ListAction, active: &Campaign, _campaigns: &Campaigns) {
+        let done = match action {
+            ListAction::BackToRun => {
+                self.go_to_run = Some(RunEntry::Return);
+                Ok(())
+            }
+            ListAction::OpenGroup(path) => {
+                self.open_group_file(&path, active, None);
+                Ok(())
+            }
+            ListAction::Edit(path) => Encounter::open(&active.path, &path)
+                .map(|draft| self.show(Some(draft), None)),
+            ListAction::Run(path) => self.run_path(&path, active),
+            ListAction::Resume(target) => self
+                .checked_run(&target, active)
+                .map(|()| self.open_saved_run(&target.path, active)),
+            ListAction::ContinueFight(target) => self
+                .checked_run(&target, active)
+                .map(|()| self.continue_saved_run(&target.path, active)),
+            ListAction::ReadHistory(path) => {
+                self.reveal_run = Some(path);
+                Ok(())
+            }
+            ListAction::Delete(target) => self.delete_run(&target, active),
+            ListAction::KeepReady(id) => self.keep_ready(id, active),
+            ListAction::Remove(shown) => self.remove_note(shown, active),
+            ListAction::Duplicate(shown) => self.duplicate(&shown, active),
+        };
+        if let Err(error) = done {
+            self.fail(error);
+        }
+    }
+
+    fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+        if self.run.as_ref().and_then(|run| run.path()) == Some(&target.path) {
+            return Err("Close this fight before deleting its save.".into());
+        }
+        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
+        let folder = self.run_directory(active);
+        let rows = rows.unwrap_or(SavedRuns::none());
+        let info = target.verify(rows, folder.as_deref(), active.id)?;
+        self.deleted_run.record(DeletedRun::delete(info)?, None);
+        self.read_runs_again(active);
+        Ok(())
+    }
+
+    fn remove_note(&mut self, shown: Shown, active: &Campaign) -> Result<(), String> {
+        let path = note_path(&active.path, &shown.path)?;
+        let refused = || Refusal::Changed.explain(&path, Action::RemoveNote);
+        let print = shown.print.ok_or_else(refused)?;
+        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
+        let noun = if shown.group { "group" } else { "encounter" };
+        let name = &shown.name;
+        let words = format!("Deleted {noun} “{name}”.");
+        let undo = format!("Undo delete {noun} {name}");
+        self.acts.done(format!("note:{}", shown.id), words, undo, move |world| {
+            world.read_now()?;
+            let back = |why: String| format!("The {noun} did not come back: {why}");
+            let taken = world.snapshot.as_ref().is_some_and(|snapshot| {
+                let mut entries = snapshot.catalogue.entries.values();
+                snapshot.own_file(shown.id).is_some()
+                    || entries.any(|e| e.private && e.entry.path == shown.path)
+            });
+            if taken {
+                let why = "a note with its id or its path is in the campaign now.";
+                return Err(back(why.into()));
+            }
+            act.undo().map_err(back)?;
+            world.read_after_write();
+            Ok(())
+        });
+        self.read_after_write();
+        Ok(())
+    }
+
+    fn duplicate(&mut self, shown: &Shown, active: &Campaign) -> Result<(), String> {
+        if self.draft_dirty() {
+            return Err(BLOCKED_BY_DRAFT.into());
+        }
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let text = disk::read(&active.path, &shown.path)?.unwrap_or_default();
+        if shown.print != Some(Print::of(text.as_bytes())) {
+            return Err("The note changed on disk. Nothing was copied.".into());
+        }
+        let source = Entry::parse(&shown.path, &text)?;
+        let group = shown.group;
+        let folder = if group {
+            crate::encounter_settings::CombatFolder::Groups
+        } else {
+            crate::encounter_settings::CombatFolder::Encounters
+        };
+        let folder = folder.new_note_directory(active)?;
+        let stem = |name: &str| save::note_stem(name).unwrap_or_default();
+        let path_of = |name: &str| format!("{folder}/{}.md", stem(name));
+        let groups = snapshot.groups.shared();
+        let names: HashSet<_> = groups.iter().map(|group| group.name.as_str()).collect();
+        let name = matching_name(&format!("{} copy", source.name), |name| {
+            snapshot.templates.named_count(name) > 0
+                || names.contains(name)
+                || active.path.join(path_of(name)).exists()
+        });
+        let left = snapshot.groups.for_encounter(source.id).count();
+        let path = path_of(&name);
+        let (id, copy) = crate::content_workspace::fresh_copy(&text, &source, &name)?;
+        #[allow(clippy::disallowed_methods, reason = "creates a note in a free file")]
+        let wrote = splat_content_ui::file_act::save_entry(&active.path, &path, None, &copy)?.1;
+        let act = wrote.into_act();
+        let words = format!("Made “{name}” from “{}”.", source.name);
+        let words = match left {
+            0 => words,
+            1 => format!("{words} One group stayed with the original."),
+            n => format!("{words} {n} groups stayed with the original."),
+        };
+        let noun = if group { "group" } else { "encounter" };
+        let undo = format!("Undo copy {noun} {name}");
+        self.read_after_write();
+        if group {
+            self.open_group_file(&path, active, Some(id));
+        } else {
+            self.show(Some(Encounter::open(&active.path, &path)?), None);
+        }
+        self.acts.done(format!("note:{id}"), words, undo, move |world| {
+            let own = world.draft.as_ref().is_some_and(|draft| draft.id == id);
+            let open = own || world.group.as_ref().is_some_and(|group| group.id == id);
+            if open && world.draft_dirty() {
+                return Err(creature::unsaved(&name));
+            }
+            if world.saved_runs().any_of(id) {
+                return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
+            }
+            act.undo()?;
+            if open {
+                world.show(None, None);
+            }
+            world.read_after_write();
+            Ok(())
+        });
+        Ok(())
+    }
+
+    fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {
+        if let Some(reason) = self.plan_group_blocked() {
+            return Err(reason.into());
+        }
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let row = snapshot.templates.first_with_id(id).filter(|row| !row.repeatable);
+        let row = row.ok_or(CHANGED)?;
+        let mut draft = Encounter::open(&active.path, &row.path)?;
+        let print = draft.baseline.as_ref().map(|text| Print::of(text.as_bytes()));
+        if draft.id != id || row.seen != print {
+            return Err(CHANGED.into());
+        }
+        draft.more.repeatable = true;
+        self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let act = draft.save(active, snapshot)?;
+        let name = draft.name.clone();
+        let words = format!("Kept “{name}” in Ready.");
+        let undo = format!("Undo change Ready status for {name}");
+        self.acts.done(format!("note:{id}"), words, undo, move |world| {
+            act.undo()?;
+            world.read_after_write();
+            Ok(())
+        });
+        self.read_after_write();
+        Ok(())
     }
 }
 
-pub(super) fn paused_run_detail(
+impl Snapshot {
+    fn ledger(
+        &self,
+        runs: &SavedRuns,
+        story: &Story<'_>,
+        names: &PlanNames,
+        now: Now,
+    ) -> (Ledger, Option<u64>) {
+        let sessions = (story.sessions)();
+        let by_id = sessions.iter().enumerate().rev().map(|(at, link)| (link.id, at));
+        let told = Told {
+            events: story.events,
+            sessions: &sessions,
+            by_id: by_id.collect(),
+        };
+        let open = runs.open();
+        let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.id == run.id);
+        let on_disk = runs.rows().filter(|run| open.is_none_or(|open| !open.covers(run)));
+        let (going, ended): (Vec<_>, Vec<_>) = open
+            .into_iter()
+            .chain(on_disk)
+            .partition(|run| run.standing == Standing::Unfinished);
+        let mut until: Option<u64> = None;
+        let mut soonest = |(words, at): (String, Option<u64>)| {
+            until = until.into_iter().chain(at).min();
+            words
+        };
+        let mut twins: HashMap<&str, usize> = HashMap::new();
+        for run in &going {
+            *twins.entry(&run.encounter).or_default() += 1;
+        }
+        let mut rows: Vec<_> = going
+            .iter()
+            .map(|run| {
+                let twin = twins[&*run.encounter] > 1;
+                let detail = soonest(run_detail(run, is_open(run), twin, &told, now.clock));
+                self.run_row(run, is_open(run), detail, now)
+            })
+            .collect();
+        rows.extend(self.runs.unread_files.values().map(|file| ListRow {
+            id: format!("unread:{}", file.path.display()),
+            name: file.name.to_string(),
+            plain_name: None,
+            detail: String::new(),
+            under: String::new(),
+            enter: None,
+            items: Vec::new(),
+            kind: RowKind::Unread(file.clone()),
+        }));
+        let unfinished: HashSet<_> = going.iter().map(|run| run.source).collect();
+        let played: HashSet<_> = ended.iter().map(|run| run.source).collect();
+        for template in self.templates.iter() {
+            let going = unfinished.contains(&template.id);
+            if template.repeatable || !going && !played.contains(&template.id) {
+                let open = open.is_some_and(|run| run.source == template.id) && going;
+                let plans = story.planned.links_of(
+                    template.id,
+                    &template.name,
+                    &template.path,
+                    names,
+                );
+                let kept = runs.any_of(template.id);
+                rows.push(self.ready_row(template, (going, open, kept), plans, now));
+            }
+        }
+        self.group_rows(&mut rows, now.edit);
+        let mut past: Vec<_> = ended
+            .into_iter()
+            .map(|run| (told.session_of(run), run))
+            .collect();
+        past.sort_by_key(|(place, _)| match place {
+            Some((session, line)) => (false, *session, std::cmp::Reverse(*line)),
+            None => (true, 0, std::cmp::Reverse(0)),
+        });
+        let history_empty = past.is_empty() && self.runs.unread_files.is_empty();
+        let mut kept = false;
+        for (place, run) in past {
+            let under = place.map_or("No session", |(at, _)| &told.sessions[at].label);
+            let row = self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now);
+            kept |= row.items.iter().any(|item| matches!(item.action, ListAction::KeepReady(_)));
+            rows.push(row);
+        }
+        let closed = going.iter().filter(|run| !is_open(run)).count();
+        let unread = self.runs.unread.as_ref();
+        let names = rows.iter().map(|row| row.plain_name.as_ref().unwrap_or(&row.name).as_str());
+        let ledger = Ledger {
+            issues: self.issues.clone(),
+            names: NameList::new(names),
+            rows,
+            runs_order: (closed > 1).then_some(if closed < going.len() {
+                "open fight, then most recently closed"
+            } else {
+                "most recently closed first"
+            }),
+            runs_unread: unread.map(|fault| fault.list_words(false)),
+            history_empty: history_empty.then_some("No ended fights yet."),
+            played: kept,
+        };
+        (ledger, until)
+    }
+
+    fn run_row(&self, run: &SavedRunInfo, open: bool, detail: String, now: Now) -> ListRow {
+        let path = self.templates.of(run).map(|template| template.path.clone());
+        let another = path.clone().map(|path| {
+            item(START_ANOTHER_FIGHT, ListAction::Run(path), now.start)
+        });
+        let target = run.target();
+        let delete = (!open)
+            .then(|| item(DELETE_FIGHT, ListAction::Delete(target.clone()), now.loading));
+        let enter = if open {
+            Some(ListAction::BackToRun)
+        } else {
+            now.start.is_none().then(|| ListAction::Resume(target.clone()))
+        };
+        ListRow {
+            id: format!("run:{}", run.path.display()),
+            name: run.encounter.clone(),
+            plain_name: None,
+            detail,
+            under: "In progress".into(),
+            enter,
+            items: another.into_iter().chain(delete).collect(),
+            kind: RowKind::Run {
+                open: open.then(|| run.state_words(false)),
+                encounter: path,
+                blocked: now.start,
+                target,
+            },
+        }
+    }
+
+    /// The name of an encounter, with its folder when another one has the same name.
+    fn template_label(&self, row: &Template) -> Option<String> {
+        let same = self.templates.named_count(&row.name) > 1;
+        same.then(|| plan::label_with_file(&row.name, &row.path))
+    }
+
+    fn ready_row(
+        &self,
+        template: &Template,
+        (going, open, kept): (bool, bool, bool),
+        (planned, plans): (Option<String>, Vec<(String, Uuid)>),
+        now: Now,
+    ) -> ListRow {
+        let path = &template.path;
+        let note = Shown {
+            path: path.clone(),
+            id: template.id,
+            group: false,
+            name: template.name.clone(),
+            print: template.seen,
+        };
+        let (reason, start_blocked) = match (open, going) {
+            (true, _) => (
+                Some("This fight is open."),
+                Some("This fight is open. Choose Back to fight."),
+            ),
+            (_, true) => (
+                Some("This fight is unfinished."),
+                Some("This fight is unfinished. Resume it in In progress."),
+            ),
+            _ => {
+                let own = template.start_blocked();
+                (own, own.or(now.start))
+            }
+        };
+        let summary = template.summary.as_ref();
+        let words = summary.map_or("", |roster| roster.words.as_str());
+        let hard = &template.difficulty;
+        let line = summary.filter(|_| !going);
+        let line = line.and_then(|roster| {
+            crate::difficulty::Line::ledger(hard, &roster.parts).fit(|_| true)
+        });
+        let detail = match &line {
+            Some(line) => line.lead.clone(),
+            None if words.is_empty() => "No participants yet".into(),
+            None => words.to_owned(),
+        };
+        let form = line.map(|line| line.form.into_iter().map(|(text, _)| text).collect());
+        let label = self.template_label(template);
+        let rating = hard.rating.as_ref().filter(|_| !going);
+        let items = vec![
+            item(START_FIGHT, ListAction::Run(path.clone()), start_blocked),
+            item("Edit encounter", ListAction::Edit(path.clone()), None),
+            item("Duplicate", ListAction::Duplicate(note.clone()), None),
+            item(
+                "Delete encounter",
+                ListAction::Remove(note.clone()),
+                kept.then_some(KEPT_BY_RUNS),
+            ),
+        ];
+        ListRow {
+            id: format!("encounter:{path}"),
+            plain_name: label.as_ref().map(|_| template.name.clone()),
+            name: label.unwrap_or_else(|| template.name.clone()),
+            detail: detail.clone(),
+            under: String::new(),
+            enter: Some(ListAction::Edit(path.clone())),
+            items,
+            kind: RowKind::Ready {
+                note,
+                context: form.filter(|form: &String| !form.is_empty()).unwrap_or(detail),
+                budgets: rating.map(crate::difficulty::Rating::budget_line),
+                xp: (!going && hard.unknown == 0 && (hard.xp > 0 || rating.is_some()))
+                    .then(|| grouped_number(hard.xp)),
+                difficulty: rating.map(|rating| rating.word.text()).or_else(|| {
+                    let missing = hard.missing.as_ref().filter(|_| !going);
+                    missing.map(crate::difficulty::Missing::short)
+                }),
+                start_blocked,
+                reason,
+                open,
+                planned,
+                plans: plans.into(),
+            },
+        }
+    }
+
+    fn group_rows(&self, rows: &mut Vec<ListRow>, blocked: Option<&'static str>) {
+        let any = self.groups.for_any().map(|group| (group, "For any encounter".to_owned()));
+        let own = self.templates.iter().flat_map(|template| {
+            let groups = self.groups.for_encounter(template.id);
+            groups.map(move |group| {
+                let label = self.template_label(template);
+                let name = label.as_deref().unwrap_or(&template.name);
+                (group, format!("For {name}"))
+            })
+        });
+        let orphans = self.groups.orphans().map(|group| (group, "Encounter deleted".to_owned()));
+        for (group, under) in any.chain(own).chain(orphans) {
+            let path = &group.path;
+            let note = Shown {
+                path: path.clone(),
+                id: group.id,
+                group: true,
+                name: group.name.clone(),
+                print: self.groups.print(group.id),
+            };
+            let lost = group.encounter.is_some() && group.encounter_name.is_none();
+            let lost = if lost { "Offered in no fight · " } else { "" };
+            let warning = match (&group.problem, group.warnings.is_empty()) {
+                (Some(_), _) => Some("Cannot join"),
+                (None, false) => Some("Check members"),
+                _ => None,
+            };
+            let faults = group.warnings.iter().map(|fault| {
+                let packages = fault.kind == FaultKind::NotInPackages;
+                (fault.text.clone(), fault.kind.tone(), packages)
+            });
+            let known = group.xp_unknown.is_empty();
+            let problems = group.own_problems().into_iter().map(str::to_owned);
+            rows.push(ListRow {
+                id: format!("group:{path}"),
+                name: group.name.clone(),
+                plain_name: None,
+                detail: format!("{lost}{}", group.heading()),
+                under,
+                enter: blocked.is_none().then(|| ListAction::OpenGroup(path.clone())),
+                items: vec![
+                    item("Edit group", ListAction::OpenGroup(path.clone()), blocked),
+                    item("Duplicate", ListAction::Duplicate(note.clone()), blocked),
+                    item("Delete group", ListAction::Remove(note.clone()), blocked),
+                ],
+                kind: RowKind::Group {
+                    note,
+                    xp: known.then(|| grouped_number(group.xp)),
+                    members: group.count_label(),
+                    summary: group.member_summary(),
+                    blocked,
+                    warning,
+                    faults: faults.collect(),
+                    problems: problems.collect(),
+                },
+            });
+        }
+    }
+
+    fn past_row(
+        &self,
+        run: &SavedRunInfo,
+        open: bool,
+        under: String,
+        soonest: &mut impl FnMut((String, Option<u64>)) -> String,
+        now: Now,
+    ) -> ListRow {
+        let template = self.templates.of(run);
+        let when = run.saved_at.map(|at| saved_time(at, now.clock));
+        let when = soonest(when.unwrap_or_else(|| ("Date unknown".into(), None)));
+        let gone = if template.is_none() { " · Encounter deleted" } else { "" };
+        let encounter = template.map(|template| {
+            (template.path.clone(), now.start.or(template.start_blocked()))
+        });
+        let mut items = Vec::new();
+        if let (Some(template), Some((path, blocked))) = (template, &encounter) {
+            items.push(item(START_ANOTHER_FIGHT, ListAction::Run(path.clone()), *blocked));
+            let mut edit = item("Edit encounter", ListAction::Edit(path.clone()), None);
+            edit.key = None;
+            items.push(edit);
+            if !template.repeatable {
+                items.push(item("Keep in Ready", ListAction::KeepReady(template.id), None));
+            }
+        }
+        let closed = open.then_some("Close this fight before deleting its save.");
+        items.push(item(DELETE_FIGHT, ListAction::Delete(run.target()), closed));
+        ListRow {
+            id: format!("run:{}", run.path.display()),
+            name: run.encounter.clone(),
+            plain_name: None,
+            detail: format!("{} · {when}{gone}", run.label),
+            under,
+            enter: Some(ListAction::ReadHistory(run.path.clone())),
+            items,
+            kind: RowKind::Past {
+                target: run.target(),
+                encounter,
+                blocked: now.start.filter(|_| !open),
+            },
+        }
+    }
+}
+
+/// Where the fight stands and when it was saved. Two fights of one name also tell their session.
+fn run_detail(
     run: &SavedRunInfo,
-    twins: &Twins<'_>,
     open: bool,
-    told: &history::Told<'_>,
+    twin: bool,
+    told: &Told<'_>,
     now: u64,
 ) -> (String, Option<u64>) {
-    let duplicates = twins
-        .named
-        .get(run.encounter.as_str())
-        .copied()
-        .unwrap_or(0);
-    let session = told.session_of(run);
-    let mut parts = if open {
-        Vec::new()
-    } else {
-        run.label
-            .trim_end_matches('.')
-            .split(" · ")
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    let needs_date =
-        duplicates > 1 && session.is_none_or(|session| twins.sessions.others(run, session.id) > 0);
-    if duplicates > 1
-        && let Some(session) = session
-    {
-        parts.push(session.label.clone());
-    }
+    let label = if open { "" } else { run.label.trim_end_matches('.') };
+    let mut parts: Vec<_> = label
+        .split(" · ")
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
     let mut until = None;
-    if needs_date {
-        let time = run
-            .saved_at
-            .map(|at| {
-                if twins.days.others(run, at / 86_400) > 0 {
-                    splat_party::party::calendar_time(at)
-                } else {
-                    crate::encounter_run::calendar_date(at)
-                }
-            })
-            .unwrap_or_else(|| "Save time unknown".into());
-        parts.push(time);
+    if twin {
+        let session = told.session_of(run);
+        parts.extend(session.map(|(at, _)| told.sessions[at].label.clone()));
+        let time = run.saved_at.map(splat_party::party::calendar_time);
+        parts.push(time.unwrap_or_else(|| "Save time unknown".into()));
     } else if let Some(at) = run.saved_at {
-        let (words, changes) = crate::encounter_run::saved_time(at, now);
+        let (words, changes) = saved_time(at, now);
         parts.insert(usize::from(!parts.is_empty()), format!("Saved {words}"));
         until = changes;
     } else if open {
@@ -188,137 +832,31 @@ pub(super) fn paused_run_detail(
     (parts.join(" · "), until)
 }
 
-pub const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
-
-pub(super) fn has_saved_run(
-    templates: &Templates,
-    runs: &super::runs::Rows,
-    row: &history::ReadyRow<'_>,
-) -> bool {
-    row.unfinished_run || removal_blocked(templates, runs, row.template).is_some()
-}
-
-pub(super) fn removal_blocked(
-    templates: &Templates,
-    runs: &super::runs::Rows,
-    template: &Template,
-) -> Option<&'static str> {
-    (templates
-        .first_with_id(template.id)
-        .is_some_and(|found| found.path == template.path)
-        && runs.any_of(template.id))
-    .then_some(KEPT_BY_RUNS)
-}
-
-pub(super) struct Reading<'a> {
-    pub path: &'a Path,
-    pub summary: &'a FightSummary,
-    pub not_last: Option<&'static str>,
-}
-
-#[cfg(test)]
-mod iter_2_c_tests {
-    use super::*;
-    use crate::timeline::{Book, Kind, SessionLink};
-
-    #[test]
-    fn remove_is_offered_only_for_an_encounter_with_no_saved_run() {
-        use crate::encounter_run::Standing;
-        let template = |name: &str| Template {
-            path: format!("Encounters/{name}.md"),
-            id: Uuid::new_v4(),
-            name: name.into(),
-            summary: Some(super::super::history::Roster::new(
-                crate::difficulty::Summary {
-                    members: vec![crate::difficulty::Member::new(1, "Wolf", false)],
-                    ..Default::default()
-                },
-                1,
-                &Default::default(),
-            )),
-            difficulty: Default::default(),
-            repeatable: true,
-            seen: None,
-        };
-        let templates = ["Fresh", "Paused", "Ended"].map(template);
-        let run = |at: usize, standing| SavedRunInfo {
-            id: Some(Uuid::new_v4()),
-            source: templates[at].id,
-            ..SavedRunInfo::fixture(
-                format!("run-{at}.json"),
-                templates[at].name.clone(),
-                standing,
-            )
-        };
-        let runs = [run(1, Standing::Unfinished), run(2, Standing::Ended)];
-        let rows = super::super::runs::Rows::new(runs.to_vec());
-        let now = rows;
-        let templates = Templates::new(templates.into());
-        let book = Book::default();
-        let told = history::Told::new(book.run_events(), &[]);
-        let page = history::arrange(&templates, now.rows(), None, &told);
-        let offered: Vec<_> = page
-            .ready
-            .iter()
-            .filter(|row| !has_saved_run(&templates, &now, row))
-            .map(|row| row.template.name.as_str())
-            .collect();
-        assert_eq!(offered, ["Fresh"]);
-    }
-
-    #[test]
-    fn paused_duplicates_use_session_then_one_save_time() {
-        let runs = [1, 2].map(|n| SavedRunInfo {
-            id: Some(Uuid::from_u128(n)),
-            label: "Setup · Paused · Last: Added a wolf".into(),
-            round: 0,
-            saved_at: Some(1_767_229_200 + n as u64 * 60),
-            ..SavedRunInfo::fixture(
-                format!("run-{n}.json"),
-                "Bridge Ambush",
-                crate::encounter_run::Standing::Unfinished,
-            )
-        });
-        let refs = runs.iter().collect::<Vec<_>>();
-        let sessions = [1, 2].map(|n| SessionLink {
-            id: Uuid::from_u128(n),
-            label: format!("Session {n}"),
-            mentions: vec![],
-        });
-        let mut book = Book::default();
-        for (run, session) in runs.iter().zip(&sessions) {
-            book.add(Kind::Encounter, Some(session.id));
-            book.events_mut().last_mut().unwrap().run = run.id;
+fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {
+    let muted = colors().muted;
+    let number = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let rows = summary.rows.iter().map(|row| {
+        let conditions: Vec<_> = row.conditions.iter().map(|c| c.words()).collect();
+        let state = design::hp_word(row.hp, row.max_hp);
+        let rest = [
+            state.map(|(icon, word, color)| (format!("{icon}\u{a0}{word}"), color)),
+            (!row.present).then(|| ("Absent".to_owned(), muted)),
+            row.concentration.then(crate::encounter_run::view::concentration_mark),
+            (!conditions.is_empty()).then(|| (conditions.join(", "), muted)),
+        ];
+        let hp = crate::combat_sync::fraction(number(row.hp), number(row.max_hp));
+        FinalRow {
+            name: row.name.clone(),
+            hp: format!("HP {hp}"),
+            temp: (row.temporary_hp > 0).then(|| format!("{} +{}", icons::TEMP_HP, row.temporary_hp)),
+            rest: rest.into_iter().flatten().collect(),
         }
-        let detail = |book: &mut Book, runs: &[&SavedRunInfo]| {
-            let sessions: &[SessionLink] = if book.events().is_empty() {
-                &[]
-            } else {
-                &sessions
-            };
-            let told = history::Told::new(book.run_events(), sessions);
-            let rows: history::Rows<&SavedRunInfo> = runs.iter().copied().collect();
-            let now = crate::hermetic::now();
-            paused_run_detail(runs[0], &Twins::new(&rows, &told), false, &told, now)
-        };
-        let (words, until) = detail(&mut book, &refs);
-        assert!(words.contains("Session 1"));
-        assert_eq!(words.matches("Saved ").count(), 1);
-        assert!(!words.contains("2026-01-01"));
-        assert!(words.contains("Last: Added a wolf"));
-        assert!(until.is_some(), "an age changes");
-        book.events_mut()[1].set_own_session(Some(sessions[0].id));
-        let (words, until) = detail(&mut book, &refs);
-        assert!(words.contains("Session 1 · 2026-01-01"));
-        assert!(!words.contains("Saved "));
-        assert_eq!(until, None, "a session and a date never change");
-        let (words, until) = detail(&mut Book::default(), &refs);
-        assert_eq!(words.matches("2026-01-01").count(), 1);
-        assert!(!words.contains("Saved "));
-        assert_eq!(until, None, "a time of day never changes");
-        let (words, until) = detail(&mut Book::default(), &[&runs[0]]);
-        assert_eq!(words.matches("Saved ").count(), 1);
-        assert!(!words.contains("2026-01-01"));
-        assert!(until.is_some(), "an age changes");
+    });
+    ReadRun {
+        id: summary.id,
+        end_reason: summary.end_reason.clone(),
+        rows: rows.collect(),
+        log: summary.log.clone(),
+        rewards,
     }
 }

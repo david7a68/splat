@@ -248,7 +248,7 @@ pub(super) struct Setup {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Member {
+pub(super) struct Member {
     creature: EntryRef,
     #[serde(default)]
     count: RowCount,
@@ -258,13 +258,29 @@ struct Member {
     extra: Mapping,
 }
 
+impl Member {
+    pub(super) fn row(self) -> Row {
+        Row {
+            key: member_key(),
+            creature: Some(self.creature),
+            party_slot: None,
+            side: String::new(),
+            count: self.count,
+            controller: Value::Null,
+            initial: Mapping::new(),
+            overrides: self.overrides,
+            extra: self.extra,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
-struct GroupSetup {
+pub(super) struct GroupSetup {
     #[serde(flatten)]
-    team: Team,
-    members: Vec<Member>,
+    pub team: Team,
+    pub members: Vec<Member>,
     #[serde(flatten)]
-    extra: Mapping,
+    pub extra: Mapping,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -629,21 +645,7 @@ pub(super) fn notes_and_loot(prose: &str) -> (String, Vec<String>, bool) {
 
 impl Doc<Team> {
     fn of_group(id: Uuid, source: String, name: &str, setup: GroupSetup, notes: &str) -> Self {
-        let rows = setup
-            .members
-            .into_iter()
-            .map(|member| Row {
-                key: member_key(),
-                creature: Some(member.creature),
-                party_slot: None,
-                side: String::new(),
-                count: member.count,
-                controller: Value::Null,
-                initial: Mapping::new(),
-                overrides: member.overrides,
-                extra: member.extra,
-            })
-            .collect();
+        let rows = setup.members.into_iter().map(Member::row).collect();
         let form = Form {
             name: name.into(),
             rows,

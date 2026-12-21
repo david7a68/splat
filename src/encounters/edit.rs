@@ -384,30 +384,54 @@ impl Encounters {
         if creature.linked && table != Table::Roster {
             return Some("A group cannot include a party member or a linked sheet.".into());
         }
-        let on_roster = || creature.in_rows(self.rows(table), self.snapshot.as_ref());
+        let on_roster = || {
+            let snapshot = self.snapshot.as_ref();
+            snapshot.is_some_and(|snapshot| creature.in_rows(self.rows(table), snapshot))
+        };
         creature.unavailable.clone().or_else(|| {
             (table == Table::Roster && on_roster()).then(|| "Already in the roster.".into())
         })
     }
 
     pub fn add_creature(&mut self, roster: Roster, id: Uuid, separate: bool) -> Option<String> {
-        let snapshot = self.snapshot.as_ref()?;
-        let creature = snapshot.creature(id)?;
+        let creature = self.snapshot.as_ref()?.creature(id)?;
         let table = self.add_table(roster)?;
         if let Some(why) = self.cannot_add(table, creature) {
             return Some(why);
         }
         let (name, party) = (creature.name.clone(), creature.party);
-        let stat = creature.npc_stat;
-        let rows = self.rows(table);
-        // The next Save puts the copy in this row: it cannot take one more.
-        let copying = matches!((self.copy_target(), rows.last()),
-            (Some(CopyTo::Row(key)), Some(last)) if last.key == key);
-        let last = rows
-            .last()
-            .filter(|last| !separate && creature.can_repeat() && !copying)
-            .filter(|last| self.typed(&last.key, "count").is_none())
-            .filter(|last| last.takes_one_more(id, &snapshot.catalogue));
+        let (stat, more) = (creature.stat, creature.can_repeat() && !separate);
+        let mut row = match table {
+            Table::Roster => Row::slot(stat.unwrap_or(id), if party { "party" } else { "enemies" }),
+            Table::Group(_) => Row::member(stat.unwrap_or(id)),
+        };
+        if stat.is_some() {
+            row.overrides.insert("name".into(), name.as_str().into());
+        }
+        self.put(table, row, &name, more);
+        if !party {
+            self.recent.retain(|other| *other != id);
+            self.recent.insert(0, id);
+            self.recent.truncate(12);
+        }
+        self.focus_search = true;
+        None
+    }
+
+    /// Add a creature that the last read of the campaign may not hold yet.
+    pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str) {
+        let row = match table {
+            Table::Roster => Row::slot(id, "enemies"),
+            Table::Group(_) => Row::member(id),
+        };
+        self.put(table, row, name, true);
+    }
+
+    /// Add `row`, or with `more` count up the last row when it is the same creature.
+    fn put(&mut self, table: Table, new: Row, name: &str, more: bool) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
         let place = match table {
             Table::Roster => String::new(),
             Table::Group(id) => self
@@ -416,44 +440,51 @@ impl Encounters {
                 .filter(|name| !name.is_empty())
                 .map_or_else(String::new, |name| format!(" to {name}")),
         };
-        if let Some(last) = last {
-            let mut row = last.clone();
-            row.count = RowCount::new(row.count.brings("") + 1);
-            let words = format!(
-                "Added “{name}”{place}. Count is now {}.",
-                row.count.brings("")
-            );
-            self.swap_rows(table, std::slice::from_ref(&row));
-            self.row_added = Some(row.key.clone());
-            self.row_acts
-                .done(row.key.clone(), words, format!("Undo add {name}"), move |world| {
-                    if !world.rows(table).contains(&row) {
-                        return Err(CHANGED.into());
-                    }
-                    let count = RowCount::new(row.count.brings("") - 1);
-                    world.swap_rows(table, &[Row { count, ..row.clone() }]);
-                    Ok(())
-                });
-        } else {
-            let id = stat.unwrap_or(id);
-            let mut row = match table {
-                Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
-                Table::Group(_) => Row::member(id),
-            };
-            if stat.is_some() {
-                row.overrides.insert("name".into(), name.as_str().into());
-            }
+        let rows = self.rows(table);
+        // The next Save puts the copy in this row: it cannot take one more.
+        let copying = matches!((self.copy_target(), rows.last()),
+            (Some(CopyTo::Row(key)), Some(last)) if last.key == key);
+        let id = new.creature.as_ref().and_then(|creature| creature.id);
+        let last = rows.last().filter(|last| {
+            more && !copying
+                && self.typed(&last.key, "count").is_none()
+                && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
+        });
+        let Some(last) = last else {
             let words = format!("Added “{name}”{place}.");
             let at = rows.len();
-            self.insert(table, at, vec![row], words, &name);
+            self.insert(table, at, vec![new], words, name);
+            return;
+        };
+        let mut row = last.clone();
+        let count = row.count.brings("") + 1;
+        row.count = RowCount::new(count);
+        self.swap_rows(table, std::slice::from_ref(&row));
+        self.row_added = Some(row.key.clone());
+        self.row_acts.done(
+            row.key.clone(),
+            format!("Added “{name}”{place}. Count is now {count}."),
+            format!("Undo add {name}"),
+            move |world| {
+                if !world.rows(table).contains(&row) {
+                    return Err(CHANGED.into());
+                }
+                let count = RowCount::new(count - 1);
+                world.swap_rows(table, &[Row { count, ..row.clone() }]);
+                Ok(())
+            },
+        );
+    }
+
+    /// Take out the rows of a creature whose file is gone again.
+    pub(super) fn drop_creature(&mut self, id: Uuid) {
+        let uses = |row: &Row| row.creature.as_ref().is_some_and(|c| c.id == Some(id));
+        if let Some(draft) = &mut self.draft {
+            draft.rows.retain(|row| !uses(row));
         }
-        if !party {
-            self.recent.retain(|other| *other != id);
-            self.recent.insert(0, id);
-            self.recent.truncate(12);
+        for group in self.all_groups_mut() {
+            group.rows.retain(|row| !uses(row));
         }
-        self.focus_search = true;
-        None
     }
 
     pub fn add_party(&mut self) {
@@ -464,7 +495,7 @@ impl Encounters {
             let mut rows = self.rows(Table::Roster).iter();
             rows.any(|row| row.id_in(&snapshot.catalogue) == Some(id))
         };
-        let missing = snapshot.run_party.iter().map(|member| member.entry.id);
+        let missing = snapshot.run_party().iter().map(|member| member.entry.id);
         let rows: Vec<_> = missing
             .filter(|id| !here(*id))
             .map(|id| Row::slot(id, "party"))

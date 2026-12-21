@@ -454,11 +454,6 @@ impl NameIndex {
         let holders = self.0.get(&links::fold(name.trim()));
         holders.is_some_and(|ids| ids.iter().any(|id| *id != but))
     }
-
-    /// `base`, or `base 2` and so on when notes have it.
-    pub fn free(&self, base: &str) -> String {
-        matching_name(base, |name| self.0.contains_key(&links::fold(name)))
-    }
 }
 
 pub(super) fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
