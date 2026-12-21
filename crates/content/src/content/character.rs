@@ -353,6 +353,9 @@ pub fn rule_fingerprint(fields: &serde_yaml_ng::Mapping) -> Result<String, Strin
 }
 
 pub fn validate(entry: &super::Entry) -> Result<(), String> {
+    use super::Yaml;
+    let pools = entry.fields.field("splat_resources");
+    let stats = entry.fields.field("splat_stats");
     if let Some(value) = entry.fields.get("splat_character") {
         if entry.kind != "creature" {
             return Err("splat_character requires a creature".into());
@@ -371,11 +374,7 @@ pub fn validate(entry: &super::Entry) -> Result<(), String> {
                 return Err("Invalid character feature".into());
             }
             if let Some(pool) = &feature.resource
-                && entry
-                    .fields
-                    .get("splat_resources")
-                    .and_then(|v| v.get(pool))
-                    .is_none()
+                && pools.get(pool).is_none()
             {
                 return Err(format!("Feature {key} refers to missing resource {pool}"));
             }
@@ -428,12 +427,7 @@ pub fn validate(entry: &super::Entry) -> Result<(), String> {
                     .iter()
                     .chain(casting.free_cast_pool.iter())
                 {
-                    if entry
-                        .fields
-                        .get("splat_resources")
-                        .and_then(|v| v.get(pool))
-                        .is_none()
-                    {
+                    if pools.get(pool).is_none() {
                         return Err(format!("Spell {key} refers to missing resource {pool}"));
                     }
                 }
@@ -448,22 +442,12 @@ pub fn validate(entry: &super::Entry) -> Result<(), String> {
             }
         }
         for binding in sheet.resource_bindings.values() {
-            if entry
-                .fields
-                .get("splat_resources")
-                .and_then(|p| p.get(&binding.pool))
-                .is_none()
-            {
+            if pools.get(&binding.pool).is_none() {
                 return Err(format!("Rule refers to missing resource {}", binding.pool));
             }
         }
         for check in &sheet.checks {
-            if entry
-                .fields
-                .get("splat_stats")
-                .and_then(|v| v.get(&check.stat))
-                .is_none()
-            {
+            if stats.get(&check.stat).is_none() {
                 return Err(format!("Check {} refers to missing stat", check.name));
             }
         }

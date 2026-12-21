@@ -134,7 +134,9 @@ fn read(table: &Table, names: &[&str], flags: &mut Vec<Flag>) -> Option<String> 
         .filter(|v| !v.is_empty())
 }
 fn printed_row<'a>(table: &'a Table, name: &str) -> Option<&'a [layout::Cell]> {
-    let alias = aliases().find_map(|(label, alias)| (label == name).then_some(alias));
+    let alias = aliases()
+        .chain(ABILITIES.iter().map(|r| (r.0, r.1)))
+        .find_map(|(label, alias)| (label == name).then_some(alias));
     table.row_any(&[name, alias.unwrap_or(name)])
 }
 
@@ -325,7 +327,14 @@ pub(super) fn fold_printed_stats(text: &str) -> String {
 
 pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let mut parsed = Mapping::new();
-    let table = stat_table(source, kind, headers(kind));
+    let block = stat_section(source, kind);
+    let markers: Vec<_> = block
+        .as_ref()
+        .filter(|_| source.contains("%% splat "))
+        .into_iter()
+        .flat_map(|s| metadata(source, s))
+        .map(|(_, k, v)| (k, v))
+        .collect();
     for root in roots(kind) {
         if fields.remove(*root).is_some()
             || (source.contains(&format!("path={root} "))
@@ -339,11 +348,23 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
         }
         parsed.insert((*root).into(), Value::Mapping(Mapping::new()));
     }
-    if let Some(ref table) = table {
-        let shapes = metadata(source, kind, "shape");
-        let has = |key: &str| shapes.iter().flat_map(|s| s.split(',')).any(|s| s == key);
+    if let Some(block) = block
+        && let Some(ref table) = block.table(headers(kind))
+    {
+        let has = |key: &str| {
+            markers
+                .iter()
+                .any(|&(k, v)| k == "shape" && v.split(',').any(|word| word == key))
+        };
         match kind {
-            "creature" => creature(table, source, &mut parsed, flags, has),
+            "creature" => creature(
+                table,
+                block.table(ABILITY_HEADERS),
+                markers.contains(&("reward", "printed")),
+                &mut parsed,
+                flags,
+                has,
+            ),
             "spell" => spell(table, &mut parsed, flags, has),
             _ => item(table, &mut parsed, flags, has),
         }
@@ -366,40 +387,33 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
             merge_extra(target, extra);
         }
     }
-    for paths in metadata(source, kind, "omit") {
-        {
-            for path in paths.split(',') {
-                if OPTIONAL_PATHS.contains(&path) {
-                    remove_optional(&mut parsed, path);
-                }
+    for (k, paths) in markers {
+        if k == "omit" {
+            for path in paths.split(',').filter(|p| OPTIONAL_PATHS.contains(p)) {
+                remove_optional(&mut parsed, path);
             }
         }
     }
     fields.extend(parsed);
 }
 
-fn metadata<'a>(source: &'a str, kind: &str, key: &str) -> Vec<&'a str> {
-    let prefix = format!("%% splat {key}=");
-    // Most notes have no metadata. Finding the section needs a full Markdown parse.
-    if !source.contains(&prefix) {
-        return Vec::new();
-    }
-    let Some(section) = stat_section(source, kind) else {
-        return Vec::new();
-    };
-    let range = section.range();
-    offset_events(&source[range.clone()], Options::empty())
-        .filter_map(|(event, span)| {
-            if matches!(event, Event::Start(Tag::Paragraph)) {
-                source[range.start + span.start..range.start + span.end]
-                    .trim()
-                    .strip_prefix(&prefix)
-                    .and_then(|s| s.strip_suffix(" %%"))
-            } else {
-                None
-            }
-        })
-        .collect()
+fn metadata<'a>(
+    source: &'a str,
+    block: &Section<'_>,
+) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str, &'a str)> + use<'a> {
+    let range = block.range();
+    offset_events(&source[range.clone()], Options::empty()).filter_map(move |(event, span)| {
+        if !matches!(event, Event::Start(Tag::Paragraph)) {
+            return None;
+        }
+        let at = range.start + span.start..range.start + span.end;
+        let (key, value) = source[at.clone()]
+            .trim()
+            .strip_prefix("%% splat ")?
+            .strip_suffix(" %%")?
+            .split_once('=')?;
+        Some((at, key, value))
+    })
 }
 
 const IDENTITY: &[(&str, &str)] = &[("Size", "size"), ("Type", "type")];
@@ -492,20 +506,11 @@ fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
 
 fn printed_xp(raw: &str) -> Option<u64> {
     let raw = raw.to_uppercase();
+    let separator = |c: char| !c.is_ascii_digit() && c != ',';
     let digits = if let Some((_, tail)) = raw.split_once("XP ") {
-        tail.chars()
-            .take_while(|c| c.is_ascii_digit() || *c == ',')
-            .collect::<String>()
+        tail.split(separator).next()?
     } else {
-        raw.split_once(" XP")?
-            .0
-            .chars()
-            .rev()
-            .take_while(|c| c.is_ascii_digit() || *c == ',')
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect()
+        raw.split_once(" XP")?.0.rsplit(separator).next()?
     };
     digits.replace(',', "").parse().ok()
 }
@@ -627,7 +632,8 @@ fn formula(value: &Value) -> Option<serde_json::Value> {
 
 fn creature(
     table: &Table,
-    source: &str,
+    abilities: Option<Table>,
+    reward_printed: bool,
     fields: &mut Mapping,
     flags: &mut Vec<Flag>,
     has: impl Fn(&str) -> bool,
@@ -732,9 +738,7 @@ fn creature(
     let raw = read(table, CHALLENGE_NAMES, flags);
     if let Some(raw) = checked(raw, CHALLENGE_NAMES[0], table, flags, |s| {
         let cr = s.split_whitespace().next().unwrap_or("");
-        let valid = cr.eq_ignore_ascii_case("none")
-            || ["1/8", "1/4", "1/2"].contains(&cr)
-            || cr.parse::<u8>().is_ok_and(|n| n <= 30);
+        let valid = cr.eq_ignore_ascii_case("none") || challenge_defaults(s).is_some();
         valid
             .then(|| s.to_owned())
             .ok_or_else(|| "needs a challenge rating first".into())
@@ -746,7 +750,7 @@ fn creature(
             let line = row[0].line;
             if let Some(printed) = printed_xp(&raw)
                 && printed != xp
-                && !metadata(source, "creature", "reward").contains(&"printed")
+                && !reward_printed
                 // CR 0 can award either 0 or 10 XP in the books.
                 && !(cr == "0" && printed == 0)
             {
@@ -771,7 +775,7 @@ fn creature(
     for (name, key) in DETAILS {
         text(&mut creature, key, read(table, &[*name], flags));
     }
-    if let Some(table) = stat_table(source, "creature", ABILITY_HEADERS) {
+    if let Some(table) = abilities {
         for &(short, key, save) in ABILITIES {
             let names = &[short, key];
             let score = table
@@ -1372,8 +1376,7 @@ pub(super) fn section_and_extras(
             subtract(&mut extra, map, root)?;
         }
         let mut invalid = Vec::new();
-        let mut checked = extra.clone();
-        reject_owned(&mut checked, root, &mut invalid);
+        reject_owned(&mut extra.clone(), root, &mut invalid);
         if !invalid.is_empty() {
             return Err(format!(
                 "Review unsupported {root} values before writing: {}",
@@ -1510,68 +1513,110 @@ pub(super) fn patch(
         }
     }
     let (rendered, new_extras) = section_and_extras(expected, kind)?;
-    let desired = stat_table(&rendered, kind, headers(kind)).ok_or("Missing stat table")?;
     let (old_rendered, old_extras) = section_and_extras(&entry.fields, kind)?;
-    let old = stat_table(&old_rendered, kind, headers(kind)).ok_or("Missing stat table")?;
-    for row in &desired.rows {
-        let name = &row[0].value;
-        let derived_changed = kind == "creature"
-            && ["Challenge", "Initiative", "Speed"].contains(&name.as_str())
-            && stat_table(&after, kind, headers(kind))
-                .as_ref()
-                .and_then(|t| t.row(name)?.get(1))
-                .is_some_and(|cell| {
-                    cell.value != row[1].value
-                        && !cell.value.is_empty()
-                        && !entry.flags.iter().any(|flag| flag.line == cell.line)
-                });
-        if derived_changed
-            || old.row(name).and_then(|r| r.get(1)).map(|c| &c.value) != Some(&row[1].value)
-        {
-            after = set_cell(&after, kind, headers(kind), name, 1, &row[1].value)?;
-        }
-    }
-    if kind == "creature" {
-        for (name, _) in DETAILS {
-            if old.row(name).is_some() && desired.row(name).is_none() {
-                after = set_cell(&after, kind, headers(kind), name, 1, "")?;
-            }
-        }
-        let desired = stat_table(&rendered, kind, ABILITY_HEADERS).unwrap();
-        for row in &desired.rows {
-            let short = &row[0].value;
-            let actual = stat_table(&after, kind, ABILITY_HEADERS);
-            let &(_, full, save) = ABILITIES.iter().find(|(name, ..)| name == short).unwrap();
-            let current = actual.as_ref().and_then(|t| t.row_any(&[full, short]));
-            let name = current.map_or(short.as_str(), |r| r[0].value.as_str());
-            let old_score = numeric(&entry.fields, full);
-            let new_score = numeric(expected, full);
-            for column in [1, 2, 3] {
-                let previous = current
-                    .and_then(|r| r.get(column))
-                    .map(|c| c.value.as_str());
-                let should_edit = if column == 2 {
-                    new_score.is_some()
-                        && previous.and_then(|raw| number(raw, true).ok())
-                            != number(&row[2].value, true).ok()
-                } else if column == 3 {
-                    numeric(&entry.fields, save) != numeric(expected, save)
-                } else {
-                    old_score != new_score
+    let mut edits = Vec::new();
+    let section = stat_section(&after, kind);
+    let desired = stat_section(&rendered, kind).ok_or("Missing stat table")?;
+    let old = stat_section(&old_rendered, kind).ok_or("Missing stat table")?;
+    for head in [headers(kind)]
+        .into_iter()
+        .chain((kind == "creature").then_some(ABILITY_HEADERS))
+    {
+        let desired = desired.table(head).ok_or("Missing stat table")?;
+        let old = old.table(head).ok_or("Missing stat table")?;
+        let actual = section.as_ref().and_then(|s| s.table(head));
+        let mut additions = String::new();
+        let abilities = head == ABILITY_HEADERS;
+        let order = if abilities {
+            ABILITIES.iter().map(|r| r.0).collect()
+        } else {
+            row_names(kind)
+        };
+        let rank = |s: &str| {
+            order
+                .iter()
+                .position(|n| layout::same_label(n, s))
+                .unwrap_or(order.len())
+        };
+        for row in desired.rows.iter().chain(old.rows.iter().filter(|r| {
+            kind == "creature"
+                && DETAILS.iter().any(|d| d.0 == r[0].value)
+                && desired.row(&r[0].value).is_none()
+        })) {
+            let name = &row[0].value;
+            let before = old.row(name);
+            let next = desired.row(name);
+            let current = actual.as_ref().and_then(|table| printed_row(table, name));
+            let mut added = vec![String::new(); head.len()];
+            added[0] = name.clone();
+            let mut missing = false;
+            for (column, slot) in added.iter_mut().enumerate().skip(1) {
+                let cell = current.and_then(|r| r.get(column));
+                let value = match next {
+                    Some(r) => r
+                        .get(column)
+                        .ok_or("Missing field in written row")?
+                        .value
+                        .as_str(),
+                    None => "",
                 };
-                if should_edit && previous != Some(&row[column].value) {
-                    after = set_cell(
-                        &after,
-                        kind,
-                        ABILITY_HEADERS,
-                        name,
-                        column,
-                        &row[column].value,
-                    )?;
+                let changed =
+                    before.and_then(|r| r.get(column)).map(|c| c.value.as_str()) != Some(value);
+                let edit = if abilities && column == 2 {
+                    !value.is_empty()
+                        && cell.and_then(|c| number(&c.value, true).ok())
+                            != number(value, true).ok()
+                } else {
+                    changed
+                        || kind == "creature"
+                            && matches!(name.as_str(), "Challenge" | "Initiative" | "Speed")
+                            && cell.is_some_and(|c| {
+                                !c.value.is_empty()
+                                    && !entry.flags.iter().any(|flag| flag.line == c.line)
+                            })
+                };
+                if !edit || cell.is_some_and(|c| c.value == value) {
+                    continue;
+                }
+                if let Some(cell) = cell {
+                    edits.push((cell.range.clone(), layout::replacement(value)?));
+                } else if current.is_some() {
+                    return Err("Cell not found".into());
+                } else {
+                    *slot = layout::replacement(value)?;
+                    missing = true;
                 }
             }
+            if !missing {
+                continue;
+            }
+            let line = format!("| {} |\n", added.join(" | "));
+            if let Some(table) = &actual {
+                let at = table
+                    .rows
+                    .iter()
+                    .find(|r| r.first().is_some_and(|c| rank(&c.value) > rank(name)))
+                    .map_or_else(|| table.end(&after), |r| r[0].line_range(&after).start);
+                edits.push((at..at, line));
+            } else {
+                additions.push_str(&line);
+            }
+        }
+        if !additions.is_empty() {
+            let at = section
+                .as_ref()
+                .ok_or("Stat section not found")?
+                .range()
+                .end;
+            let header = head.join(" | ");
+            let separator = vec!["---"; head.len()].join(" | ");
+            edits.push((
+                at..at,
+                format!("\n| {header} |\n| {separator} |\n{additions}\n"),
+            ));
         }
     }
+    layout::apply(&mut after, edits);
     for root in roots(kind) {
         let key = format!("{root}_extras");
         let empty = Value::Mapping(Mapping::new());
@@ -1603,75 +1648,6 @@ pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &
         }
     }
 }
-fn set_cell(
-    text: &str,
-    kind: &str,
-    head: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-) -> Result<String, String> {
-    let table = stat_table(text, kind, head);
-    if let Some(row) = table.as_ref().and_then(|table| printed_row(table, name)) {
-        let mut value = value.to_owned();
-        if kind == "creature"
-            && name == "Initiative"
-            && let Some(old) = row.get(column)
-            && old.value.contains('(')
-            && !value.contains('(')
-            && let Ok(n) = number(&value, true)
-            && let Some(passive) = n.checked_add(10)
-        {
-            value = format!("{value} ({passive})");
-        }
-        return layout::replace_cell_at_level(
-            text,
-            section(kind),
-            head,
-            &row[0].value,
-            column,
-            &value,
-            Some(pulldown_cmark::HeadingLevel::H2),
-        );
-    }
-    let mut cells = vec![String::new(); head.len()];
-    cells[0] = name.into();
-    cells[column] = value.into();
-    let row = format!("| {} |\n", cells.join(" | "));
-    let (at, insertion) = if let Some(table) = table {
-        // Insert in fixed order. Existing rows and their bytes never move relative
-        // to each other. A missing ability table is handled below.
-        let order: Vec<_> = if head.len() == 4 {
-            ABILITIES.iter().map(|(short, ..)| *short).collect()
-        } else {
-            row_names(kind)
-        };
-        let rank = |name: &str| {
-            order
-                .iter()
-                .position(|n| layout::same_label(n, name))
-                .unwrap_or(order.len())
-        };
-        let next = table
-            .rows
-            .iter()
-            .find(|r| r.first().is_some_and(|c| rank(&c.value) > rank(name)));
-        let at = next.map_or_else(|| table.end(text), |row| row[0].line_range(text).start);
-        (at, row)
-    } else {
-        let section = stat_section(text, kind).ok_or("Stat section not found")?;
-        let header = head.join(" | ");
-        let separator = vec!["---"; head.len()].join(" | ");
-        (
-            section.range().end,
-            format!("\n| {header} |\n| {separator} |\n{row}\n"),
-        )
-    };
-    let mut after = text.to_owned();
-    after.insert_str(at, &insertion);
-    Ok(after)
-}
-
 pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
     if entry.kind != "creature" || entry.stat(key).is_some() {
         return None;
@@ -1725,90 +1701,56 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     let Some(stat_section) = stat_section(body, kind) else {
         return body.into();
     };
-    let mut ranges = Vec::new();
-    let section_range = stat_section.range();
-    for (event, range) in offset_events(&body[section_range.clone()], Options::empty()) {
-        if matches!(event, Event::Start(Tag::Paragraph)) {
-            let range = section_range.start + range.start..section_range.start + range.end;
-            let raw = body[range.clone()].trim();
-            if (raw.starts_with("%% splat omit=") || raw.starts_with("%% splat shape="))
-                && raw.ends_with(" %%")
-            {
-                ranges.push(range);
-            }
-        }
+    let mut ranges: Vec<_> = metadata(body, &stat_section)
+        .filter_map(|(r, key, _)| matches!(key, "omit" | "shape").then_some(r))
+        .collect();
+    let mut names = row_names(kind);
+    match kind {
+        "spell" => names.extend(SPELL_FLAGS.iter().map(|r| r.0).chain(["Range Text"])),
+        "creature" => names.extend(TYPE_EXTRAS.iter().map(|r| r.0)),
+        _ => (),
     }
-    let heads = if kind == "creature" {
-        vec![headers(kind), ABILITY_HEADERS]
-    } else {
-        vec![headers(kind)]
-    };
-    for head in heads {
-        if let Some(table) = stat_section.table(head) {
-            let names = row_names(kind);
-            let known = |name: &str| {
-                names
-                    .iter()
-                    .copied()
-                    .chain(
-                        match kind {
-                            "spell" => &["Ritual", "Concentration", "Range Text"][..],
-                            "creature" => &["Type Tags", "Type Options"][..],
-                            _ => &[],
-                        }
-                        .iter()
-                        .copied(),
-                    )
-                    .any(|n| layout::same_label(n, name))
-                    || aliases().any(|(_, alias)| layout::same_label(alias, name))
-                    || DETAILS.iter().any(|(n, _)| layout::same_label(n, name))
-                    || ABILITIES.iter().any(|&(short, key, _)| {
-                        layout::same_label(name, short) || layout::label(name) == key
-                    })
-            };
-            ranges.push(table.header_range(body));
-            for row in &table.rows {
-                if row.len() == head.len() && known(&row[0].value) {
-                    let raw = &row[1].value;
-                    let key = vitals()
-                        .find(|(names, _, _)| {
-                            names
-                                .iter()
-                                .any(|name| layout::same_label(name, &row[0].value))
-                        })
-                        .map(|(_, key, _)| key);
-                    if key.is_none_or(|key| {
-                        raw.is_empty()
-                            || invalid_vital(entry, key).as_deref() == Some(raw)
-                            || (if key == "speed" {
-                                speed(raw).map(|(n, _)| n)
-                            } else {
-                                number(raw, key == "initiative")
-                            })
-                            .ok()
-                            .is_some_and(|n| Some(n) == entry.stat(key))
-                    }) {
-                        ranges.push(row[0].line_range(body));
-                    }
+    names.extend(aliases().map(|r| r.1));
+    names.extend(DETAILS.iter().map(|r| r.0));
+    names.extend(ABILITIES.iter().flat_map(|&(short, key, _)| [short, key]));
+    if layout::label(body[stat_section.heading.clone()].trim_start_matches('#'))
+        == layout::label(section(kind))
+    {
+        ranges.push(stat_section.heading.clone());
+    }
+    for head in [headers(kind)]
+        .into_iter()
+        .chain((kind == "creature").then_some(ABILITY_HEADERS))
+    {
+        let Some(table) = stat_section.table(head) else {
+            continue;
+        };
+        ranges.push(table.header_range(body));
+        for row in &table.rows {
+            let matches = |name: &&str| layout::same_label(name, &row[0].value);
+            if row.len() != head.len() || !names.iter().any(matches) {
+                continue;
+            }
+            let raw = &row[1].value;
+            if let Some((_, key, _)) = vitals().find(|(names, ..)| names.iter().any(matches))
+                && !raw.is_empty()
+                && invalid_vital(entry, key).as_ref() != Some(raw)
+            {
+                let parsed = if key == "speed" {
+                    speed(raw).map(|v| v.0)
+                } else {
+                    number(raw, key == "initiative")
+                };
+                if parsed.is_err() || parsed.ok() != entry.stat(key) {
+                    continue;
                 }
             }
+            ranges.push(row[0].line_range(body));
         }
     }
     let mut out = body.to_owned();
     ranges.sort_by_key(|range| range.start);
     for range in ranges.into_iter().rev() {
-        out.replace_range(range, "");
-    }
-    if let Some((_, range)) = offset_events(&out, Options::empty()).find(|(event, range)| {
-        matches!(
-            event,
-            Event::Start(Tag::Heading {
-                level: pulldown_cmark::HeadingLevel::H2,
-                ..
-            })
-        ) && layout::label(out[range.clone()].trim_start_matches('#'))
-            == layout::label(section(kind))
-    }) {
         out.replace_range(range, "");
     }
     out

@@ -108,16 +108,12 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         saved,
         original.replace("| Dex | 15 | +2", "| Dex | 16 | +3")
     );
-    assert!(
-        layout::replace_cell(
-            &original,
-            "Stat block",
-            &["Stat", "Value"],
-            "HP",
-            1,
-            "22 | extra\n| HP | 999"
-        )
-        .is_err()
+    for unsafe_value in ["22 | extra\n| HP | 999", "trailing\\", "[[unclosed", "`open"] {
+        assert!(layout::replacement(unsafe_value).is_err());
+    }
+    assert_eq!(
+        layout::replacement("left | right").unwrap(),
+        "left \\| right"
     );
 }
 

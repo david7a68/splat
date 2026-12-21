@@ -28,9 +28,6 @@ pub const MAX_NAME: usize = 120;
 pub const BY_HAND: &str =
     "Speed is printed stat block text, so a run shows this change and cannot apply it.";
 
-pub const PRINTED: &str =
-    "The stat block below is as printed. Its numbers do not include these changes.";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change {

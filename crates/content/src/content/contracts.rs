@@ -14,6 +14,7 @@ pub struct Input {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Interface {
     pub id: String,
     pub inputs: BTreeMap<String, Input>,
@@ -47,6 +48,7 @@ impl Interface {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Registry {
     pub format: u32,
     pub contracts: Vec<Contract>,
@@ -58,6 +60,12 @@ pub(super) struct Contract {
     pub specification_sha256: String,
     pub implemented: bool,
     pub citations: Vec<String>,
+    #[serde(rename = "schema")]
+    _schema: serde::de::IgnoredAny,
+    #[serde(rename = "research_path")]
+    _research: String,
+    #[serde(rename = "source_sha256")]
+    _source: String,
     #[serde(flatten)]
     pub interface: Interface,
 }

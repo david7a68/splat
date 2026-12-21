@@ -1,7 +1,7 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
 use super::{
     Entry, Mapping, Value, formats,
-    layout::{Cell, Document, Fault, Flag, FlagKind},
+    layout::{Cell, Document, Fault, Flag, FlagKind, apply},
     patch_fields,
 };
 use super::{Yaml, map};
@@ -1238,13 +1238,6 @@ fn patch_lists(
 ) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
     patch_parsed(text, Entry::parse("note.md", text)?, changes, package_order)
-}
-
-fn apply(text: &mut String, mut patches: Vec<(std::ops::Range<usize>, String)>) {
-    patches.sort_by_key(|(range, _)| range.start);
-    for (range, value) in patches.into_iter().rev() {
-        text.replace_range(range, &value);
-    }
 }
 
 pub(super) fn patch_parsed(

@@ -179,57 +179,40 @@ fn digits(text: &str) -> usize {
 }
 
 fn signed_number(text: &str) -> Option<(i64, usize)> {
-    let mut chars = text.char_indices();
-    let (_, first) = chars.next()?;
-    let (negative, start) = match first {
-        '+' => (false, 1),
-        '-' => (true, 1),
-        '\u{2212}' => (true, '\u{2212}'.len_utf8()),
-        _ => return None,
-    };
+    let sign = text.chars().next().filter(|c| "+-−".contains(*c))?;
+    let negative = sign != '+';
+    let start = sign.len_utf8();
     let length = digits(&text[start..]);
     let value: i64 = text[start..start + length].parse().ok()?;
     Some((if negative { -value } else { value }, start + length))
 }
 
 pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut end = at;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    if bytes.get(end) != Some(&b'd') {
+    let sides = text
+        .get(at..)?
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix('d')?;
+    let length = digits(sides);
+    let rest = &sides[length..];
+    if length == 0 || rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
         return None;
     }
-    end += 1;
-    let sides = end;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    if end == sides || bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
-        return None;
-    }
-    // A flat bonus after the dice, as books print it.
-    let after = &text[end..];
-    let spaced = after.trim_start_matches(' ');
-    let gap = after.len() - spaced.len();
-    if let Some(sign) = spaced.chars().next().filter(|c| "+-\u{2212}".contains(*c)) {
-        let rest = &spaced[sign.len_utf8()..];
-        let number = rest.trim_start_matches(' ');
-        let length = digits(number);
-        if length > 0 {
-            end += gap + sign.len_utf8() + (rest.len() - number.len()) + length;
+    if let Some(raw) = rest.trim_start_matches(' ').strip_prefix(['+', '-', '−']) {
+        let number = raw.trim_start_matches(' ');
+        let n = digits(number);
+        if n != 0 {
+            return Some(text.len() - number.len() + n);
         }
     }
+    let end = text.len() - rest.len();
     Some(end)
 }
 
 fn word_before(text: &str, at: usize) -> &str {
     let head = text[..at].trim_end_matches(['*', '_', ' ']);
-    let start = head.rfind(|c: char| !c.is_alphabetic()).map_or(0, |at| {
-        at + head[at..].chars().next().map_or(1, char::len_utf8)
-    });
-    &head[start..]
+    head.rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default()
 }
 
 pub fn ability(word: &str) -> Option<&'static str> {
@@ -566,83 +549,56 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
             },
         });
     }
-    // Attack bonuses: the 2024 `Attack Roll: +4`, and the older `+4 to hit`.
-    for (index, _) in text.match_indices("Attack Roll:") {
-        let start = index + "Attack Roll:".len();
-        let rest = &text[start..];
-        let offset = rest.len() - rest.trim_start().len();
-        if let Some((bonus, length)) = signed_number(&text[start + offset..]) {
-            let range = start + offset..start + offset + length;
-            let hit = text[range.end..]
-                .find("Hit:")
-                .map(|at| range.end + at)
-                .unwrap_or(range.end);
+    let mut attack = |start: usize, until: Option<usize>| {
+        if let Some((bonus, n)) = signed_number(&text[start..])
+            && until.is_none_or(|at| at == start + n)
+        {
+            let end = start + n;
+            let hit = text[end..].find("Hit:").map_or(end, |at| end + at);
             spans.push(Span {
-                range,
+                range: start..end,
                 link: RollLink::D20 {
                     what: D20::Attack,
                     bonus,
-                    label: label.to_owned(),
+                    label: label.into(),
                     damage: damage_in(hit..sentence_end(text, hit)),
                 },
             });
         }
+    };
+    for (i, marker) in text.match_indices("Attack Roll:") {
+        attack(
+            text.len() - text[i + marker.len()..].trim_start().len(),
+            None,
+        );
     }
-    for (index, _) in text.match_indices(" to hit") {
-        let start = text[..index].rfind(['+', '-', '\u{2212}']).unwrap_or(index);
-        if let Some((bonus, length)) = signed_number(&text[start..])
-            && start + length == index
-        {
-            // The hit is its own sentence, after `reach 5 ft., one target.`
-            let hit = text[index..]
-                .find("Hit:")
-                .map(|at| index + at)
-                .unwrap_or(index);
-            spans.push(Span {
-                range: start..index,
-                link: RollLink::D20 {
-                    what: D20::Attack,
-                    bonus,
-                    label: label.to_owned(),
-                    damage: damage_in(hit..sentence_end(text, hit)),
-                },
-            });
+    for (i, _) in text.match_indices(" to hit") {
+        if let Some(start) = text[..i].rfind(['+', '-', '−']) {
+            attack(start, Some(i));
         }
     }
-    // Save DCs: the 2024 `Dexterity Saving Throw: DC 14`, and the older `DC 14 Dexterity
-    // saving throw`. A DC with no save, such as an escape DC, stays text.
-    let mut saves = Vec::new();
-    for (index, _) in text.match_indices("Saving Throw") {
-        let Some(ability) = ability(word_before(text, index)) else {
-            continue;
-        };
-        let after = &text[index + "Saving Throw".len()..];
-        let skipped = after.len() - after.trim_start_matches(['*', '_', ':', ' ']).len();
-        let start = index + "Saving Throw".len() + skipped;
-        if let Some(number) = text[start..].strip_prefix("DC ") {
-            let length = digits(number);
-            if let Ok(dc) = number[..length].parse() {
-                saves.push((start..start + 3 + length, ability, dc));
-            }
-        }
-    }
-    for (index, _) in text.match_indices("DC ") {
-        let number = &text[index + 3..];
-        let length = digits(number);
-        let after = number[length..].trim_start();
-        let word: String = after.chars().take_while(|c| c.is_alphabetic()).collect();
-        if length > 0
-            && let Some(ability) = ability(&word)
-            && after[word.len()..].trim_start().starts_with("saving throw")
-            && let Ok(dc) = number[..length].parse()
-        {
-            saves.push((index..index + 3 + length, ability, dc));
-        }
-    }
-    // Two saves in one action can have different failure and success clauses.
-    saves.sort_by_key(|(range, ..)| range.start);
-    // A DC with the ability on both sides matched both forms above.
-    saves.dedup_by_key(|(range, ..)| range.start);
+    // A save names the ability either before or after its DC.
+    let saves: Vec<_> = text
+        .match_indices("DC ")
+        .filter_map(|(at, _)| {
+            let raw = &text[at + 3..];
+            let n = digits(raw);
+            let dc = raw[..n].parse().ok()?;
+            let before = text[..at].trim_end_matches(['*', '_', ':', ' ']);
+            let preceding = before
+                .strip_suffix("Saving Throw")
+                .and_then(|head| ability(word_before(head, head.len())));
+            let ability = preceding.or_else(|| {
+                let after = raw[n..].trim_start();
+                let word = after.split(|c: char| !c.is_alphabetic()).next()?;
+                after[word.len()..]
+                    .trim_start()
+                    .strip_prefix("saving throw")?;
+                ability(word)
+            })?;
+            Some((at..at + 3 + n, ability, dc))
+        })
+        .collect();
     for (at, (range, ability, dc)) in saves.iter().enumerate() {
         let end = saves
             .get(at + 1)
@@ -857,6 +813,27 @@ mod tests {
         assert_eq!(RollLink::from_destination(&destination), Some(link));
     }
 
+    #[test]
+    fn each_attack_and_save_spelling_links_the_damage() {
+        for words in ["Attack Roll: +4", " +4 to hit"] {
+            let links = find(&format!("{words}. Hit: 4 (1d6 + 1) Fire damage."), "Claw");
+            assert!(
+                matches!(&links[0].link,RollLink::D20{bonus:4,damage,..}if damage==&[part("1d6+1","Fire")])
+            );
+        }
+        for words in [
+            "Dexterity Saving Throw: DC 14",
+            "DC 14 Dexterity saving throw",
+        ] {
+            let links = find(
+                &format!("{words}. Failure: 4 (1d6 + 1) Fire damage."),
+                "Flame",
+            );
+            assert!(
+                matches!(&links[0].link,RollLink::SaveDc{dc:14,damage,..}if damage==&[part("1d6+1","Fire")])
+            );
+        }
+    }
     #[test]
     fn skills_give_each_bonus_its_place() {
         let text = "Stealth +6, Survival \u{2212}1";

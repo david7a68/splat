@@ -193,6 +193,7 @@ pub struct Document<'a> {
 }
 
 pub struct Section<'a> {
+    pub(super) heading: Range<usize>,
     text: &'a str,
     range: Range<usize>,
 }
@@ -217,6 +218,7 @@ impl<'a> Document<'a> {
 
     pub fn table(&self, headers: &[&str]) -> Option<Table> {
         Section {
+            heading: 0..0,
             text: self.text,
             range: 0..self.text.len(),
         }
@@ -232,41 +234,38 @@ impl<'a> Document<'a> {
         name: &str,
         required: Option<pulldown_cmark::HeadingLevel>,
     ) -> Option<Section<'a>> {
-        let mut heading = None;
-        let mut words = String::new();
-        let mut found = None;
-        for (event, range) in offset_events(self.text, Options::ENABLE_TABLES) {
-            match event {
-                Event::Start(Tag::Heading { level, .. }) => {
-                    if let Some((depth, start)) = found
-                        && level <= depth
-                    {
-                        return Some(Section {
-                            text: self.text,
-                            range: start..range.start,
-                        });
-                    }
-                    heading = Some((level, range.end));
-                    words.clear();
-                }
-                Event::Text(word) | Event::Code(word) if heading.is_some() => words.push_str(&word),
-                Event::End(TagEnd::Heading(_)) => {
-                    if same_label(&words, name)
-                        && found.is_none()
-                        && required
-                            .is_none_or(|level| heading.is_some_and(|(actual, _)| actual == level))
-                    {
-                        found = heading;
-                    }
-                    heading = None;
-                }
-                _ => {}
+        let mut stream = offset_events(self.text, Options::ENABLE_TABLES);
+        while let Some((event, heading)) = stream.next() {
+            let Event::Start(Tag::Heading { level, .. }) = event else {
+                continue;
+            };
+            if required.is_some_and(|depth| depth != level) {
+                continue;
             }
+            let mut words = String::new();
+            for (part, _) in stream.by_ref() {
+                match part {
+                    Event::Text(word) | Event::Code(word) => words.push_str(&word),
+                    Event::End(TagEnd::Heading(_)) => break,
+                    _ => (),
+                }
+            }
+            if !same_label(&words, name) {
+                continue;
+            }
+            let end = stream
+                .find_map(|(event, r)| {
+                    matches!(event,Event::Start(Tag::Heading{level:depth,..})if depth<=level)
+                        .then_some(r.start)
+                })
+                .unwrap_or(self.text.len());
+            return Some(Section {
+                text: self.text,
+                range: heading.end..end,
+                heading,
+            });
         }
-        found.map(|(_, start)| Section {
-            text: self.text,
-            range: start..self.text.len(),
-        })
+        None
     }
 }
 
@@ -455,55 +454,23 @@ impl Table {
     }
 }
 
-pub fn replace_cell(
-    text: &str,
-    section: &str,
-    headers: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-) -> Result<String, String> {
-    replace_cell_at_level(text, section, headers, name, column, value, None)
+pub(super) fn apply(text: &mut String, mut patches: Vec<(std::ops::Range<usize>, String)>) {
+    patches.sort_by_key(|(range, _)| range.start);
+    for (range, value) in patches.into_iter().rev() {
+        text.replace_range(range, &value);
+    }
 }
 
-pub fn replace_cell_at_level(
-    text: &str,
-    section: &str,
-    headers: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-    level: Option<pulldown_cmark::HeadingLevel>,
-) -> Result<String, String> {
-    let table = Document::new(text)
-        .section_at_level(section, level)
-        .and_then(|s| s.table(headers))
-        .ok_or("Table not found")?;
-    let row = table
-        .rows
-        .iter()
-        .position(|row| row.first().is_some_and(|c| same_label(&c.value, name)))
-        .ok_or("Row not found")?;
-    let cell = table.rows[row].get(column).ok_or("Cell not found")?;
-    let model = |table: &Table| {
-        table
-            .rows
-            .iter()
-            .map(|row| row.iter().map(|c| c.value.clone()).collect::<Vec<_>>())
-            .collect::<Vec<_>>()
-    };
-    let mut expected = model(&table);
-    expected[row][column] = value.into();
-    let mut after = text.to_owned();
-    after.replace_range(cell.range.clone(), value);
-    let checked = Document::new(&after)
-        .section_at_level(section, level)
-        .and_then(|s| s.table(headers))
-        .ok_or("Edit changed the table layout")?;
-    if model(&checked) != expected || value.contains(['\n', '\r']) {
+pub(super) fn replacement(value: &str) -> Result<String, String> {
+    if value.contains(['\n', '\r']) {
         return Err("Edit changed another cell".into());
     }
-    Ok(after)
+    let escaped = value.replace('|', "\\|");
+    let row = cells(0, 0, &format!("|{escaped}|end|"));
+    if row.len() != 2 || row[0].value != value || row[1].value != "end" {
+        return Err("Edit changed another cell".into());
+    }
+    Ok(escaped)
 }
 
 pub fn content_lines(text: &str) -> Vec<Cell> {
