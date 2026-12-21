@@ -11,7 +11,7 @@ fn scope() -> kit::UndoScope {
     kit::UndoScope::new("campaign-link")
 }
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -43,8 +43,8 @@ pub(super) fn render(
                 )
                 .opens_form()
                 .blocked(lock)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaigns.start_edit(&edited, true);
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app.campaigns.start_edit(&edited, true)
                 })),
             );
         ValueBlock::new(heading, true)
@@ -59,7 +59,7 @@ pub(super) fn render(
     let open = root.pages.campaigns.details_open;
     let mut details = kit::QuietSection::new("link-technical", "Technical details")
         .open(open)
-        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
+        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.campaigns.details_open = *open;
         }));
     if open {

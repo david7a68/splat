@@ -388,18 +388,17 @@ pub(crate) fn campaign_form(
         return form.child(kit::help("If you moved this campaign, choose the folder that now contains its Campaign.md file.")).children(focus.then(||kit::reveal::reveal(kit::reveal::Align::Least))).into_any_element();
     }
     form = form.child(kit::help(crate::campaigns::FOLDER_HELP));
-    if let Some(ticket) = c.clear_ticket().filter(|_| !c.import_open()) {
+    if !c.import_open() {
         let scope = kit::UndoScope::new("local-campaign-add");
-        let button = Button::quiet("campaign-undo-clear", "Undo clear");
-        let undo = kit::Undo::new(
+        let clear = kit::acts(
+            "local-add",
             &scope,
-            None,
-            button,
-            kit::on_act(cx, move |r| r.app.campaigns.undo_clear(ticket)),
+            c.clear.newest_first(),
+            cx,
+            |r| &mut r.app.campaigns,
+            |c| &mut c.clear,
         );
-        form = scope
-            .surface(form)
-            .child(Message::new(Tone::Info, "Cleared the campaign name and folder.").action(undo));
+        form = scope.surface(form).children(clear);
     }
     form.children(c.existing_name().map(|name| {
         kit::help(match c.open_link() {

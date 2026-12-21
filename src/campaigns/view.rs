@@ -1,5 +1,4 @@
 use super::{AddAction, Campaigns, Folder, FormOwner, Removal, folder_preview};
-use crate::design::memo::Revised;
 use crate::persistence::Campaign;
 use uuid::Uuid;
 
@@ -54,8 +53,8 @@ impl Campaigns {
         self.owner = FormOwner::Details(campaign.id);
         self.focus_name = focus;
         let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
-        self.name = name.unwrap_or_else(|| campaign.name.clone());
-        self.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
+        self.fields.name = name.unwrap_or_else(|| campaign.name.clone());
+        self.fields.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
     }
 
     pub fn remove_from_splat(&mut self, id: Uuid) {
@@ -102,35 +101,33 @@ impl Campaigns {
         }
     }
 
-    pub fn reload_from_disk(&mut self) {
-        self.reload();
-    }
-
     pub fn open_campaign(&mut self, id: Uuid) {
-        self.select(Some(id));
+        self.choose(Some(id));
     }
 
     pub fn form_words(&self) -> (&str, &str) {
-        (&self.name, &self.path)
+        (&self.fields.name, &self.fields.path)
     }
 
     pub fn set_form_name(&mut self, words: &str) {
         self.form_edited();
-        self.name = words.to_owned();
-        if matches!(self.owner, FormOwner::Local) && (self.path.is_empty() || self.suggested_path) {
+        self.fields.name = words.to_owned();
+        if matches!(self.owner, FormOwner::Local)
+            && (self.fields.path.is_empty() || self.fields.suggested)
+        {
             self.suggest_folder();
         }
     }
 
     pub fn set_form_path(&mut self, words: &str) {
-        if self.path == words && self.copy_offer().is_some() {
+        if self.fields.path == words && self.copy_offer().is_some() {
             return;
         }
         self.end_copy_offer();
         self.form_edited();
-        self.path = words.to_owned();
+        self.fields.path = words.to_owned();
         self.folder = Folder::Unchecked;
-        self.suggested_path = false;
+        self.fields.suggested = false;
     }
 
     pub fn open_link(&self) -> Option<&str> {
@@ -155,17 +152,9 @@ impl Campaigns {
         std::mem::take(&mut self.focus_name)
     }
 
-    pub fn form_unchanged(&self) -> bool {
-        self.details_unchanged()
-    }
-
-    pub fn form_reason_words(&self) -> Option<&'static str> {
-        self.form_reason(self.details_unchanged())
-    }
-
     pub fn form_preview(&self) -> Option<String> {
         (self.add_action() == AddAction::Add)
-            .then(|| folder_preview(&self.path))
+            .then(|| folder_preview(&self.fields.path))
             .flatten()
     }
 
@@ -179,34 +168,20 @@ impl Campaigns {
 
     pub fn cancel_form(&mut self) {
         let local = matches!(self.owner, FormOwner::Local)
-            && (!self.name.is_empty() || !self.path.is_empty());
-        let cleared = local.then(|| {
-            Revised::new((
-                std::mem::take(&mut self.name),
-                std::mem::take(&mut self.path),
-                self.suggested_path,
-            ))
-        });
+            && (!self.fields.name.is_empty() || !self.fields.path.is_empty());
+        let previous = std::mem::take(&mut self.fields);
         self.clear_form();
         if local {
-            self.cleared = cleared;
-        }
-    }
-
-    pub fn clear_ticket(&self) -> Option<crate::design::memo::Revision> {
-        self.cleared.as_ref().map(Revised::revision)
-    }
-
-    pub fn undo_clear(&mut self, ticket: crate::design::memo::Revision) {
-        if matches!(self.owner, FormOwner::Local)
-            && let Some(fields) = self.cleared.take_if(|fields| fields.revision() == ticket)
-        {
-            let (name, path, suggested) = (*fields).clone();
-            self.name = name;
-            self.path = path;
-            self.folder = Folder::Unchecked;
-            self.suggested_path = suggested;
-            self.focus_name = true;
+            self.clear.done(
+                "local",
+                "Cleared the campaign name and folder.",
+                "Undo clear",
+                move |c| {
+                    c.fields = previous.clone();
+                    c.focus_name = true;
+                    Ok(())
+                },
+            );
         }
     }
 
@@ -219,7 +194,7 @@ impl Campaigns {
             .find(|c| Some(c.id) == self.editing())
         {
             let id = saved.id;
-            let (name, path) = (self.name.clone(), self.path.clone());
+            let (name, path) = (self.fields.name.clone(), self.fields.path.clone());
             self.details.done(
                 id,
                 "Discarded the campaign details draft.",
@@ -228,13 +203,13 @@ impl Campaigns {
                     if page.editing() != Some(id) {
                         return Err("Open the campaign details first.".into());
                     }
-                    page.name.clone_from(&name);
-                    page.path.clone_from(&path);
+                    page.fields.name.clone_from(&name);
+                    page.fields.path.clone_from(&path);
                     Ok(())
                 },
             );
-            self.name = saved.name.clone();
-            self.path = saved.path.to_string_lossy().into_owned();
+            self.fields.name = saved.name.clone();
+            self.fields.path = saved.path.to_string_lossy().into_owned();
         }
     }
 
@@ -244,7 +219,7 @@ impl Campaigns {
         }
         match self.owner {
             FormOwner::Details(id) => self.details.changed(id),
-            FormOwner::Local => self.cleared = None,
+            FormOwner::Local => self.clear.clear(),
             FormOwner::Import { .. } => {}
         }
     }

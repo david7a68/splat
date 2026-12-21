@@ -8,26 +8,6 @@ use crate::gui::SplatRoot;
 use crate::gui::kit;
 use crate::gui::theme::L;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-enum Keep {
-    Connection,
-    SignIn,
-    Key,
-    SavedKeys,
-    Changes,
-}
-
-impl Keep {
-    fn button(self, id: &'static str) -> kit::Button {
-        let object = match self {
-            Self::Connection => "connection",
-            Self::SignIn => "sign-in",
-            Self::Key => "key",
-            Self::SavedKeys => "saved keys",
-            Self::Changes => "changes",
-        };
-        kit::Button::secondary(id, format!("Keep the {object}"))
-    }
-}
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
@@ -291,14 +271,7 @@ fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .child(touchpad)
         .into_any_element()
 }
-
-pub(crate) fn render_recording(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    recording::render(root, window, cx)
-}
+pub(crate) use recording::render as render_recording;
 
 pub(crate) fn render_add_campaign_form(
     root: &mut SplatRoot,

@@ -37,7 +37,7 @@ enum Dialog {
     },
 }
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -58,46 +58,43 @@ pub(super) fn render(
                 root.app.processing.discard_settings();
             }
         }));
-    let needed = (state.word() == crate::design::save_row::SaveWord::Saved)
-        .then(|| {
-            [
-                (Setting::SpeechUrl, "Speech address needed"),
-                (Setting::SpeechModel, "Speech model needed"),
-                (Setting::LlmUrl, "Transcript and summary address needed"),
-                (Setting::LlmModel, "Transcript and summary model needed"),
-            ]
-            .into_iter()
-            .find(|(field, _)| {
-                (*field != Setting::LlmUrl || !root.app.processing.uses_codex())
-                    && root.app.processing.setting_is_blank(*field)
-            })
+    let needed = if state.word() == crate::design::save_row::SaveWord::Saved {
+        [
+            Setting::SpeechUrl,
+            Setting::SpeechModel,
+            Setting::LlmUrl,
+            Setting::LlmModel,
+        ]
+        .into_iter()
+        .find(|&f| {
+            (f != Setting::LlmUrl || !root.app.processing.uses_codex())
+                && root.app.processing.setting_is_blank(f)
         })
-        .flatten();
+    } else {
+        None
+    };
+    let link = needed.map(|field| {
+        let name = setting_name(field);
+        kit::Link::new("recording-missing", format!("{name} needed"))
+            .small()
+            .on_click(kit::clicked(cx, move |r| {
+                r.pages.settings.recording.focus_setting = Some(field)
+            }))
+    });
     let privacy = kit::help(
         "Splat sends nothing until you choose Process. Save settings includes any keys you paste.",
     );
+    let hint = kit::wrapping_row().gap(S).children(link).child(privacy);
+    let bar = kit::v_flex()
+        .max_w(kit::FormLayout::header_width())
+        .child(save);
     let header = kit::v_flex()
         .flex_none()
         .pt(XS)
         .pr(SCROLL_BAR_WIDTH)
         .gap(XS)
-        .child(
-            kit::v_flex()
-                .max_w(kit::FormLayout::header_width())
-                .child(save),
-        )
-        .child(
-            kit::wrapping_row()
-                .gap(S)
-                .children(needed.map(|(field, words)| {
-                    kit::Link::new("recording-missing", words)
-                        .small()
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.pages.settings.recording.focus_setting = Some(field);
-                        }))
-                }))
-                .child(privacy),
-        )
+        .child(bar)
+        .child(hint)
         .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
     let layout = kit::FormLayout::new(root.page_width(window, cx));
@@ -164,7 +161,6 @@ fn dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    use super::Keep;
     let prompt = root.pages.settings.recording.dialog.as_ref()?;
     let frame = match prompt {
         Dialog::Compare {
@@ -246,7 +242,7 @@ fn dialog(
                     "Discard these changes?".into(),
                     "You will need to paste the keys again. Saved keys stay on this computer."
                         .into(),
-                    Keep::Changes,
+                    "Keep the changes",
                     "Discard changes",
                 ),
                 Dialog::Remove(key) => {
@@ -259,15 +255,15 @@ fn dialog(
                         "remove-key",
                         format!("{}?", key.label),
                         format!("{}\n{help}", key.detail),
-                        Keep::Key,
+                        "Keep the key",
                         "Remove key",
                     )
                 }
                 Dialog::Replace(keys) => {
                     let (title, keep) = if keys.keys.len() == 1 {
-                        ("Replace this key?", Keep::Key)
+                        ("Replace this key?", "Keep the key")
                     } else {
-                        ("Replace these keys?", Keep::SavedKeys)
+                        ("Replace these keys?", "Keep the saved keys")
                     };
                     let mut detail = String::from("You cannot undo a replacement.");
                     for key in &keys.keys {
@@ -287,7 +283,15 @@ fn dialog(
                     } else {
                         "transcript and summary"
                     };
-                    ("change-service",format!("Discard the pasted {service} key?"),"Changing the service or address clears this key. You will need to paste it again. Saved keys stay on this computer.".into(),Keep::Key,"Discard key and change")
+                    let title = format!("Discard the pasted {service} key?");
+                    let words = "Changing the service or address clears this key. You will need to paste it again. Saved keys stay on this computer.";
+                    (
+                        "change-service",
+                        title,
+                        words.into(),
+                        "Keep the key",
+                        "Discard key and change",
+                    )
                 }
                 Dialog::Compare { .. } => unreachable!(),
             };
@@ -296,8 +300,7 @@ fn dialog(
             kit::Dialog::new(id, title)
                 .child(kit::body_text(detail))
                 .action(
-                    keep.button("keep-key")
-                        .on_click(kit::clicked(cx, close_dialog)),
+                    Button::secondary("keep-key", keep).on_click(kit::clicked(cx, close_dialog)),
                 )
                 .action(accept)
         }
@@ -361,8 +364,8 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
                         .action(
                             Button::secondary(retry, "Try again")
                                 .name(format!("Try again for {name} saved keys"))
-                                .on_click(kit::clicked(cx, move |root| {
-                                    root.app.processing.retry_key(&KeyRetry::Directory(slot))
+                                .on_click(kit::clicked(cx, move |r| {
+                                    r.app.processing.retry_key(&KeyRetry::Directory(slot))
                                 })),
                         ),
                 );
@@ -392,8 +395,8 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
                 Button::secondary(format!("saved-service-retry-{at}"), retry.label())
                     .name(format!("Try again: {}", row.description))
                     .blocked(row.pending)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(&retry)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.processing.retry_key(&retry)
                     })),
             );
         }
@@ -443,9 +446,7 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
         Button::quiet("recording-check", "Check input")
             .hint("Listen for two seconds on this computer. No audio is saved or sent.")
             .blocked(root.app.processing.sound_lock())
-            .on_click(kit::clicked(cx, |root| {
-                root.app.processing.check_sound(&root.ctx)
-            }))
+            .on_click(kit::clicked(cx, |r| r.app.processing.check_sound(&r.ctx)))
     });
     let mut column = kit::v_flex().child(
         kit::wrapping_row()
@@ -489,14 +490,18 @@ fn edit_service(root: &mut SplatRoot, change: ServiceEdit) {
     }
 }
 
-fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let address = matches!(setting, Setting::SpeechUrl | Setting::LlmUrl);
-    let name = match setting {
+fn setting_name(setting: Setting) -> &'static str {
+    match setting {
         Setting::SpeechUrl => "Speech address",
         Setting::LlmUrl => "Transcript and summary address",
         Setting::SpeechModel => "Speech model",
         Setting::LlmModel => "Transcript and summary model",
-    };
+    }
+}
+
+fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let address = matches!(setting, Setting::SpeechUrl | Setting::LlmUrl);
+    let name = setting_name(setting);
     let (label, reason) = if address {
         ("Address", "Enter the address.")
     } else {
@@ -641,8 +646,8 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Q
             )
             .name(format!("Use Splat’s own instructions: {label}"))
             .blocked(unchanged.then_some("These are Splat’s own instructions."))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.processing.reset_prompt(prompt)
+            .on_click(kit::clicked(cx, move |r| {
+                r.app.processing.reset_prompt(prompt)
             }))]));
             prompts = prompts.child(kit::gap(S));
         }
@@ -731,8 +736,8 @@ fn key_row(
             message = message.action(
                 Button::secondary(format!("{id}-retry"), retry.label())
                     .name(format!("{}: {label}", retry.label()))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(&retry)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.processing.retry_key(&retry)
                     })),
             );
         }

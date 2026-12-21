@@ -4,7 +4,7 @@ mod run_settings;
 #[cfg(test)]
 mod tests;
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, Window};
+use gpui::Context;
 #[derive(Default)]
 pub struct State {
     pub(crate) focus_session_folder: bool,
@@ -65,27 +65,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
         }
     }
 }
-
-pub(crate) fn render_packages(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::title::Reload>) {
-    packages::render(root, window, cx)
-}
-
-pub(crate) fn render_run_settings(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    run_settings::render(root, window, cx)
-}
-
-pub(crate) fn render_link(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    link::render(root, window, cx)
-}
+pub(crate) use link::render as render_link;
+pub(crate) use packages::render as render_packages;
+pub(crate) use run_settings::render as render_run_settings;

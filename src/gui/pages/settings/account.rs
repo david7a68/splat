@@ -247,9 +247,9 @@ pub(super) fn dialog(
     };
     let keep =
         if question == Question::Disconnect && root.app.settings.campaign_session().1.is_some() {
-            super::Keep::Connection
+            "Keep the connection"
         } else {
-            super::Keep::SignIn
+            "Keep the sign-in"
         };
     let cancel = |r: &mut SplatRoot| r.pages.settings.account_question = None;
     let yes =
@@ -264,9 +264,7 @@ pub(super) fn dialog(
                 r.app.settings.connect(&r.ctx);
             }
         }));
-    let no = keep
-        .button("disconnect-cancel")
-        .on_click(kit::clicked(cx, cancel));
+    let no = Button::secondary("disconnect-cancel", keep).on_click(kit::clicked(cx, cancel));
     Some(
         kit::Dialog::new("disconnect-account", title)
             .child(kit::body_text(help))
