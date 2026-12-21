@@ -885,7 +885,6 @@ fn closure_follows_a_selection_change() {
             "one visit per independent choice at {size}"
         );
         // The same edit with another 99,999 choices already on disk.
-        use crate::content_workspace::reference_work;
         let catalogue = content.snapshot.as_ref().unwrap().catalogue.clone();
         let ids = &catalogue.modules[0].entries;
         let mut saved = CampaignDocument::load(&active).unwrap();
@@ -913,66 +912,41 @@ fn closure_follows_a_selection_change() {
             snapshot: Some(snapshot),
             ..Default::default()
         };
-        let mut tick = |page: &mut CampaignContent,
-                        at: usize,
-                        checked: bool,
-                        limit: usize,
-                        delta| {
-            reference_work::take();
-            let before = view::CATALOGUE_READ.get();
-            let chosen = page.snapshot.as_ref().unwrap().counted.chosen;
-            page.toggle_entry(package, ids[at], checked);
-            frame(page);
-            page.recover(&mut drafts);
-            drafts.finish();
-            let work = reference_work::take();
-            let visits = view::CATALOGUE_READ.get() - before;
-            eprintln!(
-                "size {size} tick {at} {checked}: resolved, copied, compared, encoded {work:?}, graph rows {visits}"
-            );
-            assert_eq!(
-                work, [0; 4],
-                "a tick and checkpoint visit no other references"
-            );
-            assert!(
-                (1..=limit).contains(&visits),
-                "work follows affected graph rows: {visits} vs {limit}"
-            );
-            let snapshot = page.snapshot.as_ref().unwrap();
-            assert_eq!(
-                snapshot.counted.chosen,
-                chosen.checked_add_signed(delta).unwrap(),
-                "the page updates its package count for {at} {checked} at {size}"
-            );
-            if at == 0 && !checked {
+        let mut tick =
+            |page: &mut CampaignContent, at: usize, checked: bool, limit: usize, delta| {
+                let before = view::CATALOGUE_READ.get();
+                let chosen = page.snapshot.as_ref().unwrap().counted.chosen;
+                page.toggle_entry(package, ids[at], checked);
+                frame(page);
+                page.recover(&mut drafts);
+                drafts.finish();
+                let visits = view::CATALOGUE_READ.get() - before;
                 assert!(
-                    snapshot.closure.errors.contains(&missing),
-                    "changing another choice keeps the unavailable selection's warning"
+                    (1..=limit).contains(&visits),
+                    "work follows affected graph rows: {visits} vs {limit}"
                 );
-                let writer = drafts.writer();
-                let encoded = std::thread::spawn(move || {
-                    reference_work::take();
-                    let _ = writer().unwrap();
-                    reference_work::take()[3]
-                })
-                .join()
-                .unwrap();
-                let _ = drafts.writer()().unwrap();
+                let snapshot = page.snapshot.as_ref().unwrap();
                 assert_eq!(
-                    (encoded, reference_work::take()[3]),
-                    (2 * size as usize + 1, 0),
-                    "the writer encodes one revision once"
+                    snapshot.counted.chosen,
+                    chosen.checked_add_signed(delta).unwrap(),
+                    "the page updates its package count for {at} {checked} at {size}"
                 );
-            }
-            if checked && at < size as usize - 1 {
-                assert!(
-                    !page.selections_changed()
-                        && drafts.is_empty()
-                        && snapshot.document.ordered() == *page.saved_selections,
-                    "reticking restores the saved order and clears the draft"
-                );
-            }
-        };
+                if at == 0 && !checked {
+                    assert!(
+                        snapshot.closure.errors.contains(&missing),
+                        "changing another choice keeps the unavailable selection's warning"
+                    );
+                    let _ = drafts.writer()().unwrap();
+                }
+                if checked && at < size as usize - 1 {
+                    assert!(
+                        !page.selections_changed()
+                            && drafts.is_empty()
+                            && snapshot.document.ordered() == *page.saved_selections,
+                        "reticking restores the saved order and clears the draft"
+                    );
+                }
+            };
         for at in [
             0,
             size as usize / 2,

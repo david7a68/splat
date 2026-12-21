@@ -1223,7 +1223,7 @@ impl Campaigns {
         write: &crate::content_workspace::ManifestWrite,
     ) -> Result<(), String> {
         self.check_manifest_target(campaign)?;
-        if !write.in_folder(&campaign.path) {
+        if write.root != campaign.path {
             return Err("The campaign folder changed. Reload before undoing.".into());
         }
         write.undo()?;

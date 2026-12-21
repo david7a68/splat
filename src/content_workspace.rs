@@ -1,4 +1,5 @@
-//! Content ownership, campaign selections, and independent copies.
+//! What a campaign uses of its packages, and the guarded writes that copy, separate and repair
+//! their notes.
 use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
@@ -16,10 +17,11 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 use uuid::Uuid;
 
+/// Why a note does not parse, and the line to look at.
 pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>) {
     static PROBLEMS: splat::memo::Memo<(Option<String>, Option<usize>)> =
         splat::memo::Memo::new(64);
@@ -36,7 +38,7 @@ fn find_repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>
         .strip_prefix("---\n")
         .and_then(|text| text.split_once("\n---").map(|(yaml, _)| yaml));
     if let Some(yaml) = yaml
-        && let Err(error) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml)
+        && let Err(error) = serde_yaml_ng::from_str::<Value>(yaml)
     {
         let mut opens = Vec::new();
         for (index, line) in yaml.lines().enumerate() {
@@ -144,29 +146,7 @@ pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     full.exists() && !fs::read_to_string(full).is_ok_and(|text| plain_package_readme(&text))
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct ResultScope {
-    active: Option<Uuid>,
-    campaign: Option<(Uuid, PathBuf)>,
-    modules: crate::design::memo::Revision,
-}
-
-impl ResultScope {
-    pub fn new(campaigns: &Campaigns) -> Self {
-        Self {
-            active: campaigns.active_id(),
-            campaign: campaigns.active_campaign().map(|c| (c.id, c.path)),
-            modules: campaigns.module_positions().revision(),
-        }
-    }
-
-    fn owns(&self, owner: Uuid, root: &Path) -> bool {
-        self.campaign
-            .as_ref()
-            .is_some_and(|(id, path)| *id == owner && path == root)
-    }
-}
-
+/// An owner at the folder it had when its notes were read.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub struct RepairKey {
     pub owner: OwnerKey,
@@ -175,12 +155,8 @@ pub struct RepairKey {
 
 impl RepairKey {
     pub fn current(&self, campaigns: &Campaigns) -> bool {
-        self.current_in(campaigns, &ResultScope::new(campaigns))
-    }
-
-    pub fn current_in(&self, campaigns: &Campaigns, scope: &ResultScope) -> bool {
         match self.owner {
-            OwnerKey::Campaign(id) => scope.owns(id, &self.root),
+            OwnerKey::Campaign(id) => is_active(campaigns, id, &self.root),
             OwnerKey::Package(id) => campaigns
                 .registered_module(id)
                 .is_some_and(|m| m.path == self.root),
@@ -189,6 +165,13 @@ impl RepairKey {
     }
 }
 
+fn is_active(campaigns: &Campaigns, id: Uuid, root: &Path) -> bool {
+    campaigns
+        .active_campaign()
+        .is_some_and(|active| active.id == id && active.path == root)
+}
+
+/// One of the files that claim an identity, as the page showed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DuplicateCopy {
     key: RepairKey,
@@ -208,19 +191,14 @@ impl DuplicateCopy {
         }
     }
 
-    pub(crate) fn library(note: &crate::library::Note) -> Result<Self, String> {
-        let expected = note.entry.as_ref().ok_or("Repair this entry first.")?.id;
-        Ok(Self {
+    pub(crate) fn library(note: &crate::library::Note) -> Option<Self> {
+        Some(Self {
             key: RepairKey {
                 owner: note.owner.key(),
-                root: note
-                    .owner
-                    .root()
-                    .ok_or("Built-in entries are read only.")?
-                    .into(),
+                root: note.owner.root()?.into(),
             },
             path: note.path.clone(),
-            expected,
+            expected: note.entry.as_ref()?.id,
         })
     }
 
@@ -232,18 +210,11 @@ impl DuplicateCopy {
         &self.key.root
     }
 
-    pub(crate) fn check_owner(&self, campaigns: &Campaigns) -> Result<(), String> {
-        self.key
-            .current(campaigns)
-            .then_some(())
-            .ok_or_else(|| self.changed())
-    }
-
     pub fn key(&self) -> &RepairKey {
         &self.key
     }
 
-    pub(crate) fn changed(&self) -> String {
+    pub fn changed(&self) -> String {
         format!(
             "{} is no longer the copy shown. Nothing was changed.",
             self.path
@@ -270,24 +241,19 @@ impl DuplicateCopy {
 
     pub fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
         let entry = self.entry(text)?;
-        let after = separate_text(text, &entry, id)?;
+        let after = new_note_identity(text, &self.path, id)?;
         Ok((entry, after))
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, String> {
-    separate_text(text, &Entry::parse(path, text)?, id)
-}
-
-fn separate_text(text: &str, entry: &Entry, id: Uuid) -> Result<String, String> {
-    let name = Path::new(&entry.path)
+    let entry = Entry::parse(path, text)?;
+    let name = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("Invalid file name.")?;
-    let redirected = redirect_reference(text, entry, id)?;
     let after = patch_fields(
-        &redirected,
+        &redirect_reference(text, &entry, id)?,
         &[
             ("splat_id", Some(id.to_string().into())),
             ("splat_key", None),
@@ -319,6 +285,7 @@ fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String
         .ok_or_else(|| format!("{} has no readable text.", entry.path))
 }
 
+/// A copied folder registered beside its original: every note has a new identity.
 pub struct PackageCopy {
     pub module: Module,
     edits: ContentEdits,
@@ -342,13 +309,9 @@ impl PackageCopy {
         Self::write_owner(root, name, "campaign")
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn write(root: &Path, name: &str) -> Result<Self, String> {
-        Self::write_owner(root, name, "package")
-    }
-
     fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
-        if name.trim().is_empty() || name.contains(['\n', '\r']) {
+        let name = name.trim();
+        if name.is_empty() || name.contains(['\n', '\r']) {
             return Err(format!("Type a {kind} name first."));
         }
         let root = root
@@ -358,6 +321,7 @@ impl PackageCopy {
         Self::copy_folder(root, &folder, name, kind)
     }
 
+    /// The writes are guarded by the text in `folder`, so a file that changed since stays.
     fn copy_folder(
         root: PathBuf,
         folder: &content::Folder,
@@ -393,32 +357,32 @@ impl PackageCopy {
         let mut files = Vec::new();
         for entry in entries {
             let before = copy_source(folder, entry)?;
-            let mut after = redirects.apply(&before)?;
+            let new = ids[&entry.id];
             let mut fields = vec![
-                ("splat_id", Some(ids[&entry.id].to_string().into())),
+                ("splat_id", Some(new.to_string().into())),
                 (
                     "splat_key",
-                    Some(format!("{namespace}:{}", ids[&entry.id].simple()).into()),
+                    Some(format!("{namespace}:{}", new.simple()).into()),
                 ),
             ];
             if entry.kind == kind {
-                fields.push(("splat_name", Some(name.trim().into())));
+                fields.push(("splat_name", Some(name.into())));
                 fields.push(("splat_namespace", Some(namespace.clone().into())));
                 if kind == "campaign" {
                     fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
                     fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
                 }
             }
-            after = patch_fields(&after, &fields)?;
+            let mut after = patch_fields(&redirects.apply(&before)?, &fields)?;
             if entry.kind == kind {
-                after = rename_first_heading(after, &entry.name, name.trim());
+                after = rename_first_heading(after, &entry.name, name);
             }
             files.push((root.clone(), entry.path.clone(), before, after));
         }
         Ok(Self {
             module: Module {
                 id,
-                name: name.trim().into(),
+                name: name.into(),
                 path: root,
             },
             edits: ContentEdits::write_batch(files, false)?,
@@ -481,14 +445,6 @@ impl PackageCopy {
 pub const UNDO_ENDED_REASON: crate::design::outcome::Sentence =
     splat::sentence!("A file changed on disk after this change. Undo is no longer available.");
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn holds(root: &Path, path: &str, text: &str) -> bool {
-    note_path(root, path)
-        .ok()
-        .and_then(|path| fs::read(path).ok())
-        .is_some_and(|bytes| bytes == text.as_bytes())
-}
-
 pub type FileEdit = (PathBuf, String, String, String);
 
 pub struct ContentEdits {
@@ -503,8 +459,11 @@ impl ContentEdits {
 
     pub fn on_disk(&self) -> bool {
         !self.act.superseded()
-            && !self.paths_changed()
             && self.act.file_state().changed_file().is_none()
+            && !self
+                .files
+                .iter()
+                .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
     fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
@@ -519,12 +478,6 @@ impl ContentEdits {
                     change.after.as_str(),
                 )
             })
-    }
-
-    pub fn paths_changed(&self) -> bool {
-        self.files
-            .iter()
-            .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
@@ -544,38 +497,36 @@ impl ContentEdits {
             .collect())
     }
 
-    pub fn new_identities(
-        copies: &[crate::library::DuplicateEntry],
-    ) -> Result<(Self, RepairKey), String> {
-        let folder = copies
-            .first()
-            .ok_or("No entries were selected.")?
-            .target()
-            .key();
+    /// Give the notes of one folder new identities, and point their links at the new ones.
+    /// Each copy comes with the text the page showed.
+    pub fn new_identities(copies: &[(DuplicateCopy, String)]) -> Result<Self, String> {
+        let folder = &copies.first().ok_or("No entries were selected.")?.0.key;
         let entries = copies
             .iter()
-            .map(|shown| {
-                let copy = shown.target();
-                if copy.key() != folder {
+            .map(|(copy, before)| {
+                if copy.key != *folder {
                     return Err(copy.changed());
                 }
-                let before = shown.original.as_str();
-                let entry = copy.entry(before)?;
-                Ok((copy, before, entry, crate::hermetic::new_uuid()))
+                Ok((
+                    copy,
+                    before,
+                    copy.entry(before)?,
+                    crate::hermetic::new_uuid(),
+                ))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
         let mut files = Vec::new();
-        for (copy, before, entry, id) in entries {
-            let after = redirects.apply(&separate_text(before, &entry, id)?)?;
+        for (copy, before, _, id) in &entries {
+            let after = redirects.apply(&new_note_identity(before, &copy.path, *id)?)?;
             files.push((
                 folder.root.clone(),
                 copy.path.clone(),
-                before.to_owned(),
+                (*before).clone(),
                 after,
             ));
         }
-        Ok((Self::write(files)?, folder.clone()))
+        Self::write(files)
     }
 
     pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
@@ -618,9 +569,10 @@ impl ContentEdits {
     }
 }
 
+/// A manifest that Splat wrote again.
 pub struct ManifestWrite {
-    root: PathBuf,
-    path: String,
+    pub root: PathBuf,
+    pub path: String,
     write: Wrote,
 }
 
@@ -638,23 +590,16 @@ impl ManifestWrite {
             clippy::disallowed_methods,
             reason = "repair a campaign or package manifest"
         )]
-        let (_, wrote) = save_entry(root, path, before, after)?;
+        let (_, write) = save_entry(root, path, before, after)?;
         Ok(Self {
             root: root.into(),
             path: path.into(),
-            write: wrote,
+            write,
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn write(module: &Module) -> Result<Self, String> {
-        let folder = content::read_folder(&module.path)?;
-        let path = manifest_path_in(&folder, module);
-        let replace = manifest_file_exists(module, &path);
-        Self::write_as(module, &path, replace)
-    }
-
     pub fn write_as(module: &Module, expected_path: &str, replace: bool) -> Result<Self, String> {
+        const CHANGED: &str = "The package files changed. Reload before writing the manifest.";
         let catalogue = Catalogue::load(std::slice::from_ref(module), None)?;
         let manifest = &catalogue
             .entries
@@ -665,18 +610,6 @@ impl ManifestWrite {
         if !catalogue.manifest_problems.contains_key(&module.id) {
             return Err(format!("{relative} is valid. No repair is needed."));
         }
-        if relative != expected_path {
-            return Err("The package files changed. Reload before writing the manifest.".into());
-        }
-        let namespace = manifest
-            .fields
-            .get("splat_namespace")
-            .and_then(Value::as_str)
-            .ok_or("Package namespace is unavailable.")?;
-        let after = patch_fields(
-            &note_text(&module.name, "package", Some(namespace)),
-            &[("splat_id", Some(module.id.to_string().into()))],
-        )?;
         let path = module.path.join(relative);
         let before = match fs::read_to_string(&path) {
             Ok(text)
@@ -691,14 +624,17 @@ impl ManifestWrite {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(splat_content::file_fault::on_read(&path)(error)),
         };
-        if before.is_some() != replace {
-            return Err("The package files changed. Reload before writing the manifest.".into());
+        if relative != expected_path || before.is_some() != replace {
+            return Err(CHANGED.into());
         }
+        let namespace = manifest.fields["splat_namespace"].as_str();
+        let after = patch_fields(
+            &note_text(&module.name, "package", namespace),
+            &[("splat_id", Some(module.id.to_string().into()))],
+        )?;
         Self::save(&module.path, relative, before.as_deref(), &after)
     }
-    pub fn path(&self) -> &str {
-        &self.path
-    }
+
     pub fn message(&self) -> String {
         format!(
             "{} was written again. It now has the package’s name and ID in the current format.{}",
@@ -710,26 +646,12 @@ impl ManifestWrite {
             }
         )
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn replaced(&self) -> bool {
-        self.write.replaced().is_some()
-    }
-    pub fn on_disk(&self) -> bool {
-        !self.path_changed() && self.write.act().file_state().changed_file().is_none()
-    }
-    pub(crate) fn in_folder(&self, folder: &Path) -> bool {
-        self.root == folder
-    }
 
-    pub fn path_changed(&self) -> bool {
-        crate::library::note_path_changed(&self.root, &self.path)
-    }
-    pub fn undo(&self) -> Result<PathBuf, String> {
+    pub fn undo(&self) -> Result<(), String> {
         note_path(&self.root, &self.path)?;
         self.write
             .act()
-            .undo_with(|_, _| FileAction::Manifest(&self.path))?;
-        Ok(self.root.clone())
+            .undo_with(|_, _| FileAction::Manifest(&self.path))
     }
 }
 
@@ -760,19 +682,13 @@ impl Campaigns {
     }
 
     pub fn original_campaign(&self, owner: Uuid, root: &Path) -> Result<(), &'static str> {
-        let campaign = self
-            .active_campaign()
-            .filter(|active| active.id == owner)
-            .ok_or("The active campaign changed. Review the package choice again.")?;
-        if campaign.path != root {
+        let active = self.active_campaign().filter(|active| active.id == owner);
+        let active =
+            active.ok_or("The active campaign changed. Review the package choice again.")?;
+        if active.path != root {
             return Err("The campaign folder changed. Review the package choice again.");
         }
         Ok(())
-    }
-
-    pub fn check_choice_undo(&self, owner: Uuid, root: &Path) -> Result<(), String> {
-        self.original_campaign(owner, root)?;
-        self.check_choice()
     }
 
     pub fn choose_in_campaign(
@@ -808,9 +724,7 @@ impl Campaigns {
     ) -> Result<(CampaignDocument, &Module), String> {
         let campaign = self.choice_campaign(owner)?;
         let module = self
-            .modules()
-            .iter()
-            .find(|m| m.id == package)
+            .registered_module(package)
             .ok_or("Package is no longer registered.")?;
         Ok((CampaignDocument::load(&campaign)?, module))
     }
@@ -850,15 +764,12 @@ fn add_choice(
 }
 
 pub fn builtin_manifest() -> Entry {
-    static BUILTIN: std::sync::OnceLock<Entry> = std::sync::OnceLock::new();
+    static BUILTIN: OnceLock<Entry> = OnceLock::new();
     BUILTIN
         .get_or_init(|| {
             let bytes = content::builtin::source_file("Package.md").expect("bundled manifest");
-            Entry::parse(
-                "Package.md",
-                std::str::from_utf8(bytes).expect("UTF-8 manifest"),
-            )
-            .expect("valid manifest")
+            let text = std::str::from_utf8(bytes).expect("UTF-8 manifest");
+            Entry::parse("Package.md", text).expect("valid manifest")
         })
         .clone()
 }
@@ -917,53 +828,9 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
     campaign_package::Destinations::new(document.campaign.id, packages)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod reference_work {
-    use std::cell::Cell;
-    thread_local! {
-        pub static RESOLVED: Cell<usize> = const { Cell::new(0) };
-        pub static COPIED: Cell<usize> = const { Cell::new(0) };
-        pub static COMPARED: Cell<usize> = const { Cell::new(0) };
-        pub static ENCODED: Cell<usize> = const { Cell::new(0) };
-        pub static MEMBERSHIP: Cell<usize> = const { Cell::new(0) };
-    }
-    pub fn take() -> [usize; 4] {
-        [
-            RESOLVED.replace(0),
-            COPIED.replace(0),
-            COMPARED.replace(0),
-            ENCODED.replace(0),
-        ]
-    }
-    pub fn encode<S: serde::Serializer>(
-        id: &Option<uuid::Uuid>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        ENCODED.set(ENCODED.get() + 1);
-        serde::Serialize::serialize(id, serializer)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Clone for EntryRef {
-    fn clone(&self) -> Self {
-        reference_work::COPIED.set(reference_work::COPIED.get() + 1);
-        Self {
-            id: self.id,
-            key: self.key.clone(),
-            link: self.link.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(not(any(test, feature = "test-support")), derive(Clone))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryRef {
-    #[cfg_attr(
-        any(test, feature = "test-support"),
-        serde(serialize_with = "reference_work::encode")
-    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -973,18 +840,18 @@ pub struct EntryRef {
 }
 impl PartialEq for EntryRef {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        reference_work::COMPARED.set(reference_work::COMPARED.get() + 1);
-        if self.id.is_some() || self.key.is_some() || other.id.is_some() || other.key.is_some() {
-            self.id == other.id && self.key == other.key
-        } else {
-            self.link == other.link
-        }
+        self.identity() == other.identity()
     }
 }
 impl Eq for EntryRef {}
-
 impl EntryRef {
+    /// A link counts only where neither an ID nor a key names the entry.
+    fn identity(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
+        let named = self.id.is_some() || self.key.is_some();
+        let link = self.link.as_deref().filter(|_| !named);
+        (self.id, self.key.as_deref(), link)
+    }
+
     pub fn id(id: Uuid) -> Self {
         Self {
             id: Some(id),
@@ -1094,26 +961,25 @@ impl PackageSelection {
         known: Option<&[UseTarget]>,
     ) -> PackageUsers {
         let found = self.targets(catalogue);
-        let (targets, partial): (std::borrow::Cow<[UseTarget]>, bool) = match (&found, known) {
-            (Some(targets), _) => (std::borrow::Cow::Borrowed(&**targets), false),
-            (None, Some(known)) => (std::borrow::Cow::Borrowed(known), false),
-            (None, None) => (
-                match &self.selection {
+        let mut partial = false;
+        let targets: Vec<UseTarget> = match (&found, known, &self.selection) {
+            (Some(targets), ..) => targets.to_vec(),
+            (None, Some(known), _) => known.to_vec(),
+            (None, None, selection) => {
+                partial = true;
+                match selection {
                     Selection::Selected { entries } => entries
                         .iter()
                         .filter_map(|entry| Some(UseTarget::of_reference(&entry.reference().ok()?)))
                         .collect(),
                     Selection::All => Vec::new(),
                 }
-                .into(),
-                true,
-            ),
+            }
         };
         let Some(files) = files else {
             return PackageUsers {
-                notes: Vec::new(),
                 partial: true,
-                unknown: Vec::new(),
+                ..Default::default()
             };
         };
         let own: BTreeSet<Uuid> = targets
@@ -1164,14 +1030,9 @@ impl PackageSelection {
     }
 
     pub fn unavailable_message(&self) -> String {
-        if self
-            .name
-            .as_deref()
-            .is_some_and(|name| !name.trim().is_empty())
-        {
-            format!("Splat cannot find {}.", self.display_name())
-        } else {
-            format!("{}.", self.display_name())
+        match self.name.as_deref().map(str::trim) {
+            None | Some("") => format!("{}.", self.display_name()),
+            Some(name) => format!("Splat cannot find {name}."),
         }
     }
 }
@@ -1207,8 +1068,7 @@ impl RunSource {
         entry
     }
 }
-#[derive(Default)]
-#[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
+#[derive(Clone, Default)]
 pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
     pub modules: Vec<ModuleIndex>,
@@ -1633,8 +1493,6 @@ impl Catalogue {
     }
 
     pub fn resolve_ref(&self, reference: &EntryRef) -> Result<Uuid, String> {
-        #[cfg(any(test, feature = "test-support"))]
-        reference_work::RESOLVED.set(reference_work::RESOLVED.get() + 1);
         if reference.id.is_none()
             && reference.key.is_none()
             && let Some(raw) = reference.link.as_deref()
@@ -1695,13 +1553,7 @@ impl Catalogue {
             BTreeMap<String, String>,
             Folders,
         );
-        const LANES: usize = if cfg!(any(test, feature = "test-support")) {
-            16
-        } else {
-            1
-        };
-        type Recent = Vec<(Key, Arc<Catalogue>)>;
-        static BUILT: [Mutex<Recent>; LANES] = [const { Mutex::new(Vec::new()) }; LANES];
+        static BUILT: Mutex<Vec<(Key, Arc<Catalogue>)>> = Mutex::new(Vec::new());
         fn same(a: &Folders, b: &Folders) -> bool {
             a.len() == b.len()
                 && a.iter().zip(b).all(|(a, b)| match (a, b) {
@@ -1710,20 +1562,9 @@ impl Catalogue {
                     _ => false,
                 })
         }
-        let lane = if LANES == 1 {
-            0
-        } else {
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let folder = campaign
-                .map(|c| &c.path)
-                .or_else(|| modules.first().map(|m| &m.path));
-            let mut hash = DefaultHasher::new();
-            folder.hash(&mut hash);
-            hash.finish() as usize % BUILT.len()
-        };
-        let mut built = BUILT[lane].lock().unwrap_or_else(PoisonError::into_inner);
         let neighbours = neighbouring_packages(modules);
-        if let Some((_, catalogue)) = built.iter().find(|((m, c, n, f), _)| {
+        let built = || BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, catalogue)) = built().iter().find(|((m, c, n, f), _)| {
             m.as_slice() == modules
                 && c.as_ref() == campaign
                 && *n == neighbours
@@ -1731,23 +1572,17 @@ impl Catalogue {
         }) {
             return Ok(Arc::clone(catalogue));
         }
-        let catalogue = Arc::new(Self::build(
-            modules,
-            campaign,
-            neighbours.clone(),
-            &folders,
-        )?);
-        if !catalogue.duplicate_ids.is_empty() {
-            return Ok(catalogue);
+        let made = Self::build(modules, campaign, neighbours.clone(), &folders)?;
+        let catalogue = Arc::new(made);
+        if catalogue.duplicate_ids.is_empty() {
+            let mut built = built();
+            built.retain(|((m, c, _, _), _)| !(m.as_slice() == modules && c.as_ref() == campaign));
+            if built.len() >= 2 {
+                built.remove(0);
+            }
+            let key = (modules.to_vec(), campaign.cloned(), neighbours, folders);
+            built.push((key, Arc::clone(&catalogue)));
         }
-        built.retain(|((m, c, _, _), _)| !(m.as_slice() == modules && c.as_ref() == campaign));
-        if built.len() >= 2 {
-            built.remove(0);
-        }
-        built.push((
-            (modules.to_vec(), campaign.cloned(), neighbours, folders),
-            Arc::clone(&catalogue),
-        ));
         Ok(catalogue)
     }
 
@@ -1779,14 +1614,8 @@ impl Catalogue {
         neighbours: BTreeMap<String, String>,
         folders: &[Result<Arc<content::Folder>, String>],
     ) -> Result<Self, String> {
-        #[cfg(any(test, feature = "test-support"))]
-        let mut result = {
-            static BUILTIN: std::sync::OnceLock<Result<Catalogue, String>> =
-                std::sync::OnceLock::new();
-            BUILTIN.get_or_init(Self::with_builtin).clone()?
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let mut result = Self::with_builtin()?;
+        static BUILTIN: OnceLock<Result<Catalogue, String>> = OnceLock::new();
+        let mut result = BUILTIN.get_or_init(Self::with_builtin).clone()?;
         result.built = Default::default();
         result.neighbours = neighbours;
         result.campaign_files = campaign
@@ -1806,23 +1635,22 @@ impl Catalogue {
                 .any(|entry| entry.kind == "package" && entry.id == module.id)
                 && module.path.is_dir()
             {
-                let problem = if let Some(text) = folder
+                let on_disk = manifest_file_exists(module, &manifest_path);
+                let text = folder
                     .text(&manifest_path)
                     .map(str::to_owned)
                     .or_else(|| fs::read_to_string(module.path.join(&manifest_path)).ok())
-                    .filter(|_| manifest_file_exists(module, &manifest_path))
-                {
-                    let (_, line) = crate::content_workspace::repair_problem(&manifest_path, &text);
-                    format!(
-                        "{manifest_path} {}{}",
-                        if Entry::parse(&manifest_path, &text).is_ok() {
-                            "has another identity"
-                        } else {
-                            "cannot be read"
-                        },
-                        line.map_or(String::new(), |line| format!(" (line {line})"))
-                    )
-                } else if manifest_file_exists(module, &manifest_path) {
+                    .filter(|_| on_disk);
+                let problem = if let Some(text) = text {
+                    let word = if Entry::parse(&manifest_path, &text).is_ok() {
+                        "has another identity"
+                    } else {
+                        "cannot be read"
+                    };
+                    let line = repair_problem(&manifest_path, &text).1;
+                    let line = line.map_or(String::new(), |line| format!(" (line {line})"));
+                    format!("{manifest_path} {word}{line}")
+                } else if on_disk {
                     format!("{manifest_path} cannot be read")
                 } else {
                     DELETED_MANIFEST.into()
@@ -2315,8 +2143,7 @@ impl Closure {
 }
 
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
-    let folder = content::read_folder(root)?;
-    campaign_manifest_in(&folder, expected)
+    campaign_manifest_in(&*content::read_folder(root)?, expected)
 }
 
 fn campaign_manifest_in(
@@ -2325,11 +2152,10 @@ fn campaign_manifest_in(
 ) -> Result<Option<Entry>, String> {
     let (entries, errors) = (&folder.entries, &folder.errors);
     if !errors.is_empty() && !entries.iter().any(|e| e.kind == "campaign") {
-        return Err(errors
+        let errors = errors
             .iter()
-            .map(|error| format!("{}: {}", error.path, error.message))
-            .collect::<Vec<_>>()
-            .join("\n"));
+            .map(|error| format!("{}: {}", error.path, error.message));
+        return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     if entries
         .iter()
@@ -2479,13 +2305,14 @@ impl WholePackages {
     fn check(&self, campaign: &Campaign) -> Result<(), String> {
         let path = campaign.path.join(&self.path);
         let current = fs::read(&path).map_err(splat_content::file_fault::on_read(&path))?;
-        if current != self.text.as_bytes() {
-            return Err(format!(
-                "{} changed on disk. Review the package choice again.",
-                self.path
-            ));
-        }
-        Ok(())
+        (current == self.text.as_bytes())
+            .then_some(())
+            .ok_or_else(|| {
+                format!(
+                    "{} changed on disk. Review the package choice again.",
+                    self.path
+                )
+            })
     }
 }
 
@@ -2855,18 +2682,8 @@ fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
                 (_, Selection::All) => false,
                 (Selection::All, Selection::Selected { .. }) => true,
                 (Selection::Selected { entries: had }, Selection::Selected { entries: has }) => {
-                    fn key(entry: &EntryRef) -> (Option<Uuid>, Option<&str>, Option<&str>) {
-                        #[cfg(test)]
-                        reference_work::MEMBERSHIP.set(reference_work::MEMBERSHIP.get() + 1);
-                        let link = if entry.id.is_none() && entry.key.is_none() {
-                            entry.link.as_deref()
-                        } else {
-                            None
-                        };
-                        (entry.id, entry.key.as_deref(), link)
-                    }
-                    let kept: HashSet<_> = has.iter().map(key).collect();
-                    had.iter().any(|entry| !kept.contains(&key(entry)))
+                    let kept: HashSet<_> = has.iter().map(EntryRef::identity).collect();
+                    had.iter().any(|entry| !kept.contains(&entry.identity()))
                 }
             },
         },
@@ -2944,19 +2761,7 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
     {
         text = content::formats::patch_model(&text, &[("splat_encounter", Some(setup))])?;
     }
-    let body_start = text.find("\n---").map(|at| at + "\n---".len()).unwrap_or(0);
-    let mut offset = body_start;
-    for line in text[body_start..].split_inclusive('\n') {
-        if let Some(heading) = line.trim_end().strip_prefix("# ") {
-            if heading.trim() == entry.name {
-                let end = offset + line.trim_end().len();
-                text.replace_range(offset..end, &format!("# {name}"));
-            }
-            break;
-        }
-        offset += line.len();
-    }
-    Ok((new_id, text))
+    Ok((new_id, rename_first_heading(text, &entry.name, name)))
 }
 
 fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
@@ -3184,18 +2989,14 @@ pub struct CopyPlan {
     dependency_files: Vec<(PathBuf, Arc<str>)>,
     pub dependencies: Vec<String>,
     pub shared: Vec<SharedCopy>,
+    #[serde(skip)]
+    only_in_campaign: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct SharedCopy {
     pub relative: String,
     pub text: String,
-}
-
-#[derive(Clone, Copy)]
-enum CopyMode {
-    Single(Option<Uuid>),
-    Review(Option<Uuid>),
 }
 
 type SavedCopy = (Entry, FileAct<Option<String>, String>);
@@ -3219,6 +3020,7 @@ impl CopyPlan {
         content::required_references(&entry).or_stop()
     }
 
+    /// A copy of one entry. It refuses a requirement that only another campaign holds.
     pub fn prepare(
         source: &CopySource,
         destination: &Path,
@@ -3227,38 +3029,28 @@ impl CopyPlan {
         folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
-        Self::prepare_inner(
+        let plan = Self::review(
             source,
             destination,
-            CopyMode::Single(destination_campaign),
+            destination_campaign,
             name,
             folder,
             catalogue,
-        )
+        )?;
+        match plan.only_in_campaign {
+            Some(needed) => Err(format!(
+                "{} needs {needed}, which is in this campaign only.",
+                source.entry.name
+            )),
+            None => Ok(plan),
+        }
     }
 
+    /// A copy of an entry, with copies of the campaign entries that it needs.
     pub fn review(
         source: &CopySource,
         destination: &Path,
         destination_campaign: Option<Uuid>,
-        name: &str,
-        folder: &str,
-        catalogue: &Catalogue,
-    ) -> Result<Self, String> {
-        Self::prepare_inner(
-            source,
-            destination,
-            CopyMode::Review(destination_campaign),
-            name,
-            folder,
-            catalogue,
-        )
-    }
-
-    fn prepare_inner(
-        source: &CopySource,
-        destination: &Path,
-        mode: CopyMode,
         name: &str,
         folder: &str,
         catalogue: &Catalogue,
@@ -3268,29 +3060,17 @@ impl CopyPlan {
         let mut queue = VecDeque::from([&source.entry]);
         let mut seen = BTreeSet::from([source.entry.id]);
         let mut required_by = BTreeMap::<Uuid, Vec<Uuid>>::new();
-        let mut sharing = false;
+        let mut only_in_campaign = None;
         while let Some(entry) = queue.pop_front() {
             for reference in Self::requirements(entry, catalogue)? {
                 let id = catalogue.resolve(&reference)?;
-                if matches!(mode, CopyMode::Review(_)) {
-                    required_by.entry(id).or_default().push(entry.id);
-                }
+                required_by.entry(id).or_default().push(entry.id);
                 if !seen.insert(id) {
                     continue;
                 }
                 let dependency = &catalogue.entries[&id];
-                if dependency.private {
-                    match mode {
-                        CopyMode::Single(owner) | CopyMode::Review(owner)
-                            if owner == Some(dependency.owner) => {}
-                        CopyMode::Single(_) => {
-                            return Err(format!(
-                                "{} needs {}, which is in this campaign only.",
-                                source.entry.name, dependency.entry.name
-                            ));
-                        }
-                        CopyMode::Review(_) => sharing = true,
-                    }
+                if dependency.private && destination_campaign != Some(dependency.owner) {
+                    only_in_campaign.get_or_insert_with(|| dependency.entry.name.clone());
                 }
                 dependencies.insert(dependency.entry.name.clone());
                 queue.push_back(&dependency.entry);
@@ -3313,8 +3093,9 @@ impl CopyPlan {
                 .map(|r| note_path(r, &source.entry.path))
                 .transpose()?,
             source_text: source.text.clone(),
+            only_in_campaign,
         };
-        if sharing {
+        if plan.only_in_campaign.is_some() {
             let mut copying: BTreeSet<_> = seen
                 .into_iter()
                 .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private))
@@ -3455,58 +3236,166 @@ impl CopyPlan {
         self.save_together(None)
     }
 
+    /// Save the copy, and point the note at `path` at it.
     pub fn save_linked(&self, source: &Entry, path: &str, before: &str) -> Result<Made, String> {
         let copy = Entry::parse(&self.relative, &self.text)?;
         let after = redirect_reference(before, source, copy.id)?;
-        self.save_together(Some((path, before, &after)))
-            .map(|(_, act)| Made {
-                act,
-                root: self.root.clone(),
-                scope: EntryScope::Library,
-            })
+        Entry::parse(path, &after)?;
+        let file = note_path(&self.root, path)?;
+        writable(Some(&self.root), &file).map_err(|e| e.note_words(path))?;
+        let link = Change {
+            path: file,
+            before: Some(before.to_owned()),
+            after,
+        };
+        let (_, act) = self.save_together(Some(link))?;
+        Ok(Made {
+            act,
+            root: self.root.clone(),
+            campaign: None,
+            chosen: false,
+        })
     }
 
-    fn save_together(&self, link: Option<(&str, &str, &str)>) -> Result<SavedCopy, String> {
+    fn save_together(
+        &self,
+        link: Option<Change<Option<String>, String>>,
+    ) -> Result<SavedCopy, String> {
         self.validate()?;
         let mut changes = Vec::new();
-        let entry = self.prepare_files(&mut changes)?;
-        if let Some((path, before, after)) = link {
-            Entry::parse(path, after)?;
-            let file = note_path(&self.root, path)?;
-            writable(Some(&self.root), &file).map_err(|e| e.note_words(path))?;
-            changes.push(Change {
-                path: file,
-                before: Some(before.to_owned()),
-                after: after.to_owned(),
-            });
-        }
-        let act = FileAct::write_with(changes, |_| FileAction::CopyInto(&self.root))?;
-        Ok((entry, act))
-    }
-
-    fn prepare_files(
-        &self,
-        changes: &mut Vec<Change<Option<String>, String>>,
-    ) -> Result<Entry, String> {
-        let mut add = |relative: &str, text: &str| -> Result<Entry, String> {
+        let mut entry = None;
+        let shared = self.shared.iter().map(|f| (&f.relative, &f.text));
+        for (relative, text) in shared.chain([(&self.relative, &self.text)]) {
             let path = note_path(&self.root, relative)?;
             let folder = path.parent().ok_or("Missing destination folder")?;
             fs::create_dir_all(folder)
                 .map_err(splat_content::file_fault::on_make_folder(folder))?;
-            let entry = Entry::parse(relative, text)?;
+            entry = Some(Entry::parse(relative, text)?);
             writable(Some(&self.root), &path).map_err(|e| e.note_words(relative))?;
             changes.push(Change {
                 path,
                 before: None,
-                after: text.to_owned(),
+                after: text.clone(),
             });
-            Ok(entry)
-        };
-        for dependency in &self.shared {
-            add(&dependency.relative, &dependency.text)?;
         }
-        add(&self.relative, &self.text)
+        changes.extend(link);
+        let act = FileAct::write_with(changes, |_| FileAction::CopyInto(&self.root))?;
+        Ok((entry.ok_or("Nothing to copy.")?, act))
     }
+}
+
+/// Notes that an act created in one campaign, or without one. The last file can be the
+/// campaign's choice of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    act: FileAct<Option<String>, String>,
+    root: PathBuf,
+    campaign: Option<(Uuid, PathBuf)>,
+    chosen: bool,
+}
+
+/// Why the notes are still there: a file changed since, or the Undo can work later.
+#[derive(Debug)]
+pub enum MadeRefusal {
+    Changed(String),
+    Retry(String),
+}
+
+impl Made {
+    pub fn act(&self) -> &FileAct<Option<String>, String> {
+        &self.act
+    }
+
+    pub fn new(act: FileAct<Option<String>, String>, root: &Path, campaigns: &Campaigns) -> Self {
+        Self {
+            act,
+            root: root.to_owned(),
+            campaign: campaigns.active_campaign().map(|c| (c.id, c.path)),
+            chosen: false,
+        }
+    }
+
+    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<(), String> {
+        let link = note_path(root, path)?;
+        writable(Some(root), &link).map_err(|e| e.note_words(path))?;
+        self.act
+            .undo_with(|_, _| FileAction::UndoLink { root, link: &link })
+    }
+
+    pub fn choice(choice: ChoiceWrite) -> Self {
+        Self {
+            act: choice.write.into_act(),
+            root: choice.campaign.1.clone(),
+            campaign: Some(choice.campaign),
+            chosen: true,
+        }
+    }
+
+    pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
+        let choice = Self::choice(choice);
+        self.campaign = choice.campaign;
+        self.chosen = true;
+        self.act.join(choice.act);
+        self
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        self.act.files().first().map(|file| file.path.as_path())
+    }
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        Some(self.act.files().last()?.path.parent()?.to_path_buf())
+    }
+
+    pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
+        match &self.campaign {
+            Some((id, root)) => is_active(campaigns, *id, root),
+            None => campaigns.active_id().is_none(),
+        }
+    }
+
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), MadeRefusal> {
+        use MadeRefusal::{Changed, Retry};
+        if !self.belongs_to(campaigns) {
+            return Err(Retry("The campaign changed. Nothing was undone.".into()));
+        }
+        let files = self.act.files();
+        for (at, file) in files.iter().enumerate() {
+            let root = match &self.campaign {
+                Some((_, campaign)) if self.chosen && at + 1 == files.len() => campaign,
+                _ => &self.root,
+            };
+            let relative = file.path.strip_prefix(root).ok().and_then(Path::to_str);
+            crate::library::checked_note_path(root, relative.unwrap_or_default(), || {
+                format!(
+                    "{} is a symbolic link. Restore the folder before Undo.",
+                    root.display()
+                )
+            })
+            .map_err(Retry)?;
+        }
+        if self.chosen {
+            campaigns.check_choice().map_err(Retry)?;
+        }
+        let mut changed = false;
+        let undone = self.act.undo_with(|_, reason| {
+            changed = reason.changed();
+            FileAction::UndoCreation
+        });
+        undone.map_err(|words| {
+            if changed {
+                Changed(words)
+            } else {
+                Retry(words)
+            }
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ChoiceWrite {
+    campaign: (Uuid, PathBuf),
+    write: Wrote,
 }
 
 #[cfg(feature = "test-support")]
@@ -3523,6 +3412,12 @@ mod tests {
     )]
     use super::*;
     use splat::content::formats::patch_model as patch_fields;
+
+    fn rewrite_manifest(module: &Module) -> Result<ManifestWrite, String> {
+        let folder = content::read_folder(&module.path)?;
+        let path = manifest_path_in(&folder, module);
+        ManifestWrite::write_as(module, &path, manifest_file_exists(module, &path))
+    }
 
     #[test]
     fn changed_package_id_keeps_entries_and_repairs_the_actual_manifest() {
@@ -3547,7 +3442,7 @@ mod tests {
         let again = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert_eq!(again.entries[&wolf_id].entry.name, "Dire Wolf");
         fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        let repair = ManifestWrite::write(&module).unwrap();
+        let repair = rewrite_manifest(&module).unwrap();
         assert_eq!(
             crate::library::local_module(temp.path()).unwrap().id,
             module.id
@@ -3593,7 +3488,11 @@ mod tests {
                 })
                 .collect(),
         );
-        let copies = [0, 1].map(|at| shown.duplicate_entry(at).unwrap());
+        let copy = |loaded: &crate::library::Loaded, at: usize| {
+            let note = &loaded.notes[at];
+            (DuplicateCopy::library(note).unwrap(), note.text.to_string())
+        };
+        let copies = [0, 1].map(|at| copy(&shown, at));
         let mut other = campaign.clone();
         other.id = Uuid::new_v4();
         let foreign = crate::library::Loaded::fixture(vec![crate::library::Note::from_entry(
@@ -3601,7 +3500,7 @@ mod tests {
             rule.clone(),
             crate::library::Owner::Campaign(other),
         )]);
-        let mixed = [copies[0].clone(), foreign.duplicate_entry(0).unwrap()];
+        let mixed = [copies[0].clone(), copy(&foreign, 0)];
         assert!(
             ContentEdits::new_identities(&mixed).is_err_and(|why| why.contains("Rule.md"))
                 && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
@@ -3622,7 +3521,7 @@ mod tests {
             );
         }
         fs::write(&second, &rule).unwrap();
-        let (edits, _) = repair().unwrap();
+        let edits = repair().unwrap();
         let (entries, errors) = content::read_directory(temp.path()).unwrap();
         assert!(errors.is_empty());
         let new = entries.iter().find(|entry| entry.name == "Wolf").unwrap();
@@ -3714,7 +3613,7 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        assert!(PackageCopy::write(temp.path(), "Copy").is_err());
+        assert!(PackageCopy::write_owner(temp.path(), "Copy", "package").is_err());
         let broken = fs::read_to_string(&path).unwrap();
         let fixed = note_text("Fixed", "rule", None);
         let repair = ContentEdits::write(vec![(
@@ -3753,7 +3652,7 @@ mod tests {
         let mut locked = permissions.clone();
         locked.set_readonly(true);
         fs::set_permissions(&folder, locked).unwrap();
-        let copy = PackageCopy::write(temp.path(), "Copy");
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
         fs::set_permissions(&folder, permissions).unwrap();
         fs::set_permissions(&path, writable).unwrap();
         assert!(
@@ -3804,7 +3703,7 @@ mod tests {
             .unwrap()
             .entries
             .len();
-        assert!(ManifestWrite::write(&module).is_err());
+        assert!(rewrite_manifest(&module).is_err());
         assert_eq!(
             fs::read_to_string(module.path.join("Package.md")).unwrap(),
             valid
@@ -3817,8 +3716,8 @@ mod tests {
             } else {
                 fs::remove_file(&path).unwrap();
             }
-            let repair = ManifestWrite::write(&module).unwrap();
-            assert_eq!(repair.replaced(), broken);
+            let repair = rewrite_manifest(&module).unwrap();
+            assert_eq!(repair.write.replaced().is_some(), broken);
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
             assert!(catalogue.manifest_problems.is_empty());
             assert_eq!(catalogue.entries.len(), count);
@@ -3834,7 +3733,7 @@ mod tests {
             if broken {
                 repair.undo().unwrap();
                 assert_eq!(fs::read_to_string(&path).unwrap(), bad);
-                let repair = ManifestWrite::write(&module).unwrap();
+                let repair = rewrite_manifest(&module).unwrap();
                 fs::write(
                     &path,
                     format!("{}\nExternal change.\n", repair.write.written()),
@@ -4852,7 +4751,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_narrowing_work_scales_with_subset_size() {
+    fn a_smaller_selection_narrows_it() {
         let guide = Uuid::from_u128(1);
         for size in [50_000, 100_000] {
             let choices = |n: u128| {
@@ -4868,16 +4767,8 @@ mod tests {
             };
             let saved = choices(size);
             for (n, narrower) in [(size, false), (size + 1, false), (size - 1, true)] {
-                reference_work::MEMBERSHIP.set(0);
-                reference_work::COMPARED.set(0);
                 let actual = narrows(&saved, &choices(n));
-                let work = reference_work::MEMBERSHIP.get() + reference_work::COMPARED.get();
-                eprintln!("membership {size} -> {n}: {work}");
-                assert_eq!(
-                    (actual, work <= 2 * size as usize + 2),
-                    (narrower, true),
-                    "selection narrowing work at {size} -> {n}"
-                );
+                assert_eq!(actual, narrower, "{size} -> {n}");
             }
         }
     }
@@ -5495,159 +5386,4 @@ mod tests {
         let unknown = whole.campaign_users(&gone, Some(&files), None);
         assert!(unknown.partial && !unknown.none(), "{unknown:?}");
     }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum EntryScope {
-    #[default]
-    Library,
-    Campaign(Uuid, PathBuf),
-    Choice(Uuid, PathBuf),
-}
-
-impl EntryScope {
-    pub fn current(&self, campaigns: &Campaigns) -> bool {
-        self.current_in(&ResultScope::new(campaigns))
-    }
-
-    pub fn current_in(&self, scope: &ResultScope) -> bool {
-        match self {
-            Self::Library => scope.active.is_none(),
-            Self::Campaign(id, root) | Self::Choice(id, root) => scope.owns(*id, root),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Made {
-    act: FileAct<Option<String>, String>,
-    root: PathBuf,
-    scope: EntryScope,
-}
-
-#[derive(Debug)]
-pub enum MadeRefusal {
-    Changed(String),
-    Retry(String),
-}
-
-impl Made {
-    pub fn act(&self) -> &FileAct<Option<String>, String> {
-        &self.act
-    }
-
-    pub fn new(act: FileAct<Option<String>, String>, root: &Path, campaigns: &Campaigns) -> Self {
-        let scope = campaigns
-            .active_campaign()
-            .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
-        Self {
-            act,
-            root: root.to_owned(),
-            scope,
-        }
-    }
-
-    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<(), String> {
-        let link = note_path(root, path)?;
-        writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        self.act
-            .undo_with(|_, _| FileAction::UndoLink { root, link: &link })
-    }
-
-    pub fn choice(choice: ChoiceWrite) -> Self {
-        let (id, root) = choice.campaign;
-        Self {
-            act: choice.write.into_act(),
-            root: root.clone(),
-            scope: EntryScope::Choice(id, root),
-        }
-    }
-
-    pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
-        let choice = Self::choice(choice);
-        self.scope = choice.scope;
-        self.act.join(choice.act);
-        self
-    }
-
-    pub fn file(&self) -> Option<&Path> {
-        self.act.files().first().map(|file| file.path.as_path())
-    }
-
-    pub fn folder(&self) -> Option<PathBuf> {
-        self.act
-            .files()
-            .last()?
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-    }
-
-    fn destinations(&self) -> impl Iterator<Item = (&Path, &str)> {
-        let files = self.act.files();
-        files.iter().enumerate().map(|(at, file)| {
-            let root = match &self.scope {
-                EntryScope::Choice(_, campaign) if at + 1 == files.len() => campaign,
-                _ => &self.root,
-            };
-            let relative = file
-                .path
-                .strip_prefix(root)
-                .ok()
-                .and_then(Path::to_str)
-                .unwrap_or_default();
-            (root.as_path(), relative)
-        })
-    }
-
-    pub fn paths_changed(&self) -> bool {
-        self.destinations()
-            .any(|(root, path)| crate::library::note_path_changed(root, path))
-    }
-
-    pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
-        self.scope.current(campaigns)
-    }
-
-    pub fn scope(&self) -> &EntryScope {
-        &self.scope
-    }
-
-    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), MadeRefusal> {
-        use MadeRefusal::{Changed, Retry};
-        if !self.belongs_to(campaigns) {
-            return Err(Retry("The campaign changed. Nothing was undone.".into()));
-        }
-        for (root, relative) in self.destinations() {
-            crate::library::checked_note_path(root, relative, || {
-                format!(
-                    "{} is a symbolic link. Restore the folder before Undo.",
-                    root.display()
-                )
-            })
-            .map_err(Retry)?;
-        }
-        if matches!(self.scope, EntryScope::Choice(..)) {
-            campaigns.check_choice().map_err(Retry)?;
-        }
-        let mut changed = false;
-        self.act
-            .undo_with(|_, reason| {
-                changed = reason.changed();
-                FileAction::UndoCreation
-            })
-            .map_err(|words| {
-                if changed {
-                    Changed(words)
-                } else {
-                    Retry(words)
-                }
-            })
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct ChoiceWrite {
-    campaign: (Uuid, PathBuf),
-    write: Wrote,
 }

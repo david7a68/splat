@@ -251,7 +251,9 @@ impl DuplicateEntry {
     }
 
     pub fn checked(&self, loaded: Option<&Loaded>, campaigns: &Campaigns) -> Result<usize, String> {
-        self.copy.check_owner(campaigns)?;
+        if !self.copy.key().current(campaigns) {
+            return Err(self.copy.changed());
+        }
         loaded
             .and_then(|loaded| {
                 let at = loaded.at(self.row)?;
@@ -1465,7 +1467,7 @@ impl Loaded {
         Ok(DuplicateEntry {
             row: self.note_at(at),
             revision: note.text.revision(),
-            copy: DuplicateCopy::library(note)?,
+            copy: DuplicateCopy::library(note).ok_or("Repair this entry first.")?,
             original: (*note.text).clone(),
         })
     }

@@ -24,7 +24,7 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
             (e.path.clone(), text)
         })
         .collect();
-    let copy = PackageCopy::write(&copied, "New Marches").unwrap();
+    let copy = PackageCopy::write_owner(&copied, "New Marches", "package").unwrap();
     let modules = [original.clone(), copy.module.clone()];
     let catalogue = Catalogue::load(&modules, Some(&campaign)).unwrap();
     assert!(catalogue.errors.is_empty(), "{:?}", catalogue.errors);
@@ -97,7 +97,7 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
     for (path, text) in &before {
         assert_eq!(fs::read(copied.join(path)).unwrap(), text.as_bytes());
     }
-    let copy = PackageCopy::write(&copied, "New Marches").unwrap();
+    let copy = PackageCopy::write_owner(&copied, "New Marches", "package").unwrap();
     fs::write(copied.join("Package.md"), "A later edit").unwrap();
     assert!(copy.undo().is_err());
     for (_, path, _, after) in copy.edits.entries() {
