@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, AnyWindowHandle, App, FocusHandle, InteractiveElement, IntoElement, KeyContext,
-    ParentElement, SharedString, Styled, WeakFocusHandle, Window, div,
+    AnyElement, App, FocusHandle, InteractiveElement, IntoElement, KeyContext, ParentElement,
+    SharedString, Styled, WeakFocusHandle, Window, div,
 };
 use std::collections::HashMap;
 
@@ -73,7 +73,7 @@ impl<K: Eq> Detour<K> {
 }
 
 #[derive(Default)]
-struct Drawn {
+pub(super) struct Drawn {
     writing: Option<Origin>,
     panes: Vec<SharedString>,
     own: Vec<(SharedString, FocusHandle)>,
@@ -90,14 +90,8 @@ pub(crate) fn before_press(window: &Window, cx: &mut App) {
     }
 }
 
-#[derive(Default)]
-struct Windows(HashMap<AnyWindowHandle, Drawn>);
-
-impl gpui::Global for Windows {}
-
 fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
-    let handle = window.window_handle();
-    act(cx.default_global::<Windows>().0.entry(handle).or_default())
+    act(&mut super::layer::of(window, cx).panes)
 }
 
 pub(super) fn begin_frame(window: &Window, cx: &mut App) {
@@ -109,20 +103,6 @@ pub(super) fn begin_frame(window: &Window, cx: &mut App) {
         drawn.own.clear();
         drawn.not_first.clear();
     });
-}
-
-pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
-    if cx.has_global::<Windows>() {
-        cx.global_mut::<Windows>()
-            .0
-            .retain(|handle, _| handle.window_id() != id);
-    }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }
 
 pub fn stop<E: InteractiveElement + ParentElement + Styled>(

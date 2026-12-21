@@ -22,9 +22,10 @@ type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 const MENU_WIDTH: gpui::Pixels = px(280.0);
 
 #[derive(Default)]
-struct OpenFacts(std::collections::HashMap<ElementId, Vec<Facet>>);
-
-impl gpui::Global for OpenFacts {}
+pub(super) struct State {
+    open: std::collections::HashMap<ElementId, Vec<Facet>>,
+    scroll: std::collections::HashMap<(ElementId, Facet), gpui::UniformListScrollHandle>,
+}
 
 fn heading_focus(bar: &ElementId, facet: Facet, window: &mut Window, cx: &mut App) -> FocusHandle {
     super::focus::own_handle(&child(bar, format!("fact:{}", facet.label())), window, cx)
@@ -37,16 +38,19 @@ fn collapse(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(open) = cx.default_global::<OpenFacts>().0.get_mut(bar) {
+    if let Some(open) = super::layer::of(window, cx).filters.open.get_mut(bar) {
         open.retain(|f| *f != facet);
     }
     window.focus(heading, cx);
     window.refresh();
 }
 
-fn open_facts(id: &ElementId, cx: &App) -> Vec<Facet> {
-    cx.try_global::<OpenFacts>()
-        .and_then(|facts| facts.0.get(id).cloned())
+fn open_facts(id: &ElementId, window: &Window, cx: &mut App) -> Vec<Facet> {
+    super::layer::of(window, cx)
+        .filters
+        .open
+        .get(id)
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -171,9 +175,13 @@ impl RenderOnce for FilterBar {
                 super::menu::on_inner_escape(
                     &Self::menu_id(&self.id),
                     move |window, cx| {
-                        let last = open_facts(&bar, cx).into_iter().rev().find_map(|open| {
-                            shown.iter().find(|(facet, _)| *facet == open).cloned()
-                        });
+                        let last =
+                            open_facts(&bar, window, cx)
+                                .into_iter()
+                                .rev()
+                                .find_map(|open| {
+                                    shown.iter().find(|(facet, _)| *facet == open).cloned()
+                                });
                         match last {
                             Some((facet, heading)) => {
                                 collapse(&bar, facet, &heading, window, cx);
@@ -266,7 +274,7 @@ fn menu(
             .into_any_element();
     }
     // The open facts, in the order they opened.
-    let opened = open_facts(id, cx);
+    let opened = open_facts(id, window, cx);
     let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     let mut group = None;
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
@@ -295,11 +303,15 @@ fn menu(
         .when(here, |row| row.bg(c.selected))
         .cursor_pointer()
         .on_click(move |_, window, cx| {
-            if open_facts(&bar, cx).contains(&facet) {
+            if open_facts(&bar, window, cx).contains(&facet) {
                 collapse(&bar, facet, &heading, window, cx);
             } else {
-                let open = cx.default_global::<OpenFacts>();
-                open.0.entry(bar.clone()).or_default().push(facet);
+                super::layer::of(window, cx)
+                    .filters
+                    .open
+                    .entry(bar.clone())
+                    .or_default()
+                    .push(facet);
                 window.refresh();
             }
         });
@@ -310,7 +322,7 @@ fn menu(
             let block = if facet == Facet::Challenge {
                 challenge(id, filter, values, on_change).into_any_element()
             } else if values.len() > LONG_VALUES {
-                long_values(id, facet, filter, choices, on_change, cx)
+                long_values(id, facet, filter, choices, on_change, window, cx)
             } else {
                 values_block(id, facet, filter, values, on_change).into_any_element()
             };
@@ -336,22 +348,18 @@ const LONG_VALUES: usize = 40;
 
 const LONG_ROWS: f32 = 10.0;
 
-#[derive(Default)]
-struct LongScrolls(std::collections::HashMap<(ElementId, Facet), gpui::UniformListScrollHandle>);
-
-impl gpui::Global for LongScrolls {}
-
 fn long_values(
     id: &ElementId,
     facet: Facet,
     filter: &Filter,
     choices: &Arc<Choices>,
     on_change: &Option<OnChange>,
+    window: &Window,
     cx: &mut App,
 ) -> AnyElement {
-    let handle = cx
-        .default_global::<LongScrolls>()
-        .0
+    let handle = super::layer::of(window, cx)
+        .filters
+        .scroll
         .entry((id.clone(), facet))
         .or_default()
         .clone();

@@ -328,13 +328,14 @@ fn splitter(
     super::target(band, format!("Resize {} column", column.name))
 }
 
-#[derive(Default)]
-struct PressedSplitter(Option<ElementId>);
-
-impl Global for PressedSplitter {}
-
-fn second_press(id: &ElementId, over: bool, event: &gpui::MouseDownEvent, cx: &mut App) -> bool {
-    let last = &mut cx.default_global::<PressedSplitter>().0;
+fn second_press(
+    id: &ElementId,
+    over: bool,
+    event: &gpui::MouseDownEvent,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    let last = &mut super::layer::of(window, cx).splitter;
     if !over {
         if last.as_ref() == Some(id) {
             *last = None;
@@ -362,7 +363,7 @@ pub(super) fn watch_double_press(
         if phase != gpui::DispatchPhase::Capture {
             return;
         }
-        if second_press(&id, hitbox.is_hovered(window), event, cx) {
+        if second_press(&id, hitbox.is_hovered(window), event, window, cx) {
             let reset = reset.clone();
             window.defer(cx, move |window, cx| reset(window, cx));
         }

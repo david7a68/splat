@@ -13,6 +13,12 @@ thread_local! {
 
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) tabs: Vec<super::tabs::Row>,
+    pub(super) panes: super::pane_step::Drawn,
+    pub(super) focus: super::focus::Seen,
+    pub(super) undo: super::undo_key::Drawn,
+    pub(super) filters: super::creature_filter::State,
+    pub(super) splitter: Option<ElementId>,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: super::button::Primary,
     pub(super) spelling: super::spelling::State,
@@ -24,19 +30,21 @@ pub(super) struct Layers {
 }
 
 #[derive(Default)]
-struct Windows(HashMap<gpui::AnyWindowHandle, Layers>);
+struct Windows(HashMap<gpui::WindowId, Layers>);
 
 impl gpui::Global for Windows {}
 
 pub(super) fn of<'a>(window: &Window, cx: &'a mut App) -> &'a mut Layers {
     cx.default_global::<Windows>()
         .0
-        .entry(window.window_handle())
+        .entry(window.window_handle().window_id())
         .or_default()
 }
 
 pub(super) fn get<'a>(window: &Window, cx: &'a App) -> Option<&'a Layers> {
-    cx.try_global::<Windows>()?.0.get(&window.window_handle())
+    cx.try_global::<Windows>()?
+        .0
+        .get(&window.window_handle().window_id())
 }
 
 pub fn scroll_room(column: impl IntoElement, inset: Pixels) -> Div {
@@ -500,14 +508,12 @@ pub fn raised_drawn(window: &Window, cx: &App) -> bool {
 
 pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
     if cx.has_global::<Windows>() {
-        cx.global_mut::<Windows>()
-            .0
-            .retain(|handle, _| handle.window_id() != id);
+        cx.global_mut::<Windows>().0.remove(&id);
     }
 }
 
 #[cfg(test)]
 pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
     cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
+        .is_some_and(|map| map.0.contains_key(&id))
 }

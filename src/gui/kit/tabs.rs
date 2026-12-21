@@ -36,7 +36,7 @@ pub struct Segmented {
     on_select: Option<OnSelect>,
 }
 
-struct Row {
+pub(super) struct Row {
     id: SharedString,
     focus: Vec<FocusHandle>,
     count: usize,
@@ -44,31 +44,8 @@ struct Row {
     on_select: Option<OnSelect>,
 }
 
-#[derive(Default)]
-struct Windows(std::collections::HashMap<gpui::AnyWindowHandle, Vec<Row>>);
-
-impl gpui::Global for Windows {}
-
 pub fn begin_frame(window: &Window, cx: &mut App) {
-    if let Some(windows) = cx.try_global::<Windows>()
-        && windows.0.contains_key(&window.window_handle())
-    {
-        cx.global_mut::<Windows>().0.remove(&window.window_handle());
-    }
-}
-
-pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
-    if cx.has_global::<Windows>() {
-        cx.global_mut::<Windows>()
-            .0
-            .retain(|handle, _| handle.window_id() != id);
-    }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
+    super::layer::of(window, cx).tabs.clear();
 }
 
 const SCOPE: &str = "TabScope";
@@ -121,10 +98,8 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
     else {
         return false;
     };
-    let Some((focus, count, chosen, on_select)) = cx
-        .try_global::<Windows>()
-        .and_then(|windows| windows.0.get(&window.window_handle()))
-        .and_then(|rows| rows.iter().find(|drawn| drawn.id == row))
+    let Some((focus, count, chosen, on_select)) = super::layer::get(window, cx)
+        .and_then(|state| state.tabs.iter().find(|drawn| drawn.id == row))
         .map(|row| {
             (
                 row.focus.clone(),
@@ -196,17 +171,13 @@ impl Segmented {
     }
 
     fn register(&self, focus: Vec<FocusHandle>, window: &Window, cx: &mut App) {
-        cx.default_global::<Windows>()
-            .0
-            .entry(window.window_handle())
-            .or_default()
-            .push(Row {
-                id: self.id.to_string().into(),
-                focus,
-                count: self.options.len(),
-                chosen: self.chosen,
-                on_select: self.on_select.clone(),
-            });
+        super::layer::of(window, cx).tabs.push(Row {
+            id: self.id.to_string().into(),
+            focus,
+            count: self.options.len(),
+            chosen: self.chosen,
+            on_select: self.on_select.clone(),
+        });
     }
 
     fn faces(&self) -> (Type, Type) {

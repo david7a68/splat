@@ -1,10 +1,9 @@
 use super::Button;
 use crate::design::ResultOrder;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyContext, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+    App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyContext,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
 };
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -97,7 +96,7 @@ struct Reveal {
 }
 
 #[derive(Default)]
-struct Drawn {
+pub(super) struct Drawn {
     lines: Vec<Line>,
     regions: Vec<(UndoScope, Bounds<Pixels>)>,
     labelled: Option<ElementId>,
@@ -108,28 +107,8 @@ struct Drawn {
     view: u64,
 }
 
-#[derive(Default)]
-struct Windows(HashMap<AnyWindowHandle, Drawn>);
-
-impl gpui::Global for Windows {}
-
-pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
-    if cx.has_global::<Windows>() {
-        cx.global_mut::<Windows>()
-            .0
-            .retain(|handle, _| handle.window_id() != id);
-    }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
-}
-
 fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
-    let handle = window.window_handle();
-    act(cx.default_global::<Windows>().0.entry(handle).or_default())
+    act(&mut super::layer::of(window, cx).undo)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,8 +234,8 @@ fn area(at: &Bounds<Pixels>) -> f32 {
 }
 
 pub(crate) fn shows_key(id: &ElementId, window: &Window, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .and_then(|windows| windows.0.get(&window.window_handle()))
+    super::layer::get(window, cx)
+        .map(|layers| &layers.undo)
         .and_then(|drawn| drawn.labelled.as_ref())
         .is_some_and(|labelled| labelled == id)
 }

@@ -1,10 +1,9 @@
 use super::reveal::Align;
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::{
-    App, Bounds, Div, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window, WindowId, canvas,
+    App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Stateful, Styled, WeakFocusHandle, Window, canvas,
 };
-use std::collections::HashMap;
 
 pub(crate) fn initial(words: &str) -> Option<char> {
     words
@@ -41,34 +40,16 @@ pub enum Ring {
 }
 
 #[derive(Default)]
-struct Focus(HashMap<WindowId, Seen>);
-
-#[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     last: Option<WeakFocusHandle>,
     due: bool,
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
 }
 
-impl Global for Focus {}
-
-pub(super) fn forget(id: WindowId, cx: &mut App) {
-    if cx.has_global::<Focus>() {
-        cx.global_mut::<Focus>().0.remove(&id);
-    }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: WindowId, cx: &App) -> bool {
-    cx.try_global::<Focus>()
-        .is_some_and(|map| map.0.contains_key(&id))
-}
-
 pub fn note_focus(window: &Window, cx: &mut App) {
     let now = window.focused(cx);
-    let id = window.window_handle().window_id();
-    let seen = cx.default_global::<Focus>().0.entry(id).or_default();
+    let seen = &mut super::layer::of(window, cx).focus;
     let moved = match (&seen.last, &now) {
         (Some(last), Some(now)) => last != now,
         (None, None) => false,
@@ -81,23 +62,16 @@ pub fn note_focus(window: &Window, cx: &mut App) {
 }
 
 pub(super) fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    cx.default_global::<Focus>().0.entry(id).or_default().last = Some(focus.downgrade());
+    super::layer::of(window, cx).focus.last = Some(focus.downgrade());
 }
 
 pub(super) fn show_again(window: &mut Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    cx.default_global::<Focus>().0.entry(id).or_default().again = true;
+    super::layer::of(window, cx).focus.again = true;
     window.refresh();
 }
 
 pub(super) fn note_page_ask(ask: (Bounds<Pixels>, Align), window: &Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    cx.default_global::<Focus>()
-        .0
-        .entry(id)
-        .or_default()
-        .page_ask = Some(ask);
+    super::layer::of(window, cx).focus.page_ask = Some(ask);
 }
 
 pub(super) fn take_page_ask(
@@ -105,19 +79,14 @@ pub(super) fn take_page_ask(
     window: &Window,
     cx: &mut App,
 ) -> Option<Align> {
-    let id = window.window_handle().window_id();
-    let seen = cx.default_global::<Focus>().0.get_mut(&id)?;
+    let seen = &mut super::layer::of(window, cx).focus;
     let (_, align) = seen.page_ask.filter(|(bounds, _)| *bounds == target)?;
     seen.page_ask = None;
     Some(align)
 }
 
 pub fn due(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window)
-        && cx
-            .try_global::<Focus>()
-            .and_then(|focus| focus.0.get(&window.window_handle().window_id()))
-            .is_some_and(|seen| seen.due)
+    focus.is_focused(window) && super::layer::get(window, cx).is_some_and(|state| state.focus.due)
 }
 
 pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {

@@ -299,26 +299,19 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 
 pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
     layer::forget(id, cx);
-    tabs::forget(id, cx);
-    pane_step::forget(id, cx);
     find::forget(id, cx);
-    undo_key::forget(id, cx);
-    focus::forget(id, cx);
 }
 
 #[cfg(test)]
 pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> {
-    [
-        ("layer", layer::keeps(id, cx)),
-        ("tabs", tabs::keeps(id, cx)),
-        ("pane_step", pane_step::keeps(id, cx)),
-        ("find", find::keeps(id, cx)),
-        ("undo_key", undo_key::keeps(id, cx)),
-        ("focus", focus::keeps(id, cx)),
-    ]
-    .into_iter()
-    .filter_map(|(part, keeps)| keeps.then_some(part))
-    .collect()
+    let mut kept = Vec::new();
+    if layer::keeps(id, cx) {
+        kept.extend(["layer", "tabs", "pane_step", "undo_key", "focus"]);
+    }
+    if find::keeps(id, cx) {
+        kept.push("find");
+    }
+    kept
 }
 
 #[cfg(test)]
