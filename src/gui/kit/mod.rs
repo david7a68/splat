@@ -66,6 +66,7 @@ macro_rules! event_handler {
 pub(crate) use event_handler;
 
 pub mod action_tile;
+pub mod acts;
 pub mod button;
 pub mod checkbox;
 pub mod comparison;
@@ -128,6 +129,7 @@ pub mod value_block;
 pub mod virtual_list;
 pub mod world_type;
 
+pub use acts::{SaveBar, acts};
 pub use button::{Button, IconButton};
 pub use checkbox::{Checkbox, Switch};
 pub use comparison::DraftComparison;
