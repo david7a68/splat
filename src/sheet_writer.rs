@@ -1,41 +1,13 @@
-//! One computer at a time saves a campaign's D&D Beyond sheets from automatic reads.
-//!
-//! A DM can run Splat on two computers that share the vault through Obsidian Sync. If both
-//! save the same sheet at about the same time, Obsidian Sync merges the two saves, and every
-//! line that both added appears twice. So the computer that holds the turn saves the sheets
-//! from its reads, and the others only read. A note in the vault holds the turn, because the
-//! vault is all the computers share. Obsidian Sync skips files whose names start with a dot,
-//! so the note has a plain name. Its front matter has no `splat_` key, so the content reader
-//! and World leave it alone.
-//!
-//! This is a best-effort election, not a lock: Obsidian Sync carries the note with a delay.
-//! A new claim saves nothing for `SETTLE` seconds, so a claim that another computer made at
-//! about the same time can arrive first. When two claims merge, both computers read the same
-//! bytes the same way and agree on one holder. The times are each computer's clock.
-//!
-//! A reading that the DM asks for, such as Refresh party or a force read, still saves.
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
-
-/// The note that names the computer that saves the sheets, from the campaign folder. It is
-/// outside `Characters/D&D Beyond`, where a character's sheet could have the same name.
 pub const FILE: &str = "Characters/Sheet writer.md";
-/// The front matter key that marks the note. World skips notes that have it.
 pub const KEY: &str = "sheet_writer:";
-/// How long a turn lasts without a renewal, in seconds. When its computer stops, another
-/// computer takes the turn after this time.
 const TURN: u64 = 10 * 60;
-/// A computer renews its turn when less than this time remains. Fewer renewals mean fewer
-/// writes for Obsidian Sync to carry.
 const RENEW_BELOW: u64 = 5 * 60;
-/// A new claim saves nothing until this time has passed, so that a claim another computer
-/// made at about the same time can arrive through Obsidian Sync first.
 pub const SETTLE: u64 = 60;
-
-/// The computer that saves the sheets, since when it claimed the turn, and until when.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Holder {
     pub device: Uuid,
@@ -43,56 +15,33 @@ pub struct Holder {
     pub since: u64,
     pub until: u64,
 }
-
-/// Who saves the sheets from automatic reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turn {
-    /// This computer saves them.
     Mine,
-    /// This computer has just claimed the turn. It saves after `SETTLE`, if the claim holds.
     Settling,
-    /// Another computer saves them. The name is that computer's.
     Elsewhere(String),
-    /// The note cannot be read or written, so no computer can be sure of its turn. Nothing
-    /// saves automatically here. The message says what to fix.
     Unavailable(String),
 }
-
 fn path(campaign: &Path) -> PathBuf {
     campaign.join(FILE)
 }
-
-/// The holder in the note. A merge by Obsidian Sync can repeat lines, so this reads lines and
-/// not YAML: the first device, name and claim time, and the latest end. Each computer reads
-/// the same bytes the same way, so they agree on the holder.
+// Sync can repeat lines. The first claimant gets the latest expiry.
 fn parse(text: &str) -> Option<Holder> {
-    let value = |name: &str| {
+    let values = |name: &'static str| {
         text.lines()
-            .filter_map(|line| line.trim().strip_prefix(name))
-            .map(|rest| {
-                serde_yaml_ng::from_str::<String>(rest.trim())
-                    .unwrap_or_else(|_| rest.trim().to_owned())
+            .filter_map(move |line| line.trim().strip_prefix(name))
+            .map(|v| {
+                serde_yaml_ng::from_str::<String>(v.trim()).unwrap_or_else(|_| v.trim().into())
             })
-            .collect::<Vec<_>>()
     };
-    let number = |name: &str| {
-        value(name)
-            .iter()
-            .filter_map(|v| v.parse::<u64>().ok())
-            .collect::<Vec<_>>()
-    };
-    let device = value("device:").first()?.parse().ok()?;
-    let name = value("name:").into_iter().next().unwrap_or_default();
-    let until = number("until:").into_iter().max()?;
-    let since = number("since:").first().copied().unwrap_or(0);
+    let numbers = |name| values(name).filter_map(|v| v.parse::<u64>().ok());
     Some(Holder {
-        device,
-        name,
-        since,
-        until,
+        device: values("device:").next()?.parse().ok()?,
+        name: values("name:").next().unwrap_or_default(),
+        since: numbers("since:").next().unwrap_or(0),
+        until: numbers("until:").max()?,
     })
 }
-
 fn text_of(holder: &Holder) -> String {
     let name = serde_yaml_ng::to_string(&holder.name).unwrap_or_default();
     format!(
@@ -109,16 +58,10 @@ fn text_of(holder: &Holder) -> String {
         TURN / 60,
     )
 }
-
-/// The note as Splat read it: its exact bytes (the baseline of a write), and its holder.
 struct Note {
     bytes: Vec<u8>,
     holder: Option<Holder>,
 }
-
-/// Whether every line of `text` is one Splat writes in the note: the front matter's markers,
-/// its key and fields, a blank line, and the sentence of `text` for any name. A merge by
-/// Obsidian Sync repeats such lines; a line the DM added is none of them.
 fn only_splats(text: &str) -> bool {
     const MARK: &str = "\u{0}";
     let sentence = text_of(&Holder {
@@ -143,37 +86,20 @@ fn only_splats(text: &str) -> bool {
             || (line.starts_with(start) && line.ends_with(end))
     })
 }
-
-/// Puts the holder in the note, only while it holds the bytes Splat read (`None`: no note):
-/// `file_batch::write`. `Ok(false)`: the note changed since the read (a sync carried another
-/// claim). That is no fault: it stays, and the next renewal reads it again.
 fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, String> {
     use splat_campaign::file_batch::{Refusal, Written};
     let path = path(campaign);
-    use splat_content::file_fault::FileFault;
-    let fault = |fault: FileFault| {
-        format!(
-            "{} So Splat does not save sheets automatically.",
-            fault.message()
-        )
-    };
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|e| fault(FileFault::make_folder(folder, &e)))?;
-    }
+    let folder = path.parent().unwrap();
+    fs::create_dir_all(folder).map_err(|e| format!("{FILE} could not be created. {e}"))?;
     match splat_campaign::file_batch::write(&path, read, text_of(holder).as_bytes()) {
         Written::Done(()) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
-        Written::Refused(Refusal::Io(failed)) => Err(fault(failed.fault(FILE))),
-        Written::Refused(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),
-        Written::NotRestored { kept, error } => Err(format!(
+        failed => Err(format!(
             "{} So Splat does not save sheets automatically.",
-            splat_campaign::file_batch::not_restored_words(&path, &kept, &error)
+            failed.words(Path::new(FILE)).unwrap()
         )),
     }
 }
-
-/// The note, if it exists. A note that is not Splat's, one with words Splat did not write, or
-/// a path that cannot be read, is an error: Splat never replaces it.
 fn existing(campaign: &Path) -> Result<Option<Note>, String> {
     match fs::read(path(campaign)) {
         Ok(bytes) => {
@@ -200,66 +126,38 @@ fn existing(campaign: &Path) -> Result<Option<Note>, String> {
         )),
     }
 }
-
-/// A turn ends at `until`. An end further ahead than one turn comes from a clock that is
-/// wrong, so it does not hold the turn either.
-fn held(holder: &Holder, now: u64) -> bool {
-    holder.until > now && holder.until <= now + TURN
-}
-
-/// Takes or renews the turn when it is free, run out or this computer's. Otherwise names the
-/// computer that has it.
 pub fn take(campaign: &Path, device: Uuid, name: &str, now: u64) -> Turn {
     let note = match existing(campaign) {
         Ok(note) => note,
-        Err(message) => return Turn::Unavailable(message),
+        Err(e) => return Turn::Unavailable(e),
     };
-    let (read, holder) = match note {
-        Some(note) => (Some(note.bytes), note.holder),
-        None => (None, None),
-    };
-    let read = read.as_deref();
-    match holder {
-        Some(holder) if holder.device != device && held(&holder, now) => {
-            Turn::Elsewhere(holder.name)
-        }
-        Some(holder) if holder.device == device && held(&holder, now) => {
-            if holder.until < now + RENEW_BELOW {
-                let renewed = Holder {
-                    name: name.to_owned(),
-                    until: now + TURN,
-                    ..holder.clone()
-                };
-                // A note that changed since the read is read again at the next renewal.
-                if let Err(message) = write(campaign, read, &renewed) {
-                    return Turn::Unavailable(message);
-                }
-            }
-            if now >= holder.since.saturating_add(SETTLE) {
-                Turn::Mine
-            } else {
-                Turn::Settling
-            }
-        }
-        _ => {
-            let claim = Holder {
-                device,
-                name: name.to_owned(),
-                since: now,
-                until: now + TURN,
-            };
-            // A claim that meets a changed note saves nothing yet: the next renewal reads the
-            // note again and decides.
-            match write(campaign, read, &claim) {
-                Ok(_) => Turn::Settling,
-                Err(message) => Turn::Unavailable(message),
-            }
+    let holder = note
+        .as_ref()
+        .and_then(|n| n.holder.as_ref())
+        .filter(|h| h.until > now && h.until <= now + TURN);
+    if let Some(h) = holder
+        && h.device != device
+    {
+        return Turn::Elsewhere(h.name.clone());
+    }
+    let since = holder.map_or(now, |h| h.since);
+    if holder.is_none_or(|h| h.until < now + RENEW_BELOW) {
+        let claim = Holder {
+            device,
+            name: name.into(),
+            since,
+            until: now + TURN,
+        };
+        if let Err(e) = write(campaign, note.as_ref().map(|n| n.bytes.as_slice()), &claim) {
+            return Turn::Unavailable(e);
         }
     }
+    if now >= since.saturating_add(SETTLE) {
+        Turn::Mine
+    } else {
+        Turn::Settling
+    }
 }
-
-/// Ends this computer's turn at once, so that another computer can take it. A computer whose
-/// sheet saves fail calls this, so that it does not hold the turn while it saves nothing.
 pub fn release(campaign: &Path, device: Uuid, now: u64) {
     if let Ok(Some(note)) = existing(campaign)
         && let Some(holder) = note.holder.clone()
@@ -275,14 +173,11 @@ pub fn release(campaign: &Path, device: Uuid, now: u64) {
         );
     }
 }
-
-/// Writes a note for a test that needs a turn already settled.
 #[cfg(any(test, feature = "test-support"))]
 pub fn hold(campaign: &Path, holder: &Holder) {
     let read = fs::read(path(campaign)).ok();
     assert!(write(campaign, read.as_deref(), holder).unwrap());
 }
-
 #[cfg(test)]
 mod tests {
     #![allow(

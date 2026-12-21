@@ -1921,7 +1921,7 @@ fn apply_lines(
             }
         }
         let mut written = BTreeSet::new();
-        let mut commit = || {
+        let commit = || {
             for w in writes.values() {
                 replaced(&w.path, w.publish(lock)?)?;
                 written.insert(w.path.clone());

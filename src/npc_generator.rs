@@ -1,14 +1,6 @@
-//! A new NPC from dice: a name and three attributes. A campaign's own roll tables decide the
-//! words, because only the campaign knows how its people are named. Built-in lists fill any
-//! gap. Nothing is written until the DM saves the result.
-use crate::roll_table::RollRow;
-use splat::execution::dice::{Dice, Random};
-
-/// The attributes, in the order a note lists them.
+use crate::roll_table::Table;
+use splat::execution::dice::Random;
 pub const ATTRIBUTES: [&str; 3] = ["Look", "Manner", "Want"];
-const NAME_KEY: &str = "npc-name";
-const ATTRIBUTE_KEYS: [&str; 3] = ["npc-look", "npc-manner", "npc-want"];
-
 const NAMES: &[&str] = &[
     "Abra Quell",
     "Aldous Venn",
@@ -107,97 +99,54 @@ const WANTS: &[&str] = &[
     "To retire, and to choose who takes over",
     "One honest answer from someone in power",
 ];
-
-#[derive(Clone, Debug, PartialEq)]
-struct Table {
-    dice: String,
-    rows: Vec<RollRow>,
-}
-
-impl Table {
-    fn roll(&self, random: &mut Random) -> Result<String, String> {
-        let value = Dice::parse(&self.dice)?.roll(random, false)?.total;
-        self.rows
-            .iter()
-            .find(|row| (row.min..=row.max).contains(&value))
-            .map(|row| row.text.clone())
-            .ok_or_else(|| format!("{} rolled {value}, and no row has it.", self.dice))
-    }
-}
-
-/// A table fault in plain words, with its source marker kept for hover details.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TableProblem {
     pub path: String,
     pub marker: String,
     pub message: String,
 }
-
-/// The campaign's tables for the generator. A part with no table uses its built-in list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tables {
-    name: Option<Table>,
-    attributes: [Option<Table>; 3],
-    /// Tables that cannot be used, and why. The DM sees these with the result.
+    parts: [Option<Table>; 4],
     pub problems: Vec<TableProblem>,
     pub sources: Vec<String>,
 }
-
 impl Tables {
-    /// Read `(path, body)` notes in the order given. The first table for a key decides it, so
-    /// a bad one gives its warning and no later table takes its place by surprise.
     pub fn read<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut tables = Self::default();
         for table in crate::roll_table::tables_in(notes) {
-            let key = table.key;
-            let (slot, label) = if key == NAME_KEY {
-                (&mut tables.name, "name".to_owned())
-            } else if let Some(at) = ATTRIBUTE_KEYS.iter().position(|k| *k == key) {
-                (&mut tables.attributes[at], ATTRIBUTES[at].to_lowercase())
-            } else {
+            let key = &table.key;
+            let Some(at) = ["npc-name", "npc-look", "npc-manner", "npc-want"]
+                .iter()
+                .position(|k| k == key)
+            else {
                 continue;
             };
-            let path = table.path;
-            match table.problem {
-                None => {
-                    *slot = Some(Table {
-                        dice: table.dice,
-                        rows: table.rows,
-                    });
-                    tables.sources.push(format!("{key}: {path}"));
-                }
-                Some(error) => tables.problems.push(TableProblem {
-                    // R36: the cause after the file's name is a sentence: a capital first.
-                    message: format!(
-                        "{path}: {} Built-in {} stand in until it is fixed.",
-                        splat::content::layout::cause_words(&error.replacen(
-                            "the table",
-                            &format!("the {label} table"),
-                            1
-                        )),
-                        if key == NAME_KEY {
-                            "names"
-                        } else {
-                            "attributes"
-                        }
-                    ),
-                    path,
-                    marker: key,
-                }),
+            let path = &table.path;
+            if let Some(error) = &table.problem {
+                let label = Part::ALL[at].label().to_lowercase();
+                let cause = error.replacen("the table", &format!("the {label} table"), 1);
+                let what = if at == 0 { "names" } else { "attributes" };
+                let cause = splat::content::layout::cause_words(&cause);
+                tables.problems.push(TableProblem {
+                    message: format!("{path}: {cause} Built-in {what} stand in until it is fixed."),
+                    path: path.clone(),
+                    marker: key.clone(),
+                });
+            } else {
+                tables.sources.push(format!("{key}: {path}"));
+                tables.parts[at] = Some(table);
             }
         }
         tables
     }
 }
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Generated {
     pub name: String,
     pub attributes: [String; 3],
 }
-
 impl Generated {
-    /// The note's text under its title.
     pub fn details(&self) -> String {
         ATTRIBUTES
             .iter()
@@ -206,51 +155,30 @@ impl Generated {
             .collect()
     }
 }
-
-fn pick(list: &[&str], random: &mut Random) -> Result<String, String> {
-    let sides = u32::try_from(list.len()).map_err(|e| e.to_string())?;
-    let at = random.die(sides)? as usize - 1;
-    Ok(list[at].to_owned())
-}
-
-/// One part of a generated NPC: its name, or one of its attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Name,
     Attribute(Attribute),
 }
-
-/// An attribute of a generated NPC, in the order a note lists them (`ATTRIBUTES`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Attribute {
     Look,
     Manner,
     Want,
 }
-
 impl Attribute {
     pub const ALL: [Self; 3] = [Self::Look, Self::Manner, Self::Want];
-
-    fn at(self) -> usize {
-        self as usize
-    }
-
-    /// Its label, as the note and the card write it.
     pub fn label(self) -> &'static str {
-        ATTRIBUTES[self.at()]
+        ATTRIBUTES[self as usize]
     }
 }
-
 impl Part {
-    /// Every part, in the order a roll makes them.
     pub const ALL: [Self; 4] = [
         Self::Name,
         Self::Attribute(Attribute::Look),
         Self::Attribute(Attribute::Manner),
         Self::Attribute(Attribute::Want),
     ];
-
-    /// Its label on a card (`Name`, `Look`, …).
     pub fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
@@ -258,56 +186,43 @@ impl Part {
         }
     }
 }
-
-/// One part from its table: the campaign's, or the built-in list. The one roll of a part: a
-/// whole NPC and a part's reroll both use it.
-fn roll_part(tables: &Tables, part: Part, random: &mut Random) -> Result<String, String> {
-    let (table, list) = match part {
-        Part::Name => (tables.name.as_ref(), NAMES),
-        Part::Attribute(attribute) => (
-            tables.attributes[attribute.at()].as_ref(),
-            [LOOKS, MANNERS, WANTS][attribute.at()],
-        ),
-    };
-    match table {
-        Some(table) => table.roll(random),
-        None => pick(list, random),
+impl Generated {
+    fn reroll(&mut self, part: Part, tables: &Tables, random: &mut Random) -> Result<(), String> {
+        let (at, field) = match part {
+            Part::Name => (0, &mut self.name),
+            Part::Attribute(a) => (1 + a as usize, &mut self.attributes[a as usize]),
+        };
+        *field = if let Some(table) = &tables.parts[at] {
+            table.roll(None)?.draw(random)?.1
+        } else {
+            let list = [NAMES, LOOKS, MANNERS, WANTS][at];
+            list[random.die(list.len() as u32)? as usize - 1].into()
+        };
+        Ok(())
     }
 }
-
 pub fn generate(tables: &Tables, random: &mut Random) -> Result<Generated, String> {
-    let mut npc = Generated {
-        name: String::new(),
-        attributes: Default::default(),
-    };
+    let mut npc = Generated::default();
     for part in Part::ALL {
-        npc.apply(Move::Reroll(part), tables, random)?;
+        npc.reroll(part, tables, random)?
     }
     Ok(npc)
 }
-
 #[derive(Clone, Copy)]
 pub enum Reroll {
     All,
     Part(Part),
 }
-
-/// The editor holds just the NPC. World and Lookup also show the table facts.
 pub trait Card: Clone {
     fn npc_mut(&mut self) -> &mut Generated;
     fn set_tables(&mut self, tables: Tables);
 }
-
 impl Card for Generated {
     fn npc_mut(&mut self) -> &mut Generated {
         self
     }
-
     fn set_tables(&mut self, _: Tables) {}
 }
-
-/// The NPC on one open card. Only the current draft goes into recovery.
-/// A successful reroll replaces the card and its Undo together. A manual edit ends Undo.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(transparent)]
 pub struct OpenCard<T> {
@@ -315,7 +230,6 @@ pub struct OpenCard<T> {
     #[serde(skip)]
     before: Option<Box<T>>,
 }
-
 impl<T: Card> OpenCard<T> {
     pub fn new(current: T) -> Self {
         Self {
@@ -323,32 +237,25 @@ impl<T: Card> OpenCard<T> {
             before: None,
         }
     }
-
     pub fn current(&self) -> &T {
         &self.current
     }
-
-    /// Change hosts without separating a roll from its Undo.
     pub fn map<U>(self, convert: impl Fn(T) -> U) -> OpenCard<U> {
         OpenCard {
             current: convert(self.current),
             before: self.before.map(|prior| Box::new(convert(*prior))),
         }
     }
-
     pub fn into_current(self) -> T {
         self.current
     }
-
     pub fn edit(&mut self) -> &mut T {
         self.before = None;
         &mut self.current
     }
-
     pub fn reroll(&mut self, action: Reroll, tables: Tables) -> Result<(), String> {
         self.reroll_with(action, tables, &mut fresh())
     }
-
     fn reroll_with(
         &mut self,
         action: Reroll,
@@ -358,17 +265,15 @@ impl<T: Card> OpenCard<T> {
         let mut next = self.current.clone();
         match action {
             Reroll::All => *next.npc_mut() = generate(&tables, random)?,
-            Reroll::Part(part) => next.npc_mut().apply(Move::Reroll(part), &tables, random)?,
+            Reroll::Part(part) => next.npc_mut().reroll(part, &tables, random)?,
         }
         next.set_tables(tables);
         self.before = Some(Box::new(std::mem::replace(&mut self.current, next)));
         Ok(())
     }
-
     pub fn can_undo(&self) -> bool {
         self.before.is_some()
     }
-
     pub fn undo(&mut self) -> bool {
         let Some(before) = self.before.take() else {
             return false;
@@ -376,77 +281,32 @@ impl<T: Card> OpenCard<T> {
         self.current = *before;
         true
     }
-
-    /// The note editor can keep its draft after the card closes.
     pub fn close(&mut self) {
         self.before = None;
     }
 }
-
-/// A move on a generated NPC before it is saved: one part rolled again, or the DM's own name.
-/// The other parts stay as they are.
-#[derive(Clone, Debug, PartialEq)]
-enum Move {
-    Reroll(Part),
-    Rename(String),
-    Edit(Attribute, String),
-}
-
 impl Generated {
-    /// A part's words.
     pub fn part(&self, part: Part) -> &str {
         match part {
             Part::Name => &self.name,
-            Part::Attribute(attribute) => &self.attributes[attribute.at()],
+            Part::Attribute(attribute) => &self.attributes[attribute as usize],
         }
     }
-
-    /// The one function that changes a generated NPC: a move changes its own part and no
-    /// other. A failed roll changes nothing.
-    fn apply(&mut self, mv: Move, tables: &Tables, random: &mut Random) -> Result<(), String> {
-        let (part, words) = match mv {
-            Move::Reroll(part) => (part, roll_part(tables, part, random)?),
-            Move::Rename(words) => (Part::Name, words),
-            Move::Edit(attribute, words) => (Part::Attribute(attribute), words),
-        };
-        match part {
-            Part::Name => self.name = words,
-            Part::Attribute(attribute) => self.attributes[attribute.at()] = words,
-        }
-        Ok(())
-    }
-
-    /// Edit only the named attribute, leaving the other rolls in place.
     pub fn edit_attribute(&mut self, index: usize, words: &str) {
-        if let Some(&attribute) = Attribute::ALL.get(index) {
-            let _ = self.apply(
-                Move::Edit(attribute, words.to_owned()),
-                &Tables::default(),
-                &mut Random::controlled([]),
-            );
+        if let Some(part) = self.attributes.get_mut(index) {
+            words.clone_into(part)
         }
     }
-
-    /// The DM's own name (`Move::Rename`), which rolls nothing.
     pub fn rename(&mut self, words: &str) {
-        let _ = self.apply(
-            Move::Rename(words.to_owned()),
-            &Tables::default(),
-            &mut Random::controlled([]),
-        );
+        words.clone_into(&mut self.name)
     }
 }
-
-/// Dice of their own for each roll outside a run.
 fn fresh() -> Random {
     Random::seeded(crate::hermetic::new_uuid().as_u128() as u64)
 }
-
-/// Fresh dice each time, as a roll with no run open uses.
 pub fn roll(tables: &Tables) -> Result<Generated, String> {
     generate(tables, &mut fresh())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,7 +342,7 @@ mod tests {
         for part in Part::ALL {
             let mut again = npc.clone();
             again
-                .apply(Move::Reroll(part), &tables, &mut Random::controlled([2]))
+                .reroll(part, &tables, &mut Random::controlled([2]))
                 .unwrap();
             for other in Part::ALL {
                 if other == part {
@@ -493,13 +353,7 @@ mod tests {
             }
         }
         let mut renamed = npc.clone();
-        renamed
-            .apply(
-                Move::Rename("Orla Venn".to_owned()),
-                &tables,
-                &mut Random::controlled([]),
-            )
-            .unwrap();
+        renamed.rename("Orla Venn");
         assert_eq!(renamed.name, "Orla Venn");
         assert_eq!(renamed.attributes, npc.attributes);
 
@@ -515,10 +369,9 @@ mod tests {
             "recovery stores just the current NPC, without Undo"
         );
         let mut broken = tables.clone();
-        broken.name = Some(Table {
-            dice: "1d2".into(),
-            rows: Vec::new(),
-        });
+        let mut table=crate::roll_table::tables_in([("test","<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Tally |\n")]).pop().unwrap();
+        table.rows.clear();
+        broken.parts[0] = Some(table);
         assert!(
             card.reroll_with(name, broken, &mut Random::controlled([1]))
                 .is_err()
@@ -558,7 +411,7 @@ mod tests {
                 .message
                 .contains("Names.md: The name table stops at 1, but 1d6 rolls up to 6.")
         );
-        assert_eq!(tables.problems[0].marker, NAME_KEY);
+        assert_eq!(tables.problems[0].marker, "npc-name");
         let npc = generate(&tables, &mut Random::seeded(3)).unwrap();
         assert!(NAMES.contains(&npc.name.as_str()));
     }

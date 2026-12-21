@@ -542,7 +542,7 @@ impl Rules<'_> {
         Ok(notes)
     }
 }
-fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
+pub(super) fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
     choices
         .as_object()
         .into_iter()
@@ -555,13 +555,19 @@ fn choice_options<'a>(
     choice: &'a Value,
     definitions: &'a [Value],
 ) -> impl Iterator<Item = &'a Value> {
+    list(&choice["options"])
+        .iter()
+        .chain(defined_options(choice, definitions))
+}
+pub(super) fn defined_options<'a>(
+    choice: &Value,
+    definitions: &'a [Value],
+) -> impl Iterator<Item = &'a Value> + use<'a> {
     let scope = format!("{}-{}", choice["componentTypeId"], choice["type"]);
-    list(&choice["options"]).iter().chain(
-        definitions
-            .iter()
-            .filter(move |definition| definition["id"] == scope)
-            .flat_map(|definition| list(&definition["options"])),
-    )
+    definitions
+        .iter()
+        .filter(move |definition| definition["id"] == scope)
+        .flat_map(|definition| list(&definition["options"]))
 }
 
 fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
