@@ -18,8 +18,8 @@ use gpui::{
     div,
 };
 
-/// The newest result, under a refusal that came after it, then the older ones under one closed
-/// section.
+/// The refusal of the last act if it did nothing, the newest result, then the older ones under
+/// one closed section.
 pub fn acts<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -31,11 +31,10 @@ pub fn acts<'a, W: 'static>(
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
+        let refusal = Acts::is_refusal(act);
         let (tone, words) = match &act.refused {
-            Some(why) => (
-                Tone::Warning,
-                format!("{why} {}", act.words).trim().to_owned(),
-            ),
+            _ if refusal => (Tone::Warning, act.words.clone()),
+            Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
             None if act.undo.is_some() => (Tone::Success, act.words.clone()),
             None => (Tone::Info, act.words.clone()),
         };
@@ -55,7 +54,6 @@ pub fn acts<'a, W: 'static>(
                     .on_click(super::clicked(cx, move |root| run(world(root)))),
             );
         }
-        let refusal = act.undo.is_none() && act.refused.is_some();
         let line = message
             .dismiss(
                 IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
@@ -65,9 +63,9 @@ pub fn acts<'a, W: 'static>(
             .into_any_element();
         (refusal, line)
     });
-    // A refusal at the top does not hide the result under it.
     let mut shown = Vec::new();
-    while let Some((refusal, line)) = lines.next() {
+    // A refusal does not hide the result under it.
+    for (refusal, line) in lines.by_ref() {
         shown.push(line);
         if !refusal {
             break;
@@ -101,6 +99,7 @@ pub struct SaveBar {
     key: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
+    on_cancel: Option<OnClick>,
 }
 
 impl SaveBar {
@@ -119,6 +118,7 @@ impl SaveBar {
             key: true,
             on_save: None,
             on_discard: None,
+            on_cancel: None,
         }
     }
 
@@ -143,6 +143,15 @@ impl SaveBar {
         self.on_discard = Some(std::rc::Rc::new(handler));
         self
     }
+
+    /// Close a form that has nothing to discard.
+    pub fn on_cancel(
+        mut self,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_cancel = Some(std::rc::Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for SaveBar {
@@ -162,6 +171,10 @@ impl RenderOnce for SaveBar {
                 Button::quiet(part("discard"), label)
                     .on_click(move |event, window, cx| on_discard(event, window, cx))
             });
+        let cancel = self.on_cancel.filter(|_| discard.is_none()).map(|click| {
+            Button::quiet(part("cancel"), "Cancel")
+                .on_click(move |event, window, cx| click(event, window, cx))
+        });
         super::v_flex()
             .child(
                 super::h_flex()
@@ -170,6 +183,7 @@ impl RenderOnce for SaveBar {
                     .py(XS)
                     .child(super::status(&self.word))
                     .children(discard)
+                    .children(cancel)
                     .child(div().flex_1())
                     .child(save),
             )

@@ -380,7 +380,8 @@ fn footer(
 
 fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let jump = root.pages.trackers.jump.take();
-    let focus_field = root.app.trackers.take_focus_asking(&HERE);
+    let readable = root.app.trackers.fault().is_none();
+    let focus_field = readable && root.app.trackers.take_focus_asking(&HERE);
     let back = root.app.lookup.take_tracker_focus();
     let trackers = &root.app.trackers;
     if let Some(fault) = trackers.fault() {

@@ -211,6 +211,7 @@ impl Trackers {
     pub fn delete(&mut self, shown: &Deletion) {
         let Deletion { note, name, .. } = shown;
         let mut placed = Vec::new();
+        self.deleted_in = Some(*note);
         let done = self.commit(|rules, ledger, today| {
             let op = removal(rules, today, ledger, &shown.entries)?;
             let old = &ledger.changes;
@@ -224,7 +225,7 @@ impl Trackers {
         });
         if let Err(why) = done {
             let words = format!("“{name}” was not deleted. {why}");
-            return self.deleted.refuse(note, words);
+            return self.deleted.refuse(words);
         }
         let mut words = format!("Deleted “{name}”.");
         if let Some(related) = &shown.related {

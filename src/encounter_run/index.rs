@@ -467,7 +467,7 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
     let rows = listed.runs;
     let live = run.live_info();
     let before = splat_session_records::saved_runs::rows_walked();
-    let current = splat_session_records::saved_runs::RunsNow::new(live, &rows).as_they_stand();
+    let current = rows.with_open(live);
     assert_eq!(
         splat_session_records::saved_runs::rows_walked(),
         before,

@@ -283,12 +283,15 @@ pub(crate) fn results(
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let trackers = &root.app.trackers;
-    let note = note.to_string();
+    let (here, note) = (trackers.deleted_in == Some(note), note.to_string());
     let acts = trackers.deleted.newest_first();
     kit::acts(
         "tracker-history-acts",
         scope,
-        acts.filter(|act| act.object.starts_with(&note)),
+        acts.filter(|act| match crate::design::Acts::is_refusal(act) {
+            true => here,
+            false => act.object.starts_with(&note),
+        }),
         cx,
         |root| &mut root.app.trackers,
         |trackers| &mut trackers.deleted,

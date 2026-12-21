@@ -23,7 +23,6 @@ use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, 
 
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 /// The object of the last act that did nothing.
-const REFUSED: &str = "refused";
 
 /// The part of the Timeline that says which day it is.
 pub struct Clock<'a> {
@@ -143,11 +142,14 @@ pub struct Trackers {
     pub acts: Acts<Trackers>,
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
+    /// The house rule note of the last deletion: a refusal shows there.
+    pub deleted_in: Option<Uuid>,
     /// The results of the campaigns that were open before.
     shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
     /// The view of the last press.
     pub pressed_in: AskedIn,
-    asking: Option<Asking>,
+    /// The open number field.
+    pub asking: Option<Asking>,
     focus_asking: bool,
     unticked: HashSet<Tick>,
     rolls: HashMap<RollKey, String>,
@@ -385,8 +387,6 @@ impl Trackers {
                 self.ledger = ledger;
                 self.unreadable = None;
                 self.settle();
-                self.acts.changed(REFUSED);
-                self.deleted.changed(REFUSED);
                 return Ok(op);
             }
             Err(Fault::NotRead(error)) => format!("{} cannot be read: {error}", ledger::FILE),
@@ -412,7 +412,7 @@ impl Trackers {
             Ok(_) => return true,
             Err(why) => {
                 let words = format!("Nothing was recorded for {name}. {why}");
-                self.acts.refuse(REFUSED, words);
+                self.acts.refuse(words);
                 return false;
             }
         };
@@ -552,6 +552,7 @@ impl Trackers {
         };
         if !done {
             asking.invalid = amount.is_none();
+            self.focus_asking = true;
             self.asking = Some(asking);
         }
     }

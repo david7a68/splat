@@ -5259,7 +5259,7 @@ impl Encounters {
     /// The saved runs as they stand, with their index, for the Session plan and the Timeline:
     /// each holds it until the saved runs change, and looks runs up in it (issue #1041).
     pub fn saved_runs(&self) -> splat_session_records::saved_runs::SavedRuns {
-        self.runs_now().as_they_stand()
+        self.runs_now()
     }
 
     pub fn saved_party(&self, run: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
@@ -5358,14 +5358,14 @@ impl Encounters {
         self.error.take().map(EditorMessage::into_text)
     }
     /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
-    /// two fights apart (`runs::covers`). A sync can put another fight at the open run's
+    /// two fights apart (`SavedRunInfo::covers`). A sync can put another fight at the open run's
     /// path; that one is not the open fight. The editor's `Back to fight` and its press both
     /// ask this one question.
     pub(super) fn open_run_is(&self, row: &crate::encounter_run::SavedRunInfo) -> bool {
         self.run
             .as_ref()
             .and_then(crate::encounter_run::Run::live_info)
-            .is_some_and(|open| runs::covers(&open, row))
+            .is_some_and(|open| open.covers(row))
     }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
@@ -5477,7 +5477,7 @@ impl Encounters {
         if self.has_run() {
             return None;
         }
-        self.runs_now().paused()
+        self.snapshot.as_ref()?.runs.paused()
     }
     /// How many runs as they stand are unfinished, counted when the runs were read.
     pub fn paused_run_count(&self) -> usize {

@@ -1016,9 +1016,10 @@ impl Splat {
         }
         if let Some((event, ticket)) = self.trackers.wants_undo_add.take()
             && self.timeline.undo(&ticket).is_none()
+            && self.timeline.events().iter().any(|other| other.id == event)
         {
             let why = "The event stays in the Timeline, because it changed. Delete it there.";
-            self.trackers.acts.refuse(event, why);
+            self.trackers.acts.refuse(why);
         }
     }
 
