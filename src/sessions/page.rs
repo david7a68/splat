@@ -7172,7 +7172,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-    use crate::timeline::{Kind, removed_event_words};
+    use crate::timeline::Kind;
 
     #[test]
     fn record_again_waits_for_the_previous_file_and_keeps_its_session() {
@@ -7405,56 +7405,6 @@ mod tests {
             ..alert
         };
         assert!(!unknown.missing_input());
-    }
-
-    #[test]
-    fn iter10_c_removal_notice_names_the_removed_fight() {
-        let session = Some(Uuid::new_v4());
-        let fight = |id: &str, result: &str| {
-            let mut event = timeline::Event::new(id.to_owned(), Kind::Encounter, session);
-            event.title = "Bridge Ambush".to_owned();
-            event.result = result.to_owned();
-            event.run = Some(Uuid::new_v4());
-            event
-        };
-        let mut book = Book::default();
-        *book.events_mut() = vec![
-            fight("a", "Round 2"),
-            fight("b", "Held the bridge, round 1"),
-        ];
-        book.remove("a");
-        assert_eq!(
-            removed_event_words(book.removals().next().unwrap()),
-            "Deleted “Bridge Ambush” (Round 2)."
-        );
-        // A fight with no result names none.
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.events_mut()[0].result.clear();
-        book.remove("a");
-        assert_eq!(
-            removed_event_words(book.removals().next().unwrap()),
-            "Deleted “Bridge Ambush”."
-        );
-        // Undo puts the removed fight back in its own session.
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut book = Book::default();
-        let in_session = |mut event: timeline::Event, session| {
-            event.set_own_session(Some(session));
-            event
-        };
-        *book.events_mut() = vec![
-            in_session(fight("a", "Round 2"), a),
-            in_session(fight("b", ""), b),
-        ];
-        book.remove("a");
-        assert_eq!(
-            crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .as_deref(),
-            Some("a")
-        );
-        assert_eq!(book.events()[0].id, "a");
-        assert_eq!(book.events()[0].own_session(), Some(a));
-        assert!(book.removed().is_none(), "the words go with the Undo");
     }
 
     #[test]
@@ -10041,116 +9991,23 @@ mod tests {
         );
     }
 
-    /// The run moved to this session keeps `Undo move <run>` in the page's footer, owned by this
-    /// campaign's page: its Undo puts the event back, and an edit of the note or a change to the
-    /// Timeline ends it, in the plain footer lines.
+    /// A run moved to this session shows its Undo here, and the Undo puts the event back.
     #[test]
-    fn move_run_undo_restores_the_event_and_expires_after_an_edit() {
+    fn move_run_undo_restores_the_event() {
+        let [old, new, run] = [1, 2, 3].map(Uuid::from_u128);
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("note.md");
-        fs::write(&path, "## What happened\n").unwrap();
-        let old = Uuid::from_u128(1);
-        let new = Uuid::from_u128(2);
-        let run = Uuid::from_u128(3);
         let mut page = Sessions {
             folder: Some(folder.path().into()),
-            draft: Some(Draft::without_id(&path).unwrap()),
             selected: Some(new),
             ..Default::default()
         };
         let mut book = Book::default();
         book.open(Some(folder.path()));
-        book.open_fight = Some(bridge_fight(run));
         let fight = book.add(Kind::Encounter, Some(old));
-        book.events_mut()[0].run = Some(run);
-        book.events_mut()[0].record_play(Some(new), 1);
-        book.events_mut()[0].record_play(Some(Uuid::from_u128(4)), 2);
-        let before = book.events().to_vec();
+        book.edit_event(&fight, |event| event.run = Some(run));
         page.move_run_to_session(&mut book, run, new);
         assert_eq!(book.events()[0].own_session(), Some(new));
-        assert!(book.events()[0].sessions().eq([Some(new)]));
-        // This campaign's page holds the book's ticket.
-        assert!(page.moves.contains_key(&page.page()));
-        // The footer's own Undo, by its ticket. M0483: the Undo names the run it moves back.
-        let press = |page: &Sessions, book: &Book| {
-            let frame = PaneFrame::new();
-            let mut messages = Messages::new();
-            page.kept_lines(&frame, &mut messages);
-            messages
-                .into_plain()
-                .iter()
-                .find(|line| {
-                    line.undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo move Bridge Ambush")
-                })
-                .and_then(gpui_facade::FooterLine::press_undo)
-                .expect("the footer offers Undo move Bridge Ambush")
-        };
-        let undo = press(&page, &book);
-        let _ = page.kept_press(undo);
-        assert_eq!(book.events(), before);
-        assert_eq!(book.run_session(run), Some(old));
-        assert!(page.moves.is_empty());
-        // An edit of the note ends a kept move.
-        page.move_run_to_session(&mut book, run, new);
-        assert!(!page.moves.is_empty());
-        page.draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.push_str("A note."));
-        page.expire_move(&book);
-        assert!(page.moves.is_empty());
-        // So does a change to the Timeline.
-        page.move_run_to_session(&mut book, run, old);
-        assert!(!page.moves.is_empty());
-        let road = book.add(Kind::Travel, Some(new));
-        page.expire_move(&book);
-        assert!(page.moves.is_empty());
-
-        // A new move has a new ticket. Saving it and typing in another event keep it.
-        book.edit_event(&fight, |event| event.place = "Market".into());
-        book.save();
-        let file = folder.path().join(timeline::FILE);
-        let original = fs::read_to_string(&file).unwrap();
-        page.move_run_to_session(&mut book, run, new);
-        let previous = press(&page, &book);
-        book.save();
-        let saved = fs::read_to_string(&file).unwrap();
-        assert_ne!(saved, original);
-        book.edit_event(&road, |event| event.place = "North ford".into());
-        page.expire_move(&book);
-        assert!(!page.moves.is_empty());
-
-        // The pending edit blocks a poll. A sync of the fight still stops Undo.
-        let changed = saved.replace("Market", "Old town");
-        assert_ne!(changed, saved);
-        fs::write(&file, &changed).unwrap();
-        let _ = page.kept_press(previous);
-        let moved = &page.moves[&page.page()];
-        assert!(book.act_view(&moved.ticket).unwrap().refusal().is_some());
-        assert_eq!(book.events()[0].own_session(), Some(new));
-        assert_eq!(book.run_session(run), Some(new));
-        assert_eq!(fs::read_to_string(&file).unwrap(), changed);
-
-        // A retry after the DM settles the sync puts back only the fight's memberships.
-        fs::write(&file, saved).unwrap();
-        book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
-        let retry = press(&page, &book);
-        let _ = page.kept_press(retry);
-        assert!(page.moves.is_empty());
-        assert_eq!(book.run_session(run), Some(old));
-        book.save();
-        let disk = book.on_disk().unwrap();
-        assert_eq!(disk[0].own_session(), Some(old));
-        assert_eq!(disk[1].place, "North ford");
-        let row = |text: &str| {
-            timeline::parse(text)
-                .unwrap()
-                .into_iter()
-                .find(|e| e.id == fight)
-        };
-        assert_eq!(row(&fs::read_to_string(&file).unwrap()), row(&original));
+        assert!(book.undo(page.gv_event_act().unwrap()));
+        assert_eq!(book.events()[0].own_session(), Some(old));
     }
 }

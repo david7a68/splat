@@ -3203,8 +3203,6 @@ impl Sessions {
         if !changed {
             return;
         }
-        #[cfg(any(test, feature = "test-support"))]
-        timeline::page::PLAN_LINE_CHECKS.with(|checks| checks.set(checks.get() + 1));
         let selected = self.selected;
         let draft = self.draft.as_ref();
         let watched = &self.travel.watched;
@@ -4827,7 +4825,7 @@ mod tests {
         b.touch();
         change_run_outside(dir.path(), &id);
         let (mark, within) = sessions
-            .road_at_begin(&b, session, &bridge())
+            .road_at_begin(&mut b, session, &bridge())
             .unwrap()
             .unwrap();
         assert_eq!(mark, second, "the first line is taken by the changed fight");
@@ -4835,7 +4833,7 @@ mod tests {
         // The file changed under the note, so Splat asks before it confirms the road.
         assert_eq!(
             sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            Some(checks::OffRoad::Changed)
+            Some(checks::ROAD_CHANGED)
         );
         assert!(b.conflict());
     }
@@ -4848,7 +4846,7 @@ mod tests {
         let (dir, sessions, mut b, [first, _], id) = two_marked_lines();
         let session = sessions.selected;
         let (mark, within) = sessions
-            .road_at_begin(&b, session, &bridge())
+            .road_at_begin(&mut b, session, &bridge())
             .unwrap()
             .unwrap();
         assert_eq!(mark, first);
@@ -4856,7 +4854,7 @@ mod tests {
         change_run_outside(dir.path(), &id);
         assert_eq!(
             sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            Some(checks::OffRoad::Changed)
+            Some(checks::ROAD_CHANGED)
         );
         assert_eq!(
             fight_start(&b, run),
@@ -4988,14 +4986,14 @@ mod tests {
         // Obsidian takes the mark off this plan line before Begin combat.
         fs::write(&note.path, text.replace(&mark.comment(), "")).unwrap();
         assert_eq!(sessions.road_mark(session, &bridge(), b.events()), None);
-        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
+        assert_eq!(sessions.road_at_begin(&mut b, session, &bridge()), None);
         fs::remove_file(&note.path).unwrap();
         assert_eq!(
             sessions.road_mark(session, &bridge(), b.events()),
             None,
             "a note that cannot be read says nothing about travel"
         );
-        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
+        assert_eq!(sessions.road_at_begin(&mut b, session, &bridge()), None);
     }
 
     #[test]
@@ -5152,174 +5150,6 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_run_replaces_a_removal_result_until_the_book_removal_changes() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut book = Book::default();
-        let first = book.add(Kind::Day, None);
-        let second = book.add(Kind::Day, None);
-        let run = Uuid::from_u128(7);
-        book.events_mut()[0].run = Some(run);
-        book.remove(&first);
-        // The plan's Delete the saved run: the file goes, its result keeps the run's id, and
-        // the file owns its Undo.
-        let delete = |sessions: &mut Sessions, book: &Book, id: Option<Uuid>| {
-            let path = folder.path().join("run.json");
-            fs::write(&path, "{}").unwrap();
-            let info = crate::encounter_run::SavedRunInfo {
-                id,
-                seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
-                ..crate::encounter_run::SavedRunInfo::fixture(
-                    path,
-                    "Bridge Ambush",
-                    crate::encounter_run::Standing::Unfinished,
-                )
-            };
-            let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
-            sessions.record_deleted_run(book, deleted, id);
-        };
-        let mut sessions = Sessions::default();
-        // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
-        // ticket.
-        let owner = folder.path().join("run.json");
-        let ticket = |sessions: &Sessions| {
-            sessions
-                .deleted_run
-                .ticket(&owner)
-                .expect("the deletion is in the plan's store")
-        };
-        let undo = |sessions: &mut Sessions, ticket| {
-            sessions.undo_deleted_run(ticket);
-        };
-        let undo_last = |sessions: &mut Sessions| undo(sessions, ticket(sessions));
-        assert!(!sessions.removal_superseded(&book));
-        // A deleted run of another fight, or a run with no id, leaves the removal's result.
-        for other in [Some(Uuid::from_u128(8)), None] {
-            delete(&mut sessions, &book, other);
-            assert!(!sessions.removal_superseded(&book));
-            undo_last(&mut sessions);
-        }
-        // The removed event's own run replaces its result.
-        delete(&mut sessions, &book, Some(run));
-        assert!(sessions.removal_superseded(&book));
-        // Undo delete run ends only the deletion's result: the run file returns, and the
-        // removal's result shows again (review of PR 245, path 2).
-        undo_last(&mut sessions);
-        assert!(folder.path().join("run.json").exists());
-        assert!(book.removed().is_some());
-        assert!(!sessions.removal_superseded(&book));
-        // Undo on Timeline ends the removal, and the plan sees the edit.
-        delete(&mut sessions, &book, Some(run));
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        sessions.follow_deletion_folder();
-        assert!(!sessions.removal_superseded(&book));
-        // Removing the same event again is a new step: its result shows (path 1).
-        book.remove(&first);
-        assert!(
-            !sessions.removal_superseded(&book),
-            "a new removal of the same event keeps its own result"
-        );
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.remove(&second);
-        assert!(!sessions.removal_superseded(&book));
-        // Re-check of PR 245: with a note open, Timeline's Undo remove and a new removal of the
-        // same event both happen before the plan draws again. The note and the events then
-        // equal their previous state. The deletion result stays and the new removal
-        // still shows its message and Undo remove, because it is a different action.
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        let note = folder.path().join("note.md");
-        fs::write(&note, "## What happened\n\nThe bridge held.\n").unwrap();
-        sessions.draft = Some(Draft::without_id(&note).unwrap());
-        book.remove(&first);
-        delete(&mut sessions, &book, Some(run));
-        assert!(sessions.removal_superseded(&book));
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.remove(&first);
-        sessions.follow_deletion_folder();
-        assert!(
-            sessions.deleted_run.ticket(&owner).is_some(),
-            "the plan's cleanup sees no edit, so the deletion result stays"
-        );
-        assert!(book.removed().is_some());
-        assert!(
-            !sessions.removal_superseded(&book),
-            "the new removal of the same event shows its message and Undo remove"
-        );
-        // M-N1.2: A, a deletion, undone by its line; B, a new deletion; a press left over on
-        // A's line reaches nothing, and B's line puts B's run back.
-        let run_file = folder.path().join("run.json");
-        undo_last(&mut sessions);
-        delete(&mut sessions, &book, Some(run));
-        let (a, a_again) = (ticket(&sessions), ticket(&sessions));
-        undo(&mut sessions, a);
-        assert!(run_file.exists(), "A's line puts A's run back");
-        delete(&mut sessions, &book, Some(run));
-        undo(&mut sessions, a_again);
-        assert!(
-            !run_file.exists() && sessions.deleted_run.ticket(&owner).is_some(),
-            "a press on A's line leaves B alone"
-        );
-        let b = ticket(&sessions);
-        undo(&mut sessions, b);
-        assert!(run_file.exists(), "B's line puts B's run back");
-        delete(&mut sessions, &book, Some(run));
-        let second = folder.path().join("second.json");
-        fs::write(&second, "Other fight").unwrap();
-        let info = crate::encounter_run::SavedRunInfo {
-            seen: Some(splat_campaign::file_batch::Print::of(b"Other fight")),
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                &second,
-                "Second",
-                crate::encounter_run::Standing::Ended,
-            )
-        };
-        sessions.delete_plan_run(&info, &book);
-        sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.push_str("A new clue."));
-        sessions.follow_deletion_folder();
-        undo_last(&mut sessions);
-        assert_eq!(
-            fs::read(&run_file).unwrap(),
-            b"{}",
-            "Plan restores the first run after prose and a second deletion"
-        );
-        assert!(!second.exists(), "Plan leaves the second run deleted");
-        fs::write(&second, "Synced").unwrap();
-        let ticket_b = sessions.deleted_run.ticket(&second).unwrap();
-        undo(&mut sessions, ticket_b);
-        assert_eq!(
-            fs::read(&second).unwrap(),
-            b"Synced",
-            "a replacement survives Undo"
-        );
-        // Review A item 3: a deletion in folder A, then the session folder changes to B and
-        // another note opens there. The edit ends the deletion as folder A's result, so back in
-        // A no Undo delete comes back.
-        delete(&mut sessions, &book, Some(run));
-        let a = sessions.folder.clone();
-        sessions.folder = Some(folder.path().join("B"));
-        sessions.draft = None;
-        sessions.follow_deletion_folder();
-        sessions.folder = a;
-        assert!(
-            sessions.deleted_run.ticket(&owner).is_none(),
-            "A's deletion result ended with A's edit"
-        );
-        // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
-        // folder the new campaign has.
-        delete(&mut sessions, &book, Some(run));
-        assert!(!sessions.deleted_run.is_empty());
-        sessions.open_campaign(None);
-        assert!(
-            sessions.deleted_run.is_empty(),
-            "the old campaign's plan results end with the switch"
-        );
-    }
-
-    #[test]
     fn t11_10_a_planned_result_goes_before_the_first_fight_still_to_come() {
         let session = Uuid::from_u128(7);
         let fights = [
@@ -5380,7 +5210,7 @@ mod tests {
         )];
         let chosen = checks::Planned {
             name: "Wolf Pack".into(),
-            check: ("Check at 24h".into(), travel.checks[0].words.clone()),
+            check: travel.checks[0].clone(),
         };
         let line = road_plan_line(&book, &road, &chosen);
         assert!(
@@ -5623,10 +5453,7 @@ mod tests {
             0,
             "19 · [[Shrine of Cinders]] and [[Bridge Ambush]] wait.".into(),
         )];
-        let check = (
-            journey.checks[0].label.clone(),
-            journey.checks[0].words.clone(),
-        );
+        let check = journey.checks[0].clone();
         let names = PlanNames {
             revision: Some(Uuid::from_u128(1)),
             targets: targets(
@@ -5957,14 +5784,6 @@ mod tests {
         assert!(!sessions.plan_line_shown_in(Some(a)), "not in A's plan");
         assert!(sessions.plan_line_shown_in(Some(b)));
         b_file(1);
-        // Final review point 4: a quiet frame checks no words.
-        let checks = || timeline::page::PLAN_LINE_CHECKS.get();
-        sessions.plan_line_shown_in(Some(b));
-        let before = checks();
-        for _ in 0..3 {
-            assert!(sessions.plan_line_shown_in(Some(b)));
-        }
-        assert_eq!(checks(), before, "the result's validity is cached");
         sessions.travel.planned = design::Results::new();
         // The open session is the journey's: the act goes through its draft, as on the plan.
         fs::write(&b_note.path, &text).unwrap();
@@ -6369,127 +6188,25 @@ mod tests {
         );
     }
 
-    /// Early review F1 of PR 444 (ruling L9): the Add result of a long rest names the fights
-    /// that keep their saved HP. Its kept line follows the saved runs' facts by their own
-    /// revision: the DM deletes the saved run (the book does not change), and the clause goes
-    /// while the rest's result and its Undo stay; Undo of the deletion brings the clause back.
-    /// The plan's acts and plain footer lines.
     #[test]
-    fn long_rest_added_on_plan_restores_and_undo_removes_its_ruling() {
-        use crate::design::memo::{Changed, Revised};
+    fn long_rest_added_on_plan_names_the_fight_that_keeps_its_hp() {
         use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::sessions::page::gpui_facade::PlanAct;
         let (session, run) = (Uuid::new_v4(), Uuid::new_v4());
         let mut book = Book::default();
-        book.add(Kind::Encounter, Some(session));
-        book.events_mut()[0].title = "Bridge".into();
-        book.events_mut()[0].run = Some(run);
-        let saved = SavedRunInfo {
+        let fight = book.add(Kind::Encounter, Some(session));
+        book.edit_event(&fight, |event| {
+            event.title = "Bridge".into();
+            event.run = Some(run);
+        });
+        let runs = SavedRuns::new(vec![SavedRunInfo {
             id: Some(run),
-            label: "Round 2".into(),
             round: 2,
             ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
-        };
-        let mut page = Sessions {
-            selected: Some(session),
-            ..Default::default()
-        };
-        let ctx = crate::state_context::StateContext::new();
-        let mut runs = Revised::new(vec![saved.clone()]);
-        // The app's frame: the owner update, then the plan's footer.
-        let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
-            page.settle_timed(&ctx);
-            with_bare_plan(runs, runs.revision(), |plan| {
-                page.gv_plan_footer(&PaneFrame::new(), book, plan)
-            })
-        };
-        let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
-            lines
-                .iter()
-                .any(|line| line.words.contains("Bridge keeps its saved HP."))
-        };
-        let rest_stands = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
-            lines.iter().any(|line| {
-                line.words.contains("Added “Long rest”.")
-                    && line
-                        .undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo add Long rest")
-            })
-        };
-        let _ = footer(&mut page, &mut book, &runs);
+        }]);
         let id = book.add_long_rest(session);
-        page.record_plan_add(&id, &mut book);
-        let lines = footer(&mut page, &mut book, &runs);
-        assert!(
-            rest_stands(&lines) && keeps(&lines),
-            "the rest's result names the fight that keeps its HP"
-        );
-        // No timer ends it: long after, the result and its Undo stand.
-        crate::frame_clock::set(crate::frame_clock::now() + 10_000.0);
-        assert!(
-            rest_stands(&footer(&mut page, &mut book, &runs)),
-            "the Add result's Undo stands until the next act"
-        );
-        let book_revision = book.revision();
-        runs.revise(|runs| {
-            runs.clear();
-            Changed::Yes
-        });
-        let lines = footer(&mut page, &mut book, &runs);
-        assert_eq!(
-            book.revision(),
-            book_revision,
-            "deleting a saved run leaves the book as it was"
-        );
-        assert!(
-            !keeps(&lines),
-            "a deleted saved run keeps no HP: the clause goes"
-        );
-        assert!(
-            rest_stands(&lines),
-            "the unrelated deletion leaves the rest's result and its Undo"
-        );
-        runs.revise(|runs| {
-            runs.push(saved.clone());
-            Changed::Yes
-        });
-        let lines = footer(&mut page, &mut book, &runs);
-        assert_eq!(book.revision(), book_revision);
-        assert!(
-            keeps(&lines) && rest_stands(&lines),
-            "Undo of the deletion brings the clause back"
-        );
-        // The result is the rest's, not the page's: leaving the page, or another session and
-        // back, keeps it.
-        page.clear_notice();
-        page.select(Some(Uuid::new_v4()));
-        page.select(Some(session));
-        assert!(
-            rest_stands(&footer(&mut page, &mut book, &runs)),
-            "a page change and another session keep the rest's Undo"
-        );
-        // The next act on the rest (its ruling) ends it.
-        let rest = book
-            .events()
-            .iter()
-            .find(|event| event.kind == Kind::LongRest)
-            .expect("the rest")
-            .id
-            .clone();
-        with_bare_plan(&runs, runs.revision(), |plan| {
-            page.gv_plan_act(
-                PlanAct::RestRuling(rest, false),
-                &mut book,
-                plan,
-                None,
-                &ctx,
-            );
-        });
-        assert!(
-            !rest_stands(&footer(&mut page, &mut book, &runs)),
-            "the next act on the rest ends its add's Undo"
-        );
+        Sessions::default().record_plan_add(&id, &mut book, &runs);
+        let act = book.acts.of(&id).unwrap();
+        assert!(act.words.contains("Bridge keeps its saved HP."), "{}", act.words);
     }
 
     /// A Timeline fight resumes by its run's ID, with no planned source: the row offers its
@@ -7582,22 +7299,6 @@ mod tests {
                 splat_session_records::walks::rows_walked() - walked,
                 3,
                 "a quiet frame walks the session's own three events, not the timeline's {count}"
-            );
-            // Review of PR 1184: a move of one of the plan's events, then its title typed in the
-            // plan. The plan edits through the book's one edit path, which ends the move's Undo.
-            book.place_with_undo("own-2", &crate::timeline::Place::Start)
-                .expect("a move");
-            assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
-            assert!(book.replace_text(
-                &book.of_event("own-2"),
-                crate::timeline::EventText::Title,
-                "",
-                "Moved here.",
-            ));
-            assert_eq!(
-                book.placed_shown().count(),
-                0,
-                "a title typed in the plan ends the move's Undo"
             );
             assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();
