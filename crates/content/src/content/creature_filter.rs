@@ -108,8 +108,8 @@ impl Facet {
     }
 }
 
-const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
-const TYPES: [&str; 14] = [
+pub(super) const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
+pub(super) const TYPES: [&str; 14] = [
     "Aberration",
     "Beast",
     "Celestial",
@@ -155,7 +155,7 @@ const DEFENCES: [&str; 27] = [
     "Stunned",
 ];
 
-const RARITIES: [&str; 8] = [
+pub(super) const RARITIES: [&str; 8] = [
     "Common",
     "Uncommon",
     "Rare",
@@ -217,9 +217,9 @@ impl Facets {
         let size = text("size_options_text").or(text("size")).unwrap_or("");
         // `Large Swarm of Tiny Beasts` is a Large creature.
         let size = size.split(" Swarm").next().unwrap_or(size);
-        facets.add_known(Facet::Size, size, &SIZES);
+        facets.add_words(Facet::Size, size, &SIZES);
         let kind = text("type_options_text").or(text("type")).unwrap_or("");
-        facets.add_known(Facet::Type, kind.split(" (").next().unwrap_or(kind), &TYPES);
+        facets.add_words(Facet::Type, kind.split(" (").next().unwrap_or(kind), &TYPES);
         for tags in [text("tags_text"), kind.split_once(" (").map(|(_, t)| t)]
             .into_iter()
             .flatten()
@@ -288,11 +288,7 @@ impl Facets {
     }
 
     fn mentions(&self, word: &str) -> bool {
-        self.values
-            .iter()
-            .map(|(_, v)| v)
-            .chain(&self.tags)
-            .any(|v| v.to_lowercase().contains(word))
+        self.texts().any(|v| v.to_lowercase().contains(word))
     }
 
     fn add(&mut self, facet: Facet, value: String) {
@@ -305,17 +301,10 @@ impl Facets {
         self.values.iter().any(|(f, v)| *f == facet && v == value)
     }
 
-    fn add_known(&mut self, facet: Facet, text: &str, known: &[&str]) {
-        self.add_words(facet, text, known);
-    }
-
     fn add_words(&mut self, facet: Facet, text: &str, known: &[&str]) {
-        let words: Vec<String> = text
-            .split(|c: char| !c.is_alphanumeric())
-            .map(str::to_lowercase)
-            .collect();
+        let words = text.split(|c: char| !c.is_alphanumeric());
         for word in known {
-            if words.iter().any(|w| *w == word.to_lowercase()) {
+            if words.clone().any(|w| w.eq_ignore_ascii_case(word)) {
                 self.add(facet, (*word).to_owned());
             }
         }
@@ -530,9 +519,7 @@ impl Filter {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.chosen.values().all(BTreeSet::is_empty)
-            && self.challenge.0.is_none()
-            && self.challenge.1.is_none()
+        self.count() == 0
     }
 
     pub fn count(&self) -> usize {
@@ -551,19 +538,9 @@ impl Filter {
     }
 
     pub fn part(&self, facets: &[Facet]) -> Filter {
-        Filter {
-            chosen: self
-                .chosen
-                .iter()
-                .filter(|(facet, _)| facets.contains(facet))
-                .map(|(facet, values)| (*facet, values.clone()))
-                .collect(),
-            challenge: if facets.contains(&Facet::Challenge) {
-                self.challenge
-            } else {
-                (None, None)
-            },
-        }
+        let mut part = Self::default();
+        part.set_part(facets, self.clone());
+        part
     }
 
     pub fn set_part(&mut self, facets: &[Facet], part: Filter) {
@@ -650,8 +627,7 @@ impl Counts {
     pub fn choices(&self) -> Choices {
         self.0
             .iter()
-            .map(|(facet, values)| (*facet, values))
-            .map(|(facet, values)| {
+            .map(|(&facet, values)| {
                 let mut values: Vec<_> = values.iter().map(|(v, n)| (v.clone(), *n)).collect();
                 match facet {
                     Facet::Challenge => values.sort_by(|a, b| {
