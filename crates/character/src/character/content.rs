@@ -205,14 +205,19 @@ impl EntitySnapshot {
         }
         proficiencies["skills"] = json!(training);
         fields["splat_proficiencies"] = proficiencies;
-        let dice = list(&self.source.raw["classes"]).iter().filter_map(|c| Some((format!("class_{}",id(&c["id"])?),json!({"count":c["level"],"die":format!("d{}",c["definition"]["hitDice"].as_u64()?)})))).collect::<BTreeMap<_,_>>();
+        let mut dice = json!({});
         for class in list(&self.source.raw["classes"]) {
-            if class["definition"]["hitDice"].as_u64().is_none() {
+            if let Some(sides) = class["definition"]["hitDice"].as_u64() {
+                if let Some(id) = id(&class["id"]) {
+                    dice[format!("class_{id}")] =
+                        json!({"count":class["level"],"die":format!("d{sides}")});
+                }
+            } else {
                 gap(
                     &mut gaps,
                     "splat_hit_dice",
                     "A class hit-die size was not supplied; spent hit dice remain recorded.",
-                );
+                )
             }
         }
         fields["splat_hit_dice"] = json!({"classes":dice});
@@ -457,7 +462,7 @@ impl EntitySnapshot {
             let shared = rules.shared(&identity, d)?;
             let def_id = shared.unwrap_or_else(|| reference_id(self, "spell", &identity[6..]));
             let k = named_key("spell", spell);
-            let known = KnownSpell {
+            let mut known = KnownSpell {
                 entry: EntryRef { id: def_id },
                 name: name.into(),
                 prepared: spell["prepared"] == true,
@@ -469,7 +474,13 @@ impl EntitySnapshot {
                 restriction: string(&spell["restriction"]).into(),
                 casting: None,
             };
-            let k = if sheet.spells.contains_key(&k) {
+            let duplicate = sheet.spells.contains_key(&k);
+            rules::bind_spell(
+                self,
+                &mut known,
+                if duplicate { &Value::Null } else { spell },
+            );
+            let k = if duplicate {
                 format!("{k}_{}", stable_id(&spell.to_string()).simple())
             } else {
                 k
@@ -503,81 +514,68 @@ impl EntitySnapshot {
                 gap(&mut gaps, "source", message);
             }
         }
+
+        let name = &self.definition.splat_name;
+        let level = c.level;
+        let species = &c.species;
+        let classes = sheet
+            .classes
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let InitialState {
+            hp,
+            temporary_hp: temp,
+            inspiration,
+            ..
+        } = &self.initial;
+        let id = &self.source.character_id;
+        let stat = |key: &str| self.stat(key).unwrap_or(0);
+        let ac = stat("armor_class");
+        let init = stat("initiative");
+        let max = stat("max_hp");
+        let inspiration = if *inspiration { "Yes" } else { "No" };
         let mut body = format!(
-            "# {}\n\nLevel {} {} · {}. HP: {}; temporary HP: {}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{})\n\n",
-            self.definition.splat_name,
-            sheet.level,
-            sheet.species,
-            sheet
-                .classes
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>()
-                .join(" / "),
-            self.initial.hp,
-            self.initial.temporary_hp,
-            self.source.character_id
+            "# {name}\n\nLevel {level} {species} · {classes}. HP: {hp}; temporary HP: {temp}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{id})\n\nAC: {ac} · Initiative: {init:+} · Maximum HP: {max} · Inspiration: {inspiration}.\n\n"
         );
-        body.push_str(&format!(
-            "AC: {} · Initiative: {:+} · Maximum HP: {} · Inspiration: {}.\n\n",
-            self.stat("armor_class").unwrap_or(0),
-            self.stat("initiative").unwrap_or(0),
-            self.stat("max_hp").unwrap_or(0),
-            if self.initial.inspiration {
-                "Yes"
-            } else {
-                "No"
-            }
-        ));
-        let summary = [
-            sheet
-                .background
-                .as_ref()
-                .map(|b| format!("Background: {}", crate::content::inline_text(&b.name))),
-            sheet
-                .details
-                .alignment
-                .as_ref()
-                .map(|a| format!("Alignment: {a}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        let mut summary = vec![];
+        if let Some(b) = &sheet.background {
+            summary.push(format!(
+                "Background: {}",
+                crate::content::inline_text(&b.name)
+            ))
+        }
+        if let Some(a) = &sheet.details.alignment {
+            summary.push(format!("Alignment: {a}"))
+        }
         if !summary.is_empty() {
-            body.push_str(&format!("{}.\n\n", summary.join(" · ")));
+            body += &format!("{}.\n\n", summary.join(" · "))
         }
         body.push_str("| Ability | Score | Modifier | Save |\n| --- | --- | --- | --- |\n");
-        for ability in ABILITIES {
-            body.push_str(&format!(
-                "| {} | {} | {:+} | {:+} |\n",
-                ability[..1].to_uppercase() + &ability[1..],
-                self.stat(ability).unwrap_or(0),
-                self.stat(&format!("{ability}_modifier")).unwrap_or(0),
-                self.stat(&format!("{ability}_save")).unwrap_or(0)
-            ));
+
+        for a in ABILITIES {
+            let name = a[..1].to_uppercase() + &a[1..];
+            let score = stat(a);
+            let modifier = stat(&format!("{a}_modifier"));
+            let save = stat(&format!("{a}_save"));
+            body += &format!("| {name} | {score} | {modifier:+} | {save:+} |\n");
         }
-        body.push_str("\n## Skills\n\n| Skill | Total | Proficiency | Roll flags |\n| --- | --- | --- | --- |\n");
-        for check in &sheet.checks {
-            body.push_str(&format!(
-                "| {} | {:+} | {} | {}{} |\n",
-                check.name,
-                self.stat(&check.stat).unwrap_or(0),
-                if check.expertise {
-                    "expertise"
-                } else if check.proficient {
-                    "proficient"
-                } else if check.half_proficient {
-                    "half proficient"
-                } else {
-                    "—"
-                },
-                if check.advantage { "advantage " } else { "" },
-                if check.disadvantage {
-                    "disadvantage"
-                } else {
-                    ""
-                }
-            ));
+        body += "\n## Skills\n\n| Skill | Total | Proficiency | Roll flags |\n| --- | --- | --- | --- |\n";
+        for s in &sheet.checks {
+            let level = match (s.expertise, s.proficient, s.half_proficient) {
+                (true, ..) => "expertise",
+                (_, true, _) => "proficient",
+                (_, _, true) => "half proficient",
+                _ => "—",
+            };
+            let adv = if s.advantage { "advantage " } else { "" };
+            let dis = if s.disadvantage { "disadvantage" } else { "" };
+            body += &format!(
+                "| {} | {:+} | {level} | {adv}{dis} |\n",
+                s.name,
+                stat(&s.stat)
+            );
         }
         body.push_str(
             "\n## Resources\n\n| Resource | Remaining | Maximum |\n| --- | --- | --- |\n",
@@ -626,48 +624,40 @@ impl EntitySnapshot {
             }
         }
         body.push_str("\n## Attacks\n\n");
-        for attack in sheet.attacks.values() {
-            body.push_str(&format!(
-                "- **{}**: attack {}; damage {} {}; range {}.\n",
-                attack.name,
-                attack
-                    .attack_bonus
-                    .map(|n| format!("{n:+}"))
-                    .unwrap_or_else(|| "not supplied".into()),
-                attack
-                    .damage_fixed
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| format!(
-                        "{}{:+}",
-                        attack.damage_dice.as_deref().unwrap_or("unknown"),
-                        attack.damage_modifier.unwrap_or(0)
-                    )),
-                attack.damage_type,
-                if attack.range_origin == "Touch" {
-                    "touch".into()
-                } else {
-                    attack
-                        .range_feet
-                        .map(|n| format!("{n} ft"))
-                        .unwrap_or_else(|| "not supplied".into())
-                }
-            ));
+
+        for a in sheet.attacks.values() {
+            let name = &a.name;
+            let kind = &a.damage_type;
+            let bonus = a
+                .attack_bonus
+                .map_or("not supplied".into(), |n| format!("{n:+}"));
+            let damage = match a.damage_fixed {
+                Some(n) => n.to_string(),
+                None => format!(
+                    "{}{:+}",
+                    a.damage_dice.as_deref().unwrap_or("unknown"),
+                    a.damage_modifier.unwrap_or(0)
+                ),
+            };
+            let range = match (a.range_origin.as_str(), a.range_feet) {
+                ("Touch", _) => "touch".into(),
+                (_, Some(n)) => format!("{n} ft"),
+                _ => "not supplied".into(),
+            };
+            body +=
+                &format!("- **{name}**: attack {bonus}; damage {damage} {kind}; range {range}.\n");
         }
-        body.push_str("## Spells\n\n");
-        for spell in sheet.spells.values() {
-            let link = super::rules::shared_source_link(spell.entry.id)?
-                .unwrap_or_else(|| format!("{folder}/{}.md", spell.entry.id));
-            body.push_str(&format!(
-                "- [{}]({link}){}\n",
-                spell.name,
-                if spell.always_prepared {
-                    " (always prepared)"
-                } else if spell.prepared {
-                    " (prepared)"
-                } else {
-                    ""
-                }
-            ));
+        body += "## Spells\n\n";
+        for s in sheet.spells.values() {
+            let id = s.entry.id;
+            let link =
+                rules::shared_source_link(id)?.unwrap_or_else(|| format!("{folder}/{id}.md"));
+            let label = match (s.always_prepared, s.prepared) {
+                (true, _) => " (always prepared)",
+                (_, true) => " (prepared)",
+                _ => "",
+            };
+            body += &format!("- [{}]({link}){label}\n", s.name);
         }
         body.push_str("\n## Equipment\n\n");
         for (container, rows) in inventory {
@@ -676,11 +666,8 @@ impl EntitySnapshot {
                 None => "<!-- splat:inventory -->\n\n".into(),
             });
             body.push_str("| Key | Item | Quantity | Equipment | Attuned | Link |\n| --- | --- | --- | --- | --- | --- |\n");
-            for row in rows {
-                body.push_str(&row);
-                body.push('\n');
-            }
-            body.push('\n');
+            body += &rows.join("\n");
+            body += "\n\n";
         }
         body.push_str(&super::profile::equipment_markdown(&sheet));
         body.push_str("\n## Features\n\n");

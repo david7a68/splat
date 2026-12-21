@@ -25,18 +25,16 @@ mod tests;
 
 pub const VERSION: u32 = 3;
 
-fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    raw["actions"]
+fn groups(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value
         .as_object()
         .into_iter()
         .flatten()
-        .flat_map(|(group, actions)| {
-            list(actions)
-                .iter()
-                .map(move |action| (group.as_str(), action))
-        })
+        .flat_map(|(key, rows)| list(rows).iter().map(move |v| (key, v)))
 }
-
+fn source_actions(raw: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    groups(&raw["actions"])
+}
 fn feature_definition(feature: &Value) -> &Value {
     feature.get("definition").unwrap_or(feature)
 }
@@ -251,20 +249,15 @@ pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
         );
     }
     if let Some(death) = raw.get("deathSaves") {
-        let count = |key: &str, label: &str| {
+        let count = |key: &str| {
             if death.is_null() {
                 Ok(0)
             } else {
-                combat_counter(
-                    death
-                        .get(key)
-                        .ok_or_else(|| format!("Missing death save {label}."))?,
-                    "death saves",
-                )
+                combat_counter(death.get(key).ok_or("Missing death saves.")?, "death saves")
             }
         };
-        let success = count("successCount", "successes")?;
-        let fail = count("failCount", "failures")?;
+        let success = count("successCount")?;
+        let fail = count("failCount")?;
         if success > 3 || fail > 3 {
             return Err("Invalid death save counts.".into());
         }
@@ -325,6 +318,8 @@ impl EntitySnapshot {
         source.validate()?;
         let (raw, computed) = (&source.raw, &source.computed);
         let character_id = &source.character_id;
+        let hp_info = &computed["hitPointInfo"];
+        let race = &raw["race"];
         let name = string(&computed["name"]);
         if name.is_empty() {
             return Err("D&D Beyond omitted the character name.".into());
@@ -335,15 +330,18 @@ impl EntitySnapshot {
             coverage.push("The two D&D Beyond services returned different names. A later refresh may reconcile them.".into());
         }
         let mut stats = BTreeMap::new();
-        let mut put = |key: String, value: i64, unit: Option<&str>| {
-            stats.insert(
-                key,
-                Stat {
-                    value,
-                    unit: unit.map(str::to_owned),
-                    includes: vec!["dndbeyond:supplied_total".into()],
-                },
-            );
+        let mut put = |key: String, value: i64| {
+            let unit = key.starts_with("speed_").then_some("ft".to_owned());
+            stats
+                .insert(
+                    key,
+                    Stat {
+                        value,
+                        unit,
+                        includes: vec!["dndbeyond:supplied_total".into()],
+                    },
+                )
+                .is_some()
         };
         for (key, field) in [
             ("armor_class", "armorClass"),
@@ -353,15 +351,11 @@ impl EntitySnapshot {
             ("passive_insight", "passiveInsight"),
             ("passive_investigation", "passiveInvestigation"),
         ] {
-            put(key.into(), number(&computed[field], field)?, None);
+            put(key.into(), number(&computed[field], field)?);
         }
-        put(
-            "max_hp".into(),
-            number(&computed["hitPointInfo"]["maximum"], "maximum HP")?,
-            None,
-        );
-        for (index, ability) in ABILITIES.iter().enumerate() {
-            let abbreviated = ["str", "dex", "con", "int", "wis", "cha"][index];
+        put("max_hp".into(), number(&hp_info["maximum"], "maximum HP")?);
+        for ability in ABILITIES {
+            let abbreviated = &ability[..3];
             let values = list(&computed["abilities"])
                 .iter()
                 .filter(|a| a["name"] == abbreviated)
@@ -371,22 +365,17 @@ impl EntitySnapshot {
             }
             let a = values[0];
             for (suffix, field) in [("", "score"), ("_modifier", "modifier"), ("_save", "save")] {
-                put(
-                    format!("{ability}{suffix}"),
-                    number(&a[field], ability)?,
-                    None,
-                );
+                put(format!("{ability}{suffix}"), number(&a[field], ability)?);
             }
         }
         let mut skills = Vec::new();
-        let mut skill_names = BTreeSet::new();
         for skill in list(&computed["skills"]) {
             let name = string(&skill["name"]);
             let stat = format!("skill_{}", key(name));
-            if name.is_empty() || !skill_names.insert(stat.clone()) {
+            if name.is_empty() || put(stat.clone(), number(&skill["modifier"], name)?) {
                 return Err("Invalid computed skill list.".into());
             }
-            put(stat.clone(), number(&skill["modifier"], name)?, None);
+
             skills.push(Check {
                 name: name.into(),
                 stat,
@@ -404,7 +393,6 @@ impl EntitySnapshot {
             put(
                 format!("speed_{}", key(string(&speed["name"]))),
                 number(&speed["distance"], "movement speed")?,
-                Some("ft"),
             );
         }
         let sizes = [
@@ -421,9 +409,9 @@ impl EntitySnapshot {
             .iter()
             .find(|m| m["type"] == "size")
             .and_then(|m| m["subType"].as_str())
-            .or_else(|| sizes.get(raw["race"]["sizeId"].as_u64()? as usize).copied())
+            .or_else(|| sizes.get(race["sizeId"].as_u64()? as usize).copied())
             .unwrap_or("unknown");
-        let creature_type = match raw["race"]["creatureTypeId"].as_u64() {
+        let creature_type = match race["creatureTypeId"].as_u64() {
             Some(11) => "humanoid",
             Some(8) => "fey",
             Some(4) => "construct",
@@ -439,6 +427,7 @@ impl EntitySnapshot {
         let entity_id = stable_id(&format!("dndbeyond:character:{character_id}"));
         let mut inventory = Vec::new();
         for item in list(&raw["inventory"]) {
+            let d = &item["definition"];
             let source_id = id(&item["id"]).ok_or("An inventory item has no stable ID.")?;
             inventory.push(InventoryItem {
                 id: stable_id(&format!(
@@ -446,17 +435,17 @@ impl EntitySnapshot {
                 )),
                 definition_id: stable_id(&format!(
                     "dndbeyond:item:{}:{}",
-                    item["definition"]["entityTypeId"], item["definition"]["id"]
+                    d["entityTypeId"], d["id"]
                 )),
                 source_id,
-                name: string(&item["definition"]["name"]).into(),
+                name: string(&d["name"]).into(),
                 quantity: item["quantity"]
                     .as_u64()
                     .ok_or("An item has no quantity.")?,
                 equipped: item["equipped"] == true,
                 attuned_to: (item["isAttuned"] == true).then_some(entity_id),
                 holder_source_id: id(&item["containerEntityId"]),
-                definition: item["definition"].clone(),
+                definition: d.clone(),
                 source: item.clone(),
             });
         }
@@ -467,11 +456,7 @@ impl EntitySnapshot {
             if pools.contains_key(&k) {
                 return false;
             }
-            let kind = if level.is_some() {
-                "spell_slot"
-            } else {
-                "feature"
-            };
+            let kind = level.map_or("feature", |_| "spell_slot");
             resource_state.insert(k.clone(), (max - used).max(0));
             pools.insert(
                 k,
@@ -544,7 +529,7 @@ impl EntitySnapshot {
                 ))
             }
         }
-        let mut features = list(&raw["race"]["racialTraits"]).to_vec();
+        let mut features = list(&race["racialTraits"]).to_vec();
         for class in classes {
             for feature in list(&class["classFeatures"]) {
                 if feature["definition"]["requiredLevel"].as_u64().unwrap_or(0)
@@ -555,15 +540,9 @@ impl EntitySnapshot {
             }
         }
         features.extend(list(&raw["feats"]).iter().cloned());
-        let mut spells = raw["spells"]
-            .as_object()
-            .into_iter()
-            .flat_map(|v| v.values())
-            .flat_map(list)
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut spells: Vec<_> = groups(&raw["spells"]).map(|(_, s)| s.clone()).collect();
         for class in list(&raw["classSpells"]) {
-            spells.extend(list(&class["spells"]).iter().cloned());
+            spells.extend_from_slice(list(&class["spells"]))
         }
         let groups = combat_health(raw)?;
         let (hp, temporary_hp) = match groups.get("hp") {
@@ -572,8 +551,8 @@ impl EntitySnapshot {
                 hp["temporaryHitPoints"].as_i64().unwrap(),
             ),
             None => (
-                number(&computed["hitPointInfo"]["current"], "current HP")?,
-                number(&computed["hitPointInfo"]["temp"], "temporary HP")?,
+                number(&hp_info["current"], "current HP")?,
+                number(&hp_info["temp"], "temporary HP")?,
             ),
         };
         let saves = groups.get("death").unwrap_or(&computed["deathSaveInfo"]);

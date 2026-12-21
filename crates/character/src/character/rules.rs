@@ -1,9 +1,7 @@
-use super::{
-    content::{named_key, reference_id},
-    *,
-};
+use super::{content::reference_id, *};
 use crate::content::character::{
-    CastingBinding, Choice, ClassProgression, Contribution, EntryRef, Gap, Import, Sheet,
+    CastingBinding, Choice, ClassProgression, Contribution, EntryRef, Gap, Import, KnownSpell,
+    Sheet,
 };
 use std::sync::OnceLock;
 mod campaign_options;
@@ -426,23 +424,17 @@ impl Rules<'_> {
         }
         collect_choices(record, &mut sheet, &mut report);
         campaign_options::complete(&mut self, &mut sheet, &mut report)?;
-        for (group, values) in record.source.raw["modifiers"]
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.iter())
-        {
-            for m in list(values) {
-                sheet.contributions.push(Contribution {
-                    source_id: source_id(&m["id"]),
-                    component_id: source_id(&m["componentId"]),
-                    category: group.into(),
-                    kind: string(&m["type"]).into(),
-                    stat: string(&m["subType"]).into(),
-                    amount: m["value"].as_i64(),
-                    ability: ability(&m["statId"]),
-                    restriction: string(&m["restriction"]).into(),
-                });
-            }
+        for (group, m) in groups(&record.source.raw["modifiers"]) {
+            sheet.contributions.push(Contribution {
+                source_id: source_id(&m["id"]),
+                component_id: source_id(&m["componentId"]),
+                category: group.into(),
+                kind: string(&m["type"]).into(),
+                stat: string(&m["subType"]).into(),
+                amount: m["value"].as_i64(),
+                ability: ability(&m["statId"]),
+                restriction: string(&m["restriction"]).into(),
+            });
         }
         fields["splat_stat_policy"] = json!({"mode":"supplied_baseline","contributions":"splat_character.contributions","apply_contributions_again":false,"when_included_source_changes":"require_refreshed_provider_total_or_validated_rebuild","dynamic_effects":"apply_only_changes_not_included_in_baseline"});
 
@@ -479,7 +471,7 @@ impl Rules<'_> {
                 converted.insert(format!("splat_character/attacks/{key}"));
             }
         }
-        bind_spells(record, &mut sheet, &fields);
+        class_progression(record, &mut sheet);
         report.gaps.retain(|g| !converted.contains(&g.path));
 
         report.gaps.retain(|g| {
@@ -543,12 +535,7 @@ impl Rules<'_> {
     }
 }
 pub(super) fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
-    choices
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| key.as_str() != "choiceDefinitions")
-        .flat_map(|(group, rows)| list(rows).iter().map(move |row| (group, row)))
+    groups(choices).filter(|(g, _)| g.as_str() != "choiceDefinitions")
 }
 
 fn choice_options<'a>(
@@ -575,32 +562,38 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
     let definitions = list(&choices["choiceDefinitions"]);
     for (group, c) in source_choices(choices) {
         let selected_id = &c["optionValue"];
-        let mut selected = if selected_id.is_null() {
-            None
-        } else {
-            choice_options(c, definitions)
+
+        let raw = &record.source.raw;
+        let selected = (|| {
+            if selected_id.is_null() {
+                return None;
+            }
+            if let Some(label) = choice_options(c, definitions)
                 .find(|o| o["id"] == *selected_id)
                 .and_then(|o| o["label"].as_str())
-                .map(str::to_owned)
-        };
-        if selected.is_none() && !selected_id.is_null() {
-            selected = list(&record.source.raw["options"][group])
-                .iter()
-                .find(|o| {
-                    o["componentId"] == c["componentId"] && o["definition"]["id"] == *selected_id
-                })
-                .and_then(|o| o["definition"]["name"].as_str())
-                .map(str::to_owned);
-        }
-        if selected.is_none() && c["type"] == 7 {
-            selected = list(&record.source.raw["classes"])
-                .iter()
-                .find(|class| {
-                    class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
-                })
-                .and_then(|class| class["subclassDefinition"]["name"].as_str())
-                .map(str::to_owned);
-        }
+            {
+                return Some(label);
+            }
+            for o in list(&raw["options"][group]) {
+                let d = &o["definition"];
+                if o["componentId"] == c["componentId"] && d["id"] == *selected_id {
+                    if let Some(name) = d["name"].as_str() {
+                        return Some(name);
+                    }
+                    break;
+                }
+            }
+            if c["type"] == 7 {
+                for class in list(&raw["classes"]) {
+                    let sub = &class["subclassDefinition"];
+                    if sub["id"] == *selected_id {
+                        return sub["name"].as_str();
+                    }
+                }
+            }
+            None
+        })()
+        .map(str::to_owned);
         let feature = record
             .character
             .features
@@ -611,12 +604,8 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
         let label = c["label"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                feature
-                    .map(|f| string(&f["name"]).into())
-                    .unwrap_or_else(|| "Future class choice".into())
-            });
+            .unwrap_or_else(|| feature.map_or("Future class choice", |f| string(&f["name"])))
+            .to_owned();
         if active
             && selected.is_none()
             && c["isOptional"] != true
@@ -643,105 +632,86 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
         });
     }
 }
-fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {
+fn class_progression(record: &EntitySnapshot, sheet: &mut Sheet) {
     for class in list(&record.source.raw["classes"]) {
         let d = &class["definition"];
         let rules = &d["spellRules"];
-        let numbers = |key: &str| {
-            list(&rules[key])
-                .iter()
-                .map(|v| v.as_u64().unwrap_or(0))
-                .collect()
-        };
+        let numbers = |row: &Value| list(row).iter().map(|v| v.as_u64().unwrap_or(0)).collect();
         sheet.class_progression.insert(
             super::key(string(&d["name"])),
             ClassProgression {
-                cantrips: numbers("levelCantripsKnownMaxes"),
-                spells_known: numbers("levelSpellKnownMaxes"),
-                spells_prepared: numbers("levelPreparedSpellMaxes"),
+                cantrips: numbers(&rules["levelCantripsKnownMaxes"]),
+                spells_known: numbers(&rules["levelSpellKnownMaxes"]),
+                spells_prepared: numbers(&rules["levelPreparedSpellMaxes"]),
                 spell_slots: list(&rules["levelSpellSlots"])
                     .iter()
-                    .map(|row| list(row).iter().map(|v| v.as_u64().unwrap_or(0)).collect())
+                    .map(numbers)
                     .collect(),
                 casting_ability: ability(&d["spellCastingAbilityId"]),
                 ritual_caster: rules["isRitualSpellCaster"] == true,
             },
         );
     }
-    for (key, spell) in &mut sheet.spells {
-        let raw = record
-            .character
-            .spells
-            .iter()
-            .find(|s| named_key("spell", s) == *key);
-        let class = raw
-            .and_then(|s| {
-                list(&record.source.raw["classSpells"])
-                    .iter()
-                    .find(|c| list(&c["spells"]).iter().any(|cs| cs["id"] == s["id"]))
-            })
-            .and_then(|c| {
-                list(&record.source.raw["classes"])
-                    .iter()
-                    .find(|class| class["id"] == c["characterClassId"])
-            });
-        if spell.ability.is_none() {
-            spell.ability = class.and_then(|c| ability(&c["definition"]["spellCastingAbilityId"]));
+}
+pub(super) fn bind_spell(r: &EntitySnapshot, s: &mut KnownSpell, raw: &Value) {
+    let data = &r.source.raw;
+    let class = (|| {
+        if raw.is_null() {
+            return None;
         }
-        let class_name = class.map(|c| string(&c["definition"]["name"]));
-        let total = |key: &str| {
-            class_name
-                .and_then(|name| {
-                    list(&record.character.casting[key])
-                        .iter()
-                        .find(|v| list(&v["sources"]).iter().any(|s| s == name))
-                })
-                .and_then(|v| v["value"].as_i64())
-        };
-        let level = raw
-            .and_then(|s| s["definition"]["level"].as_u64())
-            .unwrap_or(0);
-        let modifier = spell
-            .ability
-            .as_ref()
-            .and_then(|a| record.stat(&format!("{a}_modifier")));
-        let bonus = record.stat("proficiency_bonus");
-        let attack = total("spellAttacks")
-            .or_else(|| {
-                record
-                    .character
-                    .attacks
-                    .iter()
-                    .find(|a| string(&a["name"]) == spell.name)
-                    .and_then(|a| a["toHit"].as_i64())
-            })
-            .or_else(|| modifier.zip(bonus).map(|(a, b)| a + b));
-        let save = spell
+        let group = list(&data["classSpells"]).iter().find(|g| {
+            list(&g["spells"])
+                .iter()
+                .any(|spell| spell["id"] == raw["id"])
+        })?;
+        let c = list(&data["classes"])
+            .iter()
+            .find(|c| c["id"] == group["characterClassId"])?;
+        Some(&c["definition"])
+    })();
+    s.ability = s
+        .ability
+        .take()
+        .or_else(|| ability(&class?["spellCastingAbilityId"]));
+    let total = |key: &str| {
+        let name = string(&class?["name"]);
+        let row = list(&r.character.casting[key])
+            .iter()
+            .find(|v| list(&v["sources"]).iter().any(|s| s == name))?;
+        row["value"].as_i64()
+    };
+    let level = raw["definition"]["level"].as_u64().unwrap_or(0);
+    let bonus = (|| {
+        Some(r.stat(&format!("{}_modifier", s.ability.as_ref()?))? + r.stat("proficiency_bonus")?)
+    })();
+    let attack = || {
+        r.character
+            .attacks
+            .iter()
+            .find(|a| string(&a["name"]) == s.name)?["toHit"]
+            .as_i64()
+    };
+    let mut slot_pools = vec![];
+    if s.uses_spell_slot {
+        for (k, p) in &r.definition.splat_resources {
+            if p.kind.as_deref() == Some("spell_slot")
+                && p.level.is_some_and(|n| n >= 0 && n as u64 >= level)
+            {
+                slot_pools.push(k.clone())
+            }
+        }
+    }
+    s.casting = Some(CastingBinding {
+        attack_bonus: total("spellAttacks").or_else(attack).or(bonus),
+        save_dc: s
             .save_dc
             .or_else(|| total("saveDcs"))
-            .or_else(|| modifier.zip(bonus).map(|(a, b)| 8 + a + b));
-        let pools = fields["splat_resources"]
-            .as_object()
-            .into_iter()
-            .flat_map(|p| p.iter())
-            .filter(|(_, p)| {
-                p["kind"] == "spell_slot" && p["level"].as_u64().is_some_and(|l| l >= level)
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        spell.casting = Some(CastingBinding {
-            attack_bonus: attack,
-            save_dc: save,
-            slot_pools: if spell.uses_spell_slot {
-                pools
-            } else {
-                Vec::new()
-            },
-            at_will: level == 0 || raw.is_some_and(|s| s["baseLevelAtWill"] == true),
-            ritual_only: raw.is_some_and(|s| s["castOnlyAsRitual"] == true),
-            free_cast_pool: None,
-        });
-    }
+            .or_else(|| bonus.map(|n| 8 + n)),
+        slot_pools,
+        at_will: level == 0 || raw["baseLevelAtWill"] == true,
+        ritual_only: raw["castOnlyAsRitual"] == true,
+        free_cast_pool: None,
+    });
 }
 pub(super) fn ability(value: &Value) -> Option<String> {
     value
@@ -1010,25 +980,10 @@ mod conversion_tests {
         record.source.raw["classSpells"] = json!([{"characterClassId":8,"spells":[spell]}]);
         record.character.spells = vec![spell];
         record.character.casting = json!({"saveDcs":[{"sources":["Wizard"],"value":19}],"spellAttacks":[{"sources":["Wizard"],"value":11}]});
-        let mut sheet = Sheet::default();
-        sheet.spells.insert(
-            "spell_22".into(),
-            crate::content::character::KnownSpell {
-                entry: EntryRef { id: Uuid::new_v4() },
-                name: "Synthetic spell".into(),
-                prepared: true,
-                always_prepared: false,
-                uses_spell_slot: true,
-                ability: None,
-                save_dc: None,
-                cast_at_level: None,
-                restriction: String::new(),
-                casting: None,
-            },
-        );
-        let fields = json!({"splat_resources":record.definition.splat_resources});
-        bind_spells(&record, &mut sheet, &fields);
-        let result = &sheet.spells["spell_22"];
+        let sheet = |r: &EntitySnapshot| -> Sheet {
+            serde_yaml_ng::from_value(r.entry().unwrap().fields["splat_character"].clone()).unwrap()
+        };
+        let result = &sheet(&record).spells["spell_22"];
         assert_eq!(result.ability.as_deref(), Some("intelligence"));
         let binding = result.casting.as_ref().unwrap();
         assert_eq!(binding.save_dc, Some(19));
@@ -1037,9 +992,8 @@ mod conversion_tests {
         assert!(!binding.at_will);
 
         record.source.raw["classSpells"] = json!([]);
-        sheet.spells.get_mut("spell_22").unwrap().ability = Some("charisma".into());
-        bind_spells(&record, &mut sheet, &fields);
-        let innate = sheet.spells["spell_22"].casting.as_ref().unwrap();
+        record.character.spells[0]["spellCastingAbilityId"] = json!(6);
+        let innate = sheet(&record).spells["spell_22"].casting.clone().unwrap();
         let expected =
             record.stat("charisma_modifier").unwrap() + record.stat("proficiency_bonus").unwrap();
         assert_eq!(innate.save_dc, Some(8 + expected));
