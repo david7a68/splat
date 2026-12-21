@@ -267,6 +267,7 @@ impl RenderOnce for Bound {
             Accept,
             Cancel,
         }
+        let mouse = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
                 return;
@@ -335,10 +336,20 @@ impl RenderOnce for Bound {
                         .filter(|n| if by < 0 { *n <= limit } else { *n >= limit })
                         .map(|_| format!("{reason} {}", shown.words(limit)).into())
                 });
-            IconButton::new(child(id), icon, format!("{verb} {}", field.name))
-                .compact(field.compact)
-                .blocked(blocked)
-                .on_click(move |_, window, cx| action(Edit::Step(by), window, cx))
+            let mouse = mouse.clone();
+            gpui::div()
+                .flex_none()
+                .capture_any_mouse_down(move |event, window, cx| {
+                    if event.button == gpui::MouseButton::Left && mouse.read(cx).typed.is_some() {
+                        window.prevent_default();
+                    }
+                })
+                .child(
+                    IconButton::new(child(id), icon, format!("{verb} {}", field.name))
+                        .compact(field.compact)
+                        .blocked(blocked)
+                        .on_click(move |_, window, cx| action(Edit::Step(by), window, cx)),
+                )
         };
         let on_change = edit.clone();
         let key = |by| {

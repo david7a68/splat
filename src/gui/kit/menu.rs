@@ -10,7 +10,10 @@ use gpui::{
     KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
@@ -248,26 +251,8 @@ pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-enum ItemId {
-    Command(SharedString),
-    Choice(usize),
-}
-
-impl ItemId {
-    fn element(&self, menu: &ElementId) -> ElementId {
-        let child = |parent: &ElementId, name| {
-            ElementId::NamedChild(std::sync::Arc::new(parent.clone()), name)
-        };
-        match self {
-            Self::Command(name) => child(menu, name.clone()),
-            Self::Choice(id) => child(&child(menu, "choice".into()), id.to_string().into()),
-        }
-    }
-}
-
 struct MenuRow {
-    key: ItemId,
+    key: SharedString,
     focus: FocusHandle,
     bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     initial: Option<char>,
@@ -688,7 +673,7 @@ impl RenderOnce for LayerMenu {
 
 #[derive(Clone)]
 pub struct MenuItem {
-    id: ItemId,
+    id: SharedString,
     label: SharedString,
     accessible_name: Option<SharedString>,
     icon: Option<&'static str>,
@@ -714,13 +699,9 @@ impl MenuItem {
     }
 
     pub fn keyed(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self::with_id(ItemId::Command(id.into()), label.into())
-    }
-
-    fn with_id(id: ItemId, label: SharedString) -> Self {
         Self {
-            id,
-            label,
+            id: id.into(),
+            label: label.into(),
             accessible_name: None,
             icon: None,
             checked: None,
@@ -788,7 +769,7 @@ impl MenuItem {
     ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
         let enabled = self.enabled();
-        let key = self.id.element(menu);
+        let key = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
         let focus = super::focus::own_handle(&key, window, cx).tab_stop(enabled);
         // The row to bring into view: the one with the keyboard, or the one that takes it now.
         let reveal = enabled && reveal && (take || focus.is_focused(window));
@@ -1056,6 +1037,7 @@ pub struct MenuButton {
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
+    popover: Option<MakeContent>,
     match_width: bool,
 }
 
@@ -1068,6 +1050,7 @@ enum MenuTrigger {
     Link(super::Link),
     Button(super::Button),
     Icon(super::IconButton),
+    Status(super::status::StatusLink),
 }
 
 impl MenuButton {
@@ -1080,6 +1063,7 @@ impl MenuButton {
             heading: None,
             items: Vec::new(),
             made: None,
+            popover: None,
             match_width: false,
         }
     }
@@ -1095,7 +1079,7 @@ impl MenuButton {
     pub(super) fn button_trigger(&self) -> Option<&super::Button> {
         match &self.trigger {
             MenuTrigger::Button(button) => Some(button),
-            MenuTrigger::Icon(_) | MenuTrigger::Link(_) => None,
+            _ => None,
         }
     }
 
@@ -1145,6 +1129,14 @@ impl RenderOnce for MenuButton {
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
+            MenuTrigger::Status(link) => {
+                let link = if self.popover.is_some() {
+                    link.details(open)
+                } else {
+                    link.choices(open)
+                };
+                link.on_click(toggle).into_any_element()
+            }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
@@ -1164,6 +1156,9 @@ impl RenderOnce for MenuButton {
             None => v_flex().child(trigger),
         };
         if open {
+            if let Some(make) = self.popover {
+                return open_from(menu, &self.id, false, make(window, cx), window, cx);
+            }
             state(window, cx).undo = self.undo;
             let mut shown = self.items;
             if let Some(make) = self.made {
@@ -1373,18 +1368,7 @@ impl ChoiceFrame {
         let clipped = title || self.ty == Type::Small || self.one_line || short.is_some();
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
-        let keyboard = window
-            .use_keyed_state(
-                ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    SharedString::new_static("focus"),
-                ),
-                cx,
-                |_, cx| cx.focus_handle(),
-            )
-            .read(cx)
-            .clone()
-            .tab_stop(true);
+        let keyboard = super::focus::own_stop(&self.id, window, cx);
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
@@ -1523,21 +1507,15 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
-        let ids = window.use_keyed_state(
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "choices".into()),
-            cx,
-            |_, _| RefCell::new(HashMap::<K, usize>::new()),
-        );
-        let mut ids = ids.read(cx).borrow_mut();
         let mut choices: Vec<MenuItem> = self
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                let next = ids.len();
-                let id = *ids.entry(key.clone()).or_insert(next);
-                let mut item = MenuItem::with_id(ItemId::Choice(id), words)
+                let mut hash = DefaultHasher::new();
+                key.hash(&mut hash);
+                let mut item = MenuItem::keyed(format!("choice-{}", hash.finish()), words)
                     .checked(self.chosen.as_ref() == Some(&key));
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 item.one_line = self.one_line;
@@ -1556,13 +1534,7 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
                 })
             })
             .collect();
-        drop(ids);
-        let small = self.small;
-        choices.extend(self.extra.into_iter().map(|mut item| {
-            item.small = small;
-            item
-        }));
-        // Blocked: the reason at the top, and every choice and command held under it.
+        choices.extend(self.extra);
         if self.blocked.is_some() {
             for item in &mut choices {
                 item.held = true;
@@ -1571,14 +1543,11 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
                 if let Some(first) = choices.first_mut() {
                     first.rule_before = true;
                 }
-                choices.splice(
-                    0..0,
-                    self.remedies.into_iter().map(|mut item| {
-                        item.small = small;
-                        item
-                    }),
-                );
+                choices.splice(0..0, self.remedies);
             }
+        }
+        for item in &mut choices {
+            item.small = self.small;
         }
         let list = super::v_flex()
             .when_some(self.choice_limit, |list, width| list.max_w(width))
@@ -1588,36 +1557,20 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
     }
 }
 
-#[derive(IntoElement)]
-pub struct Popover {
-    id: ElementId,
-    trigger: Trigger,
-    content: Content,
-}
-
 type MakeContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
-enum Content {
-    Made(AnyElement),
-    WhenOpen(MakeContent),
-}
-
-enum Trigger {
-    Button(super::Button),
-    Status(super::status::StatusLink),
-}
-
+#[derive(IntoElement)]
+pub struct Popover(MenuButton);
 impl Popover {
     pub fn new(
         id: impl Into<ElementId>,
         trigger: super::Button,
         content: impl IntoElement,
     ) -> Self {
-        Self {
-            id: id.into(),
-            trigger: Trigger::Button(trigger),
-            content: Content::Made(content.into_any_element()),
-        }
+        let mut button = MenuButton::new(id, trigger);
+        let content = content.into_any_element();
+        button.popover = Some(Box::new(move |_, _| content));
+        Self(button)
     }
 
     pub fn on_status(
@@ -1625,34 +1578,15 @@ impl Popover {
         trigger: super::status::StatusLink,
         make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        Self {
-            id: id.into(),
-            trigger: Trigger::Status(trigger),
-            content: Content::WhenOpen(Box::new(make)),
-        }
+        let mut button = MenuButton::from_trigger(id, MenuTrigger::Status(trigger));
+        button.popover = Some(Box::new(make));
+        Self(button)
     }
 }
 
 impl RenderOnce for Popover {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
-        let id = self.id.clone();
-        let toggle =
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
-        let trigger = match self.trigger {
-            Trigger::Button(button) => button.expanded(open).on_click(toggle).into_any_element(),
-            Trigger::Status(link) => link.details(open).on_click(toggle).into_any_element(),
-        };
-        let popover = v_flex().child(trigger);
-        if open {
-            let content = match self.content {
-                Content::Made(content) => content,
-                Content::WhenOpen(make) => make(window, cx),
-            };
-            open_from(popover, &self.id, false, content, window, cx)
-        } else {
-            popover
-        }
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
     }
 }
 
@@ -1683,32 +1617,16 @@ impl StatusMenu {
 }
 
 impl RenderOnce for StatusMenu {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
-        let id = self.id.clone();
-        let trigger = super::status_link(
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut link = super::status_link(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trigger".into()),
             self.status,
-        )
-        .choices(open)
-        .on_click(move |_, window, cx| toggle(&id, window, cx));
-        let trigger = if let Some(hint) = self.hint {
-            trigger.hint(hint)
-        } else {
-            trigger
-        };
-        let menu = v_flex().child(trigger);
-        if open {
-            open_from(
-                menu,
-                &self.id,
-                false,
-                items(&self.id, self.items, window, cx),
-                window,
-                cx,
-            )
-        } else {
-            menu
+        );
+        if let Some(hint) = self.hint {
+            link = link.hint(hint);
         }
+        let mut button = MenuButton::from_trigger(self.id, MenuTrigger::Status(link));
+        button.items = self.items;
+        button
     }
 }

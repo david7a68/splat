@@ -420,7 +420,8 @@ impl RenderOnce for Columns {
         for (at, column) in self.columns.into_iter().enumerate() {
             let name = format!("{}-column-{at}", self.id);
             if let Some(size) = column.size {
-                let panel = EdgeColumn::panel(size.key, side, size.natural, size.range, window, cx);
+                let panel =
+                    EdgeColumn::panel(name, size.key, side, size.natural, size.range, window, cx);
                 let content =
                     panel.render(window.viewport_size().width, column.content, window, cx);
                 group = group.child(content);

@@ -89,7 +89,7 @@ pub enum Side {
 }
 
 struct EdgeDrag {
-    key: &'static str,
+    key: ElementId,
     start: std::cell::OnceCell<gpui::Bounds<Pixels>>,
 }
 
@@ -136,6 +136,7 @@ impl EdgeColumn {
     }
 
     pub(super) fn panel(
+        name: String,
         key: Option<ColumnId>,
         side: Side,
         natural: Pixels,
@@ -149,7 +150,7 @@ impl EdgeColumn {
             Self::new(id, side, natural, range.start..=range.end).page_keeps(Pixels::ZERO);
         if key.is_none() {
             panel.local =
-                Some(window.use_keyed_state(ElementId::from("panel-width"), cx, |_, _| None));
+                Some(window.use_keyed_state(ElementId::Name(name.into()), cx, |_, _| None));
         }
         panel
     }
@@ -192,7 +193,10 @@ impl EdgeColumn {
         cx: &mut App,
     ) -> AnyElement {
         let width = self.width(room, cx);
-        let id = ElementId::Name(format!("column-{}", self.key).into());
+        let id = self.local.as_ref().map_or_else(
+            || ElementId::Name(format!("column-{}", self.key).into()),
+            |width| ElementId::from(("panel", width.entity_id())),
+        );
         let focus = super::focus::own_stop(&id, window, cx);
         let handle = splitter(&self, id.clone(), &focus, room, window).into_any_element();
         let (before, after) = match self.side {
@@ -205,14 +209,14 @@ impl EdgeColumn {
         );
         let column = self.clone();
         div()
-            .id(id)
+            .id(id.clone())
             .relative()
             .flex_none()
             .h_full()
             .w(width)
             .on_drag_move::<EdgeDrag>(move |event, window, cx| {
                 let drag = event.drag(cx);
-                if drag.key != column.key {
+                if drag.key != id {
                     return;
                 }
                 let start = drag.start.get_or_init(|| event.bounds);
@@ -244,7 +248,7 @@ fn splitter(
 ) -> impl IntoElement {
     let c = colors();
     let focused = focus.is_focused(window);
-    let key = column.key;
+    let key = id.clone();
     let keys = column.clone();
     let press = column.clone();
     let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
@@ -319,7 +323,7 @@ fn splitter(
                         format!("Resize {} column (focused)", column.name),
                     )
                 })
-                .hover(|line| line.bg(c.rule)),
+                .when(!focused, |line| line.hover(|line| line.bg(c.rule))),
         );
     super::target(band, format!("Resize {} column", column.name))
 }

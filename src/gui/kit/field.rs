@@ -127,7 +127,6 @@ macro_rules! field_state {
                     self.last = value.clone();
                     // A press belongs to the words it was made on.
                     self.press.update(cx, LinkPress::drop);
-                    self.shown = true;
                     let value = value.clone();
                     self.input.update(cx, |input, cx| {
                         if keep {
@@ -455,12 +454,10 @@ impl RenderOnce for TextField {
             .prepared
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
-        let value = self.value.clone();
-        let on_change = self.on_change.clone();
-        let on_blur = self.on_blur.clone();
+        let value = self.value;
         state.update(cx, |state, cx| {
-            state.on_blur = on_blur;
-            state.follow(&value, on_change, false, window, cx)
+            state.on_blur = self.on_blur;
+            state.follow(&value, self.on_change, false, window, cx)
         });
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
@@ -469,13 +466,11 @@ impl RenderOnce for TextField {
                 input.set_placeholder(self.placeholder.clone(), window, cx);
             }
         });
-        match self.focus {
-            Some(FocusAt::End) => input.update(cx, |input, cx| input.focus(window, cx)),
-            Some(FocusAt::All) => {
-                input.update(cx, |input, cx| input.focus(window, cx));
+        if let Some(at) = self.focus {
+            input.update(cx, |input, cx| input.focus(window, cx));
+            if matches!(at, FocusAt::All) {
                 window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
             }
-            None => {}
         }
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         #[cfg(test)]
@@ -502,7 +497,6 @@ impl RenderOnce for TextField {
         if self.masked {
             element = element.mask_toggle();
         }
-        let enter = self.on_enter.clone();
         let inset = if self.tight { XS } else { S };
         let height = if self.compact {
             crate::gui::theme::MIN_TARGET
@@ -575,23 +569,10 @@ impl RenderOnce for TextField {
             Some(Trailing::Control(control)) => Some(control),
             None => None,
         };
+        let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
-        if trailing.is_none() {
-            let inset = HAIRLINE_WIDTH + inset;
-            frame = frame.relative().child(target(
-                div().absolute().top_0().bottom_0().left(inset).right(inset),
-                format!("{name} words"),
-            ));
-        }
-        frame = match trailing {
-            Some(trailing) => {
-                let words = div().flex_1().min_w_0().child(element);
-                #[cfg(test)]
-                let words = target(words, format!("{name} words"));
-                frame.child(words).child(trailing)
-            }
-            None => frame.child(element),
-        };
+        let words = target(words, format!("{name} words"));
+        frame = frame.child(words).children(trailing);
         frame = frame
             .children(self.search_tool)
             .child(caret_mark(input_caret(input.clone())));
@@ -604,34 +585,23 @@ impl RenderOnce for TextField {
             Some(width) => frame.w(width),
             None => frame.w_full(),
         };
-        if let Some(enter) = enter {
-            frame = frame.on_key_down(move |event, window, cx| {
-                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
-                    enter(window, cx);
-                    // A handled Enter must not also replace selected text with a newline.
-                    cx.stop_propagation();
-                }
-            });
-        }
-        if let Some(keys) = self.list_keys.clone() {
+        if let Some(keys) = self.list_keys {
             let input = input.clone();
             frame = frame.capture_key_down(move |event, window, cx| {
-                use gpui::EntityInputHandler as _;
-                let composing = input
-                    .update(cx, |input, cx| input.marked_text_range(window, cx))
-                    .is_some();
-                if !composing {
+                if !input.read(cx).is_composing() {
                     keys(event, window, cx);
                 }
             });
         }
-        if let Some(escape) = escape {
-            frame = frame.on_key_down(move |event, window, cx| {
-                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    escape(window, cx);
-                    cx.stop_propagation();
-                }
-            });
+        for (key, act) in [("enter", self.on_enter), ("escape", escape)] {
+            if let Some(act) = act {
+                frame = frame.on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
+                        act(window, cx);
+                        cx.stop_propagation();
+                    }
+                });
+            }
         }
         // In the frame a key gives it the keyboard, the whole field comes into view.
         let keyboard = input.read(cx).focus_handle(cx);

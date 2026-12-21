@@ -6,6 +6,7 @@ use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
@@ -650,16 +651,14 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 width.min((room.size.width - S * 2.).max(px(0.)))
             })
         });
-        let part = Part {
+        let hosted = Hosted {
             id: self.id.clone(),
+            name: self.name,
             source: self.source,
             view: self.view,
             state,
-            rows: Rows {
-                clear: self.clear.is_some(),
-                create: self.create.is_some(),
-                alternate: self.alternate.is_some(),
-            },
+            clear: self.clear.clone(),
+            create: self.create,
             start: match key {
                 Some(key) => Some(Active::Row(key)),
                 None if self.clear.is_some() && chosen_set => Some(Active::Clear),
@@ -675,70 +674,42 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             },
             popup: true,
         };
-        let first = part.state.update(cx, |state, cx| {
-            let view = part.view.read(cx);
-            if !state.was_open {
-                self.initial_search.as_ref().clone_into(&mut state.words);
+        let first = hosted.state.update(cx, |state, _| {
+            if state.was_open {
+                return false;
             }
-            part.refresh_in(state, view);
-            !std::mem::replace(&mut state.was_open, true)
+            self.initial_search.as_ref().clone_into(&mut state.words);
+            state.was_open = true;
+            true
         });
-        let (words, layout) = {
-            let state = part.state.read(cx);
-            (state.words.clone(), state.layout)
-        };
-        let field_state = part.state.clone();
-        let field_view = part.view.clone();
-        let field = TextField::new(child(&self.id, "search"), words.clone())
-            .search()
-            .placeholder(format!("{}…", self.search_name))
-            .name(self.search_name.clone())
-            .focus(first)
-            .on_change(move |words: &str, _, cx| {
-                field_state.update(cx, |state, _| {
-                    state.refused = None;
-                    words.clone_into(&mut state.words);
-                });
-                field_view.update(cx, |_, cx| cx.notify());
-            });
-        let keys = part.clone();
-        let field = field.list_keys(move |event, window, cx| keys.key(event, true, window, cx));
-        let mut content = v_flex().min_w(width).child(div().py(XS).child(field));
-        if let Some(why) = part.state.read(cx).refused.clone() {
-            content = content.child(super::menu::blocked_reason(why));
-        }
-        if layout.matches == 0 && !words.trim().is_empty() {
-            content = content.child(
-                div()
-                    .px(S)
-                    .py(XS)
-                    .child(super::secondary_text(crate::design::no_matches("choices"))),
-            );
-        }
-        if layout.count() > 0 {
-            let rows = part.clone();
-            let keys = part.clone();
-            let (clear, create) = (self.clear, self.create);
-            let list = part.state.read(cx).list.draw(
-                child(&self.id, "list"),
-                format!("{} choices", self.name),
-                part.row_height,
-                (layout.count(), PAGE),
-                move |range, _, cx| rows.rows(range, &clear, &create, cx),
-                move |event, window, cx| keys.key(event, false, window, cx),
-            );
-            content = content.child(list);
-        }
+        let field = hosted.field(&self.search_name, first, cx);
+        let list = hosted.list(cx);
+        let state = hosted.state.read(cx);
+        let empty = state.layout.matches == 0 && !state.words.trim().is_empty();
+        let content = v_flex()
+            .min_w(width)
+            .child(div().py(XS).child(field))
+            .when(empty, |column| {
+                column.child(
+                    div()
+                        .px(S)
+                        .py(XS)
+                        .child(super::secondary_text(crate::design::no_matches("choices"))),
+                )
+            })
+            .children(list);
         open_from(column, &self.id, true, content, window, cx)
     }
 }
 
-struct Part<V: 'static, S: PickerSource<V>> {
+pub struct Hosted<V: 'static, S: PickerSource<V>> {
     id: ElementId,
     source: Rc<S>,
     view: Entity<V>,
     state: Entity<PickerState<S::Key, S::Matches, S::Revision>>,
-    rows: Rows,
+    name: SharedString,
+    create: Option<SharedString>,
+    clear: Option<SharedString>,
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     alternate: Option<(SharedString, Alternate<V>)>,
@@ -747,14 +718,16 @@ struct Part<V: 'static, S: PickerSource<V>> {
     popup: bool,
 }
 
-impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
+impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
     fn clone(&self) -> Self {
         Self {
             id: self.id.clone(),
             source: Rc::clone(&self.source),
             view: self.view.clone(),
             state: self.state.clone(),
-            rows: self.rows,
+            name: self.name.clone(),
+            create: self.create.clone(),
+            clear: self.clear.clone(),
             start: self.start.clone(),
             on_pick: self.on_pick.clone(),
             alternate: self.alternate.clone(),
@@ -765,16 +738,24 @@ impl<V: 'static, S: PickerSource<V>> Clone for Part<V, S> {
     }
 }
 
-impl<V: 'static, S: PickerSource<V>> Part<V, S> {
+impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
+    fn options(&self) -> Rows {
+        Rows {
+            clear: self.clear.is_some(),
+            create: self.create.is_some(),
+            alternate: self.alternate.is_some(),
+        }
+    }
+
     fn refresh_in(
         &self,
         state: &mut PickerState<S::Key, S::Matches, S::Revision>,
         view: &V,
     ) -> bool {
-        state.refresh(&*self.source, view, self.rows, self.start.as_ref())
+        state.refresh(&*self.source, view, self.options(), self.start.as_ref())
     }
 
-    fn key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
+    fn on_key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
         if self.keystroke(&event.keystroke, from_field, window, cx) {
             cx.stop_propagation();
         }
@@ -792,7 +773,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             state.key(
                 &*self.source,
                 view,
-                (self.rows, self.start.as_ref()),
+                (self.options(), self.start.as_ref()),
                 keystroke,
                 from_field,
             )
@@ -870,13 +851,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
     }
 
-    fn rows(
-        &self,
-        range: Range<usize>,
-        clear: &Option<SharedString>,
-        create: &Option<SharedString>,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
+    fn rows(&self, range: Range<usize>, cx: &mut App) -> Vec<AnyElement> {
         let state = self.state.read(cx);
         let layout = state.layout;
         let active = state.list.active(layout.count());
@@ -903,14 +878,14 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                     Slot::Clear => (
                         "clear".to_owned(),
                         Active::Clear,
-                        clear.clone()?,
+                        self.clear.clone()?,
                         None,
                         None,
                     ),
                     Slot::Create => (
                         "create".to_owned(),
                         Active::Create,
-                        SharedString::from(format!("{} “{words}”", create.clone()?)),
+                        SharedString::from(format!("{} “{words}”", self.create.clone()?)),
                         self.source.create_detail(self.view.read(cx), &words),
                         Some(icons::ADD),
                     ),
@@ -993,12 +968,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
     }
 }
 
-pub struct Hosted<V: 'static, S: PickerSource<V>> {
-    part: Part<V, S>,
-    name: SharedString,
-    create: Option<SharedString>,
-}
-
 struct Suggestions<V: 'static, S: PickerSource<V>> {
     words: SharedString,
     picker: Option<Hosted<V, S>>,
@@ -1011,16 +980,6 @@ fn dismiss<V: 'static, S: PickerSource<V>>(
 ) {
     state.update(cx, |state, _| state.picker = None);
     window.refresh();
-}
-
-impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
-    fn clone(&self) -> Self {
-        Self {
-            part: self.part.clone(),
-            name: self.name.clone(),
-            create: self.create.clone(),
-        }
-    }
 }
 
 impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
@@ -1051,25 +1010,19 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         cx: &mut App,
     ) -> Self {
         Self {
-            part: Part {
-                id: id.into(),
-                source: Rc::new(source),
-                view,
-                state: cx.new(|_| PickerState::default()),
-                rows: Rows {
-                    clear: false,
-                    create: create.is_some(),
-                    alternate: false,
-                },
-                start: None,
-                on_pick: Some(Rc::new(on_pick)),
-                alternate: None,
-                row_height: Density::Read.control(),
-                stacked: false,
-                popup: false,
-            },
+            id: id.into(),
+            source: Rc::new(source),
+            view,
+            state: cx.new(|_| PickerState::default()),
+            start: None,
+            on_pick: Some(Rc::new(on_pick)),
+            alternate: None,
+            row_height: Density::Read.control(),
+            stacked: false,
+            popup: false,
             name: name.into(),
             create,
+            clear: None,
         }
     }
 
@@ -1078,8 +1031,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         label: impl Into<SharedString>,
         action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.part.rows.alternate = true;
-        self.part.alternate = Some((label.into(), Rc::new(action)));
+        self.alternate = Some((label.into(), Rc::new(action)));
         self
     }
 
@@ -1150,25 +1102,24 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 
     pub fn stacked(mut self) -> Self {
-        self.part.stacked = true;
-        self.part.row_height = Density::Glance.row();
+        self.stacked = true;
+        self.row_height = Density::Glance.row();
         self
     }
 
     pub fn compact(mut self) -> Self {
-        self.part.row_height = MIN_TARGET;
+        self.row_height = MIN_TARGET;
         self
     }
 
     pub fn wrap_arrows(self, cx: &mut App) -> Self {
-        self.part
-            .state
+        self.state
             .update(cx, |state, _| state.list.wrap_arrows = true);
         self
     }
 
     pub fn set_words(&self, words: &str, cx: &mut App) {
-        self.part.state.update(cx, |state, _| {
+        self.state.update(cx, |state, _| {
             if state.words != words {
                 state.refused = None;
                 words.clone_into(&mut state.words);
@@ -1177,11 +1128,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 
     pub fn words(&self, cx: &App) -> String {
-        self.part.state.read(cx).words.clone()
+        self.state.read(cx).words.clone()
     }
 
     pub(super) fn has_active(&self, cx: &App) -> bool {
-        self.part.state.read(cx).active.is_some()
+        self.state.read(cx).active.is_some()
     }
 
     pub fn field(&self, search_name: &str, focus: bool, cx: &mut App) -> AnyElement {
@@ -1196,14 +1147,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         changed: impl Fn(&str, &mut App) + 'static,
         cx: &mut App,
     ) -> AnyElement {
-        let words = self.part.state.read(cx).words.clone();
-        let (field_state, field_view) = (self.part.state.clone(), self.part.view.clone());
-        let keys = self.part.clone();
-        let field = TextField::new(child(&self.part.id, "search"), words);
+        let words = self.state.read(cx).words.clone();
+        let (field_state, field_view) = (self.state.clone(), self.view.clone());
+        let keys = self.clone();
+        let field = TextField::new(child(&self.id, "search"), words);
         let field = if search {
             field.search()
         } else {
-            field.clearable(child(&self.part.id, "clear"), "Discard name")
+            field.clearable(child(&self.id, "clear"), "Discard name")
         };
         field
             .placeholder(format!("{search_name}…"))
@@ -1217,18 +1168,18 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 field_view.update(cx, |_, cx| cx.notify());
                 changed(words, cx);
             })
-            .list_keys(move |event, window, cx| keys.key(event, true, window, cx))
+            .list_keys(move |event, window, cx| keys.on_key(event, true, window, cx))
             .into_any_element()
     }
 
     pub fn key(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut App) -> bool {
-        self.part.keystroke(keystroke, true, window, cx)
+        self.keystroke(keystroke, true, window, cx)
     }
 
     pub fn count(&self, cx: &mut App) -> usize {
-        self.part.state.update(cx, |state, cx| {
-            let view = self.part.view.read(cx);
-            self.part.refresh_in(state, view);
+        self.state.update(cx, |state, cx| {
+            let view = self.view.read(cx);
+            self.refresh_in(state, view);
             state.layout.count()
         })
     }
@@ -1236,7 +1187,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
         let count = self.count(cx);
         let refused = self
-            .part
             .state
             .read(cx)
             .refused
@@ -1245,20 +1195,23 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         if count == 0 {
             return refused;
         }
-        let rows = self.part.clone();
-        let keys = self.part.clone();
-        let create = self.create.clone();
-        let list = self.part.state.read(cx).list.draw(
-            child(&self.part.id, "list"),
+        let rows = self.clone();
+        let keys = self.clone();
+        let list = self.state.read(cx).list.draw(
+            child(&self.id, "list"),
             format!("{} choices", self.name),
-            self.part.row_height,
+            self.row_height,
             // Compact commands can show one more row in the same height.
             (
                 count,
-                (Density::Read.control() * PAGE as f32 / self.part.row_height) as usize,
+                if self.popup {
+                    PAGE
+                } else {
+                    (Density::Read.control() * PAGE as f32 / self.row_height) as usize
+                },
             ),
-            move |range, _, cx| rows.rows(range, &None, &create, cx),
-            move |event, window, cx| keys.key(event, false, window, cx),
+            move |range, _, cx| rows.rows(range, cx),
+            move |event, window, cx| keys.on_key(event, false, window, cx),
         );
         Some(match refused {
             Some(refused) => super::v_flex()
