@@ -441,11 +441,22 @@ fn expand_pages(value: &Value) -> Option<Value> {
     Some(Value::Sequence(pages))
 }
 
+pub(super) fn changed(original: &Entry, changes: &[(&str, Option<Value>)]) -> Mapping {
+    let mut fields = (*original.fields).clone();
+    for (key, value) in changes {
+        match value {
+            Some(value) => fields.insert((*key).into(), value.clone()),
+            None => fields.remove(*key),
+        };
+    }
+    fields
+}
+
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;
     if ["campaign", "encounter_group", "encounter"].contains(&original.kind.as_str()) {
-        return super::list_formats::patch(&text, changes);
+        return super::list_formats::patch_parsed(&text, original, changes, None);
     }
     let roots = if super::stat_blocks::owns(
         &original.kind,
@@ -455,14 +466,7 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     } else {
         &[]
     };
-    let mut expected = (*original.fields).clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-    }
+    let mut expected = changed(&original, changes);
     // Facts and their import fingerprint must change together. Read back the complete edit.
     let edit_table = changes.iter().any(|(key, _)| roots.contains(key));
     let mut after = text.into_owned();
@@ -491,44 +495,24 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             continue;
         }
         let direct = format!("<!-- splat:yaml path={key} -->");
-        let payload = "<!-- splat:yaml path=splat_payload -->";
         let direct = fence_value(&after, &direct)?;
-        let payload = fence_value(&after, payload)?.filter(|range| {
-            serde_yaml_ng::from_str::<Mapping>(&fence_text(&after[range.clone()]))
-                .is_ok_and(|payload| payload.contains_key(*key))
-        });
-        let marked = direct
-            .map(|range| (range, false))
-            .or_else(|| payload.map(|range| (range, true)));
-        if let Some((range, in_payload)) = marked {
-            let (start, stop) = (range.start, range.end);
-            let encoded = if in_payload {
-                let mut payload: Mapping =
-                    serde_yaml_ng::from_str(&fence_text(&after[start..stop]))
-                        .map_err(|e| e.to_string())?;
-                if let Some(value) = value {
-                    payload.insert((*key).into(), value.clone());
-                } else {
-                    payload.remove(*key);
-                }
-                serde_yaml_ng::to_string(&payload).map_err(|e| e.to_string())?
-            } else {
-                serde_yaml_ng::to_string(
-                    value
-                        .as_ref()
-                        .ok_or("Cannot remove a required data fence")?,
-                )
-                .map_err(|e| e.to_string())?
+        let payload =
+            fence_value(&after, "<!-- splat:yaml path=splat_payload -->")?.and_then(|range| {
+                let data =
+                    serde_yaml_ng::from_str::<Mapping>(&fence_text(&after[range.clone()])).ok()?;
+                data.contains_key(*key).then_some((range, data))
+            });
+        if let Some(range) = direct {
+            let value = value
+                .as_ref()
+                .ok_or("Cannot remove a required data fence")?;
+            replace_fence(&mut after, range, yaml(value)?);
+        } else if let Some((range, mut data)) = payload {
+            match value {
+                Some(v) => data.insert((*key).into(), v.clone()),
+                None => data.remove(*key),
             };
-            let encoded = if after[start..stop].starts_with('>') {
-                encoded
-                    .lines()
-                    .map(|line| format!("> {line}\n"))
-                    .collect::<String>()
-            } else {
-                encoded
-            };
-            after.replace_range(start..stop, &encoded);
+            replace_fence(&mut after, range, yaml(&data)?);
         } else {
             let flat = value.as_ref().map(|value| {
                 if let Value::Sequence(values) = value {
@@ -562,20 +546,23 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     Ok(after)
 }
 
+fn yaml(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_yaml_ng::to_string(value).map_err(|e| e.to_string())
+}
+
+pub(super) fn replace_fence(text: &mut String, range: std::ops::Range<usize>, mut encoded: String) {
+    if text[range.clone()].starts_with('>') {
+        encoded = encoded.lines().map(|line| format!("> {line}\n")).collect();
+    }
+    text.replace_range(range, &encoded);
+}
+
 pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String, String> {
     let marker = format!("<!-- splat:yaml path={key} -->");
-    let encoded = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
+    let encoded = yaml(value)?;
     let mut after = text.to_owned();
     if let Some(range) = fence_value(text, &marker)? {
-        let encoded = if text[range.clone()].starts_with('>') {
-            encoded
-                .lines()
-                .map(|line| format!("> {line}\n"))
-                .collect::<String>()
-        } else {
-            encoded
-        };
-        after.replace_range(range, &encoded);
+        replace_fence(&mut after, range, encoded);
     } else {
         after.push_str(&format!(
             "\n## Splat data\n\n{marker}\n\n```yaml\n{encoded}```\n"
@@ -935,15 +922,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
             || value
                 .as_sequence()
                 .is_some_and(|a| a.iter().any(|v| v.is_mapping() || v.is_sequence()));
-        let sheet_data = character
-            && ![
-                "splat_schema",
-                "splat_id",
-                "splat_kind",
-                "splat_key",
-                "splat_name",
-            ]
-            .contains(&key);
+        let sheet_data = character && !super::IDENTITY_FIELDS.contains(&key);
         if !(nested || sheet_data) || !fields.contains_key(key) {
             continue;
         }

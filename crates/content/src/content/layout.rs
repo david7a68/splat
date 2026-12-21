@@ -1,7 +1,6 @@
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::Value;
 use std::ops::Range;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -503,28 +502,6 @@ pub fn replace_cell_at_level(
         .ok_or("Edit changed the table layout")?;
     if model(&checked) != expected || value.contains(['\n', '\r']) {
         return Err("Edit changed another cell".into());
-    }
-    Ok(after)
-}
-
-pub fn replace_value(
-    text: &str,
-    range: Range<usize>,
-    value: &str,
-    path: &[&str],
-    expected: Value,
-    parse: impl Fn(&str) -> Result<Value, String>,
-) -> Result<String, String> {
-    let mut model = parse(text)?;
-    let mut target = &mut model;
-    for part in path {
-        target = target.get_mut(*part).ok_or("Value not found")?;
-    }
-    *target = expected;
-    let mut after = text.to_owned();
-    after.replace_range(range, value);
-    if parse(&after)? != model {
-        return Err("Edit changed another value".into());
     }
     Ok(after)
 }

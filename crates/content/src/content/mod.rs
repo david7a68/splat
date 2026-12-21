@@ -196,22 +196,19 @@ fn string<'a>(map: &'a Mapping, name: &str) -> Result<&'a str, String> {
         .as_str()
         .ok_or_else(|| format!("{name} must be a string"))
 }
-fn local_key(value: &str) -> bool {
-    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && value
+fn valid_part(word: &str) -> bool {
+    !word.is_empty()
+        && word
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
 }
+fn local_key(value: &str) -> bool {
+    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase) && valid_part(value)
+}
 pub fn resource_key(value: &str) -> bool {
-    let Some((ns, tail)) = value.split_once(':') else {
-        return false;
-    };
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
-    };
-    valid(ns) && tail.split('/').all(valid)
+    value
+        .split_once(':')
+        .is_some_and(|(ns, tail)| valid_part(ns) && tail.split('/').all(valid_part))
 }
 fn reference(value: &str) -> Result<Reference, String> {
     if let Ok(id) = Uuid::parse_str(value) {
@@ -1136,231 +1133,145 @@ pub fn validate_contents<'a>(
             );
         }
     }
-    const KNOWN_FIELDS: &[&str] = &[
-        "splat_reading",
-        "splat_actions",
-        "splat_character",
-        "splat_import",
-        "splat_conversion",
-        "splat_contracts",
-        "splat_attack_options",
-        "splat_attack_bindings",
-        "splat_stat_policy",
-        "splat_budgets",
-        "splat_creature",
-        "splat_effect",
-        "splat_external",
-        "splat_effects",
-        "splat_encounter",
-        "splat_encounter_group",
-        "splat_world",
-        "splat_forms",
-        "splat_health",
-        "splat_hit_dice",
-        "splat_dndbeyond_ids",
-        "splat_id",
-        "splat_import_form",
-        "splat_import_moves",
-        "splat_import_routes",
-        "splat_initial",
-        "splat_inventory_details",
-        "splat_item",
-        "splat_key",
-        "splat_in_play",
-        "splat_kind",
-        "splat_languages",
-        "splat_limits",
-        "splat_members",
-        "splat_name",
-        "splat_namespace",
-        "splat_optional",
-        "splat_origin",
-        "splat_packages",
-        "splat_parameters",
-        "splat_party",
-        "splat_placement",
-        "splat_dndbeyond_campaign_id",
-        "splat_dndbeyond_campaign_name",
-        "splat_proficiencies",
-        "splat_relationships",
-        "splat_requires",
-        "splat_requires_mechanics",
-        "splat_resources",
-        "splat_rule",
-        "splat_rule_choices",
-        "splat_rule_group",
-        "splat_run_settings",
-        "splat_schema",
-        "splat_seed",
-        "splat_senses",
-        "splat_sequence",
-        "splat_sources",
-        "splat_spell",
-        "splat_stats",
-        "splat_strategy",
-        "splat_traits",
-        "splat_reference",
-    ];
+    static EXTRA: std::sync::LazyLock<BTreeSet<&str>> = std::sync::LazyLock::new(|| {
+        "actions attack_bindings attack_options budgets character contracts conversion
+         dndbeyond_campaign_id dndbeyond_campaign_name dndbeyond_ids effects external forms
+         health hit_dice import import_form import_moves import_routes in_play initial
+         inventory_details languages limits members optional packages parameters party
+         placement proficiencies reading relationships requires requires_mechanics resources
+         rule_choices run_settings senses stat_policy stats traits"
+            .split_ascii_whitespace()
+            .collect()
+    });
     for entry in entries {
         for key in entry.fields.keys().filter_map(Value::as_str) {
-            if key.starts_with("splat_") && !KNOWN_FIELDS.contains(&key) {
+            if let Some(field) = key.strip_prefix("splat_")
+                && !IDENTITY_FIELDS.contains(&key)
+                && !EXTRA.contains(field)
+                && required_field(field) != Some(key)
+                && field != "namespace"
+            {
                 report.warnings.push(Diagnostic{path:entry.path.clone(),message:format!("Unknown field {key} preserved; structured editing and execution are unavailable")});
             }
         }
     }
 }
 
-pub fn patch_fields(
-    text: &str,
-    changes: &[(&str, Option<serde_yaml_ng::Value>)],
-) -> Result<String, String> {
+fn inline_value(line: &str, value: &Value) -> Option<String> {
+    let (name, raw) = line.split_once(':')?;
+    if raw.trim_start().starts_with(['|', '>']) {
+        return None;
+    }
+    let encoded = serde_yaml_ng::to_string(value).ok()?;
+    let encoded = encoded.trim_end();
+    if encoded.contains('\n') {
+        return None;
+    }
+    let mut quote = None;
+    let mut escaped = false;
+    let mut old = raw;
+    for (at, ch) in raw.char_indices() {
+        if ch == '#' && quote.is_none() && (at == 0 || raw.as_bytes()[at - 1].is_ascii_whitespace())
+        {
+            old = &raw[..at];
+            break;
+        }
+        if !escaped && matches!(ch, '\'' | '"') {
+            match quote {
+                Some(q) if q == ch => quote = None,
+                None => quote = Some(ch),
+                _ => (),
+            }
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    let start = old.len() - old.trim_start().len();
+    let end = old.trim_end().len().max(start);
+    let pad = if raw.is_empty() { " " } else { &raw[..start] };
+    Some(format!("{name}:{pad}{encoded}{}", &raw[end..]))
+}
+
+pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
+    use std::borrow::Cow;
     let text = crate::normalise_line_endings(text);
     let raw = text.trim_start_matches('\u{feff}');
     let prefix = &text[..text.len() - raw.len()];
     let raw = raw.strip_prefix("---\n").ok_or("Missing frontmatter")?;
-    let index = raw.find("\n---").ok_or("Missing frontmatter end")?;
-    let front = &raw[..index];
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
-    let map = value.as_mapping().ok_or("Frontmatter must be a mapping")?;
-    let lines: Vec<_> = front.split('\n').collect();
-    let mut remove = std::collections::BTreeSet::new();
-    let mut replacements = BTreeMap::new();
-    let mut appended = Vec::new();
-    let mut expected = map.clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-        let encoded = if let Some(value) = value {
-            let mut field = Mapping::new();
-            field.insert((*key).into(), value.clone());
-            serde_yaml_ng::to_string(&field)
-                .map_err(|e| e.to_string())?
-                .trim_end()
-                .to_owned()
-        } else {
-            String::new()
-        };
-        if map.contains_key(*key) {
-            let matches: Vec<_> = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| {
-                    if line.starts_with([' ', '\t', '#', '-']) {
-                        return false;
-                    }
-                    line.split_once(':').is_some_and(|(raw, _)| {
-                        serde_yaml_ng::from_str::<Value>(raw)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .as_deref()
-                            == Some(key)
-                    })
-                })
-                .map(|(i, _)| i)
-                .collect();
-            if matches.len() != 1 {
-                return Err(format!(
-                    "Cannot safely edit {key}. Use a plain, unquoted top-level field in Markdown first."
-                ));
-            }
-            let start = matches[0];
-            if let Some(value) = value
-                && !value.is_mapping()
-                && !value.is_sequence()
-                && map
-                    .get(*key)
-                    .is_some_and(|v| !v.is_mapping() && !v.is_sequence())
-            {
-                let line = lines[start];
-                let colon = line.find(':').unwrap() + 1;
-                let raw = &line[colon..];
-                if !raw.trim_start().starts_with(['|', '>']) {
-                    let mut quote = None;
-                    let mut escaped = false;
-                    let mut comment = raw.len();
-                    for (at, ch) in raw.char_indices() {
-                        if ch == '#'
-                            && quote.is_none()
-                            && (at == 0 || raw.as_bytes()[at - 1].is_ascii_whitespace())
-                        {
-                            comment = at;
-                            break;
-                        }
-                        if !escaped && matches!(ch, '\'' | '"') {
-                            if quote == Some(ch) {
-                                quote = None;
-                            } else if quote.is_none() {
-                                quote = Some(ch);
-                            }
-                        }
-                        escaped = ch == '\\' && !escaped;
-                    }
-                    let old = &raw[..comment];
-                    let begin = colon + old.len() - old.trim_start().len();
-                    let end = colon + old.trim_end().len();
-                    let scalar = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
-                    if !scalar.trim_end().contains('\n') {
-                        let mut updated = line.to_string();
-                        let encoded = format!(
-                            "{}{}",
-                            if raw.is_empty() { " " } else { "" },
-                            scalar.trim_end()
-                        );
-                        updated.replace_range(begin..end.max(begin), &encoded);
-                        replacements.insert(start, updated);
-                        continue;
-                    }
-                }
-            }
-            let mut stop = start + 1;
-            while stop < lines.len() {
-                let line = lines[stop];
-                if !line.is_empty() && !line.starts_with([' ', '\t', '-', '#']) {
-                    break;
-                }
-                // Keep comments and blank lines; removing a changed field's data is intentional.
-                if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
-                    remove.insert(stop);
-                }
-                stop += 1;
-            }
-            remove.insert(start);
-            if value.is_some() {
-                replacements.insert(start, encoded);
-            }
-        } else if value.is_some() {
-            appended.push(encoded);
+    let (front, _) = raw.split_once("\n---").ok_or("Missing frontmatter end")?;
+    let original: Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
+    let source = original
+        .as_mapping()
+        .ok_or("Frontmatter must be a mapping")?;
+    let mut expected = source.clone();
+    let mut lines: Vec<_> = front
+        .split('\n')
+        .map(|line| Some(Cow::Borrowed(line)))
+        .collect();
+    let mut positions = HashMap::new();
+    let mut append = Vec::new();
+    for (i, line) in front.split('\n').enumerate() {
+        if !line.starts_with([' ', '\t', '#', '-'])
+            && let Some((raw, _)) = line.split_once(':')
+            && let Ok(Value::String(key)) = serde_yaml_ng::from_str(raw)
+        {
+            positions
+                .entry(key)
+                .and_modify(|at| *at = None)
+                .or_insert(Some((i, line)));
         }
     }
-    // The first fields replace an empty YAML mapping. Appending to it would
-    // leave two mappings in the same property block.
-    if front == "{}" && !appended.is_empty() {
-        remove.insert(0);
+    let simple = |v: &Value| !v.is_mapping() && !v.is_sequence();
+    for &(key, ref value) in changes {
+        let encoded = if let Some(v) = value {
+            expected.insert(key.into(), v.clone());
+            let yaml =
+                serde_yaml_ng::to_string(&map([(key, v.clone())])).map_err(|e| e.to_string())?;
+            Some(Cow::Owned(yaml.trim_end().to_owned()))
+        } else {
+            expected.remove(key);
+            None
+        };
+        let Some(before) = source.get(key) else {
+            append.extend(encoded);
+            continue;
+        };
+        let Some(&Some((i, line))) = positions.get(key) else {
+            return Err(format!(
+                "Cannot safely edit {key}. Use a plain, unquoted top-level field in Markdown first."
+            ));
+        };
+        if let Some(v) = value
+            && simple(v)
+            && simple(before)
+            && let Some(patched) = inline_value(line, v)
+        {
+            lines[i] = Some(Cow::Owned(patched));
+            continue;
+        }
+        lines[i] = encoded;
+        for slot in &mut lines[i + 1..] {
+            let Some(line) = slot else { continue };
+            if !line.is_empty() && !line.starts_with([' ', '\t', '-', '#']) {
+                break;
+            }
+            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+                *slot = None;
+            }
+        }
+    }
+    if front == "{}" && !append.is_empty() {
+        lines.clear();
     }
     let mut output = format!("{prefix}---\n");
-    for (i, line) in lines.iter().enumerate() {
-        if let Some(replacement) = replacements.get(&i) {
-            output.push_str(replacement);
-            output.push('\n');
-        } else if !remove.contains(&i) {
-            output.push_str(line);
-            output.push('\n');
-        }
-    }
-    for encoded in appended {
-        output.push_str(&encoded);
+    for line in lines.into_iter().flatten().chain(append) {
+        output.push_str(&line);
         output.push('\n');
     }
-    output.push_str(&raw[index + 1..]);
-    let result = output
-        .trim_start_matches('\u{feff}')
-        .strip_prefix("---\n")
-        .ok_or("Missing frontmatter")?;
-    let end = result.find("\n---").ok_or("Missing frontmatter end")?;
-    let checked: Mapping = serde_yaml_ng::from_str(&result[..end]).map_err(|e| e.to_string())?;
+    output.push_str(&raw[front.len() + 1..]);
+    let (next, _) = output[prefix.len() + 4..]
+        .split_once("\n---")
+        .ok_or("Missing frontmatter end")?;
+    let checked: Mapping = serde_yaml_ng::from_str(next).map_err(|e| e.to_string())?;
     if checked != expected {
         return Err("Edit changed another property. The file was kept.".into());
     }

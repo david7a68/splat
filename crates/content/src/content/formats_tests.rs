@@ -428,28 +428,6 @@ fn fmt_f1_model_edits_keep_flat_references_and_end_fences() {
     );
 }
 
-#[test]
-fn fmt_f1_line_editor_checks_the_complete_model() {
-    let text = "status: alive\nother: keep\n";
-    let parse = |text: &str| serde_yaml_ng::from_str(text).map_err(|e| e.to_string());
-    assert_eq!(
-        super::layout::replace_value(text, 8..13, "dead", &["status"], "dead".into(), parse)
-            .unwrap(),
-        "status: dead\nother: keep\n"
-    );
-    assert!(
-        super::layout::replace_value(
-            text,
-            8..13,
-            "dead\nextra: bad",
-            &["status"],
-            "dead".into(),
-            parse
-        )
-        .is_err()
-    );
-}
-
 fn stat_note(kind: &str, data: &str, table: &str) -> (Note, String) {
     (
         note(kind, data, "# Rook\n\nKeep my prose.\n"),

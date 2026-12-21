@@ -62,6 +62,18 @@ impl Owned {
             .map_or("", |cell| cell.value.as_str())
     }
 
+    fn needs_slot(&self, row: &[Cell], slot: &Value) -> bool {
+        machine(self.value(row, Column::Note), "slot").as_deref() != slot["key"].as_str()
+    }
+
+    fn needs_hp(&self, row: &[Cell], slot: &Value) -> bool {
+        slot["initial"].get("hp").is_some()
+            && !self
+                .value(row, Column::Changes)
+                .to_ascii_lowercase()
+                .contains("start hp ")
+    }
+
     pub fn whole(&self, row: &[Cell]) -> bool {
         row.len() == self.columns.len()
     }
@@ -1253,42 +1265,30 @@ pub fn patch_packages(
 fn patch_lists(
     text: &str,
     changes: &[(&str, Option<Value>)],
-    mut package_order: Option<&mut [usize]>,
+    package_order: Option<&mut [usize]>,
 ) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
-    let original = Entry::parse("note.md", text)?;
-    let mut expected = (*original.fields).clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-    }
+    patch_parsed(text, Entry::parse("note.md", text)?, changes, package_order)
+}
+
+pub(super) fn patch_parsed(
+    text: &str,
+    original: Entry,
+    changes: &[(&str, Option<Value>)],
+    mut package_order: Option<&mut [usize]>,
+) -> Result<String, String> {
+    let mut expected = formats::changed(&original, changes);
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
             && owned_table(text, false).is_some_and(|owned| {
+                let slots = super::sequence(&original.fields[*key], "roster");
                 owned
                     .table
                     .rows
                     .iter()
-                    .zip(super::sequence(
-                        &original.fields["splat_encounter"],
-                        "roster",
-                    ))
-                    .any(|(row, slot)| {
-                        machine(owned.value(row, Column::Note), "slot").as_deref()
-                            != Some(words(slot, "key"))
-                            || (slot
-                                .get("initial")
-                                .and_then(|initial| initial.get("hp"))
-                                .is_some()
-                                && !owned
-                                    .value(row, Column::Changes)
-                                    .to_ascii_lowercase()
-                                    .contains("start hp "))
-                    })
+                    .zip(slots)
+                    .any(|(row, slot)| owned.needs_slot(row, slot) || owned.needs_hp(row, slot))
             });
         if original.fields.get(*key) == value.as_ref() && !needs_slot_keys {
             continue;
@@ -1403,13 +1403,13 @@ fn patch_lists(
                 .as_mapping()
                 .cloned()
                 .unwrap_or_default();
-            let mut keys: std::collections::BTreeSet<String> = old
+            let keys: std::collections::BTreeSet<String> = old
                 .keys()
                 .chain(wanted.keys())
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect();
-            for slot in std::mem::take(&mut keys) {
+            for slot in keys {
                 if old.get(slot.as_str()) == wanted.get(slot.as_str()) {
                     continue;
                 }
@@ -1486,28 +1486,18 @@ fn patch_lists(
                             != clean_reference(new_value.get("creature"))
                     }
                     Column::Name => {
-                        old_value.get("overrides").and_then(|v| v.get("name"))
-                            != new_value.get("overrides").and_then(|v| v.get("name"))
+                        old_value["overrides"].get("name") != new_value["overrides"].get("name")
                     }
                     Column::Changes => {
                         show_changes(&old_value["overrides"])
                             != show_changes(&new_value["overrides"])
-                            || old_value.get("initial").and_then(|v| v.get("hp"))
-                                != new_value.get("initial").and_then(|v| v.get("hp"))
-                            || (!group
-                                && new_value.get("initial").and_then(|v| v.get("hp")).is_some()
-                                && !old
-                                    .value(was, Column::Changes)
-                                    .to_ascii_lowercase()
-                                    .contains("start hp "))
+                            || old_value["initial"].get("hp") != new_value["initial"].get("hp")
+                            || (!group && old.needs_hp(was, new_value))
                     }
                     Column::Note => {
-                        old_value.get("overrides").and_then(|v| v.get("note"))
-                            != new_value.get("overrides").and_then(|v| v.get("note"))
+                        old_value["overrides"].get("note") != new_value["overrides"].get("note")
                             || differs("key")
-                            || (!group
-                                && machine(old.value(was, Column::Note), "slot").as_deref()
-                                    != new_value["key"].as_str())
+                            || (!group && old.needs_slot(was, new_value))
                     }
                 };
                 for (column, (a, b)) in old.columns.iter().zip(was.iter().zip(now)) {
@@ -1552,19 +1542,7 @@ fn patch_lists(
     if canonical(&checked.fields) != canonical(&expected) {
         return Err("Edit changed another value. The file was kept.".into());
     }
-    super::layout::replace_value(
-        text,
-        0..text.len(),
-        &after,
-        &["fields"],
-        Value::Mapping(canonical(&expected)),
-        |raw| {
-            Ok(map([(
-                "fields",
-                Value::Mapping(canonical(&Entry::parse("note.md", raw)?.fields)),
-            )]))
-        },
-    )
+    Ok(after)
 }
 fn clean_reference(value: Option<&Value>) -> Option<Value> {
     value.map(|value| {
@@ -1597,16 +1575,8 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
         } else {
             end
         };
-        let encoded = if folded {
-            encoded
-                .lines()
-                .map(|line| format!("> {line}\n"))
-                .collect::<String>()
-        } else {
-            encoded
-        };
         let mut after = text.to_owned();
-        after.replace_range(start..end, &encoded);
+        formats::replace_fence(&mut after, start..end, encoded);
         Ok(after)
     } else if data.is_empty() {
         Ok(text.into())
