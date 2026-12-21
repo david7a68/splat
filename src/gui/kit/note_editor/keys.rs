@@ -109,7 +109,7 @@ impl Ed<'_, '_> {
             Key::Vertical(toward, shift) => self.vertical(toward, shift, goal),
             Key::Step(back) => {
                 self.dm(NoteModel::cancel_style);
-                let step = self.on_step.clone();
+                let step = self.host.on_step.clone();
                 if let Some(now) = step.and_then(|step| step(back, self.window, self.cx)) {
                     self.asked = Some(now.revision);
                     self.follow(&now);
@@ -202,7 +202,7 @@ impl Ed<'_, '_> {
 
     fn markdown_key(&mut self, key: MarkdownKey) -> bool {
         let reader = KeyReader::of(self.cx);
-        let (from, managed) = (self.links.from.clone(), self.managed);
+        let (from, managed) = (self.host.links.from.clone(), self.host.managed);
         let before = self.model.pending_style();
         let edit = self.dm(|model| {
             model.markdown_key(key, |words, proposal| {
@@ -234,7 +234,7 @@ impl Ed<'_, '_> {
             return true;
         }
         let reader = KeyReader::of(self.cx);
-        let (from, managed) = (self.links.from.clone(), self.managed);
+        let (from, managed) = (self.host.links.from.clone(), self.host.managed);
         let link = self.dm(|model| {
             model.paste_link(text.as_deref()?, |words, proposal| {
                 reader.accepts_link(words, proposal, from.as_ref(), managed)
@@ -378,10 +378,10 @@ impl Ed<'_, '_> {
         let Some(target) = self.source_link(at, self.cx) else {
             return;
         };
-        if field::missing_link(&target, &self.links, self.cx) {
+        if field::missing_link(&target, &self.host.links, self.cx) {
             self.change_link(at);
         } else {
-            field::follow_link(target, &self.s.links, self.window, self.cx);
+            field::follow_link(target, &self.s.host.links, self.window, self.cx);
         }
     }
 
@@ -445,7 +445,7 @@ impl NoteState {
             .or_else(|| input.range_to_bounds(&(head..head)))?;
         let (area, line) = (input.input_bounds(), input.line_height()?);
         let x = goal.unwrap_or(caret.left());
-        let row = f32::from((caret.top() - area.top()) / line).round();
+        let row = ((caret.top() - area.top()) / line).round();
         let next = if up { row - 1. } else { row + 1. };
         if next >= 0. && next < input.display_map().display_row_count() as f32 {
             let y = area.top() + line * (next + 0.5);

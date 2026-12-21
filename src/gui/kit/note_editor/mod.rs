@@ -3,7 +3,7 @@
 use super::button::element_name;
 use super::field::{self, LinkPress, Links};
 use super::markdown::{Landing, Markdown, Previews, View, Visual};
-use super::{Chord, KeyRow, event_handler, find, target};
+use super::{Chord, KeyRow, find, target};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
 use crate::gui::theme::{RADIUS_CONTROL, TypeFace as _, XS, colors};
 use crate::lookup::{NoteFile, card::Destination};
@@ -36,8 +36,8 @@ mod state;
 pub(crate) mod tests;
 
 pub use link_source::{
-    Attached, BEST, EntryName, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote,
-    NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
+    Attached, BEST, EntryName, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey,
+    NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 
 pub const EMPTY_HINT: &str = "Nothing written yet. Type [[ to link a note, or / for commands.";
@@ -89,18 +89,25 @@ enum Height {
     Rows(usize),
 }
 
+/// What the host gives the editor's state on each frame.
+#[derive(Clone, Default)]
+struct Host {
+    links: Links,
+    on_edit: Option<OnEdit>,
+    on_step: Option<OnStep>,
+    on_move: Option<OnMove>,
+    managed: Option<Managed>,
+    /// The note's file, where its images go.
+    file: Option<Rc<std::path::Path>>,
+}
+
 #[derive(IntoElement)]
 pub struct NoteEditor {
     id: ElementId,
     snapshot: Snapshot,
     note_links: NoteLinks,
-    links: Links,
-    on_edit: Option<OnEdit>,
-    on_step: Option<OnStep>,
-    on_move: Option<OnMove>,
+    host: Host,
     scroll: Option<ScrollHandle>,
-    managed: Option<Managed>,
-    file: Option<Rc<std::path::Path>>,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
     height: Height,
@@ -125,13 +132,8 @@ impl NoteEditor {
             id: id.into(),
             snapshot,
             note_links,
-            links: Links::default(),
-            on_edit: None,
-            on_step: None,
-            on_move: None,
+            host: Host::default(),
             scroll: None,
-            managed: None,
-            file: None,
             handle: None,
             name: None,
             height: Height::Content,
@@ -159,10 +161,11 @@ impl NoteEditor {
         separate_results,
     }
 
-    event_handler!(
-        /// The DM moved the caret without an edit.
-        on_move()
-    );
+    /// The DM moved the caret without an edit.
+    pub fn on_move(mut self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.host.on_move = Some(Rc::new(act));
+        self
+    }
 
     pub fn handle(mut self, handle: &NoteHandle) -> Self {
         self.handle = Some(handle.clone());
@@ -189,7 +192,7 @@ impl NoteEditor {
     }
 
     pub fn on_note_link(mut self, act: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.links.on_note = Some(Rc::new(act));
+        self.host.links.on_note = Some(Rc::new(act));
         self
     }
 
@@ -218,7 +221,7 @@ impl NoteEditor {
         mut self,
         act: impl Fn(crate::roll_table::TableAct, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.links.on_table = Some(Rc::new(act));
+        self.host.links.on_table = Some(Rc::new(act));
         self
     }
 
@@ -226,7 +229,7 @@ impl NoteEditor {
         mut self,
         act: impl Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer> + 'static,
     ) -> Self {
-        self.on_edit = Some(Rc::new(act));
+        self.host.on_edit = Some(Rc::new(act));
         self
     }
 
@@ -235,12 +238,12 @@ impl NoteEditor {
         mut self,
         act: impl Fn(bool, &mut Window, &mut App) -> Option<Snapshot> + 'static,
     ) -> Self {
-        self.on_step = Some(Rc::new(act));
+        self.host.on_step = Some(Rc::new(act));
         self
     }
 
     pub fn document(mut self, file: impl Into<Option<NoteFile>>) -> Self {
-        self.links.from = file.into();
+        self.host.links.from = file.into();
         self
     }
 
@@ -283,14 +286,13 @@ impl NoteEditor {
         self
     }
 
-    /// The note's file, where its images go.
     pub fn file(mut self, path: impl Into<Rc<std::path::Path>>) -> Self {
-        self.file = Some(path.into());
+        self.host.file = Some(path.into());
         self
     }
 
     pub fn managed(mut self, managed: Managed) -> Self {
-        self.managed = Some(managed);
+        self.host.managed = Some(managed);
         self
     }
 
@@ -349,7 +351,7 @@ impl NoteEditor {
             area,
             &input,
             &press,
-            self.links.clone(),
+            self.host.links.clone(),
             Rc::new(move |at, cx| {
                 let state = links.read(cx);
                 state.source_link(state.source_byte(at)?, cx)
@@ -413,7 +415,7 @@ impl NoteEditor {
         let (repairs, presses, ticks) = (state.clone(), state.clone(), state.clone());
         let (replacing, editing) = (state.downgrade(), state.downgrade());
         let resume = self.resume_task.clone().map(|act| (act, words.clone()));
-        let links = &self.links;
+        let links = &self.host.links;
         let mut reader = Markdown::new(self.part("document"), words)
             .start(start)
             .end(end)
@@ -472,7 +474,7 @@ impl NoteEditor {
         if let Some(entry) = self.entry.clone() {
             reader = reader.entry(entry);
         }
-        if let Some(managed) = self.managed {
+        if let Some(managed) = self.host.managed {
             reader = reader.managed(managed);
         }
         if !rules {

@@ -3,7 +3,7 @@ use super::state::{Ed, NoteState, edit};
 use crate::design::memo::Revision;
 use crate::gui::kit::markdown::{HeadingFolds, HiddenSections, hidden_sections};
 use splat_content_ui::note_editor::folds::NoteFolds;
-use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
+use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::note_editor::{Selection, Stamped};
 use std::ops::Range;
 use std::rc::Rc;
@@ -12,10 +12,7 @@ use std::rc::Rc;
 pub(super) struct Kept {
     draft: Option<Revision>,
     snapshot: Option<Snapshot>,
-    hidden: Option<(
-        (Option<(Option<BodyRevision>, u64)>, Range<usize>),
-        HiddenSections,
-    )>,
+    hidden: HiddenSections,
     /// What a drag selected over folded sections: a copy leaves these out.
     drag: Option<(Stamped<Selection>, HiddenSections)>,
 }
@@ -29,9 +26,9 @@ impl Kept {
 
 impl NoteState {
     pub(super) fn remember_drag_folds(&mut self) {
-        let hidden = self.folded.hidden.as_ref().map(|hidden| hidden.1.clone());
+        let hidden = Some(self.folded.hidden.clone()).filter(|hidden| !hidden.is_empty());
         let selection = self.model.selection().map(|now| self.model.stamp(now));
-        self.folded.drag = selection.zip(hidden.filter(|hidden| !hidden.is_empty()));
+        self.folded.drag = selection.zip(hidden);
     }
 
     pub(super) fn drag_folds(&self) -> Option<&HiddenSections> {
@@ -49,20 +46,14 @@ impl NoteState {
 
     fn hidden(&mut self) -> HiddenSections {
         let drawn = self.window();
-        let now = self.folded_note();
-        let kept = now.map(|now| now.folds.read(|folds| (folds.at(), folds.revision())));
-        let key = (kept, drawn.clone());
-        if self
-            .folded
-            .hidden
-            .as_ref()
-            .is_none_or(|hidden| hidden.0 != key)
-        {
-            let find = |folds: &NoteFolds| hidden_sections(folds, &drawn, None);
-            let hidden = now.map(|now| now.folds.read(find));
-            self.folded.hidden = Some((key, hidden.unwrap_or_default()));
+        let find = |folds: &NoteFolds| hidden_sections(folds, &drawn, None);
+        let hidden = self.folded_note().map(|now| now.folds.read(find));
+        let hidden = hidden.unwrap_or_default();
+        // The Reader keeps its rows while this value stays.
+        if **hidden != **self.folded.hidden {
+            self.folded.hidden = hidden;
         }
-        self.folded.hidden.as_ref().expect("kept").1.clone()
+        self.folded.hidden.clone()
     }
 }
 

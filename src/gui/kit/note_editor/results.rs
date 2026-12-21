@@ -123,7 +123,8 @@ pub(super) fn made_lines(
     let source = picker.source.as_ref()?;
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    let undo = |part: String, label: String, act: Box<dyn Fn(&mut Window, &mut App)>| {
+    type Act = Box<dyn Fn(&mut Window, &mut App)>;
+    let undo = |part: String, label: String, act: Act| {
         let button = Button::quiet(child(part), label).density(Density::Read);
         kit::Undo::new(&scope, None, button, act)
     };
@@ -205,7 +206,7 @@ pub(super) fn made_lines(
             let check = Button::quiet(child(format!("check-section-{id}")), label);
             let check = check.density(Density::Read).on_click(move |_, window, cx| {
                 let editor = editor.read(cx);
-                let links = editor.links.clone();
+                let links = editor.host.links.clone();
                 if let Some(target) = editor.source_link(end.saturating_sub(1), cx) {
                     field::follow_link(target, &links, window, cx);
                 }

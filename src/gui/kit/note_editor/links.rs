@@ -426,7 +426,7 @@ impl Ed<'_, '_> {
         let Some((links, selection)) = self.picker.source.as_ref().zip(selection) else {
             return;
         };
-        let from = self.links.from.as_ref();
+        let from = self.host.links.from.as_ref();
         let written = destination(self.model.source(), range.start, from, links);
         let changing = written.is_some();
         let (words, heading) = written.unwrap_or_else(|| (shown.clone(), None));
@@ -752,7 +752,7 @@ impl Ed<'_, '_> {
         if (changing || matches!(open.stage, Stage::Types(_)))
             && let Made::Note { name, .. } | Made::Entry { name, .. } = &new.made
             && name.contains('/')
-            && destination(source, range.start, self.links.from.as_ref(), &links)
+            && destination(source, range.start, self.host.links.from.as_ref(), &links)
                 == Some((name.clone(), open.heading.clone()))
         {
             // The link already names the file that is made now: its words stay.
@@ -908,7 +908,7 @@ impl Ed<'_, '_> {
     fn attach_all(&mut self, place: InsertPlace, images: Vec<NewImage>) -> Result<(), String> {
         let links = self.picker.source.clone();
         let links = links.ok_or("The campaign is still loading. Try again in a moment.")?;
-        let file = self.file.clone();
+        let file = self.host.file.clone();
         let file = file.ok_or("Images go into a note’s file, and this text has none.")?;
         let model = &self.model;
         model

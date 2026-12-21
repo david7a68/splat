@@ -54,7 +54,12 @@ impl NoteState {
         let reader = KeyReader::of(cx);
         let style = |key| {
             let proposal = self.model.markdown_proposal(key, |words, proposal| {
-                reader.accepts(words, proposal, self.links.from.as_ref(), self.managed)
+                reader.accepts(
+                    words,
+                    proposal,
+                    self.host.links.from.as_ref(),
+                    self.host.managed,
+                )
             });
             match proposal?.declared {
                 Declared::Style { on, .. } => Some(!on),
@@ -314,7 +319,7 @@ impl Menu<'_> {
         let (at, label) = (link.at, link.label.clone());
         let edit = MenuItem::new("Edit label");
         layer = layer.item(self.item(edit, move |ed| ed.edit_range(&label, false)));
-        let links = &self.editor.links;
+        let links = &self.editor.host.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
             if let LinkTarget::Note(note) = &to {
@@ -330,7 +335,7 @@ impl Menu<'_> {
             }
             let follow = MenuItem::new("Follow link").key("Ctrl+Enter");
             layer = layer.item(self.item(follow, move |ed| {
-                field::follow_link(to.clone(), &ed.s.links, ed.window, ed.cx);
+                field::follow_link(to.clone(), &ed.s.host.links, ed.window, ed.cx);
             }));
         }
         let change = MenuItem::new("Change link").key("Ctrl+K");

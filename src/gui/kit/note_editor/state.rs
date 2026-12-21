@@ -1,8 +1,8 @@
 //! One editor's state. `take` reads the text area into the model and `sync` shows the model in
 //! the text area. Every act of the DM goes through `dm`, which ends a composition first.
-use super::field::{self, LinkPress, Links};
+use super::field::{self, LinkPress};
 use super::pointer::{Hit, Pointer};
-use super::{NoteEditor, NoteRead, OnEdit, OnMove, OnStep};
+use super::{Host, NoteEditor, NoteRead};
 use crate::gui::kit::markdown::{
     HeadingFolds, LinkTarget, SourceProbe, found, heading_type, table,
 };
@@ -63,9 +63,7 @@ pub struct NoteState {
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
     pub(super) edits: Vec<Edit>,
-    on_edit: Option<OnEdit>,
-    pub(super) on_step: Option<OnStep>,
-    on_move: Option<OnMove>,
+    pub(super) host: Host,
     pub(super) cache: Option<BodyRevision>,
     pub(super) asked: Option<BodyRevision>,
     flush_waits: bool,
@@ -78,11 +76,8 @@ pub struct NoteState {
     pub(super) last_click: Option<Stamped<NoteByte>>,
     pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
-    pub(super) links: Links,
     pub(super) probe: SourceProbe,
     pub(super) scroll: ScrollHandle,
-    pub(super) managed: Option<Managed>,
-    pub(super) file: Option<Rc<std::path::Path>>,
     pub(super) origin: Point<Pixels>,
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
@@ -192,9 +187,7 @@ impl NoteState {
             words: SharedString::default(),
             reveal: None,
             edits: Vec::new(),
-            on_edit: None,
-            on_step: None,
-            on_move: None,
+            host: Host::default(),
             cache: None,
             asked: None,
             flush_waits: false,
@@ -207,11 +200,8 @@ impl NoteState {
             last_click: None,
             goal: None,
             painted: None,
-            links: Links::default(),
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
-            managed: None,
-            file: None,
             origin: Point::default(),
             drop_area: Default::default(),
             held_drop: None,
@@ -325,7 +315,7 @@ impl NoteState {
     }
 
     pub(super) fn source_link(&self, at: usize, cx: &App) -> Option<LinkTarget> {
-        markdown_source::link_at(self.model.source(), at, self.links.from.as_ref(), cx)
+        markdown_source::link_at(self.model.source(), at, self.host.links.from.as_ref(), cx)
     }
 
     pub(super) fn find_input(&self) -> Option<found::Input> {
@@ -441,8 +431,9 @@ impl NoteState {
             if range.is_empty() {
                 continue;
             }
-            let target = markdown_source::resolve(target.clone(), self.links.from.as_ref(), cx);
-            let missing = target.is_some_and(|to| field::missing_link(&to, &self.links, cx));
+            let target =
+                markdown_source::resolve(target.clone(), self.host.links.from.as_ref(), cx);
+            let missing = target.is_some_and(|to| field::missing_link(&to, &self.host.links, cx));
             let words = if missing {
                 "Ctrl+click or Ctrl+Enter to choose a destination."
             } else {
@@ -523,7 +514,7 @@ impl Ed<'_, '_> {
     }
 
     fn moved(&mut self) {
-        if let Some(on_move) = self.on_move.clone() {
+        if let Some(on_move) = self.host.on_move.clone() {
             on_move(self.window, self.cx);
         }
     }
@@ -693,7 +684,7 @@ impl Ed<'_, '_> {
         }
         let edits = std::mem::take(&mut self.edits);
         let typed = edits.last().and_then(Edit::typed).map(str::to_owned);
-        let (Some(mut base), Some(on_edit)) = (self.cache.take(), self.on_edit.clone()) else {
+        let (Some(mut base), Some(on_edit)) = (self.cache.take(), self.host.on_edit.clone()) else {
             return false;
         };
         let (mut from, mut now, mut made) = (None, None, true);
@@ -764,11 +755,7 @@ impl Ed<'_, '_> {
 
     /// Takes what the host gives this frame.
     pub(super) fn frame(&mut self, given: &NoteEditor) -> Frame {
-        self.file = given.file.clone();
-        self.on_edit = given.on_edit.clone();
-        self.on_step = given.on_step.clone();
-        self.on_move = given.on_move.clone();
-        self.links = given.links.clone();
+        let before = std::mem::replace(&mut self.host, given.host.clone());
         if let Some(scroll) = &given.scroll {
             self.scroll = scroll.clone();
         }
@@ -776,9 +763,8 @@ impl Ed<'_, '_> {
             self.held_drop = None;
         }
         let place = |managed: Option<Managed>| managed.map(|managed| managed as usize);
-        if place(self.managed) != place(given.managed) {
-            self.managed = given.managed;
-            self.program(|model| model.set_managed(given.managed));
+        if place(before.managed) != place(self.host.managed) {
+            self.program(|model| model.set_managed(given.host.managed));
         }
         self.follow(&given.snapshot);
         self.links_given(given.note_links.clone());
