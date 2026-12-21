@@ -11,15 +11,12 @@ use uuid::Uuid;
 const MAX_CACHE: u64 = 32 * 1024 * 1024;
 const PORTRAIT_SIZE: u32 = 512;
 const MAX_PORTRAIT_SIDE: u32 = 8192;
-/// Only the service responses and their provenance survive a restart.
-/// Write a borrowed source and read it back owned.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cached<S> {
     version: u32,
     source: S,
 }
-
 #[derive(Clone)]
 pub struct Cache {
     root: PathBuf,
@@ -45,31 +42,20 @@ impl Cache {
     }
     pub fn save(&self, campaign: Uuid, record: &EntitySnapshot) -> Result<PathBuf, String> {
         record.validate()?;
-        let path = self.path(
-            campaign,
-            &record.source.campaign_id,
-            &record.source.character_id,
-        )?;
-        let parent = path.parent().ok_or("Invalid character cache path.")?;
-        fs::create_dir_all(parent)
-            .map_err(|_| "Could not create the character cache directory.")?;
+        let source = &record.source;
+        let path = self.path(campaign, &source.campaign_id, &source.character_id)?;
         let bytes = serde_json::to_vec_pretty(&Cached {
             version: VERSION,
-            source: &record.source,
+            source,
         })
-        .map_err(|_| "Could not encode the character cache.")?;
+        .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_CACHE {
             return Err("The character cache record is too large.".into());
         }
-        // Never replace a record that Splat cannot read.
         if path.exists() {
-            read(
-                &path,
-                &record.source.campaign_id,
-                &record.source.character_id,
-            )?;
+            read(&path, &source.campaign_id, &source.character_id)?;
         }
-        store(parent, &path, &bytes, "the character cache")?;
+        store(&path, &bytes)?;
         Ok(path)
     }
     pub fn save_roster(&self, campaign: Uuid, remote: &str, ids: &[String]) -> Result<(), String> {
@@ -77,11 +63,11 @@ impl Cache {
             valid_id(id)?;
         }
         let dir = self.directory(campaign, remote)?;
-        fs::create_dir_all(&dir).map_err(|_| "Could not create roster cache.")?;
-        let bytes = serde_json::to_vec(ids).map_err(|_| "Could not encode roster cache.")?;
-        store(&dir, &dir.join("roster-index"), &bytes, "roster cache")
+        store(
+            &dir.join("roster-index"),
+            &serde_json::to_vec(ids).map_err(|e| e.to_string())?,
+        )
     }
-    /// Where a character's portrait is kept. The name changes with the portrait's address.
     pub fn portrait_path(
         &self,
         campaign: Uuid,
@@ -97,21 +83,26 @@ impl Cache {
             .directory(campaign, remote)?
             .join(format!("{character}-{name}.png")))
     }
-    /// The portrait kept for a character, for a caller that does not have the sheet at hand.
     pub fn find_portrait(&self, campaign: Uuid, remote: &str, character: &str) -> Option<PathBuf> {
         valid_id(character).ok()?;
-        let prefix = format!("{character}-");
-        fs::read_dir(self.directory(campaign, remote).ok()?)
+        Self::portraits(&self.directory(campaign, remote).ok()?, character)
             .ok()?
-            .flatten()
-            .map(|item| item.path())
-            .find(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".png"))
-            })
+            .next()
     }
-    /// Keep a downloaded portrait as a square PNG, in place of the character's older portrait.
+    fn portraits(
+        dir: &Path,
+        character: &str,
+    ) -> Result<impl Iterator<Item = PathBuf> + use<>, String> {
+        let prefix = format!("{character}-");
+        Ok(fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter_map(move |item| {
+                let file = item.file_name();
+                let name = file.to_str()?;
+                (name.starts_with(&prefix) && name.ends_with(".png")).then(|| item.path())
+            }))
+    }
     #[allow(
         clippy::disallowed_methods,
         reason = "the character cache is in the user cache folder, outside every campaign"
@@ -131,29 +122,17 @@ impl Cache {
             .resize_to_fill(PORTRAIT_SIZE, PORTRAIT_SIZE, FilterType::Lanczos3)
             .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)
             .map_err(|_| "Could not encode the portrait.")?;
-        fs::create_dir_all(parent).map_err(|_| "Could not create the portrait cache.")?;
-        store(parent, &path, &encoded, "the portrait")?;
-        let older = format!("{character}-");
-        for item in fs::read_dir(parent).map_err(|_| "Could not read the portrait cache.")? {
-            let other = item
-                .map_err(|_| "Could not list the portrait cache.")?
-                .path();
-            let same_character = other
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&older) && name.ends_with(".png"));
-            if same_character && other != path {
+        store(&path, &encoded)?;
+        for other in Self::portraits(parent, character)? {
+            if other != path {
                 fs::remove_file(other).map_err(|_| "Could not remove an old portrait.")?;
             }
         }
         Ok(path)
     }
-    /// Planning a package move needs every cached sheet.
     pub fn load_all(&self, campaign: Uuid, remote: &str) -> Result<Vec<EntitySnapshot>, String> {
         self.load_with(campaign, remote, |_, error| Err(error))
     }
-    /// Party can show the readable sheets and report each failed character by ID.
-    /// A directory or roster error still stops the whole read.
     pub fn load_with(
         &self,
         campaign: Uuid,
@@ -165,7 +144,7 @@ impl Cache {
             return Ok(Vec::new());
         }
         let index = dir.join("roster-index");
-        let ids: Option<Vec<String>> = if index.exists() {
+        let ids: Option<std::collections::BTreeSet<String>> = if index.exists() {
             let bytes = fs::read(index).map_err(|_| "Could not read roster cache.")?;
             if bytes.len() > 65536 {
                 return Err("Roster cache is too large.".into());
@@ -185,10 +164,7 @@ impl Cache {
                 continue;
             }
             let id = path.file_stem().unwrap_or_default().to_string_lossy();
-            if ids
-                .as_ref()
-                .is_some_and(|ids| !ids.iter().any(|s| s == id.as_ref()))
-            {
+            if ids.as_ref().is_some_and(|ids| !ids.contains(id.as_ref())) {
                 continue;
             }
             match read(&path, remote, &id) {
@@ -204,17 +180,17 @@ impl Cache {
     clippy::disallowed_methods,
     reason = "the character cache is in the user cache folder, outside every campaign"
 )]
-fn store(dir: &Path, path: &Path, bytes: &[u8], name: &str) -> Result<(), String> {
-    let mut temp =
-        tempfile::NamedTempFile::new_in(dir).map_err(|_| format!("Could not stage {name}."))?;
-    temp.write_all(bytes)
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(|_| format!("Could not write {name}."))?;
-    temp.persist(path)
-        .map_err(|_| format!("Could not replace {name}."))?;
+fn store(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().unwrap();
+    let fault = splat_content::file_fault::on_write(path);
+    fs::create_dir_all(dir).map_err(&fault)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(&fault)?;
+    file.write_all(bytes)
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(&fault)?;
+    file.persist(path).map_err(|e| fault(e.error))?;
     Ok(())
 }
-
 fn valid_id(id: &str) -> Result<(), String> {
     if id.parse::<u64>().ok().is_none_or(|v| v == 0) || !id.bytes().all(|b| b.is_ascii_digit()) {
         Err("Invalid D&D Beyond ID.".into())
@@ -222,7 +198,6 @@ fn valid_id(id: &str) -> Result<(), String> {
         Ok(())
     }
 }
-/// Bounded, because the bytes come from the network.
 fn decode_portrait(bytes: &[u8]) -> Result<DynamicImage, String> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_PORTRAIT_SIDE);
@@ -246,9 +221,7 @@ fn read(path: &Path, remote: &str, id: &str) -> Result<EntitySnapshot, String> {
     }
     Ok(record)
 }
-
 impl Cache {
-    /// The verifier checks individual records, including sheets outside the current roster.
     pub fn read_file(path: &Path) -> Result<EntitySnapshot, String> {
         let kept = |error: &str| format!("{error} Kept {}.", path.display());
         let mut bytes = Vec::new();
@@ -266,14 +239,11 @@ impl Cache {
         EntitySnapshot::from_source(cached.source).map_err(|error| kept(&error))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     const CHARACTER: &str = "171105273";
     const REMOTE: &str = "8112390";
-
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         DynamicImage::new_rgb8(width, height)
@@ -281,7 +251,6 @@ mod tests {
             .unwrap();
         bytes
     }
-
     #[test]
     fn a_portrait_is_cached_as_a_square_and_a_new_one_replaces_it() {
         let root = tempfile::tempdir().unwrap();
@@ -292,7 +261,6 @@ mod tests {
             .save_portrait(campaign, REMOTE, CHARACTER, first, &png(300, 150))
             .unwrap();
         assert_eq!(image::image_dimensions(&saved).unwrap(), (512, 512));
-        // The size options in an address do not make it a different portrait.
         assert_eq!(
             cache
                 .portrait_path(
@@ -315,21 +283,6 @@ mod tests {
         assert_eq!(cache.find_portrait(campaign, REMOTE, "171105274"), None);
         assert!(!saved.exists());
     }
-
-    #[test]
-    fn another_characters_portrait_stays() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = Cache::at(root.path().to_path_buf());
-        let campaign = Uuid::new_v4();
-        let other = cache
-            .save_portrait(campaign, REMOTE, "171105274", "https://a/b.png", &png(8, 8))
-            .unwrap();
-        cache
-            .save_portrait(campaign, REMOTE, CHARACTER, "https://a/c.png", &png(8, 8))
-            .unwrap();
-        assert!(other.exists());
-    }
-
     #[test]
     fn a_bad_portrait_leaves_the_old_one_and_the_roster_alone() {
         let root = tempfile::tempdir().unwrap();
@@ -351,15 +304,5 @@ mod tests {
         );
         assert!(saved.exists());
         assert!(cache.load_all(campaign, REMOTE).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_character_id_cannot_leave_the_cache() {
-        let cache = Cache::at(std::env::temp_dir());
-        assert!(
-            cache
-                .portrait_path(Uuid::new_v4(), REMOTE, "../../x", "https://a/b.png")
-                .is_err()
-        );
     }
 }

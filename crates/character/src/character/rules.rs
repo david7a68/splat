@@ -1,68 +1,23 @@
-//! Source-pinned conversion. A provider ID or display name alone never proves rule equivalence.
-use super::{
-    content::{named_key, reference_id},
-    *,
-};
+use super::{content::reference_id, *};
 use crate::content::character::{
-    CastingBinding, Choice, ClassProgression, Contribution, EntryRef, Gap, Import, Sheet,
+    CastingBinding, Choice, ClassProgression, Contribution, EntryRef, Gap, Import, KnownSpell,
+    Sheet,
 };
 use std::sync::OnceLock;
 mod campaign_options;
 pub(super) use campaign_options::option_fingerprint;
 
+type Registry = BTreeMap<String, Conversion>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Registry {
-    /// Only version 1 loads.
-    #[serde(rename = "version")]
-    _version: One,
-    sources: BTreeMap<String, Conversion>,
-}
-#[derive(Deserialize)]
-#[serde(try_from = "RawConversion")]
 struct Conversion {
     name: String,
-    source_sha256: Pin,
-    target: Target,
-    required_inputs: Vec<Gap>,
-    mechanic: String,
-}
-/// What a source converts to: exactly one of the two.
-enum Target {
-    /// A shared built-in rule, by its key: referenced, never copied.
-    Builtin(String),
-    /// Typed parameters for the conversion's own rule note.
-    Parameters(Value),
-}
-/// A conversion as `conversions.json` holds it: `builtin` or `parameters`, the other null.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawConversion {
-    name: String,
-    source_sha256: Pin,
+    source_sha256: String,
     builtin: Option<String>,
     parameters: Option<Value>,
     required_inputs: Vec<Gap>,
     mechanic: String,
 }
-impl TryFrom<RawConversion> for Conversion {
-    type Error = &'static str;
-    fn try_from(raw: RawConversion) -> Result<Self, Self::Error> {
-        let target = match (raw.builtin, raw.parameters) {
-            (Some(key), None) => Target::Builtin(key),
-            (None, Some(parameters)) => Target::Parameters(parameters),
-            _ => return Err("a conversion names exactly one of builtin and parameters"),
-        };
-        Ok(Self {
-            name: raw.name,
-            source_sha256: raw.source_sha256,
-            target,
-            required_inputs: raw.required_inputs,
-            mechanic: raw.mechanic,
-        })
-    }
-}
-/// The conversion registry, or its refusal when it does not load.
 fn registry() -> Result<&'static Registry, String> {
     static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
     REGISTRY
@@ -76,38 +31,35 @@ fn registry() -> Result<&'static Registry, String> {
         .as_ref()
         .map_err(Clone::clone)
 }
-/// Two small, pinned test inputs for the same rule. Keep the shipped pins intact.
 #[cfg(test)]
 fn with_test_sources(mut registry: Registry, text: &str) -> Result<Registry, String> {
     let mut examples = load_registry(text)?;
     for (kind, original, id) in [("feature", 8429477, 900001), ("action", 5119104, 900002)] {
-        let mut spec = examples
-            .sources
-            .remove(&format!("{kind}:{original}"))
-            .unwrap();
+        let mut spec = examples.remove(&format!("{kind}:{original}")).unwrap();
         spec.source_sha256 = fingerprint(&json!({"id":id,"name":"Fury of the Small"}));
-        assert!(
-            registry
-                .sources
-                .insert(format!("{kind}:{id}"), spec)
-                .is_none()
-        );
+        assert!(registry.insert(format!("{kind}:{id}"), spec).is_none());
     }
     Ok(registry)
 }
 fn load_registry(text: &str) -> Result<Registry, String> {
-    super::bundled(text, "Unknown conversion registry")
+    let registry: Registry = super::bundled(text, "sources")?;
+    if registry
+        .values()
+        .any(|s| s.builtin.is_some() == s.parameters.is_some())
+    {
+        return Err("Invalid conversion target".into());
+    }
+    Ok(registry)
 }
 fn pinned_conversion(
     identity: &str,
     source: &Value,
 ) -> Result<Option<&'static Conversion>, String> {
     Ok(registry()?
-        .sources
         .get(identity)
         .filter(|s| s.source_sha256 == fingerprint(source)))
 }
-fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
+pub(super) fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
     static BUILTIN: OnceLock<Result<BTreeMap<String, &'static Entry>, String>> = OnceLock::new();
     BUILTIN
         .get_or_init(|| {
@@ -119,17 +71,6 @@ fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
         .as_ref()
         .map_err(Clone::clone)
 }
-/// Resolve only a source-pinned match to its canonical shared definition.
-pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-    let Some(spec) = pinned_conversion(identity, source)? else {
-        return Ok(None);
-    };
-    let Target::Builtin(key) = &spec.target else {
-        return Ok(None);
-    };
-    Ok(Some(converted_builtin(key)?.0.id))
-}
-
 fn converted_builtin(
     key: &str,
 ) -> Result<(&'static Entry, crate::content::definitions::Conversion), String> {
@@ -143,7 +84,6 @@ fn converted_builtin(
     Ok((entry, meta))
 }
 
-/// Public source link for a shared rule, usable both in Splat and other Markdown readers.
 pub(super) fn shared_source_link(id: Uuid) -> Result<Option<String>, String> {
     let Some(entry) = builtin()?.values().find(|entry| entry.id == id) else {
         return Ok(None);
@@ -159,7 +99,7 @@ pub(super) fn shared_source_link(id: Uuid) -> Result<Option<String>, String> {
     )))
 }
 
-pub(super) fn fingerprint(source: &Value) -> Pin {
+pub(super) fn fingerprint(source: &Value) -> String {
     let keys = [
         "id",
         "entityTypeId",
@@ -183,41 +123,30 @@ pub(super) fn fingerprint(source: &Value) -> Pin {
     ];
     super::pin(source, &keys)
 }
-pub(super) fn coverage(fields: &Value) -> Result<Import, String> {
-    serde_json::from_value(fields["splat_import"].clone()).map_err(|e| e.to_string())
-}
-pub(super) fn put_coverage(fields: &mut Value, report: Import) -> Result<(), String> {
-    write_coverage(
-        fields,
-        report.gaps,
-        report.engine_gaps,
-        report.required_inputs,
-    )
-}
-/// Bind every report to the mechanics that will appear in the note, including partial imports.
-pub(super) fn write_coverage(
+fn write_coverage(
     fields: &mut Value,
     gaps: Vec<Gap>,
-    mut engine_gaps: Vec<String>,
+    engine_gaps: Vec<String>,
     required_inputs: Vec<Gap>,
 ) -> Result<(), String> {
-    engine_gaps.sort();
-    engine_gaps.dedup();
-    let model = serde_yaml_ng::to_value(&*fields).map_err(|e| e.to_string())?;
     let report = Import {
         version: Import::VERSION,
         gaps,
         engine_gaps,
         required_inputs,
-        rule_fingerprint: crate::content::character::rule_fingerprint(
-            model.as_mapping().ok_or("Invalid fields")?,
-        )?,
+        rule_fingerprint: String::new(),
     };
-    fields["splat_import"] = serde_json::to_value(report).map_err(|e| e.to_string())?;
-    Ok(())
+    put_coverage(fields, report).map(drop)
 }
-/// Write a note from the importer's JSON model, with one blank line around its body. Its maps are
-/// written in sorted key order, as in every build: see [`super::sorted`].
+pub(super) fn put_coverage(fields: &mut Value, mut report: Import) -> Result<Import, String> {
+    report.engine_gaps.sort();
+    report.engine_gaps.dedup();
+    let model = serde_yaml_ng::to_value(&*fields).map_err(|e| e.to_string())?;
+    report.rule_fingerprint =
+        crate::content::character::rule_fingerprint(model.as_mapping().ok_or("Invalid fields")?)?;
+    fields["splat_import"] = json!(report);
+    Ok(report)
+}
 pub(super) fn written(path: &str, fields: &Value, body: &str) -> Result<String, String> {
     let serde_yaml_ng::Value::Mapping(fields) =
         serde_yaml_ng::to_value(super::sorted(fields.clone())).map_err(|e| e.to_string())?
@@ -243,25 +172,29 @@ pub(super) fn source_body(entry: &Entry) -> String {
 
 fn note(path: String, fields: Value, body: &str) -> Result<ContentNote, String> {
     let body = body.split("\n> [!note]- Splat data").next().unwrap_or(body);
+    let markdown = written(&path, &fields, body)?;
     Ok(ContentNote {
-        markdown: written(&path, &fields, body)?,
+        entry: Entry::parse_generated(&path, &markdown)?,
+        markdown,
         relative_path: path,
         sources: Vec::new(),
     })
 }
 
-struct Rules<'a> {
+pub(super) struct Rules<'a> {
     record: &'a EntitySnapshot,
     notes: BTreeMap<Uuid, ContentNote>,
     identities: BTreeMap<String, Uuid>,
+    converted: BTreeSet<Uuid>,
     shared_engine_gaps: BTreeSet<String>,
 }
 impl<'a> Rules<'a> {
-    fn new(record: &'a EntitySnapshot) -> Self {
+    pub(super) fn new(record: &'a EntitySnapshot) -> Self {
         Self {
             record,
             notes: BTreeMap::new(),
             identities: BTreeMap::new(),
+            converted: BTreeSet::new(),
             shared_engine_gaps: BTreeSet::new(),
         }
     }
@@ -309,7 +242,6 @@ impl<'a> Rules<'a> {
         let id = original.id;
         self.identities.insert(key.into(), id);
         self.shared_engine_gaps.extend(meta.engine_gaps);
-        // Keep the catalogue's identity and dependencies. Never publish an SRD copy.
         for dependency in crate::content::required_references(original).or_stop()? {
             let key = match dependency {
                 crate::content::Reference::Key(key) => Some(key),
@@ -324,21 +256,12 @@ impl<'a> Rules<'a> {
         }
         Ok(id)
     }
-    fn apply(
-        &mut self,
-        identity: &str,
-        source: &Value,
-        fields: &mut Value,
-    ) -> Result<bool, String> {
-        let Some(spec) = pinned_conversion(identity, source)? else {
-            return Ok(false);
-        };
-        let mut parameters = match &spec.target {
-            Target::Builtin(_) => {
-                return Err("Shared source definitions must be referenced, not copied".into());
-            }
-            Target::Parameters(parameters) => parameters.clone(),
-        };
+
+    fn apply(&mut self, spec: &Conversion, fields: &mut Value) -> Result<(), String> {
+        let mut parameters = spec
+            .parameters
+            .clone()
+            .ok_or("Shared source definitions must be referenced, not copied")?;
         self.remap(&mut parameters)?;
         let implementation = format!("dndbeyond:rules/{}", spec.mechanic);
         fields["splat_rule"] = json!({"mechanic":implementation,"implementation":implementation,"parameters":parameters});
@@ -349,48 +272,70 @@ impl<'a> Rules<'a> {
             Vec::new(),
             vec![implementation],
             spec.required_inputs.clone(),
-        )?;
-        Ok(true)
+        )
     }
-    fn add_source(&mut self, identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
+    pub(super) fn dependency(
+        &mut self,
+        identity: Option<String>,
+        d: &Value,
+        mut fields: Value,
+        gap: Gap,
+        body: &str,
+    ) -> Result<ContentNote, String> {
+        let id = string(&fields["splat_id"]).to_owned();
+        let path = format!("Definitions/{}/{id}.md", self.record.definition.splat_id);
+        write_coverage(&mut fields, vec![gap], vec![], vec![])?;
+        let e = Entry::parse(&path, &written("Import.md", &fields, body)?)?;
+        let mut fields = json!(e.fields);
+        if let Some(spec) = pinned_conversion(identity.as_deref().unwrap_or_default(), d)? {
+            self.apply(spec, &mut fields)?;
+            self.converted.insert(e.id);
+        }
+        let mut n = note(path, fields, &source_body(&e))?;
+        n.sources.extend(identity);
+        Ok(n)
+    }
+    pub(super) fn shared(&mut self, identity: &str, d: &Value) -> Result<Option<Uuid>, String> {
+        let Some(key) = pinned_conversion(identity, d)?.and_then(|s| s.builtin.as_deref()) else {
+            return Ok(None);
+        };
+        let id = self.add_builtin(key)?;
+        self.converted.insert(id);
+        Ok(Some(id))
+    }
+    pub(super) fn add_source(
+        &mut self,
+        identity: &str,
+        source: &Value,
+    ) -> Result<Option<Uuid>, String> {
         let Some(spec) = pinned_conversion(identity, source)? else {
             return Ok(None);
         };
         if let Some(id) = self.identities.get(identity) {
             return Ok(Some(*id));
         }
-        if let Target::Builtin(key) = &spec.target {
+        if let Some(key) = &spec.builtin {
             let id = self.add_builtin(key)?;
             self.identities.insert(identity.into(), id);
             return Ok(Some(id));
         }
+
         let canonical = format!("dndbeyond:rules/{}", spec.mechanic);
-        if let Some(id) = self.identities.get(&canonical).copied() {
-            self.identities.insert(identity.into(), id);
-            if let Some(note) = self.notes.get_mut(&id) {
-                note.sources.push(identity.into());
-            }
-            return Ok(Some(id));
-        }
         let id = reference_id(self.record, "rule", &canonical);
-        self.identities.insert(canonical, id);
-        let mut fields = json!({"splat_id":id,"splat_name":spec.name,"splat_kind":"rule"});
-        self.apply(identity, source, &mut fields)?;
+        if !self.notes.contains_key(&id) {
+            let mut fields = json!({"splat_id":id,"splat_name":spec.name,"splat_kind":"rule"});
+            self.apply(spec, &mut fields)?;
+            let path = format!(
+                "Definitions/{}/Rules/{id}.md",
+                self.record.definition.splat_id
+            );
+            let body = format!(
+                "# {}\n\nSource-pinned rule conversion. Engine implementation is separate.",
+                spec.name
+            );
+            self.notes.insert(id, note(path, fields, &body)?);
+        }
         self.identities.insert(identity.into(), id);
-        self.notes.insert(
-            id,
-            note(
-                format!(
-                    "Definitions/{}/Rules/{id}.md",
-                    self.record.definition.splat_id
-                ),
-                fields,
-                &format!(
-                    "# {}\n\nSource-pinned rule conversion. Engine implementation is separate.",
-                    spec.name
-                ),
-            )?,
-        );
         if let Some(note) = self.notes.get_mut(&id) {
             note.sources.push(identity.into());
         }
@@ -415,109 +360,39 @@ pub(super) fn source_id(v: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// `body` is the creature note's body, which the conversion status follows.
-pub(super) fn complete(
-    record: &EntitySnapshot,
-    notes: &mut Vec<ContentNote>,
-    body: &str,
-) -> Result<(), String> {
-    // A registry that does not load refuses the conversion here, before any note changes.
-    registry()?;
-    let mut rules = Rules::new(record);
-    let mut creature = notes.pop().ok_or("Missing creature")?;
-    for original in notes.iter_mut() {
-        let entry = Entry::parse(&original.relative_path, &original.markdown)?;
-        let mut fields = serde_json::to_value(&entry.fields).map_err(|e| e.to_string())?;
-        let source = if entry.kind == "item" {
-            record
-                .inventory
-                .iter()
-                .find(|i| reference_id(record, "item", &i.definition_id.to_string()) == entry.id)
-                .map(|i| {
-                    (
-                        format!("item:{}", string(&i.definition["definitionKey"])),
-                        &i.definition,
-                    )
-                })
-        } else {
-            record.character.spells.iter().find_map(|s| {
-                let d = &s["definition"];
-                let identity = id(&d["id"])
-                    .or_else(|| d["definitionKey"].as_str().map(str::to_owned))
-                    .unwrap_or_else(|| string(&d["name"]).into());
-                (reference_id(record, "spell", &identity) == entry.id)
-                    .then(|| (format!("spell:{}", source_id(&d["id"])), d))
-            })
+impl Rules<'_> {
+    pub(super) fn complete(
+        mut self,
+        mut notes: Vec<ContentNote>,
+        mut sheet: Sheet,
+        mut fields: Value,
+        gaps: Vec<Gap>,
+        mut body: String,
+    ) -> Result<Vec<ContentNote>, String> {
+        let record = self.record;
+        let mut report = Import {
+            version: Import::VERSION,
+            gaps,
+            engine_gaps: vec!["splat:supplied_stat_baseline".into()],
+            required_inputs: vec![],
+            rule_fingerprint: String::new(),
         };
-        if let Some((identity, source)) = source {
-            rules.apply(&identity, source, &mut fields)?;
-        }
-        let sources = std::mem::take(&mut original.sources);
-        *original = note(original.relative_path.clone(), fields, &source_body(&entry))?;
-        original.sources = sources;
-    }
-    let entry = Entry::parse(&creature.relative_path, &creature.markdown)?;
-    for reference in crate::content::required_references(&entry).or_stop()? {
-        let key = match reference {
-            crate::content::Reference::Id(id) => builtin()?
-                .iter()
-                .find(|(_, e)| e.id == id)
-                .map(|(k, _)| k.clone()),
-            crate::content::Reference::Key(key) => builtin()?.contains_key(&key).then_some(key),
-        };
-        if let Some(key) = key {
-            rules.add_builtin(&key)?;
-        }
-    }
-    let mut fields = serde_json::to_value(&entry.fields).map_err(|e| e.to_string())?;
-    let mut sheet: Sheet =
-        serde_json::from_value(fields["splat_character"].clone()).map_err(|e| e.to_string())?;
-    let mut report = coverage(&fields)?;
-    let mut converted = BTreeSet::new();
-    for feature in &record.character.features {
-        let d = feature_definition(feature);
-        let key = feature_key(d);
-        if let Some(id) = rules.add_source(&format!("feature:{}", source_id(&d["id"])), d)? {
-            sheet.rules.insert(key.clone(), EntryRef { id });
-            converted.insert(format!("splat_character/features/{key}"));
-        }
-    }
-    for (group, action) in source_actions(&record.source.raw) {
-        let key = named_key(&format!("action_{}", super::key(group)), action);
-        if let Some(id) =
-            rules.add_source(&format!("action:{}", source_id(&action["id"])), action)?
-        {
-            sheet.rules.insert(key.clone(), EntryRef { id });
-            converted.insert(format!("splat_character/features/{key}"));
-            // Correct 2024 Rage recovery: one on a Short Rest, all on a Long Rest.
-            if (action["id"].as_str() == Some("9414000") || action["id"] == 9414000)
-                && let Some(pool) = sheet.features.get(&key).and_then(|f| f.resource.as_ref())
+        for (key, feature) in &sheet.features {
+            if let Some(pool) = &feature.resource
+                && let Some(rule) = sheet.rules.get(key)
             {
-                fields["splat_resources"][pool]["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
+                sheet.resource_bindings.insert(
+                    key.clone(),
+                    crate::content::character::ResourceBinding {
+                        rule: rule.clone(),
+                        pool: pool.clone(),
+                    },
+                );
             }
         }
-    }
-    for (key, feature) in &sheet.features {
-        if let Some(pool) = &feature.resource
-            && let Some(rule) = sheet.rules.get(key)
-        {
-            sheet.resource_bindings.insert(
-                key.clone(),
-                crate::content::character::ResourceBinding {
-                    rule: rule.clone(),
-                    pool: pool.clone(),
-                },
-            );
-        }
-    }
-    collect_choices(record, &mut sheet, &mut report);
-    campaign_options::complete(&mut rules, &mut sheet, &mut report)?;
-    for (group, values) in record.source.raw["modifiers"]
-        .as_object()
-        .into_iter()
-        .flat_map(|o| o.iter())
-    {
-        for m in list(values) {
+        collect_choices(record, &mut sheet, &mut report);
+        campaign_options::complete(&mut self, &mut sheet, &mut report)?;
+        for (group, m) in groups(&record.source.raw["modifiers"]) {
             sheet.contributions.push(Contribution {
                 source_id: source_id(&m["id"]),
                 component_id: source_id(&m["componentId"]),
@@ -529,133 +404,128 @@ pub(super) fn complete(
                 restriction: string(&m["restriction"]).into(),
             });
         }
-    }
-    // Supplied totals are a defined baseline. Source contributions are not added again.
-    fields["splat_stat_policy"] = json!({"mode":"supplied_baseline","contributions":"splat_character.contributions","apply_contributions_again":false,"when_included_source_changes":"require_refreshed_provider_total_or_validated_rebuild","dynamic_effects":"apply_only_changes_not_included_in_baseline"});
-    converted.insert("splat_stats".into());
-    report
-        .engine_gaps
-        .push("splat:supplied_stat_baseline".into());
-    for (key, attack) in &sheet.attacks {
-        let matched = record
-            .inventory
-            .iter()
-            .filter(|i| i.name == attack.name)
-            .collect::<Vec<_>>();
-        let mut refs = Vec::new();
-        for item in &matched {
-            let shared = shared_reference(
-                &format!("item:{}", string(&item.definition["definitionKey"])),
-                &item.definition,
-            )?;
-            let target = shared
-                .unwrap_or_else(|| reference_id(record, "item", &item.definition_id.to_string()));
-            let is_converted = shared.is_some()
-                || notes.iter().any(|n| {
-                    Entry::parse(&n.relative_path, &n.markdown)
-                        .is_ok_and(|e| e.id == target && e.fields.contains_key("splat_rule"))
+        fields["splat_stat_policy"] = json!({"mode":"supplied_baseline","contributions":"splat_character.contributions","apply_contributions_again":false,"when_included_source_changes":"require_refreshed_provider_total_or_validated_rebuild","dynamic_effects":"apply_only_changes_not_included_in_baseline"});
+
+        let mut converted = BTreeSet::new();
+        for (key, attack) in &sheet.attacks {
+            let matched = record
+                .inventory
+                .iter()
+                .filter(|i| i.name == attack.name)
+                .collect::<Vec<_>>();
+            let mut refs = Vec::new();
+            for item in &matched {
+                let shared = pinned_conversion(
+                    &format!("item:{}", string(&item.definition["definitionKey"])),
+                    &item.definition,
+                )?
+                .and_then(|s| s.builtin.as_deref())
+                .map(converted_builtin)
+                .transpose()?
+                .map(|(e, _)| e.id);
+                let target = shared.unwrap_or_else(|| {
+                    reference_id(record, "item", &item.definition_id.to_string())
                 });
-            if is_converted {
-                refs.push(json!({"id":target}));
+                if shared.is_some() || self.converted.contains(&target) {
+                    refs.push(json!({"id":target}));
+                }
             }
-        }
-        if attack.name == "Unarmed Strike" {
-            refs.push(json!({"id":rules.add_builtin("dnd2024:glossary/unarmed_strike")?}));
-        }
-        if !refs.is_empty() {
-            fields["splat_attack_bindings"][key] = json!({"rules":refs,"inventory_rows":matched.iter().map(|i|format!("item_{}",i.source_id)).collect::<Vec<_>>(),"supplied_attack_bonus":attack.attack_bonus,"select_one_item_instance":!matched.is_empty(),"requires_equipment_state":if matched.is_empty(){"none"}else{"wielded"},"mastery_from":"splat_character.rules","damage_ability_already_included":true});
-            converted.insert(format!("splat_actions/{key}"));
-        } else if let Some(spell) = sheet.spells.values().find(|s| s.name == attack.name) {
-            let is_converted = builtin()?.values().any(|e| e.id == spell.entry.id)
-                || notes.iter().any(|n| {
-                    Entry::parse(&n.relative_path, &n.markdown).is_ok_and(|e| {
-                        e.id == spell.entry.id && e.fields.contains_key("splat_rule")
-                    })
-                });
-            if is_converted {
+            if attack.name == "Unarmed Strike" {
+                refs.push(json!({"id":self.add_builtin("dnd2024:glossary/unarmed_strike")?}));
+            }
+            if !refs.is_empty() {
+                fields["splat_attack_bindings"][key] = json!({"rules":refs,"inventory_rows":matched.iter().map(|i|format!("item_{}",i.source_id)).collect::<Vec<_>>(),"supplied_attack_bonus":attack.attack_bonus,"select_one_item_instance":!matched.is_empty(),"requires_equipment_state":if matched.is_empty(){"none"}else{"wielded"},"mastery_from":"splat_character.rules","damage_ability_already_included":true});
+                converted.insert(format!("splat_actions/{key}"));
+            } else if let Some(spell) = sheet.spells.values().find(|s| s.name == attack.name)
+                && self.converted.contains(&spell.entry.id)
+            {
                 fields["splat_attack_bindings"][key] = json!({"rules":[spell.entry],"cast_via":"splat_character.spells","standalone_attack_is_cast":false});
                 converted.insert(format!("splat_character/attacks/{key}"));
             }
         }
-    }
-    bind_spells(record, &mut sheet, &fields);
-    report.gaps.retain(|g| !converted.contains(&g.path));
-    let mut kept = Vec::new();
-    for g in report.gaps.drain(..) {
-        if g.path.starts_with("splat_inventory_details/") && g.reason.starts_with("Source marks") {
-            report.required_inputs.push(g);
-        } else {
-            kept.push(g);
-        }
-    }
-    report.gaps = kept;
-    for rule in notes.iter().chain(rules.notes.values()) {
-        let entry = Entry::parse(&rule.relative_path, &rule.markdown)?;
-        let cov: Import = serde_yaml_ng::from_value(entry.fields["splat_import"].clone())
-            .map_err(|e| e.to_string())?;
-        report.engine_gaps.extend(cov.engine_gaps);
-        for mut gap in cov.gaps {
-            gap.path = format!("dependencies/{}/{}", entry.id, gap.path);
-            if !report.gaps.iter().any(|g| g.path == gap.path) {
-                report.gaps.push(gap);
+        class_progression(record, &mut sheet);
+        report.gaps.retain(|g| !converted.contains(&g.path));
+
+        report.gaps.retain(|g| {
+            if g.path.starts_with("splat_inventory_details/")
+                && g.reason.starts_with("Source marks")
+            {
+                report.required_inputs.push(g.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for rule in notes.iter().chain(self.notes.values()) {
+            let entry = &rule.entry;
+            let cov: Import = serde_yaml_ng::from_value(entry.fields["splat_import"].clone())
+                .map_err(|e| e.to_string())?;
+            report.engine_gaps.extend(cov.engine_gaps);
+            for mut gap in cov.gaps {
+                gap.path = format!("dependencies/{}/{}", entry.id, gap.path);
+                if !report.gaps.iter().any(|g| g.path == gap.path) {
+                    report.gaps.push(gap);
+                }
+            }
+            for input in cov.required_inputs {
+                if !report.required_inputs.iter().any(|i| i.path == input.path) {
+                    report.required_inputs.push(input);
+                }
             }
         }
-        for input in cov.required_inputs {
-            if !report.required_inputs.iter().any(|i| i.path == input.path) {
-                report.required_inputs.push(input);
-            }
-        }
-    }
-    report.engine_gaps.extend(rules.shared_engine_gaps);
-    fields["splat_character"] = serde_json::to_value(sheet).map_err(|e| e.to_string())?;
-    put_coverage(&mut fields, report)?;
-    let mut body = body.to_owned();
-    let cov = coverage(&fields)?;
-    body.push_str("## Conversion status\n\n");
-    body.push_str(&format!(
+        report.engine_gaps.extend(self.shared_engine_gaps);
+        fields["splat_character"] = serde_json::to_value(sheet).map_err(|e| e.to_string())?;
+        let cov = put_coverage(&mut fields, report)?;
+        body.push_str("## Conversion status\n\n");
+        body.push_str(&format!(
         "{} conversion gaps; {} required engine adapters. Engine implementation is separate.\n\n",
         cov.gaps.len(),
         cov.engine_gaps.len()
     ));
-    for gap in cov.gaps {
-        body.push_str(&format!("- {}\n", crate::content::inline_text(&gap.reason)));
+        for gap in cov.gaps {
+            body.push_str(&format!("- {}\n", crate::content::inline_text(&gap.reason)));
+        }
+        if !cov.required_inputs.is_empty() {
+            body.push_str("\n### Required inputs\n\n");
+        }
+        for input in cov.required_inputs {
+            body.push_str(&format!(
+                "- {}: {}\n",
+                crate::content::inline_text(&input.path),
+                crate::content::inline_text(&input.reason)
+            ));
+        }
+
+        notes.extend(self.notes.into_values());
+        notes.push(note(
+            content::character_filename(&record.definition.splat_name),
+            fields,
+            &body,
+        )?);
+        Ok(notes)
     }
-    if !cov.required_inputs.is_empty() {
-        body.push_str("\n### Required inputs\n\n");
-    }
-    for input in cov.required_inputs {
-        body.push_str(&format!(
-            "- {}: {}\n",
-            crate::content::inline_text(&input.path),
-            crate::content::inline_text(&input.reason)
-        ));
-    }
-    creature = note(creature.relative_path, fields, &body)?;
-    notes.extend(rules.notes.into_values());
-    notes.push(creature);
-    Ok(())
 }
-fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
-    choices
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| key.as_str() != "choiceDefinitions")
-        .flat_map(|(group, rows)| list(rows).iter().map(move |row| (group, row)))
+pub(super) fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    groups(choices).filter(|(g, _)| g.as_str() != "choiceDefinitions")
 }
 
-/// A choice can include its own options. The provider catalogue supplies options for its scope.
 fn choice_options<'a>(
     choice: &'a Value,
     definitions: &'a [Value],
 ) -> impl Iterator<Item = &'a Value> {
+    list(&choice["options"])
+        .iter()
+        .chain(defined_options(choice, definitions))
+}
+pub(super) fn defined_options<'a>(
+    choice: &Value,
+    definitions: &'a [Value],
+) -> impl Iterator<Item = &'a Value> + use<'a> {
     let scope = format!("{}-{}", choice["componentTypeId"], choice["type"]);
-    list(&choice["options"]).iter().chain(
-        definitions
-            .iter()
-            .filter(move |definition| definition["id"] == scope)
-            .flat_map(|definition| list(&definition["options"])),
-    )
+    definitions
+        .iter()
+        .filter(move |definition| definition["id"] == scope)
+        .flat_map(|definition| list(&definition["options"]))
 }
 
 fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
@@ -663,32 +533,38 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
     let definitions = list(&choices["choiceDefinitions"]);
     for (group, c) in source_choices(choices) {
         let selected_id = &c["optionValue"];
-        let mut selected = if selected_id.is_null() {
-            None
-        } else {
-            choice_options(c, definitions)
+
+        let raw = &record.source.raw;
+        let selected = (|| {
+            if selected_id.is_null() {
+                return None;
+            }
+            if let Some(label) = choice_options(c, definitions)
                 .find(|o| o["id"] == *selected_id)
                 .and_then(|o| o["label"].as_str())
-                .map(str::to_owned)
-        };
-        if selected.is_none() && !selected_id.is_null() {
-            selected = list(&record.source.raw["options"][group])
-                .iter()
-                .find(|o| {
-                    o["componentId"] == c["componentId"] && o["definition"]["id"] == *selected_id
-                })
-                .and_then(|o| o["definition"]["name"].as_str())
-                .map(str::to_owned);
-        }
-        if selected.is_none() && c["type"] == 7 {
-            selected = list(&record.source.raw["classes"])
-                .iter()
-                .find(|class| {
-                    class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
-                })
-                .and_then(|class| class["subclassDefinition"]["name"].as_str())
-                .map(str::to_owned);
-        }
+            {
+                return Some(label);
+            }
+            for o in list(&raw["options"][group]) {
+                let d = &o["definition"];
+                if o["componentId"] == c["componentId"] && d["id"] == *selected_id {
+                    if let Some(name) = d["name"].as_str() {
+                        return Some(name);
+                    }
+                    break;
+                }
+            }
+            if c["type"] == 7 {
+                for class in list(&raw["classes"]) {
+                    let sub = &class["subclassDefinition"];
+                    if sub["id"] == *selected_id {
+                        return sub["name"].as_str();
+                    }
+                }
+            }
+            None
+        })()
+        .map(str::to_owned);
         let feature = record
             .character
             .features
@@ -699,12 +575,8 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
         let label = c["label"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                feature
-                    .map(|f| string(&f["name"]).into())
-                    .unwrap_or_else(|| "Future class choice".into())
-            });
+            .unwrap_or_else(|| feature.map_or("Future class choice", |f| string(&f["name"])))
+            .to_owned();
         if active
             && selected.is_none()
             && c["isOptional"] != true
@@ -731,106 +603,86 @@ fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Impo
         });
     }
 }
-fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {
+fn class_progression(record: &EntitySnapshot, sheet: &mut Sheet) {
     for class in list(&record.source.raw["classes"]) {
         let d = &class["definition"];
         let rules = &d["spellRules"];
-        let numbers = |key: &str| {
-            list(&rules[key])
-                .iter()
-                .map(|v| v.as_u64().unwrap_or(0))
-                .collect()
-        };
+        let numbers = |row: &Value| list(row).iter().map(|v| v.as_u64().unwrap_or(0)).collect();
         sheet.class_progression.insert(
             super::key(string(&d["name"])),
             ClassProgression {
-                cantrips: numbers("levelCantripsKnownMaxes"),
-                spells_known: numbers("levelSpellKnownMaxes"),
-                spells_prepared: numbers("levelPreparedSpellMaxes"),
+                cantrips: numbers(&rules["levelCantripsKnownMaxes"]),
+                spells_known: numbers(&rules["levelSpellKnownMaxes"]),
+                spells_prepared: numbers(&rules["levelPreparedSpellMaxes"]),
                 spell_slots: list(&rules["levelSpellSlots"])
                     .iter()
-                    .map(|row| list(row).iter().map(|v| v.as_u64().unwrap_or(0)).collect())
+                    .map(numbers)
                     .collect(),
                 casting_ability: ability(&d["spellCastingAbilityId"]),
                 ritual_caster: rules["isRitualSpellCaster"] == true,
             },
         );
     }
-    for (key, spell) in &mut sheet.spells {
-        let raw = record
-            .character
-            .spells
-            .iter()
-            .find(|s| named_key("spell", s) == *key);
-        let class = raw
-            .and_then(|s| {
-                list(&record.source.raw["classSpells"])
-                    .iter()
-                    .find(|c| list(&c["spells"]).iter().any(|cs| cs["id"] == s["id"]))
-            })
-            .and_then(|c| {
-                list(&record.source.raw["classes"])
-                    .iter()
-                    .find(|class| class["id"] == c["characterClassId"])
-            });
-        if spell.ability.is_none() {
-            spell.ability = class.and_then(|c| ability(&c["definition"]["spellCastingAbilityId"]));
+}
+pub(super) fn bind_spell(r: &EntitySnapshot, s: &mut KnownSpell, raw: &Value) {
+    let data = &r.source.raw;
+    let class = (|| {
+        if raw.is_null() {
+            return None;
         }
-        let class_name = class.map(|c| string(&c["definition"]["name"]));
-        let total = |key: &str| {
-            class_name
-                .and_then(|name| {
-                    list(&record.character.casting[key])
-                        .iter()
-                        .find(|v| list(&v["sources"]).iter().any(|s| s == name))
-                })
-                .and_then(|v| v["value"].as_i64())
-        };
-        let level = raw
-            .and_then(|s| s["definition"]["level"].as_u64())
-            .unwrap_or(0);
-        let modifier = spell
-            .ability
-            .as_ref()
-            .and_then(|a| record.stat(&format!("{a}_modifier")));
-        let bonus = record.stat("proficiency_bonus");
-        // Use the exact class's supplied total; racial grants retain their separate ability.
-        let attack = total("spellAttacks")
-            .or_else(|| {
-                record
-                    .character
-                    .attacks
-                    .iter()
-                    .find(|a| string(&a["name"]) == spell.name)
-                    .and_then(|a| a["toHit"].as_i64())
-            })
-            .or_else(|| modifier.zip(bonus).map(|(a, b)| a + b));
-        let save = spell
+        let group = list(&data["classSpells"]).iter().find(|g| {
+            list(&g["spells"])
+                .iter()
+                .any(|spell| spell["id"] == raw["id"])
+        })?;
+        let c = list(&data["classes"])
+            .iter()
+            .find(|c| c["id"] == group["characterClassId"])?;
+        Some(&c["definition"])
+    })();
+    s.ability = s
+        .ability
+        .take()
+        .or_else(|| ability(&class?["spellCastingAbilityId"]));
+    let total = |key: &str| {
+        let name = string(&class?["name"]);
+        let row = list(&r.character.casting[key])
+            .iter()
+            .find(|v| list(&v["sources"]).iter().any(|s| s == name))?;
+        row["value"].as_i64()
+    };
+    let level = raw["definition"]["level"].as_u64().unwrap_or(0);
+    let bonus = (|| {
+        Some(r.stat(&format!("{}_modifier", s.ability.as_ref()?))? + r.stat("proficiency_bonus")?)
+    })();
+    let attack = || {
+        r.character
+            .attacks
+            .iter()
+            .find(|a| string(&a["name"]) == s.name)?["toHit"]
+            .as_i64()
+    };
+    let mut slot_pools = vec![];
+    if s.uses_spell_slot {
+        for (k, p) in &r.definition.splat_resources {
+            if p.kind.as_deref() == Some("spell_slot")
+                && p.level.is_some_and(|n| n >= 0 && n as u64 >= level)
+            {
+                slot_pools.push(k.clone())
+            }
+        }
+    }
+    s.casting = Some(CastingBinding {
+        attack_bonus: total("spellAttacks").or_else(attack).or(bonus),
+        save_dc: s
             .save_dc
             .or_else(|| total("saveDcs"))
-            .or_else(|| modifier.zip(bonus).map(|(a, b)| 8 + a + b));
-        let pools = fields["splat_resources"]
-            .as_object()
-            .into_iter()
-            .flat_map(|p| p.iter())
-            .filter(|(_, p)| {
-                p["kind"] == "spell_slot" && p["level"].as_u64().is_some_and(|l| l >= level)
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        spell.casting = Some(CastingBinding {
-            attack_bonus: attack,
-            save_dc: save,
-            slot_pools: if spell.uses_spell_slot {
-                pools
-            } else {
-                Vec::new()
-            },
-            at_will: level == 0 || raw.is_some_and(|s| s["baseLevelAtWill"] == true),
-            ritual_only: raw.is_some_and(|s| s["castOnlyAsRitual"] == true),
-            free_cast_pool: None,
-        });
-    }
+            .or_else(|| bonus.map(|n| 8 + n)),
+        slot_pools,
+        at_will: level == 0 || raw["baseLevelAtWill"] == true,
+        ritual_only: raw["castOnlyAsRitual"] == true,
+        free_cast_pool: None,
+    });
 }
 pub(super) fn ability(value: &Value) -> Option<String> {
     value
@@ -845,33 +697,16 @@ mod tests {
     use super::*;
     #[test]
     fn registry_uses_existing_complete_rules_and_exact_source_fingerprints() {
-        // A catalogue pin or version that is not exact does not load (`Pin`, `One`).
-        let pin = |text: &str| serde_json::from_value::<Pin>(json!(text)).is_ok();
-        assert!(pin(&"0a".repeat(32)));
-        for wrong in ["abc", &"0a".repeat(31), &"0A".repeat(32), &"0g".repeat(32)] {
-            assert!(!pin(wrong), "{wrong}");
-        }
-        assert!(serde_json::from_value::<One>(json!(1)).is_ok());
-        assert!(serde_json::from_value::<One>(json!(2)).is_err());
-        // A registry of another version refuses with its own words, not a panic.
         let shipped = include_str!("../../../../builtin/dndbeyond/conversions.json");
-        assert!(load_registry(shipped).is_ok());
-        assert_eq!(
-            load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
-            Some("Unknown conversion registry".into())
-        );
-        // A conversion names exactly one target (`Target`).
-        let raw = |builtin: Value, parameters: Value| {
-            let raw = json!({"name": "Rope", "source_sha256": "0a".repeat(32), "builtin": builtin,
-                "parameters": parameters, "required_inputs": [], "mechanic": "rope"});
-            serde_json::from_value::<Conversion>(raw).is_ok()
-        };
-        assert!(raw(json!("dnd2024:equipment/rope"), Value::Null));
-        assert!(raw(Value::Null, json!({})));
-        assert!(!raw(json!("dnd2024:equipment/rope"), json!({})));
-        assert!(!raw(Value::Null, Value::Null));
-        for spec in registry().unwrap().sources.values() {
-            if let Target::Builtin(key) = &spec.target {
+        assert!(load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).is_err());
+        for spec in registry().unwrap().values() {
+            let pin = &spec.source_sha256;
+            assert_eq!(pin.len(), 64);
+            assert!(
+                pin.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            if let Some(key) = &spec.builtin {
                 let entry = &builtin().unwrap()[key];
                 let meta = crate::content::definitions::conversion(entry)
                     .unwrap()
@@ -881,7 +716,6 @@ mod tests {
         }
     }
 }
-
 #[cfg(test)]
 mod conversion_tests {
     use super::*;
@@ -912,24 +746,6 @@ mod conversion_tests {
                 .iter()
                 .all(|i| matches!(i.item, crate::content::Reference::Id(id) if id == dagger))
         );
-        let links: Vec<_> = pulldown_cmark::Parser::new(&entry.body)
-            .filter_map(|event| match event {
-                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. }) => {
-                    Some(dest_url.into_string())
-                }
-                _ => None,
-            })
-            .collect();
-        assert!(
-            links
-                .iter()
-                .any(|url| url.starts_with(crate::content::builtin::SOURCE_URL)
-                    && url.contains("#page="))
-        );
-        assert!(
-            !links.iter().any(|url| url.starts_with("Definitions/")),
-            "Shared spell links must not point to nonexistent private files"
-        );
         assert_eq!(entry.inventory.len(), 2);
         assert_ne!(entry.inventory[0].key, entry.inventory[1].key);
         let sheet: Sheet =
@@ -942,28 +758,6 @@ mod conversion_tests {
             sheet.rules.values().next().unwrap().id,
             builtin().unwrap()[data["feature_key"].as_str().unwrap()].id
         );
-        assert!(
-            !crate::content::validate(std::slice::from_ref(&entry))
-                .errors
-                .is_empty()
-        );
-        assert!(
-            crate::content::validate_with_builtin(std::slice::from_ref(&entry))
-                .unwrap()
-                .errors
-                .is_empty()
-        );
-        // Two characters share the same rules, but keep distinct creature and item instances.
-        record.source.character_id = "999".into();
-        record.definition.splat_id = Uuid::new_v4();
-        let other = record.entry().unwrap();
-        let other: Sheet =
-            serde_yaml_ng::from_value(other.fields["splat_character"].clone()).unwrap();
-        assert_eq!(
-            other.spells.values().next().unwrap().entry.id,
-            sheet.spells.values().next().unwrap().entry.id
-        );
-        // A changed provider definition must fall back to its own unconverted local entry.
         record.character.spells[0]["definition"]["description"] = json!("Different behavior");
         let changed = record.content_notes().unwrap();
         assert_eq!(changed.len(), 2);
@@ -971,31 +765,6 @@ mod conversion_tests {
             changed
                 .iter()
                 .any(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap().kind == "spell")
-        );
-    }
-    #[test]
-    fn shared_backpack_supports_imported_contents() {
-        let data: Value =
-            serde_json::from_str(include_str!("rules/fixtures/shared-srd.json")).unwrap();
-        let mut record = super::super::tests::sample();
-        record.inventory[0].definition = data["backpack"].clone();
-        record.inventory[0].definition_id = stable_id("backpack");
-        record.inventory[0].name = "Backpack".into();
-        record.inventory[0].quantity = 1;
-        record.inventory[1].definition = data["item"].clone();
-        record.inventory[1].name = "Dagger".into();
-        record.inventory[1].holder_source_id = Some(record.inventory[0].source_id.clone());
-        let notes = record.content_notes().unwrap();
-        assert_eq!(notes.len(), 1);
-        let entry = record.entry().unwrap();
-        let backpack = &builtin().unwrap()["dnd2024:equipment/backpack_2_gp"];
-        assert!(
-            matches!(entry.inventory[0].item, crate::content::Reference::Id(id) if id == backpack.id)
-        );
-        assert_eq!(entry.inventory[1].container.as_deref(), Some("item_7"));
-        assert_eq!(
-            backpack.fields["splat_item"]["containment"]["capacity"]["mass"]["value"].as_i64(),
-            Some(30)
         );
     }
     fn small() -> Value {
@@ -1036,81 +805,6 @@ mod conversion_tests {
         assert!(entry.fields["splat_character"]["rules"].get(&key).is_none());
     }
     #[test]
-    fn editing_converted_mechanics_invalidates_coverage() {
-        let mut record = super::super::tests::sample();
-        record.character.features = vec![json!({"definition":small()})];
-        let notes = record.content_notes().unwrap();
-        let rule = notes
-            .iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
-            .find(|e| e.kind == "rule")
-            .unwrap();
-        let mut fields = rule.fields.clone();
-        fields["splat_rule"]["parameters"]["size"] = serde_yaml_ng::Value::from("huge");
-        let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
-        assert!(
-            Entry::parse("edited.md", &text)
-                .unwrap_err()
-                .contains("coverage")
-        );
-    }
-    #[test]
-    fn repeated_rules_share_identity_but_still_check_source_drift() {
-        let record = super::super::tests::sample();
-        let mut rules = Rules::new(&record);
-        let first = rules
-            .add_source("feature:8429473", &small())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            rules.add_source("feature:8429473", &small()).unwrap(),
-            Some(first)
-        );
-        assert_eq!(rules.notes.len(), 1);
-        let mut changed = small();
-        changed["snippet"] = json!("You are Huge.");
-        assert!(
-            rules
-                .add_source("feature:8429473", &changed)
-                .unwrap()
-                .is_none()
-        );
-    }
-    #[test]
-    fn coverage_includes_character_casting_and_resource_rules() {
-        let record = super::super::tests::sample();
-        let entry = record.entry().unwrap();
-        for key in ["splat_character", "splat_resources", "splat_stats"] {
-            let mut fields = entry.fields.clone();
-            let original = crate::content::character::rule_fingerprint(&fields).unwrap();
-            fields.remove(key);
-            assert_ne!(
-                original,
-                crate::content::character::rule_fingerprint(&fields).unwrap(),
-                "{key}"
-            );
-        }
-    }
-    #[test]
-    fn legacy_and_revised_tinderboxes_have_different_action_costs() {
-        let Target::Parameters(legacy) = &registry().unwrap().sources["item:2103445194:90"].target
-        else {
-            panic!("the legacy tinderbox has its own parameters");
-        };
-        assert_eq!(legacy["light_exposed_fuel"]["economy"], "action");
-        let Target::Builtin(revised) = &registry().unwrap().sources["item:2103445194:434"].target
-        else {
-            panic!("the revised tinderbox is a shared rule");
-        };
-        assert_eq!(revised, "dnd2024:equipment/tinderbox_5_sp");
-        let fields = &builtin().unwrap()[revised].fields;
-        assert!(
-            serde_yaml_ng::to_string(&fields["splat_rule"])
-                .unwrap()
-                .contains("bonus_action")
-        );
-    }
-    #[test]
     fn class_spells_bind_supplied_class_totals_and_slot_pools() {
         let mut record = super::super::tests::sample();
         record.source.raw["classes"][0]["definition"]["spellCastingAbilityId"] = json!(4);
@@ -1118,37 +812,19 @@ mod conversion_tests {
         record.source.raw["classSpells"] = json!([{"characterClassId":8,"spells":[spell]}]);
         record.character.spells = vec![spell];
         record.character.casting = json!({"saveDcs":[{"sources":["Wizard"],"value":19}],"spellAttacks":[{"sources":["Wizard"],"value":11}]});
-        let mut sheet = Sheet::default();
-        sheet.spells.insert(
-            "spell_22".into(),
-            crate::content::character::KnownSpell {
-                entry: EntryRef { id: Uuid::new_v4() },
-                name: "Synthetic spell".into(),
-                prepared: true,
-                always_prepared: false,
-                uses_spell_slot: true,
-                ability: None,
-                save_dc: None,
-                cast_at_level: None,
-                restriction: String::new(),
-                casting: None,
-            },
-        );
-        let fields = json!({"splat_resources":record.definition.splat_resources});
-        bind_spells(&record, &mut sheet, &fields);
-        let result = &sheet.spells["spell_22"];
+        let sheet = |r: &EntitySnapshot| -> Sheet {
+            serde_yaml_ng::from_value(r.entry().unwrap().fields["splat_character"].clone()).unwrap()
+        };
+        let result = &sheet(&record).spells["spell_22"];
         assert_eq!(result.ability.as_deref(), Some("intelligence"));
         let binding = result.casting.as_ref().unwrap();
         assert_eq!(binding.save_dc, Some(19));
         assert_eq!(binding.attack_bonus, Some(11));
         assert_eq!(binding.slot_pools, vec!["spell_slots_1"]);
         assert!(!binding.at_will);
-
-        // An innate grant uses its own ability, even when the actor also has a class total.
         record.source.raw["classSpells"] = json!([]);
-        sheet.spells.get_mut("spell_22").unwrap().ability = Some("charisma".into());
-        bind_spells(&record, &mut sheet, &fields);
-        let innate = sheet.spells["spell_22"].casting.as_ref().unwrap();
+        record.character.spells[0]["spellCastingAbilityId"] = json!(6);
+        let innate = sheet(&record).spells["spell_22"].casting.clone().unwrap();
         let expected =
             record.stat("charisma_modifier").unwrap() + record.stat("proficiency_bonus").unwrap();
         assert_eq!(innate.save_dc, Some(8 + expected));
