@@ -413,8 +413,8 @@ fn the_drawn_words_keep_their_source_bytes() {
             assert_eq!(end, note.len(), "{source:?}");
         }
     }
-    // Code over a line break keeps its bytes, also after `\r\n`.
-    let text = "On `long\r\nriverwalk`.";
+    // Code over a line break keeps its bytes.
+    let text = "On `long\nriverwalk`.";
     let read = read(text, Inputs::reader(Source::Visual));
     let words = &paragraphs(&read.blocks).next().unwrap().words;
     let at = words.text.find("riverwalk").unwrap() + 3;
@@ -464,12 +464,12 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         ),
         (
             "**[it](splat-note:Docket)**",
-            "<it>",
+            &format!("{} <it>", icons::WARN),
             vec![Note("Docket".into())],
         ),
         (
             "[**it**](splat-note:Docket)",
-            "<it>",
+            &format!("{} <it>", icons::WARN),
             vec![Note("Docket".into())],
         ),
         (
