@@ -301,7 +301,6 @@ fn campaign_bundle_uses_content_inventory_and_normalized_sheet() {
         creature.fields["splat_initial"]["resources"]["spell_slots_1"].as_i64(),
         Some(1)
     );
-    assert!(crate::execution::model::compile(creature).is_err());
 }
 
 #[test]

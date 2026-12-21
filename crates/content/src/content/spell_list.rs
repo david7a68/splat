@@ -1,14 +1,3 @@
-//! A creature's list of spells, read once: each line's allowance (`2/Day Each`), its items
-//! (`Hold Person (level 3 version)`), and each item's name and words in brackets. The stat
-//! block's spell tiles (`library::spells`) and the run's day counters
-//! (`encounter_run::effect::from_stat_block`) both read lists here, so a line gives the same
-//! spells to both.
-
-/// A line of a list of spells: how often, a colon, then the spells (`At Will: Light`,
-/// `1/Day Each: Fear`, `2/Day Each (Elder Only): Fly`, `Cantrips (at will): fire bolt`,
-/// `1st level (4 slots): shield`). A line ends with `\` when another follows. A book may print
-/// the label in bold: `**At Will:** Light`. Other labels, such as `Environments: Forest`,
-/// are not lists of spells.
 pub fn list_line(line: &str) -> bool {
     let line = line.trim().trim_end_matches('\\').trim_end();
     line.split_once(':').is_some_and(|(label, spells)| {
@@ -16,9 +5,6 @@ pub fn list_line(line: &str) -> bool {
     })
 }
 
-/// The lines of a paragraph that is a list of spells, or `None` when it is not one. A line
-/// that is not a list line continues the line before it when that one ends with a comma
-/// (`1/Day Each: Fly, Levitate,` then `Shield`): the list wrapped, so the two are one line.
 pub fn lines(paragraph: &str) -> Option<Vec<String>> {
     let mut lines: Vec<String> = Vec::new();
     for line in paragraph.lines() {
@@ -37,8 +23,6 @@ pub fn lines(paragraph: &str) -> Option<Vec<String>> {
     (!lines.is_empty()).then_some(lines)
 }
 
-/// Whether a label says how often its spells are cast: `At Will`, `3/Day`, `Cantrips`, or a
-/// spell slot level, `1st level`.
 fn how_often(label: &str) -> bool {
     let lower = label.to_lowercase();
     let digits = lower.len() - lower.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -52,44 +36,31 @@ fn how_often(label: &str) -> bool {
                 .any(|ordinal| after.starts_with(ordinal)))
 }
 
-/// A list label without its emphasis: `**At Will` is `At Will`.
 pub fn plain_label(label: &str) -> &str {
     label.trim().trim_matches(['*', '_']).trim()
 }
 
-/// How often a line's spells are cast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Allowance {
-    /// `2/Day Each`: each spell has its own uses (`each`), or `1/Day`: the list shares them.
-    /// Words in brackets after the label (`(Elder Only)`) do not change it.
     PerDay { uses: u32, each: bool },
-    /// At will, cantrips, or spell slots: nothing to count on the run.
     Other,
 }
 
-/// One item of a list line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item<'a> {
-    /// `Fly`: the spell's name, without a link's markup or the words in brackets.
     pub name: &'a str,
-    /// `level 3 version`, `self only, outdoors`: the words in brackets after the name.
     pub note: Option<&'a str>,
-    /// The level it is cast at, when the note says one (`level 3 version`).
     pub level: Option<u32>,
-    /// The whole item as printed.
     pub printed: &'a str,
 }
 
-/// A list line as read once: its label, its allowance and its items.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListLine<'a> {
-    /// `2/Day Each (Elder Only)`, without its emphasis.
     pub label: &'a str,
     pub allowance: Allowance,
     pub items: Vec<Item<'a>>,
 }
 
-/// Read a list line (`list_line`), or `None` when it is not one.
 pub fn read(line: &str) -> Option<ListLine<'_>> {
     if !list_line(line) {
         return None;
@@ -105,7 +76,6 @@ pub fn read(line: &str) -> Option<ListLine<'_>> {
     })
 }
 
-/// A spell printed in a list or named directly by an action.
 pub fn item(printed: &str) -> Option<Item<'_>> {
     let (name, note, level) = item_parts(printed);
     (!name.is_empty()).then_some(Item {
@@ -116,7 +86,6 @@ pub fn item(printed: &str) -> Option<Item<'_>> {
     })
 }
 
-/// `2/Day Each (Elder Only)` is two uses for each spell; `1/Day` is one use the list shares.
 fn allowance(label: &str) -> Allowance {
     let lower = label.to_lowercase();
     let head = lower.split(" (").next().unwrap_or(&lower);
@@ -138,8 +107,6 @@ fn allowance(label: &str) -> Allowance {
     }
 }
 
-/// The spells of a list, split at the commas outside brackets: `Shapechange (Beast or
-/// Humanoid form only, …)` is one spell.
 pub fn list_items(spells: &str) -> Vec<&str> {
     let mut items = Vec::new();
     let (mut depth, mut start) = (0_usize, 0);
@@ -158,14 +125,11 @@ pub fn list_items(spells: &str) -> Vec<&str> {
     items
 }
 
-/// A list item's spell name and the level it is cast at, if the item says one:
-/// `Guiding Bolt (level 2 version)` is `Guiding Bolt` at level 2.
 pub fn item_name(item: &str) -> (&str, Option<u32>) {
     let (name, _, level) = item_parts(item);
     (name, level)
 }
 
-/// A list item's name (no emphasis, no link markup), its words in brackets, and its level.
 fn item_parts(item: &str) -> (&str, Option<&str>, Option<u32>) {
     let item = item
         .trim()
@@ -197,8 +161,6 @@ fn item_parts(item: &str) -> (&str, Option<&str>, Option<u32>) {
     )
 }
 
-/// A name without a link's markup: `[[Fly]]`, `[[spells/fly|Fly]]` and `[Fly](spells/fly.md)`
-/// are `Fly`.
 fn unlinked(name: &str) -> &str {
     if let Some(inner) = name.strip_prefix("[[").and_then(|n| n.strip_suffix("]]")) {
         return inner.rsplit('|').next().unwrap_or(inner).trim();

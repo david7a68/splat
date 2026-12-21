@@ -1,5 +1,4 @@
-//! A spell's printed words and casting facts. A description is one Markdown section,
-//! independent of the mechanical rule, its attribution and the DM's personal notes.
+use super::Yaml;
 use super::{Entry, layout::Document, stat_blocks};
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, HeadingLevel, Options, Tag};
@@ -7,12 +6,10 @@ use serde_yaml_ng::Value;
 
 pub const DESCRIPTION: &str = "Description";
 
-/// The section reader accepts headings with different case or emphasis.
 pub fn is_description(title: &str) -> bool {
     super::layout::same_label(title, DESCRIPTION)
 }
 
-/// A borrowed view of one revision. Keep large, packed rules folded until needed.
 pub struct Spell<'a> {
     entry: &'a Entry,
     pub casting: &'a Value,
@@ -35,7 +32,7 @@ impl<'a> Spell<'a> {
     }
 
     pub fn concentration(&self) -> bool {
-        self.casting.get("concentration").and_then(Value::as_bool) == Some(true)
+        self.casting["concentration"].as_bool() == Some(true)
     }
 
     pub fn rule(&self) -> Option<&'a Value> {
@@ -45,8 +42,8 @@ impl<'a> Spell<'a> {
     pub fn sources(&self) -> &'a [Value] {
         self.entry
             .fields
-            .get("splat_sources")
-            .and_then(Value::as_sequence)
+            .field("splat_sources")
+            .as_sequence()
             .map_or(&[], Vec::as_slice)
     }
 
@@ -64,20 +61,11 @@ impl<'a> Spell<'a> {
     }
 }
 
-/// D&D Beyond uses a distance of zero or null for spells with a named
-/// range. Show the origin while retaining the provider's fields for sync.
 pub fn casting_rows(casting: &Value) -> Vec<(&'static str, String)> {
     let mut rows = stat_blocks::spell_rows(casting);
     if let Some(range) = casting.get("range")
-        && range
-            .get("feet")
-            .and_then(Value::as_u64)
-            .unwrap_or_default()
-            == 0
-        && let Some(origin) = range
-            .get("origin")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        && range["feet"].as_u64().unwrap_or_default() == 0
+        && let Some(origin) = range["origin"].as_str().filter(|s| !s.is_empty())
         && let Some((_, value)) = rows.iter_mut().find(|(label, _)| *label == "Range")
         && (value.is_empty() || value == "0 feet")
     {
@@ -90,8 +78,6 @@ pub(super) fn description_section(body: &str) -> Option<super::layout::Section<'
     Document::new(body).section_at_level(DESCRIPTION, Some(HeadingLevel::H2))
 }
 
-/// A folded data block or an imported sheet's checksum can end the description
-/// without a following heading. A marker in a code example is ordinary prose.
 pub fn description(body: &str) -> Option<&str> {
     let section = description_section(body)?;
     let words = &body[section.range()];
@@ -110,8 +96,6 @@ pub fn description(body: &str) -> Option<&str> {
     Some(words[..end].trim_matches(['\r', '\n']))
 }
 
-/// Printed scaling stays in the full description. A roll needs the base text
-/// and the additional dice separately.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Scaling<'a> {
     pub base: &'a str,

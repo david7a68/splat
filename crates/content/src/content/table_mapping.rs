@@ -22,7 +22,6 @@ pub(super) struct Column {
     pub optional: bool,
     #[serde(default)]
     pub nullable: bool,
-    /// Compound fields use these names instead of fixed codec field names.
     pub fields: Option<Vec<String>>,
 }
 #[derive(Clone, Deserialize, PartialEq)]

@@ -1,4 +1,3 @@
-//! The rules interpreter and its verification tools.
-pub mod execution;
-
-use splat_content::content;
+pub mod execution {
+    pub use splat_content::dice;
+}

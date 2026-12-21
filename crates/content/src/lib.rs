@@ -8,7 +8,6 @@ pub mod matching;
 pub mod memo;
 pub mod recovery;
 
-/// Read Markdown as LF. Keep the original bytes separately for write checks and Undo.
 pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('\r') {
         return std::borrow::Cow::Borrowed(text);
