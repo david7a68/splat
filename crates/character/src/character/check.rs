@@ -707,7 +707,7 @@ impl Choices<'_> {
             }
             let link = options
                 .get(id)
-                .filter(|link| offered.map(|o| o.fingerprint) == Some(link.source_sha256));
+                .filter(|link| offered.is_some_and(|o| o.fingerprint == link.source_sha256));
             let Some(link) = link else {
                 valid = false;
                 review.add(
