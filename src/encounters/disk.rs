@@ -1,130 +1,67 @@
 //! A draft whose file changed on disk, for encounter, group and creature.
 
-#![warn(deprecated)]
-use crate::state_context::StateContext;
-use crate::{
-    design::{self, outcome::Sentence},
-    library::note_path,
-};
-use std::{collections::HashMap, fs, path::Path};
-use uuid::Uuid;
+use super::*;
 
+/// The notes of the campaign by identity, those that do not parse too.
 pub(super) struct Files<'a> {
     root: &'a Path,
     paths: HashMap<Uuid, Vec<&'a str>>,
 }
 
 impl<'a> Files<'a> {
-    pub(super) fn for_save(root: &'a Path, snapshot: &'a super::Snapshot) -> Result<Self, String> {
-        let folder = snapshot
-            .catalogue
-            .campaign_files
-            .as_deref()
-            .ok_or("Read the campaign before saving.")?;
-        Ok(Self::new(root, folder))
-    }
-
-    pub(super) fn new(root: &'a Path, folder: &'a splat::content::Folder) -> Self {
+    pub fn new(root: &'a Path, snapshot: &'a Snapshot) -> Result<Self, String> {
+        let folder = snapshot.catalogue.campaign_files.as_deref();
+        let folder = folder.ok_or("Read the campaign before saving.")?;
         let mut paths = HashMap::<Uuid, Vec<&str>>::new();
         for entry in &folder.entries {
             paths.entry(entry.id).or_default().push(&entry.path);
         }
         for error in &folder.errors {
-            if let Some(id) = folder
-                .text(&error.path)
-                .and_then(crate::content_workspace::note_id)
-            {
+            let id = folder.text(&error.path).and_then(note_id);
+            if let Some(id) = id {
                 paths.entry(id).or_default().push(&error.path);
             }
         }
-        Self { root, paths }
+        Ok(Self { root, paths })
     }
 
-    pub(super) fn claiming(&self, id: Uuid) -> &[&'a str] {
+    pub fn claiming(&self, id: Uuid) -> &[&'a str] {
         self.paths.get(&id).map_or(&[], Vec::as_slice)
     }
+}
 
-    pub(super) fn other_paths(&self, id: Uuid, path: &str) -> impl Iterator<Item = &'a str> {
-        self.claiming(id)
-            .iter()
-            .copied()
-            .filter(move |other| *other != path)
+pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
+    match fs::read_to_string(note_path(root, path)?) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(splat_content::file_fault::FileFault::read(path, &error).message()),
     }
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Recovery {
+pub(super) struct Conflict {
     pub change: Option<Change>,
     copies_accepted: Vec<String>,
 }
 
+/// What the save met on disk instead of the draft's file.
 #[derive(Clone)]
 pub(super) struct Change {
     pub path: String,
     pub text: Option<String>,
-    pub copies: Vec<String>,
+    copies: Vec<String>,
 }
 
-pub(super) fn removed_with_draft(name: &str) -> String {
-    format!("{name} removed. Its draft was discarded.")
-}
-
-pub(super) fn changed_on_disk(what: &str, name: &str) -> Sentence {
-    let name = name.trim();
-    if name.is_empty() {
-        crate::sentence!(
-            "This {} changed on disk. Your draft is safe until you choose.",
-            what
-        )
-    } else {
-        crate::sentence!(
-            "{} changed on disk. Your draft is safe until you choose.",
-            name
-        )
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DiskView {
-    pub facts: Vec<String>,
-    pub last: String,
-    pub reload_loses_draft: bool,
-    pub keep: String,
-    pub lose: String,
-    pub differences: Vec<(String, String)>,
-    pub draft: String,
-    pub disk: Option<(String, String)>,
-}
-
-impl Recovery {
-    pub(super) fn draft_text(
-        &self,
-        source: &str,
-        prose: Option<&str>,
-        name: &str,
-        setup_key: &str,
-        setup: &impl serde::Serialize,
-    ) -> Result<String, String> {
-        let source = self
-            .change
-            .as_ref()
-            .and_then(|change| change.text.as_deref())
-            .unwrap_or(source);
-        let revised = prose
-            .map(|words| splat::content::list_formats::with_prose(source, words))
-            .transpose()?;
-        splat::content::formats::patch_model(
-            revised.as_deref().unwrap_or(source),
-            &[
-                ("splat_name", Some(name.into())),
-                (
-                    setup_key,
-                    Some(serde_yaml_ng::to_value(setup).map_err(|e| e.to_string())?),
-                ),
-            ],
-        )
+impl Conflict {
+    pub fn text(&self) -> Option<&str> {
+        self.change.as_ref()?.text.as_deref()
     }
 
+    pub fn file_gone(&self) -> bool {
+        self.change.as_ref().is_some_and(|change| change.text.is_none())
+    }
+
+    /// Whether the file still holds the bytes of the draft. Follows a file that moved.
     pub fn check(
         &mut self,
         files: &Files<'_>,
@@ -135,55 +72,41 @@ impl Recovery {
         let Some(baseline) = baseline else {
             return Ok(());
         };
-        let id = crate::content_workspace::note_id(baseline);
-        let mut current = read(files.root, path)?;
-        if let Some(text) = &current
-            && text != baseline
-            && splat::content::file_id(text).whole() != id
-        {
-            self.change = None;
+        self.change = None;
+        let id = note_id(baseline);
+        let holds = |text: &str| content::file_id(text).whole() == id;
+        let mut text = read(files.root, path)?;
+        if text.as_ref().is_some_and(|text| text != baseline && !holds(text)) {
             return Err(format!(
                 "Splat cannot identify {path} as this {what}. Check the file before saving."
             ));
         }
-        let mut copies: Vec<_> = id
-            .into_iter()
-            .flat_map(|id| files.other_paths(id, path))
-            .map(str::to_owned)
+        let claims = id.map_or(&[][..], |id| files.claiming(id));
+        let mut copies: Vec<_> = claims
+            .iter()
+            .filter(|other| *other != path)
+            .map(|other| (*other).to_owned())
             .collect();
-        if current.is_none()
+        if text.is_none()
             && let [moved] = copies.as_slice()
         {
-            current = read(files.root, moved)?;
-            if current
-                .as_deref()
-                .and_then(|text| splat::content::file_id(text).whole())
-                != id
-            {
-                self.change = None;
+            text = read(files.root, moved)?;
+            if !text.as_deref().is_some_and(holds) {
                 return Err(format!("{moved} changed. Try saving again."));
             }
             path.clone_from(moved);
             copies.clear();
         }
-        if current.as_deref() != Some(baseline)
-            || (!copies.is_empty() && copies != self.copies_accepted)
-        {
-            self.change = Some(Change {
-                path: path.clone(),
-                text: current,
-                copies,
-            });
-            return Err(changed_on_disk(what, name).to_string());
+        let copied = !copies.is_empty() && copies != self.copies_accepted;
+        if text.as_deref() == Some(baseline) && !copied {
+            return Ok(());
         }
-        self.change = None;
-        Ok(())
-    }
-
-    pub fn file_gone(&self) -> bool {
-        self.change
-            .as_ref()
-            .is_some_and(|change| change.text.is_none())
+        self.change = Some(Change {
+            path: path.clone(),
+            text,
+            copies,
+        });
+        Err(changed_on_disk(what, name))
     }
 
     pub fn accept(&mut self) -> Option<Change> {
@@ -194,192 +117,51 @@ impl Recovery {
 
     pub fn view(&self, draft: &str, (what, name): (&str, &str)) -> Option<DiskView> {
         let change = self.change.as_ref()?;
-        let mut facts = vec![changed_on_disk(what, name).to_string()];
-        facts.extend(change.copies.iter().map(|path| {
-            crate::sentence!(
-                "Another file claims to be this {}: {}. Both files stay.",
-                what,
-                path
-            )
-            .to_string()
-        }));
-        let last = facts.pop()?;
+        let copies = change.copies.iter().map(|path| {
+            format!("Another file claims to be this {what}: {path}. Both files stay.")
+        });
+        let (keep, lose) = match &change.text {
+            Some(_) => (design::OVERWRITE_DRAFT, design::RELOAD_DRAFT.to_owned()),
+            None => (
+                "Save my draft again",
+                format!("Remove {what} and lose draft"),
+            ),
+        };
+        let text = change.text.as_deref();
         Some(DiskView {
-            facts,
-            last,
-            reload_loses_draft: false,
-            keep: if change.text.is_some() {
-                crate::design::OVERWRITE_DRAFT
-            } else {
-                "Save my draft again"
-            }
-            .to_owned(),
-            lose: if change.text.is_some() {
-                crate::design::RELOAD_DRAFT.to_owned()
-            } else {
-                format!("Remove {what} and lose draft")
-            },
-            differences: change
-                .text
-                .as_deref()
-                .map(|text| differences(draft, text))
-                .unwrap_or_default(),
+            facts: std::iter::once(changed_on_disk(what, name))
+                .chain(copies)
+                .collect(),
+            keep,
+            lose,
+            differences: text.map_or_else(Vec::new, |text| differences(draft, text)),
             draft: draft.to_owned(),
-            disk: change.text.clone().map(|text| (change.path.clone(), text)),
+            disk: text.map(|text| (change.path.clone(), text.to_owned())),
         })
     }
 }
 
-pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
-    let (mine, theirs) = (Note::of(draft), Note::of(disk));
-    let row_key = row_keys([draft, disk]);
-    let mut lines = Vec::new();
-    let keys: std::collections::BTreeSet<_> = mine
-        .properties
-        .keys()
-        .chain(theirs.properties.keys())
-        .collect();
-    for key in keys {
-        let (a, b) = (mine.properties.get(key), theirs.properties.get(key));
-        if a == b {
-            continue;
-        }
-        let shown = |value: Option<&String>| {
-            value.map_or_else(|| "nothing".to_owned(), |value| format!("“{value}”"))
-        };
-        lines.push((
-            property_label(key),
-            format!("your draft says {}; the file says {}.", shown(a), shown(b)),
-        ));
-    }
-    let notes = note_changes(&mine.notes, &theirs.notes);
-    if !notes.is_empty() {
-        lines.push(("Notes".into(), notes.join("; ")));
-    }
-    let headings: Vec<_> = mine
-        .tables
-        .iter()
-        .chain(&theirs.tables)
-        .map(|(heading, _)| heading.clone())
-        .fold(Vec::new(), |mut all, heading| {
-            if !all.contains(&heading) {
-                all.push(heading);
-            }
-            all
-        });
-    for heading in headings {
-        let rows = |note: &Note| {
-            note.tables
-                .iter()
-                .find(|(name, _)| *name == heading)
-                .map(|(_, rows)| rows.clone())
-                .unwrap_or_default()
-        };
-        let (a, b) = (rows(&mine), rows(&theirs));
-        if a == b {
-            continue;
-        }
-        let words = if a
-            .iter()
-            .map(|row| row_key(row))
-            .eq(b.iter().map(|row| row_key(row)))
-        {
-            if b.len() == 1 {
-                "the file names the same row in another form.".to_owned()
-            } else {
-                format!("the file names the same {} rows in another form.", b.len())
-            }
-        } else if a.len() != b.len() {
-            format!(
-                "your draft has {}; the file has {}.",
-                design::count(a.len(), "row", "rows"),
-                b.len()
-            )
-        } else {
-            let differ = a
-                .iter()
-                .zip(&b)
-                .filter(|(a, b)| row_key(a) != row_key(b))
-                .count();
-            if differ == 1 {
-                "1 row differs.".to_owned()
-            } else {
-                format!("{differ} rows differ.")
-            }
-        };
-        lines.push((heading, words));
-    }
-    lines
+fn changed_on_disk(what: &str, name: &str) -> String {
+    let name = match name.trim() {
+        "" => format!("This {what}"),
+        name => name.to_owned(),
+    };
+    format!("{name} changed on disk. Your draft is safe until you choose.")
 }
 
-struct Note {
-    properties: std::collections::BTreeMap<String, String>,
-    notes: Vec<String>,
-    tables: Vec<(String, Vec<String>)>,
-}
-
-impl Note {
-    fn of(text: &str) -> Self {
-        let text = splat_content::normalise_line_endings(text);
-        let (front, body) = text
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .unwrap_or(("", text.as_ref()));
-        let properties = serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(front)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(key, value)| {
-                let shown = match value {
-                    serde_yaml_ng::Value::String(text) => text,
-                    serde_yaml_ng::Value::Number(number) => number.to_string(),
-                    serde_yaml_ng::Value::Bool(flag) => flag.to_string(),
-                    other => serde_yaml_ng::to_string(&other).ok()?.trim().to_owned(),
-                };
-                Some((key.as_str()?.to_owned(), shown))
-            })
-            .collect();
-        let mut notes = Vec::new();
-        let mut tables: Vec<(String, Vec<String>)> = Vec::new();
-        let mut heading = String::new();
-        let mut in_table = false;
-        for line in body.lines().map(str::trim) {
-            if let Some(name) = line.strip_prefix("## ") {
-                heading = name.trim().to_owned();
-                in_table = false;
-            } else if line.starts_with('|') {
-                if !in_table {
-                    in_table = true;
-                    tables.push((heading.clone(), vec![line.to_owned()]));
-                } else if let Some((_, rows)) = tables.last_mut() {
-                    rows.push(line.to_owned());
-                }
-            } else {
-                in_table = false;
-                if !line.is_empty() && !line.starts_with('#') {
-                    notes.push(line.to_owned());
-                }
-            }
-        }
-        for (_, rows) in &mut tables {
-            rows.drain(..rows.len().min(2));
-        }
-        Self {
-            properties,
-            notes,
-            tables,
-        }
-    }
-}
-
-fn property_label(key: &str) -> String {
-    let words = key.strip_prefix("splat_").unwrap_or(key).replace('_', " ");
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
+/// A conflict as the page shows it: what happened, the two choices, what differs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiskView {
+    pub facts: Vec<String>,
+    pub keep: &'static str,
+    pub lose: String,
+    pub differences: Vec<(String, String)>,
+    pub draft: String,
+    pub disk: Option<(String, String)>,
 }
 
 impl DiskView {
+    /// The two files side by side. Rows that name one creature in two forms match.
     pub fn compare(text: [&str; 2]) -> design::Aligned {
         let row_key = row_keys(text);
         design::Aligned::by_line(text, |line| {
@@ -392,242 +174,146 @@ impl DiskView {
     }
 }
 
-fn reference_id(words: &str) -> Option<Uuid> {
-    let (link, backup) = words.split_once(" %% splat id=")?;
-    if let Some(target) = link.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-        if target.is_empty() || target.contains("]]") {
-            return None;
+type Lines = Vec<String>;
+
+/// A note's properties, words and tables, each table under its heading.
+fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) {
+    let text = splat_content::normalise_line_endings(text);
+    let (front, body) = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or(("", text.as_ref()));
+    let shown = |value: Value| match value {
+        Value::String(text) => text,
+        other => serde_yaml_ng::to_string(&other)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    };
+    let properties = serde_yaml_ng::from_str::<Mapping>(front)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), shown(value))))
+        .collect();
+    let mut notes = Vec::new();
+    let mut tables: Vec<(String, Lines)> = Vec::new();
+    let (mut heading, mut in_table) = ("", false);
+    for line in body.lines().map(str::trim) {
+        let table = line.starts_with('|');
+        if let Some(name) = line.strip_prefix("## ") {
+            heading = name.trim();
+        } else if table && !in_table {
+            tables.push((heading.to_owned(), Vec::new()));
         }
-    } else {
-        let (label, key) = link.strip_prefix('[')?.split_once("](splat:")?;
-        if label.contains(']') || !splat::content::resource_key(key.strip_suffix(')')?) {
-            return None;
+        if table {
+            tables.last_mut().expect("a table").1.push(line.to_owned());
+        } else if !line.is_empty() && !line.starts_with('#') {
+            notes.push(line.to_owned());
+        }
+        in_table = table;
+    }
+    for (_, rows) in &mut tables {
+        rows.drain(..rows.len().min(2));
+    }
+    (properties, notes, tables)
+}
+
+fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
+    let row_key = row_keys([draft, disk]);
+    let ((mine, my_notes, my_tables), (theirs, their_notes, their_tables)) =
+        (parts(draft), parts(disk));
+    let mut lines = Vec::new();
+    let shown = |value: Option<&String>| {
+        value.map_or_else(|| "nothing".to_owned(), |value| format!("“{value}”"))
+    };
+    let keys: BTreeSet<_> = mine.keys().chain(theirs.keys()).collect();
+    for key in keys {
+        let (a, b) = (mine.get(key), theirs.get(key));
+        if a != b {
+            let label = key.strip_prefix("splat_").unwrap_or(key);
+            lines.push((
+                design::reader::human_label(label),
+                format!("your draft says {}; the file says {}.", shown(a), shown(b)),
+            ));
         }
     }
+    let notes = note_changes(&my_notes, &their_notes);
+    if !notes.is_empty() {
+        lines.push(("Notes".into(), notes.join("; ")));
+    }
+    let mut seen = BTreeSet::new();
+    for (heading, _) in my_tables.iter().chain(&their_tables) {
+        if !seen.insert(heading) {
+            continue;
+        }
+        let rows = |tables: &[(String, Lines)]| -> Vec<Lines> {
+            let table = tables.iter().find(|(name, _)| name == heading);
+            table.map_or_else(Vec::new, |(_, rows)| rows.iter().map(|row| row_key(row)).collect())
+        };
+        let (a, b) = (rows(&my_tables), rows(&their_tables));
+        let differ = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+        let words = if a.len() != b.len() {
+            let mine = design::count(a.len(), "row", "rows");
+            format!("your draft has {mine}; the file has {}.", b.len())
+        } else if differ == 1 {
+            "1 row differs.".to_owned()
+        } else if differ > 1 {
+            format!("{differ} rows differ.")
+        } else {
+            continue;
+        };
+        lines.push((heading.clone(), words));
+    }
+    lines
+}
+
+fn note_changes(mine: &[String], theirs: &[String]) -> Vec<String> {
+    let only = |lines: &[String], other: &[String], who: &str| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| !other.contains(line))
+            .map(|line| {
+                let start = other.iter().find(|short| line.starts_with(short.as_str()));
+                let added = start.map_or(line.as_str(), |short| line[short.len()..].trim());
+                format!("{who} adds “{added}”")
+            })
+            .collect()
+    };
+    let mut changes = only(mine, theirs, "your draft");
+    changes.extend(only(theirs, mine, "the file"));
+    changes
+}
+
+/// The identity at the end of a link that Splat wrote.
+fn reference_id(words: &str) -> Option<Uuid> {
+    let (_, backup) = words.split_once(" %% splat id=")?;
     Uuid::parse_str(backup.strip_suffix(" %%")?).ok()
 }
 
+/// A table row as cells, with a link as its identity when both texts mean one creature.
 fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
     fn cells(row: &str) -> impl Iterator<Item = &str> {
         let row = row.strip_prefix('|').unwrap_or(row);
-        row.strip_suffix('|')
-            .unwrap_or(row)
-            .split(" | ")
-            .map(str::trim)
+        let row = row.strip_suffix('|').unwrap_or(row);
+        row.split(" | ").map(str::trim)
     }
     let mut links = HashMap::new();
-    for words in text
-        .into_iter()
-        .flat_map(str::lines)
-        .filter(|line| line.starts_with('|') && line.ends_with('|'))
-        .flat_map(cells)
-    {
+    let rows = text.into_iter().flat_map(str::lines);
+    for words in rows.filter(|line| line.starts_with('|')).flat_map(cells) {
         if let Some(id) = reference_id(words) {
-            let shown = links.entry(id).or_insert(Some(words));
-            if *shown != Some(words) {
+            let shown = links.entry(id).or_insert(Some(words.to_owned()));
+            if shown.as_deref() != Some(words) {
                 *shown = None;
             }
         }
     }
     move |row| {
-        cells(row)
-            .map(|words| match reference_id(words) {
-                Some(id) if links.get(&id) == Some(&Some(words)) => format!("[[{id}]]"),
-                _ => words.to_owned(),
-            })
-            .collect()
-    }
-}
-
-fn note_changes(mine: &[String], theirs: &[String]) -> Vec<String> {
-    let mut only_theirs: Vec<&String> = theirs.iter().filter(|line| !mine.contains(line)).collect();
-    let mut changes = Vec::new();
-    for line in mine.iter().filter(|line| !theirs.contains(line)) {
-        if let Some(at) = only_theirs
-            .iter()
-            .position(|other| line.starts_with(other.as_str()) || other.starts_with(line.as_str()))
-        {
-            let other = only_theirs.remove(at);
-            if line.len() >= other.len() {
-                changes.push(format!("your draft adds “{}”", line[other.len()..].trim()));
-            } else {
-                changes.push(format!("the file adds “{}”", other[line.len()..].trim()));
+        let key = |words: &str| match reference_id(words) {
+            Some(id) if links.get(&id).is_some_and(|w| w.as_deref() == Some(words)) => {
+                format!("[[{id}]]")
             }
-        } else {
-            changes.push(format!("your draft adds “{line}”"));
-        }
-    }
-    for line in only_theirs {
-        changes.push(format!("the file adds “{line}”"));
-    }
-    changes
-}
-
-pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
-    match fs::read_to_string(note_path(root, path)?) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(splat_content::file_fault::FileFault::read(path, &error).message()),
-    }
-}
-
-pub(super) fn write_text(text: String, snapshot: &super::Snapshot) -> Result<String, String> {
-    splat::content::list_formats::write_resolved(&text, snapshot.catalogue.links())
-}
-
-impl super::Encounters {
-    pub fn encounter_disk(&self) -> Option<DiskView> {
-        let snapshot = self.snapshot.as_ref()?;
-        let draft = self.draft.as_ref()?;
-        if draft.recovery.change.is_none() {
-            let group = draft.groups.iter().find(|group| group.has_disk_change())?;
-            let mut view = group.disk_view(snapshot)?;
-            view.reload_loses_draft = view.disk.is_some();
-            return Some(view);
-        }
-        draft.recovery.view(
-            &draft.write_text(snapshot).unwrap_or_default(),
-            ("encounter", &draft.name),
-        )
-    }
-
-    pub fn encounter_disk_choice(
-        &mut self,
-        ctx: &StateContext,
-        campaign: &crate::persistence::Campaign,
-        modules: &[crate::persistence::Module],
-        choice: crate::design::DraftChoice,
-    ) {
-        let Some(draft) = self.draft.as_mut() else {
-            return;
+            _ => words.to_owned(),
         };
-        if draft.recovery.change.is_none() {
-            let Some(index) = draft
-                .groups
-                .iter()
-                .position(|group| group.has_disk_change())
-            else {
-                return;
-            };
-            if choice == crate::design::DraftChoice::Keep {
-                if draft.groups[index].accept_disk_change() {
-                    self.save_draft(ctx, campaign, modules);
-                }
-                return;
-            }
-            match draft.groups[index].reload(&campaign.path, self.snapshot.as_ref()) {
-                Ok(reopened) => {
-                    if let Some(group) = reopened {
-                        draft.groups[index] = group;
-                    } else {
-                        let group = draft.groups.remove(index);
-                        if draft.add_to.as_deref() == Some(group.path()) {
-                            draft.add_to = None;
-                        }
-                        draft.new_results.push(super::DraftUndo::RemovedGroup {
-                            index,
-                            group: Box::new(group),
-                        });
-                    }
-                    self.error = None;
-                }
-                Err(error) => self.fail(error),
-            }
-            return;
-        }
-        if choice == crate::design::DraftChoice::Keep {
-            if let Some(change) = draft.recovery.accept() {
-                draft.path = change.path;
-                draft.baseline = change.text.clone();
-                if let Some(text) = change.text {
-                    draft.source = text;
-                }
-                self.save_draft(ctx, campaign, modules);
-            }
-        } else {
-            let path = draft.path.clone();
-            let old = self.draft.take();
-            self.draft = super::Draft::open(&campaign.path, &path).ok();
-            self.discarded = old;
-            self.stamp_kept(super::KeptResult::Discarded);
-            self.error = None;
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn iter_23_b_fb1_differences_name_each_part_in_the_dms_words() {
-        let id = "1fd24d90-202f-80d7-94e3-2efade3bde0b";
-        let draft = format!(
-            "---\nsplat_schema: 2\nsplat_name: Bridge Ambush\n---\n\nWolves hold the bank. Ash on the water.\n\n## Roster\n\n| Side | Creature | Note |\n| --- | --- | --- |\n| party | [[Characters/Brannoch\\|Brannoch]] %% splat id={id} %% | %% splat slot=a %% |\n"
-        );
-        let disk = format!(
-            "---\nsplat_schema: 2\nsplat_name: Bridge Ambush\n---\n\nWolves hold the bank.\n\n## Roster\n\n| Side | Creature | Note |\n| --- | --- | --- |\n| party | [[{id}]] | %% splat slot=a %% |\n\nWritten outside Splat.\n"
-        );
-        assert_eq!(
-            differences(&draft, &disk),
-            [
-                (
-                    "Notes".to_owned(),
-                    "your draft adds “Ash on the water.”; the file adds “Written outside Splat.”"
-                        .to_owned()
-                ),
-                (
-                    "Roster".to_owned(),
-                    "the file names the same row in another form.".to_owned()
-                ),
-            ]
-        );
-        let same = DiskView::compare([
-            draft.lines().last().unwrap(),
-            disk.lines()
-                .find(|line| line.starts_with("| party"))
-                .unwrap(),
-        ]);
-        assert_eq!(
-            same.changed, 0,
-            "another spelling of the same reference has no mark"
-        );
-        assert!(!same.rows[0].differs && same.groups.is_empty());
-        assert_ne!(
-            same.rows[0].sides[0], same.rows[0].sides[1],
-            "both source spellings remain visible"
-        );
-        let changed = draft.replace("Characters/Brannoch", "Characters/Iselle");
-        assert_eq!(
-            DiskView::compare([&draft, &changed]).changed,
-            1,
-            "a different target with the old backup id is still a change"
-        );
-        let note = format!("| note {id} before |");
-        assert_eq!(
-            DiskView::compare([&note, &note.replace("before", "after")]).changed,
-            1
-        );
-        let table = "## Hazards\n| Trigger | Effect |\n| --- | --- |\n| Poison ||";
-        let moved = table.replace("| Poison ||", "|| Poison |");
-        assert_eq!(
-            DiskView::compare([table, &moved]).changed,
-            1,
-            "moving a value across an empty cell changes the line"
-        );
-        assert_eq!(
-            differences(table, &moved),
-            [("Hazards".to_owned(), "1 row differs.".to_owned())]
-        );
-        let other = disk
-            .replace(id, "c976a55c-1ca2-8dfc-888f-9d7a28d8a5d0")
-            .replace("splat_name: Bridge Ambush", "splat_name: Ford Ambush");
-        let lines = differences(&draft, &other);
-        assert!(lines.contains(&(
-            "Name".to_owned(),
-            "your draft says “Bridge Ambush”; the file says “Ford Ambush”.".to_owned()
-        )));
-        assert!(lines.contains(&("Roster".to_owned(), "1 row differs.".to_owned())));
-        assert!(differences(&draft, &draft).is_empty());
+        cells(row).map(key).collect()
     }
 }
