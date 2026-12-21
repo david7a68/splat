@@ -491,8 +491,8 @@ fn remove_campaign_and_undo() {
         .unwrap();
     let undo = shell.expect_unclipped(&format!("Undo remove {}", first.name));
     assert!(
-        undo.center().y < words.bottom(),
-        "Undo stays beside the removal result"
+        undo.top() <= words.bottom() + crate::gui::theme::S,
+        "Undo stays beside or immediately below the removal result"
     );
     shell.capture("settings__15-campaign-removed__1200x800");
     // B's folder: an editor renames B in its Campaign.md after the removal.

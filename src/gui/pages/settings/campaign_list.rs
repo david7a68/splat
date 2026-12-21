@@ -253,7 +253,7 @@ fn add_section(
     let importing = root.app.campaigns.import_open();
     if !importing && root.app.campaigns.all().is_empty() {
         root.app.campaigns.set_form_open(true);
-        return add_form(root, true, unwritable, cx);
+        return campaign_form(root, unwritable, cx);
     }
     if !importing && root.app.campaigns.take_focus_name() {
         root.app.campaigns.set_form_open(true);
@@ -262,7 +262,7 @@ fn add_section(
     let open = !importing && root.app.campaigns.form_open();
     let mut section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(unwritable)
-        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
+        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             if *open {
                 root.app.campaigns.focus_add();
             } else {
@@ -270,116 +270,139 @@ fn add_section(
             }
         }));
     if open {
-        section = section.child(add_form(root, true, unwritable, cx));
+        section = section.child(campaign_form(root, unwritable, cx));
     }
     section.into_any_element()
 }
 
-pub(crate) fn add_form(
+pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    campaign_form(root, form_lock(root), cx)
+}
+
+pub(crate) fn campaign_form(
     root: &mut SplatRoot,
-    primary: bool,
     locked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
+    use crate::SettingsForm::CampaignDetails;
     let focus =
         root.app.campaigns.take_focus_name() | std::mem::take(&mut root.pages.settings.focus_name);
-    let campaigns = &root.app.campaigns;
-    let (name, path) = campaigns.form_words();
-    let reason = campaigns.form_reason_words();
-    let first = campaigns.all().is_empty() && !campaigns.import_open();
-    let cancel = !first || !name.is_empty() || !path.is_empty();
-    let existing = campaigns.existing_name();
-    let creation =
-        crate::design::layout::Creation::new(locked.or(reason), || campaigns.form_preview());
-    let action = campaigns.add_action();
-    let remote = campaigns.import_id().map(str::to_owned);
-    let add = move |root: &mut SplatRoot| submit(root, action, remote.as_deref());
-    let name_field = if let Some(saved) = existing {
-        TextField::new("campaign_saved_name-add", saved.to_owned())
-            .name("Saved campaign name")
-            .disabled(true)
-    } else {
-        TextField::new("campaign_name-add", name.to_owned())
-            .name("Campaign name")
-            .focus(focus)
-            .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-                root.app.campaigns.set_form_name(words);
-            }))
-            .on_enter(kit::on_act(cx, add.clone()))
+    let c = &root.app.campaigns;
+    let (name, path) = c.form_words();
+    let editing = c.editing();
+    let field_id = |prefix: &str| {
+        ElementId::Name(
+            format!(
+                "{prefix}-{}",
+                editing.map_or_else(|| "add".into(), |id| id.to_string())
+            )
+            .into(),
+        )
     };
-    let folder_field = TextField::new("campaign_folder-add", path.to_owned())
+    let mut title = TextField::new(field_id("campaign_name"), name.to_owned())
+        .name("Campaign name")
+        .focus(focus)
+        .on_change(kit::on_edit(cx, |r, w: &str| {
+            r.app.campaigns.set_form_name(w)
+        }));
+    let mut field = TextField::new(field_id("campaign_folder"), path.to_owned())
         .name("Folder")
-        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-            root.app.campaigns.set_form_path(words);
-        }))
-        .on_enter(kit::on_act(cx, add.clone()));
-    let connect_ready = root.app.page == crate::Page::Settings && root.app.settings.connect_ready();
-    let create = Button::primary_when(
-        primary && creation.reason().is_none() && !connect_ready,
-        "campaign-add",
-        action.label(),
-    )
-    .blocked(creation.reason())
-    .on_click(kit::clicked(cx, add));
-    let folder = folder_field.with_browse("campaign-browse-add", |button| {
-        button
-            .density(Density::Read)
+        .on_change(kit::on_edit(cx, |r, w: &str| {
+            r.app.campaigns.set_form_path(w)
+        }));
+    let reason = locked.or(c.form_reason_words());
+    let mut form = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(XS);
+    if editing.is_some() {
+        let state = crate::design::Save {
+            changed: !c.form_unchanged(),
+            waits: reason.map(Into::into),
+            ..Default::default()
+        };
+        let save = kit::SaveBar::new(CampaignDetails.id(), "Save details", &state)
+            .key(state.can_save() && campaign_save(root) == Some(CampaignDetails))
+            .on_save(kit::clicked(cx, commit))
+            .on_discard(kit::clicked(cx, |r| r.app.campaigns.discard_details()))
+            .on_cancel(kit::clicked(cx, |r| r.app.campaigns.cancel_form()));
+        form = form
+            .key_context(super::super::save::scope(CampaignDetails))
+            .child(save);
+    } else {
+        let action = c.add_action();
+        let remote = c.import_id().map(str::to_owned);
+        let add = move |r: &mut SplatRoot| submit(r, action, remote.as_deref());
+        title = match c.existing_name() {
+            Some(saved) => TextField::new("campaign_saved_name-add", saved.to_owned())
+                .name("Saved campaign name")
+                .disabled(true),
+            None => title.on_enter(kit::on_act(cx, add.clone())),
+        };
+        field = field.on_enter(kit::on_act(cx, add.clone()));
+        let primary = reason.is_none()
+            && !(root.app.page == crate::Page::Settings && root.app.settings.connect_ready());
+        let create = Button::primary_when(primary, "campaign-add", action.label())
+            .blocked(reason)
+            .on_click(kit::clicked(cx, add));
+        let first = c.all().is_empty() && !c.import_open();
+        let cancel = !first || !name.is_empty() || !path.is_empty();
+        let exit = cancel.then(|| {
+            Button::quiet(
+                "campaign-add-cancel",
+                if first { "Clear" } else { "Cancel" },
+            )
             .on_click(kit::clicked(cx, |root| {
-                if root.app.campaigns.browse_folder() {
-                    root.app.campaigns.inspect_folder(&root.ctx);
-                }
+                root.app.campaigns.cancel_form();
+                root.app.campaigns.set_form_open(false);
             }))
+        });
+        let hint = if let Some(reason) = reason {
+            blocked_reason(Some(reason))
+        } else {
+            c.form_preview().map(|path| {
+                let preview =
+                    kit::text::path_line(Type::Small, colors().muted, path.clone()).min_w_0();
+                kit::h_flex()
+                    .id("campaign-add-preview")
+                    .min_w_0()
+                    .gap(XS)
+                    .child(kit::secondary_text("Will create").flex_none())
+                    .child(preview)
+                    .with_tooltip(format!("Will create {path}"))
+                    .into_any_element()
+            })
+        };
+        form = form.child(kit::button::form_with_hint(exit, hint, create).w_full());
+    }
+    let browse = kit::clicked(cx, |r| {
+        if r.app.campaigns.browse_folder() {
+            r.app.campaigns.inspect_folder(&r.ctx);
+        }
     });
-    let exit = cancel.then(|| {
-        Button::quiet(
-            "campaign-add-cancel",
-            if first { "Clear" } else { "Cancel" },
-        )
-        .on_click(kit::clicked(cx, |root| {
-            root.app.campaigns.cancel_form();
-            root.app.campaigns.set_form_open(false);
-        }))
+    let folder = field.with_browse(field_id("campaign-browse"), |b| {
+        b.density(Density::Read).on_click(browse)
     });
-    let hint = if let Some(reason) = creation.reason() {
-        Some(kit::secondary_text(reason).into_any_element())
-    } else {
-        creation.preview().map(|preview| {
-            kit::h_flex()
-                .id("campaign-add-preview")
-                .min_w_0()
-                .gap(XS)
-                .child(kit::secondary_text("Will create").flex_none())
-                .child(kit::text::path_line(Type::Small, c.muted, preview.to_owned()).min_w_0())
-                .with_tooltip(format!("Will create {preview}"))
-                .into_any_element()
-        })
-    };
-    let actions = kit::button::form_with_hint(exit, hint, create).w_full();
-    let form =
-        campaign_form(actions, name_field, folder).child(kit::help(crate::campaigns::FOLDER_HELP));
-    let form = if let Some(ticket) = campaigns
-        .clear_ticket()
-        .filter(|_| !campaigns.import_open())
-    {
+    form = form
+        .child(kit::gap(S))
+        .child(kit::field("Campaign name", None, None, title).pb(S))
+        .child(kit::field("Folder", None, None, folder).pb(XS));
+    if editing.is_some() {
+        return form.child(kit::help("If you moved this campaign, choose the folder that now contains its Campaign.md file.")).children(focus.then(||kit::reveal::reveal(kit::reveal::Align::Least))).into_any_element();
+    }
+    form = form.child(kit::help(crate::campaigns::FOLDER_HELP));
+    if let Some(ticket) = c.clear_ticket().filter(|_| !c.import_open()) {
         let scope = kit::UndoScope::new("local-campaign-add");
-        scope.surface(form).child(
-            Message::new(Tone::Info, "Cleared the campaign name and folder.").action(
-                kit::Undo::new(
-                    &scope,
-                    None,
-                    Button::quiet("campaign-undo-clear", "Undo clear"),
-                    kit::on_act(cx, move |root| {
-                        root.app.campaigns.undo_clear(ticket);
-                    }),
-                ),
-            ),
-        )
-    } else {
-        form
-    };
-    form.children(existing.map(|name| {
-        kit::help(match campaigns.open_link() {
+        let button = Button::quiet("campaign-undo-clear", "Undo clear");
+        let undo = kit::Undo::new(
+            &scope,
+            None,
+            button,
+            kit::on_act(cx, move |r| r.app.campaigns.undo_clear(ticket)),
+        );
+        form = scope
+            .surface(form)
+            .child(Message::new(Tone::Info, "Cleared the campaign name and folder.").action(undo));
+    }
+    form.children(c.existing_name().map(|name| {
+        kit::help(match c.open_link() {
             Some(remote) => {
                 format!("Open “{name}” and link it to “{remote}” on D&D Beyond.")
             }
@@ -389,16 +412,6 @@ pub(crate) fn add_form(
         })
     }))
     .into_any_element()
-}
-
-fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui::Div) -> gpui::Div {
-    kit::v_flex()
-        .w_full()
-        .max_w(FORM_WIDTH)
-        .pt(XS)
-        .child(kit::v_flex().pb(S).child(actions))
-        .child(kit::field("Campaign name", None, None, name_field).pb(S))
-        .child(kit::field("Folder", None, None, folder).pb(XS))
 }
 
 pub(super) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
@@ -503,57 +516,6 @@ fn commit(root: &mut SplatRoot) {
     }
 }
 
-pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let locked = form_lock(root);
-    let focus = root.app.campaigns.take_focus_name();
-    let campaigns = &root.app.campaigns;
-    let editing = campaigns.editing().unwrap_or_default();
-    let (name, path) = campaigns.form_words();
-    let unchanged = campaigns.form_unchanged();
-    let reason = campaigns.form_reason_words();
-    let name_field = TextField::new(id("campaign_name", editing), name.to_owned())
-        .name("Campaign name")
-        .focus(focus)
-        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-            root.app.campaigns.set_form_name(words);
-        }));
-    let folder_field = TextField::new(id("campaign_folder", editing), path.to_owned())
-        .name("Folder")
-        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-            root.app.campaigns.set_form_path(words);
-        }));
-    let state = crate::design::Save {
-        changed: !unchanged,
-        waits: locked.or(reason).map(Into::into),
-        ..Default::default()
-    };
-    let save = kit::SaveBar::new(
-        crate::SettingsForm::CampaignDetails.id(),
-        "Save details",
-        &state,
-    )
-    .key(state.can_save() && campaign_save(root) == Some(crate::SettingsForm::CampaignDetails))
-    .on_save(kit::clicked(cx, commit))
-    .on_discard(kit::clicked(cx, |r| r.app.campaigns.discard_details()))
-    .on_cancel(kit::clicked(cx, |r| r.app.campaigns.cancel_form()));
-    let folder = folder_field.with_browse(id("campaign-browse", editing), |button| {
-        button
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.campaigns.browse_folder();
-            }))
-    });
-    campaign_form(save, name_field, folder)
-        .child(kit::help(
-            "If you moved this campaign, choose the folder that now contains its Campaign.md file.",
-        ))
-        .key_context(crate::gui::pages::save::scope(
-            crate::SettingsForm::CampaignDetails,
-        ))
-        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
-        .into_any_element()
-}
-
 pub(crate) fn form_error_inline(
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -585,7 +547,7 @@ fn import(
 ) -> AnyElement {
     let c = colors();
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
-        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
+        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.import_open = Some(*open);
         }));
     if !open {
@@ -730,7 +692,7 @@ fn import(
         }
         section = section.child(row);
         if importing {
-            let form = add_form(root, true, unwritable, cx);
+            let form = campaign_form(root, unwritable, cx);
             section = section.child(super::revealed(root, super::Reveal::Import, form));
         }
     }

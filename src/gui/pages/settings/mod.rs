@@ -11,7 +11,6 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div}
 enum Keep {
     Connection,
     SignIn,
-    Archives,
     Key,
     SavedKeys,
     Changes,
@@ -22,7 +21,6 @@ impl Keep {
         let object = match self {
             Self::Connection => "connection",
             Self::SignIn => "sign-in",
-            Self::Archives => "archives",
             Self::Key => "key",
             Self::SavedKeys => "saved keys",
             Self::Changes => "changes",
@@ -305,7 +303,7 @@ pub(crate) fn render_add_campaign_form(
     }
     root.app.campaigns.set_form_open(true);
     let locked = root.app.campaigns.list_lock(root.app.blocked_switch());
-    let form = campaign_list::add_form(root, true, locked, cx);
+    let form = campaign_list::campaign_form(root, locked, cx);
     let error = campaign_list::form_error_inline(root, cx);
     kit::v_flex()
         .w_full()

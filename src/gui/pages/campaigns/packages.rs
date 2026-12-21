@@ -1157,6 +1157,7 @@ fn entries(
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;
+    let width = width.min(crate::gui::theme::READER_MEASURE * 2.0);
     let list = keys.fill(
         id("package_entries", owner),
         list_name,
@@ -1164,6 +1165,7 @@ fn entries(
         kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
             let row = root.app.campaign_content.entry_row(ids[at])?;
             let entry = row.id;
+            let required = row.needed.is_some();
             let detail = match row.needed {
                 Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
                 Some(needed) => needed,
@@ -1193,6 +1195,10 @@ fn entries(
             let c = colors();
             let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
                 .min_w_0()
+                .when(required, |t| {
+                    t.flex_shrink_0()
+                        .max_w(gpui::relative(if show_source { 0.4 } else { 0.6 }))
+                })
                 .id(id("content-entry-title", entry))
                 .with_tooltip(row.name.clone());
             let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone())
@@ -1219,6 +1225,7 @@ fn entries(
                             .gap(S)
                             .flex_1()
                             .min_w_0()
+                            .max_w(width)
                             .child(title)
                             .child(subtitle)
                             .children(path),
