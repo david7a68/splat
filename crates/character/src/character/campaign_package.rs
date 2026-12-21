@@ -155,24 +155,25 @@ impl Destinations {
             .any(|e| e.selected && Some(e.owner.id) == r.package() && e.entry.id == r.id)
     }
     fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
-        let mut entries = self
+        let entries: Vec<_> = self
             .entries
             .iter()
-            .filter(|e| e.owner.id == package && e.entry.id == id);
+            .filter(|e| e.owner.id == package && e.entry.id == id)
+            .collect();
         let e = entries
-            .next()
+            .first()
             .ok_or("The package or its note is no longer available.")?;
         e.owner.check()?;
-        let paths: Vec<_> = std::iter::once(e)
-            .chain(entries)
-            .map(|f| f.entry.path.as_str())
-            .collect();
-        if paths.len() > 1 {
+        if entries.len() > 1 {
+            let paths = entries
+                .iter()
+                .map(|f| f.entry.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(format!(
-                "{} notes in {} have this identity: {}. Keep one.",
-                paths.len(),
-                e.package,
-                paths.join(", ")
+                "{} notes in {} have this identity: {paths}. Keep one.",
+                entries.len(),
+                e.package
             ));
         }
         if !e.selected {
@@ -300,13 +301,13 @@ enum Place {
     },
 }
 impl Route {
-    fn assign(&self, key: &String, assignments: &mut Assignments) {
-        if self.sources.contains(key) {
+    fn assign(&self, key: &str, assignments: &mut Assignments) {
+        if self.sources.iter().any(|s| s == key) {
             for source in &self.sources {
                 assignments
                     .entry(source.clone())
                     .or_default()
-                    .insert(key.clone());
+                    .insert(key.into());
             }
         }
     }
@@ -498,7 +499,8 @@ fn rewritten(
         .map_err(|e| e.to_string())?
         .to_string();
     let mut fields: Value = serde_json::from_str(&replace(fields)).map_err(|e| e.to_string())?;
-    let report = rules::coverage(&fields)?;
+    let report =
+        serde_json::from_value(fields["splat_import"].take()).map_err(|e| e.to_string())?;
     rules::put_coverage(&mut fields, report)?;
     let body = replace(rules::source_body(entry));
     rules::written(relative_path, &fields, body.trim_matches('\n'))
@@ -1544,8 +1546,16 @@ pub fn apply(
     records: &[EntitySnapshot],
     reviewed: &[Proposal],
 ) -> Applied {
+    apply_with(saving(), campaign, destinations, records, reviewed)
+}
+fn apply_with(
+    mut lock: Saving,
+    campaign: &Path,
+    destinations: &Destinations,
+    records: &[EntitySnapshot],
+    reviewed: &[Proposal],
+) -> Applied {
     let mut results = vec![None; reviewed.len()];
-    let mut lock = saving();
     let result = apply_lines(
         &mut lock,
         campaign,
@@ -1855,16 +1865,9 @@ pub(super) fn replace(
     )
 }
 fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result<(), String> {
-    use splat_campaign::file_batch::{Refusal, Written};
-    match outcome {
-        Written::Done(()) => Ok(()),
-        Written::Refused(Refusal::Changed | Refusal::Exists) => {
-            Err(format!("{} changed during the save.", path.display()))
-        }
-        Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
-            Err(refusal.words(path))
-        }
-        outcome @ Written::NotRestored { .. } => Err(outcome.words(path).unwrap_or_default()),
+    match outcome.words(path) {
+        None => Ok(()),
+        Some(reason) => Err(reason),
     }
 }
 
@@ -2088,10 +2091,9 @@ mod tests {
         save_sheet(root, &enabled(&folder), &records[0]);
         let proposals = review(root, &none(), &records);
         let before = tree(root);
-        use super::super::disk::faults;
-        faults::arm(2);
-        let stopped = apply(root, &none(), &records, &proposals);
-        faults::disarm();
+        let mut lock = saving();
+        lock.fail_at = Some(records[0].campaign_path(root));
+        let stopped = apply_with(lock, root, &none(), &records, &proposals);
         assert!(
             matches!(&stopped.lines()[0].outcome, Outcome::NotDone {reason, ..} if reason.contains("Example")),
             "{stopped:?}"
@@ -2137,9 +2139,15 @@ mod tests {
         assert_eq!(keys, ["item:1:8", "item:1:9"], "{proposals:?}");
         let rod = folder.join("Items/Rod.md");
         let rod_before = fs::read_to_string(&rod).unwrap();
-        super::super::disk::faults::arm(1);
-        let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
-        super::super::disk::faults::disarm();
+        let mut lock = saving();
+        lock.fail_at = Some(campaign.path().join(MANIFEST));
+        let applied = apply_with(
+            lock,
+            campaign.path(),
+            &enabled(&folder),
+            &records,
+            &proposals,
+        );
         let added: Vec<Option<PathBuf>> = outcomes(&applied, &proposals)
             .into_iter()
             .map(|outcome| match outcome {
@@ -2171,25 +2179,22 @@ mod tests {
         let records = [record];
         let sheet = records[0].campaign_path(campaign.path());
         let saved = fs::read_to_string(&sheet).unwrap();
-        let proposals = review(campaign.path(), &destinations, &records);
-        let keys: Vec<_> = proposals
-            .iter()
+        let keys: Vec<_> = review(campaign.path(), &destinations, &records)
+            .into_iter()
             .filter(|p| p.change == Move::Forget && p.kind == "item")
-            .cloned()
             .collect();
         assert_eq!(keys.len(), 1);
+        let apply_removal = || apply(campaign.path(), &destinations, &records, &keys);
         fs::write(&sheet, "---\nsplat_schema: [\n---\n").unwrap();
-        assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).done(),
-            0
-        );
+        let unreadable = apply_removal();
         assert!(note.exists());
         fs::write(&sheet, &saved).unwrap();
         let elsewhere = campaign.path().join("Elsewhere.md");
         fs::rename(&note, &elsewhere).unwrap();
+        let moved = apply_removal();
         assert_eq!(
-            apply(campaign.path(), &destinations, &records, &keys).done(),
-            0
+            [unreadable, moved].map(|a| outcomes(&a, &keys)),
+            [vec![Outcome::Stale], vec![Outcome::Stale]]
         );
         fs::rename(&elsewhere, &note).unwrap();
         fs::write(&sheet, saved.replace("# Example", "# Edited")).unwrap();

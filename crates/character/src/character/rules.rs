@@ -71,16 +71,6 @@ pub(super) fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, Str
         .as_ref()
         .map_err(Clone::clone)
 }
-pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-    let Some(spec) = pinned_conversion(identity, source)? else {
-        return Ok(None);
-    };
-    let Some(key) = &spec.builtin else {
-        return Ok(None);
-    };
-    Ok(Some(converted_builtin(key)?.0.id))
-}
-
 fn converted_builtin(
     key: &str,
 ) -> Result<(&'static Entry, crate::content::definitions::Conversion), String> {
@@ -133,37 +123,29 @@ pub(super) fn fingerprint(source: &Value) -> String {
     ];
     super::pin(source, &keys)
 }
-pub(super) fn coverage(fields: &Value) -> Result<Import, String> {
-    serde_json::from_value(fields["splat_import"].clone()).map_err(|e| e.to_string())
-}
-pub(super) fn put_coverage(fields: &mut Value, report: Import) -> Result<(), String> {
-    write_coverage(
-        fields,
-        report.gaps,
-        report.engine_gaps,
-        report.required_inputs,
-    )
-}
-pub(super) fn write_coverage(
+fn write_coverage(
     fields: &mut Value,
     gaps: Vec<Gap>,
-    mut engine_gaps: Vec<String>,
+    engine_gaps: Vec<String>,
     required_inputs: Vec<Gap>,
 ) -> Result<(), String> {
-    engine_gaps.sort();
-    engine_gaps.dedup();
-    let model = serde_yaml_ng::to_value(&*fields).map_err(|e| e.to_string())?;
     let report = Import {
         version: Import::VERSION,
         gaps,
         engine_gaps,
         required_inputs,
-        rule_fingerprint: crate::content::character::rule_fingerprint(
-            model.as_mapping().ok_or("Invalid fields")?,
-        )?,
+        rule_fingerprint: String::new(),
     };
-    fields["splat_import"] = serde_json::to_value(report).map_err(|e| e.to_string())?;
-    Ok(())
+    put_coverage(fields, report).map(drop)
+}
+pub(super) fn put_coverage(fields: &mut Value, mut report: Import) -> Result<Import, String> {
+    report.engine_gaps.sort();
+    report.engine_gaps.dedup();
+    let model = serde_yaml_ng::to_value(&*fields).map_err(|e| e.to_string())?;
+    report.rule_fingerprint =
+        crate::content::character::rule_fingerprint(model.as_mapping().ok_or("Invalid fields")?)?;
+    fields["splat_import"] = json!(report);
+    Ok(report)
 }
 pub(super) fn written(path: &str, fields: &Value, body: &str) -> Result<String, String> {
     let serde_yaml_ng::Value::Mapping(fields) =
@@ -433,10 +415,14 @@ impl Rules<'_> {
                 .collect::<Vec<_>>();
             let mut refs = Vec::new();
             for item in &matched {
-                let shared = shared_reference(
+                let shared = pinned_conversion(
                     &format!("item:{}", string(&item.definition["definitionKey"])),
                     &item.definition,
-                )?;
+                )?
+                .and_then(|s| s.builtin.as_deref())
+                .map(converted_builtin)
+                .transpose()?
+                .map(|(e, _)| e.id);
                 let target = shared.unwrap_or_else(|| {
                     reference_id(record, "item", &item.definition_id.to_string())
                 });
@@ -489,8 +475,7 @@ impl Rules<'_> {
         }
         report.engine_gaps.extend(self.shared_engine_gaps);
         fields["splat_character"] = serde_json::to_value(sheet).map_err(|e| e.to_string())?;
-        put_coverage(&mut fields, report)?;
-        let cov = coverage(&fields)?;
+        let cov = put_coverage(&mut fields, report)?;
         body.push_str("## Conversion status\n\n");
         body.push_str(&format!(
         "{} conversion gaps; {} required engine adapters. Engine implementation is separate.\n\n",

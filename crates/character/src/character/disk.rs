@@ -41,12 +41,16 @@ pub struct Writes {
 pub(super) struct Saving {
     _guard: MutexGuard<'static, ()>,
     pub writes: Writes,
+    #[cfg(test)]
+    pub fail_at: Option<PathBuf>,
 }
 pub(super) fn saving() -> Saving {
     static LOCK: Mutex<()> = Mutex::new(());
     Saving {
         _guard: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
         writes: Writes::default(),
+        #[cfg(test)]
+        fail_at: None,
     }
 }
 impl Saving {
@@ -60,7 +64,9 @@ impl Saving {
         self.change(path, Some(expected), None)
     }
     fn change(&mut self, path: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> Written {
-        if let Err(e) = point() {
+        #[cfg(test)]
+        if self.fail_at.as_deref() == Some(path) {
+            let e = io::Error::other("Write failed");
             return Written::Refused(Refusal::Io(file_batch::Failed::new(file_batch::Act::Save)(
                 e,
             )));
@@ -78,13 +84,11 @@ impl Saving {
         result
     }
     pub fn create(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        point()?;
         file_batch::create(path, bytes)?;
         self.writes.archives.insert(path.into(), bytes.into());
         Ok(())
     }
     pub fn owned(&mut self, file: file_batch::owned::Owned<'_>, bytes: &[u8]) -> io::Result<()> {
-        point()?;
         let path = file.path();
         let before = std::fs::read(&path);
         file_batch::owned::write(file, bytes)?;
@@ -197,39 +201,6 @@ impl Writes {
             }
         }
         None
-    }
-}
-
-#[cfg(not(test))]
-fn point() -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(test)]
-fn point() -> io::Result<()> {
-    faults::point()
-}
-
-#[cfg(test)]
-pub(super) mod faults {
-    use std::cell::Cell;
-
-    thread_local! {
-        static AT: Cell<Option<usize>> = const { Cell::new(None) };
-    }
-    pub fn arm(at: usize) {
-        AT.set(Some(at));
-    }
-    pub fn disarm() {
-        AT.set(None);
-    }
-    pub(super) fn point() -> std::io::Result<()> {
-        match AT.take() {
-            Some(0) => return Err(std::io::Error::other("Write failed")),
-            Some(n) => AT.set(Some(n - 1)),
-            None => {}
-        }
-        Ok(())
     }
 }
 
