@@ -1,7 +1,5 @@
-//! The group editor: the toolbar, title, save state, Default side, Belongs to, the members with their
-//! counts, Changes and replacements, the notes, Add creatures, and the footer. Below 760 px the
-//! members and Add creatures take turns under tabs. While its file changed on disk, the conflict
-//! takes the editor's place. An encounter's own groups draw their fields here too (`fields`).
+//! The group editor.
+
 use super::changes;
 use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, with_page};
 use super::editor::{self, Layout, add_column_with, back_line, filter};
@@ -14,7 +12,6 @@ use splat_encounters_ui::encounters::model::{
 };
 use uuid::Uuid;
 
-/// The group editor.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -169,8 +166,6 @@ fn head(
     layout.header(back, name, row, save)
 }
 
-/// Default side, Belongs to, the members and the notes (`group_fields`), for the group editor
-/// and for each of an encounter's own groups.
 pub(super) fn fields(
     root: &mut SplatRoot,
     at: GroupAt,
@@ -292,15 +287,10 @@ pub(super) fn fields(
     }
 }
 
-/// The element of Belongs to's picker for the group at `at` (its id `group`): the encounter's
-/// `Move to another encounter…` opens it.
 pub(super) fn belongs_picker(at: GroupAt, group: Uuid) -> ElementId {
     ElementId::Name(format!("group-belongs:{at:?}:{group}").into())
 }
 
-/// Belongs to's encounters, as the picker asks for them: the campaign's name index, read once
-/// for each change of the words or of the encounters (`Encounters::belongs_find`), and only the
-/// rows in view.
 struct Belongs(GroupAt);
 
 impl kit::PickerSource<SplatRoot> for Belongs {
@@ -357,8 +347,6 @@ fn act(
     })
 }
 
-/// The member's element ids: the open group's keep plain names (`member-more-0`), an
-/// encounter's own group's add its place.
 fn member_id(at: GroupAt, words: &str, index: usize) -> ElementId {
     match at {
         GroupAt::Open => ElementId::Name(format!("{words}-{index}").into()),
@@ -366,8 +354,6 @@ fn member_id(at: GroupAt, words: &str, index: usize) -> ElementId {
     }
 }
 
-/// One member: its name and stats with its change words, its fault, its count with − and +,
-/// Edit (or `Replace…`) and its menu; while open its Changes, or the replacement picker.
 fn member_row(
     root: &mut SplatRoot,
     at: GroupAt,
@@ -439,7 +425,6 @@ fn member_row(
             )),
     );
     if let Some(problem) = &member.fault {
-        // The fault, its help under its words, then its repair at them.
         let message = kit::Message::new(
             if problem.error {
                 kit::Tone::Error

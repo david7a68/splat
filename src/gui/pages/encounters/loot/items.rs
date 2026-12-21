@@ -1,5 +1,5 @@
-//! The quick field keeps its arrows and Enter. Add item also lets the DM browse,
-//! filter by actual rarity, inspect a source, or add the typed description.
+//! Find an item for a loot list.
+
 use super::*;
 use splat_content_ui::lookup::card::Destination;
 
@@ -11,8 +11,6 @@ struct Suggestion {
     table: bool,
 }
 
-/// A prepared item, table result or live reward uses the same source resolution.
-/// Keep an explicit link even when its label also names another item.
 pub(in crate::gui::pages) fn reward(id: ElementId, line: &str, cx: &mut Context<SplatRoot>) -> Div {
     let catalog = cx
         .try_global::<kit::markdown::Host>()
@@ -20,7 +18,6 @@ pub(in crate::gui::pages) fn reward(id: ElementId, line: &str, cx: &mut Context<
     linked_reward(id, line, catalog.as_deref(), false, cx)
 }
 
-/// Keep the selected source in view as Lookup changes the ledger layout.
 pub(in crate::gui::pages::encounters) fn ledger_reward(
     id: ElementId,
     line: &str,
@@ -311,7 +308,6 @@ impl List {
             let next = match event.keystroke.key.as_str() {
                 "down" => Some(at.map_or(0, |i| (i + 1).min(lines.len() - 1))),
                 "up" => at.and_then(|i| i.checked_sub(1)),
-                // Release the explicit choice before the search field clears its words.
                 "escape" if state.highlight.is_some() => None,
                 _ => return,
             };
@@ -389,8 +385,6 @@ impl List {
         } else {
             None
         };
-        // The separate pane has a fixed footer. Inline, keep the arrows
-        // after the search controls and before any title that can wrap.
         if !beside {
             block = block.children(pager.take());
         }

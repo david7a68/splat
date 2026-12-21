@@ -1,12 +1,11 @@
-//! The encounter ledger and its local editor controls.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+//! Words of the encounter list.
+
+#![warn(deprecated)]
 use super::*;
 use crate::encounter_run::{FightSummary, SavedRunInfo};
 use std::collections::HashMap;
 use std::path::Path;
 
-/// A second Loot section, or one with more than a list, stays in the notes as written.
-/// The preview and editor must show the same words.
 pub(super) struct Notes {
     pub body: String,
     pub loot: Vec<String>,
@@ -32,10 +31,8 @@ pub(super) fn notes_and_loot(prose: String) -> Notes {
     }
 }
 
-/// Why a Ready row's Start fight is blocked while its run is open (FJ7), and the link to it.
 pub const FIGHT_OPEN: &str = "This fight is open.";
 
-/// A Ready row's second line: its roster's words.
 pub(super) fn ready_detail(template: &Template) -> &str {
     template
         .summary
@@ -45,16 +42,12 @@ pub(super) fn ready_detail(template: &Template) -> &str {
         .unwrap_or("No participants yet")
 }
 
-/// FJ7: whether a Ready row's run is open, and the short reason its Start is blocked; the long
-/// form is on Start's hover. An open run also gets its link, at the reason.
 pub(super) fn ready_reason(
     runs: &super::runs::Rows,
     row: &history::ReadyRow<'_>,
     live: Option<&SavedRunInfo>,
 ) -> (bool, Option<&'static str>) {
     let template = row.template;
-    // The first of In progress that is this encounter's: In progress lists the unfinished runs
-    // as they stand, the open run first, and `unfinished_of` finds the first in that order.
     let unfinished = runs.unfinished_of(template.id);
     let open = unfinished.is_some_and(|run| live.is_some_and(|live| live.id == run.id));
     let reason = if open {
@@ -67,8 +60,6 @@ pub(super) fn ready_reason(
     (open, reason)
 }
 
-/// A History row's second line: the outcome, the state, the date, and a deleted encounter, seen
-/// at `now`; with the time its words next change (`None`: never).
 pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, Option<u64>) {
     let run = past.run;
     let (date, until) = run.saved_at.map_or_else(
@@ -87,17 +78,12 @@ pub(super) fn history_detail(past: &history::PastRun<'_>, now: u64) -> (String, 
     (words, until)
 }
 
-/// The In progress rows that share an encounter's words, counted once for each list (issue
-/// #1048): a row's words ask how many others share its name, and of those how many share its
-/// session or its save day. "Others" are rows of another file.
 pub(super) struct Twins<'a> {
     named: HashMap<&'a str, usize>,
     sessions: Tally<'a, Uuid>,
     days: Tally<'a, u64>,
 }
 
-/// Rows by a name and a key, and by the name, a file and the key: the rows of other files with
-/// the name and the key are the difference.
 struct Tally<'a, K> {
     all: HashMap<(&'a str, K), usize>,
     at_path: HashMap<(&'a str, &'a Path, K), usize>,
@@ -119,7 +105,6 @@ impl<'a, K: std::hash::Hash + Eq + Copy> Tally<'a, K> {
             .or_default() += 1;
     }
 
-    /// How many rows of another file than `run`'s share its name and `key`.
     fn others(&self, run: &SavedRunInfo, key: K) -> usize {
         let all = self.all.get(&(run.encounter.as_str(), key)).copied();
         let here = self
@@ -150,8 +135,6 @@ impl<'a> Twins<'a> {
     }
 }
 
-/// A duplicate name uses its session first, and has only one save time. Seen at `now`; with
-/// the time its words next change (`None`: never, as a date or a time of day never does).
 pub(super) fn paused_run_detail(
     run: &SavedRunInfo,
     twins: &Twins<'_>,
@@ -205,12 +188,8 @@ pub(super) fn paused_run_detail(
     (parts.join(" · "), until)
 }
 
-/// Why an encounter with a saved run cannot be removed: its runs name it, and History reads
-/// it through them.
 pub const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
 
-/// Whether a run of this encounter is saved: unfinished, ended, or in a file that cannot be read
-/// but names it. Only an encounter with none can be removed (`removal_blocked`).
 pub(super) fn has_saved_run(
     templates: &Templates,
     runs: &super::runs::Rows,
@@ -219,8 +198,6 @@ pub(super) fn has_saved_run(
     row.unfinished_run || removal_blocked(templates, runs, row.template).is_some()
 }
 
-/// Why the file of the encounter `template` may not be removed: a saved run of it keeps it, and
-/// History reads it through them. The ONE test: Remove and the Undo of a Duplicate both ask it.
 pub(super) fn removal_blocked(
     templates: &Templates,
     runs: &super::runs::Rows,
@@ -233,11 +210,9 @@ pub(super) fn removal_blocked(
     .then_some(KEPT_BY_RUNS)
 }
 
-/// The ended run read in History.
 pub(super) struct Reading<'a> {
     pub path: &'a Path,
     pub summary: &'a FightSummary,
-    /// Why it cannot go on, when it is not the fight that was played last.
     pub not_last: Option<&'static str>,
 }
 
@@ -246,8 +221,6 @@ mod iter_2_c_tests {
     use super::*;
     use crate::timeline::{Book, Kind, SessionLink};
 
-    /// T12.12: Remove is offered only for an encounter with no saved run: none unfinished,
-    /// none ended.
     #[test]
     fn remove_is_offered_only_for_an_encounter_with_no_saved_run() {
         use crate::encounter_run::Standing;
@@ -317,7 +290,6 @@ mod iter_2_c_tests {
             book.add(Kind::Encounter, Some(session.id));
             book.events_mut().last_mut().unwrap().run = run.id;
         }
-        // Issue #1048: only words that change with time give the time they change.
         let detail = |book: &mut Book, runs: &[&SavedRunInfo]| {
             let sessions: &[SessionLink] = if book.events().is_empty() {
                 &[]

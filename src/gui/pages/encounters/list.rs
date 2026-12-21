@@ -1,4 +1,5 @@
-//! Encounters. One virtual list and a separate reader for the selected file.
+//! The list of encounters, groups and played fights, with its reader.
+
 mod details;
 use super::common::{detail_line, footer, on_page, reason, row_menu, small_icon, with_page};
 use crate::design::memo::Revised;
@@ -18,7 +19,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The list page.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -26,7 +26,6 @@ pub(super) fn render(
 ) -> AnyElement {
     let header = root.app.encounters.list_header();
     let sessions_now = &root.app.sessions;
-    // Made only when the ledger is made again (`Story::sessions`).
     let sessions = || {
         work(|work| work.links += 1);
         sessions_now.links()
@@ -77,8 +76,6 @@ pub(super) fn render(
             page.reload_from_disk(ctx, active, campaigns)
         }),
     );
-    // The ledger scrolls in its own column, whose place the window keeps; the pane does not
-    // scroll around it.
     let ledger = matches!(*body, Body::Ledger(_));
     let content: AnyElement = match &*body {
         Body::Reading => kit::h_flex()
@@ -135,8 +132,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The content issues (`content_issue_count`): a disclosure in the warning icon and colour,
-/// `N content issues to repair`, closed until the DM opens it; each issue under it.
 fn issues_block(issues: &[String], open: bool, cx: &mut Context<SplatRoot>) -> Option<Div> {
     (!issues.is_empty()).then(|| {
         kit::v_flex()
@@ -152,8 +147,6 @@ fn issues_block(issues: &[String], open: bool, cx: &mut Context<SplatRoot>) -> O
     })
 }
 
-/// The words in the last ledger, by type. Each build marks the ones it still draws.
-/// A change of scale or rem size starts with an empty table.
 #[derive(Default)]
 struct Widths {
     words: HashMap<Type, HashMap<String, (Pixels, bool)>>,
@@ -184,20 +177,12 @@ impl Measure<'_> {
         }
     }
 }
-/// The ledger's column as the window keeps it (`State::ledger`): its blocks in order, and the
-/// widths its rows share. The blocks are listed again only when the ledger, the search's result
-/// or an open section changed, and the widths are measured again only when the ledger or the
-/// display's scale did. A quiet frame lists and measures nothing, and GPUI's list makes only
-/// the blocks in view.
 pub(crate) struct LedgerColumn {
     body: Revised<Arc<Body>>,
     found: Revised<Arc<LedgerFound>>,
     words: String,
     layout: Layout,
-    /// The display's scale and rem size the widths were measured at.
     scale: (f32, Pixels),
-    /// The blocks' objects, listed with them: a row's run, encounter or group by its file; a
-    /// heading, a reason or an unread file is no object (`row_id`).
     index: Rc<kit::RowIndex>,
     columns: Rc<Columns>,
     widths: Widths,
@@ -205,8 +190,6 @@ pub(crate) struct LedgerColumn {
 }
 
 impl LedgerColumn {
-    /// What the row at block `at` does: Enter's action, if it can act, and the items of its
-    /// menu. `None` for a block that is no row.
     fn row_at(&self, at: usize) -> Option<(Option<ListAction>, Vec<RowItem>)> {
         let Body::Ledger(ledger) = &**self.body else {
             return None;
@@ -249,13 +232,11 @@ impl LedgerColumn {
         })
     }
 
-    /// Whether the column lists a row named `name`, in view or not (for a test).
     #[cfg(test)]
     pub(crate) fn lists(&self, name: &str) -> bool {
         (0..self.layout.blocks.len()).any(|at| self.name_at(at) == Some(name))
     }
 
-    /// The name of the row at block `at`, if it is a row (for a test).
     #[cfg(test)]
     fn name_at(&self, at: usize) -> Option<&str> {
         let Body::Ledger(ledger) = &**self.body else {
@@ -271,23 +252,18 @@ impl LedgerColumn {
         })
     }
 
-    /// The active row of `keys` (the ledger's): its block and its name (for a test).
     #[cfg(test)]
     pub(crate) fn active(&self, keys: &kit::KeyList) -> Option<(usize, String)> {
         let at = keys.active(self.layout.blocks.len())?;
         Some((at, self.name_at(at)?.to_owned()))
     }
 
-    /// The block at the top of the view (for a test).
     #[cfg(test)]
     pub(crate) fn top(&self) -> usize {
         self.list.logical_scroll_top().item_ix
     }
 }
 
-/// What the ledger's column cost, for a test: the blocks made (`made`), the rows measured
-/// (`measured`), the rows visited while filtering (`visited`), the block lists made (`listed`)
-/// and the session links made (`links`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct LedgerWork {
@@ -304,7 +280,6 @@ thread_local! {
         std::cell::Cell::new(LedgerWork::default());
 }
 
-/// Count `step` in the test's `LEDGER_WORK`.
 #[cfg(test)]
 fn work(step: impl FnOnce(&mut LedgerWork)) {
     LEDGER_WORK.with(|cell| {
@@ -317,8 +292,6 @@ fn work(step: impl FnOnce(&mut LedgerWork)) {
 #[cfg(not(test))]
 fn work(_: impl FnOnce(&mut LedgerWork)) {}
 
-/// Keep the selected recap through clock ticks and unrelated plan edits. A read
-/// of the saved fights invalidates it even when the same file stays selected.
 pub(super) struct HistoryRecap {
     revision: crate::design::memo::Revision,
     rule_key: Option<(u64, bool, bool, Option<&'static str>)>,
@@ -485,7 +458,6 @@ fn ledger_body(
         },
         cx,
     );
-    // Keys::measured follows the row by file before either pane reads the selection.
     if keys.active(root).is_none()
         && let Some(at) = first
     {
@@ -561,8 +533,6 @@ fn ledger_body(
         .children(paused)
         .child(div().flex_1().min_h_0().child(ledger_list));
     let panes = if width < LEDGER_COLUMNS {
-        // Keep the same ceiling through a search. A short ledger leaves more room
-        // for the selected roster, and long or wrapped rows can still scroll.
         let search = Density::Read.control() + M;
         let tabs = Density::Read.control() + S * 2.0;
         let height = search + tabs + (Density::Scan.row() + M) * count.max(1) as f32;
@@ -600,13 +570,9 @@ fn ledger_body(
     .into_any_element()
 }
 
-/// Two readable panes and the space between them. Use this for the panel default too.
 pub(super) const LEDGER_COLUMNS: Pixels =
     px(crate::design::PANEL_MIN_WIDTH * 2.0 + crate::design::L);
 
-/// The ledger's object on the block `slot`: a run by its file (in progress or ended: one file
-/// is one run), an encounter or a group by its note's path. A heading, a reason, a gap and an
-/// unread file are no object, so the arrows pass over them.
 fn row_id(slot: Slot, ledger: &Ledger) -> Option<SharedString> {
     let history = &ledger.history;
     let id = match slot {
@@ -621,10 +587,6 @@ fn row_id(slot: Slot, ledger: &Ledger) -> Option<SharedString> {
     Some(id.into())
 }
 
-/// The ledger's keys (`kit::Keys`): the arrows walk its rows of runs, encounters and groups;
-/// Enter does a row's first action (Resume or the run, Edit, the group's Edit, Open); the row
-/// menu holds the items of the row's ⋯ menu, and Delete removes the row's file. A key finds
-/// its row by its object, in the blocks as they were last listed.
 fn ledger_keys(count: usize) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
         count,
@@ -665,15 +627,11 @@ fn ledger_keys(count: usize) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// One item of a ledger row's menu: the row's ⋯ menu and the key list's row menu are both made
-/// from it, so they cannot differ.
 struct RowItem {
     words: &'static str,
     shortcut: Option<LedgerKey>,
     action: ListAction,
-    /// Why it cannot act now, said in its place.
     blocked: Option<&'static str>,
-    /// It removes the row's file: the Delete key does it, and it shows the remove icon.
     removes: bool,
 }
 
@@ -704,7 +662,6 @@ impl RowItem {
     }
 }
 
-/// `items` as the row's ⋯ menu.
 fn menu_items(items: Vec<RowItem>, cx: &mut Context<SplatRoot>) -> Vec<kit::MenuItem> {
     items
         .into_iter()
@@ -729,7 +686,6 @@ fn menu_items(items: Vec<RowItem>, cx: &mut Context<SplatRoot>) -> Vec<kit::Menu
         .collect()
 }
 
-/// `items` as the key list's row commands.
 fn row_commands(items: Vec<RowItem>) -> Vec<kit::RowCommand<SplatRoot>> {
     items
         .into_iter()
@@ -806,11 +762,9 @@ fn ready_items(row: &ReadyRow) -> Vec<RowItem> {
     items
 }
 
-/// The detail pane already offers Edit beside its menu.
 fn ready_more(row: &ReadyRow) -> Vec<RowItem> {
     vec![
         RowItem::new("Duplicate", ListAction::Duplicate(row.note.clone())),
-        // Where Remove cannot act, it says why in its place (T6).
         RowItem::new(
             "Delete encounter",
             ListAction::RemoveEncounter(row.note.clone()),
@@ -993,7 +947,6 @@ fn slots(
         slots.extend(unread.iter().copied().map(Slot::UnreadFile));
         slots.push(Slot::Divider);
     }
-    // The run folder fault affects both lists even while History is hidden.
     if ledger.history.unread_folder && section != Section::History {
         slots.push(Slot::HistoryReason);
     }
@@ -1094,8 +1047,6 @@ fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Di
     kit::v_flex().pt(S).pb(S).child(tabs).child(kit::rule())
 }
 
-/// A block of the ledger by its identity: a heading by its name, a row by its file, a history
-/// run by its file. Made into a row key only when the list's place asks for it.
 #[derive(Hash)]
 enum Block<'a> {
     Named(&'static str),
@@ -1105,14 +1056,10 @@ enum Block<'a> {
     Group(&'a str),
     Session(&'a str),
     Past(&'a std::path::Path),
-    /// A file of the run folder that does not read, beside In progress.
     UnreadFile(&'a std::path::Path),
-    /// The same file in History's Unreadable group.
     PastUnreadFile(&'a std::path::Path),
 }
 
-/// A file of the run folder that does not read (#1165): its short words, the reader's whole
-/// diagnostic on hover, and Show file.
 fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
     let mut message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
         .small()
@@ -1127,7 +1074,6 @@ fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
     message
 }
 
-/// An id of a part of `file`'s row, from its path (`unread_file`).
 pub(super) fn unread_id(
     file: &crate::encounter_run::UnreadRunFile,
     part: &'static str,
@@ -1138,7 +1084,6 @@ pub(super) fn unread_id(
     )
 }
 
-/// Shared edges for the figures in a section. The name and summary take what remains.
 struct Columns {
     natural: Pixels,
     xp: Pixels,
@@ -1300,7 +1245,6 @@ fn block(
                     .on_click(act(cx, ListAction::Edit(path.clone())))
                 }))
                 .child(menu(&key, &run.name, run_items(run), cx));
-            // In a narrow pane the save time needs the width under the actions.
             let line = kit::h_flex().gap(S).w_full();
             let content = if compact {
                 kit::v_flex()
@@ -1478,7 +1422,6 @@ fn resume(row: &RunRow, id: &'static str, cx: &mut Context<SplatRoot>) -> AnyEle
     }
 }
 
-/// Up and Down from the search move the ledger's active row. Enter acts on it.
 fn search_line(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>) -> Div {
     let field = kit::TextField::search_for(
         "encounters-list-search",
@@ -1492,7 +1435,6 @@ fn search_line(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatR
     div().pb(M).child(keys.field(field, cx))
 }
 
-/// A click that does one of the list's row actions (`Encounters::list_act`).
 fn act(
     cx: &mut Context<SplatRoot>,
     action: ListAction,

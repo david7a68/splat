@@ -1,5 +1,6 @@
-//! The same disk comparison for encounter, group and creature drafts.
-#![warn(deprecated)] // Its parent allows old message functions; this file uses none.
+//! A draft whose file changed on disk, for encounter, group and creature.
+
+#![warn(deprecated)]
 use crate::state_context::StateContext;
 use crate::{
     design::{self, outcome::Sentence},
@@ -8,8 +9,6 @@ use crate::{
 use std::{collections::HashMap, fs, path::Path};
 use uuid::Uuid;
 
-/// The files claiming each id at Save. Use the fresh campaign read, before the catalogue
-/// excludes duplicates. A malformed note can still name the id of a sync copy.
 pub(super) struct Files<'a> {
     root: &'a Path,
     paths: HashMap<Uuid, Vec<&'a str>>,
@@ -66,14 +65,10 @@ pub(super) struct Change {
     pub copies: Vec<String>,
 }
 
-/// The result after `Remove <noun> and lose draft`, as Library says it (FF7).
 pub(super) fn removed_with_draft(name: &str) -> String {
     format!("{name} removed. Its draft was discarded.")
 }
 
-/// The one sentence for a draft whose file changed on disk. It names the thing by its name, never
-/// the file (R10): `Bridge Ambush changed on disk.` Only a draft with no name yet says
-/// `This <what>`.
 pub(super) fn changed_on_disk(what: &str, name: &str) -> Sentence {
     let name = name.trim();
     if name.is_empty() {
@@ -89,29 +84,19 @@ pub(super) fn changed_on_disk(what: &str, name: &str) -> Sentence {
     }
 }
 
-/// A draft's disk conflict, as data for the GPUI page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiskView {
-    /// The facts before the last one (another file claims this identity).
     pub facts: Vec<String>,
-    /// The last fact: the choices follow its words.
     pub last: String,
-    /// Reloading a group inside an encounter replaces it in place.
     pub reload_loses_draft: bool,
-    /// The choice that keeps the draft.
     pub keep: String,
-    /// Reload the file or remove the draft when the file is gone.
     pub lose: String,
-    /// What differs, part by part, in the DM's words.
     pub differences: Vec<(String, String)>,
-    /// The draft's text, as Overwrite would save it.
     pub draft: String,
-    /// The file's text now, and its path; none when the file is gone.
     pub disk: Option<(String, String)>,
 }
 
 impl Recovery {
-    /// Apply an encounter or group's edited fields to the source the disk comparison shows.
     pub(super) fn draft_text(
         &self,
         source: &str,
@@ -140,8 +125,6 @@ impl Recovery {
         )
     }
 
-    /// `what` names the draft's kind in the DM's words: `encounter`, `group` or `creature`;
-    /// `name` is the draft's name.
     pub fn check(
         &mut self,
         files: &Files<'_>,
@@ -154,8 +137,6 @@ impl Recovery {
         };
         let id = crate::content_workspace::note_id(baseline);
         let mut current = read(files.root, path)?;
-        // A sync can put a different note at this path. Its bytes must never
-        // become this draft's baseline through Overwrite.
         if let Some(text) = &current
             && text != baseline
             && splat::content::file_id(text).whole() != id
@@ -199,8 +180,6 @@ impl Recovery {
         Ok(())
     }
 
-    /// The draft's file is gone from the disk: the destructive choice removes the draft's
-    /// object and loses the draft (FF7's words), and its result offers `Undo remove`.
     pub fn file_gone(&self) -> bool {
         self.change
             .as_ref()
@@ -213,7 +192,6 @@ impl Recovery {
         Some(change)
     }
 
-    /// The conflict as data (`show`'s facts, choices and comparison), while there is one.
     pub fn view(&self, draft: &str, (what, name): (&str, &str)) -> Option<DiskView> {
         let change = self.change.as_ref()?;
         let mut facts = vec![changed_on_disk(what, name).to_string()];
@@ -252,9 +230,6 @@ impl Recovery {
     }
 }
 
-/// What differs between the draft and the file, one part at a time, as a label and the DM's
-/// words: a property, the notes (every line outside a table), and each table by its heading. A
-/// table whose rows name the same things in another form says so.
 pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
     let (mine, theirs) = (Note::of(draft), Note::of(disk));
     let row_key = row_keys([draft, disk]);
@@ -337,7 +312,6 @@ pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
     lines
 }
 
-/// A note in parts: its properties, the lines outside tables, and each table's rows.
 struct Note {
     properties: std::collections::BTreeMap<String, String>,
     notes: Vec<String>,
@@ -373,7 +347,6 @@ impl Note {
                 heading = name.trim().to_owned();
                 in_table = false;
             } else if line.starts_with('|') {
-                // The first two lines of a table are its header and separator.
                 if !in_table {
                     in_table = true;
                     tables.push((heading.clone(), vec![line.to_owned()]));
@@ -398,7 +371,6 @@ impl Note {
     }
 }
 
-/// `splat_name` → `Name`.
 fn property_label(key: &str) -> String {
     let words = key.strip_prefix("splat_").unwrap_or(key).replace('_', " ");
     let mut chars = words.chars();
@@ -407,8 +379,6 @@ fn property_label(key: &str) -> String {
     })
 }
 
-/// The source viewer keeps both spellings visible. Only complete reference cells
-/// are interchangeable. A UUID embedded in a note must never hide an edit to it.
 impl DiskView {
     pub fn compare(text: [&str; 2]) -> design::Aligned {
         let row_key = row_keys(text);
@@ -422,8 +392,6 @@ impl DiskView {
     }
 }
 
-/// The writer gives a named campaign or package link a backup id
-/// (`list_formats::write_resolved`). Only a complete link may use it.
 fn reference_id(words: &str) -> Option<Uuid> {
     let (link, backup) = words.split_once(" %% splat id=")?;
     if let Some(target) = link.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
@@ -439,11 +407,8 @@ fn reference_id(words: &str) -> Option<Uuid> {
     Uuid::parse_str(backup.strip_suffix(" %%")?).ok()
 }
 
-/// A hand edit can retarget a readable link and leave the backup id alone.
-/// Compare alternate spellings only while both texts agree on one readable link.
 fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
     fn cells(row: &str) -> impl Iterator<Item = &str> {
-        // The inner delimiters can stand for empty cells.
         let row = row.strip_prefix('|').unwrap_or(row);
         row.strip_suffix('|')
             .unwrap_or(row)
@@ -474,8 +439,6 @@ fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
     }
 }
 
-/// What each side adds to the notes. A line that the other side has the start of adds only
-/// its end.
 fn note_changes(mine: &[String], theirs: &[String]) -> Vec<String> {
     let mut only_theirs: Vec<&String> = theirs.iter().filter(|line| !mine.contains(line)).collect();
     let mut changes = Vec::new();
@@ -508,14 +471,11 @@ pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Resolve references in the draft for both the disk comparison and the write.
 pub(super) fn write_text(text: String, snapshot: &super::Snapshot) -> Result<String, String> {
     splat::content::list_formats::write_resolved(&text, snapshot.catalogue.links())
 }
 
 impl super::Encounters {
-    /// The encounter editor's disk conflict: its own, else the first of its groups' (the
-    /// editor shows it in its place, `encounter_disk_view`).
     pub fn encounter_disk(&self) -> Option<DiskView> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = self.draft.as_ref()?;
@@ -531,8 +491,6 @@ impl super::Encounters {
         )
     }
 
-    /// The DM's choice in the encounter editor's disk conflict: `Keep` overwrites with the
-    /// draft, else the draft goes (with Undo) and the file's text comes back.
     pub fn encounter_disk_choice(
         &mut self,
         ctx: &StateContext,
@@ -559,8 +517,6 @@ impl super::Encounters {
             }
             match draft.groups[index].reload(&campaign.path, self.snapshot.as_ref()) {
                 Ok(reopened) => {
-                    // FF7: the group's file is gone. It leaves this encounter's draft, and
-                    // Undo remove puts it back at its place with its draft.
                     if let Some(group) = reopened {
                         draft.groups[index] = group;
                     } else {
@@ -663,7 +619,6 @@ mod tests {
             differences(table, &moved),
             [("Hazards".to_owned(), "1 row differs.".to_owned())]
         );
-        // Another creature in the row, another name: each is its own line.
         let other = disk
             .replace(id, "c976a55c-1ca2-8dfc-888f-9d7a28d8a5d0")
             .replace("splat_name: Bridge Ambush", "splat_name: Ford Ambush");
@@ -673,7 +628,6 @@ mod tests {
             "your draft says “Bridge Ambush”; the file says “Ford Ambush”.".to_owned()
         )));
         assert!(lines.contains(&("Roster".to_owned(), "1 row differs.".to_owned())));
-        // The same text: nothing to say.
         assert!(differences(&draft, &draft).is_empty());
     }
 }

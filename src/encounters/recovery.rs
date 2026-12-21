@@ -1,6 +1,5 @@
-//! The editor as the DM left it. Keep the original file bytes with the fields, so the
-//! ordinary Save still checks the same baseline. Undo, focus, caches and confirmations
-//! belong to the old window.
+//! The editors as the DM left them, kept through a close.
+
 use super::*;
 use design::save_row::DraftOrigin;
 use serde::{Deserializer, Serializer};
@@ -41,8 +40,6 @@ struct Editor<E, G, C> {
     roster_numbers: BTreeMap<String, RejectedNumbers>,
 }
 
-/// A crash can come between the file write and retiring the draft. Check the actual
-/// words by identity, even for a first Save that chose a new path.
 pub(super) fn file(snapshot: &Snapshot, id: Uuid) -> Option<(&str, String)> {
     let catalogue = &snapshot.catalogue;
     let indexed = catalogue.entries.get(&id)?;
@@ -61,7 +58,6 @@ impl Draft {
                 self.path = path.into();
                 self.saved_text(text);
             } else if self.baseline.is_none() {
-                // A note now has this draft's identity. Save must compare it before writing.
                 self.path = path.into();
                 self.baseline = Some(self.source.clone());
                 self.origin = DraftOrigin::Saved;
@@ -79,7 +75,6 @@ impl Draft {
 impl CreatureEditor {
     fn resume(&mut self, snapshot: &Snapshot, active: &Campaign) -> bool {
         if let Some(copy) = &mut self.copy {
-            // Make it yours always copies into this campaign, even if its folder moved.
             copy.plan.root.clone_from(&active.path);
         }
         let Some((path, text)) =
@@ -116,8 +111,6 @@ impl Encounters {
         (Some(owner) == self.editor_key()).then_some(choice)
     }
 
-    /// Staged choices (for example a loot roll) also need their otherwise clean parent.
-    /// A page held open on a different campaign never contributes to this one's drafts.
     pub fn recover(
         &mut self,
         drafts: &mut Drafts,

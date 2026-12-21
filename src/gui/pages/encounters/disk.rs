@@ -1,12 +1,10 @@
-//! A draft whose file changed on disk: in the editor's place, its
-//! facts as warnings, the choices after the last one, what differs part by part,
-//! then the draft beside the file.
+//! A draft whose file changed on disk.
+
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div};
 use splat_encounters_ui::encounters::model::DiskView;
 
-/// The owning editor decides how to keep or discard this draft.
 pub(super) fn view(
     id: &'static str,
     disk: &DiskView,
@@ -83,7 +81,6 @@ pub(super) fn view(
                 "This includes differences in spacing and formatting.",
             ))
             .children_when_open(move |window, _| {
-                // Leave room for the warning, choices, summary and disclosure.
                 let reserve = Density::Read.row() * 9.0;
                 let height = (window.viewport_size().height - reserve).max(reserve);
                 vec![

@@ -1,8 +1,5 @@
-//! The encounter editor: the toolbar, title and save state, the
-//! roster column (its rows with their Changes and replacement, notes, options, loot and the
-//! encounter's own groups), Add participants or the creature made yours, and the footer. Below
-//! 760 px the roster and Add participants take turns under tabs. While the encounter's file (or
-//! one of its groups') changed on disk, the conflict takes the editor's place.
+//! The encounter editor.
+
 use super::changes;
 use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, small_icon, with_page};
 use super::loot::{self, LootOwner};
@@ -26,21 +23,14 @@ use splat_encounters_ui::encounters::model::{
     RosterAct, RosterRow, RosterView, SaveTarget, UnusedCreature, encounter_loot_key,
 };
 
-/// What the search offers besides its results: creatures of unused packages (`Choose for this campaign`) and the
-/// repairs of copied notes.
 pub(super) type Offers<'a> = (&'a [UnusedCreature], &'a [DuplicateRepair]);
 use std::sync::Arc;
 
-/// The page's creature filter, shared by the roster and a group.
 pub(super) const FILTER: Slot<splat_content::content::creature_filter::Filter> =
     Slot::new("creature_search_filter");
-/// Add participants' column, by the id its dragged width is saved under (`ADD_PANE`).
 pub(super) const ADD_PANE: &str = kit::edge::ADD.key();
-/// The widest Add participants takes by itself (`ADD_PANE_MAX_WIDTH`).
 pub(super) const ADD_PANE_MAX_WIDTH: Pixels = px(640.0);
-/// Below this the roster and Add participants take turns under tabs.
 pub(super) const NARROW: Pixels = px(760.0);
-/// Leave room for the writing column at 1920 px without narrowing Lookup's stat blocks.
 const LOOKUP_DEFAULT_MAX: Pixels = px(440.0);
 
 fn beside_lookup(root: &SplatRoot) -> bool {
@@ -50,15 +40,11 @@ fn beside_lookup(root: &SplatRoot) -> bool {
         && root.app.encounters.builder_open()
 }
 
-/// Even with both side columns at their minimum, keep Lookup against the editor.
-/// The right edge stays fixed while either splitter moves.
 pub(crate) fn work_limit(root: &SplatRoot) -> Option<Pixels> {
     beside_lookup(root)
         .then(|| super::common::editor_limit(PANEL_MIN_WIDTH) + M * 2.0 + PANEL_MIN_WIDTH)
 }
 
-/// Both searches take the same share of the room they are given. Leave the editor
-/// enough room to show both panes. With tabs, Lookup keeps its usual width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
     if root.app.page == crate::Page::Encounters && !root.app.encounters.builder_open() {
         let natural = px(crate::design::side_panel_width(f32::from(room)));
@@ -80,7 +66,6 @@ fn search_share(room: Pixels) -> Pixels {
     (room * 0.30).clamp(PANEL_MIN_WIDTH, READER_MEASURE).round()
 }
 
-/// Measure the editor in its actual pane, which can also be a session plan.
 pub(super) fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixels, Pixels) {
     let page = root.page_width(window, cx);
     let content = root.pages.encounters.room.get().unwrap_or(page).min(page);
@@ -98,7 +83,6 @@ pub(super) fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixe
     )
 }
 
-/// The encounter editor.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -107,7 +91,6 @@ pub(super) fn render(
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
-    // The file (or a group's) changed on disk: the conflict in the editor's place.
     if let Some(disk) = root.app.encounters.encounter_disk() {
         return super::disk::view(
             "encounter-disk",
@@ -256,7 +239,6 @@ pub(super) fn render(
     )
 }
 
-/// `Reading this campaign…` while the campaign is read.
 pub(super) fn reading() -> AnyElement {
     kit::flex_row()
         .gap(S)
@@ -269,8 +251,6 @@ pub(super) fn reading() -> AnyElement {
         .into_any_element()
 }
 
-/// The narrow editor: the roster's tab with its count, then Add participants' (or the open
-/// creature's), the roster's difficulty at the row's end, and the chosen pane under them.
 fn narrow_body(
     root: &SplatRoot,
     roster: &RosterView,
@@ -304,12 +284,10 @@ fn narrow_body(
     )
 }
 
-/// The page's creature filter, kept in the state context so the roster and a group share it.
 pub(super) fn filter(ctx: &StateContext) -> splat_content::content::creature_filter::Filter {
     ctx.get(FILTER).unwrap_or_default()
 }
 
-/// Back explains a blocked return on hover and keyboard focus.
 pub(super) fn back_line(
     id: &'static str,
     word: &'static str,
@@ -328,8 +306,6 @@ pub(super) fn back_line(
         .min_h(Density::Read.control())
 }
 
-/// A wide editor puts the writing beside the roster. Use the room left by the
-/// actual search pane, including a dragged width and any open side panel.
 #[derive(Clone, Copy)]
 pub(super) enum Layout {
     Tabs(Pixels),
@@ -354,7 +330,6 @@ impl Layout {
             let writing = (columns * 0.45)
                 .min(columns - READER_MEASURE)
                 .min(FORM_WIDTH);
-            // A long note can use a quarter of the window. Short notes start smaller.
             let rows = (window.viewport_size().height / Type::Prose.line_px() / 4.0) as usize;
             Self::Beside(Writing {
                 width: writing,
@@ -395,7 +370,6 @@ impl Layout {
             head.pb(S)
                 .child(toolbar.child(name.w(width)).child(save.flex_1().min_w_0()))
         } else {
-            // A second line for the name already separates the toolbar from the body.
             head.pb(XS)
                 .child(toolbar.child(save.flex_1().min_w_0()))
                 .child(name.max_w(width.max(PANEL_MIN_WIDTH)))
@@ -420,8 +394,6 @@ pub(super) fn search_pane(side: impl IntoElement) -> Div {
         .child(side)
 }
 
-/// Keep the roster next to search. Both columns share a scroll pane, and anonymous containers keep
-/// the text editors' identities when the notes move under the roster.
 impl Writing {
     pub(super) fn columns(self, writing: Div, list: Div) -> Div {
         kit::flex_row()
@@ -446,7 +418,6 @@ pub(super) fn notes_field(
 ) -> Div {
     let section = kit::v_flex().children(label.map(section_title));
     if let Some(writing) = writing {
-        // Bound the estimate by the space we can use, even on a long pasted note.
         let minimum = 7 + writing.rows / 10;
         let columns = (writing.width / (Type::Prose.line_px() / 2.0)) as usize;
         let needed = words
@@ -468,14 +439,12 @@ pub(super) fn notes_field(
     }
 }
 
-/// The writing and search headings share a baseline, with or without New creature.
 fn section_title(label: &'static str) -> Div {
     kit::h_flex()
         .min_h(Density::Read.control())
         .child(kit::text(Type::Section, colors().text, label))
 }
 
-/// The toolbar, title with save state, and any note about the run.
 fn head(
     root: &SplatRoot,
     view: &EditorView,
@@ -572,8 +541,6 @@ fn head(
 
 pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
 
-/// Keep the saved order, including a party row moved between two creatures. A fault or a
-/// change to a party member stays visible even while the party is folded.
 fn party_label(rows: &[&RosterRow]) -> String {
     let mut words = format!(
         "Party · {}",
@@ -629,7 +596,6 @@ fn composition(roster: &RosterView, heading_shown: bool) -> Div {
         .child(kit::rule())
 }
 
-/// The roster column, with one independent count and one form per saved row.
 fn roster_column(
     root: &mut SplatRoot,
     view: &EditorView,
@@ -668,7 +634,6 @@ fn roster_column(
                 })),
         ));
     }
-    // Let facts fill the remaining width. Only the aligned action needs measuring.
     let key = roster_columns_key(&roster.rows);
     let action = match root.pages.encounters.roster_columns {
         Some((kept, action)) if kept == key => action,
@@ -784,8 +749,6 @@ fn roster_column(
     }
 }
 
-/// The encounter's loot (`loot_field`): its heading, then the loot list, or why the note's
-/// Loot section stays in the notes.
 fn loot_block(
     root: &SplatRoot,
     key: String,
@@ -814,9 +777,6 @@ fn loot_block(
     }
 }
 
-/// Groups for this encounter (`groups::of_encounter`): each in a card of its own with its name,
-/// `Add here` and its `⋯` (Move to another encounter…, Make available to any encounter, Delete group), and its
-/// fields; then `New group for this encounter`.
 fn owned_groups(
     root: &mut SplatRoot,
     owned: splat_encounters_ui::encounters::model::OwnedGroups,
@@ -839,8 +799,6 @@ fn owned_groups(
         }
         let index = card.index;
         let at = GroupAt::Owned(index);
-        // Move to: the card's own Belongs to picker, which searches the campaign's encounters
-        // by their index; nothing is listed here.
         let belongs = super::group::belongs_picker(at, card.fields.id);
         let mut items = vec![kit::MenuItem::new("Move to another encounter…").on_click(
             move |_, window, cx| {
@@ -954,11 +912,9 @@ fn owned_act(
 
 #[cfg(test)]
 thread_local! {
-    /// How many times the roster's columns were measured (a test of `roster_columns`).
     pub(super) static COLUMNS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Reuse the measured action width while the same rows have the same actions.
 fn roster_columns_key(rows: &[RosterRow]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -976,8 +932,6 @@ fn roster_columns_key(rows: &[RosterRow]) -> u64 {
 fn measure_roster_actions(window: &Window, rows: &[RosterRow]) -> Pixels {
     #[cfg(test)]
     COLUMNS_MEASURED.with(|made| made.set(made.get() + 1));
-    // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
-    // stands at one x: `Edit` and `Replace…` end together.
     rows.iter()
         .map(|row| {
             let words = row
@@ -991,13 +945,8 @@ fn measure_roster_actions(window: &Window, rows: &[RosterRow]) -> Pixels {
         .fold(px(0.0), Pixels::max)
 }
 
-/// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
-/// fault's mark before its words, Bloodied's mark, `XP not known · Set CR` with its mark, the
-/// change's mark and words).
 #[cfg(test)]
 pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
-    // An icon glyph in the words (the side's mark) is drawn by the icon font: it is measured
-    // in it, the words around it in the text font.
     let small = |words: &str| {
         let icon_glyph = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
         let mut width = px(0.0);
@@ -1025,7 +974,6 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     };
     let icon = |glyph: &str| kit::measure::icon_width(window, Type::Small, glyph) + XS;
     let name = kit::measure::width(window, Type::Strong, &row.title());
-    // Each part as it is drawn: its words, a dot between two, Bloodied's mark.
     let mut line = px(0.0);
     for (at, (words, _, bloodied)) in row.parts.iter().enumerate() {
         if at > 0 {
@@ -1053,8 +1001,6 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     name.max(line) + count + px(1.0)
 }
 
-/// One roster row: its name and second line, Edit and its menu, and while open its fields and
-/// its Changes, or a missing creature's replacement picker.
 fn roster_row(
     root: &mut SplatRoot,
     view: &EditorView,
@@ -1075,8 +1021,6 @@ fn roster_row(
         row.set_cr.is_some() || row.changed.is_some(),
     );
     if let Some(hint) = &row.set_cr {
-        // "XP not known" with the control that fixes it, in its place on the row: one part, so
-        // a wrap never parts the mark from its words.
         let target = key.clone();
         line = line.child(
             kit::flex_row()
@@ -1244,7 +1188,6 @@ fn roster_row(
     }
 }
 
-/// An open row's fields: its side, its initiative group, its starting values.
 fn row_form(
     root: &mut SplatRoot,
     view: &EditorView,
@@ -1330,7 +1273,6 @@ fn starting_values(
         );
         if let Some(value) = value {
             let value_key = key.clone();
-            // The shared stepper (0 and up): the well keeps the DM's words while they type.
             pair = pair.child(
                 kit::Stepper::new(
                     ElementId::Name(format!("roster-number:{field}:{key}").into()),
@@ -1365,7 +1307,6 @@ fn roster_act(
     })
 }
 
-/// Add participants' head: its heading, the party's line, the target and the search.
 pub(super) fn add_head(
     add: &AddView,
     (unused, repairs): Offers<'_>,
@@ -1431,7 +1372,6 @@ pub(super) fn add_head(
                 .flex_wrap()
                 .items_baseline()
                 .gap(S)
-                // The words wrap at the column's edge; they never run past it.
                 .child(kit::secondary_text(unused.words.clone()).min_w_0())
                 .child(
                     kit::Button::quiet(
@@ -1450,9 +1390,6 @@ pub(super) fn add_head(
     head
 }
 
-/// A copied note the search found (`duplicate_creature_results`): the warning, then each
-/// file's repair, a framed button with what it leaves under it. A press gives the file an
-/// identity of its own; the editor's footer keeps the result with its Undo.
 fn duplicate_repair(at: usize, repair: &DuplicateRepair, cx: &mut Context<SplatRoot>) -> Div {
     let mut files = kit::v_flex().gap(XS);
     for (position, (copy, words, help)) in repair.files.iter().enumerate() {
@@ -1483,7 +1420,6 @@ fn duplicate_repair(at: usize, repair: &DuplicateRepair, cx: &mut Context<SplatR
     )
 }
 
-/// The search field and the filter's words.
 pub(super) fn search(
     add: &AddView,
     choices: Option<&super::filter::Choices>,
@@ -1549,18 +1485,12 @@ pub(super) fn search(
     )
 }
 
-/// Align Add at the right edge. Wrap below the facts when both cannot fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ResultColumns {
-    /// Space up to the action column, or the whole room when the actions wrap.
     pub facts: Pixels,
-    /// Whether each row's action is on a line of its own under its facts.
     pub wrapped: bool,
 }
 
-/// Each stat cell's width in `Small`: its widest value (`CR 1/8`, `XP 10,000`, `HP 999`, `AC 25`)
-/// and the gap after it, `M` after the challenge rating and `S` after the others
-/// (`detail_columns`).
 const STAT_CELLS: [(&str, Pixels); 4] = [
     ("CR ", px(49.0)),
     ("XP ", px(64.0)),
@@ -1568,17 +1498,13 @@ const STAT_CELLS: [(&str, Pixels); 4] = [
     ("AC ", px(41.0)),
 ];
 
-/// An NPC's `NPC · as Guard`, which follows the stat cells (`detail_columns`).
 fn npc_words(detail: &str) -> Option<String> {
     let parts: Vec<&str> = detail.split(" · ").collect();
     (detail.starts_with("NPC · as ") && parts.len() >= 2).then(|| parts[..2].join(" · "))
 }
 
-/// The width of a result's stats line without its package: the cells and an NPC's words.
 fn stats_width(window: &Window, detail: &str, hp_missing: bool) -> Pixels {
     let small = |words: &str| kit::measure::width(window, Type::Small, words);
-    // Each cell as `stat_cells` draws it: its widest value and gap, or its words and `S` when
-    // they are longer; a status its mark, `XS` and its word.
     let status =
         kit::measure::icon_width(window, Type::Small, icons::WARN) + XS + small(HP_NOT_SET);
     let cells = stat_parts(detail, hp_missing)
@@ -1601,15 +1527,12 @@ fn stats_width(window: &Window, detail: &str, hp_missing: bool) -> Pixels {
         })
 }
 
-/// The results' columns in `room` (the column's whole width). The widest facts are measured
-/// once per ranking (kept in the page's state); whether the actions wrap follows the room.
 pub(super) fn results_columns(
     root: &mut SplatRoot,
     add: &AddView,
     room: Pixels,
     window: &mut Window,
 ) -> ResultColumns {
-    // The ranking's list, while the page keeps it (`add_view`), with its length.
     let key = (Arc::as_ptr(&add.results) as usize, add.results.len());
     let widest = match root.pages.encounters.results_facts {
         Some((kept, width)) if kept == key => width,
@@ -1618,7 +1541,6 @@ pub(super) fn results_columns(
                 .results
                 .iter()
                 .map(|row| {
-                    // The name line holds the package after the name (`result_row`).
                     let name = kit::measure::width(window, Type::Body, &row.name)
                         + row.source.as_deref().map_or(px(0.0), |source| {
                             XS + kit::measure::width(window, Type::Small, source)
@@ -1638,8 +1560,6 @@ pub(super) fn results_columns(
             width
         }
     };
-    // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
-    // the repair button only while the ranking includes an unavailable NPC.
     let button = kit::Button::row_add("measure").width(window);
     let action = if add.has_unavailable {
         button + S + open_in_world("measure").width(window)
@@ -1650,7 +1570,6 @@ pub(super) fn results_columns(
                 + kit::measure::width(window, Type::Small, "In roster"),
         )
     };
-    // The list keeps its focus border and scroll lane even while neither shows.
     let room = room - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::FOCUS_WIDTH * 2.0;
     let facts = room - L - action;
     let wrapped = widest > facts + px(0.5);
@@ -1660,10 +1579,6 @@ pub(super) fn results_columns(
     }
 }
 
-/// `pane` (a roster on screen: `roster`) as the place an entry dragged from a list drops onto
-/// (`kit::drag::Entry`): it takes what the roster's Add list offers (`Encounters::drop_adds`,
-/// asked during the drag; one that does not land shows no mark) and adds it by that Add
-/// (`Encounters::add_dropped`), to this roster and no other. `id` names the place for a test.
 pub(super) fn roster_drop(
     id: &'static str,
     roster: Roster,
@@ -1692,7 +1607,6 @@ pub(super) fn roster_drop(
     .into_any_element()
 }
 
-/// Add participants (or Add creatures, with the members' summary in the narrow group editor).
 pub(super) fn add_column_with(
     add: &AddView,
     offers: Offers<'_>,
@@ -1749,16 +1663,12 @@ pub(super) fn add_column_with(
     )))
 }
 
-/// The search's results: a virtual list of rows with its scroll bar, or the empty state.
-/// `offered`: the head already says what the search found instead (a copied note's repairs,
-/// or an unused package's creature with `Choose for this campaign`), so no empty state says nothing matched.
 pub(super) fn results(
     add: &AddView,
     offered: bool,
     (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // A copied note's repairs, or `Choose for this campaign`, are said instead: the search found it.
     if add.results.is_empty() && offered {
         return div().into_any_element();
     }
@@ -1805,13 +1715,8 @@ pub(super) fn results(
         .into_any_element()
 }
 
-/// How many results Page Up and Page Down move by.
 const RESULTS_PAGE: usize = 8;
 
-/// The results' keys (`kit::Keys`), the same for the search field and the list: Down from the
-/// field goes into the results, and Enter adds the active result (with none active, the
-/// field's Enter adds the best match). A result is known by its creature; its menu holds Add,
-/// Open in Lookup (Ctrl+click or a middle click on the row too) and Open in World.
 fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
     let roster = add.roster;
     kit::Keys::new(
@@ -1837,7 +1742,6 @@ fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// The result's menu also lets a DM prepare another row for different changes.
 fn result_commands(
     root: &mut SplatRoot,
     roster: Roster,
@@ -1890,7 +1794,6 @@ fn result_commands(
     commands
 }
 
-/// The search's results now (the page keeps them until the search or the roster changes).
 fn current_results(root: &mut SplatRoot, roster: Roster) -> Option<Arc<Vec<ResultRow>>> {
     let filter = filter(&root.ctx);
     root.app
@@ -1899,7 +1802,6 @@ fn current_results(root: &mut SplatRoot, roster: Roster) -> Option<Arc<Vec<Resul
         .map(|add| add.results)
 }
 
-/// The results by their creatures, built again only when the results are.
 fn results_index(root: &mut SplatRoot, roster: Roster) -> std::rc::Rc<kit::RowIndex> {
     let results = current_results(root, roster).unwrap_or_default();
     root.pages.encounters.results_index.of(&results, |results| {
@@ -1910,7 +1812,6 @@ fn results_index(root: &mut SplatRoot, roster: Roster) -> std::rc::Rc<kit::RowIn
     })
 }
 
-/// A result's id among the results: its creature, and whether it is the party's copy.
 fn result_id(result: &ResultRow) -> String {
     format!("{}:{}", result.id, result.party)
 }
@@ -1919,9 +1820,6 @@ fn open_in_world(id: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(id, "Open in World").density(Density::Read)
 }
 
-/// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
-/// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
-/// including when the actions wrap under the facts.
 fn result_row(
     root: &SplatRoot,
     row: &ResultRow,
@@ -1931,7 +1829,6 @@ fn result_row(
 ) -> AnyElement {
     let c = colors();
     let detail: AnyElement = match &row.unavailable {
-        // The warning wraps in the two lines its row keeps; it is never cut short in one.
         Some(why) => kit::flex_row()
             .items_start()
             .gap(XS)
@@ -1954,8 +1851,6 @@ fn result_row(
             .children(stat_cells(&row.detail, row.hp_missing))
             .into_any_element(),
     };
-    // The package follows the name, only whole: a cut name says nothing, and Read always shows
-    // it. The stats line keeps its room for CR, XP, HP and AC.
     let source = row.source.clone().filter(|source| {
         !columns.wrapped
             || kit::measure::width(window, Type::Body, &row.name)
@@ -2022,7 +1917,6 @@ fn result_row(
         }
         action.into_any_element()
     };
-    // Never wider than the row: a long name ends in `…` at the list's edge.
     let facts = kit::v_flex()
         .flex_none()
         .w(columns.facts)
@@ -2063,7 +1957,6 @@ fn result_row(
             .flex_row()
             .items_center()
             .gap(L)
-            // The repair slot, when present, follows Add even on rows that leave it empty.
             .when(!status, |row| row.justify_between())
             .child(facts)
             .child(div().flex_none().child(action))
@@ -2071,8 +1964,6 @@ fn result_row(
     }
 }
 
-/// A creature's name that opens its entry in Lookup (`creature_name_link`): an object link,
-/// cut with `…`, with the creature's card.
 fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     creature_link(
         ElementId::Name(format!("result-read:{}", row.id).into()),
@@ -2096,9 +1987,6 @@ pub(super) fn creature_link(
     }))
 }
 
-/// A result row's height: its two lines and its Add, with room between rows; a third line while
-/// a result's warning can take two (`Row::Action { status }`); and the action's own line when
-/// the columns wrap (`row_height`).
 fn result_height(status: bool, wrapped: bool) -> Pixels {
     let mut height = Density::Scan.row() + S;
     if status {
@@ -2112,15 +2000,12 @@ fn result_height(status: bool, wrapped: bool) -> Pixels {
 
 const HP_NOT_SET: &str = "HP not set";
 
-/// What one stat cell shows.
 enum StatCell<'a> {
     Empty,
     Words(&'a str),
     HpNotSet,
 }
 
-/// A result's stat cells (`detail_columns`): CR (or a party copy's word), XP, HP and AC, each with
-/// the least width it keeps. Drawing (`stat_cells`) and fitting (`stats_width`) read them.
 fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
     let parts: Vec<&str> = detail.split(" · ").collect();
     let other = parts
@@ -2149,13 +2034,10 @@ fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
         .collect()
 }
 
-/// A result's stats, each in its own cell (`detail_columns`): CR, XP, HP and AC.
 pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
     let c = colors();
     let mut cells = Vec::new();
     for (part, least) in stat_parts(detail, hp_missing) {
-        // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
-        // before the next cell (`stats_width` fits the same).
         let cell = div().min_w(least).flex_none();
         cells.push(match part {
             StatCell::HpNotSet => cell.child(kit::status(&kit::Status::new(
@@ -2165,7 +2047,6 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
             ))),
             StatCell::Words(part) => {
                 let words = div().pr(S).child(part.to_owned());
-                // Tests read each cell's words where they are laid out (`Shell::texts`).
                 #[cfg(test)]
                 let words = kit::shown_text(words, part);
                 cell.child(words)
@@ -2180,7 +2061,6 @@ pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
             c.result.warning,
         ))));
     }
-    // An NPC's `NPC · as Guard` follows the cells, so the DM sees that the result is an NPC.
     if let Some(npc) = npc_words(detail) {
         cells.push(kit::target(div().ml(XS).child(npc.clone()), npc));
     }

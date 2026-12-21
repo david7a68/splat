@@ -1,5 +1,5 @@
-//! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
-//! footer lines, a row's `⋯` menu and a row's second line.
+//! Parts that the Encounters page’s views share.
+
 use crate::campaigns::Campaigns;
 use crate::gui::theme::{self, Density, L, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit, links};
@@ -15,7 +15,6 @@ use splat_encounters_ui::encounters::model::{
     SaveTarget,
 };
 
-/// The paged pickers keep the active result under the search field's keyboard.
 pub(super) fn picker_keys(
     field: kit::TextField,
     id: ElementId,
@@ -61,7 +60,6 @@ pub(super) fn active_choice(root: &SplatRoot, id: &ElementId, count: usize) -> u
         .map_or(0, |(_, at)| *at)
 }
 
-/// An encounter and each of its groups have their own note and typing history.
 pub(super) fn notes(
     root: &mut SplatRoot,
     field: &NoteField,
@@ -130,7 +128,6 @@ pub(super) fn save_button(root: &SplatRoot, target: SaveTarget, primary: bool) -
     kit::Button::primary_when(primary && owner, id, label).key_when("Ctrl+S", owner)
 }
 
-/// Keep the state and Discard with Save, outside the pane's scrolling fields.
 pub(super) fn pinned_save_row(state: Div, actions: impl IntoElement) -> Div {
     kit::wrapping_row()
         .items_center()
@@ -140,7 +137,6 @@ pub(super) fn pinned_save_row(state: Div, actions: impl IntoElement) -> Div {
         .child(div().ml_auto().child(actions))
 }
 
-/// Review a staged choice without accepting it or changing any other draft.
 pub(super) fn pending(root: &SplatRoot) -> Option<(Option<ChangesOf>, String, String)> {
     use splat_encounters_ui::encounters::model::change_loot_key;
     let state = &root.pages.encounters;
@@ -209,8 +205,6 @@ pub(super) fn editor_state(
     row
 }
 
-/// Check the form keys both when drawing actions and at the press. A keyboard
-/// action can arrive before the next frame or draft checkpoint.
 pub(super) fn guard_group_choices(root: &mut SplatRoot) {
     let state = &root.pages.encounters;
     root.app.encounters.guard_group_choices(|key| {
@@ -225,9 +219,6 @@ pub(super) fn guard_group_choices(root: &mut SplatRoot) {
     });
 }
 
-/// Run `act` on the page's state with the active campaign and the state context, in a pass of its
-/// own (`StateContext::begin_pass`), for the state methods that start a read in the background.
-/// Nothing runs with no campaign.
 pub(super) fn with_page(
     root: &mut SplatRoot,
     act: impl FnOnce(&mut Encounters, &StateContext, &Campaign, &Campaigns),
@@ -241,7 +232,6 @@ pub(super) fn with_page(
     act(&mut app.encounters, ctx, &active, &app.campaigns);
 }
 
-/// A click handler that runs `act` on the page (`with_page`) and draws again.
 pub(super) fn on_page(
     cx: &mut Context<SplatRoot>,
     act: impl Fn(&mut Encounters, &StateContext, &Campaign, &Campaigns) + 'static,
@@ -254,12 +244,10 @@ pub(super) fn on_page(
     })
 }
 
-/// Use the same limit before the first measurement and after a resize.
 pub(super) fn editor_limit(add_width: Pixels) -> Pixels {
     theme::FORM_WIDTH + theme::LIST_MEASURE + theme::XXL + S + theme::SCROLL_BAR_WIDTH + add_width
 }
 
-/// Both editors keep their header, panes and results in one Undo scope.
 pub(super) fn editor_frame(
     (editor_id, footer_id): (&'static str, kit::messages::Footer),
     root: &SplatRoot,
@@ -295,8 +283,6 @@ pub(super) fn editor_frame(
         .into_any_element()
 }
 
-/// The narrow encounter and group editors share pane selection. An encounter also shows
-/// its difficulty at the end of the tab row.
 pub(super) fn narrow_panes(
     root: &SplatRoot,
     (id, list, add): (&'static str, &'static str, &'static str),
@@ -342,8 +328,6 @@ pub(super) fn narrow_panes(
         .into_any_element()
 }
 
-/// A pane's footer lines (`design::outcome::plain`) as kit messages
-/// (`kit::messages::lines`); each press goes to `Encounters::footer_press` with its ticket.
 pub(super) fn footer(
     id: kit::messages::Footer,
     scope: &kit::UndoScope,
@@ -372,7 +356,6 @@ pub(super) fn footer(
     )
 }
 
-/// A row's quiet `⋯` menu, named for the row (`More actions for <name>`).
 pub(super) fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> Div {
     let id: ElementId = id.into();
     let trigger_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "button".into());
@@ -383,7 +366,6 @@ pub(super) fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::Men
     div().flex_none().child(menu)
 }
 
-/// The paused fight may wrap. Never elide the save time behind an action.
 pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     kit::flex_row()
         .items_start()
@@ -396,17 +378,14 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
         )
 }
 
-/// An icon at `Small`'s size.
 pub(super) fn small_icon(glyph: &'static str, color: Hsla) -> Div {
     kit::icon(glyph, Type::Small, color)
 }
 
-/// Small muted words that wrap: a reason or a help line in a list.
 pub(super) fn reason(words: impl Into<SharedString>) -> Div {
     kit::secondary_text(words)
 }
 
-/// The side owns the choice, including when a row overrides its default side.
 pub(super) fn hostility(
     root: &SplatRoot,
     id: String,
@@ -431,10 +410,6 @@ pub(super) fn hostility(
     )
 }
 
-/// A side choice: Party, Enemies, the encounter's other sides and
-/// `Other…`, which opens a field for a new side's name. `id` keys it; `name` names it. The field
-/// keeps the DM's words while they type and takes the keyboard only as it opens; Enter or
-/// leaving it makes the words one side, and Escape closes it with no change.
 pub(super) fn side_choice(
     root: &SplatRoot,
     (id, name): (String, &'static str),
@@ -482,7 +457,6 @@ pub(super) fn side_choice(
             )),
     );
     if let Some((_, text)) = other {
-        // A late blur must never accept another row's words.
         let owner = id.clone();
         let send = move |root: &mut SplatRoot| {
             let Some((_, words)) = root
@@ -522,9 +496,6 @@ pub(super) fn side_choice(
     row
 }
 
-/// An empty layer over its parent that keeps the width its parent is laid out at in `room`,
-/// and draws again when it changed: an editor's narrow layout follows the room it has (beside
-/// Lookup, inside the session plan).
 pub(super) fn room_probe(
     room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
 ) -> impl gpui::IntoElement {
@@ -540,25 +511,18 @@ pub(super) fn room_probe(
     })
 }
 
-/// Open or close a roster row's form (its fields and Changes, or a missing creature's
-/// replacement): the one act behind its Edit, its menu's Edit and its change link. A form it
-/// opens comes into view in the next frame (`take_reveal`).
 pub(super) fn toggle_row(root: &mut SplatRoot, key: &str) {
     root.pages.encounters.switching = root.app.encounters.has_open_form();
     root.app.encounters.toggle_row(key);
     root.pages.encounters.reveal = Some(ChangesOf::Row(key.to_owned()));
 }
 
-/// Open or close a group member's Changes or replacement, as `toggle_row` does for a row.
 pub(super) fn toggle_member(root: &mut SplatRoot, target: MemberTarget) {
     root.pages.encounters.switching = root.app.encounters.has_open_form();
     root.app.encounters.toggle_member(target);
     root.pages.encounters.reveal = Some(ChangesOf::Member(target));
 }
 
-/// Show the inline count together with the form. For a replacement, show the picker itself
-/// so a long fault above it cannot push it out of view. The editor
-/// ends the reveal once its rows are built (`reveal_drawn`), so it acts in one frame.
 pub(super) fn revealed_form(
     root: &SplatRoot,
     form: &ChangesOf,
@@ -570,7 +534,6 @@ pub(super) fn revealed_form(
     kit::reveal::revealed(element, align)
 }
 
-/// After the editor's rows are built: the reveal a press asked for has acted.
 pub(super) fn reveal_drawn(root: &mut SplatRoot) {
     root.pages.encounters.review_choice = None;
     root.pages.encounters.reveal = None;
@@ -579,8 +542,6 @@ pub(super) fn reveal_drawn(root: &mut SplatRoot) {
     root.pages.encounters.added_row = None;
 }
 
-/// Before the editor draws the draft `owner` (`group`: a group's id, else an encounter
-/// draft's): the roster pane's scroll is that draft's, so another draft starts at the top.
 pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128, narrow: bool) {
     let pending = pending(root);
     let state = &mut root.pages.encounters;
@@ -624,7 +585,6 @@ pub(super) fn facts_line(
         .text_color(c.muted);
     for (at, (words, color, bloodied)) in parts.iter().enumerate() {
         let mut part_line = kit::flex_row().items_baseline().min_w_0();
-        // A missing creature's fault: its mark before its words (`⚠ Not found. …`).
         if let Some((icon, fault_color, _)) = missing
             && at + 1 == parts.len()
         {
@@ -651,8 +611,6 @@ pub(super) fn facts_line(
     line
 }
 
-/// The index is only for drawing the drop marker. Both ends of the move
-/// are looked up by identity in the same live draft at the time of the press.
 #[derive(Clone)]
 pub(super) struct RowOrder {
     owner: uuid::Uuid,
@@ -671,7 +629,6 @@ impl RowOrder {
         }
     }
 
-    /// One control for the whole form. Keep focus on the row across moves.
     pub(super) fn edit_button(
         &self,
         root: &SplatRoot,
@@ -824,8 +781,6 @@ impl RowOrder {
     }
 }
 
-/// The two roster kinds share keyboard moves and scroll behavior. A switch keeps the
-/// pressed header in place, even when the previous form above it was several screens tall.
 pub(super) fn row_block(
     root: &SplatRoot,
     block: Div,
@@ -836,7 +791,6 @@ pub(super) fn row_block(
     let state = &root.pages.encounters;
     let of = &order.of;
     let open = order.open;
-    // Close the expanded form with a rule. Ordinary rows have their own padding.
     let block = if open {
         block.child(kit::rule())
     } else if let Some((target, words)) = &state.pending_row
@@ -905,12 +859,10 @@ pub(super) fn row_block(
         .into_any_element()
 }
 
-/// Keep room for three digits (up to 100) and the caret, even on an empty row.
 pub(super) fn count_well(window: &Window) -> Pixels {
     kit::stepper::well_for(window, 3)
 }
 
-/// Both builders use the same keyboard controls up to the row's limit.
 pub(super) fn count_stepper(
     id: ElementId,
     name: &str,

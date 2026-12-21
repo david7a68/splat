@@ -1,8 +1,5 @@
-//! Campaign → Rules and runs, and the folder blocks on Campaign → Link and folder, free of
-//! any toolkit, for the GPUI tabs (`src/gui/pages/campaigns/run_settings.rs`, `link.rs`). Each
-//! is a draft of its own (issue #1130): the rules' footer is `run_settings_footer` and their save
-//! row's rule `run_row_of`; the folder's messages are `folder_messages` and its save row's
-//! rule `folder_row`.
+//! Campaign → Rules and runs, and the folder blocks on Link and folder.
+
 #![warn(deprecated)]
 use super::settings_drafts::FolderResult;
 use super::{
@@ -37,24 +34,16 @@ pub struct InspirationChoices {
     pub chosen: Option<Uuid>,
 }
 
-/// The rules form's values as the tab shows them.
 pub struct RunForm {
-    /// `Roll NPC initiative`'s choices, and the chosen one.
     pub grouping: Grouping,
     pub roster_ties: bool,
-    /// Each inspiration rule's line, and the chosen one (only with more than one rule).
     pub inspiration: Option<InspirationChoices>,
-    /// No rule chosen yet among several.
     pub inspiration_unset: bool,
-    /// The house rule notes, each with whether it is in play.
     pub house_rules: Vec<(Uuid, String, bool)>,
-    /// The party fights are weighed for while the campaign has none: how many, at which level.
     pub weigh_for: Option<(u64, u64)>,
     pub previous_party: Option<(u64, u64)>,
     rejected: super::RejectedNumbers,
-    /// The campaign has a party, so a stated one is not used.
     pub has_party: bool,
-    /// The most characters and the highest level a stated party can have.
     pub weigh_most: (u64, u64),
 }
 
@@ -64,19 +53,16 @@ impl RunForm {
     }
 }
 
-/// A save row's state, and whether its form changed.
 pub struct RunRow<'a> {
     pub state: design::DraftState<'a>,
     pub changed: bool,
 }
 
 impl Encounters {
-    /// The tab's work before it draws: the campaign's encounters and settings are read.
     pub fn run_settings_prepare(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.poll(ctx, campaigns);
     }
 
-    /// The rules form, once the settings are read: the file's rules with the draft's edits.
     pub fn run_form(&self) -> Option<RunForm> {
         let options = self
             .settings
@@ -112,7 +98,6 @@ impl Encounters {
         })
     }
 
-    /// An edit of the rules draft, over the file's rules. It ends the rules commit's answer.
     fn edit_rules(
         &mut self,
         edit: impl FnOnce(&mut settings_drafts::RulesDraft, &crate::encounter_settings::Rules),
@@ -123,7 +108,6 @@ impl Encounters {
         }
     }
 
-    /// The folder draft, once the settings are read: the DM's words, else the file's.
     pub fn folder(&self, kind: CombatFolder) -> Option<&str> {
         let snapshot = self.snapshot.as_ref()?;
         Some(
@@ -135,13 +119,10 @@ impl Encounters {
         )
     }
 
-    /// Edit run folder: the run folder field takes the keyboard when it next draws.
     pub fn want_run_folder_focus(&mut self) {
         self.run_folder_focus = true;
     }
 
-    /// Whether the run folder field takes the keyboard in this frame. A request lasts until the
-    /// field draws once.
     pub fn take_run_folder_focus(&mut self) -> bool {
         std::mem::take(&mut self.run_folder_focus)
     }
@@ -178,8 +159,6 @@ impl Encounters {
         });
     }
 
-    /// The party fights are weighed for while the campaign has none: on with how many at
-    /// which level, or off.
     pub fn set_weigh_for(&mut self, stated: Option<(u64, u64)>) {
         let (most, highest) = crate::encounter_settings::WEIGH_FOR_MOST;
         let stated = stated.map(|(count, level)| crate::difficulty::Stated {
@@ -193,8 +172,6 @@ impl Encounters {
         self.edit_rules(|draft, file| draft.review_party(file, field, input));
     }
 
-    /// How many house rule notes the campaign can put in play, once its settings are read: the
-    /// input of the one next step toward a tracker (`trackers::view::house_rule_step`).
     pub fn house_rule_notes(&self) -> Option<usize> {
         Some(
             self.snapshot
@@ -206,8 +183,6 @@ impl Encounters {
         )
     }
 
-    /// Why `Make a house rule note` waits: the run settings cannot change now, or the form has
-    /// changes of its own, which a later Save would write over the note's switch.
     pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
         if self.snapshot.is_none() {
             return Some("Wait for the campaign’s settings to be read.");
@@ -218,9 +193,6 @@ impl Encounters {
         })
     }
 
-    /// `Make a house rule note`: a new note with an example tracker, put in play
-    /// (`encounter_settings::make_house_rule_note`, which writes nothing else). The settings
-    /// are read again. What it made, for its Undo; else why not.
     pub fn make_house_rule_note(
         &mut self,
         active: &Campaign,
@@ -234,18 +206,14 @@ impl Encounters {
         Ok(made)
     }
 
-    /// Why an act of Rules and runs that the shell made failed: its footer says it.
     pub fn say_settings_error(&mut self, error: String) {
         self.settings.rules_error = Some(error);
     }
 
-    /// A house rule note's switch.
     pub fn set_in_play(&mut self, id: Uuid, on: bool) {
         self.edit_rules(|draft, file| draft.set_in_play(file, id, on));
     }
 
-    /// The rules' save row: the word, the repair of an unread choice, Save's weight and why it
-    /// waits. It ends the last Save's `Saved` and the discard's draft at the form's first edit.
     pub fn run_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
         let open = settings_wait(self.run(), self.draft_dirty(), SettingsChange::Save);
         let snapshot = self.snapshot.as_ref()?;
@@ -259,13 +227,10 @@ impl Encounters {
         ))
     }
 
-    /// An unsaved encounter can need a folder repair before its first Save.
-    /// Only changing the run folder requires closing that editor.
     pub fn folder_locked(&self, kind: CombatFolder) -> bool {
         kind == CombatFolder::Runs && self.draft_dirty()
     }
 
-    /// Only changing the run folder can leave saved runs behind.
     pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
         let wait = settings_wait(self.run(), self.folder_locked(kind), SettingsChange::Save);
         let left = if kind == CombatFolder::Runs {
@@ -300,7 +265,6 @@ impl Encounters {
         Some(RunRow { state, changed })
     }
 
-    /// The rules' `Discard`: the file's rules come back, with an Undo in the footer.
     pub fn discard_run_settings(&mut self) {
         self.discarded_rules = Some(std::mem::take(&mut self.settings.rules));
         self.settings.rules_error = None;
@@ -327,7 +291,6 @@ impl Encounters {
         );
     }
 
-    /// Save only the rules draft, keeping the folders the file names.
     pub fn save_run_settings(&mut self, active: &Campaign) {
         if !self.run_row(active).is_some_and(|row| row.state.can_save()) {
             return;
@@ -394,12 +357,9 @@ impl Encounters {
         }
     }
 
-    /// Show the warnings with the rule controls that replace the unread choices.
     pub fn rule_warnings(&self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
         let snapshot = self.snapshot.as_ref();
         let mut messages = design::outcome::Messages::new();
-        // Each unread choice's warning names its line; the file's path and links follow
-        // the last one.
         let rule_words: Vec<String> = snapshot
             .map(|snapshot| rule_choices(snapshot, active.id))
             .unwrap_or_default()
@@ -426,7 +386,6 @@ impl Encounters {
         messages.into_plain()
     }
 
-    /// The house rule note made from Trackers uses the same result as Rules and runs.
     pub fn made_rule_lines(&mut self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
@@ -438,7 +397,6 @@ impl Encounters {
         self.made_rule.is_some()
     }
 
-    /// Rules and runs' footer lines (`run_settings_footer`).
     pub fn run_settings_lines(&mut self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
@@ -446,7 +404,6 @@ impl Encounters {
         messages.into_plain()
     }
 
-    /// The folder's message lines (`folder_messages`).
     pub fn folder_lines(
         &mut self,
         kind: CombatFolder,
@@ -459,8 +416,6 @@ impl Encounters {
         messages.into_plain()
     }
 
-    /// A press in Rules and runs' footer: an Undo (the discard's, or the made note's), or Keep
-    /// my changes over the file's.
     pub fn run_settings_press(
         &mut self,
         ctx: &StateContext,
@@ -485,7 +440,6 @@ impl Encounters {
                     let made = self.made_rule.is_some();
                     self.undo_by_ticket(ticket, Some((active, campaigns.modules())));
                     if made && self.made_rule.is_none() {
-                        // The note left the campaign: the other pages read it again.
                         super::note_identity_changed(ctx);
                     }
                 }
@@ -500,8 +454,6 @@ impl Encounters {
         None
     }
 
-    /// A press in a folder's messages: the discard's Undo, the folder warning's choices,
-    /// or Keep my changes over the file's.
     pub fn folder_press(
         &mut self,
         kind: CombatFolder,
@@ -534,7 +486,6 @@ impl Encounters {
     }
 }
 
-/// The run warning replaces Save when the old folder has files.
 enum Runs {
     Check,
     Move(design::memo::Revision),
@@ -593,8 +544,6 @@ fn write_folder(
         }
     }
     let (text, _) = save_folder(kind, words, active, baseline)?;
-    // A note destination changes no existing note. Update the baseline for the next
-    // Save without closing editors or clearing unrelated Undo results.
     match kind {
         CombatFolder::Encounters => options.encounter_folder = words.into(),
         CombatFolder::Groups => options.group_folder = words.into(),
@@ -609,8 +558,6 @@ enum SettingsChange {
     MakeNote,
 }
 
-/// Why the run settings cannot change now: an open encounter draft (its Save writes the same
-/// settings), or an open run (it reads them). The one answer every change of them asks.
 fn settings_wait(
     run: Option<&crate::encounter_run::Run>,
     draft_open: bool,
@@ -632,12 +579,6 @@ fn settings_wait(
     })
 }
 
-/// The save row's rule of Rules and runs (`run_row`): the word (`Unsaved`, `Saved` while the
-/// last Save's rules hold, `No changes`), the repair of an unread choice, Save's weight and why
-/// it waits (a conflict with the file among them), Discard and the campaign lock. It ends the
-/// last Save's `Saved` at the form's first edit, at another campaign and when the file's rules
-/// changed outside Splat, and the discard's result at the next edit. `open`: a run is open, and
-/// an encounter draft is open.
 pub(super) fn run_row_of<'a>(
     snapshot: &Snapshot,
     draft: &settings_drafts::RulesDraft,
@@ -646,15 +587,12 @@ pub(super) fn run_row_of<'a>(
     rules_saved: &mut Option<(Uuid, crate::encounter_settings::Rules)>,
     discarded_rules: &mut Option<settings_drafts::RulesDraft>,
 ) -> RunRow<'a> {
-    // The unread rule choices' lines, for the save row's state. The controls carry the warnings.
     let rule_lines: Vec<String> = rule_choices(snapshot, active.id)
         .into_iter()
         .map(|(line, _)| line)
         .collect();
     let file = &snapshot.saved_options.rules;
     let changed = !draft.is_empty();
-    // SD7: the last Save's `Saved` ends at the form's first edit (as the discard's result
-    // does), at another campaign, and when the file's rules changed outside Splat.
     if changed
         || rules_saved
             .as_ref()
@@ -663,7 +601,6 @@ pub(super) fn run_row_of<'a>(
         *rules_saved = None;
     }
     let repair = (!rule_lines.is_empty()).then(|| {
-        // Save is the repair here: it writes the shown settings over the unread choice.
         let lines = match rule_lines.split_last() {
             Some((last, [])) => format!("line {last}"),
             Some((last, before)) => format!("lines {} and {last}", before.join(", ")),
@@ -688,8 +625,6 @@ pub(super) fn run_row_of<'a>(
     RunRow { state, changed }
 }
 
-/// A run settings draft's state: saved in the file, changed or not, `Saved` after its last
-/// Save, and the campaign lock.
 fn draft_state<'a>(changed: bool, just_saved: bool) -> design::DraftState<'a> {
     let state = design::DraftState::new(
         design::save_row::DraftOrigin::Saved,

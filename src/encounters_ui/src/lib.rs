@@ -1,4 +1,5 @@
-//! Encounter planning and live fight runs.
+//! Encounter planning and live fights.
+
 extern crate self as splat;
 use splat_character::character;
 use splat_content::content;

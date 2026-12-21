@@ -1,4 +1,5 @@
-//! Participant sources and the creature filter shared by both builders.
+//! Add participants: its sources, search and creature filter.
+
 use super::editor::FILTER;
 use crate::gui::theme::{Density, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -8,21 +9,16 @@ use splat_content::content::creature_filter::Filter;
 use splat_encounters_ui::encounters::model::{GroupMatches, PartyButton, ResultRow};
 use std::sync::Arc;
 
-/// The facts' choices for the open menu (`Encounters::filter_choices`), shared from frame to
-/// frame.
 pub(super) type Choices = Arc<kit::creature_filter::Choices>;
 
-/// The bar's id.
 fn bar_id() -> ElementId {
     ElementId::Name("creature-filter".into())
 }
 
-/// The id of the Filter menu.
 pub(super) fn menu_id() -> ElementId {
     kit::FilterBar::menu_id(&bar_id())
 }
 
-/// The Filter button, its menu, and the chips.
 pub(super) fn bar(
     filter: &Filter,
     choices: Option<&Choices>,
@@ -59,8 +55,6 @@ fn select_source(root: &mut SplatRoot, source: Source) {
     root.pages.encounters.results.reset();
 }
 
-/// The other searches have independent words. Creature search, its ranking and its filters
-/// remain as the DM left them when returning from Groups or Party.
 pub(super) fn sources(
     root: &mut SplatRoot,
     party: &PartyButton,

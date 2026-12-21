@@ -1,22 +1,16 @@
-//! The run settings drafts (issue #1130): the folders on Link and folder, and the rules on
-//! Rules and runs. A draft is only the fields the DM edited, each with the value the file held
-//! when the edit began, over the file's values. So a read of the campaign brings in what the DM
-//! did not touch, and a field that changed both in the file and in the draft is a conflict that
-//! Save waits on. All drafts and their commit answers live in one campaign-owned place
-//! (`SettingsDrafts`) for their whole life: a read of the campaign hands nothing over.
+//! Drafts of the run settings: only the fields the DM edited, each with the value the file held.
+
 use crate::encounter_settings::{CombatFolder, FolderValue, Grouping, Rules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// One field the DM edited: what the file held when the edit began, and the DM's value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Edit<T> {
     original: T,
     value: T,
 }
 
-/// One field's draft: the DM's edit, if any, over the file's value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Field<T>(Option<Edit<T>>);
 
@@ -27,7 +21,6 @@ impl<T> Default for Field<T> {
 }
 
 impl<T: Clone + PartialEq> Field<T> {
-    /// The DM's value, over the file's value `file`. A value the file holds is no edit.
     pub(super) fn set(&mut self, file: &T, value: T) {
         if value == *file {
             self.0 = None;
@@ -50,19 +43,16 @@ impl<T: Clone + PartialEq> Field<T> {
     pub(super) fn shown<'a>(&'a self, file: &'a T) -> &'a T {
         self.0.as_ref().map_or(file, |edit| &edit.value)
     }
-    /// The file changed the field since the edit began, to another value than the DM's.
     pub(super) fn conflict(&self, file: &T) -> bool {
         self.0
             .as_ref()
             .is_some_and(|edit| edit.original != *file && edit.value != *file)
     }
-    /// A read landed: an edit the file now holds is done. A conflict stays for the DM.
     pub(super) fn read(&mut self, file: &T) {
         if self.0.as_ref().is_some_and(|edit| edit.value == *file) {
             self.0 = None;
         }
     }
-    /// The DM keeps their value over the file's: the edit begins again from it.
     pub(super) fn keep_mine(&mut self, file: &T) {
         if let Some(edit) = &mut self.0 {
             edit.original = file.clone();
@@ -73,8 +63,6 @@ impl<T: Clone + PartialEq> Field<T> {
     }
 }
 
-/// The rules draft: each rule the DM edited, and each house rule note switched, over the
-/// file's rules. The lists of rules and notes are the file's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct RulesDraft {
     grouping: Field<Grouping>,
@@ -83,12 +71,10 @@ pub(super) struct RulesDraft {
     in_play: BTreeMap<Uuid, Field<bool>>,
     weigh_for: Field<Option<crate::difficulty::Stated>>,
     pub(super) rejected: super::RejectedNumbers,
-    /// The pair hidden by the checkbox, until Save or Discard replaces this draft.
     pub(super) previous_party: Option<crate::difficulty::Stated>,
 }
 
 impl RulesDraft {
-    /// The rules as the form shows them and its Save writes them: the file's, with the edits.
     pub(super) fn over(&self, file: &Rules) -> Rules {
         let mut rules = file.clone();
         rules.initiative.grouping = *self.grouping.shown(&file.initiative.grouping);
@@ -124,8 +110,6 @@ impl RulesDraft {
         } else {
             None
         };
-        // An unfinished edit can start at the saved value. Remember that original
-        // pair too, so an outside change cannot silently replace it on a read.
         if stated.is_some() && !self.rejected.is_empty() {
             self.weigh_for.edit(&file.weigh_for, stated);
         } else {
@@ -162,7 +146,6 @@ impl RulesDraft {
             self.in_play.remove(&id);
         }
     }
-    /// A rule changed both in the file and in the draft.
     pub(super) fn conflict(&self, file: &Rules) -> bool {
         self.grouping.conflict(&file.initiative.grouping)
             || self.roster_ties.conflict(&file.initiative.roster_ties)
@@ -203,15 +186,12 @@ impl RulesDraft {
     }
 }
 
-/// A folder's edit and its results belong to this field through every reload.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FolderState {
     pub(super) draft: Field<FolderValue>,
     pub(super) result: FolderResult,
 }
 
-/// Only the last action on this folder can have a result. Both Saved and
-/// Discarded expire when the file no longer holds the value we saw.
 #[derive(Clone, Debug, Default)]
 pub(super) enum FolderResult {
     #[default]
@@ -266,8 +246,6 @@ pub(super) struct SettingsDrafts {
 }
 
 impl super::Encounters {
-    /// Each draft already carries the values the DM edited over. Use the same reconciliation
-    /// after a restart as after a fresh read in this window.
     pub fn recover_settings(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(active) = &self.active else { return };
         if Some(active.id) != drafts.campaign() {
@@ -283,8 +261,6 @@ impl super::Encounters {
             }
             self.settings.rules = restored.rules;
         }
-        // Unchecking the fallback hides the pair. It can be the only work
-        // to recover even when the rules once again match the campaign.
         let keep = self.settings_unsaved() || self.settings.rules.previous_party.is_some();
         draft.changes(drafts, keep, || &self.settings);
     }
@@ -299,7 +275,6 @@ impl SettingsDrafts {
         &mut self.folders[kind as usize]
     }
 
-    /// Drop edits that are now in the file. Keep edits to other fields.
     pub(super) fn read(&mut self, file: &crate::encounter_settings::Options) {
         for kind in CombatFolder::ALL {
             self.folder_mut(kind).read(kind.value(file));
@@ -312,15 +287,12 @@ impl SettingsDrafts {
 mod tests {
     use super::*;
 
-    /// A field changed on one side follows that side; on both sides to other values, it is a
-    /// conflict until the DM keeps their value or takes the file's.
     #[test]
     fn a_draft_is_the_edited_fields_over_the_file() {
         let file = Rules::default();
         let mut draft = RulesDraft::default();
         draft.set_roster_ties(&file, !file.initiative.roster_ties);
         let note = Uuid::from_u128(7);
-        // Outside Splat, the note goes in play: the draft keeps it, with the DM's edit.
         let mut changed = file.clone();
         changed.in_play.push(note);
         draft.read(&changed);
@@ -328,9 +300,7 @@ mod tests {
         assert_eq!(shown.in_play, vec![note], "the file's change stays");
         assert_eq!(shown.initiative.roster_ties, !file.initiative.roster_ties);
         assert!(!draft.conflict(&changed));
-        // The same rule changed outside to another value: a conflict.
         draft.set_grouping(&changed, Grouping::BySide);
-        // A restart preserves the rule and its original value. Folder edits last one window.
         let campaign = crate::persistence::Campaign::local(note, "Table", "Table");
         let mut work = splat_content::recovery::Drafts::new(Some(campaign.id));
         let mut page = super::super::Encounters {
@@ -364,7 +334,6 @@ mod tests {
         assert!(!reopened.folder_unsaved(folder));
         reopened.recover_settings(&mut work);
         assert!(work.is_empty());
-        // No folder or other rule keeps this draft alive.
         let fallback = crate::difficulty::Stated { count: 6, level: 8 };
         reopened.settings.rules.set_weigh_for(&file, Some(fallback));
         reopened.settings.rules.set_weigh_for(&file, None);
@@ -382,7 +351,6 @@ mod tests {
         draft.keep_mine(&both);
         assert!(!draft.conflict(&both), "the DM kept their value");
         assert_eq!(draft.over(&both).initiative.grouping, Grouping::BySide);
-        // The file comes to hold the DM's values: the draft is empty.
         draft.read(&draft.over(&both));
         assert!(draft.is_empty());
     }

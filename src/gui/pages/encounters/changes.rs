@@ -1,7 +1,5 @@
-//! A creature's Changes, for a roster row and a group's member:
-//! its heading, the display name, each number with how it changes and its preview, the
-//! side, the starting conditions, the note and the creature's own loot. Every edit goes to
-//! `Encounters::edit_changes`, which keeps the block one the form can read.
+//! The Changes form of a creature in a roster or a group.
+
 use super::loot::{self, LootOwner};
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -10,10 +8,8 @@ use splat_encounters_ui::encounters::model::{
     ChangeEdit, ChangeHow, ChangeRowView, ChangesForm, ChangesOf, SideView, change_loot_key,
 };
 
-/// A label's width before its field (`LABEL_WIDTH`).
 const LABEL_WIDTH: Pixels = px(120.0);
 
-/// A number's well: a signed amount of a few digits.
 const NUMBER_WELL: Pixels = px(56.0);
 
 pub(super) fn label(words: &'static str) -> Div {
@@ -23,7 +19,6 @@ pub(super) fn label(words: &'static str) -> Div {
         .child(kit::secondary_text(words))
 }
 
-/// A handler that sends one edit of this form.
 fn edit(
     cx: &mut Context<SplatRoot>,
     of: &ChangesOf,
@@ -36,14 +31,12 @@ fn edit(
     })
 }
 
-/// Escape in one of the form's text fields: the form closes, as Done does.
 fn close_on_escape(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
     kit::on_act(cx, |root| root.app.encounters.close_form())
 }
 
-/// The form, under its row.
 pub(super) fn form(
     root: &SplatRoot,
     of: ChangesOf,
@@ -52,8 +45,6 @@ pub(super) fn form(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = form.key.clone();
-    // The press that opened the form asked for its reveal (`toggle_row`): in that one frame the
-    // display name takes the keyboard, so the DM types at once.
     let opening =
         !root.pages.encounters.switching && root.pages.encounters.reveal.as_ref() == Some(&of);
     let heading = kit::h_flex().min_h(Density::Read.control()).child(
@@ -213,8 +204,6 @@ pub(super) fn form(
     column
 }
 
-/// A text row: its label, then its field (`text_row`), which takes the keyboard in the frame
-/// `focus` is given. Escape in it closes the form, as Done does.
 fn text_row(
     of: &ChangesOf,
     (key, label_words, value, hint): (&str, &'static str, String, String),
@@ -245,8 +234,6 @@ fn text_row(
     )
 }
 
-/// One number: its label, how it changes, its value or amount, its preview, and its fault
-/// under its own field (`change_row`).
 fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<SplatRoot>) -> Div {
     let c = colors();
     let label_words = row.label;
@@ -315,7 +302,6 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     let mut block = kit::v_flex().gap(XS).child(line);
     if let Some(preview) = &row.preview {
         block = block.child(div().pl(LABEL_WIDTH + S).child(match row.fault {
-            // An invalid value marks the place where the DM typed it.
             Some(_) => kit::text(
                 Type::Small,
                 c.result.error,
@@ -325,7 +311,6 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
         }));
     }
     if let Some(fault) = &row.fault {
-        // The reason sits under its own field, at the field's left edge.
         block = block.child(
             div()
                 .pl(LABEL_WIDTH + S)
@@ -335,8 +320,6 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     block
 }
 
-/// The run's condition choices, the Other effects with Remove, and the field that adds one
-/// (`conditions_row`).
 fn conditions_block(
     root: &SplatRoot,
     of: &ChangesOf,
@@ -463,14 +446,10 @@ fn conditions_block(
                     click(root);
                 })),
             )
-            // The scroll takes the last request. Reveal the whole row after the
-            // focused input has asked for its caret, also on a mouse press.
             .children(review.then(|| kit::reveal::reveal(kit::reveal::Align::Top))),
     )
 }
 
-/// A row's or member's missing-creature picker (`replace_missing_creature`): a search, `Replace
-/// all` when several rows name it, and five creatures, each with `Use`.
 pub(super) fn replacement(
     root: &mut SplatRoot,
     key: &str,
@@ -584,7 +563,6 @@ pub(super) fn replacement(
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        // The package follows the name, as in Add participants' results.
                         .child(
                             kit::flex_row()
                                 .items_baseline()
@@ -627,9 +605,6 @@ impl SmallMuted for Div {
     }
 }
 
-/// Each change with the value it replaces, as the editors and the run say it (`change_rows`):
-/// what the DM adds by hand first, in `Body`, then the rest in `Small`, a gap between them.
-/// Each row is its label in muted words, then what it does in the changed colour.
 pub(super) fn change_rows(rows: &[(String, String, bool)]) -> Div {
     let c = colors();
     let (by_hand, applied): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.2);

@@ -1,8 +1,5 @@
-//! The creature that `Make it yours` opened, beside the roster in Add participants' place
-//!: `This campaign’s creature` with Done while nothing is
-//! changed, the save row (its state word, `Discard creature changes`, `Save creature`), the
-//! name, hit points and armour class, and its text as Markdown under a quiet section. A failed
-//! Save says why in the pane's footer. While its file changed on disk, the conflict shows here.
+//! The creature pane beside the roster.
+
 use super::common::with_page;
 use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
@@ -35,7 +32,6 @@ fn field(
     })
 }
 
-/// The pane.
 pub(super) fn pane(
     root: &SplatRoot,
     view: &CreatureView,
@@ -94,7 +90,6 @@ pub(super) fn pane(
                         .on_click(act(cx, CreatureAct::UseNewRow)),
                 )),
         }));
-    // The save row by its one rule: the word and Discard at the left, Save creature at the right.
     let mut state = kit::manual_save_row("creature-draft-scope", Some(view.state)).gap(XS);
     if view.discard {
         state = state.child(
@@ -104,7 +99,6 @@ pub(super) fn pane(
                 .on_click(act(cx, CreatureAct::Close)),
         );
     }
-    // Keep Save at the Name field's right edge, on its own line if necessary.
     let save = super::common::save_button(root, SaveTarget::Creature, view.save_primary)
         .blocked(view.save_blocked.clone())
         .on_click(act(cx, CreatureAct::Save));

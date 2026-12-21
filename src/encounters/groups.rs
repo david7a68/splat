@@ -1,6 +1,6 @@
-//! Encounter groups: their notes, their editor, and the overrides form they share with the
-//! roster. A group is prepared here and added to a run from the run's own panel.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+//! Encounter groups: their notes, their editor and what a fight can add.
+
+#![allow(deprecated)]
 use super::{ActFault, AddAs, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
 use crate::design::memo::Revised;
 use crate::design::text_draft::KeptCompare;
@@ -34,42 +34,26 @@ pub use view::{GroupFields, MemberRow};
 #[cfg(test)]
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
-/// Belongs to's words for no encounter, which `GONE_ENCOUNTER` names too: one literal, so the
-/// repair it names is the choice Belongs to shows.
 macro_rules! any_encounter {
     () => {
         "Any encounter"
     };
 }
-/// Belongs to's words for no encounter: a run of any encounter offers the group.
 pub const ANY_ENCOUNTER: &str = any_encounter!();
 const MISSING_ENCOUNTER: &str = "Deleted encounter";
-/// G122: the one message for a group whose encounter is gone, under Belongs to: the cause and
-/// the repair together. Save's check refuses with the same words, in place, so the footer does
-/// not say them again.
 const GONE_ENCOUNTER: &str = concat!(
     "Its encounter was deleted, so no fight offers this group. Choose another encounter, or ",
     any_encounter!(),
     "."
 );
-/// The same fault beside Save, while the line under Belongs to is not on screen: the cause and
-/// where to repair it.
 const GONE_BESIDE_SAVE: &str = "Its encounter was deleted. See Belongs to.";
-/// A member's fault beside Save, while its row is not on screen: fixed words with no name, so
-/// the place's width is known; the row keeps the full cause with the name.
 const MEMBER_BESIDE_SAVE: &str = "A creature here cannot be saved. See its row.";
-/// The Groups list's heading for groups whose encounter is gone; Arrivals says the same words
-/// beside such a group's name (FB10).
 pub(crate) const ENCOUNTER_DELETED: &str = "Encounter deleted";
 
 fn one() -> u64 {
     1
 }
 
-/// A member's identity in the open draft. Its row, its fields and its open changes form key by
-/// it, so a move, a removal or an Undo never gives one member's form, cursor or typed words to
-/// another (K3: a key is an identity, not a place). It is not saved: a member read again gets a
-/// new one, and two members compare by their saved words alone.
 #[derive(Clone, Copy, Debug)]
 struct MemberId(Uuid);
 
@@ -80,7 +64,6 @@ impl Default for MemberId {
 }
 
 impl PartialEq for MemberId {
-    /// Not part of what a member is: a draft and its saved form compare by their words.
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -112,8 +95,6 @@ struct GroupSetup {
     extra: Mapping,
 }
 
-/// The note format deliberately omits member keys. The local draft keeps them so
-/// pending effects and loot follow the same member after reopening.
 mod with_member_ids {
     use super::*;
     use std::collections::BTreeMap;
@@ -149,34 +130,23 @@ mod with_member_ids {
     }
 }
 
-/// Why Save group waits on an empty group.
 const EMPTY_REASON: &str = "Add a creature first.";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct GroupDraft {
     #[serde(skip)]
     recovery: super::disk::Recovery,
-    /// The group's own id (`splat_id`), the same before and after its first save and after a
-    /// recovery. Its fields take it as their key; the path changes at the first save.
     id: Uuid,
     path: String,
-    /// Whether this group was ever saved (R37). Its own fact, owned by the draft: `New` from
-    /// [`GroupDraft::new`], `Saved` from [`GroupDraft::open`] and from the first successful write
-    /// (`saved_text`). A failed write, a lost file, an accepted recovery or an outside edit leave
-    /// it as it is; Discard and Undo carry it with the draft; it ends with the draft. It is not
-    /// `baseline`, which is only the text to compare with the disk.
     #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
-    /// The line of each readable member in `source`, read when `source` or `flags` change (never
-    /// per frame). A fault names its line only while the members match the saved ones (FJ6).
     #[serde(skip)]
     member_lines: Vec<usize>,
     name: String,
     #[serde(with = "with_member_ids")]
     setup: GroupSetup,
-    /// The note and its typing history travel with the group.
     #[serde(
         serialize_with = "recovery::words",
         deserialize_with = "recovery::note"
@@ -184,20 +154,15 @@ pub(super) struct GroupDraft {
     notes: NoteBody,
     saved_name: String,
     saved_setup: GroupSetup,
-    /// The saved notes, with their revision (layout PR 9b-C): `dirty` compares two revisions on
-    /// a quiet frame.
     #[serde(
         serialize_with = "recovery::words",
         deserialize_with = "recovery::saved"
     )]
     saved_notes: Revised<String>,
-    /// The last answer of the notes' compare with the saved ones.
     #[serde(skip)]
     same_notes: KeptCompare,
     #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
-    /// Member actions since the last footer. Each gets its own ticket when the
-    /// page records the results, even if several happened between frames.
     #[serde(skip)]
     member_new: Vec<MemberUndo>,
     #[serde(skip)]
@@ -206,63 +171,31 @@ pub(super) struct GroupDraft {
     pub(super) drop_refusal: Option<super::model::RefusedDrop>,
     #[serde(skip)]
     pub(super) results_ended: bool,
-    /// This draft's content, as the owner of its member result: a fresh one at each open, kept
-    /// by a clone, so a discarded draft and the clean draft that replaces it (same note, same
-    /// `id`) never share a result.
     results_key: super::results_key::ResultsKey,
-    /// Only an untouched copy made by For later can be undone as a copy.
     #[serde(skip)]
     untouched_copy: Option<Arc<()>>,
-    /// Changes at each edit of the draft (`touch`), and only then; a new draft has its own. Save's
-    /// cached check is keyed by it (FN5, review of PR 299).
     #[serde(skip, default = "next_revision")]
     revision: u64,
-    /// Whether the members are the saved ones, worked out once after each change (FJ6); `None`
-    /// until then. Editing input (this frame or the one before, as a click's change lands late)
-    /// and the events that change the members or the saved ones clear it.
     #[serde(skip)]
     members_saved: Option<bool>,
 }
 
-/// A refusal lives in its own module, so that even this file reads its words and place only
-/// through accessors, and cannot change them after its kind is set.
-///
-/// F4: a group's check never meets unreadable data, so a refusal is only a refused change or a
-/// missing part. `GroupDraft::open` builds a draft only from a note that reads and parses (else
-/// it gives an error and no editor opens), and the check reads the draft's typed fields, not the
-/// file; `an_empty_group_or_a_missing_creature_cannot_be_saved` tests the first part. Open debt,
-/// "post-open read failure of a group file": when the file is replaced by bytes that do not read
-/// AFTER it was opened, the read fails before `disk::Recovery` records a change, so the disk view
-/// does not take over. Save's write is then refused safely, the draft is kept, and the message is
-/// a generic failed save.
 mod refusal {
     use super::{FaultKind, RefusalPlace, Tone, Uuid, design};
 
-    /// Why Save would refuse a group draft (FN5, AI2). Its fields are private and read-only: a
-    /// refusal is made only by [`Refusal::refused`] or [`Refusal::incomplete`], which also make its
-    /// owned typed diagnosis, so the words, the place and the kind cannot drift apart.
     #[derive(Clone, Debug, PartialEq)]
     pub(in crate::encounters) struct Refusal {
         text: String,
-        /// The one place that says this fault. Save, by its button or by the keyboard, keeps it
-        /// there: no other place repeats it.
         place: RefusalPlace,
-        /// The save row's typed diagnosis (`design::save_row::Diagnosis`), owned, so the cached
-        /// check carries it whole to `DraftState`. Boxed, so a `Result` that holds a refusal
-        /// stays small.
         diagnosis: Box<design::save_row::Diagnosis<'static>>,
-        /// The member's row that says this fault, by the name it shows (N2): the next step
-        /// that a pane with the row out of view names.
         row: Option<Box<str>>,
     }
 
     impl Refusal {
-        /// The words the footer shows for this refusal: none when another place says it.
         pub(in crate::encounters) fn footer(&self) -> Option<&str> {
             (self.place == RefusalPlace::Footer).then_some(self.text.as_str())
         }
 
-        /// A change that cannot stand (a member's change, a missing creature, a taken name).
         pub(in crate::encounters) fn refused(text: impl Into<String>, place: RefusalPlace) -> Self {
             let text = text.into();
             Self {
@@ -273,7 +206,6 @@ mod refusal {
             }
         }
 
-        /// A change that names a thing that is gone (a deleted encounter): a warning (R41).
         pub(in crate::encounters) fn missing(text: impl Into<String>, place: RefusalPlace) -> Self {
             let text = text.into();
             Self {
@@ -284,9 +216,6 @@ mod refusal {
             }
         }
 
-        /// A member's fault of `kind`, which the member's row `row` shows. The kind that gives
-        /// the row its tone gives the refusal its diagnosis, so the save row's word, the words
-        /// beside Save and the row say the fault in one tone (R41).
         pub(in crate::encounters) fn in_row(
             text: impl Into<String>,
             kind: FaultKind,
@@ -304,13 +233,10 @@ mod refusal {
             }
         }
 
-        /// The name of the member's row that says this fault, if it is a row's.
         pub(in crate::encounters) fn row(&self) -> Option<&str> {
             self.row.as_deref()
         }
 
-        /// A required part is missing (no name, no side, no creature). With the draft's origin it
-        /// gives the save row's word (R37).
         pub(in crate::encounters) fn incomplete(
             text: impl Into<String>,
             place: RefusalPlace,
@@ -332,13 +258,10 @@ mod refusal {
             self.place
         }
 
-        /// The save row's typed diagnosis of this refusal.
         pub(in crate::encounters) fn diagnosis(&self) -> &design::save_row::Diagnosis<'static> {
             &self.diagnosis
         }
 
-        /// The same fault in other words (Save's words for it in the encounter editor): the
-        /// kind, and so the tone, stays.
         pub(in crate::encounters) fn named(
             &self,
             words: String,
@@ -351,21 +274,13 @@ mod refusal {
             }
         }
 
-        /// The one tone of this fault (R41), from its diagnosis: the save row's word takes it,
-        /// and so does every message that says the fault (under Belongs to, beside Save, the
-        /// footer).
         pub(in crate::encounters) fn tone(&self) -> Tone {
-            // A refusal is made only with a fault, so its diagnosis always has a tone.
             self.diagnosis.tone().unwrap_or(Tone::Error)
         }
     }
 }
 pub(super) use refusal::Refusal;
 
-/// Why a member's creature does not resolve, with the words its fault says: a file that is there
-/// and cannot be read is unreadable, an error; else the creature is not in this campaign's
-/// packages, a warning (R41). The roster's classification (`super::creature_unreadable`), read by
-/// Save's check, the editor's member row, the list and Arrivals.
 fn unresolved_member(catalogue: &Catalogue, reference: &EntryRef) -> (FaultKind, &'static str) {
     if super::creature_unreadable(catalogue, reference) {
         (FaultKind::Unreadable, "its file cannot be read")
@@ -374,7 +289,6 @@ fn unresolved_member(catalogue: &Catalogue, reference: &EntryRef) -> (FaultKind,
     }
 }
 
-/// The `EntryRef` of a member's stored reference, for the catalogue's questions about it.
 fn member_ref(reference: &splat::content::Reference) -> EntryRef {
     match reference {
         splat::content::Reference::Id(id) => EntryRef::id(*id),
@@ -393,16 +307,12 @@ enum MemberIssue<'a> {
     CannotJoin(&'a Entry, &'static str),
 }
 
-/// An unavailable creature can still have a catalogue entry. The editor keeps
-/// its name and changes even when the creature cannot join.
 #[derive(Clone, Copy)]
 enum MemberSource<'a> {
     Found(&'a Entry, &'a Creature),
     Unavailable(Option<&'a Entry>, FaultKind, &'static str),
 }
 
-/// Shared facts for the editor, Save and Arrivals. The callers decide where to put the
-/// fault and whether a fault on one member blocks the whole group.
 struct MemberAssessment<'a> {
     source: MemberSource<'a>,
     changed: Result<Option<Resolved>, String>,
@@ -467,30 +377,20 @@ fn assess_member<'a>(
     MemberAssessment { source, changed }
 }
 
-/// Save's refusal of a group whose encounter is gone: a missing thing, so a warning (R41). The
-/// one value that both the check and the message under Belongs to read.
 fn gone_encounter() -> Refusal {
     Refusal::missing(GONE_ENCOUNTER, RefusalPlace::BelongsTo)
 }
 
-/// Where the group editor says a refusal of Save.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RefusalPlace {
-    /// The editor's footer: the fault has no place of its own.
     Footer,
-    /// Beside Save, on the save row (an empty group's `Add a creature first.`).
     SaveRow,
-    /// Under Belongs to (G122: an encounter that is gone).
     BelongsTo,
-    /// A member's row: the member's identity (`MemberId`'s own id, since `MemberId` itself
-    /// compares equal to every other). Its tone is the refusal's (`Refusal::tone`).
     Member(Uuid),
 }
 
-/// What a member result's Undo gives back, held in the page's store with the result's ticket.
 #[derive(Clone)]
 pub(super) enum MemberUndo {
-    /// A count above one means Add increased the last unchanged member.
     Added {
         member: MemberDraft,
         name: String,
@@ -501,9 +401,7 @@ pub(super) enum MemberUndo {
         place: super::RowPlace<Uuid>,
         name: String,
     },
-    /// `Use` on a member this campaign could not find: its creature before and after.
     Replaced(Replaced),
-    /// A removed member, at its place.
     Removed {
         index: usize,
         member: MemberDraft,
@@ -521,7 +419,6 @@ impl MemberUndo {
         }
     }
 
-    /// The result's words.
     pub(super) fn words(&self, group: &str) -> String {
         let destination = if group.trim().is_empty() {
             String::new()
@@ -545,7 +442,6 @@ impl MemberUndo {
             Self::Removed { name, .. } => format!("Removed “{name}”."),
         }
     }
-    /// Its Undo's words.
     pub(super) fn step(&self, place: Option<String>) -> design::outcome::UndoStep {
         use design::outcome::{UndoStep, Verb};
         match self {
@@ -555,9 +451,6 @@ impl MemberUndo {
             Self::Removed { name, .. } => UndoStep::of(Verb::Remove, name.clone()),
         }
     }
-    /// Whether its Undo still applies: a replacement's member (by its identity, which a move
-    /// does not change) is in the draft and still holds the chosen creature. A removal always
-    /// holds.
     pub(super) fn holds(&self, draft: &GroupDraft) -> bool {
         match self {
             Self::Added { member, .. } | Self::Moved { member, .. } => {
@@ -569,9 +462,6 @@ impl MemberUndo {
     }
 }
 
-/// A member's creature before and after `Use`, with the result's words. It names its member
-/// by identity, not by place: a move between the act and its Undo cannot point it at another
-/// member, even one that holds the same creature.
 #[derive(Clone)]
 pub(super) struct Replaced {
     member: MemberId,
@@ -581,7 +471,6 @@ pub(super) struct Replaced {
     words: String,
 }
 
-/// Number new defaults and copies by the same rule as name validation.
 pub(super) fn free_name<'a>(base: &str, taken: impl Iterator<Item = &'a str>) -> String {
     let names: std::collections::HashSet<_> = taken
         .map(|name| splat::content::links::fold(name.trim()))
@@ -638,7 +527,6 @@ impl GroupDraft {
         );
         Self::from_source(id, source, name, setup, String::new())
     }
-    /// A new group that belongs to this encounter. Saving it is what makes it so.
     pub(super) fn for_encounter(encounter: Uuid) -> Self {
         let mut draft = Self::new();
         draft.setup.encounter = Some(EntryRef::id(encounter));
@@ -656,8 +544,6 @@ impl GroupDraft {
         if entry.kind != "encounter_group" {
             return Err(format!("{path} is not an encounter group."));
         }
-        // The note can have changed since the list was read. Use the snapshot's campaign
-        // index for its current links. Before the first read, keep the raw links.
         if let Some(snapshot) = snapshot {
             if snapshot
                 .catalogue
@@ -725,42 +611,32 @@ impl GroupDraft {
     pub(super) fn name(&self) -> String {
         self.name.clone()
     }
-    /// The draft's own identity, the owner of its member result in the page's store.
     pub(super) fn id(&self) -> Uuid {
         self.id
     }
-    /// Hand the pending results to the page in the order of the actions.
     pub(super) fn take_member_new(&mut self) -> Vec<MemberUndo> {
         std::mem::take(&mut self.member_new)
     }
-    /// The owner of this draft's member result in the page's store.
     pub(super) fn results_key(&self) -> Uuid {
         self.results_key.id()
     }
-    /// A watch on that owner for a store entry: the entry ends when no copy of this draft is
-    /// left.
     pub(super) fn results_watch(&self) -> super::results_key::KeyWatch {
         self.results_key.watch()
     }
-    /// Move only the ownership. Members, notes and their results stay with the group.
     pub(super) fn set_owner(&mut self, owner: Option<EntryRef>) {
         self.setup.encounter = owner;
         self.touch();
     }
-    /// The draft changed: Save's cached check runs again.
     pub(super) fn touch(&mut self) {
         self.untouched_copy = None;
         self.invalidate_check();
     }
-    /// Preparing a write can change the path even if the write later fails.
     fn invalidate_check(&mut self) {
         self.revision = next_revision();
     }
-    /// No member that Save would write: Save refuses the group.
     pub(super) fn is_empty(&self) -> bool {
         self.setup.members.is_empty()
     }
-    /// The member a replacement names, while it still holds the chosen creature.
     fn replaced_member(&self, result: &Replaced) -> Option<usize> {
         self.setup
             .members
@@ -776,9 +652,6 @@ impl GroupDraft {
             .iter()
             .position(|row| row.id.0 == member.id.0 && row == member)
     }
-    /// Undo one member result, from the data its store holds with its ticket: the creature,
-    /// the member or the unread row comes back, and other draft edits stay. A replacement whose
-    /// member was removed or changed since (in this pass too) is refused, and nothing changes.
     pub(super) fn undo_member_result(
         &mut self,
         undo: &MemberUndo,
@@ -826,7 +699,6 @@ impl GroupDraft {
     pub(super) fn path(&self) -> &str {
         &self.path
     }
-    /// Its name, when a plan could link it: it is for any encounter.
     pub(super) fn linkable_name(&self) -> Option<&str> {
         self.setup.encounter.is_none().then(|| self.name.trim())
     }
@@ -836,11 +708,9 @@ impl GroupDraft {
             .as_ref()
             .is_some_and(|reference| reference.id == Some(encounter))
     }
-    /// Whether this group was ever saved: its stored origin (see the field).
     pub(super) fn origin(&self) -> design::save_row::DraftOrigin {
         self.origin
     }
-    /// Whether the notes are the saved ones: compared once per pair of revisions.
     fn notes_saved(&self) -> bool {
         self.notes.same_as(
             self.saved_notes.revision(),
@@ -908,7 +778,6 @@ impl GroupDraft {
     fn add_as(&mut self, id: Uuid, how: AddAs<'_>) {
         self.touch();
         self.members_saved = None;
-        // An unchanged member always uses the side of the group taking the Add.
         if let Some(member) = self.setup.members.last_mut()
             && member.rejected.is_empty()
             && let Some(count) = how.combined_count(
@@ -977,25 +846,13 @@ impl GroupDraft {
         });
         self.reveal_added = self.setup.members.last().map(member_key);
     }
-    /// An encounter being saved with this group counts as there, though it is not on disk yet.
     pub(super) fn validate(&self, snapshot: &Snapshot, saving: Option<Uuid>) -> Result<(), String> {
         self.check(snapshot, saving)
             .map_err(|refusal| refusal.text().to_owned())
     }
-    /// Save's check, without writing. A refusal says whether the editor already shows the fault
-    /// in its place (a member row's missing creature or change that cannot stand, or the empty
-    /// group's reason beside Save), so the footer does not repeat it.
-    ///
-    /// Lead ruling (s30 B11, R41): of all the faults, Save names the most severe by the diagnosis
-    /// rank (`Diagnosis::outranks`: a change that cannot stand before a thing that is gone, before
-    /// a missing part), then the first in order among equals: the group's own fields, then the
-    /// members in their order. So the save row's word, the words beside Save, the footer's next
-    /// step and the Session plan's editor all read the one chosen fault.
     pub(super) fn check(&self, snapshot: &Snapshot, saving: Option<Uuid>) -> Result<(), Refusal> {
         #[cfg(any(test, feature = "test-support"))]
         GROUP_CHECKS.with(|counts| counts.set((counts.get().0, counts.get().1 + 1)));
-        // A refusal in the error tone is a change that cannot stand: nothing a group's check
-        // finds outranks it (F4: it never meets unreadable data), so the first one ends the check.
         let ends = |refusal: &Refusal| refusal.tone() == Tone::Error;
         let mut chosen = match self.check_group(snapshot, saving) {
             Err(refusal) if ends(&refusal) => return Err(refusal),
@@ -1019,12 +876,7 @@ impl GroupDraft {
         chosen.map_or(Ok(()), Err)
     }
 
-    /// One member's fault, if it has one: the first that its checks find.
     fn check_member(&self, member: &MemberDraft, snapshot: &Snapshot) -> Result<(), Refusal> {
-        // The row says a missing creature as a warning, a change that cannot stand as an
-        // error (`FaultKind::InvalidChange`).
-        // FA1: Save's check names a member as every view does. A draft's lines may have
-        // moved since the note was read, so it names no line.
         let overrides = view::checked_changes(&member.overrides);
         let assessed = assess_member(
             snapshot,
@@ -1057,17 +909,12 @@ impl GroupDraft {
                 MemberIssue::CannotJoin(_, cause) => not_in_place(cause),
             })
     }
-    /// The group's own fields, before its members.
-    /// `Err` for a change that cannot stand; `Ok(Some(..))` for the first missing part, which the
-    /// caller says only when no member's fault outranks it.
     fn check_group(
         &self,
         snapshot: &Snapshot,
         saving: Option<Uuid>,
     ) -> Result<Option<Refusal>, Refusal> {
         let refuse = |text: String| Err(Refusal::refused(text, RefusalPlace::Footer));
-        // E2: a missing part does not end the check. A change that cannot stand outranks it,
-        // so the first missing part is kept and said only when nothing is refused.
         let mut missing = None;
         let name = self.name.trim();
         if name.is_empty() {
@@ -1076,11 +923,7 @@ impl GroupDraft {
                 RefusalPlace::Footer,
             ));
         }
-        // A plan links a group for any encounter by its name, so that name must mean one thing.
-        // A group that belongs to an encounter is not linked, and each can have "Reinforcements".
-        // A blank name has nothing to compare: it is a missing part, above.
         let linkable = self.setup.encounter.is_none() && !name.is_empty();
-        // A copy of this group (a second file with its id) is not another group.
         if linkable
             && snapshot.plan_groups.iter().any(|group| {
                 group.path != self.path && group.id != self.id && same_name(&group.name, name)
@@ -1107,7 +950,6 @@ impl GroupDraft {
             ));
         }
         if self.setup.members.is_empty() {
-            // Its reason (`Add a creature first.`) is beside Save.
             missing.get_or_insert(Refusal::incomplete(
                 "This group is empty. Add at least one creature.",
                 RefusalPlace::SaveRow,
@@ -1122,12 +964,10 @@ impl GroupDraft {
                 Some(id) != saving && !snapshot.encounter_choices().any(|(known, _)| known == id)
             })
         {
-            // Its words are under Belongs to (`belongs_to`).
             return Err(gone_encounter());
         }
         Ok(missing)
     }
-    /// The note's new text, if this group can be saved as it is.
     pub(super) fn checked(
         &self,
         snapshot: &Snapshot,
@@ -1137,7 +977,6 @@ impl GroupDraft {
         self.validate(snapshot, saving)?;
         self.text_to_save(snapshot, campaign)
     }
-    /// The note's new text, once its check passed (`checked`, `check_now`).
     fn text_to_save(&self, snapshot: &Snapshot, campaign: &Campaign) -> Result<String, String> {
         let text = self.write_text(snapshot)?;
         let entry = Entry::parse(&self.path, &text)?;
@@ -1150,8 +989,6 @@ impl GroupDraft {
         }
         Ok(text)
     }
-    /// Save's check: read the campaign now and check this group against that read. A refusal
-    /// carries the read, so the page shows what the check saw (`take_refused_read`).
     fn check_now(
         &self,
         campaign: &Campaign,
@@ -1166,7 +1003,6 @@ impl GroupDraft {
             }),
         }
     }
-    /// Write the group: `Refused` when its check against a read made now finds a fault.
     fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault<Refusal>> {
         let snapshot = self.check_now(campaign, modules)?;
         let files = super::disk::Files::for_save(&campaign.path, &snapshot)?;
@@ -1176,7 +1012,6 @@ impl GroupDraft {
         self.write(campaign, &text)?;
         Ok(())
     }
-    /// A saved group follows one move. A new group must have its own id and a free path.
     pub(super) fn prepare_path(
         &mut self,
         campaign: &Campaign,
@@ -1207,12 +1042,10 @@ impl GroupDraft {
     pub(super) fn has_disk_change(&self) -> bool {
         self.recovery.change.is_some()
     }
-    /// The group's disk conflict as data.
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<super::disk::DiskView> {
         self.recovery
             .view(&self.write_text(snapshot).ok()?, ("group", &self.name))
     }
-    /// Overwrite uses only the path and text shown in this group's comparison.
     pub(super) fn accept_disk_change(&mut self) -> bool {
         let Some(change) = self.recovery.accept() else {
             return false;
@@ -1223,11 +1056,9 @@ impl GroupDraft {
             self.source.clone_from(text);
             self.reread_lines();
         }
-        // N1: the comparison text decides `dirty`, which decides what Save checks.
         self.touch();
         true
     }
-    /// A missing group has nothing to reopen. Its host keeps the draft for Undo.
     pub(super) fn reload(
         &mut self,
         root: &std::path::Path,
@@ -1236,7 +1067,6 @@ impl GroupDraft {
         if self.file_gone() {
             return Ok(None);
         }
-        // On failure return to the editor so its footer can show the error.
         self.recovery.change = None;
         let group = Self::open(root, &self.path, snapshot)?;
         if group.id != self.id {
@@ -1295,7 +1125,6 @@ impl GroupDraft {
     }
 }
 
-/// A creature's name in an editor: the one it will have. Its changes say which entry it is.
 pub(super) fn shown_name(block: &Mapping, name: String) -> String {
     let draft = view::editing(block).ok();
     preview_name(draft.as_ref().map(|(values, _)| values), name)
@@ -1308,24 +1137,15 @@ pub(super) fn preview_name(values: Option<&Overrides>, name: String) -> String {
         .map_or(name, |changed| changed.trim().to_owned())
 }
 
-/// A group's own reason when it has no member fault to show.
 const NONE_CAN_JOIN: &str = "No members can join.";
-/// Why a party member or a D&D Beyond sheet cannot join from a group.
 const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
-/// Why a member with no maximum HP cannot join. Its Edit button sets one.
 pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member’s Edit button";
 
-/// One member's fault, in the one form every view uses (FA1, FC5): `<shown name> (as <base>) ·
-/// line N: <cause>.` The Encounters list, the group editor, the session plan, Save's check and
-/// Arrivals all take their words from here. `(as <base>)` is left out when the member keeps its
-/// base name or the base is not known; `line N` when the note gives the member no line.
 pub fn member_fault(shown: &str, base: Option<&str>, line: Option<usize>, cause: &str) -> String {
     let mut text = member_fault_name(shown, base);
     if let Some(line) = line {
-        // `line 15` wraps whole.
         text.push_str(&format!(" · line\u{a0}{line}"));
     }
-    // R36: the cause starts with a capital (`layout::cause_words`) and ends with one full stop.
     format!(
         "{text}: {}.",
         splat::content::layout::cause_words(cause.trim().trim_end_matches('.'))
@@ -1371,7 +1191,6 @@ fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
         .to_owned()
 }
 
-/// The member's displayed name and the creature it was based on.
 fn unread_member_names(
     member: &splat::content::list_formats::UnreadGroupMember,
     catalogue: Option<&Catalogue>,
@@ -1394,7 +1213,6 @@ fn unread_member_names(
     (shown, base)
 }
 
-/// The campaign's groups, each with its members resolved and any reason it cannot be added.
 pub(super) fn load(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
     let mut groups: Vec<_> = snapshot
         .catalogue
@@ -1410,20 +1228,12 @@ pub(super) fn load(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
     groups
 }
 
-/// The campaign's groups in the list's order, with where each one is by the encounter it is
-/// for, made with them (issue #1048). A walk of the rows is counted (`walks::rows_walked`), and
-/// an encounter's groups are a look-up.
 #[derive(Default)]
 pub(super) struct GroupList {
-    /// Fingerprint the catalogue text once, at load. Changes to the ledger's age
-    /// words or a run must not rehash every group's note on the UI thread.
     by_id: std::collections::HashMap<Uuid, (usize, Option<Print>)>,
     rows: Arc<Vec<Arc<RunGroup>>>,
-    /// The groups for any encounter: they name none.
     for_any: Vec<usize>,
-    /// The groups that name each encounter.
     by_encounter: std::collections::HashMap<Uuid, Vec<usize>>,
-    /// The groups that name an encounter whose note is gone.
     orphans: Vec<usize>,
 }
 
@@ -1454,12 +1264,10 @@ impl GroupList {
         self.rows.get(self.by_id.get(&id)?.0).map(Arc::as_ref)
     }
 
-    /// The groups as one shared list, for a run's reads.
     pub fn shared(&self) -> &Arc<Vec<Arc<RunGroup>>> {
         &self.rows
     }
 
-    /// Every group, in the list's order: a walk, and each group it passes is counted.
     pub fn iter(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
         self.rows
             .iter()
@@ -1470,17 +1278,14 @@ impl GroupList {
         self.rows.is_empty()
     }
 
-    /// The groups for any encounter, in the list's order.
     pub fn for_any(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
         self.at_each(&self.for_any)
     }
 
-    /// The groups that name the encounter `id`, in the list's order.
     pub fn for_encounter(&self, id: Uuid) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
         self.at_each(self.by_encounter.get(&id).map_or(&[][..], Vec::as_slice))
     }
 
-    /// The groups that name an encounter whose note is gone, in the list's order.
     pub fn orphans(&self) -> impl Iterator<Item = &Arc<RunGroup>> + '_ {
         self.at_each(&self.orphans)
     }
@@ -1500,10 +1305,6 @@ impl std::ops::Index<usize> for GroupList {
     }
 }
 
-/// What a Session plan can name of the campaign's groups (`Encounters::plan_groups`), worked
-/// out once per read: every file of each id is resolved first, over the campaign's groups and
-/// each claimed file (`claimed`), and only then does `offered` take what the plan may link. So
-/// a filter can never leave one copy of an id that two files claim: it sees resolved values only.
 pub(super) fn plan_offer(
     groups: &[Arc<RunGroup>],
     claimed: &[Arc<RunGroup>],
@@ -1524,9 +1325,6 @@ pub(super) fn plan_offer(
         .collect()
 }
 
-/// What the plan may link of one id's files: a group for any encounter (one that belongs to an
-/// encounter comes with it), or, for an id that two files claim, every file, which the plan
-/// names and acts on none of.
 fn offered(resolved: crate::design::resolved::Resolved<Arc<RunGroup>>) -> Vec<Arc<RunGroup>> {
     use crate::design::resolved::Resolved;
     match resolved {
@@ -1536,11 +1334,6 @@ fn offered(resolved: crate::design::resolved::Resolved<Arc<RunGroup>>) -> Vec<Ar
     }
 }
 
-/// Each file of a campaign group whose id two files claim (a sync conflict's copy,
-/// `Catalogue::claimed`), as a group that names its file and cannot join a fight: its problem is
-/// the catalogue's words for the two files. The plan's offer resolves them beside the campaign's
-/// groups (`plan_offer`), so a line that names one of them names every file (`Resolved::Many`)
-/// and acts on none.
 pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup>> {
     catalogue
         .claimed(&["encounter_group"])
@@ -1562,7 +1355,6 @@ pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup
         .collect()
 }
 
-/// `source` is the note as it was read, for each member's line; without it, faults name no line.
 fn resolve_group(
     entry: &Entry,
     source: Option<&str>,
@@ -1579,7 +1371,6 @@ fn resolve_group(
         Err(error)
             if !unread.is_empty() && error == "This group is empty. Add at least one creature." =>
         {
-            // Keep an all-unread table visible without relaxing save validation.
             let setup: GroupSetup =
                 serde_yaml_ng::from_value(entry.fields.get("splat_encounter_group")?.clone())
                     .ok()?;
@@ -1667,7 +1458,6 @@ fn resolve_group(
     for member in unread {
         let (shown, base) = unread_member_names(&member, Some(catalogue));
         let flag = &member.flag;
-        // A flag read back from a saved run already includes its line.
         let words = match flag.cause() {
             Some(cause) => member_fault(&shown, Some(&base), Some(flag.line), cause),
             None => member_fault(&shown, Some(&base), None, &flag.message),
@@ -1677,8 +1467,6 @@ fn resolve_group(
         unavailable = unavailable.saturating_add(count);
         unavailable_members.push((member.before, count, format!("{shown} (not read)")));
     }
-    // FK5: the member faults say why none can join, and the count line says `0 of N can join`,
-    // so the group adds its own reason only when no member fault shows.
     let problem = members.is_empty().then(|| {
         let mut problems: Vec<String> = warnings.iter().map(|fault| fault.text.clone()).collect();
         if warnings.is_empty() {
@@ -1711,7 +1499,6 @@ fn resolve_group(
     }))
 }
 
-/// A group row's second line: its summary, after a warning when no fight offers it.
 pub(super) fn row_detail(group: &RunGroup) -> String {
     format!(
         "{}{}",
@@ -1724,8 +1511,6 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
     )
 }
 
-/// What the DM saw when opening a menu. Only ledger rows can supply a target for
-/// Duplicate or Delete. A later read cannot give an open menu a different file.
 #[derive(Clone, Debug)]
 pub struct Shown {
     campaign: Uuid,
@@ -1776,20 +1561,13 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until its Undo, a reload of the campaign, or until its id or
-/// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
-/// encounter are removed alike.
 pub(super) struct RemovedNote {
     pub(super) act: splat_campaign::file_batch::FileAct,
-    /// Reusing the note's ID in a different file also ends this result.
     pub(super) id: Uuid,
-    /// A group (`encounter_group`) or an encounter, for its result's words.
     group: bool,
     pub(super) name: String,
 }
 impl RemovedNote {
-    /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
-    /// The file goes only while it holds the text the list read (`file_batch::remove_seen`).
     pub(super) fn remove(campaign: &Campaign, shown: &Shown, kind: &str) -> Result<Self, String> {
         let path = note_path(&campaign.path, &shown.path)?;
         if shown.kind != kind {
@@ -1811,14 +1589,12 @@ impl RemovedNote {
             name: shown.name.clone(),
         })
     }
-    /// `group` or `encounter`, as the result and its Undo name it.
     pub(super) fn noun(&self) -> &'static str {
         if self.group { "group" } else { "encounter" }
     }
 }
 
 impl Encounters {
-    /// The group editor's disk conflict, while it has one.
     pub fn group_disk(&self) -> Option<super::disk::DiskView> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = self.group_draft.as_ref()?;
@@ -1828,8 +1604,6 @@ impl Encounters {
         )
     }
 
-    /// The DM's choice in the group editor's disk conflict: `Keep` overwrites with the draft,
-    /// else the draft goes (with Undo) and the file's text comes back.
     pub fn group_disk_choice(
         &mut self,
         ctx: &StateContext,
@@ -1857,7 +1631,6 @@ impl Encounters {
     }
 }
 
-/// The detail line and its HP warning always describe the same preview.
 pub(super) fn shown_detail(
     entry: &Entry,
     creature: &Creature,
@@ -1872,7 +1645,6 @@ pub(super) fn shown_detail(
     }
 }
 
-/// One presentation for validation errors in the editor and Arrivals.
 pub(super) fn override_error(error: &str) -> String {
     let mut out = String::new();
     let mut number = String::new();
@@ -1906,8 +1678,6 @@ pub(super) fn override_error(error: &str) -> String {
     out
 }
 
-/// `missing` are the loot's table keys that cannot roll, which the row names so that a typo
-/// shows before play.
 pub(super) fn change_words(
     overrides: &Overrides,
     entry: &Entry,
@@ -1951,9 +1721,6 @@ impl ActFault<Refusal> {
 }
 
 impl Encounters {
-    /// Why Save would refuse the open group now, if it would. Checked again only when the
-    /// campaign's read (its revision) or the draft (its own revision) changes: never for a held
-    /// pointer or a scroll (review of PR 299).
     fn group_refusal(&mut self) -> Option<Refusal> {
         let (snapshot, draft) = (self.snapshot.as_ref()?, self.group_draft.as_ref()?);
         #[cfg(any(test, feature = "test-support"))]
@@ -1987,8 +1754,6 @@ impl Encounters {
         let Some(draft) = self.group_draft.as_mut() else {
             return;
         };
-        // G122: one refusal path for the button and the keyboard. The refusal keeps its place
-        // and its tone: a fault the body says in its place is not said again in the footer.
         if self
             .snapshot
             .as_ref()
@@ -1998,7 +1763,6 @@ impl Encounters {
             return;
         }
         let old_name = draft.baseline.as_ref().map(|_| draft.saved_name.clone());
-        // Only a group for any encounter can be linked in a plan.
         let was_linkable = draft.saved_setup.encounter.is_none();
         let path = draft.path.clone();
         match draft.save(active, modules) {
@@ -2032,8 +1796,6 @@ impl Encounters {
                 }
             }
             Err(ActFault::Refused { read, .. }) => {
-                // The footer says the refusal from the draft's check of the page's read
-                // (`refuse_group_save`), so the page takes the read that refused.
                 self.take_refused_read(*read);
                 self.refuse_group_save();
             }
@@ -2041,16 +1803,11 @@ impl Encounters {
         }
     }
 
-    /// Save's check refused the group draft. The refusal is not stored: the footer says it from
-    /// the draft's current check (`group_lines`), so an edit that ends the fault ends the words,
-    /// and an Undo that brings the fault back brings them back (#1210). An older message goes.
     fn refuse_group_save(&mut self) {
         self.start_refused = None;
         self.error = None;
     }
 
-    /// Whether something else still has this group's old name. A link with that name may mean
-    /// the other thing, so a rename leaves it alone.
     fn name_stays_taken(&self, path: &str, old: &str) -> bool {
         self.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot
@@ -2064,15 +1821,12 @@ impl Encounters {
         })
     }
 
-    /// The plan shows again. The group stays where the DM left it.
     fn close_group_in_plan(&mut self) {
         self.group_draft = None;
         self.group_in_plan = false;
         self.message = None;
     }
 
-    /// `Discard` in the group editor: the saved group opens clean, and the discarded draft
-    /// waits for `Undo discard` with its results.
     pub(super) fn discard_group_draft(&mut self, active: &Campaign) -> bool {
         let Some(mut draft) = self.group_draft.take() else {
             return false;
@@ -2085,7 +1839,6 @@ impl Encounters {
             }
         }
         self.discarded_group = Some(draft);
-        // The Session plan's footer shows this store's line (`group_discard_line`).
         self.stamp_kept(super::KeptResult::GroupDiscarded);
         self.discarded = None;
         true
@@ -2105,25 +1858,18 @@ fn draft_member_summary(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         .join(", ")
 }
 
-/// A member keeps its fields through a move, a restart and the first Save, when
-/// the group gets its path.
 fn member_key(member: &MemberDraft) -> String {
     format!("member_{}", member.id.0)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// (frames that asked for the open group's check, checks that ran in `GroupDraft::check`)
     static GROUP_CHECKS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// A new revision for a group draft (`GroupDraft::touch`): larger than every one before it.
 static NEXT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 thread_local! {
-    /// F5: the group revisions issued on this thread. The page and its drafts live on the
-    /// thread that draws them, so another thread's drafts (another app in the same process, as
-    /// the visual suite runs them) never change it.
     static ISSUED_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -2132,15 +1878,10 @@ fn next_revision() -> u64 {
     NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// F5: the count of group revisions issued on this thread so far. Every edit of a group draft
-/// (`touch`), a new draft and an opened one issue a revision on the thread that draws it, so an
-/// unchanged count means that no group of this page changed: a stored edit generation that a
-/// cache reads in constant time. Revisions themselves stay unique across threads.
 pub(super) fn revisions_issued() -> u64 {
     ISSUED_HERE.get()
 }
 
-/// Remove the member at `index`: its data goes with the result to the page's store.
 fn remove_member(draft: &mut GroupDraft, index: usize, snapshot: &Snapshot) {
     let member = draft.setup.members.remove(index);
     let base = member_base(snapshot, &member.creature);
@@ -2152,7 +1893,6 @@ fn remove_member(draft: &mut GroupDraft, index: usize, snapshot: &Snapshot) {
     });
 }
 
-/// How many creatures will arrive, and what they are worth, as the list and the panel say it.
 fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
     let Some(mut entry) = draft
         .text()
@@ -2165,7 +1905,6 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
     resolve_group(&entry, None, snapshot, Uuid::nil()).map_or_else(
         || "XP not known".into(),
         |group| {
-            // When not all can join, the XP is for those who can, and the heading says so.
             if group.unavailable_members.is_empty() {
                 group.xp_label()
             } else if group.joinable_count() == 0 {
@@ -2177,15 +1916,10 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
     )
 }
 
-/// The repair a member fault other than a missing creature offers.
 pub(crate) const EDIT_GROUP: &str = "Edit group";
 
-/// Where a missing creature's package is chosen.
 pub(crate) const PACKAGES_LINK: &str = "Open Campaign packages";
 
-/// The group editor's save-row diagnosis: the cached check's one ranked result (E2), owned and
-/// passed through whole (E4). An empty group says its reason beside Save (`Add a creature
-/// first.`) only while nothing outranks the missing part.
 fn save_row_diagnosis(refusal: Option<&Refusal>, empty: bool) -> design::save_row::Diagnosis<'_> {
     use design::save_row::Diagnosis;
     match refusal {
@@ -2198,10 +1932,6 @@ fn save_row_diagnosis(refusal: Option<&Refusal>, empty: bool) -> design::save_ro
     }
 }
 
-// ------------------------------------------------------------------------------------------------
-// The group editor as plain data, for the GPUI page (`encounters::model`).
-
-/// The group editor, as data.
 pub struct GroupView {
     pub id: Uuid,
     pub name: String,
@@ -2210,18 +1940,13 @@ pub struct GroupView {
     pub save_blocked: Option<String>,
     pub state: crate::design::save_row::SaveWord,
     pub discard: bool,
-    /// `Add a creature first.` beside Save.
     pub empty_reason: Option<&'static str>,
-    /// The words beside Save while its refusal is said in a row or under Belongs to.
     pub elsewhere: Option<&'static str>,
-    /// Default side, Belongs to, the members and the notes.
     pub fields: GroupFields,
-    /// The members' summary under the search, in the narrow layout (`draft_member_summary`).
     pub summary: String,
     pub reading: bool,
 }
 
-/// A change to a group's member from its row.
 #[derive(Clone, Copy, Debug)]
 pub enum MemberAct<'a> {
     Duplicate,
@@ -2230,7 +1955,6 @@ pub enum MemberAct<'a> {
     Count(&'a Result<i64, String>),
 }
 
-/// The edits a view makes to the open group draft.
 pub struct GroupEdit<'a>(&'a mut GroupDraft);
 
 impl GroupEdit<'_> {
@@ -2251,7 +1975,6 @@ impl GroupEdit<'_> {
 }
 
 impl Encounters {
-    /// The group editor's head, save row and body (`group_editor_view`), as data.
     pub fn group_frame(
         &mut self,
         sources: Option<&crate::loot_editor::Sources>,
@@ -2272,7 +1995,6 @@ impl Encounters {
         if self.message.is_some() {
             state = state.just_saved();
         }
-        // Drawn in a session's plan, Back goes to the plan (`group_in_plan_view`).
         let in_plan = self.group_in_plan;
         let head = design::EditorHead::new(design::EditorKind::Group { in_plan }, &*self);
         let (word, back_name) = head.back_words();
@@ -2308,7 +2030,6 @@ impl Encounters {
         })
     }
 
-    /// A press in the group editor's head: Back, Discard or Save. True when it closed.
     pub fn group_head_act(
         &mut self,
         ctx: &StateContext,
@@ -2333,7 +2054,6 @@ impl Encounters {
         }
     }
 
-    /// The open group draft's members, each by its creature's link words and its count.
     pub fn group_members(&self) -> Option<Vec<(String, u64)>> {
         let draft = self.group_draft.as_ref()?;
         Some(
@@ -2346,21 +2066,16 @@ impl Encounters {
         )
     }
 
-    /// Whether a group editor is open, and its draft has changes.
     pub fn group_open(&self) -> Option<bool> {
         self.group_draft.as_ref().map(GroupDraft::dirty)
     }
 
-    /// Change the open group draft.
     pub fn edit_group(&mut self, edit: impl FnOnce(&mut GroupEdit<'_>)) {
         if let Some(draft) = self.group_draft.as_mut() {
             edit(&mut GroupEdit(draft));
         }
     }
 
-    /// The group editor's footer lines (`group_editor_view`'s `then`), for both views: the
-    /// member result, the discard, the copies' separations, newest first by their stores, each
-    /// with its ticket; then Save's reason, a failed separation and the file's warnings.
     pub(super) fn group_lines<'f>(
         &mut self,
         messages: &mut design::outcome::Messages<'f, super::FooterPress>,
@@ -2385,10 +2100,6 @@ impl Encounters {
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
-        // Save's reason: a failed write, else the draft's current check when the editor shows
-        // its fault at no other place (a member row or the reason beside Save already says
-        // theirs). A refusal is never read from a stored message, so it cannot outlive its fault
-        // (#1210). R41: a refusal's words take the refusal's tone; a failed write is an error.
         let reason = match &self.error {
             Some(super::EditorMessage::Failed(words)) => {
                 Some(super::EncounterFault::Failed(words.clone()))
@@ -2414,7 +2125,6 @@ impl Encounters {
         }
     }
 
-    /// The group editor's footer as plain lines, for the GPUI page (`group_lines`).
     pub fn group_footer(
         &mut self,
         frame: &design::outcome::PaneFrame,
@@ -2533,8 +2243,6 @@ mod tests {
                 snapshot,
                 snapshot.templates.first_with_id(fight_id).unwrap(),
             );
-            // A sync replaces the group while its menu is open. The old action must
-            // refuse both before and after the list reads the replacement.
             let file = root.join(&group.path);
             let original = fs::read_to_string(&file).unwrap();
             let new_id = Uuid::new_v4();
@@ -2631,9 +2339,6 @@ mod tests {
         }
     }
 
-    /// Review of PR 339 (1), the encounter twin: a result belongs to its draft's content.
-    /// Discard keeps the encounter draft's replacement result in the store (hidden: the clean
-    /// draft has none), and Undo discard shows it again with its Undo.
     #[test]
     fn undo_discard_brings_back_the_encounter_draft_results() {
         use super::super::{DraftResult, DraftUndo, EditorOwner};
@@ -2643,7 +2348,6 @@ mod tests {
         saved.add(wolf, false);
         saved.save(&active, &[]).unwrap();
         let mut page = editor_with_draft(&active, Draft::open(dir.path(), &saved.path).unwrap());
-        // A replacement as `Use` makes it: its data on the draft, and the mark.
         let draft = page.draft.as_mut().unwrap();
         let roster = draft.setup.roster.clone();
         let mut before = roster.clone();
@@ -2687,9 +2391,6 @@ mod tests {
         );
     }
 
-    /// Review of PR 339 (1): a member result belongs to its draft's content. Remove a member,
-    /// Discard (the saved group opens clean, with the same identity), then Undo discard: the
-    /// member is still removed and its result comes back with its Undo.
     #[test]
     fn undo_discard_brings_back_the_group_member_result() {
         let (dir, active) = temp_campaign(campaign);
@@ -2704,7 +2405,6 @@ mod tests {
             group_draft: Some(GroupDraft::open(dir.path(), &saved.path, None).unwrap()),
             ..Default::default()
         };
-        // Remove as the member list does: the member's data, then the mark.
         let draft = page.group_draft.as_mut().unwrap();
         let member = draft.setup.members.remove(0);
         draft.member_new.push(MemberUndo::Removed {
@@ -2737,9 +2437,6 @@ mod tests {
             page.member_results.get(&owner).is_some(),
             "Undo discard shows the member result again, with its Undo"
         );
-        // Review 2 of PR 347: the result lives while its draft can come back, and ends when it
-        // cannot, through `poll` as the app calls it. Discard again: it is kept. Edit the clean
-        // draft: Undo discard expires, and the result ends. Repeated, no entry builds up.
         let ctx = StateContext::new();
         let campaigns = crate::campaigns::Campaigns::default();
         for _ in 0..2 {
@@ -2775,7 +2472,6 @@ mod tests {
             page.group_draft = Some(reopened);
         }
 
-        // Two Adds can arrive before the next footer. Each member keeps its own Undo.
         page.snapshot = Some(Snapshot::load(&active, &[]).unwrap());
         let before = page.group_draft.as_ref().unwrap().setup.clone();
         for id in [goblin, wolf] {
@@ -2793,7 +2489,6 @@ mod tests {
         page.undo_member(tickets.pop().unwrap());
         assert_eq!(page.group_draft.as_ref().unwrap().setup, before);
 
-        // Two removals, then two repairs. Undo of the first leaves the second intact.
         let group = page.group_draft.as_mut().unwrap();
         group.setup.members[0].count = 3;
         group.setup.members[0]
@@ -2850,9 +2545,6 @@ mod tests {
         );
     }
 
-    /// Round 28 (K3 review): a member's key is its identity in the draft. A move keeps each key
-    /// with its member, two members never share one, and the identity is not part of what a
-    /// member is: the draft still equals its saved form, and a member read again equals it.
     #[test]
     fn a_member_keys_its_form_by_its_identity_not_its_place() {
         let mut draft = GroupDraft::new();
@@ -2872,7 +2564,6 @@ mod tests {
             keys[1],
             "B keeps its key"
         );
-        // Not a saved part of a member: the same words compare equal.
         let read: GroupSetup =
             serde_yaml_ng::from_value(serde_yaml_ng::to_value(&draft.setup).unwrap()).unwrap();
         assert_eq!(read, draft.setup);
@@ -2906,13 +2597,11 @@ mod tests {
         let ctx = StateContext::new();
         encounters.save_group_draft(&ctx, &active, &[]);
         assert_eq!(footer(&mut encounters), ["Enter a group name."]);
-        // #1210: the footer reads the draft's current check, so a name ends the refusal.
         encounters.edit_group(|group| group.name("Scouts"));
         assert_eq!(footer(&mut encounters), Vec::<String>::new());
         encounters.edit_group(|group| group.name(""));
         assert_eq!(footer(&mut encounters), ["Enter a group name."]);
         encounters.edit_group(|group| group.name("Scouts"));
-        // Even identical members keep separate commands across a move and removal.
         let first = encounters.group_frame(None).unwrap().fields.members[0].target;
         encounters.member_act(first, MemberAct::Duplicate);
         let second = encounters.group_frame(None).unwrap().fields.members[1].target;
@@ -2925,8 +2614,6 @@ mod tests {
         assert_eq!(encounters.group_members().unwrap()[0].1, 1);
         encounters.member_act(second, MemberAct::Remove);
         assert!(encounters.group_members().unwrap().is_empty());
-        // The new fault's reason is beside Save (`Add a creature first.`), so the footer does
-        // not say it again (G122: one place for each refusal).
         assert_eq!(footer(&mut encounters), Vec::<String>::new());
     }
 
@@ -2939,14 +2626,10 @@ mod tests {
         group.save(&active, &[]).unwrap();
         let path = note_path(dir.path(), &group.path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        // The list's read: the revision the DM sees and removes.
         let snapshot = Snapshot::load(&active, &[]).unwrap();
         let group_shown = Shown::group(&snapshot, snapshot.groups.by_id(group.id).unwrap());
-        // A group is not an encounter, so an encounter's Remove leaves it.
         assert!(RemovedNote::remove(&active, &group_shown, "encounter").is_err());
         assert!(path.exists());
-        // A sync after the list's read: Remove refuses and the synced words stay, although a
-        // read at the click would hold the same bytes as the file (#1007, R1).
         let synced = text.replace("Scout", "Scout and a synced line");
         fs::write(&path, &synced).unwrap();
         assert_eq!(
@@ -2963,7 +2646,6 @@ mod tests {
         assert!(removed.act.undo().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "A new note");
 
-        // An encounter is removed and comes back the same way (T12.12).
         let mut fight = Draft::new();
         fight.name = "Fight with Scout".into();
         fight.add(id, false);
@@ -2983,7 +2665,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&fight_path).unwrap(), fight_text);
     }
 
-    /// The draft closes on save, so that the plan shows again with its new link.
     #[test]
     fn a_group_saved_from_the_plan_goes_back_to_it_and_a_rename_follows() {
         let (_dir, campaign, scout) = with_scout();
@@ -3099,7 +2780,6 @@ mod tests {
         draft.name = "Patrol".into();
         draft.add(scout);
         draft.save(&campaign, &[]).unwrap();
-        // Older files can share a name. Nothing saved through the app can.
         encounter_at(dir.path(), "Patrol encounter.md", "Patrol");
         let ctx = StateContext::new();
         let mut encounters = Encounters {
@@ -3126,7 +2806,6 @@ mod tests {
         let error = second.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("Another group"), "{error}");
         assert!(!dir.path().join(&second.path).exists());
-        // A group keeps its own name through an edit.
         first.notes.loaded("New words.");
         first.save(&campaign, &[]).unwrap();
         encounter(dir.path(), "Ford");
@@ -3159,16 +2838,12 @@ mod tests {
         };
         let offered = encounters.plan_groups();
         assert!(matches!(offered.as_slice(), [group] if group.encounter.is_none()));
-        // Layout 11c A2a: the plan's lists are kept by the snapshot's and the saved runs'
-        // revisions: two frames with no change share one list, copied once.
         let _ = encounters.plan_kept();
         let _ = encounters.plan_kept();
         assert_eq!(
             encounters.plan_kept_builds, 1,
             "a quiet frame copies no plan list"
         );
-        // Review of PR 804 (a cache proof changes content): each input of the kept lists, alone.
-        // The snapshot: the free group renamed on disk, with the same count, read again.
         free.name = "Wolf Pack".into();
         free.save(&campaign, &[]).unwrap();
         encounters.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
@@ -3181,7 +2856,6 @@ mod tests {
             ["Wolf Pack"],
             "a group renamed on disk is listed by its new name"
         );
-        // The saved runs: Bridge's unfinished run, listed with the snapshot's revision kept.
         let run = crate::encounter_run::SavedRunInfo {
             id: Some(Uuid::new_v4()),
             source: bridge,
@@ -3208,9 +2882,6 @@ mod tests {
                 .any(|fight| fight.name == "Bridge" && fight.saved.is_some()),
             "a run saved for a fight is listed with it"
         );
-        // Issue #1041: a rebuild looks each fight's run up in the index of the run read, so it
-        // walks each run row at most once, not once for each fight. The newest run is the first
-        // row, and it is the last fight's.
         let snapshot = encounters.snapshot.as_mut().unwrap();
         let mut runs = Vec::new();
         for n in 0..200 {
@@ -3280,8 +2951,6 @@ mod tests {
     fn an_encounter_draft_left_open_does_not_hide_a_plan_groups_undo() {
         let mut encounters = Encounters::default();
         encounters.new_group_in_plan();
-        // B4, E1: a new group is refused over an unsaved encounter, so the encounter draft is
-        // opened after the group; what is tested is the Undo with both open.
         encounters.draft = Some(Draft::new());
         encounters.active = Some(campaign(std::path::Path::new("arena")));
         let ticket = discard_in_plan(&mut encounters);
@@ -3290,15 +2959,12 @@ mod tests {
         assert!(encounters.group_open_in_plan());
     }
 
-    /// A plan group's discard as the page's kept store holds it, and the ticket of its line
-    /// (`group_discard_line`), as the Session plan's footer gets it.
     fn discard_in_plan(encounters: &mut Encounters) -> design::results::Ticket {
         encounters.discarded_group = encounters.group_draft.take();
         encounters.stamp_kept(super::super::KeptResult::GroupDiscarded);
         discard_ticket(encounters)
     }
 
-    /// The ticket of the line of the discard the page's store holds now.
     fn discard_ticket(encounters: &Encounters) -> design::results::Ticket {
         let root = encounters.active.as_ref().unwrap().path.clone();
         encounters
@@ -3324,9 +2990,6 @@ mod tests {
         encounters.undo_group_discard_in_plan(ticket);
         assert!(encounters.group_open_in_plan());
         assert_eq!(encounters.group_draft.as_ref().unwrap().name, "Ash Pack");
-        // M0244: the plan's Undo acts by its line's ticket. A line of the first discard
-        // pressed after its Undo and a second discard reaches nothing; the second discard's
-        // line brings the draft back.
         let first = discard_in_plan(&mut encounters);
         let first_again = discard_ticket(&encounters);
         encounters.undo_group_discard_in_plan(first);
@@ -3348,8 +3011,6 @@ mod tests {
         encounters.new_group_in_plan();
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.group_open_in_plan());
-        // Save's refusal from its own read: the reason beside Save says it, and no failure is
-        // stored (the group's refusal is not a message, #1210).
         assert_eq!(encounters.error_text(), None);
         assert_eq!(
             encounters
@@ -3407,9 +3068,6 @@ mod tests {
         );
         assert!(matches!(group.members.as_slice(), [member] if member.entry.id == scout));
         assert!(group.summary().contains("2 of 10 can join"));
-        // FB2: the summary names the row, its line and the cause; the example is the editor's.
-        // FA1, FC5: an unread row and a missing creature in one group take the one form, which
-        // the list, the plan and Arrivals all draw from these warnings.
         assert_eq!(
             group
                 .warnings
@@ -3437,8 +3095,6 @@ mod tests {
             )],
             "the editor keeps the example, position and count of the rejected row"
         );
-        // Contract F: a member link that names no creature is found by its kind, not its words.
-        // A plain fault with the old words on that row is a row fault like any other.
         use splat::content::layout::{Flag, FlagKind};
         let mut flags = draft.flags.clone();
         for flag in &mut flags {
@@ -3481,7 +3137,6 @@ mod tests {
             .iter()
             .find(|group| group.name == "Broken row")
             .expect("a group with only unread members stays visible");
-        // iter-23 FH3: nobody can join, so the summary ends at the count.
         assert!(
             group.summary().ends_with("0 of 7 can join"),
             "{}",
@@ -3520,8 +3175,6 @@ mod tests {
         assert!(group.xp_unknown.is_empty());
         assert_eq!(group.side, "rivals");
 
-        // A group brings a side per member. The roster keeps its own decision when
-        // another group names that side. Neither copy changes the reusable group.
         draft.setup.sides.set("rivals", false);
         draft.setup.members[1]
             .overrides
@@ -3542,8 +3195,6 @@ mod tests {
             .xp
         };
         assert_eq!(xp(&page), 50, "only the watch fights the party");
-        // A duplicate can be away in its own Remove result when Undo takes out
-        // the group that first declared its side.
         use super::super::model::RosterAct;
         let added = page
             .draft
@@ -3776,9 +3427,6 @@ mod tests {
         }
         fs::remove_file(&unreadable).unwrap();
 
-        // F5 (B3b): the edit generation that keys the owned-group check counts this thread's
-        // group revisions only; a group draft made and edited on another thread (another app
-        // in the same process) leaves it as it was.
         let before = revisions_issued();
         std::thread::spawn(|| {
             let mut other = GroupDraft::new();
@@ -3794,9 +3442,6 @@ mod tests {
         GroupDraft::new().touch();
         assert!(revisions_issued() > before, "this thread's do");
 
-        // E3: the origin is the group's own fact. A saved group whose file is lost, whose
-        // lost file the DM accepted (the comparison text goes, as `disk_choice` does), and
-        // whose write then fails, is still a saved group: emptied, it says `Invalid`.
         let mut saved = GroupDraft::open(&campaign.path, &other.path, Some(&snapshot)).unwrap();
         fs::remove_file(dir.path().join(&saved.path)).unwrap();
         saved.baseline = None;
@@ -3858,7 +3503,6 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("Weak scout"))
         );
-        // iter-22-B FT1: the check that finds each fault decides its kind, and so its tone.
         let kinds: Vec<_> = group
             .warnings
             .iter()
@@ -3883,7 +3527,6 @@ mod tests {
             "Allies"
         );
 
-        // The same invalid member that Arrivals leaves behind stops the editor's Save.
         let mut draft = GroupDraft::open(dir.path(), "Patrol.md", Some(&snapshot)).unwrap();
         let refusal = draft.check(&snapshot, Some(draft.id)).unwrap_err();
         let invalid = draft.setup.members[2].id.0;
@@ -3901,7 +3544,6 @@ mod tests {
 
         assert_eq!(group.member_summary(), "Will add: 1 × Scout");
         assert_eq!(group.xp_label(), "XP 50");
-        // iter-23 FC3: the heading's XP is for the one who can join, and it says so.
         assert_eq!(
             members_heading(&draft, &snapshot),
             format!("1 can join · {}", group.xp_label())
@@ -3922,7 +3564,6 @@ mod tests {
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let problem = snapshot.groups[0].problem.clone().unwrap();
         assert!(!problem.contains(&id.to_string()), "{problem}");
-        // FA1: the one member-fault form, with the member's line in the note.
         assert!(
             problem
                 .starts_with("Unknown creature · line\u{a0}13: Not in this campaign’s packages."),
@@ -4028,8 +3669,6 @@ mod tests {
         assert_eq!(snapshot.groups[0].encounter_name, None);
 
         use view::{BelongsDetail, GroupAt};
-        // Review 1115 (4): Belongs to's rows tell apart two encounters of one name in two
-        // folders by their paths, and the open encounter's draft renamed to another's name.
         let north = encounter_at(dir.path(), "North/Ambush.md", "Ambush");
         let south = encounter_at(dir.path(), "South/Ambush.md", "Ambush");
         let mut encounters = Encounters {
@@ -4073,7 +3712,6 @@ mod tests {
                 assert_eq!(rows.last().map(|row| row.id), Some(arena));
             }
         }
-        // A new encounter, never saved, of that name says so.
         let mut new = super::super::Draft::new();
         new.name = "Ambush".into();
         let new_id = new.id;
@@ -4085,9 +3723,6 @@ mod tests {
             found.last().map(|row| (row.id, row.detail.clone())),
             Some((new_id, Some(BelongsDetail::Unsaved)))
         );
-        // Move to is each card's own Belongs to picker: a card lists no encounters, so a frame
-        // of the open encounter's cards walks none, at 5,000 encounters as at 10,000, and a
-        // page of Belongs to's rows reads only that page.
         let ctx = StateContext::new();
         let mut open = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
         open.groups = vec![
@@ -4157,19 +3792,14 @@ mod tests {
             snapshot.issues
         );
 
-        // The editor will not write the same broken reference again, and says what to do.
         let mut reopened = GroupDraft::open(dir.path(), &draft.path, Some(&snapshot)).unwrap();
         reopened.name = "Renamed".into();
         let error = reopened.save(&campaign, &[]).unwrap_err().into_text();
         assert_eq!(error, GONE_ENCOUNTER);
-        // G122: one message, under Belongs to, says the cause and the repair; the footer does
-        // not say the refusal again.
         assert_eq!(
             reopened.check(&snapshot, None),
             Err(Refusal::missing(GONE_ENCOUNTER, RefusalPlace::BelongsTo))
         );
-        // The keyboard's Save goes the same way as the blocked button: the footer stays empty,
-        // and the next edit keeps it so.
         let ctx = StateContext::new();
         let mut encounters = Encounters {
             snapshot: Some(snapshot),
@@ -4204,7 +3834,6 @@ mod tests {
         assert!(text.contains("[[Arena]]"), "{text}");
     }
 
-    /// A new encounter with one new group of one scout.
     fn encounter_with_a_group(scout: Uuid) -> Draft {
         let mut draft = Draft::new();
         draft.name = "Arena".into();
@@ -4277,7 +3906,6 @@ mod tests {
                 );
             }
             assert_eq!(folders_walked(), before.0, "no folder read on later frames");
-            // Each card looks up its own Belongs to row and its member links.
             assert!(rows_walked() - before.1 <= 3 * waves);
             assert!(READABLE_VISITS.get() - before.2 < 3 * 100 * waves);
         }
@@ -4381,8 +4009,6 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), original);
         assert_eq!(fs::read(&copy).unwrap(), original);
 
-        // The original has gone. A different group now has its path. Even a stale
-        // Overwrite press cannot adopt that group's bytes as a deletion baseline.
         fs::remove_file(copy).unwrap();
         let id = draft.groups[0].id;
         let replacement = String::from_utf8(original)
@@ -4491,7 +4117,6 @@ mod tests {
         let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("needs a name of its own"), "{error}");
         assert!(!dir.path().join(&draft.path).exists(), "nothing is written");
-        // Nor can one take the name of the encounter saved with it.
         draft.name = "Ford".into();
         draft.groups = vec![group("ford")];
         let error = draft.save(&campaign, &[]).unwrap_err().into_text();
@@ -4505,7 +4130,6 @@ mod tests {
             "a link to Élan would name both the fight and the group"
         );
         draft.name = "Ford".into();
-        // Two that belong to the encounter can share one.
         let own = |name: &str| {
             let mut group = GroupDraft::for_encounter(draft.id);
             group.name = name.into();
@@ -4515,7 +4139,6 @@ mod tests {
         let both = vec![own("Rivals"), own("Rivals")];
         draft.groups = both;
         draft.save(&campaign, &[]).unwrap();
-        // When the destinations coincide, skip paths held by this batch and by files on disk.
         let file = dir.path().join("Campaign.md");
         let text = fs::read_to_string(&file).unwrap();
         fs::write(
@@ -4541,7 +4164,6 @@ mod tests {
         assert_eq!(fight.groups[0].path, "Encounters/Bridge 3.md");
         assert_eq!(fs::read_to_string(taken).unwrap(), "Keep this note.");
 
-        // A broken group destination can be repaired without losing the unsaved group.
         fs::write(
             &file,
             fs::read_to_string(&file)
@@ -4598,7 +4220,6 @@ mod tests {
         let mut draft = encounter_with_a_group(scout);
         draft.save(&campaign, &[]).unwrap();
         let note = dir.path().join(&draft.path);
-        // A form the app would not write, so a rewrite of the note would show.
         let by_hand = format!("{}\nKept by hand.\n", fs::read_to_string(&note).unwrap());
         fs::write(&note, &by_hand).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
@@ -4614,8 +4235,6 @@ mod tests {
             GroupDraft::open(dir.path(), draft.groups[0].path(), Some(&snapshot)).unwrap();
         assert_eq!(reopened.setup.members[0].count, 2);
 
-        // The picker can remove a file while its link lives only in this group's
-        // draft. A later discard must never leave a saved link to a removed file.
         let group = &draft.groups[0];
         let (owner, id) = (group.results_key(), group.id);
         let group_path = dir.path().join(group.path());
@@ -4694,8 +4313,6 @@ mod tests {
             saved_name
         );
 
-        // A sync replacement between showing the comparison and pressing Reload
-        // must not replace the draft with another group's data.
         let group = &mut draft.groups[0];
         let replacement = external.replace(&group.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&note, &replacement).unwrap();
@@ -4704,7 +4321,6 @@ mod tests {
         assert!(!group.has_disk_change());
         fs::write(&note, &external).unwrap();
 
-        // The group moved as well. Its comparison and its Add target follow the same file.
         draft.add_to = Some(draft.groups[0].path.clone());
         draft.focus_group = draft.add_to.clone();
         let moved = dir.path().join("Moved.md");
@@ -4716,16 +4332,12 @@ mod tests {
         assert_eq!(draft.focus_group, draft.add_to);
         assert_eq!(fs::read_to_string(&note).unwrap(), external);
 
-        // FF7 (Astra review of PR 259): the group's file goes. `Remove group and lose draft`
-        // takes it out of this encounter's draft; an unrelated edit stays through Undo remove,
-        // which puts the group back with its draft. Nothing is written.
         fs::remove_file(&note).unwrap();
         draft.groups[0].recovery = Default::default();
         assert!(draft.save(&campaign, &[]).is_err());
         assert!(draft.groups[0].file_gone());
         draft.groups_read = true;
         let mut editor = loaded_editor(&campaign, draft);
-        // Through the model the GPUI page draws: the conflict, the choice, the editor's footer.
         let ctx = StateContext::new();
         let view = editor.encounter_disk().expect("the gone group's conflict");
         assert_eq!(view.lose, "Remove group and lose draft");
@@ -4760,11 +4372,6 @@ mod tests {
         assert!(!note.exists(), "nothing was written");
     }
 
-    /// Review 2 of PR 347 (P2-2): an encounter's group changes outside Splat while it has a member
-    /// result, and another group of the encounter has its own. `Use disk version` reads the
-    /// group again (`*self = GroupDraft::open(…)`): its old result ends at the next `poll`; the
-    /// other group's result stays. Twenty rounds leave no entry behind: the store holds the kept
-    /// group's one result and nothing else.
     #[test]
     fn a_group_read_again_from_disk_ends_its_old_member_result() {
         let (dir, campaign, scout) = with_scout();
@@ -4784,7 +4391,6 @@ mod tests {
                 .any(|shown| shown.value().owner.draft == draft)
         };
         for round in 0..20 {
-            // Each group removes a member, as the member list does: the data, then the mark.
             let draft = page.draft.as_mut().unwrap();
             for group in &mut draft.groups {
                 if group.setup.members.is_empty() {
@@ -4802,8 +4408,6 @@ mod tests {
             page.record_member_results();
             page.poll(&ctx, &campaigns);
             assert!(has(&page, gone) && has(&page, kept), "both recorded");
-            // The group's file changes outside Splat: Save refuses, and the conflict offers
-            // `Use disk version`.
             let outside = format!(
                 "{}\nFrom outside, round {round}.\n",
                 fs::read_to_string(&note).unwrap()
@@ -4886,7 +4490,6 @@ mod tests {
                 .unwrap()
                 .contains("My plan")
         );
-        // Reload must still read a group before it replaces the open draft.
         group.notes.loaded("A later plan");
         assert!(group.save(&campaign, &[]).is_err());
         let path = group.path.clone();
@@ -4924,13 +4527,10 @@ mod tests {
         assert_eq!(draft.setup.roster.len(), 1);
         assert_eq!(draft.groups[0].setup.members[0].count, 2);
 
-        // A group that is gone cannot take a creature, and the creature is not lost.
         draft.groups.clear();
         draft.add_chosen(scout, false);
         assert_eq!(draft.setup.roster.len(), 2);
 
-        // A finder Add has its own Undo. Moving the row and adding a different
-        // creature leave the increase reversible on its original row alone.
         let more = |draft: &mut Draft| {
             draft.add_participant(scout, "Scout", false, None, AddAs::More(None));
         };

@@ -1,4 +1,5 @@
-//! The selected object. Actions use the same ListAction and guards as keyboard commands.
+//! The reader for the selected row of the list.
+
 use super::*;
 use splat_encounters_ui::encounters::model::Preview;
 
@@ -224,8 +225,6 @@ pub(super) fn pane(
                         rewards.map(|rewards| (session.as_str(), rewards, &row.target)),
                         cx,
                     ));
-                    // Keep the recap and Continue in place. Rewards must be
-                    // reachable without walking the entire combat log.
                     body = body.child(kit::group_heading("Combat log", 0, false));
                     for line in &read.log {
                         body = body.child(reason(line.clone()));
@@ -254,7 +253,6 @@ pub(super) fn pane(
     pane.child(body.child(kit::gap(L)))
 }
 
-/// Show three links. Build the rest of the controls only when the menu opens.
 fn plan_links(plans: &Arc<[(String, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> Div {
     let visit: kit::OnSelect<uuid::Uuid> =
         Rc::new(cx.listener(|root: &mut SplatRoot, id: &uuid::Uuid, _, cx| {
@@ -314,7 +312,6 @@ fn more(path: &str, name: &str, items: Vec<RowItem>, cx: &mut Context<SplatRoot>
     )
 }
 
-/// Give each side a column when the pane has room.
 fn preparation(
     preview: &Preview,
     scroll: &gpui::ScrollHandle,
@@ -468,8 +465,6 @@ fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
             block = block.child(kit::Message::new(fault.tone, fault.words.clone()).small());
             continue;
         }
-        // The list fits a fault's single repair beside its words, as a framed button
-        // (`BodyMessage::row_repair`); it wraps under them only when the line has no room.
         block = block.child(
             kit::flex_row()
                 .mt(XS)
@@ -499,7 +494,6 @@ fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
     block
 }
 
-/// An ended fight read in place (`list::history_summary`).
 fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<SplatRoot>) -> Div {
     let c = colors();
     let key = row.path.to_string_lossy().to_string();

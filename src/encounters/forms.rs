@@ -1,11 +1,10 @@
-//! The encounter editor's other views as plain data and acts, for the GPUI page: the creature pane that `Make it yours` opens, a missing row's
-//! replacement picker, the search's `Choose for this campaign` lines, and the narrow layout's tabs (`replace_missing`).
+//! The creature pane beside the roster, and a missing row’s replacement.
+
 #![warn(deprecated)]
 use super::*;
 use crate::state_context::StateContext;
 use model::ResultRow;
 
-/// The creature open beside the roster (`creature_pane`), as data.
 pub struct CreatureView {
     pub path: String,
     pub name: String,
@@ -15,35 +14,20 @@ pub struct CreatureView {
     pub cr: String,
     pub body: String,
     pub dirty: bool,
-    /// A creature the DM makes up: no file yet, and its first Save adds it to the roster.
     pub new: bool,
-    /// A draft of a campaign copy of this package creature: no file yet, and its Save makes
-    /// the copy and puts it in its row.
     pub copy_of: Option<(String, CopyTarget<usize>)>,
-    /// What the name does to links before Save, when another entry has it
-    /// (`copy_dialog::name_taken_warning`).
     pub name_warning: Option<String>,
-    /// The save row's word (`DraftState`): its icon, words and colour.
     pub state: crate::design::save_row::SaveWord,
-    /// Why Save waits (`Nothing to save` while unchanged).
     pub save_blocked: Option<String>,
-    /// Whether to use the primary weight when this pane owns Save.
     pub save_primary: bool,
-    /// `Discard creature changes` shows.
     pub discard: bool,
-    /// The last Save failed: the save row says `Not saved` and the footer says why.
     pub error: Option<String>,
-    /// Hit points take the keyboard (the pane just opened); asking ends it.
     pub focus_hp: bool,
-    /// The name takes the keyboard (a made-up creature's pane just opened); asking ends it.
     pub focus_name: bool,
-    /// The CR takes the keyboard (a roster row's `Set CR` opened the pane); asking ends it.
     pub focus_cr: bool,
-    /// The creature's file changed on disk: the conflict shows in the pane's place.
     pub disk: Option<disk::DiskView>,
 }
 
-/// A creature pane's field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureField {
     Name,
@@ -54,27 +38,19 @@ pub enum CreatureField {
     Body,
 }
 
-/// A press in the creature pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureAct {
     Save,
-    /// The copy's original row is gone. Keep editing and add a fresh row at Save.
     UseNewRow,
-    /// `Done`, or `Discard creature changes`: the pane closes and its changes go.
     Close,
 }
 
-/// Which pane the narrow encounter or group editor shows (`EditorPane`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NarrowPane {
-    /// The roster, or a group's members.
     Roster,
-    /// Add participants, Add creatures, or the open creature.
     Add,
 }
 
-/// A search with no match as typed: a creature in a package the campaign does not use, with
-/// `Choose for this campaign` (the package and entry `use_package_entry` takes).
 pub struct UnusedCreature {
     pub name: String,
     pub package: Uuid,
@@ -83,9 +59,6 @@ pub struct UnusedCreature {
 }
 
 impl Draft {
-    /// `Use` in a missing row's replacement picker: the row (and with `all` every row of the
-    /// same missing creature) takes `creature`, keeping its old name as its changed name, with a
-    /// result whose Undo gives the rows back.
     pub(super) fn replace_missing(
         &mut self,
         selected: usize,
@@ -117,7 +90,6 @@ impl Draft {
 }
 
 impl Encounters {
-    /// The creature pane, while a creature is open beside the roster.
     pub fn creature_view(&mut self) -> Option<CreatureView> {
         let editor = self.creature.as_mut()?;
         let focus = editor.focus.take();
@@ -129,7 +101,6 @@ impl Encounters {
             (copy.from.clone(), target)
         });
         let new = editor.origin == design::save_row::DraftOrigin::New && copy_of.is_none();
-        // A campaign copy takes precedence over its source. Other matches are a choice.
         let name_warning = self.snapshot.as_ref().and_then(|snapshot| {
             let own = (editor.origin == design::save_row::DraftOrigin::Saved)
                 .then(|| editor.saved.name.trim().to_lowercase());
@@ -146,7 +117,6 @@ impl Encounters {
             ("creature", &editor.fields.name),
         );
         let dirty = editor.dirty();
-        // Only the form that owns the shortcut can use the primary weight.
         let mut state = design::DraftState::new(
             editor.origin,
             if dirty {
@@ -187,12 +157,10 @@ impl Encounters {
         })
     }
 
-    /// Whether a creature is open beside the roster.
     pub fn creature_open(&self) -> bool {
         self.creature.is_some()
     }
 
-    /// One field of the open creature, as typed.
     pub fn edit_creature(&mut self, field: CreatureField, words: &str) {
         let Some(editor) = self.creature.as_mut() else {
             return;
@@ -211,8 +179,6 @@ impl Encounters {
         }
     }
 
-    /// A press in the creature pane: Save writes it (a refusal stays in its footer), Close
-    /// closes it (`after_panes`).
     pub fn creature_act(&mut self, act: CreatureAct, active: &Campaign, modules: &[Module]) {
         match act {
             CreatureAct::Save => self.save_creature(active, modules),
@@ -234,9 +200,6 @@ impl Encounters {
         }
     }
 
-    /// The DM's choice in the creature's disk conflict (`creature_pane`): `Keep` takes the
-    /// file's place and text as the baseline, so the next Save overwrites it; else the pane
-    /// closes and its changes go.
     pub fn creature_disk_choice(&mut self, choice: crate::design::DraftChoice) {
         let Some(editor) = self.creature.as_mut() else {
             return;
@@ -252,7 +215,6 @@ impl Encounters {
         }
     }
 
-    /// The pane the narrow editor shows.
     pub fn narrow_pane(&self) -> NarrowPane {
         match self.editor_pane {
             EditorPane::Roster => NarrowPane::Roster,
@@ -260,7 +222,6 @@ impl Encounters {
         }
     }
 
-    /// A tab of the narrow editor.
     pub fn show_narrow_pane(&mut self, pane: NarrowPane) {
         self.editor_pane = match pane {
             NarrowPane::Roster => EditorPane::Roster,
@@ -268,7 +229,6 @@ impl Encounters {
         };
     }
 
-    /// A page of replacement creatures, the first index shown and the full match count.
     pub fn replacement_rows(
         &mut self,
         query: &str,
@@ -300,7 +260,6 @@ impl Encounters {
         (page, start, all.len())
     }
 
-    /// How many roster rows name the same missing creature as the row `key`.
     pub fn missing_rows(&self, key: &str) -> usize {
         let Some(draft) = self.draft.as_ref() else {
             return 0;
@@ -317,7 +276,6 @@ impl Encounters {
             .count()
     }
 
-    /// `Use` in a missing row's replacement picker (`roster`).
     pub fn replace_row(&mut self, key: &str, creature: Uuid, all: bool) {
         let Encounters {
             snapshot,
@@ -336,9 +294,6 @@ impl Encounters {
         *expanded = None;
     }
 
-    /// The search's lines for creatures in packages this campaign does not use, while no
-    /// creature matches as typed (`creature_search_with_summary`). Kept by the link index for
-    /// the words.
     pub fn unused_creatures(&self, ctx: &StateContext) -> Vec<UnusedCreature> {
         let Some(ranked) = self.search_ranked.as_ref() else {
             return Vec::new();
@@ -350,7 +305,6 @@ impl Encounters {
             return Vec::new();
         };
         let query = self.search.to_lowercase();
-        // A copied note's duplicates are said first, and nothing more (`duplicate_creature_results`).
         if hidden_duplicates(&index, &query) {
             return Vec::new();
         }
@@ -368,7 +322,6 @@ impl Encounters {
     }
 }
 
-/// All selections write the same campaign document, so its last write owns Undo.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ChoiceOwner {
     root: std::path::PathBuf,
@@ -473,14 +426,9 @@ impl Encounters {
     }
 }
 
-/// A copied note the creature search finds (`duplicate_creature_results`, M0178): the fault's
-/// words, then each file's repair with what it leaves as its help line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DuplicateRepair {
-    /// `These two files claim to be the same note.` (or `entry`).
     pub warning: String,
-    /// Each file: its path in the campaign, its repair (`Make Rook copy.md a separate note`),
-    /// and what the repair leaves the encounters that use it with.
     pub files: Vec<(
         crate::content_workspace::DuplicateCopy,
         String,
@@ -489,9 +437,6 @@ pub struct DuplicateRepair {
 }
 
 impl Encounters {
-    /// The search's repairs of copied notes: each creature or fighting World note whose name
-    /// holds the search's words and that another file claims too, once per identity. The
-    /// search says these first; while there are any, it does not say `No creatures match`.
     pub fn duplicate_repairs(&self, ctx: &StateContext) -> Vec<DuplicateRepair> {
         let Some(index) = ctx.get(crate::requests::LINK_INDEX) else {
             return Vec::new();
@@ -562,10 +507,6 @@ impl Encounters {
         repairs
     }
 
-    /// A copied note's repair pressed in the search: the file at `path` gets an identity of
-    /// its own. The separation goes in the page's store, newest, with its Undo (the editors'
-    /// footers show it); a failure is the reason, and the last separation stays. The shell
-    /// reads the campaign again.
     pub fn separate_copy(
         &mut self,
         ctx: &StateContext,
@@ -573,7 +514,6 @@ impl Encounters {
         copy: &crate::content_workspace::DuplicateCopy,
     ) {
         let path = copy.path();
-        // The app's one store of world texts: an open reader's unsaved words go with the write.
         match crate::world::new_identity(&self.world_texts, active, copy) {
             Ok((change, note)) => {
                 note_identity_changed(ctx);
@@ -598,8 +538,6 @@ impl Encounters {
     }
 }
 
-/// Whether the search's words find a creature note with a twin file (the search's repair
-/// messages, `duplicate_creature_results`).
 fn hidden_duplicates(index: &crate::lookup::ContentIndex, query: &str) -> bool {
     index.campaign.is_some()
         && index.items.iter().any(|item| {

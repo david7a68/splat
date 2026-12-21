@@ -1,9 +1,6 @@
-//! What the Encounters page shows where: what is in play, what is ready, and what has happened.
-//! An encounter with an unfinished run leaves Ready until it ends, and one with an ended run is
-//! retired: it leaves Ready and stays reachable from its runs in History. Keep in Ready
-//! (`repeatable`) keeps it in Ready through both.
-//! Nothing is written to the encounter note. The story's sessions come from the timeline.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+//! What the list shows where: in play, ready and played.
+
+#![warn(deprecated)]
 use crate::{
     encounter_run::{SavedRunInfo, Standing},
     timeline::{RunEvents, SessionLink},
@@ -15,25 +12,19 @@ pub use splat_session_records::encounters::{Roster, Template, Templates};
 
 pub(super) struct ReadyRow<'a> {
     pub template: &'a Template,
-    /// A run of it has not ended, so Start fight is blocked in Ready.
     pub unfinished_run: bool,
 }
 
 pub(super) struct PastRun<'a> {
     pub run: &'a SavedRunInfo,
-    /// The encounter to run again or edit, if it is still there.
     pub template: Option<&'a Template>,
 }
 
-/// Ended runs under one heading.
 pub(super) struct PastSession<'a> {
     pub label: &'a str,
     pub runs: Rows<PastRun<'a>>,
 }
 
-/// Rows of the ledger as `arrange` made them (issue #1048). Only `arrange` adds to them, and
-/// their one walk counts each row (`walks::rows_walked`): a search of them for each row of
-/// another list shows in the count.
 pub(super) struct Rows<T>(Vec<T>);
 
 impl<T> Default for Rows<T> {
@@ -51,7 +42,6 @@ impl<T> Rows<T> {
         self.0.is_empty()
     }
 
-    /// Each row, in order: a walk, and each row it passes is counted.
     pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         self.0
             .iter()
@@ -77,7 +67,6 @@ impl<'r, T> IntoIterator for &'r Rows<T> {
     }
 }
 
-/// One row by its place: no walk.
 impl<T> std::ops::Index<usize> for Rows<T> {
     type Output = T;
     fn index(&self, at: usize) -> &T {
@@ -87,22 +76,14 @@ impl<T> std::ops::Index<usize> for Rows<T> {
 
 #[derive(Default)]
 pub(super) struct Arranged<'a> {
-    /// Unfinished runs, with the open one first. Ended runs always stay in History.
     pub in_progress: Rows<&'a SavedRunInfo>,
-    /// The open run leads `in_progress`; the rows after it are in `Run::list`'s order, the
-    /// run closed last first.
     pub open_first: bool,
     pub ready: Rows<ReadyRow<'a>>,
     pub history: Rows<PastSession<'a>>,
-    /// The run list could not be read, and why: the lists say so, never that they are empty
-    /// (AB1, R41).
     pub runs_unread: Option<&'a crate::encounter_run::RunFolderFault>,
 }
 
 impl Arranged<'_> {
-    /// Q-o, round 30 G181: the order of the In progress rows, in the words its heading says.
-    /// This is the only place that words it, from the rows as arranged. The words are about
-    /// closed rows: none below two; with the open run first, they say so.
     pub fn in_progress_order(&self) -> Option<&'static str> {
         let closed = self.in_progress.len() - usize::from(self.open_first);
         match (closed >= 2, self.open_first) {
@@ -122,8 +103,6 @@ impl Arranged<'_> {
 
 const NO_SESSION: &str = "No session";
 
-/// The story as the ledger reads it: each run's events (`RunEvents`), and the sessions in their
-/// order and by id (the first link of each), made once for each ledger build (issue #1048).
 pub(super) struct Told<'a> {
     pub events: RunEvents<'a>,
     pub sessions: &'a [SessionLink],
@@ -147,22 +126,18 @@ impl<'a> Told<'a> {
         self.by_id.get(&id).copied()
     }
 
-    /// The session of the first event that records `run`, if that event names one that exists.
     pub fn session_of(&self, run: &SavedRunInfo) -> Option<&'a SessionLink> {
         let (_, event) = self.events.of_run(run.id?).next()?;
         self.session(event.own_session()?)
     }
 }
 
-/// `runs` is the list on disk, newest first. `open` is the open run as it is now. It replaces
-/// its own file's row, and it may have no file in the list yet.
 pub(super) fn arrange<'a>(
     templates: &'a Templates,
     runs: impl IntoIterator<Item = &'a SavedRunInfo>,
     open: Option<&'a SavedRunInfo>,
     told: &Told<'a>,
 ) -> Arranged<'a> {
-    // The open run stands over its own row: its id, or its file (`SavedRunInfo::covers`).
     let on_disk = runs
         .into_iter()
         .filter(|run| open.is_none_or(|open| !open.covers(run)));
@@ -198,7 +173,6 @@ pub(super) fn arrange<'a>(
             }
         }
     }
-    // A retired encounter: one with an ended run (CONTEXT.md).
     let played: BTreeSet<Uuid> = past
         .iter()
         .filter_map(|past| past.template.map(|template| template.id))
@@ -218,11 +192,7 @@ pub(super) fn arrange<'a>(
     page
 }
 
-/// Sessions newest first, and in each one the latest event first. The rest go last, newest
-/// first: a run with no event, an event with no session, or a session whose note is gone.
 fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Rows<PastSession<'a>> {
-    // Each run's place: its last event that names a session that exists. Two files can hold
-    // one run id (a sync conflict's copy): the Timeline is asked once for each id.
     let mut places: HashMap<Uuid, Option<(Uuid, usize)>> = HashMap::new();
     let mut place = |run: &SavedRunInfo| {
         let id = run.id?;
@@ -267,7 +237,6 @@ mod tests {
     use super::*;
     use crate::timeline::{Book, Event, Kind};
 
-    /// No story: no events, no sessions.
     fn no_story() -> Told<'static> {
         Told::new(Box::leak(Box::<Book>::default()).run_events(), &[])
     }
@@ -285,7 +254,6 @@ mod tests {
     }
     fn run(from: &Template, standing: Standing) -> SavedRunInfo {
         let name = &from.name;
-        // Each run has its own file, named by its id, as `Run::configure_storage` names it.
         let id = Uuid::new_v4();
         SavedRunInfo {
             id: Some(id),
@@ -323,8 +291,6 @@ mod tests {
         let ended = run(&bridge, Standing::Ended);
         let book = Book::default();
         let told = Told::new(book.run_events(), &[]);
-        // Each row gives the saved fights, whether Bridge can start with Keep in Ready
-        // off and on (None means absent), and the past or paused fight in each list.
         for (saved, ready, paused_id, ended_id) in [
             (&[][..], [Some(true), Some(true)], None, None),
             (&[&paused], [None, Some(false)], Some(paused.id), None),
@@ -468,9 +434,6 @@ mod tests {
     #[test]
     fn the_in_progress_heading_describes_the_order_of_closed_fights() {
         let templates = Templates::new(vec![template("Bridge")]);
-        // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
-        // arranged. Close B, then A, and open B again: B leads as the open run, so
-        // "most recently closed first" would be false.
         let [a, b, c] = std::array::from_fn(|_| run(&templates[0], Standing::Unfinished));
         let on_disk = [a.clone(), b.clone()];
         let page = arrange(&templates, &on_disk, None, &no_story());
@@ -517,7 +480,6 @@ mod tests {
             event(&no_session, None),
             event(&lost_note, Some(Uuid::new_v4())),
         ];
-        // The list on disk has its own order, and the timeline's story decides.
         let runs = [first, later, second, no_event, no_session, lost_note];
         let sessions = [newer, older];
         let templates = Templates::new(vec![t]);

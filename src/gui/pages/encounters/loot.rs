@@ -1,5 +1,5 @@
-//! One compact loot list for the encounter and each creature. Only accepted lines
-//! go into the draft. A table preview and an item search belong to one list.
+//! The loot list of an encounter or a creature.
+
 pub(super) mod items;
 mod tables;
 
@@ -22,8 +22,6 @@ use uuid::Uuid;
 const ITEM_PROMPT: &str = "Find or describe an item";
 const QUICK_SUGGESTIONS: usize = 6;
 
-/// A valid choice still saves as a number. Keep the last value for Escape,
-/// but only a corrected choice can be used by an action.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum Count {
@@ -82,13 +80,10 @@ pub struct LootState {
     highlight: Option<String>,
     #[serde(skip)]
     reveal_item: std::cell::Cell<bool>,
-    /// Recovery and Undo can leave an empty description while another row is edited.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     edits: BTreeMap<usize, u32>,
     #[serde(skip)]
     focus_edit: std::cell::Cell<Option<usize>>,
-    /// The active field can show a valid quantity with its original spacing.
-    /// The line or its description edit holds the number. Recover unfinished words separately.
     #[serde(skip)]
     count: Option<(usize, String)>,
     #[serde(skip)]
@@ -107,7 +102,6 @@ impl LootState {
         self.highlight.clone()
     }
 
-    // Quick and Add item share both the description and the quantity.
     fn quantity(&self) -> &Count {
         self.quantity.as_ref().unwrap_or(&Count::Valid(1))
     }
@@ -147,7 +141,6 @@ impl LootState {
         }
     }
 
-    /// Existing rows after a removal, a roll replacement or Undo keep their own edits.
     fn splice_rows(&mut self, at: usize, removed: usize, added: usize) {
         fn move_rows<T>(
             rows: &mut BTreeMap<usize, T>,
@@ -163,7 +156,6 @@ impl LootState {
 
         self.count = None;
         self.before_count = None;
-        // Two rows can have identical words. Move each draft with its own row.
         let shifted = |row: usize| {
             if row < at {
                 Some(row)
@@ -197,8 +189,6 @@ impl LootState {
     }
 }
 
-/// While the encounter is closed, only its roll is kept. Reopening reads fresh
-/// campaign data. A replacement needs the same list it was reviewed against.
 #[derive(Default)]
 pub(super) struct Rolls {
     draft_editor: splat_content::recovery::Editor,
@@ -239,7 +229,6 @@ impl Rolls {
     }
 }
 
-/// A preview or a half-written line can be the editor's only change.
 pub(super) fn recover(
     lists: &mut HashMap<String, LootState>,
     rolls: &mut Rolls,
@@ -302,12 +291,9 @@ pub(super) fn recover(
     choices
 }
 
-/// Whose loot a list edits.
 #[derive(Clone)]
 pub(super) enum LootOwner {
-    /// The open encounter's `## Loot` list.
     Encounter,
-    /// One creature's Changes: one cell.
     Changes(ChangesOf),
 }
 
@@ -317,7 +303,6 @@ impl LootOwner {
     }
 }
 
-/// The list's lines now: the encounter's, or a creature's cell as the DM typed it.
 fn shown_lines(state: &LootState, owner: &LootOwner, stored: Vec<String>) -> Vec<String> {
     match owner {
         LootOwner::Encounter => stored,
@@ -332,13 +317,11 @@ fn shown_lines(state: &LootState, owner: &LootOwner, stored: Vec<String>) -> Vec
     }
 }
 
-/// Every action carries the owner and the draft lines that the DM saw.
 #[derive(Clone)]
 struct List {
     key: String,
     owner: LootOwner,
     lines: Arc<Vec<String>>,
-    /// Size to the open editor, not the whole window or a fixed number of rows.
     page: usize,
 }
 
@@ -606,7 +589,6 @@ pub(super) fn list(
                 ))
                 .into_any_element()
         });
-    // Creature loot stays with its row. Only the encounter receipt goes to the footer.
     let (local, receipt) = if list.owner.one_cell() {
         (result, None)
     } else {
@@ -718,7 +700,6 @@ impl List {
                 let Some(line) = lines.get_mut(at) else {
                     return;
                 };
-                // Never save the valid prefix of an invalid number (2 in 25).
                 let Some(n) = valid_count(words, max) else {
                     if let Some((before, original)) = s.before_count.take() {
                         *line = before;
@@ -733,7 +714,6 @@ impl List {
                 s.invalid_counts.remove(&at);
                 s.count = Some((at, words.to_owned()));
                 s.before_count.get_or_insert_with(|| (line.clone(), qty));
-                // A recovered blank description cannot carry the quantity in its text.
                 if editing {
                     s.edits.insert(at, n);
                 }

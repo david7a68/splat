@@ -1,8 +1,6 @@
-//! The Encounters page as plain data, and its acts, for the GPUI page
-//! (`src/gui/pages/encounters/`). The page calls the acts here and in `Encounters`, so the logic
-//! has one home. Nothing here draws or measures:
-//! a view fits the words itself.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+//! What the Encounters page shows and does.
+
+#![warn(deprecated)]
 use super::*;
 use crate::design::memo::{Memo, Revision};
 use crate::design::outcome::plain::PlainLine;
@@ -22,16 +20,13 @@ pub use super::groups::view::{
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
 pub use super::results_key::{KeyWatch, dead_keys};
 
-/// What the page shows now (`Encounters::show_page`).
 pub enum PageShown {
-    /// Another campaign's encounter is open: its fault stands in place of the page.
     OtherCampaign(Box<PlainLine<FooterPress>>),
     List,
     Encounter,
     Group,
 }
 
-/// A saved encounter can keep a loot preview while another editor takes its place.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum DraftChoices {
     #[default]
@@ -40,8 +35,6 @@ pub enum DraftChoices {
     Editing(PendingChoice),
 }
 
-/// Only an unfinished input can hold the editor on screen. Keep its reason
-/// with the draft that owns it, including when another form is visible.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PendingChoice {
     Loot,
@@ -59,7 +52,6 @@ impl PendingChoice {
     }
 }
 
-/// The one button that shows and handles Ctrl+S.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SaveTarget {
     Creature,
@@ -67,11 +59,8 @@ pub enum SaveTarget {
     Encounter,
 }
 
-/// A footer line (`design::outcome::plain`): a kept result's press carries its store's ticket,
-/// so it reaches only the entry the line showed (`Encounters::footer_press`).
 pub type Line = PlainLine<FooterPress>;
 
-/// The list's header.
 pub struct Header {
     pub context: Option<&'static str>,
     pub new_blocked: Option<&'static str>,
@@ -79,22 +68,13 @@ pub struct Header {
     pub reload_blocked: Option<&'static str>,
 }
 
-/// The list's body.
 pub enum Body {
-    /// The first read of the campaign is in progress.
     Reading,
-    /// Nothing is read yet (a failed read: the footer says why).
     Nothing,
-    /// No encounter, run or group yet.
-    Empty {
-        issues: Vec<String>,
-    },
+    Empty { issues: Vec<String> },
     Ledger(Box<Ledger>),
 }
 
-/// In progress, Ready to run, Groups and History.
-/// What the ledger's data is made from (issue #1048). The page sets them each frame; their
-/// revision changes only when one of them does, and the data is made again only then.
 #[derive(PartialEq, Eq)]
 pub(super) struct LedgerInputs {
     order: LedgerOrder,
@@ -102,47 +82,31 @@ pub(super) struct LedgerInputs {
     start_blocked: Option<&'static str>,
     group_blocked: Option<&'static str>,
     history_blocked: Option<&'static str>,
-    /// The ended run read in History.
     history_read: crate::design::memo::Revision,
     planned: Option<crate::design::memo::Revision>,
-    /// The clock the age words were made at; it moves when the first of them changes.
     clock: u64,
 }
 
-/// The subset that determines the names and their places in the search. An age word,
-/// a plan or a disclosure can change the body while leaving the index alone.
 #[derive(Clone, PartialEq, Eq)]
 struct LedgerOrder {
-    /// The read of the encounters, groups and their faults (a save of an encounter is a new
-    /// revision too).
     snapshot: Option<Uuid>,
-    /// The read of the run folder (`take_run_list`).
     runs: Option<crate::design::memo::Revision>,
-    /// The open run as it is now.
     open: Option<SavedRunInfo>,
-    /// History groups the runs by the sessions of their latest events.
     history: Option<(crate::design::memo::Revision, u64)>,
 }
 
 pub struct Ledger {
     pub issues: Vec<String>,
     pub in_progress: Vec<RunRow>,
-    /// After the count: the rows' order (`Arranged::in_progress_order`).
     pub in_progress_order: Option<&'static str>,
-    /// Why there is no row: the run folder's fault, or no unfinished run.
     pub in_progress_reason: Option<String>,
-    /// Beside the rows, never in their count: each file of the run folder that does not read
-    /// (#1165). Whether it holds an unfinished fight is unknown, so In progress names it apart.
     pub unread: Vec<crate::encounter_run::UnreadRunFile>,
     pub ready: Vec<ReadyRow>,
-    /// At least one encounter has moved out of Ready after play.
     pub played: bool,
     pub groups: Vec<GroupSet>,
     pub history: History,
 }
 
-/// The saved encounter note, separate from a run's own state. Load and Save both publish
-/// this with the template. A selection never reads a file or opens an editor.
 pub struct Preview {
     pub file: crate::lookup::NoteFile,
     pub roster: Vec<(u64, Participant)>,
@@ -208,8 +172,6 @@ impl Participant {
     }
 }
 
-/// The ledger and preparation share one partition. A change to any displayed
-/// stat splits both counts. Base name and missing XP must also survive a rename.
 pub(super) fn encounter_roster(
     setup: &Setup,
     catalogue: &Catalogue,
@@ -278,7 +240,6 @@ pub(super) fn encounter_roster(
         }
         roster.push((count, member));
     }
-    // Loot alone does not change a creature.
     if changed {
         summary.facts.push(crate::difficulty::Fact::Changed);
     }
@@ -335,68 +296,48 @@ impl Encounters {
     }
 }
 
-/// An In progress row: a paused run, or the open one.
 pub struct RunRow {
     pub target: super::RunTarget,
     pub path: PathBuf,
     pub name: String,
-    /// Its second line; it starts with the run icon unless the run is open.
     pub detail: String,
-    /// The open run's state word (`Running`), with its link back.
     pub open: Option<String>,
     pub edit: Option<String>,
     pub blocked: Option<&'static str>,
-    /// `Start another fight`, with its reason when it waits.
     pub start_another: Option<(String, Option<&'static str>)>,
-    /// `Delete the saved run`, with its reason when it waits; none for the open run.
     pub delete: Option<Option<&'static str>>,
 }
 
-/// A Ready to run row.
 pub struct ReadyRow {
     pub note: groups::Shown,
     pub name: String,
-    /// Only a duplicate has a file in its displayed name. Search still indexes the note name.
     search_name: Option<String>,
     pub detail: String,
-    /// The difficulty's form after the detail: each part with whether it is the word.
     pub form: Vec<(String, bool)>,
-    /// The party's budgets, on hover over the word.
     pub budgets: Option<String>,
     pub xp: Option<String>,
     pub difficulty: Option<&'static str>,
     pub start_blocked: Option<&'static str>,
-    /// The short reason Start waits, painted after it; `go_to_run` adds the link to the run.
     pub short_reason: Option<&'static str>,
     pub go_to_run: bool,
-    /// `Planned in Session 4`: the sessions whose plan links this encounter (`PlannedIn`).
     pub planned: Option<String>,
     pub plans: Arc<[(String, Uuid)]>,
-    /// Why `Remove` waits: a saved run of it keeps it (`list::has_saved_run`). The menu shows
-    /// `Remove` either way, blocked with this reason.
     pub remove_blocked: Option<&'static str>,
 }
 
-/// One sub-heading of Groups and its rows.
 pub struct GroupSet {
     pub title: String,
     pub rows: Vec<GroupRow>,
 }
 
-/// A ledger row by what it is, not by its place: the key of the list's search.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum RowKey {
     Unread(PathBuf),
-    /// A run (In progress, History), by its file.
     Run(PathBuf),
-    /// A Ready encounter, by its file.
     Encounter(String),
-    /// A group, by its file.
     Group(String),
 }
 
-/// One row's place in the ledger. The order is the order of the sections and their rows.
-/// An unread file has one place in the search and appears in both run sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LedgerRow {
     Run(usize),
@@ -406,11 +347,8 @@ pub enum LedgerRow {
     Past(usize, usize),
 }
 
-/// The rows to list, in ledger order. An empty search uses the whole list kept at the read.
 pub type LedgerFound = Vec<LedgerRow>;
 
-/// A change of name replaces one entry in the name index. A change of order (including a
-/// run moving from one session to another) changes the places its keys lead to.
 #[derive(Default)]
 pub(super) struct LedgerSearch {
     synced: Option<LedgerOrder>,
@@ -421,8 +359,6 @@ pub(super) struct LedgerSearch {
 }
 
 impl LedgerSearch {
-    /// List the places and the names together, once per change of order. A later search looks
-    /// up only its matches and sorts those places, without visiting other rows or headings.
     fn sync(&mut self, ledger: &Ledger, order: &LedgerOrder) {
         if self.synced.as_ref() == Some(order) {
             return;
@@ -517,16 +453,12 @@ pub struct GroupRow {
     pub detail: String,
     pub blocked: Option<&'static str>,
     pub warning: Option<&'static str>,
-    /// Each member fault: its message and whether its repair is Packages (else Edit group).
     pub faults: Vec<(PlainLine<()>, bool)>,
-    /// The group's own problems (no member can join), in the warning tone.
     pub problems: Vec<String>,
 }
 
-/// History.
 pub struct History {
     pub unread_folder: bool,
-    /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
 }
@@ -538,26 +470,21 @@ pub struct PastRow {
     pub name: String,
     pub detail: String,
     pub delete_blocked: Option<&'static str>,
-    /// Start fight and Edit for its encounter, while it exists.
     pub template: Option<(String, Option<&'static str>)>,
-    /// Only a played encounter that has left Ready can return to it.
     pub keep_ready: Option<Uuid>,
     pub continue_blocked: Option<&'static str>,
     pub read: Option<ReadRun>,
 }
 
-/// The ended run read in History.
 pub struct ReadRun {
     pub id: uuid::Uuid,
     pub end_reason: String,
-    /// Why it cannot go on, standing where Continue fight would be.
     pub not_last: Option<String>,
     pub continue_blocked: Option<&'static str>,
     pub rows: Vec<FinalRow>,
     pub log: Vec<String>,
 }
 
-/// A Final state row: its name, HP, temporary HP, then the rest in their colours.
 pub struct FinalRow {
     pub name: String,
     pub hp: String,
@@ -568,7 +495,6 @@ pub struct FinalRow {
 const NEW_GROUP_HINT: &str = "A reusable set of creatures to add to a running encounter";
 
 impl Encounters {
-    /// What `show_page` does before it draws: the campaign check, and which view shows.
     pub fn page_frame(&mut self, campaigns: &Campaigns) -> Option<PageShown> {
         let active = campaigns.active_campaign()?;
         if self
@@ -592,7 +518,6 @@ impl Encounters {
         })
     }
 
-    /// The view supplies the visible target. Its own checks still apply at the press.
     pub fn save_by_key_now(
         &mut self,
         ctx: &StateContext,
@@ -618,13 +543,10 @@ impl Encounters {
         }
     }
 
-    /// Whether the campaign's encounters are read.
     pub fn loaded(&self) -> bool {
         self.snapshot.is_some()
     }
 
-    /// The open draft's roster, by each row's key, with its initiative group: what a test
-    /// tells rows apart by.
     #[cfg(any(test, feature = "test-support"))]
     pub fn roster_slots(&self) -> Vec<(String, Option<String>)> {
         self.draft
@@ -637,7 +559,6 @@ impl Encounters {
             .collect()
     }
 
-    /// The open draft's roster, by each row's shown name.
     pub fn roster_names(&self) -> Option<Vec<String>> {
         let draft = self.draft.as_ref()?;
         let no_names = BTreeMap::new();
@@ -660,7 +581,6 @@ impl Encounters {
         )
     }
 
-    /// The saved encounters' names, as the list has them.
     pub fn saved_names(&self) -> Vec<String> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
@@ -671,7 +591,6 @@ impl Encounters {
         })
     }
 
-    /// A selection reads only the final state. Never resume a changed save by focusing it.
     pub fn history_recap(&self, row: &PastRow) -> Result<ReadRun, String> {
         let active = self
             .active
@@ -685,7 +604,6 @@ impl Encounters {
         Ok(read_run(&summary, None, None))
     }
 
-    /// Both the summary and expanded log follow the same last-play rule.
     pub fn update_recap(read: &mut ReadRun, row: &PastRow, timeline: &crate::timeline::Book) {
         read.continue_blocked = row.continue_blocked;
         read.not_last = continue_rule(timeline, read.id).map(|reason| {
@@ -700,12 +618,10 @@ impl Encounters {
             .map(|read| &read.rewards)
     }
 
-    /// Whether an ended run is read in History.
     pub fn history_open(&self) -> bool {
         self.history_read.is_some()
     }
 
-    /// Select a newly opened run once, including when a plan opens the same file again.
     pub fn take_history_reveal(&mut self) -> Option<PathBuf> {
         if std::mem::take(&mut self.history_reveal) {
             self.history_read.as_ref().map(|read| read.path.clone())
@@ -714,8 +630,6 @@ impl Encounters {
         }
     }
 
-    /// The one writer of the ended run read in History: each change is a new revision of it,
-    /// so the ledger is made again (`LedgerInputs::history_read`).
     pub(super) fn set_history_read(&mut self, read: Option<HistoryRead>) {
         self.history_read.revise(|kept| {
             *kept = read;
@@ -723,7 +637,6 @@ impl Encounters {
         });
     }
 
-    /// The list's header: its context and why each action waits.
     pub fn list_header(&self) -> Header {
         let loading = self.reading.busy();
         let blocked = self.draft_dirty().then_some(BLOCKED_BY_DRAFT);
@@ -737,12 +650,10 @@ impl Encounters {
         }
     }
 
-    /// The hint of New group.
     pub fn new_group_hint() -> &'static str {
         NEW_GROUP_HINT
     }
 
-    /// New group, from the list's header or its empty state.
     pub fn new_group(&mut self) {
         self.new_named_group("");
     }
@@ -773,7 +684,6 @@ impl Encounters {
         self.message = None;
     }
 
-    /// Reload from disk: a run stays open through it, so only the content is read again.
     pub fn reload_from_disk(
         &mut self,
         ctx: &StateContext,
@@ -788,10 +698,6 @@ impl Encounters {
         }
     }
 
-    /// The list's body (`ledger_body`), as data: made once for each change of what it is made
-    /// from (`LedgerInputs`), and kept by this page until the next one (issue #1048). A frame
-    /// where none changed gets the kept data and walks no row. Its revision names that build: a
-    /// page keys its own work on the body by it.
     pub fn ledger_data(&mut self, story: &Story<'_>) -> Revised<Arc<Body>> {
         let now = crate::hermetic::now();
         let order = LedgerOrder {
@@ -817,7 +723,6 @@ impl Encounters {
         };
         let clock = inputs.clock;
         if story.revision.is_none() {
-            // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
             let names = self.plan_kept().names;
             return Revised::new(Arc::new(self.build_ledger(story, clock, &names).0));
         }
@@ -826,7 +731,6 @@ impl Encounters {
         if let Some(body) = self.ledger.get(key).cloned() {
             return body;
         }
-        // Every age word is made at the input's clock, so the words are the ones it keys.
         let names = self.plan_kept().names;
         let (body, until) = self.build_ledger(story, clock, &names);
         self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
@@ -841,14 +745,10 @@ impl Encounters {
         body
     }
 
-    /// The rows the list's search keeps for `words` (`LedgerSearch`): kept by the words and the
-    /// index's revision, so a frame where neither changed does no search work.
     pub fn ledger_search(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         self.ledger_search.found(words)
     }
 
-    /// The ledger's data, with its age words made at `now`, and the time the first of them
-    /// changes (`None`: none does).
     fn build_ledger(
         &self,
         story: &Story<'_>,
@@ -929,15 +829,12 @@ impl Encounters {
         (body, until.0)
     }
 
-    /// The list's footer lines (`list_lines`), in the footer's order.
     pub fn list_footer(&mut self, frame: &design::outcome::PaneFrame) -> Vec<Line> {
         let mut messages = design::outcome::Messages::new();
         self.list_lines(&mut messages, frame);
         messages.into_plain()
     }
 
-    /// A press of a footer line's Undo or choice (any of the page's footers). An Undo reaches
-    /// only the entry its line showed, by its ticket; one replaced or ended since does nothing.
     pub fn footer_press(
         &mut self,
         ctx: &StateContext,
@@ -953,12 +850,10 @@ impl Encounters {
     }
 }
 
-/// The soonest time an age word of the ledger changes (`None`: none does).
 #[derive(Default)]
 struct Soonest(Option<u64>);
 
 impl Soonest {
-    /// The words of `(words, until)` (`saved_time`'s pair), with their time noted.
     fn note(&mut self, (words, until): (String, Option<u64>)) -> String {
         self.0 = match (self.0, until) {
             (Some(one), Some(other)) => Some(one.min(other)),
@@ -1262,34 +1157,21 @@ fn read_run(
     }
 }
 
-// ------------------------------------------------------------------------------------------------
-// The encounter editor
-
-/// A press in an editor's head: its back link, Discard, Save, or the run's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadAct {
     Back,
     Discard,
     Save,
-    /// Start fight (or Resume an unfinished run), saving first when the draft has changes.
-    Start {
-        save: bool,
-    },
-    /// `Start another fight` beside an unfinished run.
-    StartAnother {
-        save: bool,
-    },
+    Start { save: bool },
+    StartAnother { save: bool },
 }
 
-/// The editor's back line: the link's words, its accessible name, and the draft that holds it
-/// (its long and short reasons).
 pub struct BackLine {
     pub word: &'static str,
     pub name: &'static str,
     pub held: Option<(&'static str, &'static str)>,
 }
 
-/// The encounter editor, as data.
 pub struct EditorView {
     pub draft: Uuid,
     pub name: String,
@@ -1300,21 +1182,14 @@ pub struct EditorView {
     pub start_reserve: &'static str,
     pub start_blocked: Option<String>,
     pub start_hint: &'static str,
-    /// `Start another fight` beside an unfinished fight, with its reason.
     pub start_another: Option<Option<String>>,
-    /// The save row's state and when to offer Discard.
     pub state: crate::design::save_row::SaveWord,
     pub discard: Option<Option<&'static str>>,
-    /// The unfinished run's state, at the row's end.
     pub run_state: Option<String>,
-    /// A paused fight keeps the roster it started with.
     pub resume_help: Option<&'static str>,
-    /// The campaign is still being read: the panes wait.
     pub reading: bool,
 }
 
-/// A note belongs to a draft, including while a removed group's Undo holds it.
-/// The file id stays the same across a reload. The draft owner changes.
 pub struct NoteField {
     pub owner: Uuid,
     pub watch: KeyWatch,
@@ -1338,67 +1213,47 @@ impl NoteField {
     }
 }
 
-/// The roster column, as data.
 pub struct RosterView {
     pub count: usize,
-    /// The difficulty after the heading: its form's parts (each with whether it is the word),
-    /// and the party's budgets on hover.
     pub difficulty: Vec<(String, bool)>,
     pub unknown_xp: bool,
     pub budgets: Option<String>,
     pub rows: Vec<RosterRow>,
-    /// Unread roster rows after the last row.
     pub faults_after: Vec<String>,
-    /// The sync option, when the campaign is linked to D&D Beyond.
     pub sync: Option<SyncView>,
     pub repeatable: bool,
     pub loot: LootView,
     pub notes: NoteField,
 }
 
-/// A roster row's menu choice that copies a package creature into the campaign to change it.
 pub const MAKE_IT_YOURS: &str = "Make it yours";
-/// A roster row's menu choice that opens the campaign's own creature to change it in place.
 pub const EDIT_OWN_CREATURE: &str = "Edit creature";
 
 pub struct RosterRow {
     pub creature: Option<Uuid>,
-    /// The side in play, including a change to the side.
     pub side: String,
     pub level: Option<u64>,
     pub key: String,
     pub index: usize,
     pub name: String,
-    /// How many of its creature the row brings to a fight (the Roster's Count).
     pub count: u64,
     pub rejected_count: Option<String>,
     pub can_repeat: bool,
     pub extra_character: bool,
-    /// The row's unread roster rows above it (`Line N: …`).
     pub faults_before: Vec<String>,
-    /// The second line's parts: words, colour, and whether it is the Bloodied state.
     pub parts: Vec<(String, crate::design::Color, bool)>,
-    /// A missing or unreadable creature: the fault's icon, colour and the duplicate's hover.
     pub missing: Option<(&'static str, crate::design::Color, Option<String>)>,
-    /// The change link's words (`Changed · …`), while the row is closed.
     pub changed: Option<String>,
     pub open: bool,
-    /// `Open in World` or `Open in Library` for an unreadable note, with its path.
     pub repair: Option<(&'static str, PathBuf)>,
-    /// `Edit`, or `Replace…` for a missing creature.
     pub edit_word: &'static str,
-    /// The row's creature edit in its menu, by the one case it is: `Make it yours` copies a
-    /// package creature into the campaign; `Edit creature` opens the campaign's own in place.
     pub make_yours: Option<&'static str>,
-    /// The row's creature has no XP (`difficulty::creature_xp`): `XP not known` with `Set CR`,
-    /// whose hover is these words (which file, and what Set CR does).
     pub set_cr: Option<String>,
     pub first: bool,
     pub last: bool,
     pub form: Option<RowForm>,
 }
 
-/// A malformed count can be reduced even when the creature cannot be repeated.
 fn count_limit(count: u64, can_repeat: bool) -> u64 {
     if can_repeat {
         content::encounter_group::MAX_COUNT
@@ -1416,7 +1271,6 @@ impl RosterRow {
         row_count::is_party(&self.side)
     }
 
-    /// The Count control already shows the number. Only a missing row has no control.
     pub fn title(&self) -> String {
         if self.count > 1 && self.missing.is_some() {
             format!("{} × {}", self.count, self.name)
@@ -1426,12 +1280,10 @@ impl RosterRow {
     }
 }
 
-/// An open row's fields.
 pub struct RowForm {
     pub side: String,
     pub sides: Vec<String>,
     pub group: String,
-    /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
     pub values: Vec<StartingValue>,
     pub help: &'static str,
 }
@@ -1452,17 +1304,13 @@ pub struct SyncView {
 }
 
 pub struct LootView {
-    /// A fresh read starts a new list, even when only the notes changed.
     pub owner: Uuid,
-    /// The note's Loot section holds more than a list: the field does not own it.
     pub owned: bool,
     pub lines: Vec<String>,
 }
 
-/// Add participants, as data.
 pub struct AddView {
     pub has_unavailable: bool,
-    /// The roster these results add to: the page's, handed back to each Add and drop.
     pub roster: Roster,
     pub party: PartyButton,
     pub adding_to: Option<String>,
@@ -1471,21 +1319,15 @@ pub struct AddView {
     pub filter: Filter,
     pub sort: ResultSort,
     pub results: Arc<Vec<ResultRow>>,
-    /// No result matches as typed: the close names say so.
     pub close_names: bool,
 }
 
-/// The party's line above the search: `Add party`, or `Party in roster`.
 pub enum PartyButton {
-    Add {
-        blocked: Option<&'static str>,
-    },
+    Add { blocked: Option<&'static str> },
     InRoster,
-    /// A group: party members go on an encounter's roster.
     None,
 }
 
-/// A search result.
 #[derive(Clone)]
 pub struct ResultRow {
     pub id: Uuid,
@@ -1515,8 +1357,6 @@ impl ResultRow {
     }
 }
 
-/// A key or menu moves one place. A drag lands at the other row's position.
-/// Resolve both identities against the current draft before moving anything.
 #[derive(Clone, Copy, Debug)]
 pub enum RowMove<T> {
     Up,
@@ -1548,7 +1388,6 @@ impl<T> RowMove<T> {
     }
 }
 
-/// A change to the roster from a row's menu.
 #[derive(Clone, Debug)]
 pub enum RosterAct {
     Remove,
@@ -1557,8 +1396,6 @@ pub enum RosterAct {
 }
 
 impl Draft {
-    /// A roster change from a row's menu (`Encounters::roster`). `name` is the name the row
-    /// shows: a removal keeps it, with the row, for its Undo.
     fn roster_act(
         &mut self,
         i: usize,
@@ -1612,15 +1449,12 @@ impl Draft {
         }
     }
 
-    /// Every side a row names is one of the encounter's sides.
     pub(super) fn keep_sides(&mut self) {
         self.setup.include_sides(&Sides::default());
     }
 }
 
 impl Setup {
-    /// A preview uses the same side declarations, counts and changes as Add.
-    /// Only rows that actually join the roster need a new identity.
     fn include_group(&mut self, group: &RunGroup, key: impl Fn() -> String) {
         for member in &group.members {
             let side = member.overrides.side.as_deref().unwrap_or(&group.side);
@@ -1649,13 +1483,11 @@ impl Setup {
 }
 
 impl Encounters {
-    /// The open encounter's unfinished run, if it has one.
     pub(super) fn unfinished_run(&self) -> Option<SavedRunInfo> {
         let draft = self.draft.as_ref()?;
         self.runs_now().unfinished_of(draft.id).cloned()
     }
 
-    /// A press in the encounter editor's head (`editor_view`). True when the editor closed.
     pub fn editor_head_act(
         &mut self,
         ctx: &StateContext,
@@ -1688,7 +1520,6 @@ impl Encounters {
                     return false;
                 }
                 match (act, &unfinished) {
-                    // This encounter's own fight is the open one: the DM goes back to it.
                     (HeadAct::Start { .. }, Some(run)) if self.open_run_is(run) => {
                         self.go_to_run = Some(RunEntry::Return);
                         self.error = None;
@@ -1696,7 +1527,6 @@ impl Encounters {
                     (HeadAct::Start { .. }, Some(run)) => self.open_saved_run(&run.path, active),
                     _ => self.open_run(active, modules),
                 }
-                // A fight started from the session goes back there, not to this editor.
                 if self.from_session.is_some() && self.run.is_some() && !self.has_staged() {
                     self.draft = None;
                     self.from_session = None;
@@ -1710,18 +1540,13 @@ impl Encounters {
         }
     }
 
-    /// The encounter editor's head and save row (`editor_view`), as data, with the frame's
-    /// checks that the editor makes before it draws: Save's refusal for Ctrl+S, the
-    /// encounter's groups read once, and the last refusal checked again.
     pub fn editor_frame(&mut self, active: &Campaign) -> Option<EditorView> {
-        // After a load in progress, so that a group just saved is among them.
         if !self.reading.busy()
             && let (Some(snapshot), Some(draft)) = (&self.snapshot, self.draft.as_mut())
             && !draft.groups_read
         {
             draft.read_groups(&active.path, snapshot);
         }
-        // A frame here follows an input (GPUI draws on a change), so the edit epoch moves.
         self.refresh_validation_error(true);
         let no_names = BTreeMap::new();
         let names = self
@@ -1731,7 +1556,6 @@ impl Encounters {
             .unwrap_or(&no_names);
         let dirty = self.encounter_dirty();
         let creature_dirty = self.creature_dirty();
-        // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
         let open_fight = self.open_fight();
         let run_blocks = open_fight == super::OpenFight::Going;
         let refused = match &self.error {
@@ -1740,7 +1564,6 @@ impl Encounters {
         };
         let loading = self.reading.busy();
         let unfinished = self.unfinished_run();
-        // The open run is this encounter's own: Start takes the DM to it, and nothing waits.
         let own_open = unfinished.as_ref().is_some_and(|run| self.open_run_is(run));
         let draft = self.draft.as_ref()?;
         let roster_reason = Entry::parse(&draft.path, &draft.source)
@@ -1836,7 +1659,6 @@ impl Encounters {
             save_blocked: pending_move
                 .clone()
                 .or_else(|| state.save_blocked().map(str::to_owned)),
-            // Its press saves a changed draft first, and its word says so.
             start_reserve: if setup {
                 "Save and return to setup"
             } else if own_open {
@@ -1901,7 +1723,6 @@ impl Encounters {
         })
     }
 
-    /// The encounter editor's footer (`editor_lines`), in the footer's order.
     pub fn editor_footer(
         &mut self,
         frame: &design::outcome::PaneFrame,
@@ -1916,7 +1737,6 @@ impl Encounters {
         messages.into_plain()
     }
 
-    /// The roster column (`roster_column`), as data.
     pub fn roster_view(
         &mut self,
         ctx: &StateContext,
@@ -2086,8 +1906,6 @@ impl Encounters {
         })
     }
 
-    /// Change the open encounter draft (its name, options, a row's fields), then keep
-    /// its sides whole.
     pub fn edit_draft(&mut self, edit: impl FnOnce(&mut DraftEdit<'_>)) {
         if let Some(draft) = self.draft.as_mut() {
             edit(&mut DraftEdit(draft, self.snapshot.as_ref()));
@@ -2095,7 +1913,6 @@ impl Encounters {
         }
     }
 
-    /// A roster change from a row's menu.
     pub fn roster_act(&mut self, key: &str, act: RosterAct) {
         if let Some(draft) = self.draft.as_mut()
             && let Some(index) = draft.slot_index(key)
@@ -2105,7 +1922,6 @@ impl Encounters {
         }
     }
 
-    /// A row's Edit: its fields open, or close when open.
     pub fn toggle_row(&mut self, key: &str) {
         self.expanded = if self.expanded.as_deref() == Some(key) {
             None
@@ -2114,19 +1930,14 @@ impl Encounters {
         };
     }
 
-    /// A row's `Make it yours`: a copy of its creature in this campaign.
     pub fn make_yours(&mut self, key: &str, active: &Campaign) {
         self.make_it_yours(key, forms::CreatureField::Hp, active);
     }
 
-    /// A row's `Set CR` (its creature has no XP): the creature opens beside the roster, as
-    /// `Make it yours` opens it (a package creature opens as a draft of a campaign copy, which its
-    /// Save writes), with its CR taking the keyboard.
     pub fn set_cr(&mut self, key: &str, active: &Campaign) {
         self.make_it_yours(key, forms::CreatureField::Cr, active);
     }
 
-    /// What `roster` takes now (`AddTo`); `None` when its draft is not open.
     fn add_to(&self, roster: Roster) -> Option<AddTo<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(match roster {
@@ -2150,7 +1961,6 @@ impl Encounters {
         })
     }
 
-    /// Both the picker and Lookup use the card order to distinguish identical names.
     fn add_targets(&self) -> Vec<(Uuid, String, bool)> {
         let Some(draft) = &self.draft else {
             return Vec::new();
@@ -2185,9 +1995,6 @@ impl Encounters {
             .collect()
     }
 
-    /// Add participants (`add_pane`) of `roster`, as data: the encounter's, or Add creatures in
-    /// the group editor (every creature no NPC links, none on a roster). The ranking is kept
-    /// until its key changes.
     pub fn add_view(&mut self, roster: Roster, filter: Filter) -> Option<AddView> {
         let snapshot = self.snapshot.as_ref()?;
         let targets = match roster {
@@ -2254,7 +2061,6 @@ impl Encounters {
         })
     }
 
-    /// Use a stable group identity, even while its card moves or is renamed.
     pub fn add_destination(&self) -> Option<String> {
         self.add_targets()
             .into_iter()
@@ -2262,7 +2068,6 @@ impl Encounters {
             .map(|(_, name, _)| name)
     }
 
-    /// The identity and words on a Lookup command while this destination is open.
     pub fn drop_destination(&self, roster: Roster) -> Option<(Uuid, String)> {
         match roster {
             Roster::Encounter => {
@@ -2303,7 +2108,6 @@ impl Encounters {
         self.ask_focus_search();
     }
 
-    /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
     }
@@ -2316,28 +2120,23 @@ impl Encounters {
         Some(self.snapshot.as_ref()?.after_add(&draft.setup, id))
     }
 
-    /// The order of Add participants' results.
     pub fn set_result_sort(&mut self, sort: ResultSort) {
         self.result_sort = sort;
     }
 
-    /// Whether the search asked for the keyboard (after an add); asking ends it.
     pub fn take_focus_search(&mut self) -> bool {
         std::mem::take(&mut self.focus_search)
     }
 
-    /// Enter in the name field: the search takes the keyboard next.
     pub fn ask_focus_search(&mut self) {
         self.show_narrow_pane(NarrowPane::Add);
         self.focus_search = true;
     }
 
-    /// Whether the name field asked for the keyboard (a new draft); asking ends it.
     pub fn take_focus_name(&mut self) -> bool {
         std::mem::take(&mut self.focus_name)
     }
 
-    /// `Add party`: every party member not on the roster yet.
     pub fn add_party(&mut self) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -2359,13 +2158,10 @@ impl Encounters {
         self.focus_search = true;
     }
 
-    /// A result's `Add`, Enter on the best match, or a drop: to `roster` (in an encounter, to
-    /// the group the DM chose or the roster).
     pub fn add_result(&mut self, roster: Roster, id: Uuid) {
         self.add_finder_result(roster, id, false);
     }
 
-    /// The finder menu's explicit alternative to increasing the count.
     pub fn add_separate_row(&mut self, roster: Roster, id: Uuid) {
         self.add_finder_result(roster, id, true);
     }
@@ -2380,11 +2176,9 @@ impl Encounters {
         let Some(to) = self.add_to(roster) else {
             return;
         };
-        // A menu may still be open after a new read or an edit to the roster.
         if to.check(creature).is_err() || separate && !creature.can_repeat() {
             return;
         }
-        // A Lookup drop must not make another participant receive a copy in progress.
         let copying_last = to.roster.is_some_and(|draft| {
             self.creature
                 .as_ref()
@@ -2424,10 +2218,6 @@ impl Encounters {
         self.focus_search = true;
     }
 
-    /// The creature an entry dropped on `roster` adds (`kit::drag::Entry`), and whether it is
-    /// the party's copy: that file's creature, when the roster's Add list offers it (`AddTo`).
-    /// Read at each step of a drag over the roster: O(1) in the campaign's creatures (the
-    /// roster is small; the creatures by id are made at the first drag of a read).
     pub fn drop_adds(
         &self,
         roster: Roster,
@@ -2447,8 +2237,6 @@ impl Encounters {
         Ok((creature.id, creature.party))
     }
 
-    /// An entry dropped on `roster`: the creature of that file, added by the Add list's own
-    /// function (`add_result`), when the Add list offers it. Whether it added.
     pub fn add_dropped(
         &mut self,
         roster: Roster,
@@ -2483,8 +2271,6 @@ impl Encounters {
         }
     }
 
-    /// A refusal belongs to this draft and target. Stop showing it when the read
-    /// changes or the entry could now land (including after Undo).
     pub(super) fn drop_line(
         &mut self,
         roster: Roster,
@@ -2506,7 +2292,6 @@ impl Encounters {
         }
     }
 
-    /// Enter in the search: the best match as typed, when it can be added (`creature_search`).
     pub fn add_best_match(&mut self, roster: Roster, results: &[ResultRow], close_names: bool) {
         if self.search.trim().is_empty() || close_names {
             return;
@@ -2527,30 +2312,19 @@ pub(super) struct RefusedDrop {
     read: Option<Uuid>,
 }
 
-/// The roster a page draws: the encounter's (or the group the DM adds to in it), or the open
-/// group's. The page hands it to Add, Enter in the search, the drop mark and the drop, so each
-/// acts on the roster on screen; no function picks a draft by itself. Both drafts can be open:
-/// a group opened from the Session plan beside an encounter left open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roster {
     Encounter,
     Group,
 }
 
-/// What a roster takes, read from the snapshot and its draft: the one rule for its Add list's
-/// rows and for a drop on it (`Encounters::add_to`).
 struct AddTo<'a> {
     snapshot: &'a Snapshot,
-    /// The encounter's own roster, when the adds go there (not to a group): a party member or
-    /// an NPC already in it is `In roster`.
     roster: Option<&'a Draft>,
-    /// Only creatures no NPC links: the adds go to a group.
     unlinked: bool,
 }
 
 impl AddTo<'_> {
-    /// The creature can be added here, as its Add row offers it: in the list, with no fault,
-    /// not on the roster already.
     fn check<'a>(&self, creature: &'a Creature) -> Result<(), &'a str> {
         if self.unlinked && creature.linked {
             return Err("A group cannot include a party member or a linked sheet.");
@@ -2569,8 +2343,6 @@ impl AddTo<'_> {
 }
 
 impl Slot {
-    /// Recheck the participant at the point of either edit. A menu can outlive a
-    /// change of creature, and a change of side does not make a character repeatable.
     fn repeatable(&self, snapshot: Option<&Snapshot>) -> Option<&Self> {
         let snapshot = snapshot?;
         let creature = snapshot.creature_by_id(self.definition(&snapshot.catalogue)?.id)?;
@@ -2578,7 +2350,6 @@ impl Slot {
     }
 }
 
-/// The edits a view makes to the open encounter draft, by name.
 pub struct DraftEdit<'a>(&'a mut Draft, Option<&'a Snapshot>);
 
 impl DraftEdit<'_> {
@@ -2598,7 +2369,6 @@ impl DraftEdit<'_> {
         let index = self.0.slot_index(key)?;
         self.0.setup.roster.get_mut(index)
     }
-    /// A row's side.
     pub fn side(&mut self, key: &str, side: &str) {
         if let Some(slot) = self.slot(key)
             && !side.trim().is_empty()
@@ -2615,7 +2385,6 @@ impl DraftEdit<'_> {
         }
     }
 
-    /// How many of a row's creature come to the fight, from 1 to a group member's most.
     pub(super) fn count(&mut self, key: &str, count: u64) {
         let snapshot = self.1;
         if let Some(slot) = self.slot(key)
@@ -2624,7 +2393,6 @@ impl DraftEdit<'_> {
             slot.count = RowCount::new(count);
         }
     }
-    /// A row's initiative group; blank removes it.
     pub fn initiative_group(&mut self, key: &str, group: &str) {
         if let Some(slot) = self.slot(key) {
             if group.trim().is_empty() {
@@ -2634,7 +2402,6 @@ impl DraftEdit<'_> {
             }
         }
     }
-    /// A row's starting value (`hp`, `temporary_hp`): on with a value, or off.
     pub fn value(&mut self, key: &str, field: &str, value: Option<&Result<i64, String>>) {
         if let Some(slot) = self.slot(key) {
             match value {
@@ -2652,7 +2419,6 @@ impl DraftEdit<'_> {
     }
 }
 
-/// The same side, stat order and warning colours for a group and a roster.
 pub(super) fn participant_facts(
     side_now: &str,
     detail: &str,
@@ -2680,7 +2446,6 @@ pub(super) fn participant_facts(
     parts
 }
 
-/// One roster row (`Encounters::roster`), as data.
 #[allow(clippy::too_many_arguments)]
 fn roster_row(
     ctx: &StateContext,
@@ -2881,7 +2646,6 @@ fn roster_row(
         } else {
             "Edit"
         },
-        // As `make_yours` acts: a creature the campaign owns opens in place, any other is copied.
         make_yours: creature.filter(|c| !c.party).map(|_| {
             let own = resolved
                 .and_then(|id| snapshot.catalogue.entries.get(&id))
@@ -2918,10 +2682,6 @@ fn roster_row(
 }
 
 impl Encounters {
-    /// The creature filter's choices: each fact's values among the creatures the open search
-    /// offers, with how many have each. Asked only while the filter's menu is open, and made
-    /// once for each read of the campaign and each search (all creatures, or a group's): a
-    /// frame where neither changed shares the kept ones.
     pub fn filter_choices(
         &mut self,
         roster: Roster,
@@ -2953,8 +2713,6 @@ impl Encounters {
     }
 }
 
-/// Only groups available to any encounter can be copied into a starting roster. Build their
-/// index once per campaign read and keep the result until the read or search changes.
 #[derive(Default)]
 pub(super) struct GroupFinder {
     query: Revised<String>,
@@ -3063,7 +2821,6 @@ impl Encounters {
         })
     }
 
-    /// Copy a complete group as a new draft. Never silently discard a broken member.
     pub fn copy_group_for_later(&mut self, matches: &GroupMatches, at: usize) {
         if matches.read == self.plan_fights_revision()
             && matches.copy_blocked(at).is_none()
@@ -3073,10 +2830,7 @@ impl Encounters {
         }
     }
 
-    /// Copy the members that can join, as Arrivals does. Each member keeps its own changes and
-    /// count. A party slot always brings one, so several allies need separate slots.
     pub fn add_saved_group(&mut self, matches: &GroupMatches, at: usize) {
-        // The press belongs to the list the DM saw. An outside edit can replace it.
         if matches.read != self.plan_fights_revision() {
             return;
         }
@@ -3091,7 +2845,6 @@ impl Encounters {
         });
     }
 
-    /// Unlike the general search, the Party tab also lists members already in the fight.
     pub fn party_choices(&self, words: &str) -> Vec<ResultRow> {
         let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
             return Vec::new();
@@ -3111,7 +2864,6 @@ impl Encounters {
             .collect()
     }
 
-    /// Act on the membership shown by the tab. A stale Add can never remove a row.
     pub fn set_party_member(&mut self, id: Uuid, include: bool) {
         let (Some(snapshot), Some(draft)) = (&self.snapshot, &mut self.draft) else {
             return;

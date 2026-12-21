@@ -1,5 +1,6 @@
-//! Campaign encounter templates. Runtime state is deliberately separate.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+//! Campaign encounters and groups. The state of a running fight is separate.
+
+#![allow(deprecated)]
 #[cfg(test)]
 use crate::content_workspace::patch_fields;
 use crate::design::memo::Revised;
@@ -33,58 +34,38 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Where party members come from, as both messages below say it: one literal, so their words
-/// cannot drift apart.
 macro_rules! from_saved_sheets {
     () => {
         "from the sheets Splat saved last."
     };
 }
-/// Where the Add participants pane's party members come from (the GPUI editor's help).
 pub const PARTY_SOURCE: &str = concat!("Party members come ", from_saved_sheets!());
-/// Where an encounter that this editor cannot change is repaired.
 const REPAIR_IN_ENTRIES: &str = "Repair this encounter in Library → Campaign only.";
-/// An encounter whose party rows the campaign fills, which this editor and the run cannot change.
 const PARTY_FROM_CAMPAIGN: &str = concat!(
     "This encounter fills some rows from the campaign’s party. Edit those rows in Library → Campaign only. This editor adds party members ",
     from_saved_sheets!()
 );
 
-/// Why an encounter cannot be saved or run, with the tone that its kind of fault takes. The tone is
-/// set where the fault is found, never read back from the words.
 #[derive(Clone, PartialEq)]
 struct Invalid {
     text: String,
     tone: Tone,
-    /// F3, R37: a required part of the encounter is missing (its name), as against a change
-    /// that cannot stand. Set where the fault is found (`Invalid::missing`), never read back from
-    /// the words; with the draft's origin it gives the save row's word.
     missing: bool,
-    /// Roster rows whose creature is gone or cannot be read, as the roster names them: the
-    /// typed cause of a refused Start (`Invalid::start_refusal`). Set where `validate` finds
-    /// them, never read back from the words.
     rows: Option<RowCause>,
 }
 
-/// Why roster rows have no creature, by the shown row names or by the Library name and package
-/// when the next step applies to the creature (issue #530).
 #[derive(Clone, Debug, PartialEq)]
 enum RowCause {
     Deleted {
         names: Vec<String>,
         first_key: String,
     },
-    /// The roster rows, and the Library name of each row's unreadable file, in roster order.
     Unreadable(Vec<String>, Vec<String>),
-    /// Two files claim the creature: its own name.
     Duplicate(String),
-    /// The creature's package is not loaded: the creature (as the row names it) and the package.
     PackageMissing {
         creature: String,
         package: String,
     },
-    /// Start's own checks (issue #530, item 4), each the typed cause of one fault `validate`
-    /// finds, by the row's shown name where a row is at fault.
     EncounterUnreadable(String),
     RosterUnreadable(String),
     Unnamed,
@@ -114,10 +95,6 @@ enum RowCause {
 }
 
 impl Invalid {
-    /// Round 31 SE3, AE4 (start-fight-result-first, ruling M7): the answer to a refused Start
-    /// fight from `encounter`, when its cause is a row's creature: no fight started, why, and the
-    /// one next step. `None` for any other cause, which keeps its own words, and for creatures of
-    /// several unreadable files, which the part's cause names one at a time.
     fn start_refusal(&self, encounter: &str) -> Option<design::results::Refusal> {
         use design::results::{Cause, FailedAct, Name, Recovery, Refusal, Rows, Step};
         let act = FailedAct::NotStarted {
@@ -213,25 +190,19 @@ impl Invalid {
         Some(Refusal::new(act, cause, Recovery::First(step)))
     }
 
-    /// The typed cause of this fault, for Start's answer (issue #530).
     fn because(mut self, cause: RowCause) -> Self {
         self.rows = Some(cause);
         self
     }
 
-    /// A required part is missing.
     fn missing(text: &str) -> Self {
         Self {
             missing: true,
-            // R37: a missing part's tone, the one its diagnosis gives the save row's word.
             tone: Tone::Warning,
             ..Self::from(text)
         }
     }
 
-    /// The save row's typed diagnosis of this fault. Its tone is the fault's (R41): a deleted
-    /// creature is a thing that is gone, a warning; an unreadable one or a change that cannot
-    /// stand is an error.
     fn diagnosis(&self) -> design::save_row::Diagnosis<'static> {
         if self.missing {
             design::save_row::Diagnosis::incomplete(self.text.clone())
@@ -287,7 +258,6 @@ fn named_note_path(
     Err("Choose another name for this file.".into())
 }
 
-/// A note's file name from its name: what a file name cannot hold becomes `-`.
 fn note_stem(name: &str) -> Result<String, String> {
     let stem: String = name
         .trim()
@@ -309,14 +279,12 @@ fn note_stem(name: &str) -> Result<String, String> {
 
 #[path = "encounters/disk.rs"]
 mod disk;
-/// The creature pane, replacement and narrow tabs as plain data, for the GPUI page.
 #[path = "encounters/forms.rs"]
 pub mod forms;
 #[path = "encounters/groups.rs"]
 mod groups;
 #[path = "encounters/history.rs"]
 mod history;
-/// The page as plain data and its acts, for the GPUI page (`src/gui/pages/encounters/`).
 #[path = "encounters/model.rs"]
 pub mod model;
 #[path = "encounters/reading.rs"]
@@ -333,16 +301,13 @@ mod runs;
 #[path = "encounters/settings_drafts.rs"]
 mod settings_drafts;
 use crate::encounter_run::{RunDeletions, RunTarget};
-#[cfg(any(test, feature = "test-support"))]
-pub use runs::{ledger_rows_walked, rows_walked};
-pub use splat_session_records::saved_runs::SavedRuns;
-// The one member-fault form and its row, for Arrivals in the run (Contract B, R).
 use groups::GroupDraft;
 pub(crate) use groups::{EDIT_GROUP, NO_MAX_HP_CAUSE, PACKAGES_LINK, member_fault};
 pub use history::{Template, Templates};
+#[cfg(any(test, feature = "test-support"))]
+pub use runs::{ledger_rows_walked, rows_walked};
+pub use splat_session_records::saved_runs::SavedRuns;
 
-/// Rejected input belongs to its draft. Keep the last usable number for previews
-/// and Escape, but never let a command use it in place of the words on screen.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct RejectedNumbers(BTreeMap<String, String>);
 
@@ -371,7 +336,6 @@ impl RejectedNumbers {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Slot {
-    /// Local only. Recovery stores these by slot key, outside the note's setup.
     #[serde(skip)]
     rejected: RejectedNumbers,
     key: String,
@@ -380,22 +344,17 @@ struct Slot {
     #[serde(skip_serializing_if = "Option::is_none")]
     party_slot: Option<String>,
     side: String,
-    /// The Roster's Count, 1 when it has none. Only `Slot::count` reads it (`RowCount`).
     #[serde(default, skip_serializing_if = "RowCount::is_one")]
     count: RowCount,
     controller: Value,
     #[serde(default, skip_serializing_if = "Mapping::is_empty")]
     initial: Mapping,
-    /// Changes this slot builds in to its creature. Kept as written until a check reads them,
-    /// so an error can name the slot.
     #[serde(default, skip_serializing_if = "Mapping::is_empty")]
     overrides: Mapping,
     #[serde(flatten)]
     extra: Mapping,
 }
 
-/// The finder can add one more of the last creature or start a separate row.
-/// A fresh copy has an id even before the catalogue has read its note.
 #[derive(Clone, Copy)]
 enum AddAs<'a> {
     More(Option<&'a Catalogue>),
@@ -424,8 +383,6 @@ impl AddAs<'_> {
     }
 }
 
-/// A note link, a package key and an id can all name the same participant.
-/// A draft can also point at a new id the catalogue has not read yet.
 fn referenced_id(reference: &EntryRef, catalogue: Option<&Catalogue>) -> Option<Uuid> {
     reference
         .id
@@ -442,8 +399,6 @@ impl Slot {
         .into()
     }
 
-    /// A new creature from the finder starts on Enemies with no initiative group,
-    /// starting values or other changes. Keep every row with its own settings intact.
     fn add_one_more(&mut self, id: Uuid, how: AddAs<'_>) -> bool {
         if self.side == "enemies"
             && self.party_slot.is_none()
@@ -482,11 +437,8 @@ struct Setup {
     assumptions: Value,
     completion: Value,
     limits: Value,
-    /// The party's sheets decide its starting values, and the run stays matched with them. An
-    /// encounter records this choice only when it turns sync off.
     #[serde(default = "sync_by_default", skip_serializing_if = "is_true")]
     combat_sync: bool,
-    /// It stays in Ready to run after a run ends, for a fight that can happen again.
     #[serde(default, skip_serializing_if = "is_false")]
     repeatable: bool,
     #[serde(flatten)]
@@ -519,15 +471,12 @@ fn sync_by_default() -> bool {
     true
 }
 impl Slot {
-    /// The side the row fights on: its change's, else its own.
     fn side_now(&self) -> &str {
         self.overrides
             .get("side")
             .and_then(Value::as_str)
             .unwrap_or(&self.side)
     }
-    /// How many of its creature the row brings to a fight (`RowCount::brings`): Start fight
-    /// makes that many participants, as a group's member does. A party row brings one.
     fn count(&self) -> u64 {
         self.count.brings(self.side_now())
     }
@@ -560,40 +509,28 @@ impl Default for Setup {
         }
     }
 }
-/// A table row that the parser excluded. Keep its identity beside the repair.
 #[derive(Clone, Debug)]
 pub struct RosterFault {
     pub name: String,
     pub line: usize,
     pub problem: String,
-    /// How many read rows come before this one, so the roster shows it in its place (FC3).
     pub before: usize,
 }
 
 impl RosterFault {
-    /// `<name> · line <n>: <problem>`: the one form that the encounter editor, the run setup and
-    /// Save's reason give an unread roster row.
     pub fn words(&self) -> String {
         row_fault_words(&self.name, self.line, &self.problem)
     }
 }
 
-/// Save's checks of an encounter's changed groups (`owned_groups_found`): one ranked
-/// diagnosis, the origin of the first group that only lacks a part, and the reason the footer
-/// paints, if any (F2, R35): the first refusal that no group row or field already says.
 #[derive(Clone)]
 struct OwnedGroupsFound {
     found: design::save_row::Diagnosis<'static>,
     origin: Option<design::save_row::DraftOrigin>,
     footer: Option<EncounterFault>,
-    /// N4: the cause that the footer's next step answers, in the words Save says it (`Group
-    /// <name>: <cause>`), so the footer can leave out a stored failed-action message that only
-    /// repeats it, and keep any other.
     cause: Option<String>,
 }
 
-/// N1: Save's checks of an encounter's changed groups, ranked: the first refused change outranks
-/// the first missing part, whose group's origin comes with it (R37).
 fn owned_groups_found(
     groups: &[GroupDraft],
     snapshot: &Snapshot,
@@ -602,9 +539,6 @@ fn owned_groups_found(
     use design::save_row::Diagnosis;
     let mut incomplete = None;
     let mut incomplete_cause = None;
-    // Lead ruling 1 (s30 B11 F1): the most severe refusal across the groups by the diagnosis
-    // rank, then group order (`Diagnosis::outranks`; equals keep the first). Its diagnosis, its
-    // typed footer and its cause are chosen together, so none comes from another group.
     let mut chosen: Option<(Diagnosis<'static>, EncounterFault, String)> = None;
     for group in groups.iter().filter(|group| group.dirty()) {
         let Err(refusal) = group.check(snapshot, Some(encounter)) else {
@@ -620,11 +554,7 @@ fn owned_groups_found(
             incomplete.get_or_insert((words, group.origin()));
         } else {
             let words = named_group_words(&group.name(), refusal.text());
-            // Save's words for it, with the refusal's kind and so its tone.
             let found = refusal.named(words.clone());
-            // N2 (lead ruling, R35): a fault with a place of its own (a member's row, Belongs
-            // to) keeps its cause there, and the footer always names the next step, so a blocked
-            // Save has painted words whether that place is in view or not; never the cause twice.
             let footer = match refusal.place() {
                 groups::RefusalPlace::Footer | groups::RefusalPlace::SaveRow => words.clone(),
                 groups::RefusalPlace::Member(..) => {
@@ -639,7 +569,6 @@ fn owned_groups_found(
                 .as_ref()
                 .is_none_or(|(kept, ..)| found.outranks(kept))
             {
-                // R41: the footer says the fault in the refusal's tone.
                 let fault = EncounterFault::refusal(footer, &found);
                 chosen = Some((found, fault, words));
             }
@@ -667,10 +596,6 @@ fn owned_groups_found(
     }
 }
 
-/// F5: the key of the owned-group check: the campaign's read, the encounter draft, its number
-/// of groups and the count of group revisions issued. Constant work per frame: no group is
-/// read. Every edit of a group issues a revision (`GroupDraft::touch`), so a changed group
-/// changes the key; a group added or removed changes the number.
 fn owned_groups_key(snapshot: &Snapshot, draft: &Draft) -> (Uuid, Uuid, usize, u64) {
     (
         snapshot.revision,
@@ -682,12 +607,9 @@ fn owned_groups_key(snapshot: &Snapshot, draft: &Draft) -> (Uuid, Uuid, usize, u
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// (frames that asked for the owned-group check, groups that the check or its key read)
     static OWNED_GROUP_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// The next step for a group's member row that blocks Save (N2): `Fix the Cinder Wolf row of
-/// Ash Hounds before you save.`
 fn fix_group_row(row: &str, group: &str) -> String {
     format!(
         "Fix the {row} row of {} before you save.",
@@ -695,7 +617,6 @@ fn fix_group_row(row: &str, group: &str) -> String {
     )
 }
 
-/// A group as a sentence names it: its name, or `the new group` while it has none.
 fn group_words(name: &str) -> String {
     match name.trim() {
         "" => "the new group".to_owned(),
@@ -705,11 +626,9 @@ fn group_words(name: &str) -> String {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// The error the next encounter write gives instead of writing (`fail_next_encounter_write`).
     static FAIL_NEXT_WRITE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A group's refusal as the encounter's Save says it: `Group <name>: <words>`.
 fn named_group_words(name: &str, words: &str) -> String {
     match name.trim() {
         "" => words.to_owned(),
@@ -717,7 +636,6 @@ fn named_group_words(name: &str, words: &str) -> String {
     }
 }
 
-/// An empty group's reason in the encounter editor: `Add a creature to <name> first.`
 fn empty_group_words(name: &str) -> String {
     match name.trim() {
         "" => "Add a creature to the new group first.".to_owned(),
@@ -725,26 +643,16 @@ fn empty_group_words(name: &str) -> String {
     }
 }
 
-/// Save's reason for the encounter's unread roster rows (`reason`), as its typed diagnosis.
-/// Lead ruling (s30 B11, R41): an unread roster row is a row of a file that is there and cannot
-/// be read, so it is an error wherever the editor says it: Save's reason (`Invalid`), the
-/// message above the roster and the row's own mark. This is the one value they read; a roster
-/// row whose creature file is missing stays a warning (`missing_creature_tone`).
 fn unread_rows_found(reason: String) -> design::save_row::Diagnosis<'static> {
     design::save_row::Diagnosis::refused(reason)
 }
 
-/// The tone of every place that says an unread roster row: its diagnosis's. Run setup reads it
-/// too.
 pub(crate) fn unread_row_tone() -> Tone {
     unread_rows_found(String::new())
         .tone()
         .unwrap_or(Tone::Error)
 }
 
-/// A roster row's fault at its place: the row's name and the file's line. Its words are the
-/// shared located form (`outcome::fault_words`: `<name> · line <n>: <cause>`), as every typed
-/// place gives a fault of the DM's files.
 struct RowFault<'a> {
     name: &'a str,
     line: usize,
@@ -752,7 +660,6 @@ struct RowFault<'a> {
 }
 
 impl design::outcome::Fault for RowFault<'_> {
-    /// An unread row (R41, `unread_row_tone`).
     fn severity(&self) -> design::outcome::Severity {
         design::outcome::Severity::CannotRead
     }
@@ -762,7 +669,6 @@ impl design::outcome::Fault for RowFault<'_> {
             line: u32::try_from(self.line).ok(),
         })
     }
-    /// The parser's words, as the reader gives them (`cause_words`).
     fn cause(&self) -> design::outcome::Sentence {
         outcome_words(&splat::content::layout::cause_words(self.problem))
     }
@@ -778,7 +684,6 @@ fn row_fault_words(name: &str, line: usize, problem: &str) -> String {
     .to_owned()
 }
 
-/// Read rejected rows from a fresh parse, before catalogue reference resolution.
 pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> Vec<RosterFault> {
     let Some(owned) = splat::content::list_formats::owned_table(&entry.body, false) else {
         return Vec::new();
@@ -794,7 +699,6 @@ pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> 
             read += 1;
             continue;
         };
-        // A row with missing cells is a fault too; never index past its end.
         let label = owned.value(row, Column::Creature);
         let target = label
             .split("%%")
@@ -814,8 +718,6 @@ pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> 
                 .cloned()
                 .unwrap_or_else(|| target.rsplit('|').next().unwrap_or(target).to_owned())
         };
-        // A row fault names its line itself, so it needs the words without it. Rows are read
-        // from the file, never from a saved copy; `unread_notes` shows any other flag.
         let Some(problem) = flag.words() else {
             continue;
         };
@@ -829,7 +731,6 @@ pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> 
     faults
 }
 
-/// What the DM does about unread roster rows before a fight.
 fn fix_roster_rows(count: usize) -> &'static str {
     if count == 1 {
         "Fix this roster row or remove it in Obsidian before starting the fight."
@@ -838,9 +739,6 @@ fn fix_roster_rows(count: usize) -> &'static str {
     }
 }
 
-/// One warning for each unread line of an encounter file. When the file line follows (a roster
-/// row is among them), the warning names the row and the line, and the file line holds the path.
-/// Without a file line, the warning names the file.
 fn unread_notes(
     path: &str,
     flags: &[splat::content::layout::Flag],
@@ -850,7 +748,6 @@ fn unread_notes(
         .iter()
         .map(|flag| {
             let row = faults.iter().find(|fault| fault.line == flag.line);
-            // R41: a flag of an unread roster row in that fault's tone; any other a warning.
             let tone = if row.is_some() {
                 unread_row_tone()
             } else {
@@ -861,15 +758,12 @@ fn unread_notes(
         .collect()
 }
 
-/// One flag's words (`unread_notes`).
 fn unread_note(
     path: &str,
     flag: &splat::content::layout::Flag,
     row: Option<&RosterFault>,
     faults: &[RosterFault],
 ) -> String {
-    // A flag read back from a saved copy has only its sentence, which names its line: it
-    // follows the file or the row, and no line is added.
     let Some(words) = flag.words() else {
         return match row {
             _ if faults.is_empty() => format!("{path}: {}", flag.message),
@@ -886,21 +780,17 @@ fn unread_note(
 
 pub use splat_content_ui::content_actions::content_issue_count;
 
-/// The encounter file's flags (`unread_notes`), the unread roster rows among them (`faults`) and
-/// the file's path in the campaign.
 struct UnreadRows {
     notes: Vec<(String, Tone)>,
     faults: usize,
     path: String,
 }
 
-/// One flag as a footer fault, and the file line the last one holds.
 struct UnreadFault {
     fault: EncounterFault,
     file: Option<String>,
 }
 
-/// The encounter editor, group editor and Setup all offer the same repair links.
 fn unread_message<A>(
     fault: &dyn design::outcome::Fault,
     file: Option<(&std::path::Path, &str)>,
@@ -914,7 +804,6 @@ fn unread_message<A>(
     }
 }
 
-/// Show a group member or Setup roster fault with the same links as the editor.
 pub fn unread_row_message(
     row: &RosterFault,
     file: Option<&(std::path::PathBuf, String)>,
@@ -929,9 +818,6 @@ pub fn unread_row_message(
 }
 
 impl UnreadRows {
-    /// One fault each: an unread roster row in its error tone (`unread_row_tone`, R41), any
-    /// other flag as a warning. With unread roster rows, the last fault says what to do and
-    /// holds the file's line, whose path and links start at its words.
     fn faults(self) -> Vec<UnreadFault> {
         let Self {
             mut notes,
@@ -974,7 +860,6 @@ fn roster_fault_reason(path: &str, faults: &[RosterFault]) -> Option<String> {
             faults
                 .iter()
                 .map(|fault| {
-                    // The rows join into one sentence: each without its end mark.
                     row_fault_words(&fault.name, fault.line, &fault.problem)
                         .trim_end_matches('.')
                         .to_owned()
@@ -992,15 +877,12 @@ struct Draft {
     recovery: disk::Recovery,
     id: Uuid,
     path: String,
-    /// Whether this encounter was ever saved (R37): `New` from `Draft::new`, `Saved` from
-    /// `Draft::open` and the first successful save. Its own fact, not `baseline`.
     #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
     name: String,
     setup: Setup,
-    /// Read-aloud text and notes. Recovery keeps the words, not the typing history.
     #[serde(
         serialize_with = "recovery::words",
         deserialize_with = "recovery::note"
@@ -1008,67 +890,41 @@ struct Draft {
     body: NoteBody,
     saved_name: String,
     saved_setup: Setup,
-    /// The saved text, with its revision (layout PR 9b-C): `dirty` compares two revisions on a
-    /// quiet frame.
     #[serde(
         serialize_with = "recovery::words",
         deserialize_with = "recovery::saved"
     )]
     saved_body: Revised<String>,
-    /// The last answer of the body's compare with the saved one.
     #[serde(skip)]
     same_body: KeptCompare,
-    /// The note's `## Loot` list, one line each, kept apart from `body` while this owns it.
     loot: Vec<String>,
     saved_loot: Vec<String>,
-    /// Whether the loot field owns the list. A section with other words in it stays in `body`,
-    /// so that nothing in it is lost.
     loot_owned: bool,
-    /// The heading after the note's Loot section, so a save puts the list back in its place.
     loot_before: Option<String>,
     #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
-    /// The groups that belong to this encounter. They are built here and saved with it.
     groups: Vec<GroupDraft>,
     deleted_groups: Vec<GroupDraft>,
-    /// A member form that would disappear when Save moves its group.
     #[serde(skip)]
     pending_move: Option<String>,
-    /// Whether those groups have been read. A new encounter has none to read.
     groups_read: bool,
-    /// Each file skipped at open. These belong to this editor, independent of a Save or Undo.
     #[serde(skip)]
     group_faults: Vec<EncounterFault>,
-    /// The group that takes what the search adds, by its path. With none, the roster does.
     add_to: Option<String>,
-    /// A group just made, whose name takes the keyboard.
     #[serde(skip)]
     focus_group: Option<String>,
-    /// The new or changed row stays pending until its roster is visible.
     #[serde(skip)]
     reveal_added: Option<String>,
-    /// The last save wrote a group, even if it then stopped, so the campaign needs a new read.
     #[serde(skip)]
     groups_written: bool,
-    /// Results just made (a group detached from this draft, a replacement of missing roster
-    /// rows), each with what its Undo gives back. The draft keeps none: the page moves each into
-    /// its store (`Encounters::record_editor_results`), which issues its order and holds it with
-    /// its ticket, so an Undo applies only its own data.
     #[serde(skip)]
     new_results: Vec<DraftUndo>,
-    // A side introduced by Add can be shared by later Adds. Its default belongs
-    // to this draft until Save or the last row that uses it goes away on Undo.
     #[serde(skip)]
     added_sides: Mapping,
     #[serde(skip)]
     drop_refusal: Option<model::RefusedDrop>,
-    /// A Save ended this draft's results (FC3: after a Save a replacement's Undo would make a
-    /// draft that differs from the file while it looks like it; a removed group is written).
     #[serde(skip)]
     results_ended: bool,
-    /// This draft's content, as the owner of its results: a fresh one at each open, kept by a
-    /// clone, so a discarded draft and the clean draft that replaces it (same note, same `id`)
-    /// never share a result.
     results_key: results_key::ResultsKey,
 }
 impl Draft {
@@ -1143,7 +999,6 @@ impl Draft {
             results_key: results_key::ResultsKey::new(),
         }
     }
-    /// Whether the text is the saved text: compared once per pair of revisions.
     fn body_saved(&self) -> bool {
         self.body.same_as(
             self.saved_body.revision(),
@@ -1161,12 +1016,9 @@ impl Draft {
             || self.groups.iter().any(GroupDraft::dirty)
             || !self.deleted_groups.is_empty()
     }
-    /// The results made since the page last looked, handed to the page's store.
     fn take_new_results(&mut self) -> Vec<DraftUndo> {
         std::mem::take(&mut self.new_results)
     }
-    /// Undo one of this draft's results, from the data its store holds with its ticket: the
-    /// roster, or the removed group.
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
             DraftUndo::Increased { row, .. } => {
@@ -1207,7 +1059,6 @@ impl Draft {
             DraftUndo::RemovedRow {
                 place, slot, sides, ..
             } => {
-                // Undo of the Add that introduced a side may have removed it.
                 for (key, value) in sides {
                     self.setup
                         .sides
@@ -1236,10 +1087,7 @@ impl Draft {
             }
         }
     }
-    /// Undo a group's removal: it comes back in its place, with its draft.
     fn undo_removed_group(&mut self, index: usize, removed: &GroupDraft) {
-        // A deleted group comes back as it was deleted; a group whose file went comes back from
-        // the copy kept with its result.
         let back = self
             .deleted_groups
             .iter()
@@ -1248,15 +1096,12 @@ impl Draft {
         let at = index.min(self.groups.len());
         self.groups.insert(at, back);
     }
-    /// AB1: Save's reason while one of this encounter's changed groups has no members: Save
-    /// checks every changed group, and refuses an empty one.
     fn empty_group_reason(&self) -> Option<String> {
         self.groups
             .iter()
             .find(|group| group.is_empty() && group.dirty())
             .map(|group| empty_group_words(&group.name()))
     }
-    /// Read this encounter's own groups, once the campaign has been read.
     fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
         self.groups_read = true;
         for group in snapshot.groups.for_encounter(self.id) {
@@ -1274,8 +1119,6 @@ impl Draft {
             }
         }
     }
-    /// The group that takes what the search adds, if the DM chose one.
-    /// The adds go to a group of this encounter that the DM chose (`target_group`).
     fn adds_to_group(&self) -> bool {
         let Some(path) = self.add_to.as_deref() else {
             return false;
@@ -1286,7 +1129,6 @@ impl Draft {
         let path = self.add_to.as_deref()?;
         self.groups.iter_mut().find(|group| group.path() == path)
     }
-    /// A newly made creature has its own Undo, which removes both the file and its row.
     fn add_chosen(&mut self, id: Uuid, party: bool) {
         match self.target_group() {
             Some(group) => {
@@ -1330,8 +1172,6 @@ impl Draft {
         }
     }
 
-    /// One press can append several slots. Keep their final values, after names, counts
-    /// and sides are set. Automatic starting rows never go through this path.
     fn add_rows(&mut self, name: Addition, add: impl FnOnce(&mut Self)) {
         let first = self.setup.roster.len();
         let before = self.setup.sides.clone();
@@ -1361,7 +1201,6 @@ impl Draft {
             &self.setup,
         )
     }
-    /// The note's own words, with the loot list at their end while the field owns it.
     fn prose(&self) -> String {
         if self.loot_owned {
             splat::content::loot::with(&self.body, &self.loot, self.loot_before.as_deref())
@@ -1376,7 +1215,6 @@ impl Draft {
     fn add(&mut self, id: Uuid, party: bool) -> &mut Slot {
         self.setup.add_slot(id, party, actor_key())
     }
-    /// Write the draft: `Refused` when its check against a read made now finds a fault.
     #[cfg(test)]
     fn save(
         &mut self,
@@ -1411,14 +1249,12 @@ impl Draft {
         let text = self.write_text(&snapshot)?;
         let entry = Entry::parse(&self.path, &text)?;
         debug_assert_eq!(entry.id, self.id);
-        // Nothing is written unless the encounter and every changed group can be.
         let mut group_texts = Vec::new();
         let mut reserved_paths = BTreeSet::from([self.path.clone()]);
         for (index, group) in self.groups.iter_mut().enumerate() {
             if group.dirty() {
                 let old_path = group.path().to_owned();
                 let checked = group.prepare_path(campaign, &snapshot, &files, &reserved_paths);
-                // A move changes the path even if the moved file also changed on disk.
                 if self.add_to.as_deref() == Some(old_path.as_str()) {
                     self.add_to = Some(group.path().to_owned());
                 }
@@ -1439,7 +1275,6 @@ impl Draft {
         for group in &self.deleted_groups {
             group.check_delete(campaign, &files)?;
         }
-        // Each was checked against what is saved, and these are saved together.
         let mut names = BTreeSet::from([content::links::fold(self.name.trim())]);
         for name in self.groups.iter().filter_map(GroupDraft::linkable_name) {
             if !names.insert(content::links::fold(name)) {
@@ -1454,7 +1289,6 @@ impl Draft {
         let path = note_path(&campaign.path, &self.path)?;
         let folder = path.parent().ok_or("Missing encounter folder")?;
         fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
-        // A change to a group alone leaves the encounter's note as it is.
         if self.baseline.as_deref() != Some(text.as_str()) {
             changes.push(crate::file_batch::Change::text(
                 path,
@@ -1472,8 +1306,6 @@ impl Draft {
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(error) = FAIL_NEXT_WRITE.with(std::cell::RefCell::take) {
-            // A test's failed write: the real save path, refused at its write, before the
-            // baseline moves.
             return Err(error.into());
         }
         let act = crate::file_batch::FileAct::write(changes)?;
@@ -1487,7 +1319,6 @@ impl Draft {
             self.groups_written = true;
         }
         self.deleted_groups.clear();
-        // A group the DM gave to another encounter is no longer this one's.
         let id = self.id;
         self.groups.retain(|group| group.belongs_to(id));
         if !self.adds_to_group() {
@@ -1509,8 +1340,6 @@ impl Draft {
         self.saved_loot = self.loot.clone();
         self.recovery = Default::default();
     }
-    /// Save's and Start's check: read the campaign now and check this draft against that read.
-    /// A refusal carries the read, so the page shows what the check saw (`take_refused_read`).
     fn check_now<'a>(
         &self,
         campaign: &Campaign,
@@ -1531,8 +1360,6 @@ impl Draft {
         document: CampaignDocument,
         catalogue: Arc<Catalogue>,
     ) -> Result<CheckedRoster<'a>, ActFault> {
-        // Catalogue checks every source generation, the campaign and its modules.
-        // Only the same build can reuse the resolved selection and roster.
         if let Some(snapshot) = current
             && snapshot.catalogue.revision() == catalogue.revision()
             && snapshot.campaign_text == document.text
@@ -1553,7 +1380,6 @@ impl Draft {
     fn validate(&self, snapshot: &Snapshot) -> Result<(), Invalid> {
         #[cfg(any(test, feature = "test-support"))]
         VALIDATIONS.with(|count| count.set(count.get() + 1));
-        // Issue #530 (item 4): each fault carries its typed cause, for Start's answer.
         let file = self
             .path
             .rsplit('/')
@@ -1567,7 +1393,6 @@ impl Draft {
             &self.path,
             &roster_faults(&entry, &snapshot.known_creature_names),
         ) {
-            // R41: in the tone of its diagnosis, as the message above the roster says it.
             return Err(Invalid {
                 tone: unread_row_tone(),
                 ..Invalid::from(reason).because(RowCause::RosterUnreadable(file))
@@ -1576,7 +1401,6 @@ impl Draft {
         if self.name.trim().is_empty() {
             return Err(Invalid::missing("Enter an encounter name.").because(RowCause::Unnamed));
         }
-        // The Loot list writes that section, so a second one typed in the notes would be lost.
         if self.loot_owned && splat::content::loot::has_section(&self.body) {
             return Err(Invalid::from("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.").because(RowCause::LootHeading));
         }
@@ -1600,7 +1424,6 @@ impl Draft {
         }
         for (index, slot) in self.setup.roster.iter().enumerate() {
             let row = || roster_row(index, slot, snapshot);
-            // The row's shown name, for Start's typed answer (`Rows`).
             let shown = || shown_row_name(slot, snapshot);
             if let Some((_, label)) = [
                 ("count", "Count"),
@@ -1690,8 +1513,6 @@ impl Draft {
         }
         Ok(())
     }
-    /// Rows name the creature as it appears on the roster. A repair points to the Library file,
-    /// even when a row has a custom name.
     fn missing_creature(&self, snapshot: &Snapshot, slot: &Slot, reference: &EntryRef) -> Invalid {
         let catalogue = &snapshot.catalogue;
         let unreadable = catalogue.unreadable_ref(reference);
@@ -1739,9 +1560,6 @@ impl Draft {
         }
     }
 
-    /// A change to a stat must leave it valid for this slot's creature and starting state.
-    /// `row` is the row as a message names it (`Row 2 (Cinder Wolf)`) and as Start's typed
-    /// answer names it (its shown name).
     fn validate_overrides(
         &self,
         (row, shown): (&str, &str),
@@ -1784,7 +1602,6 @@ impl Draft {
         Ok(())
     }
 }
-/// A note's text with another body after its frontmatter.
 fn with_body(text: &str, body: &str) -> String {
     let front = text.strip_prefix('\u{feff}').unwrap_or(text);
     let skipped = text.len() - front.len();
@@ -1804,22 +1621,17 @@ fn with_body(text: &str, body: &str) -> String {
     format!("{}\n\n{}\n", &text[..end], body.trim_end())
 }
 
-/// What the DM did with the creature open beside the roster.
 enum CreatureStep {
     Close,
 }
 
-/// What the DM can change on a creature, as they typed it.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct CreatureFields {
     name: String,
     hp: String,
     armor_class: String,
-    /// What a roll of its initiative adds (`splat_stats.initiative`), as typed: `+2`, `-1`.
     initiative: String,
-    /// Its challenge rating (`splat_creature.cr_text`), as typed: `2`, `1/4`. Its XP follows it.
     cr: String,
-    /// The creature's text, a document of its own (layout PR 9b).
     #[serde(
         serialize_with = "recovery::words",
         deserialize_with = "recovery::document"
@@ -1827,42 +1639,28 @@ struct CreatureFields {
     body: TextDraft,
 }
 
-/// A creature the DM made their own, open beside the roster.
 #[derive(Serialize, Deserialize)]
 struct CreatureEditor {
     #[serde(skip)]
     recovery: disk::Recovery,
-    /// `New` for a creature the DM makes up beside the roster: it has no file until its first
-    /// Save, which writes it in `MADE_UP_FOLDER` and adds it to the roster; `path` is empty
-    /// until then.
     #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     path: String,
     baseline: String,
     fields: CreatureFields,
     saved: CreatureFields,
-    /// The last answer of the text's compare with the saved text (layout PR 9b-C): by the two
-    /// drafts' revisions, so a quiet frame compares two numbers.
     #[serde(skip)]
     same_body: KeptCompare,
     #[serde(skip)]
     error: Option<String>,
-    /// The field that takes the keyboard in the next frame (the pane just opened, or a
-    /// roster row asked to set its CR); asking ends it.
     #[serde(skip)]
     focus: Option<forms::CreatureField>,
-    /// A draft of a campaign copy of a package creature (`Make it yours`, `Set CR`): nothing is
-    /// written until its Save, which writes the copy and puts it in its roster row. Closing
-    /// leaves no copy and the row as it was.
     copy: Option<CreatureCopy>,
 }
 
-/// The copy a creature draft makes at its Save: the reviewed copy (`CopyPlan`), the roster row
-/// it goes to (its stable key and the creature it named), the copy's id and its source's name.
 #[derive(Serialize, Deserialize)]
 struct CreatureCopy {
     plan: crate::content_workspace::CopyPlan,
-    /// Duplicating an encounter keeps its slot keys, but gives it a different id.
     encounter: Uuid,
     target: CopyTarget<String>,
     was: EntryRef,
@@ -1870,7 +1668,6 @@ struct CreatureCopy {
     from: String,
 }
 
-/// The draft keeps the key. Only the view and the synchronous Save use today's position.
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub enum CopyTarget<Row> {
     Row(Row),
@@ -1898,21 +1695,17 @@ impl CreatureCopy {
     }
 }
 
-/// Where a creature made up beside the roster is saved, under the campaign's folder.
 const MADE_UP_FOLDER: &str = "Creatures";
 
-/// Hit points as typed, by the one check the run's Arrivals also asks (`ad_hoc::hit_points`).
 fn creature_hp(text: &str) -> Result<i64, String> {
     crate::encounter_run::ad_hoc::hit_points(text)?.ok_or_else(|| "Enter the hit points.".into())
 }
 
-/// Armor class as typed, by the one check the run's Arrivals also asks (`ad_hoc::armor_class`).
 fn creature_ac(text: &str) -> Result<i64, String> {
     crate::encounter_run::ad_hoc::armor_class(text)?.ok_or_else(|| "Enter the armor class.".into())
 }
 
 impl CreatureEditor {
-    /// A creature the DM makes up beside the roster: no file yet, its name to type first.
     fn made_up() -> Self {
         let id = Uuid::new_v4();
         let fields = CreatureFields::default();
@@ -1920,7 +1713,6 @@ impl CreatureEditor {
             recovery: Default::default(),
             origin: design::save_row::DraftOrigin::New,
             path: String::new(),
-            // Only its id: its first Save writes the note whole from the fields (`text`).
             baseline: format!(
                 "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: New creature\n---\n"
             ),
@@ -1933,7 +1725,6 @@ impl CreatureEditor {
         }
     }
 
-    /// The name its discard line says: what the DM typed, or `New creature`.
     fn shown_name(&self) -> String {
         match self.fields.name.trim() {
             "" => "New creature".to_owned(),
@@ -1941,7 +1732,6 @@ impl CreatureEditor {
         }
     }
 
-    /// The id of a made-up creature not saved yet.
     fn made_up_id(&self) -> Option<Uuid> {
         if self.origin != design::save_row::DraftOrigin::New || self.copy.is_some() {
             return None;
@@ -1951,7 +1741,6 @@ impl CreatureEditor {
             .map(|entry| entry.id)
     }
 
-    /// The campaign's own creature at `path`, with `focus` taking the keyboard.
     fn open(
         root: &std::path::Path,
         path: &str,
@@ -1962,7 +1751,6 @@ impl CreatureEditor {
         Self::of_text(path, text, focus)
     }
 
-    /// A draft of the copy `copy` will make, with `focus` taking the keyboard: no file yet.
     fn copy_of(copy: CreatureCopy, focus: forms::CreatureField) -> Result<Self, String> {
         let mut editor = Self::of_text(&copy.plan.relative, copy.plan.text.clone(), focus)?;
         editor.origin = design::save_row::DraftOrigin::New;
@@ -2000,8 +1788,6 @@ impl CreatureEditor {
             copy: None,
         })
     }
-    /// Whether the form holds work no file has: a changed field, or a copy not written yet (its
-    /// Save makes the copy even with no field changed).
     fn dirty(&self) -> bool {
         let (saved, now) = (&self.saved, &self.fields);
         self.copy.is_some()
@@ -2013,17 +1799,12 @@ impl CreatureEditor {
             || !self.body_saved()
     }
 
-    /// Whether the text is the saved text: compared once per pair of revisions.
     fn body_saved(&self) -> bool {
         let saved = &self.saved.body;
         self.fields
             .body
             .same_as(saved.revision(), saved, &self.same_body)
     }
-    /// The note the fields make. A made-up creature's first Save writes it whole, so every field
-    /// is checked; on a note that exists (the campaign's own, or a copy's draft) only the fields
-    /// the DM changed are checked and written, so a value the reader accepts and the form does not
-    /// (`None`) stays as it is.
     fn text(&self) -> Result<String, String> {
         let CreatureFields {
             name,
@@ -2076,14 +1857,12 @@ impl CreatureEditor {
         let stat =
             |value: i64| Value::Mapping(Mapping::from_iter([("value".into(), value.into())]));
         if whole {
-            // A made-up creature's first Save writes its note whole from what the DM typed.
             let mut stat_fields = Mapping::new();
             for (key, value) in stats {
                 stat_fields.insert(key.into(), stat(value));
             }
             let mut creature = Mapping::new();
             if !new_cr.is_empty() {
-                // Saved as a note keeps it, with its XP and proficiency bonus.
                 creature.insert(
                     "cr_text".into(),
                     content::stat_blocks::complete_challenge(new_cr).into(),
@@ -2128,7 +1907,6 @@ impl CreatureEditor {
                 .filter(Value::is_mapping)
                 .unwrap_or_else(|| Value::Mapping(Mapping::new()));
             let creature_fields = creature.as_mapping_mut().ok_or("Missing creature")?;
-            // The words the CR field does not show stay (`with_challenge`).
             let old = creature_fields
                 .get("cr_text")
                 .and_then(Value::as_str)
@@ -2148,7 +1926,6 @@ impl CreatureEditor {
         }
         content::formats::patch_model(&text, &changes)
     }
-    /// Write the creature and keep its file change for Undo.
     fn save(
         &mut self,
         root: &std::path::Path,
@@ -2156,8 +1933,6 @@ impl CreatureEditor {
         use splat_content_ui::file_act::save_entry;
         let text = self.text()?;
         if let Some(copy) = self.copy.as_mut() {
-            // A copy's first Save: the reviewed copy, with the DM's changes, checked again
-            // against its source and its place (`CopyPlan::save`).
             Entry::parse(&copy.plan.relative, &text)?;
             copy.plan.text = text.clone();
             let (_, made) = copy.plan.save_act()?;
@@ -2169,7 +1944,6 @@ impl CreatureEditor {
             return Ok(made);
         }
         if self.origin == design::save_row::DraftOrigin::New {
-            // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name, &BTreeSet::new())?;
             #[allow(
                 clippy::disallowed_methods,
@@ -2205,30 +1979,20 @@ impl CreatureEditor {
 }
 
 struct Creature {
-    /// The eligible creature behind this NPC. The search row keeps the NPC's own id.
     npc_stat: Option<Uuid>,
     unavailable: Option<String>,
     id: Uuid,
     name: String,
     lower: String,
-    /// CR, HP and AC, from fields the entry already has.
     detail: String,
-    /// The stat block has no hit points, so `detail` shows the `HP not set` fault.
     hp_missing: bool,
-    /// The package it came from. A party copy says so in `detail` instead.
     source: Option<String>,
     party: bool,
     origin: crate::lookup::Origin,
-    /// Where a party member comes from (`members::source`); `None` for any other creature.
     member: Option<splat_party::members::Source>,
-    /// A party member, or a character whose sheet is on D&D Beyond. A character cannot be two
-    /// participants, or an NPC's stat block.
     linked: bool,
-    /// The D&D Beyond character a party copy is of.
     character: Option<String>,
-    /// Habitat, type, size and the other facts that search and the filter use.
     facets: Option<Facets>,
-    /// Its challenge rating as a number, for the results' CR order (`ResultSort::Cr`).
     cr: Option<f64>,
 }
 
@@ -2270,8 +2034,6 @@ impl Creature {
         })
     }
 
-    /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
-    /// The one test of Begin combat (`start_run`) and the roster editor.
     pub(crate) fn synced_sheet(&self) -> bool {
         matches!(
             self.member,
@@ -2290,8 +2052,6 @@ fn continue_rule(timeline: &crate::timeline::Book, id: Uuid) -> Option<&'static 
 const STILL_READING: &str = "Still reading this campaign.";
 const ADD_PARTICIPANTS_FIRST: &str = "Add participants first.";
 
-/// `changed` holds this creature's values when a slot or member changes them.
-/// The creature's hit points, after its changes. None is the `HP not set` fault.
 pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
 }
@@ -2316,7 +2076,6 @@ fn creature_detail(
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
-        // XP beside CR, as the note prints it or as its rating gives it.
         if let Some(xp) = challenge.and_then(splat::content::stat_blocks::challenge_xp) {
             parts.push(crate::difficulty::xp_words(xp));
         }
@@ -2336,7 +2095,6 @@ fn creature_detail(
     }
     parts.join(" · ")
 }
-/// The sheet of the party member in this roster slot, if the slot holds one.
 fn slot_sheet<'a>(
     slot: &Slot,
     snapshot: &Snapshot,
@@ -2350,9 +2108,6 @@ fn slot_sheet<'a>(
     party.sheet(creature.character.as_deref()?)
 }
 
-/// The campaign's party for F1, by the ID of each copy's note, with its level from the saved
-/// sheet now. A copy that cannot be read is still a member, with a level not known: its file is
-/// one of this campaign's notes and holds a character sheet, but Splat cannot read its level.
 fn campaign_party(
     campaign: &Campaign,
     catalogue: &Catalogue,
@@ -2368,7 +2123,6 @@ fn campaign_party(
         .iter()
         .filter(|(_, note)| !note.duplicate)
         .filter(|(_, note)| {
-            // Its path in the campaign: a by-hand note counts only in the by-hand folder.
             note.path.strip_prefix(&campaign.path).is_ok_and(|path| {
                 fs::read_to_string(&note.path)
                     .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))
@@ -2378,11 +2132,6 @@ fn campaign_party(
     readable.chain(unreadable).collect()
 }
 
-/// The roster's difficulty: each character on the party's side by level, and each creature
-/// against the party by XP. Allies on the party's side count for neither. A participant whose
-/// entry is gone counts as not known. An input that is not known is named as the roster's
-/// summary names it, so an opened row can say whose it is. A row counts as many times as its
-/// Count, as Start fight makes that many participants.
 fn roster_difficulty(
     setup: &Setup,
     catalogue: &Catalogue,
@@ -2408,8 +2157,6 @@ fn roster_difficulty(
                         party_names.push(Some(entry.name.clone()));
                     }
                 }
-                // A sheet that cannot be read keeps its file's name, as the campaign's party
-                // does, so the reason can say whose level is not known.
                 None => {
                     party.extend(std::iter::repeat_n(None, count));
                     let name = slot
@@ -2436,8 +2183,6 @@ fn roster_difficulty(
     scale.weigh(&party, foes).named(|what, at| match what {
         crate::difficulty::Unknown::Xp => foe_names.get(at).cloned(),
         crate::difficulty::Unknown::Level if roster_party => party_names.get(at).cloned()?,
-        // The campaign's party stands in: its copy's name, or its file's for a copy
-        // that cannot be read.
         crate::difficulty::Unknown::Level => {
             let id = scale.party.keys().nth(at)?;
             catalogue
@@ -2461,17 +2206,14 @@ fn roster_summary(
     model::encounter_roster(setup, catalogue, known, |_| false).1
 }
 
-/// The detail part of a creature without hit points.
 const HP_NOT_SET: &str = "HP not set";
 
-/// One part of a creature's detail line, and whether it is the `HP not set` fault.
 pub(crate) struct DetailPart<'a> {
     pub words: &'a str,
     pub(crate) hp_fault: bool,
 }
 
 impl DetailPart<'_> {
-    /// The fault has the warning status colour, icon and words; every other part is muted.
     pub fn color(&self) -> crate::design::Color {
         if self.hp_fault {
             colors().result.warning
@@ -2481,9 +2223,6 @@ impl DetailPart<'_> {
     }
 }
 
-/// The parts of a detail line. The fault comes from the creature's data (`hp_missing`), not from
-/// the words: only then is the HP slot marked. `creature_detail` writes that slot before any name
-/// the DM chose (a package, an `as` name), so it is the first part with the fault's text.
 pub(crate) fn detail_parts(detail: &str, hp_missing: bool) -> Vec<DetailPart<'_>> {
     let fault = format!("{} {HP_NOT_SET}", design::icons::WARN);
     let kept = stat_line(&fault);
@@ -2507,9 +2246,6 @@ fn stat_line(text: &str) -> String {
 
 const MISSING_CREATURE: &str = "Not found. Its package entry was deleted.";
 
-/// The message for roster rows whose package entry was deleted: only the next act, naming or
-/// counting the rows by creature. The rows themselves say the cause ([`MISSING_CREATURE`]).
-/// `the 2 Cinder Wolf rows and the Goblin row`: rows named as the roster shows them, counted.
 fn named_rows(names: &[String]) -> String {
     let mut counted: Vec<(&str, usize)> = Vec::new();
     for name in names {
@@ -2534,8 +2270,6 @@ fn named_rows(names: &[String]) -> String {
 
 fn replace_deleted_rows(names: &[String]) -> String {
     let rows = named_rows(names);
-    // SC5, AC4: the sentence says when the replacement is needed: Save and a fight's start
-    // both wait for it.
     if names.len() == 1 {
         format!("Choose a replacement for {rows} before you save or start a fight.")
     } else {
@@ -2543,17 +2277,13 @@ fn replace_deleted_rows(names: &[String]) -> String {
     }
 }
 
-/// The one distinct name shared by all rows.
 fn single_name(names: &[String]) -> Option<&str> {
     let (first, rest) = names.split_first()?;
     rest.iter().all(|name| name == first).then_some(first)
 }
 
-/// The next act for rows whose creature's file cannot be read: the rows say the cause and the
-/// way to the file, so this says only what waits.
 fn fix_unreadable_rows(names: &[String]) -> String {
     let rows = named_rows(names);
-    // Rows of one creature share its file.
     if single_name(names).is_some() {
         format!("Fix the file of {rows} before you save or start a fight.")
     } else {
@@ -2561,9 +2291,6 @@ fn fix_unreadable_rows(names: &[String]) -> String {
     }
 }
 
-/// The tone of a roster row whose creature is not there, and of the message that states the same
-/// fault. The tone comes from the fault's kind: a file that cannot be read is an error; a deleted
-/// package entry and two files that claim one identity are warnings, as Library shows them.
 fn missing_creature_tone(unreadable: Option<&crate::content_workspace::UnreadableNote>) -> Tone {
     if unreadable.is_some_and(|note| !note.duplicate) {
         Tone::Error
@@ -2572,10 +2299,6 @@ fn missing_creature_tone(unreadable: Option<&crate::content_workspace::Unreadabl
     }
 }
 
-/// R41 (lead ruling, s30 B11): whether a creature reference that does not resolve names a file
-/// that is there and cannot be read (unreadable, an error), as against a creature that is gone (a
-/// warning). The roster's one classification (`missing_creature_tone`), which a group's members
-/// share.
 pub(super) fn creature_unreadable(
     catalogue: &crate::content_workspace::Catalogue,
     reference: &crate::content_workspace::EntryRef,
@@ -2583,7 +2306,6 @@ pub(super) fn creature_unreadable(
     missing_creature_tone(catalogue.unreadable_ref(reference)) == Tone::Error
 }
 
-/// The icon and colour of that tone inside the row's muted words, as `design::message` draws it.
 fn missing_creature_mark(
     unreadable: Option<&crate::content_workspace::UnreadableNote>,
 ) -> (&'static str, crate::design::Color) {
@@ -2593,9 +2315,6 @@ fn missing_creature_mark(
     }
 }
 
-/// A roster row's shown name: its creature's, the last name Splat knew for an entry that is
-/// gone, or `Missing creature`. The roster's rows, its summary and its difficulty reason (FC3)
-/// all name a row by this one function.
 fn roster_name(
     slot: &Slot,
     definition: Option<&Entry>,
@@ -2604,7 +2323,6 @@ fn roster_name(
     groups::shown_name(&slot.overrides, roster_base_name(slot, definition, known))
 }
 
-/// The creature's own name under a row's shown name (see `roster_name`).
 fn roster_base_name(
     slot: &Slot,
     definition: Option<&Entry>,
@@ -2621,26 +2339,15 @@ fn roster_base_name(
         .unwrap_or_else(|| "Missing creature".into())
 }
 
-/// A roster row's shown name (its changed name, else its creature's), as `roster_row` gives it
-/// after the row's place.
 fn shown_row_name(slot: &Slot, snapshot: &Snapshot) -> String {
     let definition = slot.definition(&snapshot.catalogue);
     roster_name(slot, definition, &snapshot.known_creature_names)
 }
 
-/// A roster row as the DM sees it in a message: its place in the roster and its shown name, never
-/// its stored key.
 fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
     format!("Row {} ({})", index + 1, shown_row_name(slot, snapshot))
 }
 
-/// FF8: the creature search's separation of a copied note (`Rook Ambry copy.md is now a
-/// separate note.`), kept with its Undo in the page's `separations` store. Its owner is the
-/// campaign and the note's new identity, and its order is issued by the store at the
-/// separation. Both editors show it through the store's view. It ends when its Undo works, when
-/// the file changes or goes away, and
-/// a campaign switch hides it. The change's note text is behind an `Arc`: a draw copies none of
-/// it.
 struct SeparatedNote {
     change: Arc<IdentityChange>,
     path: String,
@@ -2654,8 +2361,6 @@ impl splat_content_ui::file_act::Separated for SeparatedNote {
 
 use splat_content_ui::file_act::{Separation, SeparationOwner};
 
-/// Why the last separation, or its Undo, failed: kept with its campaign and its copy, and shown
-/// only in that campaign.
 #[derive(Clone, Debug)]
 struct SeparationFailure {
     root: std::path::PathBuf,
@@ -2663,12 +2368,10 @@ struct SeparationFailure {
     words: String,
 }
 
-/// A note's identity changed (a separation or its Undo): the shell reads the campaign again.
 fn note_identity_changed(ctx: &StateContext) {
     ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
 }
 
-/// A separation's change, with the note's text before and after it.
 struct IdentityChange(crate::world::Change);
 
 impl Clone for IdentityChange {
@@ -2681,15 +2384,9 @@ impl Clone for IdentityChange {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How often a separation's change, with its note text, was copied.
     static IDENTITY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The replacement picker's five results for the lower-case `query`: the creatures that the
-/// search finds as typed (no typo), best first in the one creature order (M3,
-/// `matching::Typed::creature`) and then by origin, as the encounter search ranks them. They are
-/// ranked before the five are taken, so the exact name is never left out. With no words, the
-/// list's first five.
 #[cfg(test)]
 fn replacement_matches<'a>(creatures: &'a [Creature], query: &str) -> Vec<&'a Creature> {
     replacement_indices(creatures, query)
@@ -2699,7 +2396,6 @@ fn replacement_matches<'a>(creatures: &'a [Creature], query: &str) -> Vec<&'a Cr
         .collect()
 }
 
-/// Rank all matches once per search. Later pages use the same ranking.
 fn replacement_indices(creatures: &[Creature], query: &str) -> Vec<usize> {
     let offered = creatures
         .iter()
@@ -2719,22 +2415,15 @@ fn replacement_indices(creatures: &[Creature], query: &str) -> Vec<usize> {
             Some((rank, c.origin, at))
         })
         .collect();
-    // Stable: the list's order stays inside one rank and origin.
     found.sort_by_key(|&(rank, origin, _)| (rank, origin));
     found.into_iter().map(|(.., at)| at).collect()
 }
 
-// Creatures the replacement picker visited on this thread, for a test that a repaint visits
-// none.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static REPLACEMENT_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// Kept pickers the replacement pickers' sweep visited on this thread, for a test that it runs
-// once per frame (review of PR 473, P3).
-
-/// The replacement's result for its Undo message.
 fn replacement_words(old: &str, rows: usize, new: &str) -> String {
     if rows > 1 {
         format!("{rows} {old} rows replaced with {new}.")
@@ -2776,8 +2465,6 @@ impl Draft {
         })
     }
 
-    /// Resolve the row when the command runs. Its position at render time
-    /// may now belong to another copy of the very same creature.
     fn slot_index(&self, key: &str) -> Option<usize> {
         self.setup.roster.iter().position(|slot| slot.key == key)
     }
@@ -2806,8 +2493,6 @@ impl Draft {
     }
 }
 
-/// The creatures a search offers: the campaign's read (`Snapshot::creatures`, by its revision),
-/// all of them or only those no NPC links (a group's members).
 #[derive(Clone, Copy)]
 struct SearchList<'a> {
     catalogue: &'a Catalogue,
@@ -2824,7 +2509,6 @@ impl<'a> SearchList<'a> {
     }
 }
 
-/// Everything a search's ranking reads. The same key ranks the same.
 #[derive(Clone, PartialEq)]
 struct SearchKey {
     list: Uuid,
@@ -2834,7 +2518,6 @@ struct SearchKey {
     sort: ResultSort,
 }
 
-/// Name keeps the search ranking. CR and Recent use that ranking to break ties.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ResultSort {
     #[default]
@@ -2843,11 +2526,8 @@ pub enum ResultSort {
     Recent,
 }
 
-/// A search's ranking, kept for its view (the field's id) until its key changes: the creatures
-/// found, in the one order, and how many match as typed (no typo).
 struct SearchRanked {
     key: SearchKey,
-    /// NPCs can share a stat block. A rename changes which one is on the roster.
     on_roster: Vec<(Uuid, Option<String>)>,
     rows: Arc<Vec<model::ResultRow>>,
     has_unavailable: bool,
@@ -2890,19 +2570,14 @@ impl SearchRanked {
                     .facets
                     .as_ref()
                     .is_some_and(|f| parsed.words_in(&c.name, f));
-                // FI5, M3: the one creature order, as Lookup and Arrivals rank its names.
                 let name = typed.creature(&c.lower, crate::matching::words(&c.lower));
                 Some((crate::matching::with_other(name, facts)?, at))
             })
             .collect();
-        // The plain name first, so "wolf" finds Wolf before Dire Wolf. A fact match comes
-        // after every name match as typed, and a typo in the name comes last. The sort is
-        // stable, so the list's order stays inside each rank.
         if !parsed.words.is_empty() {
             ranked.sort_by_key(|&(rank, at)| (rank, list.creatures[at].origin));
         }
         let as_typed = ranked.iter().take_while(|(rank, _)| !rank.typo).count();
-        // Keep approximate matches below matches as typed, including for Enter.
         match key.sort {
             ResultSort::Name => {}
             ResultSort::Cr => ranked.sort_by(|&(ra, a), &(rb, b)| {
@@ -2931,19 +2606,13 @@ impl SearchRanked {
     }
 }
 
-// Creatures the encounter search's ranking visited on this thread, for a test that a repaint
-// visits none.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SEARCH_RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times a search copied the roster's creatures for its ranking (issue #518).
     static ROSTER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times the creature filter's choices were made (issue #1149).
     pub static FILTER_CHOICES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Roster and group rows store a stat block and name. A sync copy still
-/// identifies an existing row, even while neither copy can be added again.
 #[derive(Default)]
 struct NpcNames(BTreeMap<Uuid, BTreeSet<String>>);
 
@@ -2982,67 +2651,36 @@ struct Snapshot {
     catalogue: Arc<Catalogue>,
     known_creature_names: BTreeMap<String, String>,
     claimed_paths: std::collections::HashSet<String>,
-    /// The name of every entry the campaign can use, in lower case: a new entry's name is
-    /// checked against it (`copy_dialog::name_taken_warning`) in O(1).
     entry_names: std::collections::HashSet<String>,
     creatures: Vec<Creature>,
     npc_names: NpcNames,
     templates: Templates,
-    /// Saved encounters and groups by file. The list reads only the selected note.
     previews: std::collections::HashMap<String, model::Preview>,
     issues: Vec<String>,
-    /// The run settings as the file holds them. The DM's drafts are not here: they live in
-    /// `Encounters::settings`, over these values.
     saved_options: crate::encounter_settings::Options,
     campaign_text: String,
-    /// The saved runs as the last read of the run folder found them. Read only through
-    /// `Encounters::runs_now`, which puts the open run over its own row.
     runs: runs::Rows,
-    /// Pause and recovery copies consult the same index as the list.
     run_index: crate::encounter_run::RunIndex,
-    /// The files of the run folder that did not read, by path, from the same read as `runs`
-    /// (#1165). None of them is a run row.
     unread_files: imbl::OrdMap<std::path::PathBuf, crate::encounter_run::UnreadRunFile>,
-    /// The run folder's change count when `runs` was read: when it moves (a run closed,
-    /// deleted, put back, copied), the page reads the runs again (`follow_run_folder`).
     runs_seen: splat_campaign::changes::Seen,
-    /// What the read this list came from was made from (`reading::Basis`): when it no longer
-    /// holds, the idle page reads again (`follow_reads`). `None`: a read with no basis (a check
-    /// of the files, a test's), which nothing follows.
     basis: Option<reading::Basis>,
-    /// Each read of `runs` (`take_run_list`): a new revision, for `RunFacts`.
     runs_read: crate::design::memo::Revised<()>,
-    /// AB1, R41: the run list could not be read, and why. The footer says it in its tone, and
-    /// In progress and History say it instead of their empty states. It ends when a read
-    /// succeeds.
     runs_unread: Option<crate::encounter_run::RunFolderFault>,
-    /// The run folder is not there and nothing names a run, so it may never have been made. The
-    /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: groups::GroupList,
-    /// Group notes resolve links within the campaign first. A built-in creature can have
-    /// the same file name as a campaign creature. Share this index across all the editors.
     group_links: content::formats::Readable,
-    /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
-    /// plan lists them, so a line names the files; nothing can add or edit one.
-    /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
     run_creatures: OnceLock<Arc<RunCreatures>>,
-    /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
-    /// Each creature's place in `creatures`, by id. Shared by groups and roster rows.
     by_id: OnceLock<std::collections::HashMap<Uuid, usize>>,
-    /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
-/// Load what the Encounters page shows, for the load benchmark.
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_for_bench(campaign: &Campaign, modules: &[Module]) -> Result<(), String> {
     Snapshot::load(campaign, modules).map(drop)
 }
 
 impl Snapshot {
-    /// A refresh keeps the names of creatures the old read knew (a creature deleted since).
     fn keep_known_names(&mut self, old: &Self) {
         for (reference, name) in &old.known_creature_names {
             self.known_creature_names
@@ -3050,12 +2688,9 @@ impl Snapshot {
                 .or_insert_with(|| name.clone());
         }
     }
-    /// The folder of the campaign's runs: the one the file names, never an unsaved folder
-    /// draft. Every read and write of runs goes through it.
     fn runs_directory(&self, campaign: &Campaign) -> Result<std::path::PathBuf, String> {
         self.saved_options.directory(campaign)
     }
-    /// Asked only on hover. Use the same party, counts and missing XP rules as the saved fight.
     fn after_add(&self, setup: &Setup, id: Uuid) -> String {
         let stat = self.stat_id(id);
         let extra = self.catalogue.entries.get(&stat).map(|item| &item.entry);
@@ -3087,7 +2722,6 @@ impl Snapshot {
             .and_then(|row| row.npc_stat)
             .unwrap_or(id)
     }
-    /// Build the index once per read, in O(n). Each lookup then costs O(1).
     fn creature_by_id(&self, id: Uuid) -> Option<&Creature> {
         let by_id = self.by_id.get_or_init(|| {
             self.creatures
@@ -3098,9 +2732,6 @@ impl Snapshot {
         });
         by_id.get(&id).map(|&at| &self.creatures[at])
     }
-    /// The creature an entry a row handed on is (`kit::drag::Entry`): the creature of its id
-    /// whose file is that file, in that folder (two packages can each hold one path under one
-    /// id). A heading is no creature.
     fn creature_of_file(
         &self,
         file: &splat_content_ui::lookup::EntryFile,
@@ -3132,7 +2763,6 @@ impl Snapshot {
                 OTHER
             })
     }
-    /// The creatures a search offers from this read: all, or only those no NPC links.
     fn search_list(&self, unlinked: bool) -> SearchList<'_> {
         SearchList {
             catalogue: &self.catalogue,
@@ -3145,7 +2775,6 @@ impl Snapshot {
         self.npc_names
             .find(entry.id, overrides.get("name").and_then(Value::as_str))
     }
-    /// The live run's creature menu. It shares each entry's fields until a creature joins.
     fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
             Arc::new(RunCreatures::new(
@@ -3405,7 +3034,6 @@ impl Snapshot {
             previews,
             issues,
         };
-        // Loading a group and showing its members use the same creature index.
         let groups = groups::load(&snapshot, campaign.id);
         snapshot.plan_groups =
             groups::plan_offer(&groups, &groups::claimed(&snapshot.catalogue, campaign.id));
@@ -3429,7 +3057,6 @@ impl Snapshot {
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
             .and_then(|dir| self.run_index.files().list(&dir, campaign.id));
-        // A folder the timeline names runs in is not one that was never made.
         let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
             && !crate::sessions::folder(campaign)
                 .ok()
@@ -3440,11 +3067,6 @@ impl Snapshot {
                 });
         self.take_run_list(read, missing);
     }
-    /// AB1: the one classification of a run list read, for the first load, a reload and every
-    /// refresh. Runs that read replace the list. A folder known not to be there may never have
-    /// been made, so it is `runs_missing` until the page knows it held runs. Any other failure
-    /// (an unreadable folder or parent) is `runs_unread` until a read succeeds. The fault is
-    /// said by the footer and the two lists, never again as a content issue.
     fn take_run_list(
         &mut self,
         read: Result<crate::encounter_run::RunFolder, crate::encounter_run::RunFolderFault>,
@@ -3469,8 +3091,6 @@ impl Snapshot {
             }
         }
     }
-    /// The encounters a group can belong to, in the list's order: a walk of every encounter,
-    /// never for a frame (a picker searches `Templates::holding`).
     fn encounter_choices(&self) -> impl Iterator<Item = (Uuid, &str)> {
         self.templates.iter().map(|template| {
             #[cfg(test)]
@@ -3481,11 +3101,9 @@ impl Snapshot {
 }
 #[cfg(test)]
 thread_local! {
-    /// How many encounters `encounter_choices` walked: a test counts the work, not the time.
     static CHOICES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// One of a draft's own results in the editor's footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
     Row,
@@ -3494,8 +3112,6 @@ pub enum DraftResult {
     RemovedRow,
 }
 
-/// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), its
-/// kind, and the affected row or group. A move of another group keeps this group's Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EditorOwner {
     root: std::path::PathBuf,
@@ -3506,17 +3122,12 @@ struct EditorOwner {
 
 design::results::result_scope!(EditorOwner, root: std::path::Path);
 
-/// An encounter draft's result in the page's store: its owner and what its Undo gives back. The
-/// data lives here, with the ticket, never beside the store in the draft: a result the body makes
-/// in the frame of a press cannot be what an older result's Undo restores.
 struct EditorMark {
     owner: EditorOwner,
-    /// Its draft's key: the result ends when no copy of its draft is left.
     draft: results_key::KeyWatch,
     undo: DraftUndo,
 }
 
-/// The added rows may be one named creature, the party, or a named group.
 #[derive(Clone)]
 enum Addition {
     Named(String),
@@ -3524,8 +3135,6 @@ enum Addition {
     Group(String),
 }
 
-/// A position survives edits and removals of other rows. Prefer the next surviving
-/// neighbour, then the previous one, then the old index if both have gone.
 #[derive(Clone)]
 struct RowPlace<K> {
     index: usize,
@@ -3558,7 +3167,6 @@ impl<K: Clone + Eq> RowPlace<K> {
     }
 }
 
-/// What an encounter draft's result's Undo gives back, held in the page's store with its ticket.
 #[derive(Clone)]
 enum DraftUndo {
     Increased {
@@ -3574,12 +3182,10 @@ enum DraftUndo {
         name: String,
         untouched: std::sync::Weak<()>,
     },
-    /// A group deleted here or lost from disk.
     RemovedGroup {
         index: usize,
         group: Box<GroupDraft>,
     },
-    /// A move leaves the group editable. Undo restores just its previous owner.
     MovedGroup {
         key: Uuid,
         watch: results_key::KeyWatch,
@@ -3587,12 +3193,10 @@ enum DraftUndo {
         from: Option<EntryRef>,
         destination: String,
     },
-    /// The replacement of missing roster rows (FA2): only those rows before and after.
     Replacement {
         before: Vec<Slot>,
         after: Vec<Slot>,
         words: String,
-        /// The replaced creature, as the rows named it: its Undo names it.
         replaced: String,
     },
     MovedRow {
@@ -3608,8 +3212,6 @@ enum DraftUndo {
     },
 }
 
-/// Row numbers belong to this frame. Match equal labels by the row's key
-/// so an earlier Undo or a move cannot leave a stale number on the button.
 fn row_places<'a, K: Copy + Eq + std::hash::Hash>(
     adds: impl Iterator<Item = (K, &'a str)>,
     rows: impl Iterator<Item = (K, usize, Option<&'a GroupDraft>)>,
@@ -3673,7 +3275,6 @@ impl DraftUndo {
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
     }
-    /// A row owns its result by key. The first row identifies a batch.
     fn slot(&self) -> String {
         match self {
             Self::Added { rows, .. } | Self::Replacement { after: rows, .. } => rows[0].key.clone(),
@@ -3683,7 +3284,6 @@ impl DraftUndo {
             Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => key.to_string(),
         }
     }
-    /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
             Self::Added { rows, .. } | Self::Replacement { after: rows, .. } => {
@@ -3697,9 +3297,6 @@ impl DraftUndo {
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
     }
-    /// Its footer line, from its own value. FF7: a group removed with its draft after its file
-    /// was gone says what was lost. FB7: nothing is on disk until Save, so a removed group is a
-    /// notice; a replacement is a finished change.
     fn outcome(&self, place: Option<String>) -> design::outcome::KeptOutcome<FooterPress> {
         use design::outcome::{KeptOutcome, Notice, Said, UndoStep, Verb};
         match self {
@@ -3776,7 +3373,6 @@ impl DraftUndo {
             Self::MovedRow { name, .. } => Said::new(crate::sentence!("Moved “{}”.", name))
                 .undo(row_step(Verb::Move, name, place).pressed_as(FooterPress::UndoEditor))
                 .into(),
-            // As a removed group member says it: nothing is on disk until Save.
             Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed “{}”.", name))
                 .undo(UndoStep::of(Verb::Remove, name.clone()).pressed_as(FooterPress::UndoEditor))
                 .into(),
@@ -3786,57 +3382,33 @@ impl DraftUndo {
 
 impl design::results::Kept for EditorMark {
     type Owner = EditorOwner;
-    // Its data went: a Save, a Discard, an edit of the replaced rows, a newer result.
-    // Nothing is on disk until Save.
-    // Its Undo gives the draft its rows or its group back.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> EditorOwner {
         self.owner.clone()
     }
 }
 
-/// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
-/// owned by the state that holds its data (`discarded`, `discarded_group`,
-/// `removed`) and ends with it (FI1, FJ4). Its footer order is issued when its action is done
-/// (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
     Discarded,
     GroupDiscarded,
-    /// One removed group or encounter: each removed note is its own object, with its own Undo,
-    /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
     Removed(Removal),
-    /// One encounter made by Duplicate, by the new note's id: its Undo removes that note while
-    /// it holds the bytes Duplicate wrote (`Encounters::duplicated`).
     Duplicated(Removal),
     Ready(Removal),
-    /// One creature the creature form made (`New creature`), by its id: its Undo takes it off
-    /// the open roster and removes its note while it holds the bytes the Save wrote
-    /// (`Encounters::made_creatures`). It shows in the list too, so a discarded encounter
-    /// draft does not hide that the note is there.
     CreatureMade(Removal),
-    /// `<name> draft discarded.` for the creature form (`discarded_creature`), with its Undo.
     CreatureDiscarded,
-    /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
     Saved,
-    /// `Run settings draft discarded.` with its Undo (`discarded_rules`): only Rules and runs
-    /// shows it (`run_settings`).
     RulesDiscarded,
-    /// Each folder block owns the Undo of its own discard.
     FolderDiscarded(CombatFolder),
-    /// `Made <note> and put it in play.` with its Undo (`made_rule`): in Trackers and Rules
-    /// and runs. It ends at its Undo, at the next note it makes and at another campaign.
     HouseRuleMade,
 }
 
-/// An immediate change in History. Undo is valid only while the new words still match.
 struct KeptReady {
     name: String,
     path: String,
     act: crate::file_batch::FileAct,
 }
 
-/// A note Duplicate wrote. Undo removes it only while its bytes still match.
 struct Duplicated {
     group: bool,
     path: String,
@@ -3862,9 +3434,6 @@ impl Duplicated {
     }
 }
 
-/// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
-/// new removal of that note replaces its result; its path is held with it, and the result ends
-/// when the id or the path is in the campaign again (`end_reused_removals`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Removal(Uuid);
 
@@ -3875,8 +3444,6 @@ enum RemovalView {
     Group(Option<Removal>),
 }
 
-/// Whose kept result it is: the campaign and its kind. One of each kind per campaign, as each
-/// kind's data is held once (`discarded`, `deleted_run`, …). A campaign switch hides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KeptOwner {
     root: std::path::PathBuf,
@@ -3885,23 +3452,16 @@ struct KeptOwner {
 
 design::results::result_scope!(KeptOwner, root: std::path::Path);
 
-/// A kept result in the page's store: its owner, for the footer's order and the press's ticket.
-/// Its words come from the data its kind holds (`Encounters::kept_outcome`), which ends it.
 struct KeptMark(KeptOwner);
 
 impl design::results::Kept for KeptMark {
     type Owner = KeptOwner;
-    // Its data was dropped by a later action (a new draft, a save, another removal).
-    // A reload keeps the data it undoes (a removed file comes back only by its Undo).
-    // Its Undo puts its data back; it leaves only when that worked.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> KeptOwner {
         self.0.clone()
     }
 }
 
-/// The editor and the Session plan use the same result. When the file has gone,
-/// name both the removal and the discarded draft that Undo restores.
 fn discard_outcome<A>(name: String, gone: bool, undo: A) -> design::outcome::KeptOutcome<A> {
     use design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
     if gone {
@@ -3920,46 +3480,25 @@ fn discard_outcome<A>(name: String, gone: bool, undo: A) -> design::outcome::Kep
     }
 }
 
-/// A fault on an Encounters pane, by kind: its severity and its words in one place.
 #[derive(Clone, Debug, PartialEq)]
 enum EncounterFault {
-    /// An act failed: the system's or the check's words.
     Failed(String),
-    /// R41: the campaign's run folder is not there, cannot be read, or is not set: the DM
-    /// chooses another. Its words and tone come from the fault.
     RunFolder(crate::encounter_run::RunFolderFault),
-    /// A copied note's separation, or its Undo, failed: the reason.
     SeparationFailed(String),
-    /// A warning of a group's file that no member row states.
     FileWarning(String),
-    /// Rules and runs (ruling M4): the saved runs a folder change leaves, which is why `Save run
-    /// settings` waits; it carries the two move choices. A reason, so an act's answer below it
-    /// never moves the choice the DM pressed.
     RunsLeft(String),
-    /// A flag of the encounter's file (`unread_notes`) in its tone: an unread roster row is an
-    /// error (R41, `unread_row_tone`), any other flag a warning.
     FileFlag(String, Tone),
-    /// The draft cannot be saved as it is: a missing creature, an empty group. The DM fixes
-    /// it in the editor.
     Invalid(String),
-    /// The Encounters page waits for the previous campaign's open encounter (`show_page`).
     PreviousCampaignDraft,
-    /// Start fight was refused (ruling M7): no fight started, why, and the next step, in the
-    /// tone of its cause.
     StartRefused(design::results::Refusal),
 }
 
-/// The editor's message. A failed act carries only its words, so it is an error; a refusal
-/// carries its check, and so the tone of its kind of fault (R41).
 #[derive(Clone, Debug, PartialEq)]
 enum EditorMessage {
-    /// An act failed or was held (a write, a read, a held replacement): the words.
     Failed(String),
-    /// The open draft's check refused it (Save, Start): the check.
     Refused(Invalid),
 }
 
-/// A read of the campaign made now, on the caller's thread, with the basis it began from.
 struct FreshRead {
     snapshot: Snapshot,
     basis: reading::Basis,
@@ -3967,8 +3506,6 @@ struct FreshRead {
 
 impl FreshRead {
     fn make(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
-        // A change Splat makes while this read runs (a worker's save of a sheet) may be missing
-        // from it: its basis no longer holds then, and the idle page reads again.
         let basis = reading::Basis::begin(reading::Inputs { campaign, modules });
         Ok(Self {
             snapshot: Snapshot::roster(campaign, modules)?,
@@ -3977,10 +3514,6 @@ impl FreshRead {
     }
 }
 
-/// Why Save or Start did not act. Words are a failure. A refusal comes only from the draft's
-/// check (`R`: an encounter's `Invalid`, a group's `Refusal`) of the read the act made at the
-/// press (`Draft::check_now`, `GroupDraft::check_now`), and carries that read: no words become a
-/// refusal, and the page needs no second read to show it (`take_refused_read`).
 enum ActFault<R = Invalid> {
     Failed(String),
     Refused { refusal: R, read: Box<FreshRead> },
@@ -3998,7 +3531,6 @@ impl<R> From<&str> for ActFault<R> {
     }
 }
 
-/// A test's `unwrap` says the fault, not the read.
 impl<R: std::fmt::Debug> std::fmt::Debug for ActFault<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -4032,8 +3564,6 @@ impl EditorMessage {
         }
     }
 
-    /// The footer's fault: a failed act is an error; a refusal takes its kind's tone, by the
-    /// one rule for every refusal in the footer (`EncounterFault::refusal`).
     fn fault(self) -> EncounterFault {
         match self {
             Self::Failed(words) => EncounterFault::Failed(words),
@@ -4046,8 +3576,6 @@ impl EditorMessage {
 }
 
 impl EncounterFault {
-    /// Save's refusal `words` in the tone of its diagnosis `found` (R41): the one place that
-    /// turns a refusal into a footer fault, so the footer and the save row's word agree.
     fn refusal(words: String, found: &design::save_row::Diagnosis<'_>) -> Self {
         match found.tone() {
             Some(Tone::Error) => Self::Failed(words),
@@ -4101,8 +3629,6 @@ impl design::outcome::Fault for EncounterFault {
     }
 }
 
-/// Words the page keeps as a string (a result's words made by the app, with the names it
-/// shows) as a footer sentence: the named escape for words that are not one template.
 #[allow(
     clippy::disallowed_methods,
     reason = "a kept result’s words are made by the app as a string"
@@ -4111,8 +3637,6 @@ fn outcome_words(words: &str) -> design::outcome::Sentence {
     design::outcome::Sentence::outside(words).unwrap_or(crate::sentence!("Done."))
 }
 
-/// Only a deleted creature has a replacement button on its Start refusal.
-/// A later refusal, even for a row of the same name, owns a different press.
 struct RefusedStart {
     owner: Uuid,
     check: Invalid,
@@ -4129,33 +3653,23 @@ impl RefusedStart {
     }
 }
 
-/// What a press in an Encounters footer asks for. An Undo names its line by the press's ticket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterPress {
     Undo,
-    /// The Undo of a removed group or encounter (`removals`).
     UndoRemoval,
     UndoDeletedRun,
-    /// The Undo of the encounter draft's own result (`editor_results`).
     UndoEditor,
     ChooseFolder,
     ReplaceMissing(Uuid),
     EditHouseRule,
-    /// The Undo of a group draft's member result (`member_results`).
     UndoMember,
-    /// The Undo of a copied note's separation (`separations`).
     UndoSeparation,
     UndoPackageChoice,
-    /// Rules and runs: the run folder warning's choices (ruling M4). `Save run settings` waits
-    /// in its place while the folder change leaves saved runs.
     MoveRuns(design::memo::Revision),
     SaveWithoutMoving(design::memo::Revision),
-    /// A run settings draft's conflict with the file: the DM keeps their values.
     KeepMine,
 }
 
-/// Whose member result it is: the campaign and the group draft's content (`results_key`). A
-/// draft keeps the last action on each member, including after removal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MemberOwner {
     row: Uuid,
@@ -4165,12 +3679,8 @@ struct MemberOwner {
 
 design::results::result_scope!(MemberOwner, root: std::path::Path);
 
-/// A group draft's member result in the page's store: its owner and what its Undo gives back.
-/// The data lives here, with the ticket, never beside the store in the draft: a member removed
-/// by the body in the frame of a press cannot be what an older result's Undo restores.
 struct MemberMark {
     owner: MemberOwner,
-    /// Its group draft's key: the result ends when no copy of its draft is left.
     draft: results_key::KeyWatch,
     undo: groups::MemberUndo,
 }
@@ -4197,7 +3707,6 @@ fn removed_places(
 }
 
 impl MemberMark {
-    /// Its footer line, from its own value.
     fn outcome(
         &self,
         place: Option<String>,
@@ -4211,50 +3720,34 @@ impl MemberMark {
 
 impl design::results::Kept for MemberMark {
     type Owner = MemberOwner;
-    // Its data went: its member removed or changed, a newer result, a Save of the draft.
-    // Nothing is on disk until Save.
-    // Its Undo puts the member back in the draft.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> MemberOwner {
         self.owner.clone()
     }
 }
 
-/// What the saved runs say that a kept result reads (`timeline::fights_that_keep_hp`: which
-/// fights keep their saved HP): which read of the run list it is, and the open run's own facts
-/// over it (its id, and whether it is running). Its revision changes when either changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RunFacts {
     listed: Option<crate::design::memo::Revision>,
     open: Option<(Uuid, bool)>,
 }
 
-/// The Session plan's fights and groups, shared, not copied (`Encounters::plan_kept`).
 #[derive(Clone, Default)]
 pub struct PlanKept {
     pub fights: Arc<[PlanFight]>,
     pub groups: Arc<[Arc<crate::encounter_run::RunGroup>]>,
-    /// Each fight by its saved run's id, as its position in `fights` (the first fight with it):
-    /// a played event's row looks its fight up (issue #1041).
     pub fight_of_run: Arc<std::collections::HashMap<Uuid, usize>>,
-    /// What a plan link names over `fights` and `groups` (`PlanNames`): the Encounters list's
-    /// `Planned in Session N` resolves a fight's name through it, as the plan does.
     pub names: Arc<splat_session_records::encounters::PlanNames>,
 }
 
-/// The token that makes a run the window's open run (`Run::hold_file`). Its field is private, so
-/// only this module makes one: a run read only to list it (`Run::list`) cannot hold its file.
 pub struct InWindow(());
 
-/// One read supplies the fight and its rewards, including after a restart.
 struct HistoryRead {
     path: std::path::PathBuf,
     summary: crate::encounter_run::FightSummary,
     rewards: splat_session_records::rewards::Rewards,
 }
 
-/// Opening a fight sets the return page once. Visiting a fight that is
-/// already open leaves that page alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunEntry {
     Open,
@@ -4267,258 +3760,116 @@ pub struct Encounters {
     world_texts: crate::world::texts::Texts,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,
-    /// One replacement form is open. Reuse its full ranking across repaints and pages.
     replacements: Option<(Uuid, String, Vec<usize>)>,
-    /// A moved or copied row takes focus by its stable key after the list changes.
     row_focus: Option<String>,
-    /// The saved-run facts that the Session plan's and the Timeline's Add results read, with
-    /// their revision (`saved_runs_revision`). Noted at the end of each `poll`.
     run_facts: Revised<RunFacts>,
-    /// The snapshot that `plan_fights` lists, as its revision: a new read or a save of an
-    /// encounter makes a new snapshot revision, and so a new revision here.
     plan_fights_read: crate::design::memo::Revised<Option<Uuid>>,
-    /// The Session plan's fights and groups, as `plan_fights` and `plan_groups` list them, kept
-    /// by that revision (layout 11c A2a): a quiet frame copies none.
     plan_kept: crate::design::memo::Memo<
         (crate::design::memo::Revision, crate::design::memo::Revision),
         PlanKept,
     >,
-    /// How often the plan's lists were listed again (a test counts them).
     plan_kept_builds: usize,
-    /// What the ledger's data was last made from (`model::LedgerInputs`): its revision is the
-    /// key `ledger` keeps the data by.
     ledger_inputs: crate::design::memo::Revised<Option<model::LedgerInputs>>,
-    /// The ledger's data (`ledger_data`), made once for each change of its inputs. This page
-    /// owns it; a new revision of `ledger_inputs` ends it.
     ledger: crate::design::memo::Memo<
         crate::design::memo::Revision,
         crate::design::memo::Revised<Arc<model::Body>>,
     >,
-    /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
-    /// first of them changes: while the clock is between the two, it stays an unchanged input.
     ledger_clock: crate::encounter_run::WordsClock,
-    /// The list's search: its index of the rows' names and its last result (`LedgerSearch`).
     ledger_search: model::LedgerSearch,
-    /// The creature filter's choices, by the campaign read and the search they were made for
-    /// (`filter_choices`).
     filter_choices: Option<((Uuid, bool), Arc<splat::content::creature_filter::Choices>)>,
-    /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
-    /// room, font and scale. The page owns them; a new key replaces an entry, and a template
-    /// that leaves the snapshot loses its entry at the next snapshot revision.
     ready_lines: crate::difficulty::Kept<Uuid>,
-    /// The snapshot revision that `ready_lines` was last trimmed to.
     ready_lines_seen: Option<Uuid>,
-    /// The background read of the campaign: idle, asked for, or in flight (`reading`).
     reading: reading::Reading,
     draft: Option<Draft>,
-    /// A pending roll, effect or field can be the editor’s only work. It holds Back and
-    /// offers Discard, without making Save accept it. A new editor has another key.
     staged: Option<(Uuid, model::PendingChoice)>,
     search: String,
     group_finder: model::GroupFinder,
-    /// The order of Add participants' results.
     result_sort: ResultSort,
     recent_creatures: Vec<Uuid>,
-    /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
     runs_known: Option<Uuid>,
-    /// The editor's message: a failed act, or the open draft's last refused check. One state,
-    /// so what the message is (and so its tone) is never read back from its words.
     error: Option<EditorMessage>,
-    /// The typed answer to the last refused Start fight (`Invalid::start_refusal`): the draft
-    /// Start checked, the typed check and the answer. Owner: that draft's last Start.
-    /// It shows only while the draft is the one Start checked (the same draft, unchanged: Start
-    /// runs only on a clean draft) and `error` still has the same cause. So an edit hides it
-    /// and an Undo back to that draft shows it again; a new check's record (a Save, another
-    /// Start: `refused`) drops it, and a reload or another campaign (`error` cleared) ends it.
     start_refused: Option<RefusedStart>,
     validation_path: Option<String>,
-    /// A Save or a start was refused for the draft at `validation_path`, so its check runs again
-    /// when that draft or the campaign changes. It ends with another draft.
     refusal_watch: bool,
-    /// B4c: the plan refusal's check, keyed by the snapshot revision: whether the refusal for
-    /// that group still stands. An unchanged campaign read does not compare the drafts.
     plan_refusal_check: Option<(PlanRefusalKey, bool)>,
-    /// Test only: while set, `poll` lands no read of the campaign (a read in flight waits; a read
-    /// asked for still starts), so a proof's window of unchanged frames keeps one snapshot
-    /// revision.
     #[cfg(any(test, feature = "test-support"))]
     pub hold_reads: bool,
-    /// Test only: while set, each read started waits to read until a test waits for it
-    /// (`wait_for_load`), as a read does on a loaded computer.
     #[cfg(any(test, feature = "test-support"))]
     pub gate_reads: bool,
-    /// Bumped on each frame that can change a draft (an editing input) and the frame after it,
-    /// because a click's change lands late in its frame.
     edit_epoch: u64,
     edited_last_frame: bool,
-    /// The snapshot revision and edit epoch of the last check. An unchanged frame with the same
-    /// key does not check the draft again.
     validated: Option<(Uuid, u64)>,
-    /// Save's check of the open group draft (FN5, AI2), with the snapshot revision and the
-    /// draft's own revision it was made for. A frame with no change does not check again.
     group_check: Option<((Uuid, u64), Option<groups::Refusal>)>,
-    /// N1: Save's checks of the open encounter's changed groups, as one ranked diagnosis with
-    /// the origin of the first group that only lacks a part. Keyed by the snapshot revision and
-    /// the changed groups' own revisions, so an unchanged frame does not check them again.
     owned_group_check: Option<((Uuid, Uuid, usize, u64), OwnedGroupsFound)>,
-    /// The open draft's difficulty, with the snapshot revision, edit epoch and draft it was
-    /// worked out for.
     difficulty: Option<((Uuid, u64, Uuid), Arc<crate::difficulty::Difficulty>)>,
-    /// How often frames asked for the draft's difficulty, and how often it was worked out.
     #[cfg(any(test, feature = "test-support"))]
     difficulty_counts: (usize, usize),
     message: Option<String>,
-    /// The draft `Discard changes` last dropped, for one step of undo.
     discarded: Option<Draft>,
-    /// The rules draft that Discard set aside; its result is in `kept`
-    /// (`KeptResult::RulesDiscarded`), which issued its order at the discard.
     discarded_rules: Option<settings_drafts::RulesDraft>,
-    /// The open campaign's run settings drafts and their commit answers (issue #1130): the one
-    /// place each lives for its whole life, reads of the campaign included. Another campaign
-    /// starts empty (`reload`).
     settings: settings_drafts::SettingsDrafts,
-    /// The runs the run folder draft leaves in the saved folder, for the two folders and the
-    /// run list's revision they were read for (`runs_left_now`). A frame with no change reads no
-    /// folder and opens no run.
     runs_left: Option<Preview>,
-    /// The house rule note `Make a house rule note` made, for its Undo
-    /// (`KeptResult::HouseRuleMade`).
     made_rule: Option<crate::encounter_settings::MadeRule>,
-    /// Rules and runs' `Saved` (round 31 SD7, save-result-lifetime): the campaign and the rules
-    /// that its last Save wrote (Save run settings, or a repair of an unread choice). Its save
-    /// row says `Saved` while the form and the file still hold exactly these rules. It ends at
-    /// the form's next edit, at a campaign switch, and when the file's rules change outside
-    /// Splat (`run_row_of`).
     rules_saved: Option<(Uuid, crate::encounter_settings::Rules)>,
     pub saved: bool,
     run: Option<crate::encounter_run::Run>,
-    /// The encounter editor's last frame found that Save would refuse its changed draft, so
-    /// Ctrl+S is blocked as Save is. The editor sets it each frame it draws.
     save_refused: bool,
-    /// History is a read-only snapshot and never owns the open-run slot. Its revision is one of
-    /// the ledger's inputs (`LedgerInputs`); `set_history_read` is its one writer.
     history_read: crate::design::memo::Revised<Option<HistoryRead>>,
-    /// A run just opened in History: the list scrolls once, so its Final state is in view.
     history_reveal: bool,
-    /// Why the fight read in History cannot go on (`continue_blocked`), when it cannot.
     history_blocked: Option<&'static str>,
-    /// What the rule's answers were worked out from: the Timeline's count of changes, the
-    /// open run if it is ended, the ID of the fight read in History, and whether an edit waits
-    /// over a file that changed on disk. Not the fight's path: another
-    /// run can take the file at that path.
     continue_key: Option<(u64, Option<uuid::Uuid>, Option<uuid::Uuid>, bool)>,
-    /// A run just opened, or the DM asked to go back to it from its row in the list, so the
-    /// shell goes to the Run page.
     pub go_to_run: Option<RunEntry>,
-    /// A creature to read beside the draft, in Lookup.
     pub peek: Option<Uuid>,
     focus_name: bool,
     focus_search: bool,
     editor_pane: EditorPane,
     expanded: Option<String>,
     group_draft: Option<GroupDraft>,
-    /// The group draft `Discard changes` last dropped, for one step of undo.
     discarded_group: Option<GroupDraft>,
-    /// When that discard was made, for the plan's footer order.
-    /// A creature made the campaign's own, with its text open beside the roster.
     creature: Option<CreatureEditor>,
-    /// The creature form `Discard creature changes` last closed, whole, for `Undo discard`. The
-    /// form owns it: opening another creature form ends it.
     discarded_creature: Option<CreatureEditor>,
 
-    /// The session the open encounter came from, which its way back returns to. The route ends
-    /// when the DM leaves the editor by another way (`end_session_route`).
     pub from_session: Option<Uuid>,
-    /// A new encounter joins the session's plan when it is first saved.
     plan_on_save: bool,
     pub saved_for_plan: Option<Result<String, String>>,
-    /// A group's old and new name, for the notes that link it.
     pub renamed_group: Option<(String, String)>,
-    /// The open group draft goes back to the session's plan when it is saved.
     group_in_plan: bool,
     pub wants_session: Option<Uuid>,
     pub wants_run_folder: bool,
-    /// The run folder field takes the keyboard when it next draws: the DM pressed Edit run folder
-    /// to edit it (`take_run_folder_focus`).
     run_folder_focus: bool,
-    /// Where the party stands after the last fight of the session being played.
     pub carry: Option<crate::encounter_run::Carry>,
     pub deleted_run: RunDeletions,
-    /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
-    /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
-    /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
-    /// removal of the same note replaces one. Its result in `removals` ends with it
-    /// (`end_gone_removals`).
     removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
-    /// Each encounter Duplicate made, by its new id, until its Undo, a reload of the campaign,
-    /// or a new read that no longer finds it. Its result is in `removals` with the others of
-    /// one note (`end_gone_removals`).
     duplicated: std::collections::BTreeMap<Removal, Duplicated>,
     kept_ready: BTreeMap<Removal, KeptReady>,
-    /// Each creature the creature form made this visit, by its id, as `duplicated` holds an
-    /// encounter: until its Undo, a reload, or a read that no longer finds it.
     made_creatures: std::collections::BTreeMap<Removal, Duplicated>,
-    /// The list shows all removals. Each editor shows only its duplicate
-    /// and the encounter editor also shows creatures made this visit.
     removals: design::Results<KeptOwner, KeptMark>,
     removal_index: design::results::FooterIndex<(std::path::PathBuf, RemovalView)>,
     separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
-    /// The store's revision, the held data of each other kind and the campaign at the last end
-    /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
     kept_seen: Option<(design::memo::Revision, [bool; 9], std::path::PathBuf)>,
-    /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
-    /// footers show them newest first. The store itself lives as long as the page; a result
-    /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
-    /// but drops the removal data (a deleted run, a removed group or encounter), so those lines
-    /// end; a campaign change also drops the discarded drafts and settings; an edit of a new
-    /// draft drops the discard of its kind (`expire_discards`); a successful Undo takes its data
-    /// back. A campaign switch hides the other campaign's lines (the owner's scope).
     kept: design::Results<KeptOwner, KeptMark>,
     package_choices: design::Results<forms::ChoiceOwner, forms::Chosen>,
-    /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
-    /// It lives with the page, so both editors show it and a reload does not drop it; the disk
-    /// check ends one whose note changed (`refresh_file_results`).
     separations: design::Results<
         SeparationOwner<std::path::PathBuf>,
         Separation<std::path::PathBuf, SeparatedNote>,
     >,
-    /// Why the last separation, or its Undo, failed, with its campaign and copy. A new
-    /// separation or a working Undo ends it; it shows only in its campaign.
     separation_error: Option<SeparationFailure>,
-    /// The count of dropped results keys at the last end of dead results (`end_dead_results`).
     dead_keys_seen: u64,
-    /// Each group draft's member result (`MemberMark`), for both editors. It lives with the page,
-    /// so a Discard and its Undo, which move the draft, keep the order.
     member_results: design::Results<MemberOwner, MemberMark>,
-    /// Each encounter draft's own results (a removed group, a replacement), for its editor.
     editor_results: design::Results<EditorOwner, EditorMark>,
-    /// The GPUI page's creature search: its ranking and its rows, kept until the ranking's key
-    /// or the roster it read changes (`model::Encounters::add_view`).
     search_ranked: Option<SearchRanked>,
 }
 pub use splat_session_records::encounters::PlanFight;
-/// What the page needs from the story: where each run's event is, and which sessions exist.
 pub struct Story<'a> {
-    /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
     pub events: crate::timeline::RunEvents<'a>,
-    /// The session notes' links (`Sessions::links`), made only when the ledger is made again:
-    /// a frame whose `revision` is the kept one makes none.
     pub sessions: &'a dyn Fn() -> Vec<crate::timeline::SessionLink>,
-    /// Which sessions plan each fight (`Sessions::planned`): a Ready row's `Planned in
-    /// Session 4`.
     pub planned: &'a splat_session_records::encounters::PlannedIn,
-    /// What the three say, as their sources' revisions: the Timeline's events
-    /// (`Timeline::revision`), the Sessions folder's listing (`Sessions::notes_revision`) and
-    /// its plans (`Sessions::planned`). The ledger keeps its rows by it (review of #875, #589).
-    /// `None`: a story with no sources (a test's fixed lists), so what reads it is worked out
-    /// on each frame.
     pub revision: Option<(
         crate::design::memo::Revision,
         u64,
         crate::design::memo::Revision,
     )>,
 }
-/// What the DM asked for from a row of the list. One press in a frame, so one of these.
 #[derive(Clone, Debug)]
 pub enum ListAction {
     Resume(RunTarget),
@@ -4527,13 +3878,11 @@ pub enum ListAction {
     BackToRun,
     Delete(RunTarget),
     Edit(String),
-    /// Return the played encounter to Ready in place.
     KeepReady(Uuid),
     Run(String),
     OpenGroup(String),
     RemoveGroup(groups::Shown),
     RemoveEncounter(groups::Shown),
-    /// Copy the selected encounter or group while it still owns this path.
     Duplicate(groups::Shown),
 }
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -4549,63 +3898,42 @@ pub const BACK_TO_FIGHT: &str = "Back to fight";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How often this thread ran an encounter draft's full check.
     static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many result keys this thread checked (`KeyWatch::alive`).
     static KEY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
 
-/// A rest needs the open fight closed, even when play has paused.
 pub const REST_BLOCKED_BY_RUN: &str = "Close the open fight before a rest.";
-/// Start fight's hint while the open run has ended: Start closes it first.
 const CLOSES_ENDED_RUN: &str =
     "Close the ended fight (History keeps it), save this encounter and start a fight.";
 
-/// What the open run does to a new Start fight (`Encounters::open_fight`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenFight {
-    /// No run is open.
     None,
-    /// The open run has ended and closes with nothing to ask: Start fight closes it first, and
-    /// History keeps it.
     Ended,
-    /// The open run goes on, or asks something before it closes: it blocks Start fight.
     Going,
 }
-/// The open encounter's draft holds the page (the same words as its back line's reason).
 const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
-/// The rail's words for this page's drafts; the rail opens Encounters for each (FF2).
 pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
 pub const GROUP_DRAFT: &str = "Group draft";
 pub const CREATURE_DRAFT: &str = "Creature draft";
 pub const RUN_SETTINGS_DRAFT: &str = "Run settings draft";
 const BLOCKED_BY_CREATURE: &str = design::Unsaved::Creature.reason();
-/// The key of the plan refusal's cached check: the campaign read's revision and the refused
-/// group's id.
 type PlanRefusalKey = (Option<Uuid>, Uuid);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// B4b N1, B4c F1: how often a draft was compared for being unsaved (`DraftOwner::unsaved`),
-    /// on this thread.
     pub static PLAN_BLOCK_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What a plan or run route that opens a draft got (B4 review F1): the caller gives the draft
-/// its host only when it is `Opened`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanOpen {
     Opened,
-    /// An unsaved draft refuses it, with that draft's reason; every draft is kept.
     Refused(&'static str),
-    /// The file cannot be read; Encounters says why.
     Failed,
 }
 
-/// R38: the drafts that hold an Encounters editor's back line, from the same values that Save
-/// and the replacement guards read.
 impl design::DraftOwner for Encounters {
     fn unsaved(&self, draft: design::Unsaved) -> bool {
         #[cfg(any(test, feature = "test-support"))]
@@ -4628,7 +3956,6 @@ impl design::DraftOwner for Encounters {
     }
 }
 
-/// Standalone unit tests have no window to supply the store.
 #[cfg(test)]
 impl Default for Encounters {
     fn default() -> Self {
@@ -4742,11 +4069,6 @@ impl Encounters {
     pub fn refocus_draft(&mut self) {
         self.focus_name = true;
     }
-    /// Check a refused encounter draft again, only when it or the campaign may have changed.
-    /// `edited` says whether this frame had an editing input. A check that passes clears the
-    /// stored refusal; the watch stays, so an Undo that brings the fault back shows its reason
-    /// again. A group draft stores no refusal: its footer reads its current check
-    /// (`group_lines`).
     fn refresh_validation_error(&mut self, edited: bool) {
         let edited_before = std::mem::replace(&mut self.edited_last_frame, edited);
         if edited || edited_before {
@@ -4754,7 +4076,6 @@ impl Encounters {
         }
         let path = self.draft.as_ref().map(|draft| draft.path.as_str());
         if path != self.validation_path.as_deref() {
-            // The refusal was another draft's: its words stay, as a plain failure.
             if let Some(EditorMessage::Refused(invalid)) = &mut self.error {
                 self.error = Some(EditorMessage::Failed(std::mem::take(&mut invalid.text)));
             }
@@ -4775,43 +4096,32 @@ impl Encounters {
         self.validated = Some(key);
         self.error = self.draft_refusal().map(EditorMessage::Refused);
     }
-    /// Check the open encounter against the read its editor shows.
     fn draft_refusal(&self) -> Option<Invalid> {
         self.draft.as_ref()?.validate(self.snapshot.as_ref()?).err()
     }
-    /// Save and Start check the displayed draft before reading the files again.
     fn check_open_draft(&mut self) -> Option<Invalid> {
         self.watch_refusals(self.draft.as_ref()?.path.clone());
         self.draft_refusal()
     }
-    /// Save or a start checks this draft now. A refusal starts the watch (`refused`). It stays
-    /// through a later Save, so an Undo that brings the fault back says so again; another draft
-    /// ends it. A group's Save also comes here, so it ends an encounter's watch; a group's
-    /// refusal starts none (its footer reads its current check).
     fn watch_refusals(&mut self, path: String) {
         self.validation_path = Some(path);
         self.validated = None;
     }
-    /// A failed act's words: the message says them as an error.
     fn fail(&mut self, words: impl Into<String>) {
         self.error = Some(EditorMessage::Failed(words.into()));
     }
-    /// The message's words, of either kind.
     pub(crate) fn error_text(&self) -> Option<&str> {
         self.error.as_ref().map(EditorMessage::text)
     }
-    /// Save's check refused the draft: the message is that refusal, and the watch starts.
     fn refused(&mut self, invalid: Invalid) {
         self.refusal_watch = true;
         self.start_refused = None;
         self.error = Some(EditorMessage::Refused(invalid));
     }
-    /// An act (Save, Start) failed with `words`: an error, and no refused Start's answer stays.
     fn act_failed(&mut self, words: String) {
         self.start_refused = None;
         self.fail(words);
     }
-    /// A refused Start's record: the check's, then its typed answer when its cause has one.
     fn current_start_refusal(&self) -> Option<&RefusedStart> {
         let shown = self.start_refused.as_ref()?;
         let active = matches!(&self.error, Some(EditorMessage::Refused(invalid)) if *invalid == shown.check)
@@ -4869,8 +4179,6 @@ impl Encounters {
         self.reading.busy()
     }
 
-    /// Block until the load in flight has its result (its completion signal, never a clock),
-    /// and hand that result to the next `poll`, which takes it as it takes any. A test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
         self.reading.wait();
@@ -4884,8 +4192,6 @@ impl Encounters {
             .simulate_sync_conflict(name);
     }
 
-    /// The encounter named `from` is saved as `to`, as a save of its file puts it
-    /// (`Templates::put`): a test of what one changed note costs the list.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
@@ -4907,7 +4213,6 @@ impl Encounters {
         snapshot.revision = Uuid::new_v4();
     }
 
-    /// Give Arrivals a large catalogue without writing a folder of fixture notes.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
@@ -4929,10 +4234,6 @@ impl Encounters {
         snapshot.run_creatures = OnceLock::from(Arc::new(RunCreatures::new(rows)));
     }
 
-    /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
-    /// runs of them (every other one ended), as if the last read found them: a test of the
-    /// ledger's cost at scale. Returns the new runs' ids. A second call adds new files, numbered
-    /// on from the first call's, as a folder holds one file of a path.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
@@ -5006,8 +4307,6 @@ impl Encounters {
         ids
     }
 
-    /// An ended saved run of the encounter `name`, as if the last read found it; with `ended`
-    /// false, that run is gone again.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_ended_run(&mut self, name: &str, ended: bool) {
         const PATH: &str = "simulated.json";
@@ -5064,14 +4363,11 @@ impl Encounters {
             .simulate_sync_state(name, state);
     }
 
-    /// Every row with each time taken away, each effect as its plain words (rule P, X5).
-    /// Returns the conditions as they were, for `simulate_conditions`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_untimed(&mut self) -> Vec<Vec<crate::encounter_run::Condition>> {
         self.run.as_mut().expect("an open run").simulate_untimed()
     }
 
-    /// Give each row back the conditions that `simulate_untimed` returned.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_conditions(&mut self, conditions: Vec<Vec<crate::encounter_run::Condition>>) {
         self.run
@@ -5080,7 +4376,6 @@ impl Encounters {
             .simulate_conditions(conditions);
     }
 
-    /// A participant under another name. No fixture has a name this long.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_rename(&mut self, name: &str, to: &str) {
         self.run
@@ -5089,7 +4384,6 @@ impl Encounters {
             .simulate_rename(name, to);
     }
 
-    /// A read of this participant's sheet, holding its last matched damage plus `more_damage`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
         self.run
@@ -5098,7 +4392,6 @@ impl Encounters {
             .simulate_read(name, more_damage);
     }
 
-    /// Show an error line. An empty message clears it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_run_error(&mut self, message: &str) {
         self.run
@@ -5118,7 +4411,6 @@ impl Encounters {
     pub fn has_run(&self) -> bool {
         self.run.is_some()
     }
-    /// What the open run does to a new Start fight: the one reading of it for every Start.
     pub(crate) fn open_fight(&self) -> OpenFight {
         match &self.run {
             None => OpenFight::None,
@@ -5126,8 +4418,6 @@ impl Encounters {
             Some(_) => OpenFight::Going,
         }
     }
-    /// Close the open run when it has ended, before a new fight starts; History keeps it. A run
-    /// that goes on is kept, with Start's reason.
     fn close_ended_run(&mut self, active: &Campaign) -> Result<(), String> {
         match self.open_fight() {
             OpenFight::None => Ok(()),
@@ -5146,12 +4436,10 @@ impl Encounters {
     pub fn run(&self) -> Option<&crate::encounter_run::Run> {
         self.run.as_ref()
     }
-    /// Identify the open copy when several unfinished runs share an encounter.
     pub fn run_copy_label(&self) -> Option<String> {
         let number = self.run()?.recovery.copy_number;
         (number > 0 && self.runs_now().open_has_twin()).then(|| format!("Copy {number}"))
     }
-    /// Rules and runs holds changes.
     pub fn settings_unsaved(&self) -> bool {
         !self.settings.rules.is_empty()
     }
@@ -5163,7 +4451,6 @@ impl Encounters {
             .into_iter()
             .find(|&kind| self.folder_unsaved(kind))
     }
-    /// Why the page waits for a run settings draft, by the draft: the rules', else the folder's.
     pub(crate) fn settings_draft_waits(&self) -> Option<&'static str> {
         if self.settings_unsaved() {
             Some("Save or discard the changes in Campaign, Rules and runs first.")
@@ -5173,7 +4460,6 @@ impl Encounters {
             None
         }
     }
-    /// The open run's name, if it has changes that are not on disk.
     pub fn run_not_saved(&self) -> Option<String> {
         self.run
             .as_ref()
@@ -5192,8 +4478,6 @@ impl Encounters {
     pub fn dirty(&self) -> bool {
         self.has_run() || self.unsaved()
     }
-    /// The open draft's difficulty. Worked out again only when the draft, an edit or the
-    /// campaign's read changes.
     fn draft_difficulty(&mut self) -> Option<Arc<crate::difficulty::Difficulty>> {
         let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
         let key = (snapshot.revision, self.edit_epoch, draft.id);
@@ -5219,16 +4503,13 @@ impl Encounters {
             .as_ref()
             .map(|(_, difficulty)| Arc::clone(difficulty))
     }
-    /// How often frames asked for the open draft's difficulty, and how often it was worked out.
     #[cfg(any(test, feature = "test-support"))]
     pub fn difficulty_counts(&self) -> (usize, usize) {
         self.difficulty_counts
     }
-    /// The Encounters page has an encounter or group open, including a clean draft.
     pub fn builder_open(&self) -> bool {
         self.draft.is_some() || self.group_draft.is_some()
     }
-    /// The encounter editor is what the Encounters page shows.
     pub fn editor_open(&self) -> bool {
         self.group_draft.is_none() && self.draft.is_some()
     }
@@ -5256,8 +4537,6 @@ impl Encounters {
         )
     }
 
-    /// The saved runs as they stand, with their index, for the Session plan and the Timeline:
-    /// each holds it until the saved runs change, and looks runs up in it (issue #1041).
     pub fn saved_runs(&self) -> splat_session_records::saved_runs::SavedRuns {
         self.runs_now()
     }
@@ -5266,24 +4545,15 @@ impl Encounters {
         self.snapshot.as_ref()?.runs.party(run)
     }
 
-    /// Every encounter the campaign has, for a session's plan.
-    /// Row 123: which read of the campaign's encounters and groups this is. It changes when
-    /// they are read again or a saved encounter changes them, so a copy of their names is made
-    /// once for each.
     pub fn plan_revision(&self) -> Option<Uuid> {
         self.snapshot.as_ref().map(|snapshot| snapshot.revision)
     }
-    /// The revision of the fights `plan_fights` lists: it changes with each new read of the
-    /// encounters and each save of one, never on a quiet frame.
     pub fn plan_fights_revision(&mut self) -> crate::design::memo::Revision {
         self.plan_fights_read
             .set(self.snapshot.as_ref().map(|snapshot| snapshot.revision));
         self.plan_fights_read.revision()
     }
 
-    /// The Session plan's fights and groups (`plan_fights`, `plan_groups`), listed again only when
-    /// the snapshot changed (`plan_fights_revision`; both come from it) or the saved runs did (a
-    /// fight lists its unfinished run: `saved_runs_revision`), never on a quiet frame.
     pub fn plan_kept(&mut self) -> PlanKept {
         let revision = (self.plan_fights_revision(), self.saved_runs_revision());
         if let Some(kept) = self.plan_kept.get(revision) {
@@ -5329,8 +4599,6 @@ impl Encounters {
                     revision: template.summary.as_ref().map(|roster| roster.revision),
                     difficulty: template.difficulty.clone(),
                 })
-                // Each file of an encounter whose id two files claim: the plan resolves a line
-                // that names them to both, and names the files (no row vanishes).
                 .chain(snapshot.catalogue.claimed(&["encounter"]).map(|duplicate| {
                     PlanFight::unprepared(
                         duplicate.entry.id,
@@ -5341,33 +4609,24 @@ impl Encounters {
                 .collect()
         })
     }
-    /// The folder that holds this campaign's saved runs (`Snapshot::runs_directory`).
     pub fn run_directory(&self, active: &Campaign) -> Option<std::path::PathBuf> {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
-    /// Why no fight can start now, in words.
     pub fn plan_blocked(&self) -> Option<&'static str> {
         self.start_blocked().or(self
             .reading
             .busy()
             .then_some("Still reading this campaign."))
     }
-    /// The words of the last act that did not start or open a fight, taken: a DM screen tile
-    /// that asked says them in its own footer, in place of this page.
     pub fn take_refusal(&mut self) -> Option<String> {
         self.error.take().map(EditorMessage::into_text)
     }
-    /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
-    /// two fights apart (`SavedRunInfo::covers`). A sync can put another fight at the open run's
-    /// path; that one is not the open fight. The editor's `Back to fight` and its press both
-    /// ask this one question.
     pub(super) fn open_run_is(&self, row: &crate::encounter_run::SavedRunInfo) -> bool {
         self.run
             .as_ref()
             .and_then(crate::encounter_run::Run::live_info)
             .is_some_and(|open| open.covers(row))
     }
-    /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
         match splat_campaign::encounter_run::read_saved(path, active.id) {
             Ok(saved)
@@ -5384,8 +4643,6 @@ impl Encounters {
                 self.history_reveal = true;
                 self.error = None;
             }
-            // The saved run is read first, as at Start fight; then an ended fight still open
-            // closes (History keeps it). A run that does not open leaves the ended one open.
             Ok(_) => match crate::encounter_run::Run::open(path, active.id)
                 .and_then(|run| self.close_ended_run(active).map(|()| run))
             {
@@ -5403,8 +4660,6 @@ impl Encounters {
             Err(error) => self.fail(error),
         }
     }
-    /// Go on with a fight that ended: open its run, and take the ending away as one step that
-    /// Undo puts back.
     pub fn continue_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
         let open_here = self
             .run
@@ -5426,7 +4681,6 @@ impl Encounters {
                 }
             }
         }
-        // The app has the Timeline, so it answers this by the rule before the next frame.
         if let Some(run) = &mut self.run
             && run.ended()
         {
@@ -5440,9 +4694,6 @@ impl Encounters {
         });
         self.error = None;
     }
-    /// Work out again, by `continue_blocked`, whether the ended fights on screen can go on: the
-    /// open run, and the fight read in History. The rule reads every event, so only when the
-    /// Timeline or those fights changed.
     pub fn follow_continue_rule(&mut self, timeline: &crate::timeline::Book) {
         let ended = self
             .run
@@ -5453,12 +4704,9 @@ impl Encounters {
             .history_read
             .as_ref()
             .and_then(|read| self.runs_now().at(&read.path)?.id);
-        // An edit that waits for its save over a file that changed on disk: the rule cannot say
-        // which fight was played last, as `Run::unend` finds (review of PR 666).
         let unsettled = timeline.conflict();
         let key = (timeline.changes(), ended, read, unsettled);
         if self.continue_key == Some(key) {
-            // A restored or deleted encounter changes no key: the answer checks it each frame.
             if let Some(run) = self.run.as_mut() {
                 run.answer_still_stands();
             }
@@ -5472,32 +4720,26 @@ impl Encounters {
         self.history_blocked = read.and_then(rule);
         self.continue_key = Some(key);
     }
-    /// The DM screen can offer the newest unfinished fight when none is open.
     pub fn paused_run(&self) -> Option<&crate::encounter_run::SavedRunInfo> {
         if self.has_run() {
             return None;
         }
         self.snapshot.as_ref()?.runs.paused()
     }
-    /// How many runs as they stand are unfinished, counted when the runs were read.
     pub fn paused_run_count(&self) -> usize {
         self.runs_now().unfinished_count()
     }
-    /// A new encounter from a session's plan. It joins the plan, and back leads there.
-    /// Whether a fight is open that has not ended.
     pub fn run_takes_arrivals(&self) -> bool {
         self.run
             .as_ref()
             .is_some_and(crate::encounter_run::Run::takes_arrivals)
     }
-    /// The open run's panel for what joins the fight.
     pub fn show_arrivals(&mut self, group: Uuid) {
         if let Some(run) = &mut self.run {
             run.show_arrivals();
             run.arrival_offer.requested = Some(group);
         }
     }
-    /// Save cannot accept a roll or add an effect for the DM.
     fn held_reason(&self, draft: design::Unsaved) -> (&'static str, &'static str) {
         if let Some(choice) = self.staged_choice()
             && !self.encounter_dirty()
@@ -5508,16 +4750,11 @@ impl Encounters {
         }
     }
 
-    /// B4, E1: an unsaved draft (encounter, group or creature) holds the open drafts: a plan or
-    /// run route that would replace one is refused with that draft's reason, and every draft is
-    /// kept. The reason when refused.
     fn replacement_held(&mut self) -> Option<&'static str> {
         let reason = self.held_reason(design::first_unsaved(self)?).0;
         self.fail(reason.to_owned());
         Some(reason)
     }
-    /// Assemble a group where the plan is, with the session's note still beside it. Refused,
-    /// with every draft kept, while one is unsaved.
     pub fn new_group_in_plan(&mut self) -> PlanOpen {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
@@ -5527,7 +4764,6 @@ impl Encounters {
         PlanOpen::Opened
     }
 
-    /// Keep other drafts safe when a search leads out of the fight.
     pub fn new_group_from_run(&mut self, name: &str) {
         if self.replacement_held().is_none() {
             self.begin_group(name);
@@ -5540,9 +4776,6 @@ impl Encounters {
         self.discarded_group = None;
         self.editor_pane = EditorPane::Add;
     }
-    /// Open a group in the plan. `Failed` when it cannot be read (Encounters says why);
-    /// `Refused` while a draft is unsaved, with that draft's reason, every draft kept. The caller
-    /// gives the group its host only on `Opened`.
     pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
@@ -5575,15 +4808,9 @@ impl Encounters {
     pub fn group_open_in_plan(&self) -> bool {
         self.group_in_plan && self.group_draft.is_some()
     }
-    /// A new group started in the plan was discarded there, and can come back.
     pub fn group_discarded_in_plan(&self) -> bool {
-        // The plan shows it again, so an encounter draft left open cannot hide it there.
         self.group_in_plan && self.group_draft.is_none() && self.discarded_group.is_some()
     }
-    /// The discard the plan shows, as the line of this page's kept store: the store's own
-    /// words, Undo and ticket, so the Session plan's footer orders it by the order the store
-    /// issued at the discard and its press reaches only that entry
-    /// (`undo_group_discard_in_plan`). Its id is `()`: the plan maps it to its own press.
     pub fn group_discard_line<'f>(
         &self,
         frame: &'f design::outcome::PaneFrame,
@@ -5608,8 +4835,6 @@ impl Encounters {
                 })
             })
     }
-    /// The plan footer's `Undo discard` of the line `group_discard_line` made, by its ticket: a
-    /// discard replaced or ended since is gone, and nothing changes.
     pub fn undo_group_discard_in_plan(&mut self, ticket: design::results::Ticket) {
         let Some(active) = &self.active else { return };
         if !self.group_discarded_in_plan() {
@@ -5625,18 +4850,11 @@ impl Encounters {
             Ok(())
         });
     }
-    /// The groups a session's plan can offer and link: those for any encounter. A group that
-    /// belongs to one encounter comes with that encounter.
     pub fn plan_groups(&self) -> Vec<Arc<crate::encounter_run::RunGroup>> {
-        self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            // Resolved by id before any filter (`groups::plan_offer`): a group whose id two
-            // files claim gives every file, so the plan names them and opens none.
-            snapshot.plan_groups.clone()
-        })
+        self.snapshot
+            .as_ref()
+            .map_or_else(Vec::new, |snapshot| snapshot.plan_groups.clone())
     }
-    /// B4c: whether the plan's refusal for `group` still stands: a draft is unsaved and the
-    /// campaign still has the group. Read only while a refusal is stored; the drafts are
-    /// compared again only when the campaign was read again.
     pub fn plan_refusal_stands(&mut self, group: Uuid) -> bool {
         let key = (
             self.snapshot.as_ref().map(|snapshot| snapshot.revision),
@@ -5655,19 +4873,15 @@ impl Encounters {
         self.plan_refusal_check = Some((key, stands));
         stands
     }
-    /// Test only: whether the campaign read offers a creature of this name to the encounter
-    /// search (the creatures the campaign's package choices use).
     #[cfg(any(test, feature = "test-support"))]
     pub fn searchable_creature(&self, name: &str) -> bool {
         self.snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.creatures.iter().any(|c| c.name == name))
     }
-    /// No plan refusal is stored: its check is forgotten, so a new one compares afresh.
     pub fn forget_plan_refusal(&mut self) {
         self.plan_refusal_check = None;
     }
-    /// The stable id of the plan's group at `path`, if the campaign has it.
     pub fn plan_group_id(&self, path: &str) -> Option<Uuid> {
         self.snapshot
             .as_ref()?
@@ -5676,9 +4890,6 @@ impl Encounters {
             .find(|group| group.path == path)
             .map(|group| group.id)
     }
-    /// Why a group cannot be assembled from the plan now.
-    /// The unsaved draft that refuses it says which it is, from the back lines' recipe (R38):
-    /// the encounter, its group or a creature, each with its own reason.
     pub fn plan_group_blocked(&self) -> Option<&'static str> {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_BLOCK_CHECKS.with(|checks| checks.set(checks.get() + 1));
@@ -5689,7 +4900,6 @@ impl Encounters {
                 .is_none()
                 .then_some("Still reading this campaign."))
     }
-    /// A new fight from the plan. Refused, with every draft kept, while one is unsaved.
     pub fn new_from_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
@@ -5699,12 +4909,10 @@ impl Encounters {
         self.plan_on_save = true;
         PlanOpen::Opened
     }
-    /// Start a fresh encounter draft from the list or the session plan.
     pub fn new_encounter(&mut self) {
         self.clear_notice();
         self.search.clear();
         let mut draft = Draft::new();
-        // Nearly every fight has the party in it, so nearly every draft starts that way.
         if let Some(snapshot) = &self.snapshot {
             for creature in snapshot.creatures.iter().filter(|c| c.party) {
                 draft.add(creature.id, true);
@@ -5719,12 +4927,6 @@ impl Encounters {
         self.creature = None;
     }
 
-    /// A planned fight's `Edit encounter` (W1-D1): that encounter, found by its ID, opens in the
-    /// editor read from its file at the click, and the editor's way back is the session. The plan
-    /// blocks the act while the editor holds unsaved words; a group left open with nothing
-    /// unsaved gives way, so the page shows this encounter. When the encounter is gone, or its
-    /// file is gone or now holds another encounter, nothing opens and the words say why, for the
-    /// plan. `session` is where the editor's way back leads.
     pub fn edit_from_plan(
         &mut self,
         id: Uuid,
@@ -5746,7 +4948,6 @@ impl Encounters {
                     .map(|template| template.path.clone())
             })
             .ok_or_else(|| gone().to_owned())?;
-        // A file moved or deleted since the campaign was last read.
         if !active.path.join(&path).is_file() {
             return Err(gone().to_owned());
         }
@@ -5819,8 +5020,6 @@ impl Encounters {
         }
     }
 
-    /// The saved encounter open in the editor, for the window's Back and Forward (`places`). A
-    /// new encounter that was never saved is no place to return to.
     pub fn open_encounter(&self) -> Option<Uuid> {
         self.draft
             .as_ref()
@@ -5828,7 +5027,6 @@ impl Encounters {
             .map(|draft| draft.id)
     }
 
-    /// Current title of a saved encounter for the window history.
     pub fn encounter_name(&self, id: Uuid) -> Option<&str> {
         Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name)
     }
@@ -5838,23 +5036,16 @@ impl Encounters {
         Some(design::layout::picker_folder(&row.path, &row.name).unwrap_or(&row.path))
     }
 
-    /// Whether the campaign still has the encounter `id`, by the templates' id index. While
-    /// the campaign is read nothing is known to be gone.
     pub fn has_encounter(&self, id: Uuid) -> bool {
         self.snapshot
             .as_ref()
             .is_none_or(|snapshot| snapshot.templates.first_with_id(id).is_some())
     }
 
-    /// Whether the campaign's encounters are read: the page is settled.
     pub fn is_read(&self) -> bool {
         self.snapshot.is_some()
     }
 
-    /// The window's Back or Forward to this page: the encounter `id` opens in the editor, or,
-    /// with `None`, the editor closes to the list. While a draft is unsaved nothing changes and
-    /// the page says why, as for a fight from the plan; every draft is kept. True when the page
-    /// shows the place.
     pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
         if self.open_encounter() == id
             && self.group_draft.is_none()
@@ -5890,13 +5081,10 @@ impl Encounters {
         }
     }
 
-    /// The DM left the editor by another way than its own way back (the rail, another page):
-    /// `Back to session` would no longer lead to the session the DM came from.
     pub fn end_session_route(&mut self) {
         self.from_session = None;
     }
 
-    /// The file the editor holds, for the visual tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn draft_path(&self) -> Option<&str> {
         self.draft.as_ref().map(|draft| draft.path.as_str())
@@ -5917,12 +5105,6 @@ impl Encounters {
             Err(e) => self.fail(e),
         }
     }
-    /// `Start fight` in a reader or in a scene's menu: what the editor's `Start fight` does for a
-    /// new encounter, in one act. It saves `Fight with <name>` with the party and the creature,
-    /// then starts its run, which saves at once. When an encounter of that name, or of that name
-    /// with a number, was never run and holds what this would save, that one starts, so a wrong
-    /// click leaves no second encounter. An NPC with no stat block opens the run's form for a
-    /// creature made up at the table, with its name filled in.
     pub fn start_fight_with(
         &mut self,
         fight: &crate::world::StartFight,
@@ -5934,8 +5116,6 @@ impl Encounters {
             self.fail(reason.to_owned());
             return;
         }
-        // The campaign as it is at the click: a party sheet or an encounter written a moment
-        // ago, before the next content poll, is part of what the fight saves or reuses.
         self.error = None;
         self.reload_snapshot(active, modules);
         if self.error.is_some() {
@@ -5955,8 +5135,6 @@ impl Encounters {
                     .insert("name".into(), fight.name.clone().into());
             }
         }
-        // What a click saves: every slot as written, apart from its key and the form of its
-        // creature's reference, and the rest of the setup.
         let roster = |setup: &Setup| {
             let mut slots: Vec<_> = setup
                 .roster
@@ -5985,8 +5163,6 @@ impl Encounters {
         let wanted = roster(&draft.setup);
         let base = format!("Fight with {}", fight.name);
         let mut existing = None;
-        // The names taken, and each one's runs, looked up: one pass of the templates for the
-        // press, none of the runs (issue #1041).
         let mut taken = std::collections::HashMap::new();
         for template in snapshot.templates.iter() {
             taken
@@ -6016,7 +5192,6 @@ impl Encounters {
         if let Some(path) = existing {
             self.run_path(&path, active, modules);
         } else {
-            // This draft is not the open one, so no refusal watch follows it: its words fail.
             if let Err(error) = draft.save_with(active, modules, self.snapshot.as_ref()) {
                 self.fail(error.into_text());
                 return;
@@ -6033,8 +5208,6 @@ impl Encounters {
             run.made_up(&fight.name);
         }
     }
-    /// A Library press belongs to this exact encounter or group, even when the
-    /// DM changes the target group without changing the encounter.
     pub fn library_destination(&self) -> Option<(Uuid, String)> {
         if let Some(group) = self.group_draft.as_ref() {
             return Some((group.results_key(), group.name()));
@@ -6050,7 +5223,6 @@ impl Encounters {
         Some((draft.results_key.id(), draft.name.clone()))
     }
 
-    /// Return the actual editor result, so either page can undo the addition.
     pub fn add_copy_to_draft(
         &mut self,
         id: Uuid,
@@ -6117,7 +5289,6 @@ impl Encounters {
             draft.add(id);
         }
     }
-    /// What the rail calls the open draft.
     pub fn draft_word(&self) -> &'static str {
         if self.group_draft.is_some() {
             GROUP_DRAFT
@@ -6125,7 +5296,6 @@ impl Encounters {
             ENCOUNTER_DRAFT
         }
     }
-    /// What a message calls the open draft.
     pub fn draft_kind(&self) -> &'static str {
         if self.group_draft.is_some() {
             "Group"
@@ -6156,7 +5326,6 @@ impl Encounters {
     pub fn draft_dirty(&self) -> bool {
         self.encounter_dirty() || self.creature_dirty()
     }
-    /// The encounter itself has unsaved changes, apart from any creature open beside it.
     pub fn encounter_dirty(&self) -> bool {
         self.draft.as_ref().is_some_and(Draft::dirty)
             || self.group_draft.as_ref().is_some_and(GroupDraft::dirty)
@@ -6174,15 +5343,11 @@ impl Encounters {
             .as_ref()
             .is_some_and(crate::encounter_run::Run::pending_sync)
     }
-    /// Read the campaign anew: the page empties, and the read starts at the next poll, from the
-    /// inputs then (`reading`).
     fn reload(&mut self, campaign: Campaign) {
-        // A reload is a disk event too: a separated copy changed by another program ends.
         self.refresh_file_results();
         self.creature = None;
         self.set_history_read(None);
 
-        // A discarded draft belongs to its campaign. Undo must not save it into another.
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
             self.recent_creatures.clear();
             self.discarded = None;
@@ -6192,7 +5357,6 @@ impl Encounters {
             self.rules_saved = None;
             self.settings = settings_drafts::SettingsDrafts::default();
         }
-        // Its path can be out of date after this, so undo could put it where nothing lists it.
         if self
             .active
             .as_ref()
@@ -6214,19 +5378,14 @@ impl Encounters {
         self.error = None;
         self.reading.step(reading::Event::Want(reading::Kind::Load));
     }
-    /// G118: the Ready rows' kept lines end with the snapshot they were fitted for: at a
-    /// reload or a campaign switch, and when a load fails.
     fn forget_ready_lines(&mut self) {
         self.ready_lines = crate::difficulty::Kept::default();
         self.ready_lines_seen = None;
     }
-    /// Ask for a read of the campaign that keeps the open draft and edited settings. It starts
-    /// at the next poll, from the inputs then, and ends any read in flight (`reading`).
     fn want_refresh(&mut self) {
         self.reading
             .step(reading::Event::Want(reading::Kind::Refresh));
     }
-    /// New content on disk. The open draft stays, however unsaved (T8.1).
     pub fn refresh_content(
         &mut self,
         ctx: &StateContext,
@@ -6240,28 +5399,19 @@ impl Encounters {
                 .is_some_and(|c| c.id == active.id && c.path == active.path)
         {
             let _ = (root, ctx);
-            // A disk change: a separated copy changed by another program ends its result.
             self.refresh_file_results();
             self.want_refresh();
         }
     }
-    /// Keep the snapshot current. The shell calls this every frame.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.poll_reads(ctx, campaigns);
         self.note_run_facts();
     }
 
-    /// The revision of the saved-run facts (`RunFacts`): it changes when the run list is read
-    /// again (a deleted or restored run, a reload) or the open run starts, ends or leaves Setup,
-    /// as of this frame's `poll`. A kept result whose words name the fights that keep their
-    /// saved HP keys its words by it (`sessions::page::Plan::saved_runs_revision`, the Timeline's
-    /// `set_saved_runs`).
     pub fn saved_runs_revision(&self) -> crate::design::memo::Revision {
         self.run_facts.revision()
     }
 
-    /// Note the saved-run facts: a revision and the open run's id and running flag, constant
-    /// work with no string copied (`Run::keeps_saved_hp`), never the run list.
     fn note_run_facts(&mut self) {
         let facts = RunFacts {
             listed: self
@@ -6276,8 +5426,6 @@ impl Encounters {
         self.run_facts.set(facts);
     }
 
-    /// The one install of the window's open run: from now on it holds its file
-    /// (`Run::hold_file`), so its own saves are no news to the list.
     fn install_run(&mut self, mut run: crate::encounter_run::Run) {
         run.hold_file(InWindow(()));
         if let Some(snapshot) = &self.snapshot {
@@ -6294,8 +5442,6 @@ impl Encounters {
         #[cfg(not(any(test, feature = "test-support")))]
         let hold = reading::Hold::default();
         let held = hold.results;
-        // A run restored at startup comes before the first load. With nothing loaded,
-        // there is nothing a load could drop, so it does not wait for the run to close.
         if !held
             && let Some(active) = campaigns.active_campaign()
             && match &self.active {
@@ -6305,8 +5451,6 @@ impl Encounters {
         {
             self.reload(active);
         }
-        // The page's campaign as the app has it now (a D&D Beyond link made since): every read
-        // begins from it, and a read that began from another lands nowhere.
         let inputs = self
             .active
             .as_ref()
@@ -6322,27 +5466,17 @@ impl Encounters {
         if let Some(landed) = landed {
             self.land(landed);
         }
-        // A held page still asks: the read starts and waits, as a test that holds reads expects
-        // after a save. The run list is read on this thread, so it waits for the hold's end.
         if let Some(inputs) = inputs {
             self.follow_reads(inputs);
         }
         if !held {
             self.follow_run_folder();
         }
-        // Only a dropped key can leave a dead result. Ending a result can drop the last copy of
-        // another draft (a removed group's Undo holds that group), so it looks again.
         while self.dead_keys_seen != results_key::dead_keys() {
             self.dead_keys_seen = results_key::dead_keys();
             self.end_dead_results();
         }
     }
-    /// The member and editor results whose draft no longer exists end. A result watches its
-    /// draft's key (`results_key`), which every copy of the draft shares: the open draft, a
-    /// discard that Undo discard restores, a group a removed group's Undo holds. A draft that is
-    /// dropped (closed, discarded for good, read again, another campaign's) drops its key with
-    /// it, so nothing marks that end. It runs only after a key was dropped, and costs the
-    /// number of stored results. The editor results go first: a removed group's Undo holds that group's key.
     fn end_dead_results(&mut self) {
         self.editor_results
             .end_unreachable(|mark| mark.draft.alive());
@@ -6365,8 +5499,6 @@ impl Encounters {
                 self.error = None;
                 self.message = Some("Encounter saved.".into());
                 Self::record_kept(&mut self.kept, self.active.as_ref(), KeptResult::Saved);
-                // AB1, FB1: the open fight from this encounter keeps its own copy of the Prep
-                // text. The same Save gives it the new words; its combat state stays.
                 if let (Some(run), Ok(entry)) =
                     (self.run.as_mut(), Entry::parse(&draft.path, &draft.source))
                     && run.follow_prep(entry.id, &splat::content::list_formats::prose(&entry))
@@ -6383,7 +5515,6 @@ impl Encounters {
                 if let (Some(s), Ok(entry)) =
                     (&mut self.snapshot, Entry::parse(&draft.path, &draft.source))
                 {
-                    // A saved encounter can have a new name: what is read from the list is new.
                     s.revision = Uuid::new_v4();
                     let difficulty = roster_difficulty(
                         &draft.setup,
@@ -6422,10 +5553,6 @@ impl Encounters {
             Err(ActFault::Failed(words)) => self.act_failed(words),
         }
     }
-    /// Open the creature on this row beside the roster, with `focus` taking the keyboard: the
-    /// campaign's own opens as it is; any other opens as a draft of a campaign copy, which its
-    /// Save writes and puts in this row (nothing is written before). A refused open changes no
-    /// form, no focus and no text: it says why.
     fn make_it_yours(&mut self, key: &str, focus: forms::CreatureField, active: &Campaign) {
         if self.creature_dirty() {
             self.fail(BLOCKED_BY_CREATURE.to_owned());
@@ -6459,7 +5586,6 @@ impl Encounters {
                 root: None,
                 campaign: None,
             };
-            // The first name that no entry has and whose file is free.
             let base = format!("{} copy", indexed.entry.name);
             let name = (1usize..)
                 .map(|n| {
@@ -6505,17 +5631,12 @@ impl Encounters {
         }
     }
 
-    /// `form` opens beside the roster, in Add participants' place. It is another form, so the
-    /// last one's `Undo discard` ends.
     fn open_creature_form(&mut self, form: CreatureEditor) {
         self.creature = Some(form);
         self.discarded_creature = None;
         self.editor_pane = EditorPane::Add;
     }
 
-    /// What every new read does before it becomes the list (`land`, `reload_snapshot`): a
-    /// refresh keeps the old read's creature names, and the run settings drafts drop the edits
-    /// the file now holds. The saved settings and the manifest's text are the new read's.
     fn take_read(&mut self, snapshot: &mut Snapshot, keep_names: bool, campaign: &Campaign) {
         if let Some(old) = &mut self.snapshot
             && old.campaign == campaign.id
@@ -6525,8 +5646,6 @@ impl Encounters {
                 .is_none_or(|basis| basis.campaign.path == campaign.path)
             && old.runs_directory(campaign) == snapshot.runs_directory(campaign)
         {
-            // Content reads do not own the latest fight list. Keep the live generation,
-            // including a Pause, repair or Undo that landed while this read was in flight.
             std::mem::swap(&mut old.runs, &mut snapshot.runs);
             std::mem::swap(&mut old.unread_files, &mut snapshot.unread_files);
             std::mem::swap(&mut old.runs_seen, &mut snapshot.runs_seen);
@@ -6555,8 +5674,6 @@ impl Encounters {
         }
         self.settings.read(&snapshot.saved_options);
     }
-    /// The one way a background read's result becomes the list: only a read `reading` checked
-    /// (its campaign is the page's, and no change Splat made landed after it began) gets here.
     fn land(&mut self, landed: reading::Landed) {
         let reading::Landed {
             kind,
@@ -6574,13 +5691,9 @@ impl Encounters {
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
                 self.end_reused_removals();
-                // A run saved after the read listed the folder (the read's other folders had no
-                // change): the runs are read again before any frame draws the list.
                 self.follow_run_folder();
             }
             Err(e) => {
-                // The list stays as it was, and its basis is the one this read tried: the page
-                // reads again at the next change, not on each frame.
                 if let Some(snapshot) = &mut self.snapshot {
                     snapshot.basis = Some(basis);
                 }
@@ -6589,11 +5702,6 @@ impl Encounters {
             }
         }
     }
-    /// The idle page follows the basis of its list (`reading::Basis`): when the inputs changed
-    /// (a package registered or removed, a D&D Beyond link made) or a change that concerns the
-    /// list landed since its read (a save of an encounter, a group, a creature or a sheet, by
-    /// any writer on any thread), it asks for a read. So no writer asks after its own save. A
-    /// quiet frame compares the campaign, the package list and the counts.
     fn follow_reads(&mut self, inputs: reading::Inputs<'_>) {
         if !self.reading.busy()
             && self
@@ -6605,9 +5713,6 @@ impl Encounters {
             self.want_refresh();
         }
     }
-    /// The runs follow the run folder: when a change Splat made there landed after the runs
-    /// were read (a run closed or let its file go, a save deleted or put back, a recovery
-    /// copy), they are read again now. A quiet frame compares two counts.
     fn follow_run_folder(&mut self) {
         let copied = self.run.as_mut().and_then(|run| {
             run.copied.take().filter(|seen| seen.holds())?;
@@ -6623,10 +5728,7 @@ impl Encounters {
             self.read_run_list(&active, copied.as_deref());
         }
     }
-    /// Read the campaign again now: a row must not show a new creature as unavailable.
     fn reload_snapshot(&mut self, active: &Campaign, modules: &[Module]) {
-        // A read made now is newer than any read still in flight or asked for: that one's
-        // result is older and must not replace this one when it lands.
         self.reading.step(reading::Event::ReadNow);
         match FreshRead::make(active, modules) {
             Ok(read) => self.install_read(read, false),
@@ -6636,38 +5738,26 @@ impl Encounters {
             }
         }
     }
-    /// Save or Start refused from the read it made at the press, newer than the list. The page
-    /// takes that read, with no second one, and keeps the creature names it knew, as a refresh
-    /// does. So the rows, the footer and the refusal watch check the same files and name a
-    /// deleted creature alike.
     fn take_refused_read(&mut self, read: FreshRead) {
-        // Newer than any read in flight or asked for (`reload_snapshot`).
         self.reading.step(reading::Event::ReadNow);
         self.install_read(read, true);
     }
-    /// Recheck with the names the editor kept. Use the act's refusal if the draft passes.
     fn recheck_refusal(&mut self, read: FreshRead, refusal: Invalid) -> Invalid {
         self.take_refused_read(read);
         self.draft_refusal().unwrap_or(refusal)
     }
-    /// A read made on this frame's thread becomes the list. `keep_names` keeps the creature
-    /// names of the read it replaces (`take_read`).
     fn install_read(&mut self, read: FreshRead, keep_names: bool) {
         let FreshRead {
             mut snapshot,
             basis,
         } = read;
-        // The saved settings and the manifest's text are this read's; the DM's drafts stay
-        // where they live (`take_read`).
         self.take_read(&mut snapshot, keep_names, &basis.campaign);
         snapshot.basis = Some(basis);
-        // Every new snapshot, however it was read, says the same about the run folder.
         self.note_run_folder(&mut snapshot);
         self.snapshot = Some(snapshot);
         self.end_reused_removals();
         self.note_run_facts();
     }
-    /// The DM did what the message asked, so it goes.
     fn clear_creature_block(&mut self) {
         if self.error_text() == Some(BLOCKED_BY_CREATURE) {
             self.error = None;
@@ -6678,8 +5768,6 @@ impl Encounters {
             return;
         };
         let made_up = editor.made_up_id();
-        // Resolve immediately before writing. Keep the draft borrowed until the copy
-        // is in place, so a missing row can never redirect a file to another creature.
         let copy = if let Some(copy) = &editor.copy {
             let Some(draft) = &mut self.draft else {
                 return;
@@ -6715,8 +5803,6 @@ impl Encounters {
                 self.creature = None;
                 self.focus_search = true;
                 self.refresh_after_write(active, modules);
-                // A creature made up beside the roster joins it at its first Save, with a
-                // result whose Undo takes it back.
                 if let Some(id) = made_up {
                     self.add_made_creature(id);
                     let id = Removal(id);
@@ -6732,8 +5818,6 @@ impl Encounters {
         }
     }
 
-    /// `New creature` in Add participants: a creature the DM makes up opens beside the roster,
-    /// in Add participants' place; its first Save writes it and adds it to the roster.
     pub fn new_creature(&mut self) {
         if self.creature_dirty() {
             self.fail(BLOCKED_BY_CREATURE.to_owned());
@@ -6742,20 +5826,15 @@ impl Encounters {
         self.clear_notice();
         self.open_creature_form(CreatureEditor::made_up());
     }
-    /// A completed note action ends its previous error. A failed reload sets a new one.
     fn refresh_after_write(&mut self, active: &Campaign, modules: &[Module]) {
         self.error = None;
         self.reload_snapshot(active, modules);
         self.saved = true;
     }
-    /// What the roster and the creature beside it asked for, once neither pane is borrowed.
     fn after_panes(&mut self, step: Option<CreatureStep>) {
         match step {
             Some(CreatureStep::Close) => {
                 self.clear_notice();
-                // A form closed with changes (`Discard creature changes`) is kept whole, for
-                // `Undo discard`: a made-up creature or a copy before its first Save has
-                // nowhere else to come back from.
                 if let Some(form) = self.creature.take().filter(CreatureEditor::dirty) {
                     self.discarded_creature = Some(form);
                     self.stamp_kept(KeptResult::CreatureDiscarded);
@@ -6766,8 +5845,6 @@ impl Encounters {
             None => {}
         }
     }
-    /// The fight from the saved encounter: `Refused` when its check against a read made now
-    /// finds a fault.
     fn start_run(
         &self,
         campaign: &Campaign,
@@ -6789,16 +5866,12 @@ impl Encounters {
         }
         let snapshot = fresh.check_now(campaign, modules, self.snapshot.as_ref())?;
         let mut rows = Vec::new();
-        // The participants the rows before this one make (`encounter_run::keyed`).
         let mut placed = 0usize;
-        // Remember which rows follow the session before a slot's explicit
-        // starting HP becomes indistinguishable from the sheet's own value.
         let mut automatic_hp = Vec::new();
         for (index, slot) in fresh.setup.roster.iter().enumerate() {
             let row = || roster_row(index, slot, &snapshot);
             let reference = slot.creature.as_ref().ok_or(PARTY_FROM_CAMPAIGN)?;
             let id = snapshot.catalogue.resolve_ref(reference)?;
-            // A synced player's sheet decides these, so the run starts from its copy of the sheet.
             let synced = fresh.setup.combat_sync
                 && snapshot
                     .creature_by_id(id)
@@ -6900,7 +5973,6 @@ impl Encounters {
             run.autosave();
         }
     }
-    /// The run file owns its sync choice. An old window cannot turn it back on.
     pub fn restore_run(&mut self, path: &std::path::Path, campaign: &Campaign) {
         if self.run.is_some() {
             return;
@@ -6916,8 +5988,6 @@ impl Encounters {
             }
         }
     }
-    /// What the run reads from this page before the Run page draws: the
-    /// campaign's creature names, groups, scale and creatures, and tonight's planned groups.
     pub fn run_reads(&mut self, planned: crate::encounter_run::PlannedGroups) {
         let Some(run) = &mut self.run else {
             return;
@@ -6930,15 +6000,11 @@ impl Encounters {
         }
         run.planned = planned;
     }
-    /// The DM closed the run on the Run page: it goes, and the list reads its
-    /// runs again.
     pub fn close_shown_run(&mut self, active: &Campaign, pending_forms: bool) {
         let Some(run) = self.run.take() else {
             return;
         };
-        // A setup nobody touched holds nothing. It would only be a line to remove later.
         let fault = run.remove_untouched_setup(pending_forms);
-        // Release the live file before the list notes its change count.
         let closed = run.path().map(std::path::Path::to_owned);
         drop(run);
         self.read_run_list(active, closed.as_deref());
@@ -6946,9 +6012,6 @@ impl Encounters {
             self.fail(error);
         }
     }
-    /// AB1: a folder that held this campaign's runs and is now gone is a read failure, not an
-    /// empty list, also after a reload. The page remembers that the folder held runs until the
-    /// campaign changes.
     fn note_run_folder(&mut self, snapshot: &mut Snapshot) {
         let campaign = self.active.as_ref().map(|campaign| campaign.id);
         if let Some(error) = snapshot.runs_missing.take()
@@ -6964,8 +6027,6 @@ impl Encounters {
             self.runs_known = campaign;
         }
     }
-    /// The synchronous refresh that Make it yours, a creature save and a group removal run,
-    /// for the scenarios.
     #[cfg(any(test, feature = "test-support"))]
     pub fn refresh_now(&mut self, active: &Campaign, modules: &[Module]) {
         self.reload_snapshot(active, modules);
@@ -6979,7 +6040,6 @@ impl Encounters {
             return;
         };
         let directory = s.runs_directory(active);
-        // Noted before the list is read, so a run saved while it reads is counted.
         s.runs_seen = splat_campaign::changes::Seen::begin(
             directory
                 .as_deref()
@@ -7005,8 +6065,6 @@ impl Encounters {
         }
         self.note_run_folder(&mut s);
         self.snapshot = Some(s);
-        // The new list is read now, between polls: its revision is published now too, so what
-        // keeps a copy by it (the Session plan's saved runs) never draws the old list.
         self.note_run_facts();
     }
 
@@ -7022,8 +6080,6 @@ impl Encounters {
         }
     }
 
-    /// `Discard changes` in the encounter editor: the saved encounter comes back, and the draft
-    /// waits for one step of undo.
     fn discard_draft(&mut self, active: &Campaign) -> bool {
         let Some(draft) = self.draft.take() else {
             return false;
@@ -7031,7 +6087,6 @@ impl Encounters {
         self.clear_notice();
         self.creature = None;
         self.plan_on_save = false;
-        // A new draft has nothing to go back to, so it is no longer the session's.
         if draft.baseline.is_none() {
             self.from_session = None;
         }
@@ -7041,8 +6096,6 @@ impl Encounters {
                 Err(e) => self.fail(e),
             }
         }
-        // Its refusal was the discarded draft's: the words go with it. The watch stays for its
-        // path, so the saved encounter (or the draft that Undo brings back) is checked again.
         if matches!(self.error, Some(EditorMessage::Refused(_))) {
             self.error = None;
         }
@@ -7052,14 +6105,11 @@ impl Encounters {
         self.stamp_kept(KeptResult::Discarded);
         true
     }
-    /// The undo of `discard_draft`.
     fn undo_discard(&mut self) {
         self.draft = self.discarded.take();
         self.message = None;
         self.error = None;
     }
-    /// A discard's result ends when the draft of its kind has changes again: a creature's
-    /// changes and a group's are not this encounter's, and leave its undo alone.
     fn expire_discards(&mut self) {
         if self.draft.as_ref().is_some_and(Draft::dirty) {
             self.discarded = None;
@@ -7069,12 +6119,10 @@ impl Encounters {
         }
     }
 
-    /// A kept result of `kind` was just made: it is now the newest.
     fn stamp_kept(&mut self, kind: KeptResult) {
         Self::record_kept(&mut self.kept, self.active.as_ref(), kind);
     }
 
-    /// `stamp_kept` on the store alone, for an action that holds another part of the page.
     fn record_kept(
         kept: &mut design::Results<KeptOwner, KeptMark>,
         active: Option<&Campaign>,
@@ -7085,13 +6133,8 @@ impl Encounters {
         }
     }
 
-    /// The kept results that show now, newest first, each with its owner in the page's store.
-    /// `page` is the Encounters list, which shows every kind; an editor shows only the discard
-    /// of its own kind. A result whose data was dropped (a new draft, a save, another removal)
-    /// leaves the store here: its owner changed.
     fn kept_results(&mut self, page: bool) -> Vec<KeptResult> {
         self.expire_discards();
-        // Every kind with whether its data is still held, and whether this view shows it.
         let folder = |kind| {
             (
                 KeptResult::FolderDiscarded(kind),
@@ -7116,13 +6159,11 @@ impl Encounters {
                 !page && self.creature_undo_ready(),
             ),
             (KeptResult::Saved, self.message.is_some(), page),
-            // Only Rules and runs shows it (`run_settings`).
             (
                 KeptResult::RulesDiscarded,
                 self.discarded_rules.is_some(),
                 false,
             ),
-            // Only the folder's own block shows its result.
             folder(CombatFolder::Runs),
             folder(CombatFolder::Encounters),
             folder(CombatFolder::Groups),
@@ -7131,8 +6172,6 @@ impl Encounters {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return Vec::new();
         };
-        // A result ends when its data went. That can only change with the store or the data
-        // held, so a frame where neither changed ends nothing.
         let held = alive.map(|(_, held, _)| held);
         if self.kept_seen.as_ref().is_none_or(|(revision, seen, at)| {
             *revision != self.kept.revision() || *seen != held || *at != root
@@ -7147,7 +6186,6 @@ impl Encounters {
             }
             self.kept_seen = Some((self.kept.revision(), held, root.clone()));
         }
-        // Removals are in their own store (`removals`), which only the list walks.
         self.kept
             .newest_first(root.as_path())
             .map(|shown| shown.value().0.kind)
@@ -7188,9 +6226,6 @@ impl Encounters {
         }
     }
 
-    /// A kept result as a typed footer line, from the data its kind holds: a discard is a
-    /// notice with its Undo, a removal and a deleted run are results, a deleted run with changes
-    /// that never reached D&D Beyond is a warning that keeps its Undo, a save has no Undo.
     #[allow(
         clippy::disallowed_methods,
         reason = "the run’s and the save’s words are kept as words"
@@ -7207,8 +6242,6 @@ impl Encounters {
                 || discard(String::new(), false),
                 |draft| discard(draft.name(), draft.file_gone()),
             ),
-            // V6: a finished change has the success tone. Its name tells two removals' Undos
-            // apart.
             KeptResult::Ready(id) => {
                 let name = self
                     .kept_ready
@@ -7285,7 +6318,6 @@ impl Encounters {
         }
     }
 
-    /// Each kept result of `kinds` in the page's store, as a footer line for this frame.
     fn kept_lines<'f>(
         &self,
         frame: &'f design::outcome::PaneFrame,
@@ -7307,8 +6339,6 @@ impl Encounters {
             .collect()
     }
 
-    /// The list's footer lines, for both views: the kept results with their tickets, then why
-    /// the last act failed, then an unreadable run folder with `Edit run folder`.
     fn list_lines<'f>(
         &mut self,
         messages: &mut design::outcome::Messages<'f, FooterPress>,
@@ -7347,9 +6377,6 @@ impl Encounters {
         }
     }
 
-    /// The Undo of the kept result a footer press names by its ticket. A result that was
-    /// replaced or ended since is `Gone`: nothing happens. A failed Undo keeps its result, with
-    /// its order, and says why.
     fn undo_by_ticket(
         &mut self,
         ticket: design::results::Ticket,
@@ -7367,7 +6394,6 @@ impl Encounters {
         self.kept = kept;
     }
 
-    /// The Undo of a removal its line names by its ticket (`removals`).
     fn undo_removal(
         &mut self,
         ticket: design::results::Ticket,
@@ -7383,19 +6409,13 @@ impl Encounters {
             }
         });
         self.removals = removals;
-        // The Undo reads the campaign again, which can end other removals.
         self.end_gone_removals();
     }
 
-    /// End each removal whose note is in the campaign again: a note with its id (a sync put
-    /// it back, or at another path), or a file at its path. Its Undo would put a second note
-    /// with that id, or old words over newer ones. Runs when a read of the notes lands.
     fn end_reused_removals(&mut self) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        // A partial list can omit a note. A second claim on its ID is positive evidence,
-        // even if the original still has exactly the words we wrote.
         let catalogue = &snapshot.catalogue;
         let reused = |id, path: &str| {
             catalogue
@@ -7429,9 +6449,6 @@ impl Encounters {
         self.end_gone_removals();
     }
 
-    /// End the result of each removal that `removed` no longer holds, in every campaign's
-    /// scope: its Undo worked, a reload dropped it, or its note is back. Runs where `removed`
-    /// changes, never on a frame.
     fn end_gone_removals(&mut self) {
         let removed = &self.removed;
         let duplicated = &self.duplicated;
@@ -7446,11 +6463,6 @@ impl Encounters {
         });
     }
 
-    /// Move the encounter draft's new results into the store, with their data (the order is
-    /// issued now, in the frame of the act), and end those whose data went: a Save, or an edit
-    /// of the replaced rows. A discarded draft's results stay in the store, hidden (its
-    /// `results_key` is not the clean draft's), and show again with Undo discard (review of
-    /// PR 339).
     fn record_editor_results(&mut self) {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return;
@@ -7466,8 +6478,6 @@ impl Encounters {
             kind,
             slot,
         };
-        // A Save ends the results from before it, one per removed row too; a result made after
-        // it is new.
         if std::mem::take(&mut draft.results_ended) {
             self.editor_results
                 .end_unreachable(|mark| mark.owner.root != root || mark.owner.draft != key);
@@ -7483,7 +6493,6 @@ impl Encounters {
             .end_unreachable(|mark| mark.owner.draft != key || mark.undo.holds(draft));
     }
 
-    /// The encounter draft's results in the store, as footer lines for this frame.
     fn editor_result_lines<'f>(
         &self,
         frame: &'f design::outcome::PaneFrame,
@@ -7491,7 +6500,6 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        // Added batches and removed rows each keep their own result.
         let key = draft.results_key.id();
         let results: Vec<_> = self
             .editor_results
@@ -7534,8 +6542,6 @@ impl Encounters {
             .collect()
     }
 
-    /// The editor footer's lines, from the state as it is now (`editor_view` reads them after
-    /// the panes' acts): the results it records now, then the reasons, then the file's flags.
     fn editor_lines<'f>(
         &mut self,
         messages: &mut design::outcome::Messages<'f, FooterPress>,
@@ -7570,15 +6576,10 @@ impl Encounters {
         if let Some(error) = self.separation_failure() {
             messages.outcome(FaultMessage::new(&EncounterFault::SeparationFailed(error)));
         }
-        // N4 (lead rule): the reason that disables Save now is always painted. A stored
-        // failed-action message stays as its own line while it holds, unless it only repeats
-        // the cause that the owned groups' next step answers.
         let (groups_reason, groups_cause) = groups_reason.unzip();
         if let Some(error) = self.error.clone()
             && groups_cause.as_deref() != Some(error.text())
         {
-            // A deleted entry and an unreadable file are stated in the rows' tone too. A refused
-            // Start says first that no fight started (SE3, AE4), while the check it answers holds.
             let refused = self.current_start_refusal();
             let fault = if let Some(shown) = refused {
                 EncounterFault::StartRefused(shown.answer.clone())
@@ -7595,16 +6596,11 @@ impl Encounters {
             messages.outcome(message);
         }
         if let Some(reason) = groups_reason {
-            // F2, R35: the owned groups' chosen reason, as its next step where a row or field
-            // says the cause (an empty group, a blank name or side, a member's row), in its own
-            // typed tone (R41).
             messages.outcome(FaultMessage::new(&reason));
         }
         for fault in self.draft.iter().flat_map(|draft| &draft.group_faults) {
             messages.outcome(FaultMessage::new(fault));
         }
-        // The encounter file's flags last, one fault each; the last one says what to do and
-        // holds the file's line with its links.
         if let Some(unread) = unread {
             for fault in unread.faults() {
                 let file = fault.file.as_deref().map(|path| (root, path));
@@ -7613,8 +6609,6 @@ impl Encounters {
         }
     }
 
-    /// A press in the encounter editor's footer: each Undo reaches only the entry its line came
-    /// from, by its ticket. A result that was replaced or ended since is `Gone`: nothing happens.
     fn editor_press(
         &mut self,
         ctx: &StateContext,
@@ -7643,7 +6637,6 @@ impl Encounters {
             FooterPress::UndoPackageChoice => self.undo_package_choice(active, campaigns, ticket),
             FooterPress::UndoMember => self.undo_member(ticket),
             FooterPress::UndoEditor => self.undo_editor(ticket),
-            // The run folder's own choices (`folder_press`).
             FooterPress::ChooseFolder
             | FooterPress::EditHouseRule
             | FooterPress::ReplaceMissing(_)
@@ -7653,8 +6646,6 @@ impl Encounters {
         }
     }
 
-    /// The Undo of the draft result a footer press names by its ticket: the draft gets its
-    /// roster or its removed group back, and its other edits stay.
     fn undo_editor(&mut self, ticket: design::results::Ticket) {
         let (Some(active), Some(draft)) = (&self.active, &mut self.draft) else {
             return;
@@ -7663,22 +6654,15 @@ impl Encounters {
             .editor_results
             .undo(&ticket, &active.path)
             .apply(|mark| {
-                // Recheck the affected rows at the press, after any edits in this frame.
                 if draft.results_key.id() != mark.owner.draft || !mark.undo.holds(draft) {
                     return Err(());
                 }
                 draft.undo_result(&mark.undo);
-                // An open form is keyed by place; the place may now hold another row or member.
                 self.expanded = None;
                 Ok(())
             });
     }
 
-    /// Move each group draft's new member result into the store, with its data (its order is
-    /// issued now, in the frame of the act). Each member keeps its latest action. A discarded
-    /// draft's result stays in the store, hidden (its
-    /// `results_key` is not the clean draft's), and shows again with Undo discard (review of
-    /// PR 339).
     fn record_member_results(&mut self) {
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return;
@@ -7695,8 +6679,6 @@ impl Encounters {
                     .end_unreachable(|mark| mark.owner.draft != key);
             }
             for mut undo in draft.take_member_new() {
-                // Keep the original places of members still away, even when two removals
-                // take the same visible row. Undo may bring either one back first.
                 if let groups::MemberUndo::Removed { index, .. } = &mut undo {
                     for place in removed_places(&self.member_results, &root, key) {
                         if place <= *index {
@@ -7761,7 +6743,6 @@ impl Encounters {
         }
     }
 
-    /// Each separation of this campaign as a footer line, newest first, with its Undo.
     fn separation_lines<'f>(
         &self,
         frame: &'f design::outcome::PaneFrame,
@@ -7788,8 +6769,6 @@ impl Encounters {
         .collect()
     }
 
-    /// The Undo of the member result a footer press names by its ticket: the group draft that
-    /// owns it gets its member back. `Gone` does nothing.
     fn undo_member(&mut self, ticket: design::results::Ticket) {
         let Some(active) = &self.active else { return };
         let Some(shown) = self.member_results.get_by(&ticket) else {
@@ -7823,9 +6802,6 @@ impl Encounters {
         }
     }
 
-    /// A change to any file a separation or a house rule wrote ends its result.
-    /// It runs when the page hears of a disk change (`refresh_content`, `reload`), never per
-    /// frame: each check reads a note.
     fn refresh_file_results(&mut self) {
         self.sweep_file_results(&design::results::FileEvent::Reload);
     }
@@ -7856,8 +6832,6 @@ impl Encounters {
             .files_changed(event, |value| value.act());
     }
 
-    /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
-    /// stays).
     fn end_separation_failure(&mut self, root: &std::path::Path, path: &str) {
         if self
             .separation_error
@@ -7868,7 +6842,6 @@ impl Encounters {
         }
     }
 
-    /// Why the last separation, or its Undo, failed, when it was in the active campaign.
     fn separation_failure(&self) -> Option<String> {
         let root = &self.active.as_ref()?.path;
         self.separation_error
@@ -7877,8 +6850,6 @@ impl Encounters {
             .map(|failure| failure.words.clone())
     }
 
-    /// The Undo of the separation a footer press names by its ticket. `Gone` does nothing; a
-    /// failed Undo keeps the separation and says why.
     fn undo_separation(
         &mut self,
         ctx: &StateContext,
@@ -7912,8 +6883,6 @@ impl Encounters {
         }
     }
 
-    /// Undo one kept result. A result that writes files back needs the campaign.
-    /// Returns true when it worked; a failed Undo says why and keeps its data.
     fn undo_kept(&mut self, kind: KeptResult, campaign: Option<(&Campaign, &[Module])>) -> bool {
         match kind {
             KeptResult::Saved => false,
@@ -7993,8 +6962,6 @@ impl Encounters {
                 let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
                     return false;
                 };
-                // The note must still be the one removed: read the campaign now, and refuse
-                // when a note with its id or a file at its path is there.
                 if let Some((active, modules)) = campaign {
                     self.reload_snapshot(active, modules);
                 }
@@ -8086,9 +7053,6 @@ impl Encounters {
         Ok(())
     }
 
-    /// Duplicate the encounter or group the menu showed: a new note with a new id and a free name (`<name>
-    /// copy`, `<name> copy 2`), with the same roster, loot and text, and none of its saved runs or
-    /// History. It opens, and leaves a result whose Undo removes the new note.
     fn duplicate(&mut self, active: &Campaign, campaigns: &Campaigns, shown: &groups::Shown) {
         if self.draft_dirty() {
             self.fail(BLOCKED_BY_DRAFT.to_owned());
@@ -8110,9 +7074,6 @@ impl Encounters {
             if !group && source.kind != "encounter" {
                 return Err("This file is no longer an encounter or group.".into());
             }
-            // The name and its file together, against the encounters listed now: the first
-            // `<name> copy`, `<name> copy 2`, … that no encounter has and whose file can be made
-            // now. A file that appears meanwhile (a sync) moves on to the next.
             let folder = (if group {
                 CombatFolder::Groups
             } else {
@@ -8193,12 +7154,6 @@ impl Encounters {
         }
     }
 
-    /// The Undo of a Duplicate: the new note goes while it holds the bytes Duplicate wrote, and
-    /// its editor closes when it is open with no changes. A changed note, or an open editor
-    /// with changes, stays, and the result says why.
-    /// `Undo make creature`: the creature leaves the open roster and its note goes, only while
-    /// the note holds the bytes its Save wrote, its form has no changes, and the open
-    /// encounter's saved roster does not name it; otherwise it says why and removes nothing.
     fn undo_made_creature(
         &mut self,
         id: Removal,
@@ -8276,8 +7231,6 @@ impl Encounters {
             ));
             return false;
         }
-        // The one test of whether an encounter's file may go (`list::removal_blocked`), as
-        // Remove asks it: a saved run of the copy keeps it, or History loses its encounter.
         if !made.group {
             let Some((snapshot, template)) = self.snapshot.as_ref().and_then(|snapshot| {
                 snapshot
@@ -8316,8 +7269,6 @@ impl Encounters {
         }
     }
 
-    /// Remove a group or an encounter the list shows: a new removal with its own Undo. An
-    /// earlier removal keeps its own.
     fn remove_note(
         &mut self,
         active: &Campaign,
@@ -8327,7 +7278,6 @@ impl Encounters {
     ) {
         match groups::RemovedNote::remove(active, shown, kind) {
             Ok(removed) => {
-                // The note owns its result: a new removal of it replaces the old one.
                 let id = Removal(removed.id);
                 self.removed.insert(id, removed);
                 Self::record_kept(
@@ -8415,12 +7365,9 @@ impl Encounters {
             self.start_refused(error);
             return;
         }
-        // The new fight is decided first, with every refusal; then an ended fight still open
-        // closes (History keeps it). A refused Start leaves the ended fight open.
         match self.start_run(active, modules) {
             Ok(run) => {
                 if let Err(error) = self.close_ended_run(active) {
-                    // The new fight's untouched setup goes: it would only be a line to remove.
                     let fault = run.remove_untouched_setup(false);
                     self.fail(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
                     return;
@@ -8437,9 +7384,6 @@ impl Encounters {
         }
     }
 
-    /// The encounter file's flags and unread roster rows, from its source and the campaign's
-    /// creature names. FC3: the roster shows each row that blocks Start fight in its place: the
-    /// faults move there (kept for this draft in `ctx`); nothing is copied.
     fn unread_rows(&self) -> Option<UnreadRows> {
         let no_names = BTreeMap::new();
         let names = self
@@ -8460,18 +7404,12 @@ impl Encounters {
         })
     }
 
-    /// Rules and runs' footer (the GPUI tab's): each line from its owner as the acts left it:
-    /// the discard's result with its Undo, the made note's result, a conflict with the file with its choice, the rules commit's answer, the page's
-    /// error, and the open draft.
     fn run_settings_footer<'f>(
         &mut self,
         frame: &'f design::outcome::PaneFrame,
         messages: &mut design::outcome::Messages<'f, FooterPress>,
         active: &Campaign,
     ) {
-        // The discard's result is the page's store's (`KeptResult::RulesDiscarded`, Undo by
-        // its ticket): it ends when its draft was dropped (an edit, a save, another
-        // campaign), and shows while the form is unchanged.
         let discarded = KeptOwner {
             root: active.path.clone(),
             kind: KeptResult::RulesDiscarded,
@@ -8493,8 +7431,6 @@ impl Encounters {
                 "A rule you changed was changed in Campaign.md too, after your edit.",
             ));
         }
-        // The commit's answer (a failed save) after the standing reasons, so it never moves
-        // the choice the DM pressed. Only a rules commit sets it, and only it ends it.
         for e in [self.settings.rules_error.as_deref(), self.error_text()]
             .into_iter()
             .flatten()
@@ -8505,7 +7441,6 @@ impl Encounters {
         }
     }
 
-    /// A destination edit changes neither the source nor the files the DM reviewed.
     fn runs_left_now(&mut self, active: &Campaign) -> Option<Result<Arc<RunsLeft>, String>> {
         let snapshot = self.snapshot.as_ref()?;
         let saved = &snapshot.saved_options.folder;
@@ -8531,8 +7466,6 @@ impl Encounters {
             if crate::encounter_settings::same_folder(&source, &target) {
                 return Ok(Arc::new(RunsLeft::default()));
             }
-            // A missing directory leaves no files to move. The list still
-            // explains if it had saves, and Save rechecks for new arrivals.
             if let Some(fault) = &snapshot.runs_unread
                 && !matches!(fault, crate::encounter_run::RunFolderFault::Missing(_))
             {
@@ -8553,7 +7486,6 @@ impl Encounters {
         Some(result)
     }
 
-    /// Each folder shows its own Undo, conflict and save result. Only runs can move.
     fn folder_messages<'f>(
         &mut self,
         kind: CombatFolder,
@@ -8667,8 +7599,6 @@ impl Encounters {
                 kind.label()
             )));
         }
-        // The folder commit's answer (a failed move, or a move's warning) after the standing
-        // reasons, so it never moves the choice the DM pressed.
         if let Some(e) = folder.message() {
             messages.outcome(design::outcome::FaultMessage::new(&EncounterFault::Failed(
                 e.to_owned(),
@@ -8677,7 +7607,6 @@ impl Encounters {
     }
 }
 
-/// The source list and the exact verified subset the warning offers to move.
 #[derive(Default)]
 struct RunsLeft {
     files: usize,
@@ -8743,14 +7672,11 @@ thread_local! {
     static RUNS_LEFT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How often this thread read the runs a folder change leaves (`runs_left_now`).
 #[cfg(any(test, feature = "test-support"))]
 pub fn runs_left_reads() -> usize {
     RUNS_LEFT_READS.with(std::cell::Cell::get)
 }
 
-/// A draft's conflict with the file, with its choice to keep the DM's values. Discard takes
-/// the file's.
 fn conflict_message(words: &str) -> design::outcome::FaultMessage<FooterPress> {
     design::outcome::FaultMessage::new(&EncounterFault::FileWarning(words.to_owned())).choice(
         design::outcome::Choice::new(
@@ -8760,14 +7686,10 @@ fn conflict_message(words: &str) -> design::outcome::FaultMessage<FooterPress> {
     )
 }
 
-/// Why Save waits while a draft conflicts with the file.
 const CHOOSE_CONFLICT: &str = "Keep your changes below, or discard them.";
 
-/// `Save run folder` waits for the folder warning's choices (ruling M4), as `Save session folder` does.
 const CHOOSE_MOVE: &str = "Choose below to move the runs or not.";
 
-/// The unread rule choices Campaign sends to Rules and runs with their repair link, by their kind,
-/// never their words: each one's line and warning.
 fn rule_choices(snapshot: &Snapshot, campaign: Uuid) -> Vec<(String, String)> {
     snapshot
         .catalogue
@@ -8780,17 +7702,13 @@ fn rule_choices(snapshot: &Snapshot, campaign: Uuid) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `Run settings draft discarded.` with `Undo discard of Run settings`.
 impl Encounters {
-    /// Trackers and Rules and runs show one result with the same ticket.
     fn made_rule_line<'f>(
         &mut self,
         frame: &'f design::outcome::PaneFrame,
         messages: &mut design::outcome::Messages<'f, FooterPress>,
         active: &Campaign,
     ) {
-        // The made note's result is the same store's (`KeptResult::HouseRuleMade`): it shows
-        // until its Undo, the next made note or another campaign.
         let made = KeptOwner {
             root: active.path.clone(),
             kind: KeptResult::HouseRuleMade,
@@ -8803,7 +7721,6 @@ impl Encounters {
         }
     }
 
-    /// `Made <note> and put it in play.`, with the note's file and its Undo.
     fn made_rule_outcome(&self) -> design::outcome::KeptOutcome<FooterPress> {
         use design::outcome::{FileLine, KeptOutcome, Notice, UndoStep, Verb};
         let name = self
@@ -8825,7 +7742,6 @@ impl Encounters {
         )
     }
 
-    /// `Make a house rule note` made `made`: it is now Rules and runs' newest result.
     pub(crate) fn house_rule_made(&mut self, made: crate::encounter_settings::MadeRule) {
         self.made_rule = Some(made);
         self.stamp_kept(KeptResult::HouseRuleMade);
@@ -8854,7 +7770,6 @@ mod list;
 fn roster_detail(detail: &str) -> String {
     let parts: Vec<_> = detail.split(" · ").collect();
     let mut result = Vec::new();
-    // CR and XP beside it, as search shows them.
     for stat in ["CR ", "XP "] {
         if let Some(part) = parts.iter().find(|p| p.starts_with(stat)) {
             result.push((*part).to_owned());
@@ -8894,7 +7809,6 @@ mod tests {
     use super::*;
     use crate::encounters::model::Roster;
 
-    // The campaign owns the draft's kept results.
     pub(super) fn editor_with_draft(active: &Campaign, draft: Draft) -> Encounters {
         Encounters {
             active: Some(active.clone()),
@@ -8910,8 +7824,6 @@ mod tests {
         }
     }
 
-    /// A read made now (after a save, or `refresh_now`) ends the older read still in flight, so
-    /// that read's result cannot land later and put back the campaign as it was before.
     #[test]
     fn a_read_made_now_ends_the_older_read_in_flight() {
         let (dir, active) = temp_campaign(campaign);
@@ -8937,7 +7849,6 @@ mod tests {
         );
     }
 
-    /// #955: a page on `active`, with the app's registry of campaigns, whose first read landed.
     struct Page {
         page: Encounters,
         campaigns: crate::campaigns::Campaigns,
@@ -8964,7 +7875,6 @@ mod tests {
         fn poll(&mut self) {
             self.page.poll(&self.ctx, &self.campaigns);
         }
-        /// Every read in flight or asked for lands, each on its own result, never a clock.
         fn settle(&mut self) {
             for _ in 0..5 {
                 self.poll();
@@ -8976,8 +7886,6 @@ mod tests {
             self.poll();
             assert!(!self.page.busy(), "the reads ended");
         }
-        /// A read of the campaign as the files are now, held: it has its result (read before the
-        /// act that comes next) and does not land until `release`.
         fn hold_a_read(&mut self) {
             self.page.hold_reads = true;
             self.page.want_refresh();
@@ -8985,12 +7893,10 @@ mod tests {
             assert!(self.page.busy(), "the read is in flight");
             self.page.wait_for_load();
         }
-        /// The held read's frame: it lands, or is dropped and replaced once.
         fn release(&mut self) {
             self.page.hold_reads = false;
             self.poll();
         }
-        /// The standing of the run `id` in the list as it stands.
         fn standing(&self, id: Uuid) -> Option<crate::encounter_run::Standing> {
             self.page
                 .saved_runs()
@@ -9000,8 +7906,6 @@ mod tests {
         }
     }
 
-    /// An encounter named `name` with one creature, saved, and a paused run of it (combat begun) whose file is
-    /// let go.
     fn paused_run(active: &Campaign, name: &str) -> (std::path::PathBuf, Uuid) {
         let mut draft = Draft::new();
         draft.name = name.into();
@@ -9039,8 +7943,6 @@ mod tests {
             .unwrap();
         }
         let snapshot = Snapshot::roster(&active, &[]).unwrap();
-        // Settle the initial reads, then publish through the window and hold
-        // that revision as the Plan and Timeline do while the next one lands.
         snapshot
             .run_index
             .files()
@@ -9263,7 +8165,6 @@ mod tests {
         );
         fs::remove_file(&twin).unwrap();
         page.page.read_runs_again(&active);
-        // The list of names stays the same, but one unknown is now a claimant.
         let changed = press(&mut page);
         fs::write(source.join("settings.json"), &bytes).unwrap();
         act(&mut page, changed);
@@ -9336,7 +8237,6 @@ mod tests {
         );
         page.set_folder(CombatFolder::Runs, "Fights");
         page.save_folder(CombatFolder::Runs, &active);
-        // Read in a new editor so an unsaved draft cannot mask a failed repair.
         let mut page = Encounters {
             active: Some(active.clone()),
             ..Default::default()
@@ -9355,12 +8255,9 @@ mod tests {
         );
     }
 
-    /// #955: an older background read never lands after a newer state. Each walk-through holds a
-    /// read that has its result from before the act, then lets it land.
     #[test]
     fn an_older_read_never_lands_after_a_newer_state() {
         use crate::encounter_run::{Command, Standing};
-        // 1. A saved draft's name does not go back.
         let (dir, active) = temp_campaign(campaign);
         let mut draft = Draft::new();
         draft.name = "Ambush".into();
@@ -9409,7 +8306,6 @@ mod tests {
             "saving an encounter updates its snapshot and plan link"
         );
 
-        // 2. A fight ended and closed before the first read lands is not offered to Resume.
         let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
@@ -9433,7 +8329,6 @@ mod tests {
             "the replacement read"
         );
 
-        // 2b. The same after Save as a new run, when a sync ended the original on disk.
         let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let unfinished = fs::read(&path).unwrap();
@@ -9446,7 +8341,6 @@ mod tests {
         fs::write(&path, &unfinished).unwrap();
         let mut held = Page::on(&active);
         held.page.restore_run(&path, &active);
-        // The hard order: no save of the open run succeeded before the conflict.
         held.hold_a_read();
         fs::write(&path, &ended).unwrap();
         let run = held.page.run.as_mut().unwrap();
@@ -9472,8 +8366,6 @@ mod tests {
             "copy checks the folder only once"
         );
 
-        // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
-        // runs after it (a listed run holds nothing): the read lands while the fight goes on.
         let (_dir, active) = temp_campaign(campaign);
         let (path, _) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
@@ -9487,7 +8379,6 @@ mod tests {
         run.apply(Command::Damage(0, 1)).unwrap();
         run.autosave();
         assert!(!run.has_disk_conflict(), "the open run saved");
-        // The worker reads and lists the runs now, after the save.
         held.page.wait_for_load();
         held.page.gate_reads = false;
         held.release();
@@ -9495,7 +8386,6 @@ mod tests {
             !held.page.busy(),
             "the open run's own save holds no read back"
         );
-        // Its file is held by the window's run alone: its next save reads no run list again.
         held.settle();
         let listed = held.page.saved_runs_revision();
         let run = held.page.run.as_mut().unwrap();
@@ -9508,8 +8398,6 @@ mod tests {
             "the open run's own save does not read the runs again"
         );
 
-        // 2d (R1). A write the list does not read drops no read: a session note saved in the
-        // campaign folder while a read is in flight.
         let (dir, active) = temp_campaign(campaign);
         let mut held = Page::on(&active);
         held.hold_a_read();
@@ -9526,8 +8414,6 @@ mod tests {
             !held.page.busy(),
             "the read lands: a session note is not the list's"
         );
-        // 2e (R1). The idle page follows its own watch: a creature saved by any writer is in
-        // the list after the next frame's read, with no ask from the writer.
         let note = crate::library::note_text("Dune Strider", "creature", None)
             .replace("| Hit Points |  |", "| Hit Points | 1 |")
             .replace("| Armor Class |  |", "| Armor Class | 10 |");
@@ -9549,8 +8435,6 @@ mod tests {
             "the creature saved while idle is listed"
         );
 
-        // 2f (R4). The read's inputs are part of its basis: a package registered while a read is
-        // in flight drops it, and a package removed while idle starts a read.
         let package = tempfile::tempdir().unwrap();
         let module = crate::persistence::Module {
             id: Uuid::new_v4(),
@@ -9573,7 +8457,6 @@ mod tests {
         );
         held.settle();
 
-        // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
         let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let (other, _) = paused_run(&active, "The gate");
@@ -9630,8 +8513,6 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.standing(id), Some(Standing::Unfinished));
-        // With no read in flight, the list follows a change Splat made in the run folder (a
-        // run saved in another window, a recovery copy): the next frame reads the runs again.
         let text = fs::read_to_string(&path).unwrap();
         crate::file_batch::apply(&[crate::file_batch::Change::text(
             path.clone(),
@@ -9647,10 +8528,8 @@ mod tests {
             "the list follows a change Splat made in the run folder"
         );
 
-        // 4. A read of campaign A does not land in campaign B after a switch.
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let first = campaign(a.path());
-        // One D&D Beyond campaign links to one local campaign only.
         let second = Campaign {
             dndbeyond_campaign_id: None,
             ..campaign(b.path())
@@ -9675,8 +8554,6 @@ mod tests {
             "B's own list lands"
         );
 
-        // 5. A dropped read's replacement reads with the campaign as the app has it now: its
-        // D&D Beyond link was made while the read was in flight.
         let dir = tempfile::tempdir().unwrap();
         let linked = campaign(dir.path());
         creature(dir.path(), "Iselle Marrowind", true);
@@ -9703,7 +8580,6 @@ mod tests {
         });
         assert!(party, "the replacement read knows the linked party");
 
-        // 6. A sheet saved on another thread while a read is in flight is in the next roster.
         let (dir, active) = temp_campaign(campaign);
         let mut held = Page::on(&active);
         held.hold_a_read();
@@ -9753,7 +8629,6 @@ mod tests {
             "the new encounter's party has the sheet saved while the read was in flight"
         );
 
-        // 7. A file that held another fight holds the open run after Replace: one fight there.
         let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let (other_path, other) = paused_run(&active, "Second wave");
@@ -9788,9 +8663,6 @@ mod tests {
         );
     }
 
-    /// M3, F1 of the review of PR 450: the replacement picker ranks in the one creature order
-    /// before it takes its five, so the exact name comes first, also after five names that hold
-    /// it; with no words it keeps the list's first five.
     #[test]
     fn the_replacement_picker_ranks_before_it_takes_five() {
         let (dir, active) = temp_campaign(campaign);
@@ -9829,9 +8701,6 @@ mod tests {
             .map(|c| c.name.clone())
             .collect();
         assert_eq!(names(""), listed);
-        // M-E0 (review of M-Q0.2): the encounter search keeps its ranking for its view
-        // (`add_view`, as the GPUI page builds it). An unchanged frame ranks no creature; new
-        // words and a change of the roster each rank again.
         let ranked = || SEARCH_RANKED.with(std::cell::Cell::get);
         let first = snapshot.creatures[0].id;
         let mut page = Encounters {
@@ -9874,8 +8743,6 @@ mod tests {
                 .any(|creature| creature.entry.name == "Watchkeeper"),
             "the live run cannot add an NPC whose stat block is missing"
         );
-        // The search lists it with why it cannot be added (the GPUI result shows these words
-        // and no Add).
         let watchkeeper = snapshot
             .search_list(false)
             .creatures()
@@ -9887,10 +8754,6 @@ mod tests {
         );
     }
 
-    /// FD3 edge content: unread rows that are not roster rows and roster rows with a long path
-    /// each get the right words and tone (the GPUI footer draws them as typed lines).
-    /// iter-22-B FD5: the warnings come from `unread_notes`. With a file line below them they name
-    /// the row and the line, never the path; without one, the warning names the file.
     #[test]
     fn iter21_b_fd3_unread_roster_rows_end_with_one_file_line_at_the_last_words() {
         let long = "Encounters/The Emberfall Marches, Act Two/Shrine of Cinders beneath the Ashen Reaches.md";
@@ -9903,13 +8766,9 @@ mod tests {
             problem: String::new(),
             before: 0,
         };
-        // A flag read back from a saved copy has only its sentence: it follows the file or the
-        // row, and no line is added, so each names its line once.
         let saved = |line: usize, message: &str| -> splat::content::layout::Flag {
             serde_json::from_value(serde_json::json!({"line": line, "message": message})).unwrap()
         };
-        // R41 (lead ruling, s30 B11): an unread roster row's note is an error; another flag of
-        // the file is a warning.
         assert_eq!(
             unread_notes(
                 "Encounters/Shrine.md",
@@ -9948,7 +8807,6 @@ mod tests {
                 Some(fix_roster_rows(1)),
             ),
             (
-                // A flag that is not a roster row, beside two that are: it names its line only.
                 vec![
                     flag(20, "the change “HP lots” was not read."),
                     flag(21, "the creature cell is empty."),
@@ -9967,7 +8825,6 @@ mod tests {
             let notes = unread_notes(path, &flags, &rows);
             let (words, tones): (Vec<String>, Vec<Tone>) = notes.iter().cloned().unzip();
             assert_eq!(words, expected);
-            // R41: each roster row's note in the error tone of Save's reason for it.
             for (flag, tone) in flags.iter().zip(&tones) {
                 let roster_row = rows.iter().any(|row| row.line == flag.line);
                 assert_eq!(
@@ -9981,7 +8838,6 @@ mod tests {
                     flag.line
                 );
             }
-            // The run setup and Save's reason give each row the editor's words (iter-23 FA4).
             for row in &rows {
                 let flag = flags.iter().find(|flag| flag.line == row.line).unwrap();
                 let fault = RosterFault {
@@ -9995,7 +8851,6 @@ mod tests {
                     "{reason}"
                 );
             }
-            // Save's reason for all the rows ends with the one sentence that says what to do.
             let faults: Vec<RosterFault> = rows
                 .iter()
                 .map(|row| RosterFault {
@@ -10070,8 +8925,6 @@ mod tests {
         fs::remove_file(dir.path().join("Goblin.md")).unwrap();
         let mut snapshot = Snapshot::load(&active, &[]).unwrap();
         snapshot.keep_known_names(&old);
-        // G125: the rows say their entry was deleted; the message says only the next act, and
-        // names and counts every such row, among rows whose creature is there.
         let mut mixed = Draft::new();
         mixed.add(id, false);
         mixed.add(guard, false);
@@ -10081,8 +8934,6 @@ mod tests {
             mixed.validate(&snapshot).unwrap_err().text,
             "Choose replacements for the 2 Cinder Wolf rows and the Goblin row before you save or start a fight."
         );
-        // A row with a changed name is named as the roster shows it, also beside a plain row of
-        // the same creature.
         mixed.setup.roster[3].overrides = yaml("{name: Ash}").as_mapping().unwrap().clone();
         assert_eq!(
             mixed.validate(&snapshot).unwrap_err().text,
@@ -10119,8 +8970,6 @@ mod tests {
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         ));
 
-        // The editor's frame (`editor_frame`, as the GPUI page draws it) checks the refused
-        // draft again: after an edit, Discard and Undo, the reason follows the draft.
         encounters.active = Some(active.clone());
         let shows = |encounters: &Encounters, words: &str| {
             encounters
@@ -10132,23 +8981,18 @@ mod tests {
             "Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.";
         let _ = encounters.editor_frame(&active);
         assert!(shows(&encounters, one), "refusal-check-shown");
-        // An edit: the second row comes back, and the reason counts both.
         let row = encounters.draft.as_ref().unwrap().setup.roster[0].clone();
         encounters.draft.as_mut().unwrap().setup.roster.push(row);
         let _ = encounters.editor_frame(&active);
         assert!(shows(&encounters, two), "refusal-check-edit");
-        // Discard: a new draft has no saved encounter to go back to, so its refusal goes with it
-        // (the page shows the list, so no editor frame runs).
         encounters.discard_draft(&active);
         assert!(
             encounters.draft.is_none() && encounters.error.is_none(),
             "refusal-check-discard"
         );
-        // Undo: the draft comes back and its reason with it.
         encounters.undo_discard();
         let _ = encounters.editor_frame(&active);
         assert!(shows(&encounters, two), "refusal-check-undo");
-        // A check that passes clears the stored refusal.
         encounters.draft.as_mut().unwrap().setup.roster.clear();
         let _ = encounters.editor_frame(&active);
         assert!(encounters.error.is_none(), "refusal-cleared-on-pass");
@@ -10242,7 +9086,6 @@ mod tests {
         assert!(encounters.discarded.is_none(), "another campaign drops it");
     }
 
-    /// Typing in a new group must not cost the DM the undo of an encounter they discarded.
     #[test]
     fn a_dirty_draft_of_the_other_kind_does_not_end_an_undo() {
         let mut encounters = Encounters {
@@ -10255,11 +9098,6 @@ mod tests {
         assert!(encounters.discarded.is_some());
     }
 
-    /// Reload is how the DM takes a change made outside Splat. Keeping the old value would
-    /// write it back over that change at the next save. The run settings drafts (issue #1130)
-    /// are the fields the DM edited over the file's values, in one place through every read: a
-    /// commit of one draft keeps the other and its answer, and a field the DM did not edit is
-    /// the file's.
     #[test]
     fn a_refresh_keeps_settings_only_while_they_are_being_edited() {
         let (_dir, active) = temp_campaign(campaign);
@@ -10271,7 +9109,6 @@ mod tests {
             ..Default::default()
         };
         let saved_rules = file().rules;
-        // No draft: the file decides, on the synchronous refresh too.
         crate::encounter_settings::save_folder(
             CombatFolder::Runs,
             "Elsewhere",
@@ -10290,9 +9127,6 @@ mod tests {
         );
         assert_eq!(encounters.folder(CombatFolder::Runs), Some("Elsewhere"));
 
-        // Issue #519: a folder saved with outer spaces keeps its `Saved`. Save writes it
-        // trimmed, and the save row's record is the folder as the file holds it, so the
-        // reload that follows (which reads it back) does not end it.
         encounters.set_folder(CombatFolder::Runs, "Runs  ");
         encounters.set_roster_ties(!saved_rules.initiative.roster_ties);
         encounters.save_folder(CombatFolder::Runs, &active);
@@ -10321,7 +9155,6 @@ mod tests {
             encounters.snapshot.is_none() && encounters.settings_unsaved(),
             "while the read after the save runs, the rules draft is still unsaved"
         );
-        // Outside Splat, a house rule note goes in play before that read lands.
         let made = crate::encounter_settings::make_house_rule_note(&active).unwrap();
         encounters.refresh_now(&active, &[]);
         assert_eq!(encounters.folder(CombatFolder::Runs), Some("Runs"));
@@ -10330,8 +9163,6 @@ mod tests {
             Some(!saved_rules.initiative.roster_ties),
             "the read kept the rules draft"
         );
-        // The rules' commit writes the folder as the file holds it, the rule the DM edited and
-        // the note the file gained; the folder draft stays.
         encounters.set_folder(CombatFolder::Runs, "Typed later");
         encounters.save_run_settings(&active);
         assert_eq!(encounters.settings.rules_error, None);
@@ -10357,7 +9188,6 @@ mod tests {
         encounters.refresh_now(&active, &[]);
         assert_eq!(encounters.folder(CombatFolder::Runs), Some("Typed later"));
 
-        // A failed rules commit keeps its answer through a folder commit.
         let mode = crate::encounter_settings::Grouping::BySide;
         encounters.set_grouping(mode);
         assert_eq!(encounters.run_form().unwrap().grouping, mode);
@@ -10382,7 +9212,6 @@ mod tests {
             "the folder's commit leaves the rules' answer"
         );
 
-        // A field changed in the draft and in the file is a conflict: Save waits for the DM.
         encounters.refresh_now(&active, &[]);
         encounters.set_folder(CombatFolder::Runs, "Mine");
         crate::encounter_settings::save_folder(CombatFolder::Runs, "Theirs", &active, &baseline())
@@ -10406,7 +9235,6 @@ mod tests {
                 .is_some_and(|row| row.state.can_save()),
             "the DM kept their folder"
         );
-        // The discarded draft belongs to the value it would replace.
         let kind = CombatFolder::Groups;
         encounters.set_folder(kind, "Mine");
         encounters.discard_folder(kind);
@@ -10417,7 +9245,6 @@ mod tests {
             !encounters.settings.folder(kind).discarded(),
             "a change to this folder ends its Undo"
         );
-        // Two mistyped values both show a blank field. They are different edits.
         let manifest = active.path.join("Campaign.md");
         let broken = baseline().replace("splat_group_folder: New groups", "splat_group_folder: 12");
         fs::write(&manifest, &broken).unwrap();
@@ -10445,7 +9272,6 @@ mod tests {
         );
     }
 
-    /// Restored behind the group editor, the encounter draft could be neither reached nor closed.
     #[test]
     fn undo_discard_waits_while_the_other_kind_of_draft_is_open() {
         let (_dir, active) = temp_campaign(campaign);
@@ -10455,7 +9281,6 @@ mod tests {
             group_draft: Some(GroupDraft::new()),
             ..Default::default()
         };
-        // A repeated Discard from the closed editor cannot close the other editor or lose Undo.
         assert!(!encounters.editor_head_act(&ctx, &active, &[], model::HeadAct::Discard));
         assert!(!encounters.encounter_undo_ready());
         encounters.group_draft = None;
@@ -10503,11 +9328,6 @@ mod tests {
             .unwrap()
             .id
     }
-    /// T12.12: a reader's or a scene's `Start fight` saves `Fight with <name>` with the party and
-    /// the creature and starts its run. After the untouched run is closed, also after a restart,
-    /// it starts that encounter again; once that one was run, a new one takes the next number.
-    /// An NPC with no stat block opens the made-up form with its name. It is blocked as the
-    /// editor's `Start fight` is, and then writes nothing.
     #[test]
     fn start_fight_with_saves_one_encounter_and_starts_it_again() {
         use crate::world::StartFight;
@@ -10559,7 +9379,6 @@ mod tests {
         wanted.sort();
         assert_eq!(ids, wanted, "the party and the creature");
         assert_eq!(source, saved.id);
-        // Close fight on an untouched Setup removes its file, and the app restarts.
         fs::remove_file(run.path().unwrap()).unwrap();
         let mut encounters = fresh();
         encounters.start_fight_with(&with_bandit, &active, &[]);
@@ -10571,14 +9390,11 @@ mod tests {
             !encounter("Fight with Bandit 2").exists(),
             "no second encounter"
         );
-        // That one was run now, so the next fight is a new encounter.
         encounters.run = None;
         let mut encounters = fresh();
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert!(encounters.run.is_some());
         assert!(encounter("Fight with Bandit 2").exists());
-        // An encounter that was never run, with three bandits, is another fight: its rows bring
-        // more than the press would save (`Slot::count`).
         let mut three = Draft::new();
         three.add(party, true);
         three.add(bandit, false);
@@ -10594,7 +9410,6 @@ mod tests {
         );
         assert!(encounter("Fight with Bandit 4").exists());
 
-        // An NPC with no stat block: the party, and the made-up form with its name.
         let mut encounters = fresh();
         encounters.start_fight_with(
             &StartFight {
@@ -10610,8 +9425,6 @@ mod tests {
         let saved = Draft::open(dir.path(), "Encounters/Fight with Captain Varra.md").unwrap();
         assert_eq!(saved.setup.roster.len(), 1);
 
-        // An encounter of that name that holds other values is not what the click saves: a
-        // starting HP on a slot, or another setting of the fight.
         for (name, change) in [("Scout", 0), ("Lookout", 1)] {
             let mut other = Draft::new();
             other.name = format!("Fight with {name}");
@@ -10640,8 +9453,6 @@ mod tests {
             );
         }
 
-        // Review of PR 261: a party sheet written a moment before the click, before the next
-        // content poll, is in the fight that the click saves.
         let mut encounters = fresh();
         let late = creature(dir.path(), "Late Arrival", true);
         encounters.start_fight_with(
@@ -10664,7 +9475,6 @@ mod tests {
             "Start fight must include the party on disk at the click"
         );
 
-        // Blocked as the editor's Start fight is, with its words, and nothing is written.
         let mut encounters = fresh();
         encounters.draft = Some(Draft::new());
         let before = fs::read_dir(dir.path().join("Encounters")).unwrap().count();
@@ -10676,8 +9486,6 @@ mod tests {
             before
         );
 
-        // B4, E1: the plan's and the run's routes that would replace the open drafts are refused
-        // in the owner while one is unsaved, each with that draft's reason, and keep every draft.
         let kept = encounters.draft.as_ref().map(|draft| draft.id);
         encounters.error = None;
         encounters.new_from_plan(None);
@@ -10705,7 +9513,6 @@ mod tests {
         );
         assert_eq!(encounters.draft.as_ref().map(|d| d.id), kept);
         assert_eq!(encounters.error_text(), Some(BLOCKED_BY_DRAFT));
-        // A changed group holds them too, with the group's own reason.
         let mut encounters = fresh();
         encounters.group_draft = Some(GroupDraft::new());
         let group = encounters.group_draft.as_ref().map(GroupDraft::id);
@@ -10725,7 +9532,6 @@ mod tests {
             encounters.error_text(),
             Some(design::Unsaved::Group.reason())
         );
-        // With nothing unsaved, New fight opens its draft.
         let mut encounters = fresh();
         encounters.new_from_plan(None);
         assert!(
@@ -10745,8 +9551,6 @@ mod tests {
             splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
                 .unwrap()
                 .id;
-        // The World picker writes a path for a creature without a key. Another Guard
-        // makes the path necessary. Keep the original id-based case below too.
         let other = stat_creature(dir.path(), "Other Guard", 23);
         let folder = dir.path().join("City");
         fs::create_dir_all(&folder).unwrap();
@@ -10838,8 +9642,6 @@ mod tests {
             Some("Rook Ambry")
         );
 
-        // A file name shared by two campaign creatures is ambiguous. Removing one
-        // leaves the campaign Guard, even when a book also has a Guard.
         let path_link = fs::read_to_string(&file).unwrap();
         let short = path_link.replace("[[City/Guard|Other Guard]]", "[[Guard]]");
         fs::write(&file, &short).unwrap();
@@ -10857,7 +9659,6 @@ mod tests {
         assert_eq!(Snapshot::load(&campaign, &[]).unwrap().stat_id(npc), stat);
         fs::write(folder.join("Guard.md"), "# A plain note\n").unwrap();
         missing();
-        // Neither the old label nor the creature's display name is its file.
         fs::write(&file, short.replace("[[Guard]]", "[[Other Guard]]")).unwrap();
         missing();
         fs::write(&file, &text).unwrap();
@@ -10891,9 +9692,6 @@ mod tests {
             reopened.setup.roster[0].overrides,
             draft.setup.roster[0].overrides
         );
-        // A drop lands on the roster on screen (`Roster`), by its file in its folder, as that
-        // roster's Add list offers it: here the encounter is open and a group too (a group
-        // opened from the Session plan beside an encounter left open).
         use splat_content_ui::lookup::{EntryFile, Folder};
         let file = |id: Uuid, path: &str| EntryFile {
             folder: Folder::Campaign,
@@ -10956,14 +9754,11 @@ mod tests {
             before,
             "the encounter left open stays as it was"
         );
-        // An NPC's name belongs to that row even when it uses the same stat block.
-        // A second drop of the unmodified Guard only increases the new row.
         assert!(page.add_dropped(Roster::Encounter, &guard));
         assert!(page.add_dropped(Roster::Encounter, &guard));
         let guards = roster(&page);
         assert_eq!(guards.iter().map(Slot::count).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(guards[0], before[0]);
-        // A party member: the group's Add list leaves it out, and a drop on the group does too.
         assert!(page.drop_adds(Roster::Encounter, &ana).is_some());
         page.set_search("Ana");
         let offered = |page: &mut Encounters, roster: Roster, id: Uuid| {
@@ -10976,8 +9771,6 @@ mod tests {
             None,
             "a party member does not land on a group"
         );
-        // The encounter adds to a group of its own: the NPC on its roster is offered there, and
-        // lands there.
         page.new_owned_group();
         page.set_search("Rook");
         assert!(offered(&mut page, Roster::Encounter, npc));
@@ -11180,7 +9973,6 @@ mod tests {
         page.edit_draft(|draft| draft.count(&row, 1));
         page.roster_act(&key, model::RosterAct::Duplicate);
         page.edit_draft(|draft| draft.side(&key, "party"));
-        // A note edited by hand can use a link in place of the saved id.
         let slot = &mut page.draft.as_mut().unwrap().setup.roster[0];
         slot.creature = Some(EntryRef {
             id: None,
@@ -11221,7 +10013,6 @@ mod tests {
             p.hp.as_deref()
                 .is_some_and(|hp| hp.starts_with("12/") && hp.ends_with("+3"))
         }));
-        // A crash between the first Save and the next checkpoint must not recreate it.
         let mut interrupted: Draft = serde_json::from_value(before_first_save).unwrap();
         interrupted.resume(snapshot);
         assert_eq!(interrupted.path, d.path);
@@ -11229,8 +10020,6 @@ mod tests {
         assert!(snapshot.creatures.iter().any(|c| c.id == pc && c.party));
         assert!(snapshot.templates.iter().any(|t| t.path == d.path));
         assert!(dir.path().join("Campaign.md").exists());
-        // F1: a roster with no character weighs against the campaign's party: every party copy,
-        // also one whose note cannot be read. Two saved sheets at level 3 give 300 / 450 / 800.
         let sheet = serde_json::to_string(&splat::content::character::Sheet {
             level: 3,
             ..Default::default()
@@ -11255,8 +10044,6 @@ mod tests {
                 .weigh(&[], [Some(250)])
         };
         assert_eq!(weigh().rating.unwrap().budgets, [300, 450, 800]);
-        // One sheet cannot be read: the party is not one character smaller, its level is not
-        // known, so the word does not show.
         let path = dir.path().join("Hero.md");
         let text = fs::read_to_string(&path).unwrap();
         fs::write(
@@ -11270,8 +10057,6 @@ mod tests {
             (250, None),
             "{unreadable:?}"
         );
-        // Both kinds: a member made by hand joins the linked copies. Three at level 3 give
-        // 450 / 675 / 1200.
         fs::write(&path, text).unwrap();
         let mira = hand_member(dir.path(), "Mira", "3");
         let both = Snapshot::load(&campaign, &[]).unwrap();
@@ -11292,9 +10077,6 @@ mod tests {
             [450, 675, 1200],
             "both kinds weigh the difficulty"
         );
-        // Finding 9 of the review of PR 1110: with combat sync on, the linked copy's roster row
-        // leaves its HP to D&D Beyond, and the member made by hand keeps Starting HP and Temp
-        // HP: the roster asks the test Begin combat asks (`Creature::synced_sheet`).
         let mut editor = Encounters {
             active: Some(campaign.clone()),
             snapshot: Some(both),
@@ -11338,7 +10120,6 @@ mod tests {
         );
     }
 
-    /// A member made on the Party page, as the page writes it.
     fn hand_member(root: &std::path::Path, name: &str, level: &str) -> Uuid {
         let form = splat_party::members::Form {
             name: name.into(),
@@ -11355,10 +10136,6 @@ mod tests {
         Entry::parse(&path, &text).unwrap().id
     }
 
-    /// T7: a campaign with no D&D Beyond link and only members made by hand has a party: they
-    /// weigh the difficulty by their levels, a new fight starts with them, and Begin combat takes
-    /// their HP, AC and initiative bonus. A hand-made note outside the Characters folder is not
-    /// a member, as the Party page does not read it.
     #[test]
     fn a_party_made_by_hand_weighs_and_begins_a_fight() {
         let dir = tempfile::tempdir().unwrap();
@@ -11366,8 +10143,6 @@ mod tests {
         campaign.dndbeyond_campaign_id = None;
         let ana = hand_member(dir.path(), "Ana", "3");
         let bex = hand_member(dir.path(), "Bex", "3");
-        // Copies outside the folder: one at the top, one moved to a `Characters` folder
-        // elsewhere, and one there that Splat cannot read. None of them is a member.
         let text = fs::read_to_string(dir.path().join("Characters/Ana.md")).unwrap();
         let retired = dir.path().join("Retired/Characters");
         fs::create_dir_all(&retired).unwrap();
@@ -11386,7 +10161,6 @@ mod tests {
             .unwrap();
         }
         let monster = creature(dir.path(), "Monster", false);
-        // A creature of CR 1 (200 XP), for a row's Count in the difficulty.
         let scout = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
             dir.path(),
@@ -11422,8 +10196,6 @@ mod tests {
                 .budgets,
             [300, 450, 800]
         );
-        // A row's Count weighs that many of its creature, as Start fight makes that many: three
-        // scouts are 600 XP, and the summary says `3 × Scout`.
         let mut scouts = Draft::new();
         scouts.add(scout, false);
         scouts.setup.roster[0].count = RowCount::new(3);
@@ -11474,8 +10246,6 @@ mod tests {
             ("Ana", Some(28), Some(28), Some(16), Some(2))
         );
 
-        // Finding 2 of the review of PR 1110: in and after the fight she is a party member, as a
-        // linked copy is (`encounter_run::is_player`). Damage takes her to 7 HP.
         use crate::encounter_run::Command;
         for index in 0..run.state().participants.len() {
             let total = 20 - i64::try_from(index).unwrap();
@@ -11487,7 +10257,6 @@ mod tests {
         run.configure_storage(campaign.id, &runs, Default::default())
             .unwrap();
         run.apply(Command::Damage(0, 21)).unwrap();
-        // The party bar and the DM screen's party tile read her HP from the fight.
         let now = run.party_now();
         let mut party = splat_party::party::Party::default();
         party
@@ -11511,9 +10280,6 @@ mod tests {
             "the summary names her as a player at 7 HP: {:?}",
             summary.rows
         );
-        // The next fight starts her where this one left her, by the rule of every player
-        // (`Participant::carry_over`): the HP at the end of the session's last fight, unless a
-        // long rest since restored everyone or the encounter sets a starting HP.
         let values = crate::encounter_run::party_at_end(&path, campaign.id).unwrap();
         assert_eq!(values.get(&ana), Some(&(7, 0)), "her HP at the end");
         editor.carry = Some(crate::encounter_run::Carry {
@@ -11534,8 +10300,6 @@ mod tests {
             Some(7),
             "a second fight starts her at 7"
         );
-        // Switching sessions before Begin combat follows that session's rest.
-        // A correction to Bex and an explicit starting value both stay.
         let rested = crate::encounter_run::Carry {
             rest_order: 1,
             from: "the long rest".into(),
@@ -11609,7 +10373,6 @@ mod tests {
             ("Read this.", "30 gp\nRoll 2× gems")
         );
         assert!(!reopened.dirty());
-        // A section with more than a list stays in the notes, where nothing in it is lost.
         let mixed = saved.replace("- 30 gp\n", "In the chest:\n- 30 gp\n");
         fs::write(dir.path().join(&d.path), &mixed).unwrap();
         let mut reopened = Draft::open(dir.path(), &d.path).unwrap();
@@ -11622,7 +10385,6 @@ mod tests {
             saved.contains("In the chest:\n- 30 gp\n- Roll 2× gems\nMore."),
             "{saved}"
         );
-        // A Loot section between others keeps its place, and a second one stays as written.
         let middle = saved
             .replace("In the chest:\n", "")
             .replace("\nMore.", "\n\n## Tactics\n\nHide.");
@@ -11639,7 +10401,6 @@ mod tests {
         let twice = saved.replace("Hide.", "Hide.\n\n## Loot\n\n- A second list");
         fs::write(dir.path().join(&d.path), &twice).unwrap();
         assert!(!Draft::open(dir.path(), &d.path).unwrap().loot_owned);
-        // A Loot heading typed in the notes would be lost, so the save says so.
         fs::write(dir.path().join(&d.path), &saved).unwrap();
         let mut typed = Draft::open(dir.path(), &d.path).unwrap();
         typed.body.loaded("## Loot\n\nIn the chest: a map");
@@ -11678,7 +10439,6 @@ mod tests {
         d.setup.roster[0].initial.clear();
         d.setup.roster[0].side = "missing".into();
         assert!(d.save(&campaign, &[]).is_err());
-        // A restart keeps raw and invalid input in each editor without saving an object.
         d.body.loaded("Open with the owl");
         d.setup.roster[0]
             .overrides
@@ -11775,9 +10535,6 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("tags: [DM]") && saved.contains("My words"));
 
-        // FF7: the file goes while the draft is open. The red choice says what it removes, its
-        // result says what was lost, and Undo remove gives the draft back (through the model
-        // the GPUI page draws: `encounter_disk`, `encounter_disk_choice`, the list's footer).
         fs::remove_file(&path).unwrap();
         draft.body.loaded("My later words");
         assert!(draft.save(&campaign, &[]).is_err());
@@ -11884,7 +10641,6 @@ mod tests {
         };
         assert_eq!(source(hero), None);
         assert_eq!(source(local), Some("Campaign"));
-        // A new campaign uses the built-in package, so those rows need no source suffix.
         let builtin = crate::content_workspace::builtin_manifest().id;
         let main: Vec<_> = snapshot
             .creatures
@@ -11902,7 +10658,6 @@ mod tests {
         draft.add(id, true);
         let mut editor = editor_with_draft(&campaign, draft);
         assert!(editor.start_run(&campaign, &[]).is_err());
-        // A party row brings its one character, whatever its Count says (`RowCount::brings`).
         editor.draft.as_mut().unwrap().setup.roster[0].count = RowCount::new(2);
         editor.draft.as_mut().unwrap().save(&campaign, &[]).unwrap();
         let path = dir.path().join(&editor.draft.as_ref().unwrap().path);
@@ -11923,9 +10678,6 @@ mod tests {
             fs::read_to_string(dir.path().join("Hero.md")).unwrap(),
             character
         );
-        // iter-24-B AB1, FB1: Save encounter writes the notes to the encounter and, in the same
-        // step, to the open run's Prep. The run's combat state (damage, a condition) and its
-        // setup details stay, and the encounter keeps its roster.
         editor.run.as_mut().unwrap().hurt_for_test(0, 3, "Prone");
         let run = editor.run.as_ref().unwrap();
         let (stats, combat) = (run.participant_stats(0), run.combat_state_for_test(0));
@@ -11946,8 +10698,6 @@ mod tests {
         assert_eq!(run.prep().1.map(str::to_owned), technical);
         assert_eq!(run.participant_stats(0), stats);
         assert_eq!(run.combat_state_for_test(0), combat);
-        // Row 6: a fight that goes on blocks the next Start fight, with its reason. Once it has
-        // ended, Start fight closes it (History keeps it) and starts the next one.
         assert_eq!(editor.open_fight(), OpenFight::Going);
         assert_eq!(
             editor
@@ -11967,8 +10717,6 @@ mod tests {
         }
         assert_eq!(editor.open_fight(), OpenFight::Ended);
         let ended = editor.run().unwrap().path().unwrap().to_path_buf();
-        // A Start that the new fight refuses leaves the ended fight open: the new one is
-        // decided first.
         let body = std::mem::replace(
             &mut editor.draft.as_mut().unwrap().body,
             NoteBody::new("Unsaved words."),
@@ -11999,7 +10747,6 @@ mod tests {
         fs::write(&path, format!("{original}External edit\n")).unwrap();
         assert!(editor.start_run(&campaign, &[]).is_err());
     }
-    /// The missing-creature message takes its tone from the kind of fault, where `validate` finds it.
     #[test]
     fn a_missing_creature_message_takes_its_tone_from_the_fault_kind() {
         let (dir, active) = temp_campaign(campaign);
@@ -12019,9 +10766,7 @@ mod tests {
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         );
         assert!(invalid.tone == Tone::Warning);
-        // The row says the same fault in the same tone, and so does the save row's word (R41).
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
-        // The footer says it in that tone too, by the footer's one rule for refusals.
         assert_eq!(
             EditorMessage::Refused(invalid.clone()).fault(),
             EncounterFault::Invalid(invalid.text.clone())
@@ -12044,7 +10789,6 @@ mod tests {
             None,
             "a newer refusal ends the old replacement action"
         );
-        // The validation words for an absent package can be identical to a deletion.
         let package = invalid.because(RowCause::PackageMissing {
             creature: "Cinder Wolf".into(),
             package: "Wolves".into(),
@@ -12055,14 +10799,12 @@ mod tests {
             encounters.replacement_key(missing.press).is_none(),
             "a missing package does not request replacement"
         );
-        // The fault ends when the row goes: no message stays behind.
         let roster = encounters.draft.as_ref().unwrap().setup.roster.clone();
         encounters.draft.as_mut().unwrap().setup.roster.clear();
         encounters.refresh_validation_error(true);
         assert!(encounters.error.is_none());
         let mut draft = encounters.draft.take().unwrap();
         draft.setup.roster = roster;
-        // A file that cannot be read is an error, in the message and in the row.
         let broken = original.replace("splat_name: Cinder Wolf", "splat_name: [Cinder Wolf");
         fs::write(&file, broken).unwrap();
         let snapshot = Snapshot::load(&active, &[]).unwrap();
@@ -12073,8 +10815,6 @@ mod tests {
             .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap());
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         assert_eq!(missing_creature_mark(unread).0, icons::ERROR);
-        // The footer says it as an error too, and a failed act is an error even when its words
-        // end with a refusal's.
         assert_eq!(
             EditorMessage::Refused(invalid.clone()).fault(),
             EncounterFault::Failed(invalid.text.clone())
@@ -12084,8 +10824,6 @@ mod tests {
             EditorMessage::Failed(failed.clone()).fault(),
             EncounterFault::Failed(failed)
         );
-        // Issue #530 (2): a row renamed "Guard" keeps the next step on its Library entry. The
-        // page keeps the creature's known name across reads, as for a deleted one.
         let mut snapshot = snapshot;
         snapshot.keep_known_names(&old);
         let mut draft = draft;
@@ -12104,8 +10842,6 @@ mod tests {
         );
         encounters.snapshot = Some(snapshot);
         encounters.draft = Some(draft);
-        // Round 23 AD2: two files that claim one identity are a warning, as Library shows them,
-        // in the message and in the row. The fight stays blocked until the identity is clear.
         fs::write(&file, &original).unwrap();
         fs::write(dir.path().join("Cinder Wolf copy.md"), &original).unwrap();
         let mut snapshot = Snapshot::load(&active, &[]).unwrap();
@@ -12125,8 +10861,6 @@ mod tests {
         assert!(invalid.tone == Tone::Warning, "{invalid:?}");
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         assert_eq!(missing_creature_mark(duplicate).0, icons::WARN);
-        // Issue #530 (1): Start's answer says the duplicate in its own warning, not as a file
-        // that cannot be read (an error).
         let refusal = invalid
             .start_refusal("Bridge Ambush")
             .expect("a typed answer");
@@ -12141,8 +10875,6 @@ mod tests {
         );
     }
 
-    /// FD7 family: an encounter's faults name the roster row as the DM sees it, never its key or a
-    /// stored field name.
     #[test]
     fn encounter_faults_name_the_row_not_its_key() {
         let (dir, active) = temp_campaign(campaign);
@@ -12157,8 +10889,6 @@ mod tests {
         };
         let draft = new_draft();
         assert!(draft.validate(&snapshot).is_ok());
-        // Issue #530 (item 4): every fault that refuses Start has its typed answer, in the
-        // `No fight started from …` form.
         let answers = std::cell::RefCell::new(Vec::new());
         let fault = |change: &dyn Fn(&mut Draft)| {
             let mut draft = new_draft();
@@ -12250,7 +10980,6 @@ mod tests {
                 "{answers:#?}"
             );
         }
-        // A fault found when the fight starts names the row too.
         let mut editor = editor_with_draft(&active, draft);
         editor.draft.as_mut().unwrap().setup.roster[1]
             .extra
@@ -12277,7 +11006,6 @@ mod tests {
         let table = splat::content::list_formats::owned_table(&saved, false)
             .unwrap()
             .table;
-        // Cut the row back to two cells, as a hand edit in Obsidian can.
         let row = &table.rows[0];
         let short = format!("| {} | {} |", row[0].value, row[1].value);
         let start = saved[..row[0].range.start]
@@ -12310,7 +11038,6 @@ mod tests {
             owned.cell(row, Column::Changes).unwrap().range.clone(),
             "HP lots",
         );
-        // A link can show a UUID. The warning still names the creature.
         flagged.replace_range(
             owned.cell(row, Column::Creature).unwrap().range.clone(),
             &format!("[[{wolf}]]"),
@@ -12321,8 +11048,6 @@ mod tests {
         read_only.set_readonly(true);
         fs::set_permissions(dir.path().join(&path), read_only).unwrap();
         let draft = Draft::open(dir.path(), &path).unwrap();
-        // FC3: the reader leaves the unread row out of the roster; its fault says where it
-        // stands, after the one row that reads, so the roster shows it in its place.
         let faults = roster_faults(&Entry::parse(&path, &flagged).unwrap(), &BTreeMap::new());
         assert_eq!(draft.setup.roster.len(), 1);
         assert_eq!(
@@ -12404,9 +11129,6 @@ mod tests {
         assert!(editor.go_to_run.is_none());
         assert!(editor.history_read.as_ref().unwrap().summary.ended);
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        // History says why an older fight cannot go on, and keeps that answer only while the
-        // same run is at this path. Outside Splat, the fight that was played last takes the
-        // file; once the list is read again, History offers Continue fight for it.
         let fact = || {
             crate::encounter_run::Run::open(&path, campaign.id)
                 .unwrap()
@@ -12419,9 +11141,6 @@ mod tests {
         played.record_run(&fact(), None, true);
         played.record_run(&later, None, true);
         editor.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
-        // Ruling L9, early review F1 of PR 444: the revision of the saved-run facts, which the
-        // Add results' words key by, holds on a poll with no change, and moves when the run
-        // list is read again or a run opens.
         editor.note_run_facts();
         let facts = editor.saved_runs_revision();
         editor.note_run_facts();
@@ -12445,7 +11164,6 @@ mod tests {
             facts,
             "the run list read again is new facts"
         );
-        // No action can pair the old summary with the ID of the file now at its path.
         let history_id = |editor: &mut Encounters, played: &mut crate::timeline::Book| {
             let story = Story {
                 events: played.run_events(),
@@ -12486,7 +11204,6 @@ mod tests {
             no_run,
             "an open run's facts are over the list"
         );
-        // Review F2 of PR 444: an unchanged poll copies no timeline fact (no run name).
         let open = editor.saved_runs_revision();
         let made = crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get);
         for _ in 0..3 {
@@ -12501,8 +11218,6 @@ mod tests {
             "an unchanged poll keeps the revision and copies no fact of the run"
         );
         let current = editor.run().unwrap().live_info().unwrap().id;
-        // Review of PR 1080: the open fight is known by its file and its id. Another fight
-        // that a sync put at its path is not it, so its editor offers no `Back to fight`.
         let open = editor.run().unwrap().live_info().unwrap();
         assert!(editor.open_run_is(&open));
         let mut other = open.clone();
@@ -12522,15 +11237,11 @@ mod tests {
             "a refused start must keep the editor"
         );
 
-        // Continue fight is refused while another run is open, and changes nothing.
         editor.error = None;
         editor.continue_saved_run(&path, &campaign);
         assert_eq!(editor.error_text(), Some(BLOCKED_BY_RUN));
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        // With the slot free, it opens that run, and the app answers by the rule with the
-        // Timeline. A run opened this way has no answer yet, and that is not a yes: with no
-        // event for this fight, the run says why and stays ended.
         editor.run = None;
         editor.go_to_run = None;
         editor.continue_saved_run(&path, &campaign);
@@ -12552,9 +11263,6 @@ mod tests {
         assert!(run.continue_blocked.is_some_and(|reason| {
             reason.starts_with("This fight cannot go on: it is not on the Timeline")
         }));
-        // Review of PR 666 (P1): with an edit that waits for its save over a Timeline.md that
-        // changed on disk, the refusal says so, and the app's next working-out (the new run
-        // changed its key) keeps it until the DM settles the file.
         let reason = |editor: &Encounters| {
             editor
                 .run()
@@ -12580,7 +11288,6 @@ mod tests {
             Some(crate::encounter_run::Run::UNSETTLED),
             "the refresh keeps the refusal while the edit waits over the changed file"
         );
-        // The save asks too. The DM's choice (here the file's version) settles it.
         timeline.save();
         assert!(timeline.conflict(), "a save merges nothing");
         timeline.reload_keeping_undo();
@@ -12590,10 +11297,6 @@ mod tests {
             None,
             "the DM's choice settles it, and the answer ends"
         );
-        // Review of PR 733 (P2): with the content index the app gives the run, the answer says
-        // the encounter was deleted while no encounter has its id. A change to another
-        // encounter keeps it; the encounter restored ends it, on the app's every-frame check
-        // with the rule's key unchanged.
         let fight = uuid::Uuid::new_v4();
         let note = |id: uuid::Uuid, name: &str| {
             format!(
@@ -12643,8 +11346,6 @@ mod tests {
             None,
             "the restored encounter ends the deleted answer, with the rule's key unchanged"
         );
-        // On the Timeline as the fight that was played last, it goes on, on the round it
-        // ended in.
         let fact = editor.run().unwrap().timeline_fact();
         timeline.record_run(&fact, None, true);
         editor.continue_saved_run(&path, &campaign);
@@ -12663,7 +11364,6 @@ mod tests {
             &splat_campaign::changes::ANY,
         )]);
         assert_eq!(steps(&mut editor), 1, "one step, which Undo takes back");
-        // The same action on the open run does nothing more to a fight that is live.
         editor.continue_saved_run(&path, &campaign);
         assert_eq!(steps(&mut editor), 1);
         let held = seen.holds();
@@ -12705,8 +11405,6 @@ mod tests {
         assert!(editor.paused_run().is_none());
         assert_eq!(editor.paused_run_count(), 0);
         assert!(editor.error.is_none());
-        // R41: the snapshot holds the typed cause, a folder that is not there; it is said by the
-        // footer and the lists, never again as a content issue.
         let snapshot = editor.snapshot.as_ref().unwrap();
         assert!(
             matches!(
@@ -12729,9 +11427,6 @@ mod tests {
         assert_eq!(editor.paused_run_count(), 1);
         assert!(editor.snapshot.as_ref().unwrap().runs_unread.is_none());
 
-        // AB1 (Astra review of PR 259): on a first load, with nothing known about earlier runs,
-        // a run folder whose parent cannot be looked in is unread, not "never made"; a folder
-        // that is simply not there is still the empty case.
         #[cfg(unix)]
         {
             let aside = dir.path().join("Runs aside");
@@ -12767,8 +11462,6 @@ mod tests {
         let path = run.path().unwrap().to_path_buf();
         editor.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         assert_eq!(editor.paused_run().unwrap().path, path);
-        // The editor finds the first paused run by encounter ID, even when another
-        // encounter has the same name.
         let (id, name) = {
             let draft = editor.draft.as_ref().unwrap();
             (draft.id, draft.saved_name.clone())
@@ -12892,12 +11585,8 @@ mod tests {
         d.save(&campaign, &[]).unwrap();
         let opened = Draft::open(dir.path(), &d.path).unwrap();
         assert_eq!(opened.setup, d.setup, "the rows read as before");
-        // Count 3: the row brings three, by the rule a group's member has (`keyed`). The save
-        // writes the Count column.
         let mut d = opened;
         d.setup.roster[1].count = RowCount::new(3);
-        // The Captain's row has the key the Rivals' first copy would have: the run still gives
-        // each participant its own key (`encounter_run::keyed`), so each rolls on its own.
         d.setup.roster[0].key = format!("{}_1", d.setup.roster[1].key);
         d.save(&campaign, &[]).unwrap();
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
@@ -12914,7 +11603,6 @@ mod tests {
         assert_eq!(apart.len(), 4, "four participants, four rolls: {rolls:?}");
         let path = dir.path().join(&d.path);
         let text = fs::read_to_string(&path).unwrap();
-        // The run holds what it began with. A later edit of the file changes nothing in it.
         let edited = text.replace("HP +10", "HP +99");
         assert_ne!(text, edited);
         fs::write(&path, &edited).unwrap();
@@ -12940,7 +11628,6 @@ mod tests {
                 .to_vec(),
             "an absent slot of three, with no change, each named apart"
         );
-        // Nothing is written back.
         assert_eq!(
             fs::read_to_string(dir.path().join("Rival.md")).unwrap(),
             creature_note
@@ -12993,7 +11680,6 @@ mod tests {
         ] {
             slot_override(&mut d, 0, block);
             let error = d.save(&campaign, &[]).unwrap_err().into_text();
-            // The row as the DM sees it, never its stored key.
             assert!(
                 error.starts_with("Row 1 (Rival): ")
                     && !error.contains(&key)
@@ -13053,11 +11739,8 @@ mod tests {
             .text()
         };
         assert_eq!(summary(&d), "1 party · Changed");
-        // Review of PR 1080: Start fight asks the roster's count of rows, in Ready and in
-        // History alike: one creature, on a side the DM named, is enough.
         d.setup.roster[0].overrides = Mapping::new();
         d.setup.roster[0].side = "rivals".into();
-        // Keep in Ready, so the played encounter is in both lists.
         d.setup.repeatable = true;
         d.keep_sides();
         assert_eq!(d.setup.sides["rivals"]["hostile_to"], yaml("[party]"));
@@ -13137,8 +11820,6 @@ mod tests {
         );
         slot_override(&mut d, 0, "{side: ' party '}");
         assert_eq!(summary(&d), "1 party · Changed");
-        // iter-26-B FL2: the members in a group's form: each with its count, also one, joined
-        // by commas, so ` · ` separates facts only; a renamed member names its base.
         let wolf = stat_creature(dir.path(), "Wolf", 11);
         d.add(wolf, false);
         d.add(wolf, false);
@@ -13149,12 +11830,8 @@ mod tests {
             summary(&d),
             "1 party · 1 × Alpha (as Wolf), 1 × Rival, 2 × Wolf · Changed"
         );
-        // G118: the Ready row's line from the roster as the list loads it. No creature here has
-        // a known XP; each is shown, the renamed one too, so none is named after the reason.
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let (catalogue, known) = (&snapshot.catalogue, &snapshot.known_creature_names);
-        // This campaign has no party, so the reason is put in by hand, with each foe named as
-        // `roster_difficulty` names it (`roster_name`): the renamed wolf is `Alpha`.
         let names: Vec<String> = d
             .setup
             .roster
@@ -13213,14 +11890,10 @@ mod tests {
             line(200),
             "1 party · 1 × Alpha (as Wolf), 1 × Rival, 2 × Wolf · Changed · XP not known"
         );
-        // Where the summary gave way, the members it no longer shows follow the reason.
         assert_eq!(
             line(56),
             "1 × Alpha (as Wolf), 1 × Rival, … · XP not known: Wolf"
         );
-        // R31 groups by structured parts, never printed words (re-check of PR 390): `Bat`
-        // renamed `Wolf` and a creature named `Wolf (as Bat)` print alike but stay two members,
-        // so where both gave way and `A` stays, the reason names both.
         let mut twins = Draft::new();
         for name in ["A", "Bat", "Wolf (as Bat)"] {
             twins.add(stat_creature(dir.path(), name, 9), false);

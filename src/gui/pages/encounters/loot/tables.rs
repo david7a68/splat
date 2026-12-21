@@ -1,4 +1,5 @@
-//! Choosing a marked campaign table and trying it without editing the draft.
+//! Roll on a loot table and look at the result before it is added.
+
 use super::*;
 use splat_campaign::roll_table::Table;
 
@@ -6,8 +7,6 @@ use splat_campaign::roll_table::Table;
 struct Selection {
     table: Table,
     count: Count,
-    /// Some while choosing a table or previewing results. After Add, the
-    /// table is still handy for another roll, but nothing needs recovery.
     preview: Option<Vec<(i64, String)>>,
     page: usize,
 }
@@ -21,8 +20,6 @@ pub(super) struct Tables {
     #[serde(skip)]
     browsing: bool,
     selected: Option<Selection>,
-    // An existing deferred roll is replaced only when the DM accepts the preview
-    // or saves a different roll. A change to this row cancels the target.
     pub replace: Option<(usize, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed: Option<Vec<String>>,
@@ -30,8 +27,6 @@ pub(super) struct Tables {
 
 impl Selection {
     fn results(&self) -> &[(i64, String)] {
-        // The first digit of 12 can hide the second result, never throw it away.
-        // Only the visible prefix is accepted. Rejected input keeps the full preview.
         let rows = self.preview.as_deref().unwrap_or_default();
         match self.count.checked() {
             Ok(n) => &rows[..rows.len().min(n as usize)],
@@ -57,7 +52,6 @@ impl Selection {
         Ok(())
     }
 
-    // A table change can prevent a draw. Never add a partial preview.
     fn accept_count(&self, later: bool) -> Result<u32, &'static str> {
         let count = self.count.checked()?;
         if !later && self.results().len() != count as usize {
@@ -66,7 +60,6 @@ impl Selection {
         Ok(count)
     }
 
-    // Check on a press, never scan a table's rows in a frame.
     fn validate(&self, ctx: &crate::state_context::StateContext) -> Result<(), String> {
         if loot_editor::catalogue(ctx)
             .as_ref()

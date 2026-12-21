@@ -1,6 +1,5 @@
-//! A group's fields, a creature's Changes, a missing member's replacement and the encounter's
-//! own groups, as plain data and acts for the GPUI page: the rules
-//! (ranges, which rows show, how a change is written) and the words.
+//! A group’s fields, a creature’s Changes and the encounter’s own groups.
+
 #![warn(deprecated)]
 use super::*;
 use crate::encounters::model::NoteField;
@@ -8,7 +7,6 @@ use crate::encounters::{Draft, Template, Templates};
 use crate::state_context::StateContext;
 use std::ops::RangeInclusive;
 
-/// Where a group draft is: the group editor's, or the open encounter's own group at `index`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GroupAt {
     Open,
@@ -28,8 +26,6 @@ impl GroupAt {
     }
 }
 
-/// A callback follows the member through reordering. If the group or member
-/// disappears, the row now in its place cannot receive the edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MemberTarget {
     at: GroupAt,
@@ -73,14 +69,12 @@ impl MemberTarget {
     }
 }
 
-/// Whose Changes a form edits, independent of the row's position.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ChangesOf {
     Row(String),
     Member(MemberTarget),
 }
 
-/// How a change row's number changes, as its drop-down offers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChangeHow {
     Same,
@@ -98,79 +92,54 @@ impl ChangeHow {
     }
 }
 
-/// One number of the Changes form (`change_row`).
 pub struct ChangeRowView {
     pub label: &'static str,
     pub how: ChangeHow,
     pub inherited: Option<i64>,
     pub effective: Option<i64>,
-    /// Keep the typed value with its operation until the DM corrects it.
     pub pending: Option<String>,
-    /// `Set to` is a choice (a bonus only changes by an amount).
     pub can_set: bool,
-    /// The set value or the amount.
     pub number: i64,
-    /// The range its stepper keeps to: the set value's, else the amount's.
     pub range: RangeInclusive<i64>,
-    /// What the change does, in the run's words (`change_preview`).
     pub preview: Option<String>,
-    /// Why the value cannot stand, under its own field.
     pub fault: Option<String>,
 }
 
-/// The form's side row.
 pub enum SideView {
-    /// A roster row with no changed side: its row sets the side.
     Hidden,
-    /// A roster row's changed side, with `Same as row`.
     Row { side: String, sides: Vec<String> },
-    /// A group member's side, with `Same as group` while it is changed.
     Group { side: String, changed: bool },
 }
 
-/// A creature's Changes (`overrides_form`), as data.
 pub struct ChangesForm {
-    /// The form's key: its fields are keyed by it.
     pub key: String,
-    /// `Changes for <shown name>`.
     pub title: String,
-    /// The block cannot be read: the form is only this fault.
     pub unreadable: Option<String>,
-    /// A fault no field explains (a change a linked sheet decides).
     pub top_fault: Option<String>,
     pub name: String,
-    /// The base name, the name field's placeholder.
     pub name_hint: String,
     pub name_fault: Option<String>,
     pub rows: Vec<ChangeRowView>,
     pub side: SideView,
-    /// Starting conditions, unless a linked sheet decides them and there are none.
     pub conditions: Option<Vec<String>>,
     pub note: String,
-    /// The creature's loot, one line with `;` between its parts.
     pub loot: Option<String>,
-    /// The creature's shown name, for the loot list's words.
     pub loot_name: String,
 }
 
-/// One edit of a Changes form.
 #[derive(Clone, Debug)]
 pub enum ChangeEdit {
     Name(String),
     Note(String),
     How(&'static str, ChangeHow, Option<i64>),
     Number(&'static str, ChangeHow, Result<i64, String>),
-    /// A changed side, or none (`Same as row`, `Same as group`).
     Side(Option<String>),
-    /// An official condition on or off.
     Condition(String),
-    /// A typed Other effect.
     AddCondition(String),
     RemoveCondition(String),
     Loot(Option<String>),
 }
 
-/// The form's numbers, in its order.
 const STATS: [(&str, &str); 6] = [
     ("Maximum HP", "max_hp"),
     ("AC", "armor_class"),
@@ -180,7 +149,6 @@ const STATS: [(&str, &str); 6] = [
     ("Speed", "speed"),
 ];
 
-/// A number's `Set to` range (none for a bonus) and its `Add` range (`overrides_form`).
 fn ranges(label: &str) -> (Option<RangeInclusive<i64>>, RangeInclusive<i64>) {
     match label {
         "Maximum HP" => (Some(1..=1_000_000), -1_000_000..=1_000_000),
@@ -224,8 +192,6 @@ fn stat_key(label: &str) -> Option<&'static str> {
         .find_map(|&(name, key)| (name == label).then_some(key))
 }
 
-/// An unfinished change uses the same field and operation as a complete
-/// change. Only the draft can hold text in place of the number.
 fn unfinished<'a>(fields: &'a Mapping, key: &str) -> Option<(ChangeHow, &'a str)> {
     let field = fields.get(key)?.as_mapping().filter(|m| m.len() == 1)?;
     if let Some(words) = field.get("set") {
@@ -246,7 +212,6 @@ fn input<'a>(
     }
 }
 
-/// Show the field the DM can correct instead of the file syntax for a draft.
 pub(in crate::encounters) fn checked_changes(block: &Mapping) -> Result<Overrides, String> {
     Overrides::parse(block).map_err(|reason| {
         for (label, key) in STATS {
@@ -263,8 +228,6 @@ pub(in crate::encounters) fn checked_changes(block: &Mapping) -> Result<Override
     })
 }
 
-/// Forms and draft previews can show the other changes beside unfinished fields.
-/// Save and Start still parse the original mapping with all checks in force.
 pub(in crate::encounters) fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
     Overrides::parse(block)
         .map(|values| (values, Mapping::new()))
@@ -297,8 +260,6 @@ fn split_unfinished(block: &Mapping) -> Result<(Overrides, Mapping), String> {
     Ok((values, pending))
 }
 
-/// The Changes form of `block`, a change block of a creature `entry` on `side`. `sides` is a
-/// roster row's encounter sides (its row sets the side); a group's member has none.
 pub fn changes_form(
     key: &str,
     block: &Mapping,
@@ -338,7 +299,6 @@ pub fn changes_form(
     let inherited = Overrides::default().resolve(&base).ok();
     form.rows = STATS
         .iter()
-        // A linked character's sheet decides its HP. One already here can still be cleared.
         .filter(|&&(label, key)| {
             label != "Maximum HP"
                 || !linked
@@ -416,7 +376,6 @@ pub fn changes_form(
     form
 }
 
-/// Write one edit into `block`, keeping it a block the form can read. True when it changed.
 pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
     let Ok((mut overrides, mut pending)) = editing(block) else {
         return false;
@@ -425,7 +384,6 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
     let unfinished = pending.clone();
     match edit {
         ChangeEdit::Name(words) => {
-            // Only a name just typed: opening the form must not edit what a note holds.
             overrides.name = (!words.trim().is_empty()).then_some(words);
         }
         ChangeEdit::Note(words) => overrides.note = (!words.trim().is_empty()).then_some(words),
@@ -491,7 +449,6 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
     changed
 }
 
-/// The creature a reference names in this read, if it has an entry.
 pub(super) fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Option<&'a Entry> {
     snapshot
         .catalogue
@@ -501,14 +458,9 @@ pub(super) fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Opti
         .map(|item| &item.entry)
 }
 
-/// A group editor's fields (`group_fields`): Default side, Belongs to, the members, the notes.
 pub struct GroupFields {
-    /// The group's own id: its fields' key.
     pub id: Uuid,
     pub side: String,
-    /// Belongs to: the chosen encounter (`None`: any) and its words, looked up by its id; the
-    /// list of encounters is the picker's (`Encounters::belongs_find`), made only while it is
-    /// open.
     pub belongs: Option<Uuid>,
     pub belongs_words: String,
     pub belongs_help: Option<&'static str>,
@@ -516,25 +468,21 @@ pub struct GroupFields {
     pub count: usize,
     pub heading: String,
     pub members: Vec<MemberRow>,
-    /// Keep each member's name separate from the parser's sentence.
     pub unread: Vec<crate::encounters::RosterFault>,
     pub unread_source: Option<(std::path::PathBuf, String)>,
     pub notes: NoteField,
 }
 
-/// An unresolved creature and the repair offered with its message.
 pub struct MemberProblem {
     pub words: String,
     pub error: bool,
     pub check_packages: bool,
 }
 
-/// One member of a group.
 pub struct MemberRow {
     pub creature: Option<Uuid>,
     pub target: MemberTarget,
     pub index: usize,
-    /// Its number among the group's rows, unread rows counted.
     pub number: usize,
     pub name: String,
     pub parts: Vec<(String, crate::design::Color, bool)>,
@@ -543,50 +491,31 @@ pub struct MemberRow {
     pub missing: bool,
     pub first: bool,
     pub last: bool,
-    /// The key of its Changes form (`member_key`).
     pub key: String,
     pub open: bool,
-    /// The change words at the end of its detail line while its form is closed.
     pub change_word: Option<String>,
     pub fault: Option<MemberProblem>,
-    /// A change that cannot stand, while its form is closed.
     pub change_fault: Option<String>,
-    /// Under that fault, each change with the value it replaces (`change_rows`): its label,
-    /// what it does in the run's words, and whether the DM adds it by hand.
     pub change_rows: Vec<(String, String, bool)>,
-    /// `Replace…` for a missing creature, else `Edit`.
     pub edit_word: &'static str,
-    /// The edit button's name: `Replace <name>` or `Changes for <name>`.
     pub edit_name: String,
 }
 
-/// Belongs to's rows for some words (`Encounters::belongs_find`): the campaign's encounters whose
-/// names hold them (`Templates::holding`, an index read), in the list's order; the open
-/// encounter's draft stands in place of its saved row, last.
 pub struct BelongsMatches {
     held: splat_session_records::encounters::Held,
-    /// The found row that is the open encounter's saved row.
     skip: Option<usize>,
-    /// The open encounter, when its draft's name holds the words.
     own: Option<Uuid>,
 }
 
-/// What Belongs to's rows were found from: the read of the encounters, and the open encounter
-/// with its draft's name. A kept search is good while it is the same.
 #[derive(Clone, PartialEq)]
 pub struct BelongsRevision(Option<design::memo::Revision>, Option<(Uuid, String)>);
 
-/// What tells a row of Belongs to from another of its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BelongsDetail {
-    /// Its file, from the campaign's folder.
     File(String),
-    /// The open encounter, never saved.
     Unsaved,
 }
 
-/// One row of Belongs to: an encounter's id, its name, and what tells it apart while another
-/// choice has its name.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BelongsRow {
     pub id: Uuid,
@@ -595,7 +524,6 @@ pub struct BelongsRow {
 }
 
 impl BelongsRow {
-    /// A saved encounter, or the open draft in place of its saved row.
     fn choice(
         templates: Option<&Templates>,
         open: Option<(Uuid, &str)>,
@@ -617,7 +545,6 @@ impl BelongsRow {
         })
     }
 
-    /// Keep the picker's distinguishing words in the field and the move result.
     fn selected(
         templates: Option<&Templates>,
         open: Option<(Uuid, &str)>,
@@ -636,7 +563,6 @@ impl BelongsRow {
         })
     }
 
-    /// The ledger has no open draft. Use the actual file even if a sync copy shares its id.
     pub(crate) fn saved_label(templates: &Templates, row: &Template) -> Option<String> {
         (templates.named_count(&row.name) > 1).then(|| Self::with_file(&row.name, &row.path))
     }
@@ -656,7 +582,6 @@ impl BelongsMatches {
         self.len() == 0
     }
 
-    /// The place in the list of row `row`, or `None` for the open encounter's own row.
     fn place(&self, row: usize) -> Option<Option<usize>> {
         let saved = self.held.len() - usize::from(self.skip.is_some());
         if row >= saved {
@@ -671,7 +596,6 @@ impl BelongsMatches {
 }
 
 impl Encounters {
-    /// The encounter whose editor holds the group at `at`, with its draft's name.
     fn belongs_open(&self, at: GroupAt) -> Option<(Uuid, &str)> {
         match at {
             GroupAt::Open => None,
@@ -682,7 +606,6 @@ impl Encounters {
         }
     }
 
-    /// What Belongs to's rows at `at` are found from (O(1) but the draft's name).
     pub fn belongs_revision(&self, at: GroupAt) -> BelongsRevision {
         BelongsRevision(
             self.snapshot
@@ -693,8 +616,6 @@ impl Encounters {
         )
     }
 
-    /// The encounters whose names hold `words` (lower case; empty: every one): a read of the
-    /// name index, made once for each change of the words or of `belongs_revision`.
     pub fn belongs_find(&self, at: GroupAt, words: &str) -> BelongsMatches {
         let open = self.belongs_open(at);
         let own = open
@@ -712,9 +633,6 @@ impl Encounters {
         BelongsMatches { held, skip, own }
     }
 
-    /// Rows `range` of `matches`: only the rows the picker draws. A row whose name another
-    /// choice has (another file, or the open encounter's draft) says its file; the draft says
-    /// its file, or that it is not saved yet.
     pub fn belongs_rows(
         &self,
         at: GroupAt,
@@ -734,7 +652,6 @@ impl Encounters {
             .collect()
     }
 
-    /// The row of `matches` that is the encounter `id`: index look-ups and a binary search.
     pub fn belongs_position(
         &self,
         at: GroupAt,
@@ -767,7 +684,6 @@ pub fn encounter_loot_key(draft: Uuid) -> String {
 }
 
 impl Encounters {
-    /// Pending fields follow row identity, including moves and recovery.
     pub fn pending_choice(
         &self,
         pending: impl Fn(&str) -> bool,
@@ -818,15 +734,12 @@ impl Encounters {
             .map(|draft| encounter_loot_key(draft.results_key.id()))
     }
 
-    /// Current loot for checking that a waiting roll still replaces the reviewed list.
     pub fn encounter_loot(&self) -> &[String] {
         self.draft
             .as_ref()
             .map_or(&[], |draft| draft.loot.as_slice())
     }
 
-    /// The lists that recovery may attach to this editor. A removed row, group or
-    /// member can still be alive for Undo, but is absent from the recovered draft.
     pub fn loot_watches(
         &self,
     ) -> std::collections::HashMap<String, super::super::results_key::KeyWatch> {
@@ -849,8 +762,6 @@ impl Encounters {
         watches
     }
 
-    /// An encounter and its roster share a draft. A group member belongs to the
-    /// group's own draft, including while Undo holds a removed group.
     pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
         match changes {
             Some(ChangesOf::Member(target)) => {
@@ -861,8 +772,6 @@ impl Encounters {
         .unwrap_or_default()
     }
 
-    /// Only consume a request when the roster pane is visible. A small window can
-    /// show the finder alone while the DM adds several creatures.
     pub fn take_added_row(&mut self, narrow: bool) -> Option<String> {
         if narrow
             && matches!(
@@ -891,7 +800,6 @@ impl Encounters {
         self.expanded.is_some()
     }
 
-    /// A held row must not move a namesake after the editor changes drafts.
     pub fn row_owner(&self, of: &ChangesOf) -> Option<Uuid> {
         match of {
             ChangesOf::Row(_) => Some(self.draft.as_ref()?.results_key.id()),
@@ -906,8 +814,6 @@ impl Encounters {
         }
     }
 
-    /// All rows on a side share one choice. A group's choice is its default when
-    /// the encounter does not already have that side.
     pub fn hostility(&self, group: Option<GroupAt>, side: &str) -> Option<bool> {
         if !sides::custom(side) {
             return None;
@@ -934,8 +840,6 @@ impl Encounters {
         }
     }
 
-    /// A group's fields (`group_fields`), with the loot sources for the change words. `open` is
-    /// the encounter being edited, for its own groups.
     pub(super) fn group_fields_at(
         &self,
         at: GroupAt,
@@ -957,7 +861,6 @@ impl Encounters {
             (Some(_), Some(name)) => name,
             (Some(_), None) => MISSING_ENCOUNTER.to_owned(),
         };
-        // In an encounter's editor, belonging to it goes without saying.
         let own = current.is_some() && current == open.as_ref().map(|(id, _)| *id);
         let unread =
             splat::content::list_formats::unread_group_members(&draft.source, &draft.flags);
@@ -1037,8 +940,6 @@ impl Encounters {
         })
     }
 
-    /// Route edits by the draft that drew the note. A group's place in the list
-    /// can change before the input arrives.
     pub fn edit_notes<T>(
         &mut self,
         owner: Uuid,
@@ -1059,8 +960,6 @@ impl Encounters {
         Some(answer)
     }
 
-    /// Removing a file made from the picker also takes back its link in the draft.
-    /// After an explicit Save the link would stay on disk if the DM discarded that edit.
     pub fn check_note_link(
         &self,
         id: Uuid,
@@ -1103,14 +1002,12 @@ impl Encounters {
         Ok(())
     }
 
-    /// Change a group draft: the group editor's, or one of the open encounter's own.
     pub fn edit_group_at(&mut self, at: GroupAt, edit: impl FnOnce(&mut GroupEdit<'_>)) {
         if let Some(draft) = at.draft_mut(&mut self.group_draft, &mut self.draft) {
             edit(&mut GroupEdit(draft));
         }
     }
 
-    /// A member's change from its row, in any group draft.
     pub fn member_act(&mut self, target: MemberTarget, act: MemberAct<'_>) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -1160,7 +1057,6 @@ impl Encounters {
                 group.setup.members.insert(index + 1, member);
             }
             MemberAct::Remove => {
-                // Only the removed member's own form closes: a form is keyed by its member.
                 if self.expanded.as_deref()
                     == Some(member_key(&group.setup.members[index]).as_str())
                 {
@@ -1179,7 +1075,6 @@ impl Encounters {
         group.touch();
     }
 
-    /// A member's Edit (or `Replace…`): its form opens, or closes when open.
     pub fn toggle_member(&mut self, target: MemberTarget) {
         let Some((_, member)) = target.resolve(self) else {
             return;
@@ -1188,7 +1083,6 @@ impl Encounters {
         self.toggle_row(&key);
     }
 
-    /// The Changes form of a roster row or a member, when it has a creature.
     pub fn changes_form(&self, of: &ChangesOf) -> Option<ChangesForm> {
         let snapshot = self.snapshot.as_ref()?;
         match of {
@@ -1225,7 +1119,6 @@ impl Encounters {
         }
     }
 
-    /// One edit of a Changes form. A member's change is an edit of its group.
     pub fn edit_changes(&mut self, of: &ChangesOf, edit: ChangeEdit) {
         if self.snapshot.is_none() {
             return;
@@ -1251,13 +1144,10 @@ impl Encounters {
         }
     }
 
-    /// `Done` on a Changes form, or a replacement: no form stays open.
     pub fn close_form(&mut self) {
         self.expanded = None;
     }
 
-    /// `Use` in a missing member's replacement picker: the member takes `creature`, with a
-    /// result whose Undo gives its creature back.
     pub fn replace_member(&mut self, target: MemberTarget, creature: Uuid) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -1285,7 +1175,6 @@ impl Encounters {
     }
 }
 
-/// One member's row (`members`), as data.
 #[allow(clippy::too_many_arguments)]
 fn member_row(
     draft: &GroupDraft,
@@ -1305,7 +1194,6 @@ fn member_row(
         parsed.as_ref().map_err(String::as_str),
     );
     let entry = assessed.entry();
-    // Keep the full assessment for the fault, even when some changes can be shown.
     let partial = match (&parsed, entry) {
         (Err(_), Some(_)) => split_unfinished(&member.overrides).ok(),
         _ => None,
@@ -1395,7 +1283,6 @@ fn member_row(
             &override_error(error),
         ))
     });
-    // The changes that caused it, under the fault (`show_change_fault`).
     let change_rows = entry
         .zip(overrides)
         .filter(|_| change_fault.is_some())
@@ -1440,38 +1327,29 @@ fn member_row(
     }
 }
 
-/// One of the open encounter's own groups (`of_encounter`), as data.
 pub struct GroupCard {
     pub index: usize,
     pub path: String,
     pub name: String,
-    /// What the search adds to now.
     pub adding: bool,
     pub fields: GroupFields,
-    /// Its name field asked for the keyboard (a group just made); asking ends it.
     pub focus: bool,
 }
 
-/// The open encounter's groups (`of_encounter`).
 pub struct OwnedGroups {
-    /// The first `count` groups belong here. The rest move on Save and stay editable until then.
     pub count: usize,
     pub cards: Vec<GroupCard>,
 }
 
-/// A press on one of the encounter's own groups.
 #[derive(Clone, Debug)]
 pub enum OwnedAct {
-    /// `Add here`, or `Adding here` to stop.
     AddHere,
-    /// The card's picker, Move to, or Make available to any encounter.
     Move(Option<Uuid>),
     Delete,
     Name(String),
 }
 
 impl Encounters {
-    /// The open encounter's own groups, once they are read.
     pub fn owned_groups(&mut self, ctx: &StateContext) -> Option<OwnedGroups> {
         let sources = crate::loot_editor::sources(ctx);
         let draft = self.draft.as_ref()?;
@@ -1504,8 +1382,6 @@ impl Encounters {
         Some(OwnedGroups { count, cards })
     }
 
-    /// A pending reward or effect is already work on its copy. Only a group
-    /// leaving the editor needs to wait for that work before Save.
     pub fn guard_group_choices(&mut self, pending: impl Fn(&str) -> bool) {
         let Some(draft) = &mut self.draft else { return };
         draft.pending_move = None;
@@ -1540,7 +1416,6 @@ impl Encounters {
         }
     }
 
-    /// A press on one of the encounter's own groups (`of_encounter`).
     pub fn owned_act(&mut self, index: usize, act: OwnedAct) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -1603,8 +1478,6 @@ impl Encounters {
         }
     }
 
-    /// `New group for this encounter`: a group that takes what the search adds, and whose name
-    /// takes the keyboard.
     pub fn new_owned_group(&mut self) {
         self.start_owned_group(None);
     }
