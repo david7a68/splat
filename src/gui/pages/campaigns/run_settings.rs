@@ -170,6 +170,7 @@ pub(crate) fn render(
         None,
         weigh,
     ));
+    // The one next step, as the Trackers empty state says it (`house_rule_step`).
     if crate::trackers::view::house_rule_step(Some(form.house_rules.len()))
         == crate::trackers::view::HouseRuleStep::MakeNote
     {
