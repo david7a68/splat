@@ -270,7 +270,7 @@ fn target_as<E: ParentElement>(
     role: Option<gpui::Role>,
 ) -> E {
     #[cfg(test)]
-    let element = element.child(probe::Mark::Target(name.into(), role));
+    let element = element.child(probe::target(name.into(), role));
     element
 }
 
@@ -289,12 +289,12 @@ pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
 
 #[cfg(test)]
 pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
-    element.child(probe::Mark::Text(words.to_owned().into()))
+    element.child(probe::text(words.to_owned().into()))
 }
 
 #[cfg(test)]
 pub(crate) fn covered<E: ParentElement>(element: E) -> E {
-    element.child(probe::Mark::Cover)
+    element.child(probe::cover())
 }
 
 pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
@@ -344,7 +344,7 @@ pub(crate) mod probe {
             moves.set(moves.get() + 1);
             moves.get()
         });
-        MOST_MOVES.with(|most| most.set(most.get().max(moves)));
+        MOST_MOVES.set(MOST_MOVES.get().max(moves));
     }
 
     pub(crate) fn most_scroll_moves() -> usize {
@@ -352,8 +352,8 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn note_reveal() {
-        REVEALS.with(|count| count.set(count.get() + 1));
-        ALL_REVEALS.with(|count| count.set(count.get() + 1));
+        REVEALS.set(REVEALS.get() + 1);
+        ALL_REVEALS.set(ALL_REVEALS.get() + 1);
     }
 
     pub(crate) fn reveals() -> (usize, usize) {
@@ -364,11 +364,11 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn note_focused(bounds: Bounds<Pixels>, view: Bounds<Pixels>) {
-        FOCUSED.with(|focused| focused.set(Some((bounds, view))));
+        FOCUSED.set(Some((bounds, view)));
     }
 
     pub(crate) fn focused() -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-        FOCUSED.with(std::cell::Cell::get)
+        FOCUSED.get()
     }
 
     pub(crate) fn window() -> u64 {
@@ -379,96 +379,48 @@ pub(crate) mod probe {
         })
     }
 
-    pub(super) enum Mark {
-        Target(SharedString, Option<gpui::Role>),
-        Text(SharedString),
-        Cover,
+    fn record(
+        name: SharedString,
+        role: Option<gpui::Role>,
+        bounds: Bounds<Pixels>,
+        window: &mut gpui::Window,
+        text: bool,
+    ) {
+        let mask = window.content_mask().bounds;
+        let (bounds, view, store) = if text {
+            let seen = bounds.intersect(&mask);
+            if seen.is_empty() {
+                return;
+            }
+            (seen, seen, &PAINTED)
+        } else {
+            (bounds, mask, &TARGETS)
+        };
+        window.with_global_id("splat-probe".into(), |path, _| {
+            store.with_borrow_mut(|parts| {
+                parts.push(Target {
+                    name,
+                    role,
+                    bounds,
+                    view,
+                    path: path.clone(),
+                })
+            });
+        });
     }
 
-    impl gpui::Element for Mark {
-        type RequestLayoutState = ();
-        type PrepaintState = ();
+    pub(super) fn target(name: SharedString, role: Option<gpui::Role>) -> gpui::Canvas<()> {
+        super::on_prepaint(move |bounds, window, _| record(name, role, bounds, window, false))
+    }
 
-        fn id(&self) -> Option<gpui::ElementId> {
-            Some("splat-probe".into())
-        }
-        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-            None
-        }
+    pub(super) fn text(words: SharedString) -> gpui::Canvas<()> {
+        super::on_paint(move |bounds, window, _| record(words, None, bounds, window, true))
+    }
 
-        fn request_layout(
-            &mut self,
-            _: Option<&gpui::GlobalElementId>,
-            _: Option<&gpui::InspectorElementId>,
-            window: &mut gpui::Window,
-            cx: &mut gpui::App,
-        ) -> (gpui::LayoutId, ()) {
-            let mut style = gpui::Style {
-                position: gpui::Position::Absolute,
-                ..Default::default()
-            };
-            style.inset.top = gpui::px(0.).into();
-            style.inset.left = gpui::px(0.).into();
-            style.size.width = gpui::relative(1.).into();
-            style.size.height = gpui::relative(1.).into();
-            (window.request_layout(style, [], cx), ())
-        }
-
-        fn prepaint(
-            &mut self,
-            id: Option<&gpui::GlobalElementId>,
-            _: Option<&gpui::InspectorElementId>,
-            bounds: Bounds<Pixels>,
-            _: &mut (),
-            window: &mut gpui::Window,
-            _: &mut gpui::App,
-        ) {
-            if let Self::Target(name, role) = self {
-                let view = window.content_mask().bounds;
-                TARGETS.with_borrow_mut(|targets| {
-                    targets.push(Target {
-                        role: *role,
-                        path: id.unwrap().clone(),
-                        name: name.clone(),
-                        bounds,
-                        view,
-                    })
-                });
-            }
-        }
-
-        fn paint(
-            &mut self,
-            id: Option<&gpui::GlobalElementId>,
-            _: Option<&gpui::InspectorElementId>,
-            bounds: Bounds<Pixels>,
-            _: &mut (),
-            _: &mut (),
-            window: &mut gpui::Window,
-            _: &mut gpui::App,
-        ) {
-            match self {
-                Self::Target(..) => (),
-                Self::Text(words) => {
-                    let seen = bounds.intersect(&window.content_mask().bounds);
-                    if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
-                        PAINTED.with_borrow_mut(|painted| {
-                            painted.push(Target {
-                                name: words.clone(),
-                                path: id.unwrap().clone(),
-                                role: None,
-                                bounds: seen,
-                                view: seen,
-                            })
-                        });
-                    }
-                }
-                // A cover hides only earlier text. Leave later text alone.
-                Self::Cover => PAINTED.with_borrow_mut(|painted| {
-                    painted.retain(|part| !bounds.intersects(&part.bounds))
-                }),
-            }
-        }
+    pub(super) fn cover() -> gpui::Canvas<()> {
+        super::on_paint(|bounds, _, _| {
+            PAINTED.with_borrow_mut(|parts| parts.retain(|part| !bounds.intersects(&part.bounds)))
+        })
     }
 
     pub(crate) fn texts() -> Vec<(String, Bounds<Pixels>)> {
@@ -499,7 +451,7 @@ pub(crate) mod probe {
         })
     }
 
-    #[derive(PartialEq)]
+    #[derive(PartialEq, Debug)]
     struct Target {
         role: Option<gpui::Role>,
         path: gpui::GlobalElementId,
@@ -530,10 +482,10 @@ pub(crate) mod probe {
         PAINTED.with(|now| LAST_PAINTED.with(|last| now.swap(last)));
         TARGETS.with_borrow_mut(Vec::clear);
         PAINTED.with_borrow_mut(Vec::clear);
-        FOCUSED.with(|focused| focused.set(None));
-        REVEALS.with(|count| count.set(0));
-        MOVES.with(|moves| moves.set(0));
-        DRAWN.with(|drawn| drawn.set(Some(window)));
+        FOCUSED.set(None);
+        REVEALS.set(0);
+        MOVES.set(0);
+        DRAWN.set(Some(window));
     }
 
     pub(crate) fn drawn() -> Option<u64> {
@@ -585,9 +537,8 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {
-        TARGETS.with(|targets| {
+        TARGETS.with_borrow(|targets| {
             targets
-                .borrow()
                 .iter()
                 .filter(|target| target.name.as_ref() == name)
                 .map(|target| target.bounds)
@@ -602,9 +553,8 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn names() -> Vec<String> {
-        TARGETS.with(|targets| {
+        TARGETS.with_borrow(|targets| {
             targets
-                .borrow()
                 .iter()
                 .map(|target| target.name.to_string())
                 .collect()

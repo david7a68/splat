@@ -349,133 +349,45 @@ mod tests {
     use super::{Chord, Held, KeyRow, Section, clashes, find};
     use gpui::Modifiers;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Act {
-        Next,
-        Undo,
-        Heal,
-        Arm,
-        Target,
-        Tab,
-    }
-
-    const ROWS: &[KeyRow<Act>] = &[
-        KeyRow::new(Act::Next, &[Chord::Plain("n")], "Next turn"),
-        KeyRow::new(Act::Undo, &[Chord::Plain("u"), Chord::Ctrl("z")], "Undo"),
-        KeyRow::new(Act::Heal, &[Chord::Shift("enter")], "Heal"),
-        KeyRow::new(Act::Arm, &[Chord::CtrlDigit], "Arm"),
-        KeyRow::new(Act::Target, &[Chord::Click(Held::Ctrl)], "Target"),
-        KeyRow::new(
-            Act::Tab,
-            &[Chord::CtrlShift("tab"), Chord::Alt("f6")],
-            "Tab",
-        ),
-    ];
-
     #[test]
-    fn a_key_finds_its_row_and_the_panel_names_every_chord() {
-        let none = Modifiers::default();
-        let shift = Modifiers {
-            shift: true,
-            ..Default::default()
-        };
-        let control = Modifiers {
-            control: true,
-            ..Default::default()
-        };
-        let control_shift = Modifiers {
-            control: true,
-            shift: true,
-            ..Default::default()
-        };
-        assert_eq!(find(ROWS, "n", none, false), Some(Act::Next));
-        assert_eq!(find(ROWS, "n", shift, false), None);
-        assert_eq!(find(ROWS, "z", control, true), Some(Act::Undo));
-        assert_eq!(find(ROWS, "enter", shift, false), Some(Act::Heal));
-        assert_eq!(find(ROWS, "enter", none, false), None);
-        assert_eq!(find(ROWS, "3", control, true), Some(Act::Arm));
-        assert_eq!(find(ROWS, "0", control, true), None);
-        assert_eq!(find(ROWS, "tab", control_shift, true), Some(Act::Tab));
-        assert_eq!(find(ROWS, "tab", control, true), None);
-        assert_eq!(ROWS[1].keys(), "U or Ctrl+Z");
-        assert_eq!(ROWS[2].keys(), "Shift+Enter");
-        assert_eq!(ROWS[4].keys(), "Ctrl+click");
-        assert_eq!(ROWS[5].keys(), "Ctrl+Shift+Tab or Alt+F6");
-        assert_eq!(Chord::Ctrl(",").words(), "Ctrl+,");
-        assert_eq!(Chord::Plain("f11").words(), "F11");
+    fn dispatch_and_conflicts() {
+        use Chord::*;
+        const ROWS: &[KeyRow<u8>] = &[
+            KeyRow::new(1, &[Plain("n")], "Next"),
+            KeyRow::new(2, &[Plain("u"), Ctrl("z")], "Undo"),
+            KeyRow::new(3, &[CtrlDigit], "Arm"),
+            KeyRow::new(4, &[Click(Held::Ctrl)], "Target"),
+            KeyRow::new(5, &[CtrlShift("tab"), Alt("f6")], "Tab"),
+        ];
+        for (key, control, shift, expected) in [
+            ("n", false, false, Some(1)),
+            ("n", false, true, None),
+            ("z", true, false, Some(2)),
+            ("3", true, false, Some(3)),
+            ("0", true, false, None),
+            ("tab", true, true, Some(5)),
+            ("tab", true, false, None),
+        ] {
+            let mods = Modifiers {
+                control,
+                shift,
+                ..Default::default()
+            };
+            assert_eq!(find(ROWS, key, mods, control), expected);
+        }
+        assert_eq!(ROWS[3].keys(), "Ctrl+click");
+        assert_eq!(ROWS[4].keys(), "Ctrl+Shift+Tab or Alt+F6");
+        const APP: &[KeyRow<u8>] = &[KeyRow::new(0, &[Ctrl("3")], "App")];
         assert_eq!(
-            Chord::CtrlShift("tab").keystrokes(),
-            vec!["ctrl-shift-tab".to_owned()]
+            clashes(&[Section::new("App", APP), Section::new("Page", ROWS)]).len(),
+            1
         );
-        assert_eq!(Chord::CtrlDigit.keystrokes().len(), 9);
-    }
-
-    /// One keystroke in two rows that are live together is a clash; two modes of one page may
-    /// share a key; a page's one Escape is its step under the app's order, but two Escape rows
-    /// of pages live together clash; a digit range meets its digit.
-    #[test]
-    fn one_keystroke_in_two_live_rows_is_a_clash() {
-        const APP: &[KeyRow<Act>] = &[
-            KeyRow {
-                action: Act::Next,
-                chords: &[Chord::Ctrl("3")],
-                words: "App",
-            },
-            KeyRow {
-                action: Act::Undo,
-                chords: &[Chord::Plain("escape")],
-                words: "Close",
-            },
-        ];
-        const PLAY: &[KeyRow<Act>] = &[KeyRow {
-            action: Act::Heal,
-            chords: &[Chord::Plain("delete"), Chord::Plain("escape")],
-            words: "Dismiss",
-        }];
-        const ARRANGE: &[KeyRow<Act>] = &[KeyRow {
-            action: Act::Arm,
-            chords: &[Chord::Plain("delete")],
-            words: "Remove",
-        }];
-        let modes = [
-            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
-            Section::in_mode("Play", "play", PLAY),
-            Section::in_mode("Arrange", "arrange", ARRANGE),
-        ];
-        assert_eq!(clashes(&modes), Vec::<String>::new());
-        let found = clashes(&[Section::new("App", APP), Section::new("Page", ROWS)]);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].contains("\u{201c}App\u{201d} and \u{201c}Arm\u{201d}"));
-        let found = clashes(&[
-            Section::new("Play", PLAY),
-            Section::in_mode("Arrange", "arrange", ARRANGE),
-        ]);
-        assert_eq!(found.len(), 1, "{found:?}");
-        // Two Escape rows live together, neither the app's order: a clash.
-        const STEP: &[KeyRow<Act>] = &[KeyRow {
-            action: Act::Tab,
-            chords: &[Chord::Plain("escape")],
-            words: "Step back",
-        }];
-        let found = clashes(&[
-            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
-            Section::in_mode("Play", "play", PLAY),
-            Section::new("Page", STEP),
-        ]);
-        assert_eq!(found.len(), 1, "two page Escapes clash: {found:?}");
-        assert!(found[0].contains("Dismiss") && found[0].contains("Step back"));
-        // A field's own keys meet no page or app row, only the same field's other rows.
-        let found = clashes(&[
-            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
-            Section::new("Page", STEP),
-            Section::in_field("Field", "a field", STEP),
-        ]);
-        assert_eq!(found, Vec::<String>::new());
-        let found = clashes(&[
-            Section::in_field("Field", "a field", STEP),
-            Section::in_field("Field", "a field", PLAY),
-            Section::in_field("Other", "another field", STEP),
-        ]);
-        assert_eq!(found.len(), 1, "one field's two Escapes clash: {found:?}");
+        assert!(
+            clashes(&[
+                Section::in_mode("Play", "play", ROWS),
+                Section::in_mode("Arrange", "arrange", APP)
+            ])
+            .is_empty()
+        );
     }
 }

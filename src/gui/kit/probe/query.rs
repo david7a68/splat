@@ -1,5 +1,3 @@
-//! A name locates a control only if it identifies one part. An element's GPUI path
-//! includes the keyed row and pane, even when their children paint in another order.
 use super::{PAINTED, TARGETS, Target};
 use gpui::{Bounds, ElementId, Pixels, Role};
 
@@ -41,10 +39,7 @@ impl<'a> Query<'a> {
         child: impl Into<gpui::SharedString>,
         name: &'a str,
     ) -> Self {
-        Self::under(
-            ElementId::NamedChild(std::sync::Arc::new(parent.into()), child.into()),
-            name,
-        )
+        Self::under((parent.into(), child), name)
     }
 
     pub(crate) fn role(mut self, role: Role) -> Self {
@@ -55,7 +50,6 @@ impl<'a> Query<'a> {
     fn includes(&self, part: &Target) -> bool {
         self.role.is_none_or(|role| part.role == Some(role))
             && self.under.as_ref().is_none_or(|key| {
-                // The last id belongs to the probe itself.
                 part.path[..part.path.len() - 1].iter().any(|id| {
                     let mut ancestor = id;
                     while let ElementId::NamedChild(parent, _) = ancestor {
@@ -83,11 +77,10 @@ impl<'a> Query<'a> {
             self.includes(part) && part.name.as_ref() == self.name
         })
         .unwrap_or_else(|| {
-            let same_name = parts.iter().filter(|part| part.name.as_ref() == self.name);
-            let mut candidates = describe(same_name);
-            if candidates.is_empty() {
-                candidates = describe(parts.iter());
-            }
+            let candidates: Vec<_> = parts
+                .iter()
+                .filter(|part| part.name.as_ref() == self.name)
+                .collect();
             panic!("{reason}. No match for {self:?}. Candidates: {candidates:#?}")
         })
     }
@@ -108,17 +101,6 @@ impl<'a> Query<'a> {
     }
 }
 
-fn describe<'a>(parts: impl Iterator<Item = &'a Target>) -> Vec<String> {
-    parts
-        .map(|part| {
-            format!(
-                "{:?} {:?} at {} {:?}",
-                part.name, part.role, part.path, part.bounds
-            )
-        })
-        .collect()
-}
-
 pub(super) fn unique(
     parts: &[Target],
     mut matches: impl FnMut(&Target) -> bool,
@@ -126,8 +108,7 @@ pub(super) fn unique(
     let mut found = parts.iter().filter(|part| matches(part));
     let first = found.next()?;
     if let Some(second) = found.next() {
-        let candidates = describe([first, second].into_iter().chain(found));
-        panic!("Ambiguous match. Candidates: {candidates:#?}");
+        panic!("Ambiguous match. {first:?} and {second:?}");
     }
     Some(first)
 }

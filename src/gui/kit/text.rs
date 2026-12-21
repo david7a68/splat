@@ -26,7 +26,7 @@ pub fn as_written(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div 
     let words = words.into();
     let element = div().ty(ty).text_color(color);
     #[cfg(test)]
-    let element = element.child(super::probe::Mark::Text(words.clone()));
+    let element = element.child(super::probe::text(words.clone()));
     element.child(super::markdown::select::label(words))
 }
 
@@ -39,7 +39,7 @@ pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[St
     let marks = crate::matching::marks(&words, terms);
     let element = div().ty(ty).text_color(color).truncate();
     #[cfg(test)]
-    let element = element.child(super::probe::Mark::Text(words.clone()));
+    let element = element.child(super::probe::text(words.clone()));
     element
         .child(gpui::StyledText::new(words).with_highlights(marks.into_iter().map(|at| (at, mark))))
 }

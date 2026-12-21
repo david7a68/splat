@@ -3,7 +3,7 @@ use crate::gui::kit::{v_flex, wrapping_row};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
 };
-use theme::{L, S, Type};
+use theme::{L, S};
 
 mod layouts;
 mod native;
@@ -70,8 +70,6 @@ pub(crate) struct Gallery {
 
 #[cfg(test)]
 thread_local! {
-
-
     pub(crate) static FIGHT_ROWS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FIGHT_FINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -267,7 +265,6 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
 }
 
 #[cfg(test)]
-
 pub(crate) fn ford() -> Option<tempfile::TempDir> {
     let folder = tempfile::tempdir().ok()?;
     let mut map = image::RgbImage::from_fn(3200, 1800, |x, y| {
@@ -469,6 +466,24 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let fields = fields.child(fights).child(rematch);
     let choices = row()
         .child(
+            kit::MenuButton::new(
+                "g-menu",
+                kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
+            )
+            .item(
+                kit::MenuItem::new("Rename")
+                    .icon(icons::EDIT)
+                    .key("F2")
+                    .on_click(cx.listener(press("Rename"))),
+            )
+            .item(kit::key_list::move_at_edge(true, true))
+            .item(
+                kit::MenuItem::new("Remove")
+                    .removal()
+                    .on_click(cx.listener(press("Remove"))),
+            ),
+        )
+        .child(
             kit::tabs::scope(div(), "g-tabs").child(
                 kit::Segmented::new(
                     "g-tabs",
@@ -496,24 +511,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     gallery.sync = !gallery.sync;
                 },
             )),
-        )
-        .child(
-            kit::MenuButton::new(
-                "g-menu",
-                kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
-            )
-            .item(
-                kit::MenuItem::new("Rename")
-                    .icon(icons::EDIT)
-                    .key("F2")
-                    .on_click(cx.listener(press("Rename"))),
-            )
-            .item(kit::key_list::move_at_edge(true, true))
-            .item(
-                kit::MenuItem::new("Remove")
-                    .removal()
-                    .on_click(cx.listener(press("Remove"))),
-            ),
         )
         .child(
             kit::MenuButton::new(
@@ -554,24 +551,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .on_click(kit::clicked(cx, show("Keep running"))),
             ),
         )
-        .child(kit::Message::new(
-            kit::Tone::Error,
-            "The timeline could not be read.",
-        ))
-        .child(
-            kit::Message::new(kit::Tone::Info, "Sync is off.")
-                .small()
-                .dismiss(
-                    kit::IconButton::new("g-dismiss", icons::CLOSE, "Dismiss this message")
-                        .on_click(kit::clicked(cx, show("Dismiss this message"))),
-                ),
-        )
-        .child(
-            row()
-                .child(kit::secondary_text("HP"))
-                .child(kit::hp::readout(Some(30), Some(30), Type::Small))
-                .child(kit::hp::readout(Some(12), Some(30), Type::Small)),
-        )
         .child(
             div().w(px(320.0)).child(
                 kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
@@ -596,10 +575,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::QuietSection::new("g-more-controls", "About this example")
                 .child(kit::help("Changes stay in memory.")),
         )
-        .child(kit::markdown(
-            "g-example",
-            "## Ash Exposure\\n\\n- On a failure, take one level of exhaustion.",
-        ))
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx));
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()

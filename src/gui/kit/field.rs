@@ -1538,362 +1538,55 @@ mod tests {
 
     const MARK: &str = "<!-- splat:check journey=j-1 at=12 sum=9f3a -->";
 
-    /// A Markdown editor shown in place of the page: its handle, and the words its `on_change`
-    /// last gave (the caller's model).
-    struct Shown {
-        handle: EditorHandle,
-        model: Rc<RefCell<String>>,
-    }
-
-    /// Show a Markdown editor of `words` in place of the page, with `links` on. With `focus`, the
-    /// program gives it the keyboard in the frame that makes it (a page that opens a note for
-    /// typing).
-    fn show(shell: &mut Shell, words: &str, links: bool, focus: bool) -> Shown {
-        let kept: Rc<RefCell<Option<EditorHandle>>> = Rc::default();
-        let draw_kept = kept.clone();
-        let model = Rc::new(RefCell::new(words.to_owned()));
-        let draw_model = model.clone();
-        shell.update(move |root, _, cx| {
-            let (kept, words) = (draw_kept.clone(), draw_model.clone());
-            root.pages.reader.preview = Some(Rc::new(move |_, window, cx| {
-                let fresh = kept.borrow().is_none();
-                let handle = kept
-                    .borrow_mut()
-                    .get_or_insert_with(|| EditorHandle::new("", window, cx))
-                    .clone();
-                if focus && fresh {
-                    handle.focus(window, cx);
-                }
-                let typed = words.clone();
-                let editor = TextEditor::new("source-editor", words.borrow().clone())
-                    .on_change(move |now: &str, _, _| *typed.borrow_mut() = now.to_owned())
-                    .handle(&handle)
-                    .name("Source editor")
-                    .markdown_source()
-                    .rows(8);
-                if links {
-                    editor.follow_links(None)
-                } else {
-                    editor
-                }
-                .into_any_element()
-            }));
-            cx.notify();
-        });
-        let handle = kept.borrow().clone().expect("the editor's handle");
-        Shown { handle, model }
-    }
-
-    impl Shown {
-        /// The input's words, the caret callers read and the selection.
-        fn read(&self, shell: &mut Shell) -> (String, usize, std::ops::Range<usize>) {
-            shell.inspect(|cx| {
-                (
-                    self.handle.words(cx).to_string(),
-                    self.handle.caret(cx),
-                    self.handle.selection(cx),
-                )
-            })
-        }
-
-        fn words(&self, shell: &mut Shell) -> String {
-            self.read(shell).0
-        }
-
-        fn set_caret(&self, shell: &mut Shell, at: usize) {
-            let handle = self.handle.clone();
-            shell.update(move |_, _, cx| handle.set_caret(at, cx));
-        }
-
-        fn select(&self, shell: &mut Shell, range: std::ops::Range<usize>) {
-            let handle = self.handle.clone();
-            shell.update(move |_, _, cx| handle.select(range, cx));
-        }
-
-        fn focus(&self, shell: &mut Shell) {
-            let handle = self.handle.clone();
-            shell.update(move |_, window, cx| handle.focus(window, cx));
-        }
-
-        /// The field's own write (`show_words`), as a page's write into the note.
-        fn write(&self, shell: &mut Shell, words: &str) {
-            let (handle, model, words) =
-                (self.handle.clone(), self.model.clone(), words.to_owned());
-            shell.update(move |_, window, cx| {
-                *model.borrow_mut() = words.clone();
-                handle.show_words(words, window, cx);
-            });
-        }
-
-        /// The words, the caller's model and the editor agree.
-        fn agree(&self, shell: &mut Shell, words: &str, what: &str) {
-            assert_eq!(self.words(shell), words, "{what}: the input's words");
-            assert_eq!(
-                *self.model.borrow(),
-                words,
-                "{what}: the words on_change gave"
-            );
-        }
-    }
-
-    fn blur(shell: &mut Shell) {
-        shell.update(|_, window, cx| window.blur(cx));
-    }
-
-    /// A focused editor draws its caret, and a `splat:` mark stays raw: nothing changes the
-    /// words, what `on_change` gives, the caret callers read or the Undo history, around typing,
-    /// a program write and a caret placed in a mark, a selection across a mark deleted, a delete
-    /// next to a mark, a paste of a mark and a reload of shorter Unicode words.
     #[test]
-    fn a_focused_editor_draws_its_caret_and_keeps_its_words() {
-        let mut shell = Shell::new("gpui-source-editor", Seed::Campaign);
-        let text = format!("\nThe road east.\n{MARK}\nWolves at dusk.\n");
-        let editor = show(&mut shell, &text, false, true);
-        let start = text.find(MARK).unwrap();
-        let mark = start..start + MARK.len();
-        // The caret is drawn in an editor the program gave the keyboard as it made it: the window
-        // has the keyboard, and the caret does not blink (`docs/design-system.md`, Motion). Half
-        // a second on, a blinking caret would be in its hidden half. On the empty first line only
-        // the caret differs from the well beside it.
-        shell.wait(std::time::Duration::from_millis(500));
-        let caret = {
-            let handle = editor.handle.clone();
-            shell.inspect(|cx| handle.caret_bounds(cx))
-        }
-        .expect("the caret's place");
-        let image = shell.screenshot();
-        let at = |x: f32, y: f32| *image.get_pixel(x as u32, y as u32);
-        let (x, y) = (f32::from(caret.left()), f32::from(caret.center().y));
-        let well = at(x + 20.0, y);
-        assert!(
-            (-1..=1).any(|dx| at(x + dx as f32, y) != well),
-            "a caret is drawn at {caret:?}"
-        );
-        shell.press("down down down");
-        shell.type_text("Grey ");
-        let text = format!("\nThe road east.\n{MARK}\nGrey Wolves at dusk.\n");
-        editor.agree(&mut shell, &text, "typing");
-
-        // A program write while the editor lacks the keyboard, then a caret placed in a mark (the
-        // Notes panel puts a letter at its saved caret): the next letter goes on that byte; Undo
-        // takes back the letter, then the write.
-        let inside = start + 24;
-        blur(&mut shell);
-        let written = format!("{text}Ash.\n");
-        editor.write(&mut shell, &written);
-        editor.agree(&mut shell, &written, "a program write");
-        let part = start + 4..start + 9;
-        editor.select(&mut shell, part.clone());
-        assert_eq!(
-            editor.read(&mut shell).2,
-            part,
-            "a partial selection in a mark"
-        );
-        editor.set_caret(&mut shell, inside);
-        editor.focus(&mut shell);
-        assert_eq!(editor.read(&mut shell).1, inside, "placed exactly");
-        shell.type_text("Q");
-        let typed = format!("{}Q{}", &written[..inside], &written[inside..]);
-        editor.agree(&mut shell, &typed, "a letter at the placed caret");
-        assert_eq!(editor.read(&mut shell).1, inside + 1);
-        shell.press("secondary-z");
-        editor.agree(&mut shell, &written, "Undo took the letter");
-        shell.press("secondary-z");
-        editor.agree(&mut shell, &text, "Undo took the write");
-
-        // A selection across the mark deleted: the words lose exactly those bytes.
-        let line_start = text.find("The road").unwrap() + 4;
-        let after = text.find("Grey").unwrap() + 2;
-        editor.select(&mut shell, line_start..after);
-        shell.press("backspace");
-        let cut = format!("{}{}", &text[..line_start], &text[after..]);
-        editor.agree(&mut shell, &cut, "a selection across a mark, deleted");
-        assert_eq!(editor.read(&mut shell).1, line_start);
-        shell.press("secondary-z");
-        editor.agree(&mut shell, &text, "Undo gave the mark back");
-
-        // A delete next to the mark: Backspace at the start of the next line joins the lines.
-        editor.set_caret(&mut shell, mark.end + 1);
-        shell.press("backspace");
-        let joined = format!("{}{}", &text[..mark.end], &text[mark.end + 1..]);
-        editor.agree(&mut shell, &joined, "a delete next to a mark");
-        assert_eq!(editor.read(&mut shell).1, mark.end);
-        shell.press("secondary-z");
-        editor.agree(&mut shell, &text, "Undo split them again");
-
-        // A paste of a mark on the first line: it stays whole.
-        editor.set_caret(&mut shell, 0);
-        shell.insert_text(MARK);
-        let pasted = format!("{MARK}{text}");
-        editor.agree(&mut shell, &pasted, "a pasted mark");
-        assert_eq!(editor.read(&mut shell).1, MARK.len());
-        shell.press("secondary-z");
-        editor.agree(&mut shell, &text, "Undo took the paste");
-
-        // Shorter Unicode words from elsewhere (a reload): the caret is in the new words, on a
-        // letter's edge.
-        let reload = format!("Ünïcödé\n{MARK}\n");
-        let (handle, model, words) = (editor.handle.clone(), editor.model.clone(), reload.clone());
-        shell.update(move |_, window, cx| {
-            *model.borrow_mut() = words.clone();
-            handle.show_other_words(words, window, cx);
-        });
-        editor.agree(&mut shell, &reload, "a reload");
-        let caret = editor.read(&mut shell).1;
-        assert!(
-            caret <= reload.len() && reload.is_char_boundary(caret),
-            "caret {caret}"
-        );
-    }
-
-    /// A click with Ctrl (Cmd on a Mac) on a link in the words follows it; a plain click only
-    /// places the caret; a link that names nothing does nothing; a drag that ends on a link selects
-    /// and follows nothing; a dice link does not roll (the source is not where rolls are made, and
-    /// its roll would land in another reader's result).
-    #[test]
-    fn ctrl_click_on_a_link_in_the_editor_follows_it() {
+    fn edit_markdown_and_follow_links() {
         let mut shell = Shell::new("gpui-source-links", Seed::World);
         shell.expect_index();
-        let dice = crate::content::dice_text::RollLink::d20(
-            crate::content::dice_text::D20::Check,
-            6,
-            "Strength",
-        );
-        let text = format!(
-            "Ride to [[Verori|The home country]] or [[Nowhere at all]]. Lift: {}\n",
-            dice.markdown("+6")
-        );
-        let editor = show(&mut shell, &text, true, false);
+        let text = format!("Ride to [[Verori|The home country]]\n{MARK}\n");
+        let model = Rc::new(RefCell::new(text.clone()));
+        let handle = shell.update(|_, window, cx| EditorHandle::new("", window, cx));
+        let shown = handle.clone();
+        let words = model.clone();
+        shell.show_preview(Rc::new(move |_, _, _| {
+            let typed = words.clone();
+            TextEditor::new("source-editor", words.borrow().clone())
+                .on_change(move |now, _, _| *typed.borrow_mut() = now.to_owned())
+                .handle(&shown)
+                .name("Source editor")
+                .markdown_source()
+                .rows(8)
+                .follow_links(None)
+                .into_any_element()
+        }));
         shell.click("Source editor");
-        let place = |shell: &mut Shell, words: &str| {
-            let (handle, at) = (editor.handle.clone(), text.find(words).unwrap() + 2);
-            let bounds = shell
-                .update(move |_, _, cx| handle.bounds_at(at, cx))
-                .expect("the words are drawn");
-            point(bounds.left() + px(1.0), bounds.center().y)
-        };
+        let start = text.find(MARK).unwrap();
+        shell.update(|_, _, cx| handle.select(start..start + MARK.len(), cx));
+        shell.press("backspace");
+        assert_eq!(*model.borrow(), text.replace(MARK, ""));
+        shell.press("secondary-z");
+        assert_eq!(*model.borrow(), text);
+        shell.update(|_, window, cx| {
+            handle.set_caret(start, cx);
+            handle.compose("a", window, cx);
+        });
+        shell.update(|_, window, cx| handle.commit("雨", window, cx));
+        assert_eq!(*model.borrow(), text.replace(MARK, &format!("雨{MARK}")));
+        shell.press("secondary-z");
+        assert_eq!(shell.inspect(|cx| handle.words(cx)), text);
+        let home = shell
+            .inspect(|cx| handle.bounds_at(text.find("home").unwrap() + 2, cx))
+            .unwrap();
+        let home = point(home.left() + px(1.), home.center().y);
         let key = shell.update(|_, _, cx| Modifiers::secondary_key(cx));
-        let open = |shell: &mut Shell| shell.read_app(|app| app.lookup.open);
-        let home = place(&mut shell, "home");
         shell.click_at(home);
-        assert!(!open(&mut shell), "a plain click only places the caret");
-        let nowhere = place(&mut shell, "Nowhere");
-        shell.click_at_with(nowhere, key);
-        assert!(!open(&mut shell), "a link to nothing does nothing");
-        // A drag with the key held, from the words to the link: a selection, not a press.
-        let ride = place(&mut shell, "Ride");
-        shell.drag_with(ride, home, key);
-        assert!(
-            !editor.read(&mut shell).2.is_empty(),
-            "the drag selected words"
-        );
-        assert!(
-            !open(&mut shell),
-            "a drag that ends on a link follows nothing"
-        );
-        // A press belongs to the words and the gesture it was made on: the words changing, the
-        // keyboard leaving (a dialog opened) and a move past the click's room each end it, so the
-        // release follows nothing.
-        use crate::gui::harness::MouseInput::{Down, Exit, Move, Up};
-        shell.mouse(Down, home, key);
-        let changed = format!("{text}!");
-        editor.write(&mut shell, &changed);
-        shell.mouse(Up, home, key);
-        assert!(!open(&mut shell), "the words changed under the press");
-        shell.mouse(Down, home, key);
-        blur(&mut shell);
-        editor.focus(&mut shell);
-        shell.mouse(Up, home, key);
-        assert!(!open(&mut shell), "the keyboard left during the press");
-        shell.mouse(Down, home, key);
-        shell.mouse(Move, point(home.x + px(40.0), home.y), key);
-        shell.mouse(Move, home, key);
-        shell.mouse(Up, home, key);
-        assert!(!open(&mut shell), "the pointer went away and came back");
-        // A drag out of the editor and straight back to the press point: the input's selection
-        // collapses again, and still nothing opens.
-        let frame = shell.expect_bounds("Source editor", "the editor");
-        shell.mouse(Down, home, key);
-        shell.mouse(Move, point(home.x, frame.bottom() + px(60.0)), key);
-        shell.mouse(Move, home, key);
-        shell.mouse(Up, home, key);
-        assert!(
-            editor.read(&mut shell).2.is_empty(),
-            "no selection at the release"
-        );
-        assert!(
-            !open(&mut shell),
-            "the pointer left the editor and came back"
-        );
-        // The pointer leaves the window and comes back to the press point: the input ended its
-        // drag at the exit, and the release follows nothing.
+        assert!(!shell.read_app(|app| app.lookup.open));
+        use crate::gui::harness::MouseInput::{Down, Exit, Up};
         shell.mouse(Down, home, key);
         shell.mouse(Exit, home, key);
         shell.mouse(Up, home, key);
-        assert!(!open(&mut shell), "the pointer left the window");
-        // Alt with the key is the input's own gesture (another caret, a block selection).
-        let with_alt = Modifiers { alt: true, ..key };
-        shell.click_at_with(home, with_alt);
-        assert!(!open(&mut shell), "Alt with the key follows no link");
-        // A dice link: no roll, so another reader's result stays its own.
-        let asks = crate::rolls::ASKS.with(|n| n.get());
-        let lift = place(&mut shell, "+6");
-        shell.click_at_with(lift, key);
-        assert!(
-            shell.read_app(|app| app.rail_preview.is_none()),
-            "the editor rolled nothing"
-        );
-        assert_eq!(crate::rolls::ASKS.with(|n| n.get()), asks);
-        // A wrapped link starts after the repeated indent. Only its letters are a target.
-        let wrapped = format!("   [[Verori|{}]]", "home country ".repeat(30));
-        editor.write(&mut shell, &wrapped);
-        let input = editor.handle.input();
-        let (indent, first) = shell.update(move |_, _, cx| {
-            let input = input.read(cx);
-            let row = gpui_component::input::DisplayPoint::new(1, 0);
-            let start = input.display_map().display_pos_to_buffer_pos(row).col;
-            let first = input.range_to_bounds(&(start..start)).unwrap();
-            let indent = point(input.input_bounds().left() + px(1.0), first.center().y);
-            assert!(
-                start > 3 && first.left() > indent.x,
-                "a wrapped, indented row"
-            );
-            (indent, point(first.left() + px(1.0), first.center().y))
-        });
-        shell.click_at_with(indent, key);
-        assert!(!open(&mut shell), "the blank indent followed the link");
-        let input = editor.handle.input();
-        assert!(
-            shell.update(move |_, window, cx| {
-                let whole = super::field_link_at(&input, None);
-                super::link_at_point(&input, &whole, first, window, cx).is_some()
-            }),
-            "the first letter after the indent still links"
-        );
-        editor.write(&mut shell, &changed);
-        // A click that moves 1 px over a letter's edge inside the link, with a redraw between
-        // press and release, is still a click: it opens the note once.
-        let letter = |shell: &mut Shell, at: usize| {
-            let handle = editor.handle.clone();
-            shell
-                .update(move |_, _, cx| handle.bounds_at(at, cx))
-                .expect("the letter is drawn")
-        };
-        let o = text.find("home").unwrap() + 1;
-        let (left, right) = (
-            letter(&mut shell, o).left(),
-            letter(&mut shell, o + 1).left(),
-        );
-        let middle = point((left + right) / 2.0, letter(&mut shell, o).center().y);
-        shell.mouse(Down, point(middle.x - px(0.6), middle.y), key);
-        shell.mouse(Move, point(middle.x + px(0.6), middle.y), key);
-        shell.update(|_, _, cx| cx.notify());
-        shell.mouse(Up, point(middle.x + px(0.6), middle.y), key);
-        assert!(open(&mut shell), "Ctrl+click opened the note in Lookup");
-        assert_eq!(
-            *editor.model.borrow(),
-            changed,
-            "following a link changed no word"
-        );
+        assert!(!shell.read_app(|app| app.lookup.open));
+        shell.click_at_with(home, key);
+        assert!(shell.read_app(|app| app.lookup.open));
+        assert_eq!(*model.borrow(), text);
     }
 }

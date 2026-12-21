@@ -18,7 +18,7 @@ impl Default for Samples {
             .map(|i| {
                 (
                     format!("Session {i}"),
-                    format!("## Session {i}\\n\\nMira found a **silver key**."),
+                    format!("## Session {i}\n\nMira found a **silver key**."),
                 )
             })
             .collect::<Vec<_>>();
