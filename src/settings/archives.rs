@@ -315,7 +315,7 @@ mod tests {
             std::os::unix::fs::symlink(root, root.join("Loop")).unwrap();
         }
         let preview = Preview::read(&campaign, 30, now).unwrap();
-        assert_eq!(preview.count(), 4, "only old archives from this campaign");
+        assert_eq!(preview.count(), 4);
         assert!(preview.faults.is_empty());
         let mut other = campaign.clone();
         other.id = uuid::Uuid::from_u128(2);
@@ -327,7 +327,7 @@ mod tests {
         fs::write(&edited, "new edit").unwrap();
         fs::remove_file(&gone).unwrap();
         let report = preview.delete(&campaign);
-        assert_eq!(report.deleted, 2, "{:?}", report.faults);
+        assert_eq!(report.deleted, 2);
         assert!(!item.exists() && !sheet.exists());
         assert_eq!(fs::read_to_string(edited).unwrap(), "new edit");
         assert_eq!(report.faults.len(), 2);
@@ -335,7 +335,7 @@ mod tests {
             assert!(report.faults.iter().any(|error| error.contains(name)));
         }
         for path in protected.into_iter().chain([boundary, recent, later]) {
-            assert_eq!(fs::read(&path).unwrap(), b"original", "{}", path.display());
+            assert_eq!(fs::read(&path).unwrap(), b"original");
         }
     }
 
@@ -368,14 +368,14 @@ mod tests {
         )
         .unwrap();
         set_test_trash(TestTrash::default());
-        assert_eq!(preview.count(), 2, "the preview includes both folders");
+        assert_eq!(preview.count(), 2);
         assert_eq!(preview.permanent, 0);
         let outside = data.path().join("Moved");
         fs::rename(&folder, &outside).unwrap();
         std::os::unix::fs::symlink(&outside, &folder).unwrap();
         let report = preview.delete(&campaign);
-        assert_eq!(report.deleted, 1, "{:?}", report.faults);
-        assert_eq!(report.trashed, 1, "count only files moved to Trash");
+        assert_eq!(report.deleted, 1);
+        assert_eq!(report.trashed, 1);
         assert_eq!(report.faults.len(), 1);
         assert_eq!(fs::read(outside.join(kept)).unwrap(), b"sheet");
         assert_eq!(

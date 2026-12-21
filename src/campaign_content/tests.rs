@@ -77,10 +77,7 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     content.edit_repair(stale.draft(), &repair);
     content.edit_repair(repair_key(&content, second).draft(), "unfinished");
     content.discard_repair(stale);
-    assert!(
-        content.acts.of(first).is_none(),
-        "an older Discard cannot drop new words"
-    );
+    assert!(content.acts.of(first).is_none());
     content.recover(&mut drafts);
     drafts.finish();
     let first_pass = drafts.writer()().unwrap();
@@ -89,8 +86,7 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     drafts.finish();
     assert_eq!(
         (drafts.changed(), drafts.writer()().unwrap()),
-        (false, first_pass),
-        "an idle package checkpoint keeps both drafts"
+        (false, first_pass)
     );
     drafts.restart();
     let outside = crate::library::note_text("Outside", "rule", None);
@@ -124,10 +120,7 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     reopened.discard_repair(repair_key(&reopened, first));
     reopened.discard_choices();
     reopened.recover(&mut drafts);
-    assert!(
-        !reopened.selections_changed(),
-        "an idle poll did not rearm the old draft"
-    );
+    assert!(!reopened.selections_changed());
     drafts.restart();
     let mut again = loaded_page(&active);
     again.recover(&mut drafts);

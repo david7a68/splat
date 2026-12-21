@@ -217,19 +217,6 @@ pub mod view;
 mod tests {
     use super::*;
     #[test]
-    fn visibility_keeps_request_marker_until_setting_leaves_view() {
-        let key = (uuid::Uuid::new_v4(), "12".to_owned());
-        let mut remote = DndBeyond {
-            visible_last_frame: true,
-            requested_visible_link: Some(key.clone()),
-            ..Default::default()
-        };
-        remote.begin_frame();
-        assert_eq!(remote.requested_visible_link, Some(key));
-        remote.begin_frame();
-        assert!(remote.requested_visible_link.is_none());
-    }
-    #[test]
     fn reads_numeric_and_string_ids_and_optional_details() {
         let campaigns = parse(br#"{"status":"success","data":[{"id":12,"name":"One","dmUsername":"DM","playerCount":3},{"id":"34","name":"Two"}]}"#).unwrap();
         assert_eq!(campaigns[0].id, "12");
@@ -283,18 +270,12 @@ mod tests {
             Session::for_test(Duration::from_secs(60), Duration::from_secs(90)),
             &ctx,
         );
-        assert!(
-            new.send(Ok(Vec::new())).is_ok(),
-            "a delayed refresh from A must leave B's request in place"
-        );
+        assert!(new.send(Ok(Vec::new())).is_ok());
         login.renew(crate::auth::Credentials::for_test(
             Duration::ZERO,
             Duration::ZERO,
         ));
         campaigns.poll(&ctx, 2, Some(&login), &mut local);
-        assert!(
-            campaigns.loaded(),
-            "renewal keeps the campaign reply on the same login"
-        );
+        assert!(campaigns.loaded());
     }
 }

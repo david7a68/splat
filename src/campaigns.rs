@@ -1351,7 +1351,7 @@ mod tests {
         campaigns.remember_campaign_document(&CampaignDocument::load(&campaign).unwrap());
         std::fs::remove_file(&path).unwrap();
         campaigns.reload_from_disk();
-        assert!(!path.exists(), "Reload must never recreate the manifest");
+        assert!(!path.exists());
         assert!(CampaignDocument::load(&campaign).is_err());
         assert!(format!("{:?}", campaigns.error).contains("Campaign.md is missing"));
         let (preview, action) = campaigns.campaign_write_preview(&campaign);
@@ -1364,10 +1364,7 @@ mod tests {
         );
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
-        assert!(
-            campaigns.write_campaign_again(&campaign).is_err(),
-            "an old press"
-        );
+        assert!(campaigns.write_campaign_again(&campaign).is_err());
         let write = campaigns.write_campaign_again(&missing).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         assert_eq!(campaigns.active_campaign().as_ref(), Some(&campaign));
@@ -1399,22 +1396,16 @@ mod tests {
             campaigns.set_form_name(&format!("{} draft", campaign.name));
         }
         campaigns.focus_add();
-        assert!(
-            campaigns.details_pending(),
-            "held edits still light the rail"
-        );
+        assert!(campaigns.details_pending());
         for campaign in &owners {
             assert_eq!(campaigns.details_action(campaign.id), "Resume details");
             campaigns.start_edit(campaign, false);
             assert_eq!(campaigns.fields.name, format!("{} draft", campaign.name));
             campaigns.set_form_path(&dir.path().to_string_lossy());
             campaigns.commit_form();
-            assert!(campaigns.error().is_some(), "a missing manifest stops Save");
+            assert!(campaigns.error().is_some());
             campaigns.cancel_form();
-            assert!(
-                campaigns.error().is_none(),
-                "the next form owns its own error"
-            );
+            assert!(campaigns.error().is_none());
         }
     }
     #[test]
@@ -1463,14 +1454,8 @@ mod tests {
             .restore_module(moved.clone(), Some(&package))
             .unwrap();
         assert_eq!(campaigns.modules(), std::slice::from_ref(&moved));
-        assert!(
-            campaigns.restore_module(package.clone(), None).is_err(),
-            "an old restore must not replace a newer registration"
-        );
-        assert!(
-            campaigns.unregister_module(&package).is_err(),
-            "an old removal must not take a newer registration"
-        );
+        assert!(campaigns.restore_module(package.clone(), None).is_err());
+        assert!(campaigns.unregister_module(&package).is_err());
         let mut overlapping = package;
         overlapping.path = folder;
         assert!(campaigns.restore_module(overlapping, Some(&moved)).is_err());

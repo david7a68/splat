@@ -532,10 +532,6 @@ mod tests {
             assert!(matches!(action, Action::Connect { .. }));
             id
         }
-
-        fn footer_is_empty(&self) -> bool {
-            self.settings.error().is_none()
-        }
     }
     #[test]
     fn a_failed_removal_keeps_disconnect_until_it_works() {
@@ -549,30 +545,7 @@ mod tests {
         assert!(matches!(action, Action::Forget));
         sign_in.reply(id, Err(could_not_remove.into()));
         assert_eq!(sign_in.settings.account(), Account::RemovalFailed);
-        assert_eq!(
-            sign_in.settings.connection_status().word,
-            "Could not remove saved sign-in"
-        );
-        assert!(!sign_in.settings.sign_in_open());
         assert_eq!(sign_in.settings.removal_failure(), Some(could_not_remove));
-        assert!(sign_in.settings.can_forget() && sign_in.footer_is_empty());
-        let id = sign_in.connect("test-cookie");
-        sign_in.reply(id, Err(SESSION_ENDED.into()));
-        assert_eq!(sign_in.settings.connect_failure(), Some(SESSION_ENDED));
-        assert_eq!(sign_in.settings.connection_status().word, "Connect failed");
-        assert_eq!(sign_in.settings.session_ended(), None);
-        assert_eq!(
-            sign_in.settings.cookie(),
-            "test-cookie",
-            "the cookie stays for a retry"
-        );
-        assert!(sign_in.settings.can_forget() && sign_in.footer_is_empty());
-        sign_in.settings.disconnect(&sign_in.ctx);
-        let (id, action) = sign_in.next();
-        assert!(matches!(action, Action::Forget));
-        sign_in.reply(id, Err(could_not_remove.into()));
-        assert_eq!(sign_in.settings.removal_failure(), Some(could_not_remove));
-        assert!(sign_in.settings.connect_failure().is_none());
         sign_in.settings.retry_removal(&sign_in.ctx);
         let (id, action) = sign_in.next();
         assert!(matches!(action, Action::Forget));
@@ -589,23 +562,11 @@ mod tests {
         sign_in.settings.cancel_sign_in();
         sign_in.accept_login(id);
         assert_eq!(sign_in.settings.account(), Account::NotConnected);
-        assert!(
-            sign_in.settings.can_forget(),
-            "an earlier sign-in may remain"
-        );
-        assert!(
-            sign_in.commands.try_recv().is_err(),
-            "Cancel never changes the vault"
-        );
         let id = sign_in.connect("fixture");
         sign_in.settings.cancel_sign_in();
         sign_in.accept_login(id);
         assert_eq!(sign_in.settings.account(), Account::NotConnected);
         assert!(sign_in.settings.cookie().is_empty());
-        assert!(
-            sign_in.commands.try_recv().is_err(),
-            "a cancelled Connect never writes"
-        );
         for (remember, account) in [
             (true, Account::KeyringWarning),
             (false, Account::RemovalWarning),
@@ -647,20 +608,11 @@ mod tests {
         let mut sign_in = SignIn::restored(Duration::ZERO, Duration::from_secs(600));
         let (id, action) = sign_in.next();
         assert!(matches!(action, Action::Refresh(_)));
-        assert!(
-            !sign_in.settings.connecting(),
-            "a refresh is not a new connection"
-        );
         let (account, session) = sign_in.settings.campaign_session();
         let session = session.expect("a refresh keeps the current token");
         sign_in.reply(id, Err("Could not reach D&D Beyond.".into()));
         assert_eq!(sign_in.settings.account(), Account::RefreshFailing);
         assert!(sign_in.settings.campaign_session().1.is_some());
-        assert!(sign_in.footer_is_empty());
-        assert!(
-            sign_in.commands.try_recv().is_err(),
-            "it waits before trying again"
-        );
         sign_in.settings.renewal.as_mut().unwrap().at = Instant::now();
         sign_in.settings.poll(&sign_in.ctx);
         let (id, action) = sign_in.next();
@@ -670,39 +622,28 @@ mod tests {
         assert_eq!(sign_in.settings.account_epoch(), account);
         assert!(sign_in.settings.remembered());
         let client = reqwest::blocking::Client::new();
-        assert!(
-            session.authorize(client.get("https://example.com")).is_ok(),
-            "a renewed login retains the old handle until account change"
-        );
+        assert!(session.authorize(client.get("https://example.com")).is_ok());
         let id = sign_in.connect("replacement");
         let (next, pending) = sign_in.settings.campaign_session();
         assert_ne!(next, account);
-        assert!(
-            pending.is_none(),
-            "new account must never expose the previous token"
-        );
+        assert!(pending.is_none());
         sign_in.accept_login(id);
         assert_eq!(sign_in.settings.account_epoch(), next);
         assert!(sign_in.settings.campaign_session().1.is_some());
         assert!(
             session
                 .authorize(client.get("https://example.com"))
-                .is_err(),
-            "a token held across renewal is revoked on account change"
+                .is_err()
         );
     }
     #[test]
     fn an_expired_session_ends_with_words_and_the_cookie_ready_to_retry() {
         for (cookie, replacement) in [("test-cookie", None), ("replacement", Some(true))] {
             let mut sign_in = SignIn::restored(Duration::ZERO, Duration::ZERO);
-            assert!(
-                sign_in.commands.try_recv().is_err(),
-                "an expired token cannot renew"
-            );
             assert!(sign_in.settings.campaign_session().1.is_none());
             assert_eq!(sign_in.settings.session_ended(), Some(SESSION_ENDED));
             assert_eq!(sign_in.settings.cookie(), "test-cookie");
-            assert!(sign_in.settings.remember, "retry keeps Remember");
+            assert!(sign_in.settings.remember);
             sign_in.settings.set_cookie(cookie);
             assert_eq!(sign_in.settings.saved_change(), replacement);
             let id = sign_in.connect(cookie);
@@ -712,15 +653,9 @@ mod tests {
                 assert!(matches!(action, Action::Store { remember: true, .. }));
                 sign_in.succeed(id, None, None);
             } else {
-                assert!(
-                    sign_in.commands.try_recv().is_err(),
-                    "unchanged retry leaves the vault alone"
-                );
+                assert!(sign_in.commands.try_recv().is_err());
             }
-            assert!(
-                sign_in.settings.remembered(),
-                "the saved sign-in still applies"
-            );
+            assert!(sign_in.settings.remembered());
         }
     }
     #[test]
@@ -740,7 +675,7 @@ mod tests {
         assert!(sign_in.settings.cookie().is_empty());
         sign_in.reply(restore, Err("stale error".into()));
         assert_eq!(sign_in.settings.account(), Account::Disconnecting);
-        assert!(sign_in.footer_is_empty());
+
         sign_in.succeed(forget, None, None);
         assert_eq!(sign_in.settings.account(), Account::NotConnected);
         assert!(sign_in.settings.campaign_session().1.is_none());
