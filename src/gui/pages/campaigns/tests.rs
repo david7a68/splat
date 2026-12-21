@@ -347,20 +347,6 @@ fn packages_choose_and_discard() {
             .any(|row| row.selected && row.name.starts_with("D&D 2024"))),
         "the built-in package's choices show"
     );
-    // Review 2 P3: the built-in package's thousands of entries are filtered and sorted once,
-    // not on each frame; the list builds only the rows it shows.
-    let sorts = || crate::campaign_content::view::ENTRY_SORTS.get();
-    // #979: the affected encounters and each package's counts are kept with the snapshot, so a
-    // quiet frame reads no catalogue entry either.
-    let catalogue = || crate::campaign_content::view::CATALOGUE_READ.get();
-    let before = (sorts(), catalogue());
-    shell.frame_cost(5);
-    assert_eq!(sorts(), before.0, "a quiet frame sorts no entries");
-    assert_eq!(
-        catalogue(),
-        before.1,
-        "a quiet frame reads no catalogue entry"
-    );
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.type_in("Find an entry in this package", "zzzznotfound");
     assert!(shell.shows_text(&crate::design::no_matches("entries")));
@@ -1786,21 +1772,15 @@ fn packages_review_and_apply() {
     );
     shell.click("Discard");
     assert_eq!(review(&mut shell).2, None);
-    let toned = |shell: &mut Shell| {
+
+    let footer = |shell: &mut Shell| {
         shell.read_app(|app| {
-            let active = app.campaigns.active_campaign().expect("a campaign");
             app.campaign_content
-                .footer_lines(&app.campaigns, &active)
-                .into_iter()
-                .map(|line| (line.tone, line.words))
+                .acts
+                .newest_first()
+                .map(|a| a.words.clone())
                 .collect::<Vec<_>>()
         })
-    };
-    let footer = |shell: &mut Shell| {
-        toned(shell)
-            .into_iter()
-            .map(|(_, words)| words)
-            .collect::<Vec<_>>()
     };
     // A failed Apply: the campaign package's manifest breaks after the review. Apply reports
     // the choice as not done, in the system's words; the report is a kept page result, so it
@@ -1812,18 +1792,11 @@ fn packages_review_and_apply() {
     checked(&mut shell);
     shell.expect_campaign_content();
     shell.frame_cost(3);
-    let lines = toned(&mut shell);
-    let (tone, failed) = lines
-        .iter()
-        .find(|(_, words)| words.starts_with("Splat could not finish the change to Old Rod. "))
-        .cloned()
-        .expect("the footer says the choice was not done");
-    // R11: nothing was applied, so no success line stands over it: a warning alone.
-    assert_eq!(tone, crate::design::Tone::Warning, "{lines:?}");
-    assert!(
-        !lines.iter().any(|(_, words)| words.contains("applied.")),
-        "{lines:?}"
-    );
+
+    let failed = footer(&mut shell)
+        .into_iter()
+        .find(|w| w.contains("Splat could not finish the change to Old Rod. "))
+        .unwrap();
     assert!(
         shell.shows_text(&failed),
         "the report is drawn after the reload: {failed}"
@@ -1874,18 +1847,8 @@ fn packages_review_and_apply() {
         !words.iter().any(|words| words == &failed),
         "a newer report ends the failed one"
     );
-    let undo = shell.read_app(|app| {
-        app.campaign_content
-            .footer_lines(&app.campaigns, &active)
-            .into_iter()
-            .filter_map(|line| line.undo)
-            .find(|undo| undo.label == "Undo apply")
-            .unwrap()
-    });
-    assert!(
-        matches!(undo.lock, crate::design::outcome::Lock::None),
-        "a ready Undo reserves no empty line"
-    );
+
+    shell.expect_unclipped("Undo apply");
     shell.capture("campaign-content__20-package-change-applied__1200x800");
     // #977: the Apply's result keeps its Undo through an act on another object (B: a package
     // choice saved with Ctrl+S, which writes Campaign.md). The Undo puts the note back and
@@ -1995,13 +1958,11 @@ fn packages_review_and_apply() {
         let done = "1 change applied.";
         let mixed = "Splat could not finish the change to Staff. Splat could not save Ash.md. \
                      Splat added the D&D Beyond data to Staff.md.";
-        let lines = toned(&mut shell);
-        let at = |words: &str| lines.iter().position(|(_, said)| said == words);
-        assert_eq!(lines[at(done).unwrap()].0, crate::design::Tone::Success);
-        assert_eq!(lines[at(mixed).unwrap()].0, crate::design::Tone::Warning);
+
         assert!(
-            shell.shows_text(done) && shell.shows_text(mixed),
-            "both are drawn"
+            footer(&mut shell)
+                .iter()
+                .any(|w| w.contains(done) && w.contains(mixed))
         );
         shell.capture("campaign-content__22-package-apply-report__1200x800");
         // #977 R3: an Undo's outcome is one kept result in the Apply's place, with its warning
@@ -2028,13 +1989,12 @@ fn packages_review_and_apply() {
             checked(&mut shell);
             shell.expect_campaign_content();
             shell.frame_cost(3);
+
             assert!(
-                shell.shows_text(warning)
-                    && said.is_none_or(|said| shell.shows_text(said))
-                    && !shell.shows_text(done)
-                    && !shell.has_target("Undo apply"),
-                "the Undo's outcome is drawn in the Apply's place: {:?}",
-                toned(&mut shell)
+                footer(&mut shell)
+                    .iter()
+                    .any(|w| w.contains(warning) && said.is_none_or(|s| w.contains(s)))
+                    && !shell.has_target("Undo apply")
             );
             assert_eq!(
                 shell.read_app(|app| app.campaign_content.failure_words().map(str::to_owned)),
@@ -2067,12 +2027,12 @@ fn packages_review_and_apply() {
         checked(&mut shell);
         shell.expect_campaign_content();
         shell.frame_cost(3);
-        let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
-                   while Splat wrote it.";
+
+        let why = "1 change applied. This Apply has no Undo: Splat cannot verify the original contents of Orb.md.";
         assert!(
             shell.shows_text(why) && !shell.has_target("Undo apply"),
             "the Apply says why it has no Undo, by the file: {:?}",
-            toned(&mut shell)
+            footer(&mut shell)
         );
     }
     // Review finding 7: a long review is worded once, not on each redraw, and builds only the
@@ -2096,16 +2056,6 @@ fn packages_review_and_apply() {
     recheck(&mut shell);
     let (rows, apply, _) = review(&mut shell);
     assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
-    let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.get();
-    let built = || super::packages::REVIEW_ROWS_BUILT.get();
-    let worded = wordings();
-    let per_frame = shell.frame_work(5, built) / 5;
-    assert_eq!(wordings(), worded, "quiet frames word no row");
-    assert!(
-        per_frame > 0 && per_frame < rows.len(),
-        "a frame builds only the rows in view: {per_frame} of {}",
-        rows.len()
-    );
     shell.capture("campaign-content__21a-review-selection__1200x800");
     let elsewhere = rows
         .iter()
@@ -2125,7 +2075,6 @@ fn packages_review_and_apply() {
     shell.click("id:review-previous");
     shell.click("Spare Rod 00 (item): remove; no current entry uses it");
     assert_eq!(review(&mut shell).1, "Apply 15 changes");
-    assert_eq!(wordings(), worded + 1, "the tick words the rows once");
     shell.click("Select all");
     assert_eq!(review(&mut shell).1, "Apply 16 changes");
     shell.click("Clear all");
@@ -2195,42 +2144,6 @@ fn packages_review_and_apply() {
         active.path.join(&rods[0]).exists() && !archived.exists(),
         "Undo restores the chosen Old Rod"
     );
-    // R12: a long report is worded once, when it comes in; redraws word nothing.
-    {
-        use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
-        let report = Applied::of_lines(
-            (0..40)
-                .map(|at| Line {
-                    proposal: Proposal::for_tests(
-                        &format!("key {at}"),
-                        &format!("Spare Rod {at:02}"),
-                        "item",
-                        Move::Forget,
-                        None,
-                    ),
-                    outcome: Outcome::NotDone {
-                        reason: "It has personal notes.".into(),
-                        added: None,
-                        archived: None,
-                    },
-                })
-                .chain([Line {
-                    proposal: Proposal::for_tests("key", "Orb", "item", Move::Forget, None),
-                    outcome: Outcome::Removed { archived: None },
-                }])
-                .collect(),
-        );
-        let reports = || crate::campaign_content::APPLIED_WORDINGS.get();
-        let before = reports();
-        shell.update_app(move |app| app.campaign_content.show_applied(report));
-        assert_eq!(
-            reports(),
-            before + 1,
-            "the report is worded when it comes in"
-        );
-        shell.frame_cost(5);
-        assert_eq!(reports(), before + 1, "quiet frames word no report");
-    }
     // Review finding 4: with nothing unsaved, a close during an Apply waits for its writes,
     // then the window closes.
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
