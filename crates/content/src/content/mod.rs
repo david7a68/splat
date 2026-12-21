@@ -3,7 +3,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1371,38 +1371,22 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
     read_folder(root).map(|folder| (folder.entries.clone(), folder.errors.clone()))
 }
 
-fn before_line<'a>(text: &'a str, start: &str) -> &'a str {
-    let mut at = 0;
-    while let Some(newline) = text[at..].find('\n') {
-        let line = at + newline + 1;
-        if text[line..].starts_with(start) {
-            return &text[..line - 1];
-        }
-        at = line;
-    }
-    text
-}
-
-fn has_line(text: &str, start: &str) -> bool {
-    text.starts_with(start) || before_line(text, start).len() != text.len()
-}
-
 #[derive(Debug)]
 pub struct Folder {
     texts: Vec<(String, Text, bool)>,
-    walked: Vec<Diagnostic>,
-    by_path: std::collections::HashMap<String, usize>,
+    walked: usize,
+    by_path: HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
     broken: std::collections::BTreeMap<String, Entry>,
     generation: u64,
     uses: Vec<Arc<[uses::UseTarget]>>,
-    users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
+    users: HashMap<uses::UseTarget, Vec<usize>>,
     uses_read: usize,
-    entry_at: std::collections::HashMap<String, usize>,
+    entry_at: HashMap<String, usize>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 enum Text {
     Kept(Arc<str>),
     Digest(u64, usize),
@@ -1544,14 +1528,14 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
 fn splat_fields(text: &str) -> Result<bool, &'static str> {
     let text = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     if let Some(frontmatter) = text.strip_prefix("---\n") {
-        let frontmatter = before_line(frontmatter, "---");
-        if has_line(frontmatter, "splat_") {
+        let frontmatter = frontmatter
+            .split_once("\n---")
+            .map_or(frontmatter, |(front, _)| front);
+        let has = |key: &str| frontmatter.lines().any(|line| line.starts_with(key));
+        if has("splat_") {
             return Ok(true);
         }
-        if ["schema:", "id:", "kind:"]
-            .iter()
-            .all(|key| has_line(frontmatter, key))
-        {
+        if ["schema:", "id:", "kind:"].iter().all(|key| has(key)) {
             return Err(
                 "Line 2: These fields look like Splat content. Restore their splat_ prefixes.",
             );
@@ -1583,17 +1567,35 @@ pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     #[cfg(any(test, feature = "test-support"))]
     work::walk_folder();
-    // Pages name some folders by their canonical path. Both names share one reading.
-    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    // Pages often read the same folder at the same time. The later ones wait and reuse it.
-    let reading = read_cache::reading(&key);
-    let _reading = reading
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::sync::Mutex;
+    type Slot = Arc<Mutex<Option<Arc<Folder>>>>;
+    static CACHE: Mutex<Vec<(PathBuf, Slot)>> = Mutex::new(Vec::new());
+
+    // One lock per folder lets simultaneous readers share the parse.
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let slot = {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = cache
+            .iter()
+            .position(|(path, _)| *path == key)
+            .map(|i| cache.remove(i).1)
+            .unwrap_or_default();
+        if cache.len() >= 64
+            && let Some(i) = cache
+                .iter()
+                .position(|(_, slot)| Arc::strong_count(slot) == 1)
+        {
+            cache.remove(i);
+        }
+        cache.push((key, slot.clone()));
+        slot
+    };
+    let mut cache = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = cache.as_deref();
     let mut texts = Vec::new();
     let mut walked = Vec::new();
-    let previous = read_cache::last(&key);
-    let mut links = Vec::new();
+    let mut reused = Vec::new();
+    let mut plain_links = HashMap::new();
     let relative = |path: &Path| {
         path.strip_prefix(root)
             .unwrap_or(path)
@@ -1622,221 +1624,121 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 });
             }
         };
-        let fields = splat_fields(&text);
-        if let Err(message) = fields {
-            report(WalkFault {
-                path: &path,
-                message: message.into(),
-            });
-        }
         let name = relative(&path);
-        // A repair needs a faulty file's full text too. An unchanged
-        // entry's body can still borrow the previous bytes. Keep one copy.
-        let old = previous
-            .as_ref()
-            .and_then(|p| p.by_path.get(&name).map(|&at| &p.texts[at].1));
-        let (kept, same) = if fields == Ok(false) {
-            let digest = Text::digest(&text);
-            let same = Some(&digest) == old;
-            (digest, same)
-        } else if let Some(Text::Kept(source)) = old
-            && source.as_ref() == text
-        {
-            (Text::Kept(Arc::clone(source)), true)
+        let (note, errors) = file_reading(&name, &text);
+        let plain = !note && errors.is_empty();
+        walked.extend(errors);
+        let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
+        let stored = if plain {
+            Text::digest(&text)
         } else {
-            (Text::Kept(Arc::from(text.as_str())), false)
+            Text::Kept(Arc::from(text.as_str()))
         };
-        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
-        links.push((!same).then(|| uses::of_file(&text, folder, None)));
-        texts.push((name, kept, fields == Ok(true)));
+        if let Some((before, uses)) = old.filter(|(before, _)| **before == stored) {
+            texts.push((name, before.clone(), note));
+            reused.push(Some(uses.clone()));
+        } else {
+            if plain {
+                let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+                plain_links.insert(texts.len(), uses::of_file(&text, folder, None));
+            }
+            texts.push((name, stored, note));
+            reused.push(None);
+        }
     })
     .map_err(crate::file_fault::on_read(root))?;
-    if let Some(found) = read_cache::find(&key, &texts, &walked) {
-        return Ok(found);
+    if let Some(old) = previous
+        && reused.iter().all(Option::is_some)
+        && old.texts.len() == texts.len()
+        && old.errors[..old.walked] == walked
+    {
+        return Ok(cache.as_ref().unwrap().clone());
     }
-    // The walk compared the full text. Reuse only valid notes whose
-    // fields cannot change with their neighbours. A broken note needs
-    // its diagnostic again, even when we know some of its fields.
-    let reusable = |path: &str| {
-        let folder = previous.as_ref()?;
-        let entry = &folder.entries[*folder.entry_at.get(path)?];
-        (!list_formats::resolves_fields(entry)).then_some(entry)
-    };
-    let files: Vec<_> = texts
-        .iter()
-        .zip(&links)
-        .filter_map(|((path, text, note), links)| match (text, note) {
-            (Text::Kept(text), true) => {
-                let kept = if links.is_none() {
-                    reusable(path)
-                } else {
-                    None
-                };
-                Some((path, text, kept))
-            }
-            _ => None,
-        })
-        .collect();
-    // Small folders are often already being read on a worker. Avoid a round
-    // trip through the shared pool for a handful of notes. Keep traversal order.
-    let parse = |(path, text, kept): &(&String, &Arc<str>, Option<&Entry>)| {
-        #[cfg(feature = "test-support")]
-        work::entry_work(work::EntryWork::Compare);
-        if let Some(entry) = *kept {
-            return Ok(entry.clone());
+    let parse = |(i, (path, text, note)): (usize, &(String, Text, bool))| {
+        let (true, Text::Kept(source)) = (*note, text) else {
+            return None;
+        };
+        if reused[i].is_some()
+            && let Some(old) = previous
+            && let Some(&index) = old.entry_at.get(path)
+            && !list_formats::resolves_fields(&old.entries[index])
+        {
+            return Some(Ok(old.entries[index].clone()));
         }
-        let source = SharedText::from(Arc::clone(text));
-        Entry::read_text(path, text, Some(&source))
+        let shared = SharedText::from(source.clone());
+        Some(Entry::read_text(path, source, Some(&shared)))
     };
-    let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {
-        files.iter().map(parse).collect()
+    let parsed: Vec<_> = if texts.len() < 32 {
+        texts.iter().enumerate().map(parse).collect()
     } else {
-        files.par_iter().map(parse).collect()
+        texts.par_iter().enumerate().map(parse).collect()
     };
     let mut entries = Vec::new();
-    let mut errors = walked.clone();
-    let mut known = Vec::new();
-    for (result, (path, _, _)) in parsed.into_iter().zip(&files) {
+    let mut broken = BTreeMap::new();
+    let mut entry_at = HashMap::new();
+    let mut by_path = HashMap::new();
+    let mut errors = walked;
+    let walked = errors.len();
+    for (i, result) in parsed.into_iter().enumerate() {
+        let path = &texts[i].0;
+        by_path.insert(path.clone(), i);
         match result {
-            Ok(entry) => entries.push(entry),
-            Err(failed) => {
+            Some(Ok(entry)) => {
+                entry_at.insert(path.clone(), entries.len());
+                entries.push(entry);
+            }
+            Some(Err(failed)) => {
                 errors.push(Diagnostic {
-                    path: (*path).clone(),
+                    path: path.clone(),
                     message: failed.message,
                 });
-                known.extend(failed.known.map(|entry| *entry));
-            }
-        }
-    }
-    let by_path: std::collections::HashMap<_, _> = texts
-        .iter()
-        .enumerate()
-        .map(|(at, (path, _, _))| (path.clone(), at))
-        .collect();
-    let readable = formats::Readable::new(&entries);
-    // A broken note is known only when it names what it requires by id (`Entry::whole`): it
-    // needs no link resolved, so its reading costs nothing per readable note.
-    for entry in &mut entries {
-        let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
-        list_formats::resolve(entry, &readable, source);
-    }
-    drop(readable);
-    let broken: std::collections::BTreeMap<String, Entry> = known
-        .into_iter()
-        .map(|entry| (entry.path.clone(), entry))
-        .collect();
-    // Each file's uses: a changed note adds its reference fields to its links; an unchanged
-    // file keeps the last reading's list. Then the index by target.
-    let notes: std::collections::HashMap<&str, &Entry> = entries
-        .iter()
-        .chain(broken.values())
-        .map(|entry| (entry.path.as_str(), entry))
-        .collect();
-    let mut uses_read = 0;
-    let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
-        .iter()
-        .zip(links)
-        .map(|((path, _, splat), links)| match links {
-            Some(mut links) => {
-                uses_read += 1;
-                if let Some(entry) = notes.get(path.as_str()) {
-                    let fields = uses::of_file("", "", Some(entry));
-                    links.extend(fields);
-                    links.sort_unstable();
-                    links.dedup();
-                } else if *splat {
-                    // A Splat note of which nothing is known may require anything.
-                    links.push(uses::UseTarget::Anything);
+                if let Some(known) = failed.known {
+                    broken.insert(path.clone(), *known);
                 }
-                Arc::from(links)
             }
-            None => {
-                let previous = previous.as_deref().expect("a kept list has a last reading");
-                previous.uses[previous.by_path[path]].clone()
-            }
-        })
-        .collect();
-    let entry_at = entries
-        .iter()
-        .enumerate()
-        .map(|(at, entry)| (entry.path.clone(), at))
-        .collect();
-    let mut users: std::collections::HashMap<uses::UseTarget, Vec<usize>> =
-        std::collections::HashMap::new();
-    for (at, targets) in file_uses.iter().enumerate() {
-        for target in targets.iter() {
-            users.entry(target.clone()).or_default().push(at);
+            None => {}
         }
+    }
+    let readable = formats::Readable::new(&entries);
+    for entry in &mut entries {
+        let text = texts[by_path[&entry.path]].1.as_str().unwrap();
+        list_formats::resolve(entry, &readable, text);
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let folder = Arc::new(Folder {
+    let mut folder = Folder {
         texts,
-        walked,
         by_path,
         entries,
-        errors,
-        broken,
-        generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        uses: file_uses,
-        users,
-        uses_read,
         entry_at,
-    });
-    read_cache::keep(key, folder.clone());
-    Ok(folder)
-}
-
-mod read_cache {
-    use super::{Diagnostic, Folder, Text};
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-
-    pub(super) type Key = PathBuf;
-
-    const LIMIT: usize = 64;
-
-    static CACHE: Mutex<Option<HashMap<Key, Arc<Folder>>>> = Mutex::new(None);
-    static READING: Mutex<Option<HashMap<Key, Arc<Mutex<()>>>>> = Mutex::new(None);
-
-    pub(super) fn reading(key: &Key) -> Arc<Mutex<()>> {
-        let mut locks = READING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let locks = locks.get_or_insert_with(HashMap::new);
-        if locks.len() >= LIMIT && !locks.contains_key(key) {
-            // A lock still held elsewhere stays shared through its Arc.
-            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-        }
-        locks.entry(key.clone()).or_default().clone()
-    }
-
-    pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
-        CACHE.lock().ok()?.as_ref()?.get(key).cloned()
-    }
-
-    pub(super) fn find(
-        key: &Key,
-        texts: &[(String, Text, bool)],
-        walked: &[Diagnostic],
-    ) -> Option<Arc<Folder>> {
-        let found = CACHE.lock().ok()?.as_ref()?.get(key)?.clone();
-        (found.texts.as_slice() == texts && found.walked.as_slice() == walked).then_some(found)
-    }
-
-    pub(super) fn keep(key: Key, folder: Arc<Folder>) {
-        if let Ok(mut cache) = CACHE.lock() {
-            let cache = cache.get_or_insert_with(HashMap::new);
-            if cache.len() >= LIMIT
-                && !cache.contains_key(&key)
-                && let Some(oldest) = cache
-                    .iter()
-                    .min_by_key(|(_, folder)| folder.generation)
-                    .map(|(key, _)| key.clone())
-            {
-                cache.remove(&oldest);
+        broken,
+        errors,
+        walked,
+        generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        users: HashMap::new(),
+        uses: Vec::with_capacity(reused.len()),
+        uses_read: 0,
+    };
+    for (i, prior) in reused.into_iter().enumerate() {
+        let targets = prior.unwrap_or_else(|| {
+            folder.uses_read += 1;
+            if let Some(links) = plain_links.remove(&i) {
+                return links.into();
             }
-            cache.insert(key, folder);
+            let (path, text, note) = &folder.texts[i];
+            let entry = folder.note(path);
+            let parent = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let mut links = uses::of_file(text.as_str().unwrap(), parent, entry);
+            if *note && entry.is_none() {
+                links.push(uses::UseTarget::Anything);
+            }
+            links.into()
+        });
+        for target in targets.iter() {
+            folder.users.entry(target.clone()).or_default().push(i);
         }
+        folder.uses.push(targets);
     }
+    let folder = Arc::new(folder);
+    *cache = Some(folder.clone());
+    Ok(folder)
 }

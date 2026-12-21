@@ -24,61 +24,62 @@ struct Node {
     value: Option<Value>,
     children: BTreeMap<String, Node>,
 }
+// An empty order means numbered rows. Mapped tables always declare at least one key.
+type Orders = BTreeMap<String, Vec<String>>;
+
 impl Node {
-    fn ensure_record(&mut self, path: &[&str]) -> Result<(), String> {
-        if self.value.is_some() {
-            return Err("Table row overlaps a block or frontmatter value".into());
+    fn record(&mut self, path: &str) -> Option<&mut Self> {
+        let mut node = self;
+        for key in path.split('/') {
+            if node.value.is_some() {
+                return None;
+            }
+            node = node.children.entry(key.into()).or_default();
         }
-        if let Some((key, tail)) = path.split_first() {
-            self.children
-                .entry((*key).into())
-                .or_default()
-                .ensure_record(tail)?;
-        }
-        Ok(())
+        node.value.is_none().then_some(node)
     }
-    fn insert(&mut self, path: &[&str], value: Value) -> Result<(), String> {
-        if self.value.is_some() || (path.is_empty() && !self.children.is_empty()) {
-            return Err("Duplicate or overlapping Markdown data field".into());
-        }
-        if let Some((key, tail)) = path.split_first() {
-            self.children
-                .entry((*key).into())
-                .or_default()
-                .insert(tail, value)
-        } else {
-            self.value = Some(value);
-            Ok(())
-        }
-    }
-    fn finish(self, path: &str, arrays: &BTreeSet<String>) -> Result<Value, String> {
+
+    fn finish(self, path: &str, orders: &Orders) -> Result<Value, String> {
         if let Some(value) = self.value {
             return Ok(value);
         }
-        if arrays.contains(path) {
-            let len = self.children.len();
-            let mut children = self.children;
-            let mut result = Vec::with_capacity(len);
-            for i in 0..len {
-                let key = i.to_string();
-                let node = children
-                    .remove(&key)
-                    .ok_or("Row numbers must be contiguous from zero")?;
-                result.push(node.finish(&format!("{path}/{key}"), arrays)?);
+        let mut fields = Mapping::with_capacity(self.children.len());
+        let order = orders.get(path);
+        let mapped = order.is_some_and(|keys| !keys.is_empty());
+        for (key, child) in self.children {
+            if key.starts_with('@') && !mapped {
+                return Err("Stable row address has no mapped table".into());
             }
-            Ok(Value::Sequence(result))
-        } else {
-            let mut result = Mapping::with_capacity(self.children.len());
-            for (key, child) in self.children {
-                let subpath = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}/{key}")
-                };
-                result.insert(Value::String(key), child.finish(&subpath, arrays)?);
-            }
-            Ok(Value::Mapping(result))
+            let subpath = if path.is_empty() {
+                key.clone()
+            } else {
+                format!("{path}/{key}")
+            };
+            fields.insert(key.into(), child.finish(&subpath, orders)?);
         }
+        let Some(order) = order else {
+            return Ok(fields.into());
+        };
+        if mapped && fields.keys().any(|k| !k.as_str().unwrap().starts_with('@')) {
+            return Err("Mapped tables require stable @row addresses".into());
+        }
+        if mapped && fields.len() != order.len() {
+            return Err("Block names unknown table row".into());
+        }
+        let mut rows = Vec::with_capacity(fields.len());
+        for i in 0..fields.len() {
+            let key = if mapped {
+                format!("@{}", order[i])
+            } else {
+                i.to_string()
+            };
+            rows.push(
+                fields
+                    .remove(key.as_str())
+                    .ok_or("Row numbers must be contiguous from zero")?,
+            );
+        }
+        Ok(rows.into())
     }
 }
 
@@ -150,8 +151,12 @@ fn yaml(raw: &str) -> Result<Value, String> {
 }
 
 fn insert(root: &mut Node, path: &str, value: Value) -> Result<(), String> {
-    root.insert(&path.split('/').collect::<Vec<_>>(), value)
-        .map_err(|e| format!("{path}: {e}"))
+    let node = root
+        .record(path)
+        .filter(|n| n.children.is_empty())
+        .ok_or_else(|| format!("{path}: Duplicate or overlapping Markdown data field"))?;
+    node.value = Some(value);
+    Ok(())
 }
 
 fn add_table(
@@ -159,7 +164,7 @@ fn add_table(
     marker: &Marker,
     headers: &[String],
     rows: &[Vec<String>],
-    arrays: &mut BTreeSet<String>,
+    orders: &mut Orders,
 ) -> Result<(), String> {
     if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
         return Err("Duplicate data column".into());
@@ -219,7 +224,7 @@ fn add_table(
                 "Data table requires {first} then schema field columns"
             ));
         }
-        if marker.mode == "rows" && !arrays.insert(marker.path.clone()) {
+        if marker.mode == "rows" && orders.insert(marker.path.clone(), Vec::new()).is_some() {
             return Err("Duplicate rows table".into());
         }
         let mut seen = BTreeSet::new();
@@ -269,21 +274,20 @@ fn add_mapped_table(
     headers: &[String],
     rows: &[Vec<String>],
     links: &[Vec<Option<String>>],
-    arrays: &mut BTreeSet<String>,
-    aliases: &mut BTreeMap<String, Vec<String>>,
+    orders: &mut Orders,
 ) -> Result<(), String> {
     if headers.iter().collect::<BTreeSet<_>>().len() != headers.len()
         || headers.iter().collect::<BTreeSet<_>>() != table.columns.keys().collect()
     {
         return Err("Table columns differ from their mapping".into());
     }
-    if !arrays.insert(table.path.clone())
-        || aliases
-            .insert(table.path.clone(), table.order.clone())
-            .is_some()
+    if orders
+        .insert(table.path.clone(), table.order.clone())
+        .is_some()
     {
         return Err("Duplicate table target".into());
     }
+    let declared = table.order.iter().collect::<BTreeSet<_>>();
     let identity = headers.iter().position(|h| h == &table.key).unwrap();
     let mut seen = BTreeSet::new();
     for (row, links) in rows.iter().zip(links) {
@@ -302,14 +306,12 @@ fn add_mapped_table(
         } else {
             key_value.as_str().ok_or("Invalid row key")?.to_owned()
         };
-        if !local_key(&key) || !table.order.contains(&key) || !seen.insert(key.clone()) {
+        if !local_key(&key) || !declared.contains(&key) || !seen.insert(key.clone()) {
             return Err("Unknown or duplicate stable row key".into());
         }
-        root.ensure_record(
-            &format!("{}/@{key}", table.path)
-                .split('/')
-                .collect::<Vec<_>>(),
-        )?;
+        let prefix = format!("{}/@{key}", table.path);
+        root.record(&prefix)
+            .ok_or("Table row overlaps a block or frontmatter value")?;
         for ((header, raw), link) in headers.iter().zip(row).zip(links) {
             let column = &table.columns[header];
             if raw.is_empty() {
@@ -341,18 +343,11 @@ fn add_mapped_table(
                         .as_mapping()
                         .ok_or("Compound column must be a mapping")?
                     {
-                        insert(
-                            root,
-                            &format!(
-                                "{}/@{key}/{}",
-                                table.path,
-                                field.as_str().ok_or("Invalid compound field")?
-                            ),
-                            value.clone(),
-                        )?;
+                        let name = field.as_str().ok_or("Invalid compound field")?;
+                        insert(root, &format!("{prefix}/{name}"), value.clone())?;
                     }
                 } else {
-                    insert(root, &format!("{}/@{key}/{path}", table.path), value)?;
+                    insert(root, &format!("{prefix}/{path}"), value)?;
                 }
             }
         }
@@ -361,65 +356,6 @@ fn add_mapped_table(
         return Err("Table order names missing rows".into());
     }
     Ok(())
-}
-
-fn resolve_aliases(
-    node: &mut Node,
-    path: &str,
-    aliases: &BTreeMap<String, Vec<String>>,
-) -> Result<(), String> {
-    let order = aliases.get(path);
-    for (key, child) in &mut node.children {
-        if key.starts_with('@') && order.is_none() {
-            return Err("Stable row address has no mapped table".into());
-        }
-        let subpath = if path.is_empty() {
-            key.clone()
-        } else {
-            format!("{path}/{key}")
-        };
-        resolve_aliases(child, &subpath, aliases)?;
-    }
-    if let Some(order) = order {
-        if node.value.is_some() {
-            return Err("Table overlaps a block assignment".into());
-        }
-        let mut children = BTreeMap::new();
-        for (name, child) in std::mem::take(&mut node.children) {
-            let key = name
-                .strip_prefix('@')
-                .ok_or("Mapped tables require stable @row addresses")?;
-            let index = order
-                .iter()
-                .position(|k| k == key)
-                .ok_or("Block names unknown table row")?;
-            children.insert(index.to_string(), child);
-        }
-        node.children = children;
-    }
-    Ok(())
-}
-
-fn resolved_path(path: &str, aliases: &BTreeMap<String, Vec<String>>) -> Result<String, String> {
-    let mut logical = String::new();
-    let mut parts = Vec::new();
-    for part in path.split('/') {
-        let physical = if let Some(key) = part.strip_prefix('@') {
-            aliases
-                .get(&logical)
-                .and_then(|order| order.iter().position(|k| k == key))
-                .ok_or("Unknown stable row address")?
-                .to_string()
-        } else {
-            part.to_owned()
-        };
-        parts.push(physical);
-        if !logical.is_empty() {
-            logical.push('/');
-        }
-        logical.push_str(part);
-    }
-    Ok(parts.join("/"))
 }
 
 fn check_table_width(raw: &str) -> Result<(), String> {
@@ -476,168 +412,117 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
             },
         );
     }
-    let mut arrays = BTreeSet::new();
-    let mut aliases = BTreeMap::new();
-    let mut links = Vec::new();
-    let mut cell_links = Vec::new();
-    let mut cell_link: Option<String> = None;
-    let mut pending: Option<Marker> = None;
-    let mut table: Option<Marker> = None;
-    let mut code: Option<Marker> = None;
-    let mut code_text = String::new();
-    let mut headers = Vec::new();
-    let mut rows = Vec::new();
-    let mut cells = Vec::new();
-    let mut cell = String::new();
-    let mut in_cell = false;
-    let mut marked_blocks = BTreeSet::new();
-    let mut html_block = false;
-    for (event, range) in crate::markdown_events::offset_events(body, Options::ENABLE_TABLES) {
-        if code.is_some() {
-            match event {
-                Event::Text(text) => code_text.push_str(&text),
-                Event::End(TagEnd::CodeBlock) => {
-                    let active = code.take().unwrap();
-                    insert(&mut root, &active.path, yaml(&code_text)?)?;
-                }
-                _ => (),
+    let mut orders = Orders::new();
+    let mut seen = BTreeSet::new();
+    let mut stream = events(body, Options::ENABLE_TABLES);
+    let incomplete = "Incomplete marked Markdown data";
+    while let Some((event, range)) = stream.next() {
+        let active = match event {
+            Event::Start(Tag::HtmlBlock) => {
+                let mark = marker(&body[range])?;
+                stream
+                    .by_ref()
+                    .find(|(event, _)| matches!(event, Event::End(TagEnd::HtmlBlock)));
+                mark
             }
-            continue;
+            Event::Html(raw) | Event::InlineHtml(raw) => marker(&raw)?,
+            _ => continue,
+        };
+        let Some(mark) = active else { continue };
+        if !seen.insert((mark.mode.clone(), mark.path.clone())) {
+            return Err("Duplicate Markdown data block".into());
         }
-        if table.is_some() {
-            match event {
-                Event::Start(Tag::TableHead | Tag::TableRow) => {
-                    cells.clear();
-                    cell_links.clear();
-                }
-                Event::Start(Tag::TableCell) => {
-                    cell.clear();
-                    cell_link = None;
-                    in_cell = true;
-                }
-                Event::Start(Tag::Link { title, .. })
-                    if in_cell && table.as_ref().is_some_and(|m| m.mapping.is_some()) =>
-                {
-                    if cell_link.is_some() || !cell.is_empty() || title.is_empty() {
-                        return Err(
-                            "Reference cell requires one link with an identity title".into()
-                        );
-                    }
-                    cell_link = Some(title.to_string());
-                }
-                Event::Text(text) | Event::Code(text) if in_cell => cell.push_str(&text),
-                Event::End(TagEnd::TableCell) => {
-                    cells.push(cell.trim().to_owned());
-                    cell_links.push(cell_link.clone());
-                    in_cell = false;
-                }
-                Event::End(TagEnd::TableHead) => headers = cells.clone(),
-                Event::End(TagEnd::TableRow) => {
-                    rows.push(cells.clone());
-                    links.push(cell_links.clone());
-                }
-                Event::End(TagEnd::Table) => {
-                    let active = table.take().unwrap();
-                    if let Some(mapping) = &active.mapping {
-                        add_mapped_table(
-                            &mut root,
-                            mapping,
-                            &headers,
-                            &rows,
-                            &links,
-                            &mut arrays,
-                            &mut aliases,
-                        )?;
-                    } else {
-                        add_table(&mut root, &active, &headers, &rows, &mut arrays)?;
+        let (event, range) = stream
+            .find(|(event, _)| !matches!(event, Event::End(TagEnd::HtmlBlock)))
+            .ok_or(incomplete)?;
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                if mark.mode == "yaml" && info.as_ref() == "yaml" =>
+            {
+                check_fence(&body[range])?;
+                let mut code = String::new();
+                for (event, _) in stream.by_ref() {
+                    match event {
+                        Event::Text(words) => code.push_str(&words),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => (),
                     }
                 }
-                Event::Start(_)
-                | Event::Html(_)
-                | Event::InlineHtml(_)
-                | Event::SoftBreak
-                | Event::HardBreak
-                    if in_cell =>
-                {
-                    return Err("Data cells must be plain text or inline code".into());
-                }
-                _ => (),
+                insert(&mut root, &mark.path, yaml(&code)?)?;
             }
-            continue;
-        }
-        if html_block {
-            if matches!(event, Event::End(TagEnd::HtmlBlock)) {
-                html_block = false;
-            }
-            continue;
-        }
-        if pending.is_none() && matches!(event, Event::Start(Tag::HtmlBlock)) {
-            html_block = true;
-            if let Some(active) = marker(&body[range])? {
-                if !marked_blocks.insert((active.mode.clone(), active.path.clone())) {
-                    return Err("Duplicate Markdown data block".into());
+            Event::Start(Tag::Table(_)) if mark.mode != "yaml" => {
+                check_table_width(&body[range])?;
+                let mut headers = Vec::new();
+                let mut rows = Vec::new();
+                let mut links = Vec::new();
+                let mut cells = Vec::new();
+                let mut titles = Vec::new();
+                while let Some((event, _)) = stream.next() {
+                    match event {
+                        Event::Start(Tag::TableCell) => {
+                            let mut cell = String::new();
+                            let mut link = None;
+                            for (part, _) in stream.by_ref() {
+                                match part {
+                                    Event::End(TagEnd::TableCell) => break,
+                                    Event::Text(s) | Event::Code(s) => cell.push_str(&s),
+                                    Event::Start(Tag::Link { title, .. })
+                                        if mark.mapping.is_some() =>
+                                    {
+                                        if link.is_some() || !cell.is_empty() || title.is_empty() {
+                                            return Err("Reference cell requires one link with an identity title".into());
+                                        }
+                                        link = Some(title.into_string());
+                                    }
+                                    Event::Start(_)
+                                    | Event::Html(_)
+                                    | Event::InlineHtml(_)
+                                    | Event::SoftBreak
+                                    | Event::HardBreak => {
+                                        return Err(
+                                            "Data cells must be plain text or inline code".into()
+                                        );
+                                    }
+                                    _ => (),
+                                }
+                            }
+                            cells.push(cell.trim().to_owned());
+                            titles.push(link);
+                        }
+                        Event::End(TagEnd::TableHead) => {
+                            headers = std::mem::take(&mut cells);
+                            titles.clear();
+                        }
+                        Event::End(TagEnd::TableRow) => {
+                            rows.push(std::mem::take(&mut cells));
+                            links.push(std::mem::take(&mut titles));
+                        }
+                        Event::End(TagEnd::Table) => break,
+                        _ => (),
+                    }
                 }
-                pending = Some(active);
-            }
-            continue;
-        }
-        if let Some(active) = pending.take() {
-            match event {
-                Event::End(TagEnd::HtmlBlock) => pending = Some(active),
-                Event::Start(Tag::Table(_)) if active.mode != "yaml" => {
-                    check_table_width(&body[range])?;
-                    table = Some(active);
-                    headers.clear();
-                    rows.clear();
-                    links.clear();
-                }
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
-                    if active.mode == "yaml" && info.as_ref() == "yaml" =>
-                {
-                    check_fence(&body[range])?;
-                    code = Some(active);
-                    code_text.clear();
-                }
-                _ => {
-                    return Err(
-                        "Splat marker must immediately precede its table or YAML fence".into(),
-                    );
+                if let Some(mapping) = &mark.mapping {
+                    add_mapped_table(&mut root, mapping, &headers, &rows, &links, &mut orders)?;
+                } else {
+                    add_table(&mut root, &mark, &headers, &rows, &mut orders)?;
                 }
             }
-            continue;
-        }
-        if let Event::Html(raw) | Event::InlineHtml(raw) = event
-            && let Some(active) = marker(&raw)?
-        {
-            if !marked_blocks.insert((active.mode.clone(), active.path.clone())) {
-                return Err("Duplicate Markdown data block".into());
+            _ => {
+                return Err("Splat marker must immediately precede its table or YAML fence".into());
             }
-            pending = Some(active);
         }
     }
-    if pending.is_some() || code.is_some() || table.is_some() {
-        return Err("Incomplete marked Markdown data".into());
-    }
-    resolve_aliases(&mut root, "", &aliases)?;
-    let arrays = arrays
-        .iter()
-        .map(|path| resolved_path(path, &aliases))
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    let Value::Mapping(resolved) = root.finish("", &arrays)? else {
+    let Value::Mapping(resolved) = root.finish("", &orders)? else {
         return Err("Invalid data root".into());
     };
     *fields = resolved;
     // A normal note does not need a package report to declare its adapter.
     if fields.get("splat_requires_mechanics").is_none()
-        && let Some(id) = fields
-            .field("splat_rule")
-            .as_mapping()
-            .and_then(|r| r.get("implementation"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+        && let Some(id) = fields.field("splat_rule")["implementation"].as_str()
     {
+        let id = id.to_owned();
         fields.insert(
-            Value::String("splat_requires_mechanics".into()),
+            "splat_requires_mechanics".into(),
             Value::Sequence(vec![Value::String(id)]),
         );
     }
