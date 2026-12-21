@@ -810,6 +810,7 @@ pub fn validate_contents<'a>(
                 }
             }
         }
+        let containers: std::collections::HashSet<_> = e.inventory_containers.iter().collect();
         for row in &e.inventory {
             if let Some(item) = resolve(&row.item) {
                 if !["item", "container"].contains(&item.kind.as_str()) {
@@ -821,7 +822,7 @@ pub fn validate_contents<'a>(
                 if item.kind == "container" && row.quantity != 1 {
                     error("Container setup placements require quantity one".into())
                 }
-                if e.inventory_containers.contains(&row.key) {
+                if containers.contains(&row.key) {
                     if row.quantity != 1 {
                         error("Populated containers require quantity one".into())
                     }
@@ -898,30 +899,24 @@ pub fn validate_contents<'a>(
     fn setup_cycle<'a>(
         entry: &Entry,
         resolve: &impl Fn(&Reference) -> Option<&'a Entry>,
-        active: &mut BTreeSet<Uuid>,
-        done: &mut BTreeSet<Uuid>,
+        cycles: &mut HashMap<Uuid, bool>,
     ) -> bool {
-        if done.contains(&entry.id) {
-            return false;
+        if let Some(cyclic) = cycles.get(&entry.id) {
+            return *cyclic;
         }
-        if !active.insert(entry.id) {
-            return true;
-        }
-        for row in &entry.inventory {
-            if let Some(target) = resolve(&row.item)
-                && target.kind == "container"
-                && setup_cycle(target, resolve, active, done)
-            {
-                return true;
-            }
-        }
-        active.remove(&entry.id);
-        done.insert(entry.id);
-        false
+        // Reaching an active setup a second time closes a cycle.
+        cycles.insert(entry.id, true);
+        let cyclic = entry.inventory.iter().any(|row| {
+            resolve(&row.item).is_some_and(|target| {
+                target.kind == "container" && setup_cycle(target, resolve, cycles)
+            })
+        });
+        cycles.insert(entry.id, cyclic);
+        cyclic
     }
-    let mut done = BTreeSet::new();
+    let mut cycles = HashMap::new();
     for entry in entries.iter().filter(|e| e.kind == "container") {
-        if setup_cycle(entry, &resolve, &mut BTreeSet::new(), &mut done) {
+        if setup_cycle(entry, &resolve, &mut cycles) {
             report.error(entry, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();

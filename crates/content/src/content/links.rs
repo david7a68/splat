@@ -230,7 +230,7 @@ pub fn copy_origin(entry: &Entry) -> Option<Reference> {
 }
 
 pub trait LinkIndex {
-    type At: Copy + Eq;
+    type At: Copy + Eq + std::hash::Hash;
 
     fn exact(&self, reference: &Reference) -> Option<Self::At>;
 
@@ -282,7 +282,7 @@ pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     }
 }
 
-pub fn campaign_copies_first<At: Copy + Eq>(
+pub fn campaign_copies_first<At: Copy + Eq + std::hash::Hash>(
     found: Vec<At>,
     origin: impl Fn(At) -> Option<At>,
     campaign_own: impl Fn(At) -> bool,
@@ -290,11 +290,10 @@ pub fn campaign_copies_first<At: Copy + Eq>(
     if found.len() < 2 {
         return found;
     }
-    let originals: Vec<At> = found
+    let originals: std::collections::HashSet<_> = found
         .iter()
         .filter(|&&at| campaign_own(at))
         .filter_map(|&at| origin(at))
-        .filter(|original| found.contains(original))
         .collect();
     found
         .into_iter()

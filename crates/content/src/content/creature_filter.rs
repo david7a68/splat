@@ -125,7 +125,7 @@ pub(super) const TYPES: [&str; 14] = [
     "Plant",
     "Undead",
 ];
-const DEFENCES: [&str; 27] = [
+pub(super) const DAMAGE_TYPES: [&str; 13] = [
     "Acid",
     "Bludgeoning",
     "Cold",
@@ -139,6 +139,8 @@ const DEFENCES: [&str; 27] = [
     "Radiant",
     "Slashing",
     "Thunder",
+];
+const CONDITIONS: [&str; 14] = [
     "Blinded",
     "Charmed",
     "Deafened",
@@ -320,7 +322,7 @@ pub struct Defence {
 
 impl Defence {
     pub fn damage(&self) -> bool {
-        DEFENCES[..13].contains(&self.kind)
+        DAMAGE_TYPES.contains(&self.kind)
     }
 }
 
@@ -363,7 +365,7 @@ fn creature_defences(creature: Option<&Value>) -> Vec<Defence> {
                 .map(|(_, rest)| rest.clone())
                 .unwrap_or_default();
             for (word, rest) in &pieces {
-                let known = DEFENCES.into_iter().find(|known| {
+                let known = DAMAGE_TYPES.into_iter().chain(CONDITIONS).find(|known| {
                     word.split(|c: char| !c.is_alphanumeric())
                         .any(|part| part == known.to_lowercase())
                 });

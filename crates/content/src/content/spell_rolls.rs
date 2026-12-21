@@ -1,3 +1,4 @@
+use super::creature_filter::DAMAGE_TYPES;
 use super::dice_text::{D20, DamagePart, RollLink, ability, damage_kind, dice_at, plain_dice};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,22 +105,6 @@ pub fn spell_rolls(
     }
     rolls
 }
-
-const DAMAGE_TYPES: [&str; 13] = [
-    "Acid",
-    "Bludgeoning",
-    "Cold",
-    "Fire",
-    "Force",
-    "Lightning",
-    "Necrotic",
-    "Piercing",
-    "Poison",
-    "Psychic",
-    "Radiant",
-    "Slashing",
-    "Thunder",
-];
 
 fn save_at(text: &str) -> Option<(usize, &'static str)> {
     text.match_indices(" saving throw").find_map(|(at, words)| {
