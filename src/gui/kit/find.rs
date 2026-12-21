@@ -944,15 +944,21 @@ impl RenderOnce for FindBar {
             let row = row.pb(self.gap_below).child(options).children(navigation);
             return bar.child(row).into_any_element();
         };
-        // Tab goes from one field to the next, so the controls come last.
+        // The editor's bar grows upward, so its navigation stays at the bottom. Tab goes from one
+        // field to the next, so the controls come last.
+        let (above, below) = match self.editable {
+            true => (None, Some(navigation)),
+            false => (Some(navigation), None),
+        };
+        let room = (IconButton::SIZE + XS) * if above.is_some() { 4.0 } else { 1.0 };
         let controls = super::h_flex().gap(XS).absolute().top_0().right_0();
         let controls = controls.h(CONTROL_HEIGHT).child(options);
         let replace = super::h_flex().gap(XS).w_full().pb(S);
         let replace = replace.child(with.flex_1().min_w_0()).children(buttons);
         bar.relative()
-            .child(row.pb(S).pr((IconButton::SIZE + XS) * 4.0))
-            .child(replace)
-            .child(controls.children(navigation))
+            .child(row.pb(S).pr(room))
+            .child(replace.children(below.into_iter().flatten()))
+            .child(controls.children(above.into_iter().flatten()))
             .into_any_element()
     }
 }
