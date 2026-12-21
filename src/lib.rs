@@ -1001,90 +1001,26 @@ impl Splat {
         }
     }
 
-    /// A press in Trackers, applied after Lookup drew. The act reads the day count at the click:
-    /// the Timeline reads its file again if it changed, and Trackers follows it.
-    fn apply_tracker_act(&mut self) {
-        if self.trackers.pressed() {
-            // When the file changed or cannot be read under an edit that waits for its pause,
-            // the Timeline says so, and the day count is not known: no day act records.
-            self.timeline.read_if_changed();
-            self.trackers.follow_clock(trackers::clock(&self.timeline));
-            self.trackers.apply_pressed();
-        }
-    }
-
-    /// `Add to Timeline` after a tracker act: a second act, a Major event with the act's label
-    /// and its line in the session being played, with the Timeline's own `Undo add`.
+    /// `Add to Timeline` after a tracker act: an event in the session being played.
     fn add_tracker_act_to_timeline(&mut self) {
-        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take()
-            && let Some(key) = self.trackers.addition_key(&entry)
-            && self
-                .trackers
-                .newest()
-                .first()
-                .is_some_and(|first| first.id == entry)
-            && !self.trackers.additions.contains_key(&key)
-        {
-            let event = self
-                .timeline
-                .add(timeline::Kind::Event, self.trackers.played);
+        if let Some((title, notes)) = self.trackers.wants_timeline.take() {
+            let kind = timeline::Kind::Event;
+            let event = self.timeline.add(kind, self.trackers.played);
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
                 added.notes = notes;
             }
-            // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
             if let Some(ticket) = self.timeline.record_added(&event) {
-                self.trackers.additions.insert(
-                    key,
-                    trackers::Added {
-                        entry,
-                        event,
-                        title,
-                        not_saved: None,
-                        ticket,
-                        refused: None,
-                    },
-                );
+                self.trackers.added_to_timeline(event, &title, ticket);
             }
         }
-        if let Some((entry, event)) = self.trackers.wants_undo_add.take()
-            && let Some(added) = self.trackers.added_for(&entry)
-            && added.event == event
+        if let Some((event, ticket)) = self.trackers.wants_undo_add.take()
+            && self.timeline.undo(&ticket).is_none()
+            && self.timeline.events().iter().any(|other| other.id == event)
         {
-            self.timeline.undo(&added.ticket);
+            let why = "The event stays in the Timeline, because it changed. Delete it there.";
+            self.trackers.acts.refuse(why);
         }
-        if self.trackers.additions.is_empty() {
-            return;
-        }
-        let version = (
-            self.timeline.acts_revision(),
-            self.timeline.changes(),
-            self.timeline.not_saved(),
-        );
-        if self.trackers.additions_seen == Some(version) {
-            return;
-        }
-        self.trackers.additions_seen = Some(version);
-        // Older direct sets can still show their own addition. The Timeline's
-        // index visits each event once even when several lines have an Undo add.
-        let Some(campaign) = self.trackers.campaign_root() else {
-            return;
-        };
-        self.trackers.additions.retain(|(root, _), added| {
-            if *root != campaign {
-                return true;
-            }
-            let Some(shown) = self
-                .timeline
-                .event_act(&added.event)
-                .filter(|act| act.value().is_added())
-            else {
-                return false;
-            };
-            added.refused = shown.refusal().cloned();
-            added.not_saved = self.timeline.event_not_saved(&added.event);
-            true
-        });
     }
 
     /// One panel beside the page at a time.

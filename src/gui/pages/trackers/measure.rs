@@ -1,81 +1,41 @@
-//! Text widths in the theme's type, for columns that line up whatever their words are (the
-//! trackers' name and value columns) and for words cut at a whole word with `…`.
-use crate::gui::theme::TypeFace;
-use crate::gui::theme::{HAIRLINE_WIDTH, M, S, Type};
-use gpui::{Pixels, SharedString, TextRun, Window, px};
+//! Text widths, and the room of an amount field.
+use crate::gui::kit::measure;
+use crate::gui::theme::{HAIRLINE_WIDTH, M, S, Type, TypeFace, colors};
+use gpui::{Pixels, TextRun, Window, px};
 
-pub(crate) use crate::gui::kit::measure::exact_width as width;
+pub(crate) use measure::exact_width as width;
 
-fn wrapped<T>(
-    window: &Window,
-    ty: Type,
-    words: &str,
-    room: Pixels,
-    read: impl FnOnce(&[gpui::WrappedLine]) -> T,
-) -> Option<T> {
-    if words.is_empty() {
-        return None;
-    }
+/// The number of lines of `words`, wrapped in `room`.
+pub(crate) fn lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
     let run = TextRun {
         len: words.len(),
         font: ty.font(),
-        color: gpui::black(),
+        color: colors().text,
         ..Default::default()
     };
-    let lines = window
-        .text_system()
-        .shape_text(
-            SharedString::from(words.to_owned()),
-            ty.size_px(),
-            &[run],
-            Some(room),
-            None,
-        )
-        .ok()?;
-    Some(read(&lines))
+    measure::lines(words, ty, &[run], room, window)
 }
 
-/// The number of lines GPUI draws at this width.
-pub(crate) fn lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
-    wrapped(window, ty, words, room, |lines| {
-        lines
-            .iter()
-            .map(|line| line.wrap_boundaries().len() + 1)
-            .sum()
-    })
-    .unwrap_or(1)
-}
-
-/// The width of an amount field (`super::amount_in_place`): a signed five-digit number and the
-/// field's padding, at least 64 px.
+/// The width of an amount field: a signed five-digit number, `Enter` and the padding.
 pub(crate) fn amount_width(window: &Window) -> Pixels {
-    (width(window, Type::Body, "-00000")
-        + M * 2.0
-        + width(window, Type::Small, "Enter")
-        + HAIRLINE_WIDTH * 2.0)
-        .max(px(64.0))
+    let words = width(window, Type::Body, "-00000") + width(window, Type::Small, "Enter");
+    (words + M * 2.0 + HAIRLINE_WIDTH * 2.0).max(px(64.0))
 }
 
-/// A button that asks for an amount reserves room for its label and field.
+/// The room of a button that asks for an amount: its label, then its field.
 pub(crate) fn amount_slot(window: &Window, words: &str) -> Pixels {
     width(window, Type::Strong, words).ceil() + S + amount_width(window)
 }
 
-/// `words` as a column of `room` shows them: whole, or cut at a whole word with `…` (`…` alone
-/// when the first word does not fit).
+/// `words` cut at a whole word with `…` when `room` cannot hold them.
 pub(crate) fn fit_words(window: &Window, ty: Type, words: &str, room: Pixels) -> String {
     if width(window, ty, words) <= room {
         return words.to_owned();
     }
     let parts: Vec<&str> = words.split_whitespace().collect();
-    let mut best = None;
-    for count in 1..parts.len() {
-        let cut = format!("{}…", parts[..count].join(" "));
-        if width(window, ty, &cut) <= room {
-            best = Some(cut);
-        } else {
-            break;
-        }
-    }
-    best.unwrap_or_else(|| "…".to_owned())
+    (1..parts.len())
+        .map(|count| format!("{}…", parts[..count].join(" ")))
+        .take_while(|cut| width(window, ty, cut) <= room)
+        .last()
+        .unwrap_or_else(|| "…".to_owned())
 }

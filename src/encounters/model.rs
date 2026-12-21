@@ -869,7 +869,7 @@ impl Encounters {
         };
         let issues = snapshot.issues.clone();
         if snapshot.templates.is_empty()
-            && runs.all().next().is_none()
+            && runs.is_empty()
             && snapshot.unread_files.is_empty()
             && snapshot.groups.is_empty()
         {
@@ -999,7 +999,7 @@ fn in_progress_rows(
 fn ready_rows(
     page: &history::Arranged<'_>,
     snapshot: &Snapshot,
-    runs: &super::runs::RunsNow<'_>,
+    runs: &super::runs::Rows,
     live: Option<&SavedRunInfo>,
     (blocked, planned, names): (
         Option<&'static str>,

@@ -77,7 +77,6 @@ impl View {
 pub(crate) enum TileAct {
     #[cfg(test)]
     Undo,
-    Tracker(crate::trackers::view::TrackerPress),
     /// A press of the party's rests' line (`crate::rests`).
     Rest(crate::rests::RestPress),
 }
@@ -2212,9 +2211,9 @@ pub(super) fn result_lines_at(
         messages: Messages::new(),
     };
     root.app.screen.tab_refusal(key, &mut lines.messages);
-    tiles::footer(root, key, kind, &frame, &mut lines, cx);
+    tiles::footer(root, key, kind, &frame, &mut lines);
     let lines = lines.messages.into_plain();
-    let (target, owner) = (key.clone(), kind.clone());
+    let owner = kind.clone();
     let id = format!("screen-result-{}", key.element_name());
     super::result_elements(
         root,
@@ -2225,7 +2224,7 @@ pub(super) fn result_lines_at(
         lines,
         kit::messages::handler(cx, move |root, press, _, cx| {
             if root.app.page == crate::Page::Screen {
-                tiles::press(root, &target, &owner, press, cx);
+                tiles::press(root, &owner, press, cx);
                 cx.notify();
             }
         }),

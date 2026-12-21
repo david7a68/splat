@@ -5667,7 +5667,8 @@ mod tests {
         );
         assert_eq!(
             badge
-                .words_of(twins[1].id, &twins[1].name, &twins[1].path, &plan.targets)
+                .links_of(twins[1].id, &twins[1].name, &twins[1].path, &plan.targets)
+                .0
                 .as_deref(),
             Some("Planned in Session 4")
         );
@@ -6814,7 +6815,7 @@ mod tests {
         }
         // The fights' runs as `Encounters::plan_fights` resolves them, once for the change.
         let listed = crate::saved_runs::SavedRuns::new(listed);
-        let now = crate::saved_runs::RunsNow::new(None, &listed);
+        let now = listed.clone();
         for fight in &mut fights {
             fight.saved = now.unfinished_of(fight.id).cloned();
         }
@@ -7047,7 +7048,9 @@ mod tests {
             row
         };
         let path = crate::encounter_run::find_run(&runs, campaign, bridge.id).unwrap();
-        let expected = splat_session_records::rewards::rewards(&path, campaign, bridge.id).unwrap();
+        let expected =
+            splat_session_records::rewards::checked_rewards(&path, campaign, bridge.id, None)
+                .unwrap();
         // A sync leaves a paused copy with this ended run's ID. Both list
         // orders must refuse the row's command and keep both files intact.
         {

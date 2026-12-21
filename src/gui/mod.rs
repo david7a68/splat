@@ -563,7 +563,6 @@ impl SplatRoot {
             app.notes_gave_way = false;
             app.sessions.notes_come_back();
         }
-        app.apply_tracker_act();
         app.add_tracker_act_to_timeline();
         // A pressed dice number: the run rolls it, or it is a preview.
         app.route_rolls(ctx);
@@ -941,12 +940,9 @@ impl SplatRoot {
         }
         let view_takes_escape = if app.lookup.on_trackers() {
             // Escape ends a typed amount, not Lookup (the field loses focus).
-            if app
-                .trackers
-                .takes_escape(&crate::trackers::view::AskedIn::Trackers)
-            {
-                app.trackers
-                    .end_asking(&crate::trackers::view::AskedIn::Trackers, false);
+            let here = crate::trackers::view::AskedIn::Trackers;
+            if app.trackers.asking(&here).is_some() {
+                app.trackers.end_asking(&here, false);
                 cx.notify();
                 return true;
             }
@@ -1293,6 +1289,9 @@ impl Render for SplatRoot {
         begin_kit_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
+        if let Some(notice) = self.app.trackers.wants_notice.take() {
+            pages::trackers::show(self, Some(notice));
+        }
         self.place_lookup(window, cx);
         places::keyboard(self, window, cx);
         // The one observer of the window's focus: a key that moved it brings the control with

@@ -3131,7 +3131,7 @@ mod tests {
     #[test]
     fn fights_that_keep_hp_after_a_rest_follow_phase_and_session() {
         use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::saved_runs::{RunsNow, SavedRuns};
+        use crate::saved_runs::SavedRuns;
 
         let owner = Some(Uuid::from_u128(1));
         let continued = Some(Uuid::from_u128(2));
@@ -3164,7 +3164,7 @@ mod tests {
         let no_fights: &[&str] = &[];
         let check = |name: &str, session, disk, live, expected: &[&str]| {
             let disk = SavedRuns::new(disk);
-            let runs = RunsNow::new(live, &disk).as_they_stand();
+            let runs = disk.with_open(live);
             let names = fights_that_keep_hp(std::slice::from_ref(&fight), session, &runs);
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             assert_eq!(names.as_slice(), expected, "{name}");

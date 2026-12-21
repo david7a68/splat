@@ -8,9 +8,6 @@ use splat_content_ui::{
 
 #[cfg(test)]
 use splat_character::character;
-#[cfg(test)]
-#[path = "../../trackers/reader.rs"]
-mod tracker_reader;
 
 #[path = "../../world/page.rs"]
 pub mod page;
