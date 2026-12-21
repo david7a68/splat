@@ -399,37 +399,8 @@ impl Entry {
         Self::read(path, text).map_err(|failed| failed.message)
     }
 
-    /// A generated note is checked before it is written. A test window can
-    /// reuse that check when it reads the exact same file in its folder.
     pub fn parse_generated(path: &str, text: &str) -> Result<Self, String> {
-        #[cfg(not(feature = "test-support"))]
-        {
-            Self::parse(path, text)
-        }
-        #[cfg(feature = "test-support")]
-        {
-            Self::read_cached(path, &Arc::from(text), &Default::default())
-                .map_err(|failed| failed.message)
-        }
-    }
-
-    // Only the parse is shared. A folder resolves references against its own
-    // neighbours after this step, including for an entry found in the cache.
-    #[cfg(feature = "test-support")]
-    fn read_cached(
-        path: &str,
-        text: &Arc<str>,
-        fields: &fields::FieldPool,
-    ) -> Result<Self, Failed> {
-        static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(256);
-        RECENT.get_or(&[path.as_bytes(), text.as_bytes()], || {
-            let source = SharedText::from(Arc::clone(text));
-            let mut entry = Self::read_text(path, text, Some(&source))?;
-            if !list_formats::resolves_fields(&entry) {
-                entry.fields.pack(fields, false);
-            }
-            Ok(entry)
-        })
+        Self::parse(path, text)
     }
 
     /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
@@ -883,7 +854,7 @@ pub fn required_references(entry: &Entry) -> Requirements {
     {
         return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
     }
-    match entry.fields.references() {
+    match field_references(&entry.fields) {
         Ok(mut result) => {
             result.extend(entry.inventory.iter().map(|row| row.item.clone()));
             Requirements::Known(result)
@@ -1036,9 +1007,9 @@ pub fn validate_contents<'a>(
     };
     for &e in entries {
         let mut error = |message| report.error(e, message);
-        let checks = e.fields.validation();
-        for message in &checks.errors {
-            error(message.clone());
+        let checks = check_fields(&e.fields);
+        for message in checks.errors {
+            error(message);
         }
         for r in checks
             .targets
@@ -1808,7 +1779,6 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             _ => None,
         })
         .collect();
-    let fields = fields::FieldPool::default();
     // Small folders are often already being read on a worker. Avoid a round
     // trip through the shared pool for a handful of notes. Keep traversal order.
     let parse = |(path, text, kept): &(&String, &Arc<str>, Option<&Entry>)| {
@@ -1817,15 +1787,8 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         if let Some(entry) = *kept {
             return Ok(entry.clone());
         }
-        #[cfg(not(feature = "test-support"))]
-        {
-            let source = SharedText::from(Arc::clone(text));
-            Entry::read_text(path, text, Some(&source))
-        }
-        #[cfg(feature = "test-support")]
-        {
-            Entry::read_cached(path, text, &fields)
-        }
+        let source = SharedText::from(Arc::clone(text));
+        Entry::read_text(path, text, Some(&source))
     };
     let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {
         files.iter().map(parse).collect()
@@ -1895,13 +1858,6 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             }
         })
         .collect();
-    drop(notes);
-    for entry in &mut entries {
-        // Even a no-op mutable borrow would copy the shared entry.
-        if !entry.fields.is_packed() {
-            entry.fields.pack(&fields, false);
-        }
-    }
     let entry_at = entries
         .iter()
         .enumerate()

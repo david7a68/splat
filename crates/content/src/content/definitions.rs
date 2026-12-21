@@ -48,9 +48,6 @@ pub struct Conversion {
 
 /// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
-    if let Some(report) = entry.fields.validated_conversion() {
-        return report.map(Some);
-    }
     let Some(value) = entry.fields.get("splat_conversion") else {
         return Ok(None);
     };
@@ -264,7 +261,6 @@ fn attach_reports(
     if interfaces.len() != registry.contracts.len() {
         return Err("Duplicate contract definition".into());
     }
-    let fields = super::fields::FieldPool::default();
     entries.par_iter_mut().try_for_each(|entry| {
         let record = entry
             .key
@@ -298,7 +294,6 @@ fn attach_reports(
             contract.validate(entry)?;
         }
         conversion(entry)?;
-        entry.fields.pack(&fields, true);
         Ok(())
     })
 }

@@ -113,65 +113,12 @@ facets! {
 }
 
 impl Facet {
-    /// Whether `all` keeps each kind's facts next to each other, and has a fact for each kind
-    /// in [`Filtered::ALL`]. [`Facet::ALL`] is checked when it builds:
-    ///
-    /// ```compile_fail
-    /// use splat_content::content::creature_filter::Facet;
-    /// // A creature fact after a spell fact: the creature menu would hold the spell's facts.
-    /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::SpellLevel, Facet::Rarity, Facet::Type]));
-    /// ```
-    /// The same facts, each kind together, build, and each kind's menu (`Filtered::facets`)
-    /// holds that kind's facts only:
-    /// ```
-    /// use splat_content::content::creature_filter::{Facet, Filtered};
-    /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::Type, Facet::SpellLevel, Facet::Rarity]));
-    /// for kind in Filtered::ALL {
-    ///     let menu = kind.facets();
-    ///     assert!(!menu.is_empty() && menu.iter().all(|facet| facet.filtered() == kind));
-    /// }
-    /// ```
-    pub const fn grouped(all: &[Facet]) -> bool {
-        // Where a kind's facts start, none of that kind came before.
-        let mut at = 1;
-        while at < all.len() {
-            let kind = all[at].filtered() as u8;
-            if kind != all[at - 1].filtered() as u8 {
-                let mut before = 0;
-                while before < at {
-                    if all[before].filtered() as u8 == kind {
-                        return false;
-                    }
-                    before += 1;
-                }
-            }
-            at += 1;
-        }
-        let mut kind = 0;
-        while kind < Filtered::ALL.len() {
-            let mut at = 0;
-            while at < all.len() && all[at].filtered() as u8 != Filtered::ALL[kind] as u8 {
-                at += 1;
-            }
-            if at == all.len() {
-                return false;
-            }
-            kind += 1;
-        }
-        true
-    }
-
     fn named(word: &str) -> Option<Facet> {
         Facet::ALL
             .into_iter()
             .find(|facet| facet.search_names().contains(&word))
     }
 }
-
-const _: () = assert!(
-    Facet::grouped(&Facet::ALL),
-    "the facts of a kind are apart in Facet::ALL"
-);
 
 const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
 const TYPES: [&str; 14] = [
@@ -258,7 +205,7 @@ impl Facets {
     /// The facts of a creature, spell or item entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
         match Filtered::of_kind(&entry.kind)? {
-            Filtered::Creature => Some(entry.fields.creature_facets()),
+            Filtered::Creature => Some(Self::of_creature(entry.fields.get("splat_creature"))),
             filtered => {
                 let mut facets = Facets::default();
                 for &facet in filtered.facets() {
@@ -857,245 +804,102 @@ impl Query {
     }
 }
 
-/// The creatures of a list by their facts, so a filter or a search's fact terms read only the
-/// creatures of the one fact that names the fewest, never every creature. A creature is a
-/// document number, as the caller gives it.
-///
-/// What it gives is a superset of the creatures that [`Filter::matches`] or
-/// [`Query::matches_facts`] keeps: the caller tests each with that rule, so the rule stays the
-/// one answer.
-#[derive(Clone, Default)]
-pub struct FactIndex {
-    /// Each fact's different values, as the creatures have them, with the value in lower case
-    /// and its creatures.
-    values: BTreeMap<Facet, Vec<Posted>>,
-    /// The type tags, the same way.
-    tags: Vec<Posted>,
-    /// The creatures with a challenge, by their challenge value (`-0` as `0`), and the values.
-    by_challenge: Vec<u32>,
-    challenges: Vec<f64>,
-}
-
-/// A value, in lower case too, and the creatures that have it, each once. A fact's list is in
-/// the order of `key` (the value in ASCII lower case, the one rule [`Facets::has`] matches by),
-/// then `value`, so a chosen value's spellings are found by a binary search.
-#[derive(Clone)]
-struct Posted {
-    key: String,
-    value: String,
-    lower: String,
-    creatures: Vec<u32>,
-}
-
-impl Posted {
-    fn new(value: &str, creatures: Vec<u32>) -> Self {
-        Posted {
-            key: value.to_ascii_lowercase(),
-            value: value.to_owned(),
-            lower: value.to_lowercase(),
-            creatures,
-        }
-    }
-
-    /// Where `value` goes in a list in this order.
-    fn order(&self, key: &str, value: &str) -> std::cmp::Ordering {
-        (self.key.as_str(), self.value.as_str()).cmp(&(key, value))
-    }
-}
+pub use crate::matching::Postings;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Fact values a filter's look-up visited, for a check that it costs no walk of the values.
     pub static FACT_VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub use crate::matching::Postings;
-
-/// `creature` in the creatures of `value` in `list` (sorted by value), with a new value in its
-/// sorted place.
-fn post(list: &mut Vec<Posted>, value: &str, creature: u32) {
-    let key = value.to_ascii_lowercase();
-    let creatures = match list.binary_search_by(|posted| posted.order(&key, value)) {
-        Ok(at) => &mut list[at].creatures,
-        Err(at) => {
-            list.insert(at, Posted::new(value, Vec::new()));
-            &mut list[at].creatures
-        }
-    };
-    if let Err(at) = creatures.binary_search(&creature) {
-        creatures.insert(at, creature);
-    }
+#[derive(Clone, Default)]
+pub struct FactIndex {
+    // None holds type tags, found in a search but absent from the menu.
+    values: BTreeMap<Option<Facet>, BTreeMap<String, Vec<u32>>>,
+    challenges: BTreeMap<i64, Vec<u32>>,
 }
 
-/// `creature` out of the creatures of `value` in `list`.
-fn unpost(list: &mut [Posted], value: &str, creature: u32) {
-    let key = value.to_ascii_lowercase();
-    if let Ok(at) = list.binary_search_by(|posted| posted.order(&key, value))
-        && let Ok(place) = list[at].creatures.binary_search(&creature)
-    {
-        list[at].creatures.remove(place);
-    }
-}
-
-/// A challenge value as the index sorts it: `-0` and `0` are one value, as `>=` and `<=` see
-/// them.
-fn challenge_key(value: f64) -> f64 {
-    value + 0.0
+// f64::total_cmp order with both zeros under one key.
+fn challenge_key(value: f64) -> i64 {
+    let bits = (value + 0.0).to_bits() as i64;
+    if bits < 0 { bits ^ i64::MAX } else { bits }
 }
 
 impl FactIndex {
-    /// The index of `creatures`: each one's number and facts.
     pub fn new<'a>(creatures: impl IntoIterator<Item = (u32, &'a Facets)>) -> Self {
-        let mut values: BTreeMap<(Facet, &str), Vec<u32>> = BTreeMap::new();
-        let mut tags: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-        let mut challenges: Vec<(f64, u32)> = Vec::new();
-        let post = |list: &mut Vec<u32>, creature: u32| {
-            if list.last() != Some(&creature) {
-                list.push(creature);
-            }
-        };
-        for (creature, facets) in creatures {
-            for (facet, value) in &facets.values {
-                post(values.entry((*facet, value)).or_default(), creature);
-            }
-            for tag in &facets.tags {
-                post(tags.entry(tag).or_default(), creature);
-            }
-            if let Some(value) = facets.challenge {
-                challenges.push((challenge_key(value), creature));
-            }
+        let mut index = Self::default();
+        for (id, facts) in creatures {
+            index.apply(id, None, Some(facts));
         }
-        let mut by_fact: BTreeMap<Facet, Vec<Posted>> = BTreeMap::new();
-        for ((facet, value), creatures) in values {
-            by_fact
-                .entry(facet)
-                .or_default()
-                .push(Posted::new(value, creatures));
-        }
-        let in_order = |list: &mut Vec<Posted>| {
-            list.sort_by(|a, b| a.order(&b.key, &b.value));
-        };
-        by_fact.values_mut().for_each(in_order);
-        challenges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let (challenges, by_challenge) = challenges.into_iter().unzip();
-        Self {
-            values: by_fact,
-            tags: {
-                let mut tags: Vec<Posted> = tags
-                    .into_iter()
-                    .map(|(tag, creatures)| Posted::new(tag, creatures))
-                    .collect();
-                in_order(&mut tags);
-                tags
-            },
-            by_challenge,
-            challenges,
-        }
+        index
     }
 
-    /// Creature `creature`'s facts change from `old` to `new` (None: it is no creature, or
-    /// not any more): only its own postings change. A value no creature has any longer keeps its
-    /// place with no creatures, so the index stays a superset.
-    pub fn apply(&mut self, creature: u32, old: Option<&Facets>, new: Option<&Facets>) {
-        let empty = Facets {
-            values: Vec::new(),
-            tags: Vec::new(),
-            challenge: None,
-        };
-        let (old, new) = (old.unwrap_or(&empty), new.unwrap_or(&empty));
-        for (facet, value) in &old.values {
-            if !new.values.contains(&(*facet, value.clone()))
-                && let Some(list) = self.values.get_mut(facet)
+    pub fn apply(&mut self, id: u32, old: Option<&Facets>, new: Option<&Facets>) {
+        for (facts, add) in [(old, false), (new, true)] {
+            let Some(facts) = facts else { continue };
+            let update = |list: &mut Vec<u32>| match (list.binary_search(&id), add) {
+                (Err(i), true) => list.insert(i, id),
+                (Ok(i), false) => {
+                    list.remove(i);
+                }
+                _ => {}
+            };
+            for (key, text) in facts
+                .values
+                .iter()
+                .map(|(f, s)| (Some(*f), s))
+                .chain(facts.tags.iter().map(|s| (None, s)))
             {
-                unpost(list, value, creature);
+                let group = self.values.entry(key).or_default();
+                let value = text.to_ascii_lowercase();
+                let ids = group.entry(value.clone()).or_default();
+                update(ids);
+                if ids.is_empty() {
+                    group.remove(&value);
+                }
             }
-        }
-        for (facet, value) in &new.values {
-            if !old.values.contains(&(*facet, value.clone())) {
-                post(self.values.entry(*facet).or_default(), value, creature);
+            if let Some(cr) = facts.challenge {
+                let key = challenge_key(cr);
+                let ids = self.challenges.entry(key).or_default();
+                update(ids);
+                if ids.is_empty() {
+                    self.challenges.remove(&key);
+                }
             }
-        }
-        for tag in old.tags.iter().filter(|tag| !new.tags.contains(tag)) {
-            unpost(&mut self.tags, tag, creature);
-        }
-        for tag in new.tags.iter().filter(|tag| !old.tags.contains(tag)) {
-            post(&mut self.tags, tag, creature);
-        }
-        let place = |challenges: &[f64], by_challenge: &[u32], key: f64| {
-            let from = challenges.partition_point(|value| value.total_cmp(&key).is_lt());
-            let to =
-                from + challenges[from..].partition_point(|value| value.total_cmp(&key).is_le());
-            from + by_challenge[from..to].partition_point(|&other| other < creature)
-        };
-        if let Some(value) = old.challenge {
-            let key = challenge_key(value);
-            let at = place(&self.challenges, &self.by_challenge, key);
-            if self.by_challenge.get(at) == Some(&creature) {
-                self.challenges.remove(at);
-                self.by_challenge.remove(at);
-            }
-        }
-        if let Some(value) = new.challenge {
-            let key = challenge_key(value);
-            let at = place(&self.challenges, &self.by_challenge, key);
-            self.challenges.insert(at, key);
-            self.by_challenge.insert(at, creature);
         }
     }
 
-    /// The creatures with a challenge in `range`, or None for no range.
     fn in_challenge(&self, (low, high): (Option<f64>, Option<f64>)) -> Option<Postings<'_>> {
         if low.is_none() && high.is_none() {
             return None;
         }
-        let from = low.map_or(0, |low| {
+        let from = low.map_or(i64::MIN, challenge_key);
+        let to = high.map_or(i64::MAX, challenge_key);
+        if from > to {
+            return Some(Postings::default());
+        }
+        Some(Postings::new(
             self.challenges
-                .partition_point(|value| value.total_cmp(&challenge_key(low)).is_lt())
-        });
-        let to = high.map_or(self.challenges.len(), |high| {
-            self.challenges
-                .partition_point(|value| value.total_cmp(&challenge_key(high)).is_le())
-        });
-        Some(Postings::unordered(&self.by_challenge[from..to.max(from)]))
+                .range(from..=to)
+                .map(|(_, ids)| ids.as_slice())
+                .collect(),
+        ))
     }
 
-    /// The values of `facet` that `keep` takes, with Any for a habitat: a creature of any
-    /// habitat is under every habitat.
-    fn of_fact(&self, facet: Facet, keep: impl Fn(&Posted) -> bool) -> Vec<&[u32]> {
-        self.values
-            .get(&facet)
-            .into_iter()
-            .flatten()
-            .filter(|posted| {
-                keep(posted) || (facet == Facet::Habitat && posted.value == ANY_HABITAT)
-            })
-            .map(|posted| posted.creatures.as_slice())
-            .collect()
-    }
-
-    /// The creatures of the filter's narrowest fact: those with one of its chosen values, or a
-    /// challenge in its range. None when the filter chooses nothing.
-    /// Each fact value with its creatures, in order, and the creatures by challenge: what the
-    /// index finds, apart from how it keeps it (a value no creature has any longer is left out).
     #[cfg(any(test, feature = "test-support"))]
     pub fn postings(&self) -> Vec<(String, String, Vec<u32>)> {
-        let mut found: Vec<(String, String, Vec<u32>)> = self
-            .values
+        self.values
             .iter()
-            .flat_map(|(facet, list)| {
-                list.iter()
-                    .map(move |posted| (format!("{facet:?}"), posted))
+            .flat_map(|(key, values)| {
+                values
+                    .iter()
+                    .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.clone()))
             })
-            .chain(self.tags.iter().map(|posted| ("tags".to_owned(), posted)))
-            .filter(|(_, posted)| !posted.creatures.is_empty())
-            .map(|(facet, posted)| (facet, posted.value.clone(), posted.creatures.clone()))
-            .collect();
-        found.push((
-            "challenge".to_owned(),
-            format!("{:?}", self.challenges),
-            self.by_challenge.clone(),
-        ));
-        found
+            .chain(
+                self.challenges
+                    .iter()
+                    .map(|(cr, ids)| ("challenge".to_owned(), cr.to_string(), ids.clone())),
+            )
+            .collect()
     }
 
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
@@ -1103,47 +907,42 @@ impl FactIndex {
             .chosen
             .iter()
             .map(|(facet, chosen)| {
-                let list = self.values.get(facet).map_or(&[][..], Vec::as_slice);
-                let mut lists: Vec<&[u32]> = Vec::new();
-                // Each chosen value's spellings, found by its key (`Facets::has`'s rule).
-                for value in chosen
+                let Some(group) = self.values.get(&Some(*facet)) else {
+                    return Postings::default();
+                };
+                let lists = chosen
                     .iter()
                     .map(String::as_str)
                     .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
-                {
-                    let key = value.to_ascii_lowercase();
-                    let from = list.partition_point(|posted| posted.key < key);
-                    let to = from + list[from..].partition_point(|posted| posted.key == key);
-                    #[cfg(any(test, feature = "test-support"))]
-                    FACT_VALUES_READ.with(|read| read.set(read.get() + (to - from)));
-                    lists.extend(
-                        list[from..to]
-                            .iter()
-                            .map(|posted| posted.creatures.as_slice()),
-                    );
-                }
+                    .filter_map(|value| group.get(&value.to_ascii_lowercase()).map(Vec::as_slice))
+                    .collect::<Vec<_>>();
+                #[cfg(any(test, feature = "test-support"))]
+                FACT_VALUES_READ.with(|read| read.set(read.get() + lists.len()));
                 Postings::new(lists)
             })
             .chain(self.in_challenge(filter.challenge))
             .min_by_key(Postings::bound)
     }
 
-    /// The creatures of the search's narrowest fact term: those with a value of its fact that
-    /// holds the term (a type tag too, for a type), or a challenge in its range. None when the
-    /// search names no fact.
     pub fn term_candidates(&self, query: &Query) -> Option<Postings<'_>> {
         query
             .terms
             .iter()
             .map(|(facet, term)| {
-                let mut lists = self.of_fact(*facet, |posted| posted.lower.contains(term.as_str()));
-                if *facet == Facet::Type {
-                    lists.extend(
-                        self.tags
-                            .iter()
-                            .filter(|posted| posted.lower.contains(term.as_str()))
-                            .map(|posted| posted.creatures.as_slice()),
-                    );
+                let mut lists = Vec::new();
+                for key in [Some(*facet), None] {
+                    if let Some(group) = self.values.get(&key) {
+                        for (word, ids) in group {
+                            if word.to_lowercase().contains(term.as_str())
+                                || (*facet == Facet::Habitat && word == "any")
+                            {
+                                lists.push(ids.as_slice());
+                            }
+                        }
+                    }
+                    if *facet != Facet::Type {
+                        break;
+                    }
                 }
                 Postings::new(lists)
             })

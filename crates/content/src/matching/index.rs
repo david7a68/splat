@@ -56,41 +56,18 @@ fn keys(text: &str) -> impl Iterator<Item = u32> + '_ {
 impl<const RANKED: bool> Index<RANKED> {
     pub fn new(len: usize, mut texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
         let rows: Vector<_> = (0..len).map(|at| gather(|add| texts(at, add))).collect();
-        let build = || {
-            let mut by_key = FxHashMap::<u32, RoaringBitmap>::default();
-            for (at, text) in rows.iter().enumerate() {
-                for key in keys(text) {
-                    by_key.entry(key).or_default().insert(at as u32);
-                }
+        let mut by_key = FxHashMap::<u32, RoaringBitmap>::default();
+        for (at, text) in rows.iter().enumerate() {
+            for key in keys(text) {
+                by_key.entry(key).or_default().insert(at as u32);
             }
-            let vocab = if RANKED {
-                Vocabulary::new(rows.iter().flat_map(|row| words(row)))
-            } else {
-                Vocabulary::default()
-            };
-            let sets: Sets = by_key.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
-            (sets, vocab)
+        }
+        let vocab = if RANKED {
+            Vocabulary::new(rows.iter().flat_map(|row| words(row)))
+        } else {
+            Vocabulary::default()
         };
-        #[cfg(not(feature = "test-support"))]
-        let (sets, vocab) = build();
-        #[cfg(feature = "test-support")]
-        let (sets, vocab) = {
-            // Test windows build the same lists in separate campaigns. Gather
-            // every row as usual, but share the immutable bitmaps and dictionary
-            // when the mode and all the length-prefixed rows agree in order.
-            static RECENT: crate::memo::Memo<(Sets, Vocabulary)> = crate::memo::Memo::new(16);
-            if (32..=4096).contains(&len)
-                && rows.iter().map(|s| s.len()).sum::<usize>() <= 128 * 1024
-            {
-                let mode = [u8::from(RANKED)];
-                let key: Vec<_> = std::iter::once(mode.as_slice())
-                    .chain(rows.iter().map(|row| row.as_bytes()))
-                    .collect();
-                RECENT.get_or(&key, build)
-            } else {
-                build()
-            }
-        };
+        let sets: Sets = by_key.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
         Self { rows, sets, vocab }
     }
 

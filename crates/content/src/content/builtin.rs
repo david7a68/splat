@@ -103,15 +103,12 @@ pub fn entries() -> &'static [Entry] {
         let Ok(inventory) = read_inventory(&files) else {
             return Vec::new();
         };
-        let fields = super::fields::FieldPool::default();
         inventory
             .files
             .par_iter()
             .filter_map(|record| {
                 let bytes = files.get(&record.path)?;
-                let mut entry = parse_note(record, bytes, Entry::parse_embedded).ok()?;
-                entry.fields.pack(&fields, false);
-                Some(entry)
+                parse_note(record, bytes, Entry::parse_embedded).ok()
             })
             .collect()
     })
