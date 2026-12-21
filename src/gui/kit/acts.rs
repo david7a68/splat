@@ -18,7 +18,8 @@ use gpui::{
     div,
 };
 
-/// The newest result, then the older ones under one closed section.
+/// The refusal of the last act if it did nothing, the newest result, then the older ones under
+/// one closed section.
 pub fn acts<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -30,7 +31,7 @@ pub fn acts<'a, W: 'static>(
     guarded(id, scope, acts, cx, world, store, |_| true)
 }
 
-/// Run a page check before Undo, for example to checkpoint a draft before a campaign switch.
+/// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
 pub fn guarded<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -43,7 +44,9 @@ pub fn guarded<'a, W: 'static>(
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
+        let refusal = Acts::is_refusal(act);
         let (tone, words) = match &act.refused {
+            _ if refusal => (Tone::Warning, act.words.clone()),
             Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
             None if act.undo.is_some() => (Tone::Success, act.words.clone()),
             None => (Tone::Info, act.words.clone()),
@@ -56,21 +59,36 @@ pub fn guarded<'a, W: 'static>(
                 .density(Density::Read);
             let press = super::on_act(cx, move |root| {
                 if allow(root) {
-                    undo(world(root), store, order)
+                    undo(world(root), store, order);
                 }
             });
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
-        message
+        for (label, run) in act.offers.clone() {
+            message = message.action(
+                Button::quiet(named(&label), label)
+                    .density(Density::Read)
+                    .on_click(super::clicked(cx, move |root| run(world(root)))),
+            );
+        }
+        let line = message
             .dismiss(
                 IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
                     super::clicked(cx, move |root| store(world(root)).dismiss(order)),
                 ),
             )
-            .into_any_element()
+            .into_any_element();
+        (refusal, line)
     });
-    let mut shown: Vec<_> = lines.next().into_iter().collect();
-    let older: Vec<_> = lines.collect();
+    let mut shown = Vec::new();
+    // A refusal does not hide the result under it.
+    for (refusal, line) in lines.by_ref() {
+        shown.push(line);
+        if !refusal {
+            break;
+        }
+    }
+    let older: Vec<_> = lines.map(|(_, line)| line).collect();
     if !older.is_empty() {
         let title = match older.len() {
             1 => "1 older result".to_owned(),
@@ -143,6 +161,7 @@ impl SaveBar {
         self
     }
 
+    /// Close a form that has nothing to discard.
     pub fn on_cancel(
         mut self,
         handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
