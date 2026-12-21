@@ -27,6 +27,19 @@ pub fn acts<'a, W: 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
+    guarded(id, scope, acts, cx, world, store, |_| true)
+}
+
+/// Run a page check before Undo, for example to checkpoint a draft before a campaign switch.
+pub fn guarded<'a, W: 'static>(
+    id: &'static str,
+    scope: &UndoScope,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+    allow: fn(&mut SplatRoot) -> bool,
+) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
@@ -41,7 +54,11 @@ pub fn acts<'a, W: 'static>(
                 .name(label.clone())
                 .hint(label.clone())
                 .density(Density::Read);
-            let press = super::on_act(cx, move |root| undo(world(root), store, order));
+            let press = super::on_act(cx, move |root| {
+                if allow(root) {
+                    undo(world(root), store, order)
+                }
+            });
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
         message
@@ -81,6 +98,7 @@ pub struct SaveBar {
     key: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
+    on_cancel: Option<OnClick>,
 }
 
 impl SaveBar {
@@ -99,6 +117,7 @@ impl SaveBar {
             key: true,
             on_save: None,
             on_discard: None,
+            on_cancel: None,
         }
     }
 
@@ -123,6 +142,14 @@ impl SaveBar {
         self.on_discard = Some(std::rc::Rc::new(handler));
         self
     }
+
+    pub fn on_cancel(
+        mut self,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_cancel = Some(std::rc::Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for SaveBar {
@@ -135,9 +162,16 @@ impl RenderOnce for SaveBar {
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));
         }
-        let discard = self.discard.zip(self.on_discard).map(|(label, on_discard)| {
-            Button::quiet(part("discard"), label)
-                .on_click(move |event, window, cx| on_discard(event, window, cx))
+        let discard = self
+            .discard
+            .zip(self.on_discard)
+            .map(|(label, on_discard)| {
+                Button::quiet(part("discard"), label)
+                    .on_click(move |event, window, cx| on_discard(event, window, cx))
+            });
+        let cancel = self.on_cancel.filter(|_| discard.is_none()).map(|click| {
+            Button::quiet(part("cancel"), "Cancel")
+                .on_click(move |event, window, cx| click(event, window, cx))
         });
         super::v_flex()
             .child(
@@ -147,6 +181,7 @@ impl RenderOnce for SaveBar {
                     .py(XS)
                     .child(super::status(&self.word))
                     .children(discard)
+                    .children(cancel)
                     .child(div().flex_1())
                     .child(save),
             )

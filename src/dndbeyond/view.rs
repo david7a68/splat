@@ -1,11 +1,7 @@
-//! D&D Beyond's remote list and the active campaign's link, free of any toolkit, for the GPUI
-//! pages (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
-#![warn(deprecated)]
-use super::{DndBeyond, SavedLink};
+use super::DndBeyond;
 use crate::state_context::StateContext;
 use crate::{auth::Session, campaigns::Campaigns};
 
-/// One remote campaign as a page shows it.
 pub struct Remote<'a> {
     pub id: &'a str,
     pub name: &'a str,
@@ -14,7 +10,6 @@ pub struct Remote<'a> {
 }
 
 impl DndBeyond {
-    /// The remote campaigns of the last list.
     pub fn remotes(&self) -> impl Iterator<Item = Remote<'_>> {
         self.campaigns.iter().map(|remote| Remote {
             id: &remote.id,
@@ -24,8 +19,6 @@ impl DndBeyond {
         })
     }
 
-    /// Use the DM to distinguish duplicate campaign names. If even that
-    /// matches, or no DM is known, the remote id is unambiguous.
     pub fn labeled_remotes(&self) -> impl Iterator<Item = (Remote<'_>, String)> {
         let mut names = std::collections::HashMap::new();
         let mut owners = std::collections::HashMap::new();
@@ -47,27 +40,22 @@ impl DndBeyond {
         })
     }
 
-    /// A list is on its way.
     pub fn refreshing(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// A list came, possibly empty.
     pub fn loaded(&self) -> bool {
         self.loaded
     }
 
-    /// The import list asks for its first list by itself when it opens.
     pub fn wants_first_list(&self) -> bool {
         !self.loaded && self.error.is_none() && self.pending.is_none()
     }
 
-    /// `Refresh from D&D Beyond`.
     pub fn refresh_list(&mut self, session: Session, ctx: &StateContext) {
         self.fetch(session, ctx, None);
     }
 
-    /// Why the link's `Refresh list` waits.
     pub fn link_refresh_lock<'a>(
         &self,
         blocked: Option<&'a str>,
@@ -84,8 +72,6 @@ impl DndBeyond {
         }
     }
 
-    /// `Refresh list` on Link and folder: the list comes again, and with it the linked
-    /// campaign's name.
     pub fn refresh_link(&mut self, session: Session, local: &Campaigns, ctx: &StateContext) {
         let Some(campaign) = local.active_campaign() else {
             return;
@@ -97,8 +83,6 @@ impl DndBeyond {
         self.fetch(session, ctx, link);
     }
 
-    /// The link's picker is in view this frame: a link the list has not named yet asks for the
-    /// list once.
     pub fn link_in_view(
         &mut self,
         session: Option<Session>,
@@ -117,13 +101,10 @@ impl DndBeyond {
             && self.pending.is_none()
             && let Some(session) = session
         {
-            // Its own read for the linked campaign: the link's result and its Undo stay.
             self.fetch(session, ctx, key);
         }
     }
 
-    /// The link's choices: `Not linked`, a saved link the list does not hold, then each remote
-    /// campaign, with the reason one already linked elsewhere waits.
     pub fn link_choices(&self, local: &Campaigns) -> Vec<(Option<String>, String, Option<String>)> {
         let Some(campaign) = local.active_campaign() else {
             return Vec::new();
@@ -154,20 +135,31 @@ impl DndBeyond {
         choices
     }
 
-    /// The import form can open a different campaign in the same write as its link.
-    pub fn record_link(&mut self, campaign: &crate::persistence::Campaign, saved: Option<String>) {
+    pub fn record_link(
+        &mut self,
+        local: &mut Campaigns,
+        campaign: &crate::persistence::Campaign,
+        saved: Option<String>,
+    ) {
         self.open = Some(campaign.id);
         self.requested_visible_link = None;
-        self.message.record(SavedLink {
-            campaign: campaign.id,
-            before: campaign.dndbeyond_campaign_id.clone(),
-            before_name: campaign.dndbeyond_campaign_name.clone(),
-            saved,
-        });
+        let before = campaign.clone();
+        local.links.done(
+            campaign.id,
+            "Campaign link saved.",
+            "Undo link campaign",
+            move |page| {
+                page.put_link_back(
+                    before.id,
+                    saved.as_deref(),
+                    before.dndbeyond_campaign_id.clone(),
+                    before.dndbeyond_campaign_name.clone(),
+                )
+            },
+        );
         self.error = None;
     }
 
-    /// The DM chose a link (or `Not linked`).
     pub fn choose_link(&mut self, local: &mut Campaigns, selected: Option<String>) {
         let Some(campaign) = local.active_campaign() else {
             return;
@@ -177,7 +169,7 @@ impl DndBeyond {
         }
         match local.link(selected.clone()) {
             Ok(()) => {
-                self.record_link(&campaign, selected.clone());
+                self.record_link(local, &campaign, selected.clone());
                 if let Some(remote) = self
                     .campaigns
                     .iter()
@@ -188,29 +180,10 @@ impl DndBeyond {
                     self.error = Some(error);
                 }
             }
-            // A failed attempt is the newest answer: the older success ends.
             Err(error) => {
                 self.error = Some(error);
-                self.end_link_result();
+                local.links.clear();
             }
-        }
-    }
-
-    /// `Undo link campaign`, by the ticket of the line pressed: the campaign's earlier link
-    /// comes back while it still has the one saved. A refusal keeps the result, with its reason.
-    pub fn undo_link(&mut self, local: &mut Campaigns, ticket: crate::design::results::Ticket) {
-        let undone = self.message.undo(&ticket, &()).apply(|saved| {
-            local.put_link_back(
-                saved.campaign,
-                saved.saved.as_deref(),
-                saved.before.clone(),
-                saved.before_name.clone(),
-            )
-        });
-        match undone {
-            Ok(_) => self.error = None,
-            Err(crate::design::results::ByTicket::Failed(error)) => self.error = Some(error),
-            Err(crate::design::results::ByTicket::Gone) => {}
         }
     }
 }

@@ -3,14 +3,13 @@ use crate::state_context::StateContext;
 use crate::{
     auth::{Login, Session},
     credentials::{Action, Reply, Worker},
-    design::{self, Status, colors, icons},
+    design::{Status, colors, icons},
 };
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
 use zeroize::Zeroize;
-
 #[derive(Default)]
 pub struct Settings {
     cookie_input: String,
@@ -23,28 +22,19 @@ pub struct Settings {
     account_epoch: u64,
     initialized: bool,
     remember: bool,
-    /// The field still holds the cookie from a remembered session that expired.
     retry_saved: bool,
     warning: Option<VaultWarning>,
     saved: SavedSignIn,
     renewal: Option<RenewalRetry>,
 }
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
     Restore,
-    Connect {
-        remember: bool,
-        /// The submitted cookie still names the sign-in already in the vault.
-        reuse_saved: bool,
-    },
-    Store {
-        remember: bool,
-    },
+    Connect { remember: bool, reuse_saved: bool },
+    Store { remember: bool },
     Forget,
     Refresh,
 }
-
 #[derive(Default)]
 enum Work {
     #[default]
@@ -64,34 +54,27 @@ impl Work {
         }
     }
 }
-
 enum Failure {
     Expired,
     Connect(String),
     Forget(String),
     Other(String),
 }
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SavedSignIn {
     #[default]
     None,
     Current,
-    /// An earlier sign-in may remain. The DM can still remove it.
     Earlier,
 }
-
 struct VaultWarning {
     remember: bool,
     words: String,
 }
-
 struct RenewalRetry {
     failures: u32,
     at: Instant,
 }
-
-/// Every state of the account, each with words.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Account {
     Busy,
@@ -104,14 +87,10 @@ pub enum Account {
     NotConnected,
     Failed,
     KeyringWarning,
-    /// Still connected, because the token has not expired, but renewing it failed.
     RefreshFailing,
 }
-
 const SESSION_ENDED: &str = "Your sign-in ended. Select Connect to sign in again.";
 
-/// 5, 10, 20, 40, then 60 seconds. Renewal starts a minute before the token ends at most,
-/// so a short drop gets several tries.
 fn refresh_backoff(failures: u32) -> Duration {
     Duration::from_secs((5_u64 << failures.saturating_sub(1).min(4)).min(60))
 }
@@ -127,7 +106,6 @@ impl Settings {
         self.focus_cookie = true;
         self.sign_in_again = true;
     }
-
     #[cfg(test)]
     pub fn simulate(&mut self, account: Account) {
         self.account_epoch += 1;
@@ -250,7 +228,6 @@ impl Settings {
         (self.account_epoch, self.login().and_then(Login::session))
     }
 
-    /// Ending a live session does not remove its saved sign-in.
     fn clear_live_session(&mut self) {
         if self.saved == SavedSignIn::Current {
             self.saved = SavedSignIn::Earlier;
@@ -277,7 +254,6 @@ impl Settings {
             Action::Refresh(_) => Request::Refresh,
         };
         if !matches!(request, Request::Refresh | Request::Store { .. }) {
-            // A new account must never open a campaign stream with the previous token.
             self.clear_live_session();
             self.warning = None;
             self.account_epoch += 1;
@@ -365,7 +341,6 @@ impl Settings {
                 }
             }
             (Request::Refresh, Err(_)) => {
-                // A short network drop leaves the current token usable until it expires.
                 if self.session.as_ref().is_some_and(|s| !s.expired()) {
                     let failures = self.renewal.as_ref().map_or(1, |retry| retry.failures + 1);
                     self.renewal = Some(RenewalRetry {
@@ -437,7 +412,6 @@ impl Settings {
         Self::status_of((self.account(), self.signed_out()))
     }
 
-    /// Use the account's words in the rail. Shorten only the longer warnings.
     pub fn rail_status(&self) -> Status<'static> {
         let mut status = self.connection_status();
         match self.account() {
@@ -448,8 +422,6 @@ impl Settings {
         status
     }
 
-    /// The account's status word for each state: the one function that names them, so the
-    /// compact line's slot is as wide as the widest of them.
     fn status_of((account, signed_out): (Account, bool)) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match account {
@@ -459,7 +431,6 @@ impl Settings {
                 "Signed out of D&D Beyond",
                 c.connection.offline,
             ),
-            // The words name the failure, as the error icon and colour do (round 24 FA6).
             Account::RemovalFailed => (
                 icons::ERROR,
                 "Could not remove saved sign-in",
@@ -482,23 +453,14 @@ impl Settings {
         Status { icon, word, color }
     }
 
-    /// The account’s other errors (a failed restore or worker),
-    /// in the Settings footer, so their recovery stays in view whatever the cookie field holds.
-    /// A failed Connect or Disconnect shows its cause beside its retry. An ended session is
-    /// the account's state, said in the account column. Each lives until the next request.
-    /// The message is typed data, so the pane's body can change the account while the footer
-    /// waits for it (`Messages::pane`).
-    pub fn footer_messages<A: 'static>(&self, messages: &mut design::outcome::Messages<'_, A>) {
-        if let Work::Failed(Failure::Other(error)) = &self.work {
-            messages.outcome(design::outcome::FaultMessage::new(
-                &crate::campaigns::NotDone::words(error),
-            ));
+    pub fn error(&self) -> Option<&str> {
+        match &self.work {
+            Work::Failed(Failure::Other(e)) => Some(e),
+            _ => None,
         }
     }
 }
-
 mod view;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,7 +488,6 @@ mod tests {
                 results,
             }
         }
-
         fn restored(refresh_in: Duration, expires_in: Duration) -> Self {
             let mut sign_in = Self::start();
             let (id, action) = sign_in.next();
@@ -538,16 +499,13 @@ mod tests {
             );
             sign_in
         }
-
         fn next(&self) -> (u64, Action) {
             self.commands.try_recv().expect("a sign-in request")
         }
-
         fn reply(&mut self, id: u64, result: Result<Outcome, String>) {
             self.results.send(Reply { id, result }).unwrap();
             self.settings.poll(&self.ctx);
         }
-
         fn succeed(&mut self, id: u64, session: Option<Credentials>, warning: Option<&str>) {
             self.reply(
                 id,
@@ -557,7 +515,6 @@ mod tests {
                 }),
             );
         }
-
         fn accept_login(&mut self, id: u64) {
             self.succeed(
                 id,
@@ -568,7 +525,6 @@ mod tests {
                 None,
             );
         }
-
         fn connect(&mut self, cookie: &str) -> u64 {
             self.settings.set_cookie(cookie);
             self.settings.connect(&self.ctx);
@@ -578,12 +534,9 @@ mod tests {
         }
 
         fn footer_is_empty(&self) -> bool {
-            let mut messages = design::outcome::Messages::<design::outcome::NoPress>::new();
-            self.settings.footer_messages(&mut messages);
-            messages.into_plain().is_empty()
+            self.settings.error().is_none()
         }
     }
-
     #[test]
     fn a_failed_removal_keeps_disconnect_until_it_works() {
         let mut sign_in = SignIn::start();
@@ -603,9 +556,7 @@ mod tests {
         assert!(!sign_in.settings.sign_in_open());
         assert_eq!(sign_in.settings.removal_failure(), Some(could_not_remove));
         assert!(sign_in.settings.can_forget() && sign_in.footer_is_empty());
-
         let id = sign_in.connect("test-cookie");
-        // The same words can appear in a worker error. Only real expiry says Signed out.
         sign_in.reply(id, Err(SESSION_ENDED.into()));
         assert_eq!(sign_in.settings.connect_failure(), Some(SESSION_ENDED));
         assert_eq!(sign_in.settings.connection_status().word, "Connect failed");
@@ -616,7 +567,6 @@ mod tests {
             "the cookie stays for a retry"
         );
         assert!(sign_in.settings.can_forget() && sign_in.footer_is_empty());
-
         sign_in.settings.forget(&sign_in.ctx);
         let (id, action) = sign_in.next();
         assert!(matches!(action, Action::Forget));
@@ -630,7 +580,6 @@ mod tests {
         assert_eq!(sign_in.settings.account(), Account::NotConnected);
         assert!(!sign_in.settings.can_forget());
     }
-
     #[test]
     fn cancelled_sign_in_cannot_change_the_vault_and_temporary_sign_in_can_retry_removal() {
         let mut sign_in = SignIn::start();
@@ -648,7 +597,6 @@ mod tests {
             sign_in.commands.try_recv().is_err(),
             "Cancel never changes the vault"
         );
-
         let id = sign_in.connect("fixture");
         sign_in.settings.cancel_sign_in();
         sign_in.accept_login(id);
@@ -658,7 +606,6 @@ mod tests {
             sign_in.commands.try_recv().is_err(),
             "a cancelled Connect never writes"
         );
-
         for (remember, account) in [
             (true, Account::KeyringWarning),
             (false, Account::RemovalWarning),
@@ -695,7 +642,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn a_failed_refresh_keeps_the_session_and_retries_later() {
         let mut sign_in = SignIn::restored(Duration::ZERO, Duration::from_secs(600));
@@ -715,7 +661,6 @@ mod tests {
             sign_in.commands.try_recv().is_err(),
             "it waits before trying again"
         );
-
         sign_in.settings.renewal.as_mut().unwrap().at = Instant::now();
         sign_in.settings.poll(&sign_in.ctx);
         let (id, action) = sign_in.next();
@@ -729,7 +674,6 @@ mod tests {
             session.authorize(client.get("https://example.com")).is_ok(),
             "a renewed login retains the old handle until account change"
         );
-
         let id = sign_in.connect("replacement");
         let (next, pending) = sign_in.settings.campaign_session();
         assert_ne!(next, account);
@@ -747,7 +691,6 @@ mod tests {
             "a token held across renewal is revoked on account change"
         );
     }
-
     #[test]
     fn an_expired_session_ends_with_words_and_the_cookie_ready_to_retry() {
         for (cookie, replacement) in [("test-cookie", None), ("replacement", Some(true))] {
@@ -762,7 +705,6 @@ mod tests {
             assert!(sign_in.settings.remember(), "retry keeps Remember");
             sign_in.settings.set_cookie(cookie);
             assert_eq!(sign_in.settings.saved_change(), replacement);
-
             let id = sign_in.connect(cookie);
             sign_in.accept_login(id);
             if replacement.is_some() {
@@ -781,13 +723,11 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn the_refresh_wait_grows_and_stays_within_a_minute() {
         let waits: Vec<u64> = (1..=6).map(|n| refresh_backoff(n).as_secs()).collect();
         assert_eq!(waits, [5, 10, 20, 40, 60, 60]);
     }
-
     #[test]
     fn disconnect_clears_input_and_ignores_late_auth_results() {
         let mut sign_in = SignIn::start();

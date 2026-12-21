@@ -1,5 +1,3 @@
-//! The campaign list, the campaign forms and D&D Beyond's import. Campaign → Link and folder
-//! draws the details form from here too.
 use crate::auth::Session;
 use crate::campaigns::AddAction;
 use crate::gui::kit::{
@@ -18,12 +16,10 @@ fn id(prefix: &str, uuid: Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }
 
-/// A blocked reason as a line of its own: `Small` muted words.
 pub(crate) fn blocked_reason(reason: Option<&str>) -> Option<AnyElement> {
     reason.map(|words| kit::secondary_text(words.to_owned()).into_any_element())
 }
 
-/// The folder's state, said only when it matters (a missing folder), or on Link and folder.
 pub(crate) fn folder_status(path: &std::path::Path) -> Status {
     let c = colors();
     if path.is_dir() {
@@ -41,7 +37,6 @@ pub(crate) fn folder_status(path: &std::path::Path) -> Status {
     }
 }
 
-/// The title action is available for a registered campaign or a broken settings file.
 pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::title::Reload> {
     let campaigns = &root.app.campaigns;
     (!campaigns.all().is_empty() || !campaigns.writable()).then(|| {
@@ -60,8 +55,6 @@ pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::t
     })
 }
 
-/// The list: its heading, each campaign's row (its details form under it while
-/// open), the import from D&D Beyond, and the add form.
 pub(super) fn list(
     root: &mut SplatRoot,
     session: Option<Session>,
@@ -83,7 +76,6 @@ pub(super) fn list(
         .filter_map(|(remote, label)| Some((remote.id.parse::<u64>().ok()?, label)))
         .collect();
     let unwritable = campaigns.list_lock(blocked);
-    // Keep the first quiet action's hanging padding inside the scroll area.
     let mut column = kit::v_flex().w_full().pl(S).child(
         kit::h_flex()
             .min_h(Density::Read.control())
@@ -125,8 +117,6 @@ pub(super) fn list(
                 .map(|id| format!("Linked to campaign {id}")))
             .unwrap_or_else(|| "Not linked".to_owned());
         let campaign_id = campaign.id;
-        // The scan can change only the contents of this line, never the
-        // position of the campaign actions above or the next campaign below.
         let icon = if campaign.dndbeyond_campaign_id.is_some() {
             icons::LINK
         } else {
@@ -174,7 +164,6 @@ pub(super) fn list(
         let more =
             kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(unwritable);
         let menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
-        // The notice owns cleanup when present. Otherwise the menu owns it.
         let (status, menu) = match super::archives::notice(root, campaign_id) {
             Some((words, age)) => (
                 status
@@ -234,7 +223,6 @@ pub(super) fn list(
     }
     if show_add {
         column = column.child(add_section(root, unwritable, cx));
-        // At first launch the account's own invitation follows the local form directly.
         if stacked && !all.is_empty() && session.is_none() && root.app.campaigns.form_open() {
             column = column.child(import_hint(cx));
         }
@@ -242,8 +230,6 @@ pub(super) fn list(
     column.into_any_element()
 }
 
-/// `To import from D&D Beyond, connect your account first.`, under the open add form in the
-/// narrow tab (`DndBeyond::import_hint`).
 fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::wrapping_row()
         .gap(XS)
@@ -259,19 +245,16 @@ fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// Show the first local form directly unless an unfinished import owns the fields.
 fn add_section(
     root: &mut SplatRoot,
     unwritable: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // A folded import still owns the fields until the DM chooses the local form.
     let importing = root.app.campaigns.import_open();
     if !importing && root.app.campaigns.all().is_empty() {
         root.app.campaigns.set_form_open(true);
         return add_form(root, true, unwritable, cx);
     }
-    // The name field's request for the keyboard opens the section.
     if !importing && root.app.campaigns.take_focus_name() {
         root.app.campaigns.set_form_open(true);
         root.pages.settings.focus_name = true;
@@ -292,7 +275,6 @@ fn add_section(
     section.into_any_element()
 }
 
-/// The local and import forms show the reason or folder preview beside Add.
 pub(crate) fn add_form(
     root: &mut SplatRoot,
     primary: bool,
@@ -409,8 +391,6 @@ pub(crate) fn add_form(
     .into_any_element()
 }
 
-/// Add, import and details have the same fields and action order. Only details
-/// owns a Save key, so its caller sets the key context.
 fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui::Div) -> gpui::Div {
     kit::v_flex()
         .w_full()
@@ -421,15 +401,10 @@ fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui:
         .child(kit::field("Folder", None, None, folder).pb(XS))
 }
 
-/// The lock of the campaign list's acts (`Campaigns::list_lock`): a blocked campaign change, or
-/// settings that cannot be written. Each act that can change the active campaign checks it when
-/// it runs, so a form opened before the block cannot commit under it.
 pub(super) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
-/// The save rows and the shortcut use the same owner. Link and folder has several
-/// drafts. The details form on Settings is the only one there with a Save.
 pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
     use crate::SettingsForm::{CampaignDetails, CombatFolder, SessionFolder};
     let campaigns = &root.app.campaigns;
@@ -463,7 +438,6 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
     }
 }
 
-/// Only the details form may call this. An unchanged form has a blocked Save.
 pub(crate) fn save_details_key(root: &mut SplatRoot) {
     if campaign_save(root) == Some(crate::SettingsForm::CampaignDetails)
         && !root.app.campaigns.form_unchanged()
@@ -472,8 +446,6 @@ pub(crate) fn save_details_key(root: &mut SplatRoot) {
     }
 }
 
-/// Editing this campaign in place keeps its drafts. An add, another campaign or a
-/// new location can change the folder those drafts belong to.
 fn editing_in_place(root: &SplatRoot) -> bool {
     let campaigns = &root.app.campaigns;
     root.app.page == crate::Page::Campaign
@@ -511,7 +483,6 @@ fn submit(root: &mut SplatRoot, action: AddAction, remote: Option<&str>) {
     }
 }
 
-/// Add campaign or Save details: a new campaign's form closes.
 fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
@@ -524,14 +495,14 @@ fn commit(root: &mut SplatRoot) {
             .campaigns
             .active_campaign()
             .and_then(|c| c.dndbeyond_campaign_id);
-        root.app.dndbeyond.record_link(&before, saved);
+        root.app
+            .dndbeyond
+            .record_link(&mut root.app.campaigns, &before, saved);
         root.app
             .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
 }
 
-/// The save row precedes the campaign name, folder, Browse… and folder help.
-/// While a campaign change is blocked (`locked`), Save details waits with that reason.
 pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let locked = form_lock(root);
     let focus = root.app.campaigns.take_focus_name();
@@ -551,33 +522,20 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_path(words);
         }));
-    let mut state = crate::design::DraftState::new(
-        crate::design::save_row::DraftOrigin::Saved,
-        if unchanged {
-            crate::design::save_row::Changed::No
-        } else {
-            crate::design::save_row::Changed::Yes
-        },
-        crate::design::save_row::Primary::Draft,
+    let state = crate::design::Save {
+        changed: !unchanged,
+        waits: locked.or(reason).map(Into::into),
+        ..Default::default()
+    };
+    let save = kit::SaveBar::new(
+        crate::SettingsForm::CampaignDetails.id(),
+        "Save details",
+        &state,
     )
-    .cancels(None);
-    if let Some(why) = locked.or(reason) {
-        state = state.waits(why);
-    }
-    let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
-        .shared_key(campaign_save(root) == Some(crate::SettingsForm::CampaignDetails))
-        .on_save(cx.listener(|root, _, _, cx| {
-            commit(root);
-            cx.notify();
-        }))
-        .on_discard(cx.listener(|root, _, _, cx| {
-            root.app.campaigns.discard_details();
-            cx.notify();
-        }))
-        .on_cancel(cx.listener(|root, _, _, cx| {
-            root.app.campaigns.cancel_form();
-            cx.notify();
-        }));
+    .key(state.can_save() && campaign_save(root) == Some(crate::SettingsForm::CampaignDetails))
+    .on_save(kit::clicked(cx, commit))
+    .on_discard(kit::clicked(cx, |r| r.app.campaigns.discard_details()))
+    .on_cancel(kit::clicked(cx, |r| r.app.campaigns.cancel_form()));
     let folder = folder_field.with_browse(id("campaign-browse", editing), |button| {
         button
             .density(Density::Read)
@@ -596,15 +554,13 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         .into_any_element()
 }
 
-/// The first campaign's form error, where its page has no footer (`form_error_inline`): a
-/// fault with `Add as a new campaign` when the folder is a copy.
 pub(crate) fn form_error_inline(
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let error = root.app.campaigns.error()?.to_owned();
     let mut message = Message::new(Tone::Error, error.clone());
-    if let Some(ticket) = root.app.campaigns.copy_ticket() {
+    if let Some(ticket) = root.app.campaigns.copy_offer() {
         let (name, _) = root.app.campaigns.form_words();
         message = message.action(
             Button::secondary("campaign-register-new", "Add as a new campaign")
@@ -619,8 +575,6 @@ pub(crate) fn form_error_inline(
     Some(message.into_any_element())
 }
 
-/// `Add from D&D Beyond` (`DndBeyond::show_import`): the account's campaigns, each with Add… or
-/// Added, and the import form under the one being added.
 fn import(
     root: &mut SplatRoot,
     session: Session,
@@ -645,7 +599,6 @@ fn import(
     }
     let refreshing = root.app.dndbeyond.refreshing();
     let refresh_session = session.clone();
-    // At its words' width: the section's column would stretch it.
     section = section.child(
         kit::flex_row().child(
             Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
@@ -674,14 +627,10 @@ fn import(
     if root.app.dndbeyond.loaded() && remotes.is_empty() {
         section = section.child(kit::body_text("This account has no campaigns."));
     }
-    // Round 27 AN2: one action column, `L` after the widest name, so each Add or Added sits
-    // near its name; a name too long for the room left ends in `…`, whole on hover.
     let column = remotes
         .iter()
         .map(|(_, _, name)| f32::from(kit::text::width(window, Type::Strong, name)))
         .fold(0.0, f32::max);
-    // The open campaign with no link yet: a remote campaign is offered to it as a link first,
-    // and Add… (a second, new campaign) comes after.
     let unlinked = root
         .app
         .campaigns
@@ -750,7 +699,6 @@ fn import(
                         .name(format!("Link {name} to {local}"))
                         .blocked(unwritable)
                         .on_click(cx.listener(move |root, _, _, cx| {
-                            // The campaign open at the press, while it still has no link.
                             let unlinked_now = root
                                 .app
                                 .campaigns
@@ -760,7 +708,6 @@ fn import(
                                 let SplatRoot { app, .. } = root;
                                 app.dndbeyond
                                     .choose_link(&mut app.campaigns, Some(remote.clone()));
-                                // The link's result, with its Undo, is Link and folder's.
                                 app.set_campaign_tab(crate::CampaignTab::Link);
                                 root.show_page(crate::Page::Campaign, cx);
                             }
@@ -790,7 +737,6 @@ fn import(
     section.into_any_element()
 }
 
-/// The D&D Beyond link's picker (`DndBeyond::show_link`), for Link and folder.
 pub(crate) fn link_dropdown(
     root: &SplatRoot,
     blocked: Option<&'static str>,
@@ -830,8 +776,6 @@ pub(crate) fn link_dropdown(
                     app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
                 }
             }));
-    // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
-    // Save, and says so beside it.
     Some(
         kit::v_flex()
             .gap(XS)

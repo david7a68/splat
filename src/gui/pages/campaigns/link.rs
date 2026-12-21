@@ -1,5 +1,3 @@
-//! Campaign → Link and folder: the active campaign and its link, then the four
-//! folder drafts. The page lock and footer belong to both groups.
 use crate::CombatFolder;
 use crate::gui::kit::{self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock};
 use crate::gui::pages::settings::{self, campaign_list};
@@ -9,7 +7,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
 
-/// The Undo scope of the page's one pane: its results and its controls share it.
 fn scope() -> kit::UndoScope {
     kit::UndoScope::new("campaign-link")
 }
@@ -29,15 +26,6 @@ pub(super) fn render(
         )
         .into_any_element();
     };
-    // The footer can register a copy and switch to it. Keep the switch lock there.
-    let lines = settings::campaign_lines(
-        root,
-        &crate::design::outcome::PaneFrame::new(),
-        false,
-        false,
-        Some(campaign.id),
-        root.app.blocked_switch(),
-    );
     let identity = if root.app.campaigns.editing_active() {
         ValueBlock::new(HeadingRow::new("Details"), true)
             .field(campaign_list::details_form(root, cx))
@@ -104,11 +92,10 @@ pub(super) fn render(
         .child(kit::gap(S))
         .child(details)
         .child(kit::gap(L))
-        .messages(settings::footer("campaign-link-footer", &scope, lines, cx))
+        .messages(settings::footer(root, &scope, false, cx))
         .into_any_element()
 }
 
-/// Browsing changes only the draft. Keep a path inside the campaign portable.
 fn folder_input(
     field: TextField,
     kind: Option<CombatFolder>,
@@ -147,7 +134,6 @@ fn folder_input(
     })
 }
 
-/// The Session folder's block: its field and help, its save row, and its own messages under it.
 fn session_folder(
     root: &mut SplatRoot,
     lock: Option<&'static str>,
@@ -176,7 +162,6 @@ fn session_folder(
             "Use a folder inside the campaign or an absolute path for notes, Timeline.md, Templates and Recordings.",
         ));
     let owns_key = campaign_list::campaign_save(root) == Some(crate::SettingsForm::SessionFolder);
-    // The page's lock is said once, at the tab's top.
     let block = ValueBlock::new(HeadingRow::new("Session folder"), true)
         .field(field)
         .save_row(
@@ -222,7 +207,6 @@ fn session_folder(
         .into_any_element()
 }
 
-/// Each combat folder owns its save row, conflict messages and discard Undo.
 fn combat_folder(
     root: &mut SplatRoot,
     active: &crate::persistence::Campaign,
@@ -322,8 +306,6 @@ fn combat_folder(
         .into_any_element()
 }
 
-/// The D&D Beyond block: its heading row with the link's state, the way to connect, Refresh
-/// list, the picker, the linked campaign's facts and its page.
 fn dndbeyond(
     root: &mut SplatRoot,
     linked: Option<&str>,
