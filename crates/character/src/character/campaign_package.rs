@@ -41,67 +41,103 @@ pub struct EnabledPackage {
     pub only: Option<Vec<Reference>>,
 }
 
-#[derive(Clone)]
 struct SharedEntry {
-    id: Uuid,
-    key: Option<String>,
-    kind: String,
-    name: String,
-    path: PathBuf,
-    words: String,
-    dndbeyond_ids: Vec<String>,
-}
-
-struct Shared {
-    package: EnabledPackage,
-    index: Arc<PackageIndex>,
-}
-
-struct PackageIndex {
+    relative: String,
     owner: PackageOwner,
-    entries: Vec<SharedEntry>,
-    keys: Keys,
+    package: String,
+    id: Uuid,
+    name: String,
+    kind: String,
+    words: String,
+    path: PathBuf,
+    listed: Vec<String>,
+    selected: bool,
 }
-
-type Keys = BTreeMap<String, Vec<(Uuid, String)>>;
-
+type GroupsByKey<'a> = BTreeMap<&'a String, (Vec<&'a String>, Vec<String>)>;
+type Keys = BTreeMap<String, BTreeMap<Uuid, String>>;
 #[derive(Default)]
 pub struct Destinations {
     campaign: Option<Uuid>,
-    packages: Vec<Shared>,
+    entries: Vec<SharedEntry>,
+    keys: Keys,
 }
-
 enum Found<'a> {
     None,
-    One(&'a Shared, &'a SharedEntry),
+    One(&'a SharedEntry),
     Several(Vec<String>),
 }
 impl<'a> Found<'a> {
-    fn of(matches: Vec<(&'a Shared, &'a SharedEntry)>) -> Self {
-        match matches.as_slice() {
+    fn of(entries: Vec<&'a SharedEntry>) -> Self {
+        match entries.as_slice() {
             [] => Self::None,
-            [(shared, entry)] => Self::One(shared, entry),
-            several => Self::Several(several.iter().map(|(s, e)| label(s, e)).collect()),
+            [e] => Self::One(e),
+            _ => Self::Several(entries.into_iter().map(SharedEntry::label).collect()),
         }
     }
 }
-fn label(shared: &Shared, entry: &SharedEntry) -> String {
-    format!("{} ({})", entry.name, shared.package.name)
+impl SharedEntry {
+    fn label(&self) -> String {
+        format!("{} ({})", self.name, self.package)
+    }
 }
-
 impl Destinations {
     pub fn new(campaign: Uuid, packages: Vec<EnabledPackage>) -> Self {
-        let packages = packages
-            .into_iter()
-            .filter_map(|package| {
-                let index = indexed(&package.path)?;
-                (index.owner.id == package.id).then_some(Shared { package, index })
-            })
-            .collect();
-        Self {
+        let mut d = Self {
             campaign: Some(campaign),
-            packages,
+            ..Self::default()
+        };
+        for p in packages {
+            let Ok(folder) = crate::content::read_folder(&p.path) else {
+                continue;
+            };
+            let mut owners = folder
+                .entries
+                .iter()
+                .filter(|e| matches!(e.kind.as_str(), "campaign" | "package"));
+            let Some(owner) = owners.next() else { continue };
+            if owner.kind != "package" || owner.id != p.id || owners.next().is_some() {
+                continue;
+            }
+            let owner = PackageOwner {
+                path: p.path.join(&owner.path),
+                id: p.id,
+            };
+            for e in &folder.entries {
+                if let Some(k) = &e.key {
+                    d.keys
+                        .entry(k.clone())
+                        .or_default()
+                        .entry(e.id)
+                        .or_insert_with(|| format!("{} ({})", e.path, p.name));
+                }
+                if !matches!(e.kind.as_str(), "item" | "spell" | "rule" | "reference") {
+                    continue;
+                }
+                let selected = p.only.as_ref().is_none_or(|only| {
+                    only.iter().any(|r| match r {
+                        Reference::Id(id) => *id == e.id,
+                        Reference::Key(k) => Some(k) == e.key.as_ref(),
+                    })
+                });
+                let words = normalized(
+                    e.spell()
+                        .map_or_else(|| source_section(&e.body), |s| s.description),
+                );
+                d.entries.push(SharedEntry {
+                    relative: e.path.clone(),
+                    owner: owner.clone(),
+                    package: p.name.clone(),
+                    id: e.id,
+                    name: e.name.clone(),
+                    kind: e.kind.clone(),
+                    words,
+                    path: p.path.join(&e.path),
+                    listed: listed_ids(e),
+                    selected,
+                });
+            }
         }
+        d
     }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
         if let Some(id) = self.campaign {
@@ -119,81 +155,70 @@ impl Destinations {
     pub fn lists(&self, identity: &str) -> bool {
         matches!(self.mapped(identity), Found::One(..))
     }
-    fn package(&self, id: Uuid) -> Option<&Shared> {
-        self.packages.iter().find(|shared| shared.package.id == id)
+
+    fn holds(&self, r: &Route) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.selected && Some(e.owner.id) == r.package() && e.id == r.id)
     }
-    fn target(&self, package: Uuid, entry: Uuid) -> Result<Live<'_>, Away<'_>> {
-        Live::of(self, package, entry)
-    }
-    fn holds(&self, route: &Route) -> bool {
-        route
-            .package()
-            .and_then(|id| self.package(id))
-            .is_some_and(|shared| {
-                shared
-                    .index
-                    .entries
-                    .iter()
-                    .any(|entry| entry.id == route.id && selected(&shared.package, entry))
-            })
-    }
-    fn entries(&self) -> impl Iterator<Item = (&Shared, &SharedEntry)> {
-        self.packages.iter().flat_map(|shared| {
-            shared
-                .index
-                .entries
-                .iter()
-                .filter(|entry| selected(&shared.package, entry))
-                .map(move |entry| (shared, entry))
-        })
+    fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
+        let mut entries = self
+            .entries
+            .iter()
+            .filter(|e| e.owner.id == package && e.id == id);
+        let e = entries
+            .next()
+            .ok_or("The package or its note is no longer available.")?;
+        e.owner.check()?;
+        let paths: Vec<_> = std::iter::once(e)
+            .chain(entries)
+            .map(|f| f.relative.as_str())
+            .collect();
+        if paths.len() > 1 {
+            return Err(format!(
+                "{} notes in {} have this identity: {}. Keep one.",
+                paths.len(),
+                e.package,
+                paths.join(", ")
+            ));
+        }
+        if !e.selected {
+            return Err(format!("The campaign does not select {}.", e.name));
+        }
+        Ok(e)
     }
     fn mapped(&self, identity: &str) -> Found<'_> {
         self.listed(&[identity.to_owned()])
     }
     fn listed(&self, sources: &[String]) -> Found<'_> {
         Found::of(
-            self.entries()
-                .filter(|(_, entry)| entry.dndbeyond_ids.iter().any(|id| sources.contains(id)))
+            self.entries
+                .iter()
+                .filter(|e| e.selected && e.listed.iter().any(|id| sources.contains(id)))
                 .collect(),
         )
     }
     fn suggested(&self, kind: &str, source: &SourceWords) -> Found<'_> {
-        if kind != "rule" {
-            return Found::of(
-                self.entries()
-                    .filter(|(_, e)| e.kind == kind && same_words(&e.words, &source.words))
-                    .collect(),
-            );
+        let mut matches = vec![];
+        let mut species = vec![];
+        for e in self.entries.iter().filter(|e| e.selected) {
+            if kind != "rule" {
+                if e.kind == kind && same_words(&e.words, &source.words) {
+                    matches.push(e)
+                }
+            } else if matches!(e.kind.as_str(), "rule" | "reference")
+                && holds_words(&e.words, &source.words)
+            {
+                if e.name == source.species {
+                    species.push(e)
+                } else if source.words.len() >= MIN_WORDS {
+                    matches.push(e)
+                }
+            }
         }
-        let traits = || {
-            self.entries()
-                .filter(|(_, e)| ["rule", "reference"].contains(&e.kind.as_str()))
-        };
-        let species: Vec<_> = traits()
-            .filter(|(_, e)| e.name == source.species && holds_words(&e.words, &source.words))
-            .collect();
-        if !species.is_empty() {
-            return Found::of(species);
-        }
-        Found::of(
-            traits()
-                .filter(|(_, e)| {
-                    source.words.len() >= MIN_WORDS && holds_words(&e.words, &source.words)
-                })
-                .collect(),
-        )
+        Found::of(if species.is_empty() { matches } else { species })
     }
 }
-
-fn selected(package: &EnabledPackage, entry: &SharedEntry) -> bool {
-    package.only.as_ref().is_none_or(|only| {
-        only.iter().any(|reference| match reference {
-            Reference::Id(id) => *id == entry.id,
-            Reference::Key(key) => entry.key.as_ref() == Some(key),
-        })
-    })
-}
-
 #[derive(Clone)]
 struct PackageOwner {
     path: PathBuf,
@@ -213,50 +238,6 @@ impl PackageOwner {
     }
 }
 
-fn indexed(root: &Path) -> Option<Arc<PackageIndex>> {
-    let folder = crate::content::read_folder(root).ok()?;
-    let entries = &folder.entries;
-    let mut owners = entries.iter().filter(|e| e.kind == "package");
-    let manifest = owners.next()?;
-    if owners.next().is_some() || entries.iter().any(|e| e.kind == "campaign") {
-        return None;
-    }
-    let owner = PackageOwner {
-        path: root.join(&manifest.path),
-        id: manifest.id,
-    };
-    let mut keys = Keys::new();
-    for entry in entries {
-        if let Some(key) = &entry.key {
-            keys.entry(key.clone())
-                .or_default()
-                .push((entry.id, entry.path.clone()));
-        }
-    }
-    let entries = entries
-        .iter()
-        .filter(|entry| ["item", "spell", "rule", "reference"].contains(&entry.kind.as_str()))
-        .map(|entry| SharedEntry {
-            id: entry.id,
-            words: normalized(
-                entry
-                    .spell()
-                    .map_or_else(|| source_section(&entry.body), |spell| spell.description),
-            ),
-            dndbeyond_ids: listed_ids(entry),
-            key: entry.key.clone(),
-            kind: entry.kind.clone(),
-            name: entry.name.clone(),
-            path: root.join(&entry.path),
-        })
-        .collect();
-    let index = Arc::new(PackageIndex {
-        owner,
-        entries,
-        keys,
-    });
-    Some(index)
-}
 fn json_field(entry: &Entry, field: &str) -> Option<Value> {
     entry
         .fields
@@ -592,41 +573,33 @@ pub(super) fn route(
             Some(key) => key,
             None if manifest.routes.contains_key(&hash) => hash.clone(),
             None => {
-                let (key, route) = match destinations.listed(&sources) {
-                    Found::One(shared, found)
-                        if destinations.target(shared.package.id, found.id).is_ok() =>
-                    {
-                        (
-                            sources[0].clone(),
-                            Route {
-                                name: entry.name.clone(),
-                                kind: entry.kind.clone(),
-                                id: found.id,
-                                place: Place::Package {
-                                    package: shared.package.id,
-                                    link: None,
-                                },
-                                sources: Vec::new(),
-                            },
-                        )
-                    }
+                let name = entry.name.clone();
+                let kind = entry.kind.clone();
+                let (key, id, place) = match destinations.listed(&sources) {
+                    Found::One(f) if destinations.target(f.owner.id, f.id).is_ok() => (
+                        sources[0].clone(),
+                        f.id,
+                        Place::Package {
+                            package: f.owner.id,
+                            link: None,
+                        },
+                    ),
                     _ => {
                         let id = campaign_entry_id(owner, &hash);
-                        (
-                            hash.clone(),
-                            Route {
-                                name: entry.name.clone(),
-                                kind: entry.kind.clone(),
-                                id,
-                                place: Place::Campaign {
-                                    path: note_path_for(&entry.kind, &entry.name, id),
-                                },
-                                sources: Vec::new(),
-                            },
-                        )
+                        let path = note_path_for(&kind, &name, id);
+                        (hash, id, Place::Campaign { path })
                     }
                 };
-                manifest.routes.insert(key.clone(), route);
+                manifest.routes.insert(
+                    key.clone(),
+                    Route {
+                        name,
+                        kind,
+                        id,
+                        place,
+                        sources: vec![],
+                    },
+                );
                 key
             }
         };
@@ -659,7 +632,7 @@ pub(super) fn route(
             Place::Package { package, link } => {
                 let found = match destinations.target(*package, route.id) {
                     Ok(live) => {
-                        for source in route.sources.iter().filter(|id| !live.lists(id)) {
+                        for source in route.sources.iter().filter(|id| !live.listed.contains(id)) {
                             if !matches!(destinations.mapped(source), Found::None) {
                                 return Err(format!(
                                     "Another package note lists {source}. List {} together on the note for {}.",
@@ -669,14 +642,17 @@ pub(super) fn route(
                             }
                         }
                         if let Ok(Some(write)) =
-                            package_write(&live, shared.get(live.path), Some(entry), &route.sources)
+                            package_write(live, shared.get(&live.path), Some(entry), &route.sources)
                         {
                             shared.insert(write.path.clone(), write);
                         }
-                        Some(live.path)
+                        Some(&live.path)
                     }
-                    Err(Away::NotSelected(path)) => Some(path),
-                    Err(_) => None,
+                    Err(_) => destinations
+                        .entries
+                        .iter()
+                        .find(|e| e.owner.id == *package && e.id == route.id && !e.selected)
+                        .map(|e| &e.path),
                 };
                 if let Some(found) = found {
                     *link = Some(link_to(&root, found));
@@ -705,12 +681,12 @@ pub(super) fn route(
     })
 }
 fn package_write(
-    live: &Live,
+    live: &SharedEntry,
     pending: Option<&SharedWrite>,
     note: Option<&Entry>,
     sources: &[String],
 ) -> Result<Option<SharedWrite>, String> {
-    let path = live.path;
+    let path = &live.path;
     let read;
     let (previous, current) = match pending {
         Some(write) => (write.previous.as_str(), write.text.as_str()),
@@ -737,13 +713,12 @@ fn package_write(
         changed.push(DNDBEYOND_IDS);
     }
     if let Some(note) = note.filter(|note| note.kind == target.kind) {
-        let mut data = false;
+        let before = changed.len();
         for field in RULE_FIELDS {
             match (json_field(note, field), json_field(&target, field)) {
                 (Some(value), None) => {
                     merged[field] = value;
                     changed.push(field);
-                    data = true;
                 }
                 (Some(value), Some(existing)) if value != existing => {
                     return Err(format!("{} already has different rule data.", target.name));
@@ -758,11 +733,12 @@ fn package_write(
                 merged[field] = filled;
                 if added {
                     changed.push(field);
-                    data = true;
                 }
             }
         }
-        if data && let Some(report) = json_field(note, "splat_import") {
+        if changed.len() != before
+            && let Some(report) = json_field(note, "splat_import")
+        {
             let report = serde_json::from_value(report).map_err(|e| e.to_string())?;
             rules::put_coverage(&mut merged, report)?;
             changed.push("splat_import");
@@ -867,7 +843,7 @@ impl Proposal {
         let Some(package) = to.package() else {
             return Ok(true);
         };
-        let live = d.target(package, to.id).map_err(|e| e.words(&to.name))?;
+        let live = d.target(package, to.id)?;
         let mut changed = false;
         for (_, route) in &self.from {
             let relative = route.path().ok_or("Missing campaign path")?;
@@ -876,7 +852,7 @@ impl Proposal {
                 .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
             if let Some(write) = package_write(
                 &live,
-                writes.get(live.path),
+                writes.get(&live.path),
                 generated.as_ref(),
                 &to.sources,
             )? {
@@ -945,8 +921,8 @@ fn destination<'a>(
         match destinations.suggested(kind, source) {
             Found::None => {}
             several @ Found::Several(_) => return several,
-            Found::One(shared, entry) => {
-                candidates.insert(&entry.path, (shared, entry));
+            Found::One(entry) => {
+                candidates.insert(&entry.path, entry);
             }
         }
     }
@@ -981,36 +957,35 @@ impl<'a> Groups<'a> {
     }
 }
 
-fn local_groups(manifest: &Manifest) -> BTreeMap<&String, Arc<[String]>> {
-    let assigned = manifest.assignments();
-    let mut holders = BTreeMap::new();
+fn local_groups<'a>(
+    manifest: &'a Manifest,
+    assigned: &BTreeMap<String, BTreeSet<String>>,
+) -> GroupsByKey<'a> {
     let mut groups = Groups::default();
-    for (key, route) in &manifest.routes {
-        if route.path().is_none()
-            || route
+    let mut holders = BTreeMap::new();
+    for (key, r) in &manifest.routes {
+        if r.path().is_some()
+            && !r
                 .sources
                 .iter()
                 .any(|id| assigned.get(id).is_some_and(|keys| !keys.contains(key)))
+            && let Some(first) = r.sources.first()
         {
-            continue;
-        }
-        if let Some(first) = route.sources.first() {
+            groups.join(r.sources.iter());
             holders.entry(first).or_insert_with(Vec::new).push(key);
-            groups.join(route.sources.iter());
         }
     }
     let mut result = BTreeMap::new();
     for group in groups.sets() {
-        let sources: Arc<[_]> = group.iter().copied().cloned().collect();
-        for id in group {
-            for key in holders.remove(id).into_iter().flatten() {
-                result.insert(key, sources.clone());
-            }
+        let mut keys = Vec::new();
+        for id in &group {
+            keys.extend(holders.remove(*id).unwrap_or_default());
         }
+        keys.sort();
+        result.insert(keys[0], (keys, group.into_iter().cloned().collect()));
     }
     result
 }
-
 fn return_groups<'a>(
     manifest: &'a Manifest,
     destinations: &Destinations,
@@ -1095,13 +1070,12 @@ impl<'a> Notes<'a> {
             unknown: folder.unknown().next().map(|e| unreadable_words(&e.path)),
             ..Default::default()
         };
-        let mut keys = Keys::new();
+        let mut keys = d.map(|d| d.keys.clone()).unwrap_or_default();
         for e in folder.entries.iter().chain(folder.broken()) {
             if let Some(key) = &e.key {
-                let v = keys.entry(key.clone()).or_default();
-                if !v.iter().any(|(id, _)| *id == e.id) {
-                    v.push((e.id, e.path.clone()))
-                }
+                keys.entry(key.clone())
+                    .or_default()
+                    .insert(e.id, e.path.clone());
             }
         }
         for (e, broken) in folder
@@ -1122,41 +1096,15 @@ impl<'a> Notes<'a> {
                 let id = match reference {
                     Reference::Id(id) => id,
                     Reference::Key(k) => {
-                        let mut found = keys.get(&k).cloned().unwrap_or_default();
-                        if let Some(d) = d {
-                            for shared in &d.packages {
-                                for (id, p) in shared.index.keys.get(&k).into_iter().flatten() {
-                                    if !found.iter().any(|(other, _)| other == id) {
-                                        found.push((*id, format!("{p} ({})", shared.package.name)));
-                                    }
-                                }
-                            }
-                            if found.is_empty() {
-                                if let Some((id, _)) = builtin_keys().get(k.as_str()) {
-                                    found.push((*id, String::new()))
-                                } else {
-                                    return Err(format!(
-                                        "{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs."
-                                    ));
-                                }
-                            }
-                        }
-                        match found.as_slice() {
-                            [] => continue,
-                            [(id, _)] => *id,
-                            _ => {
-                                return Err(format!(
-                                    "{path}: the key {k} names {}, so Splat cannot tell which one it needs.",
-                                    found
-                                        .iter()
-                                        .map(|(_, p)| p.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join(" and ")
-                                ));
-                            }
-                        }
-                    }
-                };
+
+match keys.get(&k){
+Some(group) if group.len()==1=>*group.first_key_value().unwrap().0,
+Some(group)=>{let paths=group.values().cloned().collect::<Vec<_>>().join(" and ");return Err(format!("{path}: the key {k} names {paths}, so Splat cannot tell which one it needs."))},
+None if d.is_none()=>continue,
+None=>*builtin_keys().get(k.as_str()).ok_or_else(||format!("{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs."))?,
+}
+}
+};
                 if broken {
                     n.broken_users.entry(id).or_insert(path);
                 } else {
@@ -1207,64 +1155,14 @@ impl<'a> Notes<'a> {
         }
     }
 }
-fn builtin_keys() -> &'static BTreeMap<&'static str, (Uuid, &'static str)> {
-    static KEYS: OnceLock<BTreeMap<&'static str, (Uuid, &'static str)>> = OnceLock::new();
+fn builtin_keys() -> &'static BTreeMap<&'static str, Uuid> {
+    static KEYS: OnceLock<BTreeMap<&'static str, Uuid>> = OnceLock::new();
     KEYS.get_or_init(|| {
         crate::content::builtin::entries()
             .iter()
-            .filter_map(|entry| Some((entry.key.as_deref()?, (entry.id, entry.path.as_str()))))
+            .filter_map(|entry| Some((entry.key.as_deref()?, entry.id)))
             .collect()
     })
-}
-
-struct Live<'a> {
-    owner: &'a PackageOwner,
-    path: &'a Path,
-    id: Uuid,
-    listed: &'a [String],
-}
-impl<'a> Live<'a> {
-    fn of(destinations: &'a Destinations, package: Uuid, entry: Uuid) -> Result<Self, Away<'a>> {
-        let shared = destinations.package(package).ok_or(Away::NotEnabled)?;
-        shared.index.owner.check().map_err(Away::Owner)?;
-        let found = shared.index.entries.iter().find(|found| found.id == entry);
-        let found = found.ok_or(Away::Missing)?;
-        if let Some(words) = several_in_package(shared, found) {
-            return Err(Away::Several(words));
-        }
-        if !selected(&shared.package, found) {
-            return Err(Away::NotSelected(&found.path));
-        }
-        Ok(Live {
-            owner: &shared.index.owner,
-            path: &found.path,
-            id: found.id,
-            listed: &found.dndbeyond_ids,
-        })
-    }
-    fn lists(&self, source: &str) -> bool {
-        self.listed.iter().any(|id| id == source)
-    }
-}
-
-#[derive(Debug)]
-enum Away<'a> {
-    NotEnabled,
-    Owner(String),
-    Missing,
-    Several(String),
-    NotSelected(&'a Path),
-}
-impl Away<'_> {
-    fn words(&self, name: &str) -> String {
-        match self {
-            Self::NotEnabled => format!("The package of {name} is not enabled."),
-            Self::Owner(words) => words.clone(),
-            Self::Missing => format!("{name} is no longer in its package."),
-            Self::Several(words) => words.clone(),
-            Self::NotSelected(_) => format!("The campaign does not select {name}."),
-        }
-    }
 }
 
 const OUTSIDE: &str = "It is outside the campaign package.";
@@ -1315,7 +1213,7 @@ fn check_with(
             let mut keys = note
                 .sources
                 .iter()
-                .filter_map(|source| assigned.get(source))
+                .filter_map(|s| assigned.get(s))
                 .flatten();
             if let Some(key) = keys.next() {
                 let entry = Entry::parse_generated(&note.relative_path, &note.markdown)?;
@@ -1349,7 +1247,7 @@ fn check_with(
             if let Some(package) = route.package()
                 && let Err(error) = destinations.target(package, route.id)
             {
-                away = Some(error.words(&route.name));
+                away = Some(error);
             }
         }
         if !expected.is_empty() {
@@ -1389,13 +1287,8 @@ fn check_with(
             .copied()
             .filter(|e| e.id == r.id)
     };
-    let definitions = local_groups(manifest);
-    let mut groups = BTreeMap::new();
-    for (key, ids) in &definitions {
-        groups.entry(&ids[0]).or_insert_with(Vec::new).push(*key);
-    }
-    for keys in groups.into_values() {
-        let sources = &definitions[keys[0]];
+    for (keys, sources) in local_groups(manifest, &assigned).into_values() {
+        let sources = &sources;
         let key = sources
             .iter()
             .find(|k| manifest.routes.contains_key(*k))
@@ -1431,15 +1324,15 @@ fn check_with(
             p.from.push((k.clone(), r.clone()));
         }
         match dest {
-            Found::One(shared, found) => {
-                p.change = Move::ToPackage(label(shared, found));
+            Found::One(found) => {
+                p.change = Move::ToPackage(found.label());
                 p.target = Some(found.path.clone());
                 p.to = Some(Route {
                     name: first.name.clone(),
                     kind: first.kind.clone(),
                     id: found.id,
                     place: Place::Package {
-                        package: shared.package.id,
+                        package: found.owner.id,
                         link: Some(link_to(
                             &campaign.join("Characters/D&D Beyond"),
                             &found.path,
@@ -1544,31 +1437,6 @@ fn check_with(
 }
 fn unreadable_words(path: &str) -> String {
     format!("{path} cannot be read, so Splat cannot tell whether it uses this.")
-}
-fn several_in_package(shared: &Shared, found: &SharedEntry) -> Option<String> {
-    let same: Vec<&SharedEntry> = shared
-        .index
-        .entries
-        .iter()
-        .filter(|entry| entry.id == found.id)
-        .collect();
-    (same.len() > 1).then(|| {
-        format!(
-            "{} notes in {} have this identity: {}. Keep one.",
-            same.len(),
-            shared.package.name,
-            same.iter()
-                .map(|entry| {
-                    let path = entry
-                        .path
-                        .strip_prefix(&shared.package.path)
-                        .unwrap_or(&entry.path);
-                    path.to_string_lossy().into_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    })
 }
 fn no_saved_data(name: &str) -> String {
     format!("{name} has no saved D&D Beyond data. Read the sheet first.")
@@ -3705,7 +3573,7 @@ mod tests {
         .unwrap();
         assert!(
             package_write(
-                &enabled(&folder).target(PACKAGE, WAND).unwrap(),
+                enabled(&folder).target(PACKAGE, WAND).unwrap(),
                 None,
                 Some(&note),
                 &[IDENTITY.to_owned()],
@@ -3736,7 +3604,7 @@ mod tests {
         .unwrap();
         let destinations = enabled(shared.path());
         let live = destinations.target(PACKAGE, WAND).unwrap();
-        let write = package_write(&live, None, Some(&note), &["feature:1".to_owned()])
+        let write = package_write(live, None, Some(&note), &["feature:1".to_owned()])
             .unwrap()
             .unwrap();
         assert!(write.text.contains("- feature:1"));
@@ -3768,7 +3636,7 @@ mod tests {
         let dark = "You see in the dark for 60 feet.";
         assert!(matches!(
             destinations.suggested("rule", &source(dark, "Goblin")),
-            Found::One(_, entry) if entry.name == "Goblin"
+            Found::One(entry) if entry.name == "Goblin"
         ));
         assert!(matches!(
             destinations.suggested("rule", &source(dark, "Dwarf")),
@@ -3776,7 +3644,7 @@ mod tests {
         ));
         assert!(matches!(
             destinations.suggested("rule", &source("You are Small.", "Tabaxi")),
-            Found::One(_, entry) if entry.name == "Tabaxi"
+            Found::One(entry) if entry.name == "Tabaxi"
         ));
         assert!(matches!(
             destinations.suggested("rule", &source("You are Small.", "Dwarf")),
