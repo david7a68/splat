@@ -39,12 +39,26 @@ pub(super) enum Stage {
         changing: bool,
     },
     Types(Option<String>),
-    Create {
-        definition: &'static WorldDefinition,
-        summary: String,
-        task: String,
-    },
+    Create(NewEntry),
     Npc(Result<NpcCard, String>),
+}
+
+/// An entry that waits for its name. `summary`: the task's words, which stay before the link.
+#[derive(Clone)]
+pub(super) struct NewEntry {
+    pub definition: &'static WorldDefinition,
+    pub task: String,
+    summary: String,
+}
+
+impl Stage {
+    fn create(definition: &'static WorldDefinition, task: String, summary: String) -> Self {
+        Self::Create(NewEntry {
+            definition,
+            task,
+            summary,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -147,11 +161,8 @@ pub(super) struct Written {
     pub replaced: String,
 }
 
-struct Chosen {
-    range: Range<usize>,
-    shown: String,
-    selected: Range<usize>,
-}
+/// Words that a link can go over: their range, and the label of the link.
+type Chosen = (Range<usize>, String);
 
 /// The selected words that a link can go over, without the spaces around them.
 fn chosen(model: &NoteModel) -> Option<Chosen> {
@@ -165,24 +176,16 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
     let around = model.link_around(range.clone());
     let (range, label) = around.unwrap_or((range.clone(), range));
     let shown = slice(words, label).to_owned();
-    (!shown.contains("[[") && !shown.contains("]]")).then_some(Chosen {
-        range,
-        shown,
-        selected,
-    })
+    (!shown.contains("[[") && !shown.contains("]]")).then_some((range, shown))
 }
 
 fn link_choice(model: &NoteModel, at_caret: bool) -> Option<(Chosen, LinkContext)> {
     let words = chosen(model).or_else(|| {
         let range = model.selection()?.range();
         let free = range.is_empty() && model.link_around(range.clone()).is_none();
-        (at_caret && free).then(|| Chosen {
-            selected: range.clone(),
-            range,
-            shown: String::new(),
-        })
+        (at_caret && free).then(|| (range, String::new()))
     })?;
-    let context = model.link_context_for(&words.range)?;
+    let context = model.link_context_for(&words.0)?;
     Some((words, context))
 }
 
@@ -329,12 +332,7 @@ impl Ed<'_, '_> {
         if !self.model.window().holds(range.start) {
             return false;
         }
-        let stage = Stage::Create {
-            definition,
-            summary,
-            task,
-        };
-        self.links_open(stage, range, context);
+        self.links_open(Stage::create(definition, task, summary), range, context);
         true
     }
 
@@ -355,11 +353,7 @@ impl Ed<'_, '_> {
                 let definition = drafts.next()?;
                 let stage = match drafts.next() {
                     Some(_) => Stage::Command(false),
-                    None => Stage::Create {
-                        definition,
-                        summary: String::new(),
-                        task,
-                    },
+                    None => Stage::create(definition, task, String::new()),
                 };
                 (stage, start)
             }
@@ -387,14 +381,9 @@ impl Ed<'_, '_> {
     fn choose_destination(&mut self, at: usize) -> Option<()> {
         let model = &self.model;
         let (range, label) = model.link_around(at..at)?;
-        let (context, selected) = (model.link_context_for(&range)?, model.selection()?.range());
+        let context = model.link_context_for(&range)?;
         let shown = slice(model.source(), label).to_owned();
-        let chosen = Chosen {
-            range,
-            shown,
-            selected,
-        };
-        self.start_selection(chosen, context);
+        self.start_selection((range, shown), context);
         Some(())
     }
 
@@ -432,20 +421,21 @@ impl Ed<'_, '_> {
         refused
     }
 
-    fn start_selection(&mut self, chosen: Chosen, context: LinkContext) {
-        let Some(links) = &self.picker.source else {
+    fn start_selection(&mut self, (range, shown): Chosen, context: LinkContext) {
+        let selection = self.model.selection();
+        let Some((links, selection)) = self.picker.source.as_ref().zip(selection) else {
             return;
         };
-        let (start, from) = (chosen.range.start, self.links.from.as_ref());
-        let written = destination(self.model.source(), start, from, links);
+        let from = self.links.from.as_ref();
+        let written = destination(self.model.source(), range.start, from, links);
         let changing = written.is_some();
-        let (words, heading) = written.unwrap_or_else(|| (chosen.shown.clone(), None));
+        let (words, heading) = written.unwrap_or_else(|| (shown.clone(), None));
         let stage = Stage::Selection {
-            shown: chosen.shown,
-            selected: chosen.selected,
+            shown,
+            selected: selection.range(),
             changing,
         };
-        self.links_open(stage, chosen.range, context);
+        self.links_open(stage, range, context);
         if let Some(open) = &mut self.s.picker.open {
             open.heading = heading;
             if let Some(list) = &open.list {
@@ -463,7 +453,7 @@ impl Ed<'_, '_> {
         }
         let mode = match &stage {
             Stage::Types(_) => Mode::Types,
-            Stage::Create { definition, .. } => Mode::Create(definition),
+            Stage::Create(new) => Mode::Create(new.definition),
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Link | Stage::Selection { .. } | Stage::Npc(_) => Mode::Notes,
         };
@@ -485,11 +475,8 @@ impl Ed<'_, '_> {
         let old = self.picker.open.as_ref().map(|open| &open.stage);
         let repair = matches!(old, Some(Stage::Selection { changing: true, .. }));
         let mut naming = matches!(stage, Stage::Types(_)).then_some(None);
-        if let Stage::Create {
-            definition, task, ..
-        } = &stage
-        {
-            naming = Some(links.entry_name(definition.kind(), task));
+        if let Stage::Create(new) = &stage {
+            naming = Some(links.entry_name(new.definition.kind(), &new.task));
         }
         let focus_field = naming.is_some() || selection;
         let place = naming.map(|name| {
@@ -668,16 +655,12 @@ impl Ed<'_, '_> {
             Pick::Row(LinkKey::Command(command)) => self.run_command(command, range, &links),
             Pick::Create(name) => {
                 let made = match &open.stage {
-                    Stage::Create {
-                        definition,
-                        summary,
-                        ..
-                    } => Made::Entry {
-                        kind: definition.kind(),
+                    Stage::Create(new) => Made::Entry {
+                        kind: new.definition.kind(),
                         name,
                         shown,
                         place,
-                        summary: summary.clone(),
+                        summary: new.summary.clone(),
                     },
                     _ => Made::Note {
                         name: query.name.to_owned(),
@@ -694,13 +677,7 @@ impl Ed<'_, '_> {
         match command {
             Command::Create(definition) => {
                 let task = command_owner(&self.model.source()[..range.end]);
-                let summary = String::new();
-                let stage = Stage::Create {
-                    definition,
-                    summary,
-                    task,
-                };
-                self.links_restage(stage, range);
+                self.links_restage(Stage::create(definition, task, String::new()), range);
             }
             Command::Link => {
                 if let Some((written, _)) = self.links_replace("[[") {
@@ -781,10 +758,10 @@ impl Ed<'_, '_> {
             // The link already names the file that is made now: its words stay.
             new.link = slice(source, range.clone()).to_owned();
         }
-        if let Stage::Create { summary, .. } = &open.stage
-            && !summary.is_empty()
+        if let Stage::Create(entry) = &open.stage
+            && !entry.summary.is_empty()
         {
-            new.link = format!("{summary} {}", new.link);
+            new.link = format!("{} {}", entry.summary, new.link);
         }
         let prose = open.context == LinkContext::Prose && range.is_empty();
         if open.card().is_some() && prose && space_before_link(source, range.start) {
@@ -795,11 +772,8 @@ impl Ed<'_, '_> {
         };
         match links.make(&new, self.cx) {
             Ok(file) => {
-                if let Stage::Create {
-                    definition, task, ..
-                } = &open.stage
-                {
-                    links.set_entry_name(definition.kind(), task, "", None);
+                if let Stage::Create(new) = &open.stage {
+                    links.set_entry_name(new.definition.kind(), &new.task, "", None);
                 }
                 if let Some(card) = open.card() {
                     links.npc_action(NpcAction::Saved(card.id));
@@ -876,9 +850,9 @@ impl Ed<'_, '_> {
         self.settle();
         let model = &self.model;
         let (mut place, mut shown) = (model.insert_place(), None);
-        if let Some(chosen) = chosen(model) {
-            place = over(chosen.range);
-            shown = Some(chosen.shown);
+        if let Some((range, label)) = chosen(model) {
+            place = over(range);
+            shown = Some(label);
         } else if model.selection().is_some_and(|now| !now.range().is_empty()) {
             return Err(LINK_SELECTION.to_owned());
         } else if place.before.is_empty()

@@ -424,11 +424,8 @@ fn grip(model: &NoteModel, at: NoteByte, clicks: usize, shift: bool) -> Grip {
         None if shift => model.window().start(),
         None => at,
     };
-    let selection = Selection { anchor, head: at };
-    Grip {
-        selection,
-        unit: None,
-    }
+    let (selection, unit) = (Selection { anchor, head: at }, None);
+    Grip { selection, unit }
 }
 
 fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) -> Option<()> {

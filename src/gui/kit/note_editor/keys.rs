@@ -139,12 +139,9 @@ impl Ed<'_, '_> {
                 let line = Type::Prose.line_px();
                 let step = (self.scroll.bounds().size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
-                let y = if toward == Toward::Start {
-                    at.y + step
-                } else {
-                    at.y - step
-                };
-                self.scroll.set_offset(point(at.x, y.clamp(lowest, px(0.))));
+                let step = if toward == Toward::Start { step } else { -step };
+                let y = (at.y + step).clamp(lowest, px(0.));
+                self.scroll.set_offset(point(at.x, y));
                 self.cx.notify();
                 true
             }
@@ -167,8 +164,8 @@ impl Ed<'_, '_> {
                 let Some(markdown) = self.model.cut_markdown() else {
                     return false;
                 };
-                self.cx
-                    .write_to_clipboard(ClipboardItem::new_string(markdown));
+                let item = ClipboardItem::new_string(markdown);
+                self.cx.write_to_clipboard(item);
                 self.paste_words("")
             }
             Key::Paste => {
@@ -455,10 +452,8 @@ impl NoteState {
             let (mut at, line_end) = input.index_for_mouse_position(point(x, y));
             if line_end {
                 // The end of a wrapped row is the start of the next one.
-                at -= view.text[..at]
-                    .chars()
-                    .next_back()
-                    .map_or(0, char::len_utf8);
+                let last = view.text[..at].chars().next_back();
+                at -= last.map_or(0, char::len_utf8);
             }
             return Some((Some(seat.note(model.input_caret(at))), Some(x), None));
         }
@@ -469,10 +464,8 @@ impl NoteState {
         let row = self.probe.row_beside(edge, !up, seat.range());
         let away = |stop: &(usize, Pixels)| f32::from((stop.1 - x).abs());
         let stop = row.as_ref().and_then(|row| {
-            let stops = row
-                .stops
-                .iter()
-                .filter(|(at, _)| model.byte(*at).get() == *at);
+            let stops = row.stops.iter();
+            let stops = stops.filter(|(at, _)| model.byte(*at).get() == *at);
             stops.min_by(|a, b| away(a).total_cmp(&away(b)))
         });
         let table = !shift && beside.kind == BlockKind::Table;
@@ -481,10 +474,8 @@ impl NoteState {
             let (cell, _) = self.probe.cell(point(*left, (row.top + row.bottom) / 2.))?;
             (cell.table == beside.text.start).then_some((cell, *at))
         });
-        let start = beside
-            .mark
-            .as_ref()
-            .map_or(beside.text.start, |mark| mark.end);
+        let mark = beside.mark.as_ref().map(|mark| mark.end);
+        let start = mark.unwrap_or(beside.text.start);
         let near = if up { beside.text.end } else { start };
         let at = stop.map_or(near, |stop| stop.0);
         Some((Some(model.byte(at)), Some(x), cell))

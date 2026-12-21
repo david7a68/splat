@@ -142,12 +142,9 @@ impl Ed<'_, '_> {
         let input = self.input.read(self.cx);
         let selected = model.display().map(|view| view.selection.range());
         let selected = selected.filter(|range| !range.is_empty() && drawn.is_none());
-        let on_selection = selected.is_some_and(|range| match (point, open) {
-            (None, _) => true,
-            (_, Some(at)) => {
-                (range.start..=range.end).contains(&input.index_for_mouse_position(at).0)
-            }
-            _ => false,
+        let on_selection = selected.is_some_and(|range| {
+            let under = open.map(|at| input.index_for_mouse_position(at).0);
+            point.is_none() || under.is_some_and(|at| (range.start..=range.end).contains(&at))
         });
         let format = on_selection.then(|| self.format(self.cx));
         let at = match (drawn, point) {
@@ -199,11 +196,8 @@ impl Ed<'_, '_> {
         };
         let cell = cell.and_then(|cell| {
             let table = model.table_at(cell.table)?;
-            Some(CellMenu::Structure(
-                cell,
-                table.rectangular(),
-                table.columns(),
-            ))
+            let (even, columns) = (table.rectangular(), table.columns());
+            Some(CellMenu::Structure(cell, even, columns))
         });
         let popup = Popup {
             target: target(model),

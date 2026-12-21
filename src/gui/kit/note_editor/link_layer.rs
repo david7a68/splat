@@ -3,7 +3,7 @@ use super::commands::{Command, previews, table_command};
 use super::links::{Open, Stage};
 use super::state::NoteState;
 use crate::gui::kit::{self, Button, Message, TextField, Tone, npc_card};
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
 };
@@ -42,9 +42,9 @@ pub(super) fn layer(
         editor.input.read(cx).range_to_bounds(&(at..at))
     });
     let commands = matches!(open.stage, Stage::Command(_));
-    let naming = matches!(open.stage, Stage::Types(_));
+
     let card = open.card().is_some();
-    let creating = open.place.is_some();
+
     let picker = open.picker.clone();
     let mut column = kit::v_flex()
         .gap(XS)
@@ -66,11 +66,8 @@ pub(super) fn layer(
     if let Some(error) = open.error {
         column = column.child(Message::new(Tone::Error, error).small());
     }
-    let width = if creating || card {
-        theme::FORM_WIDTH
-    } else {
-        WIDTH
-    };
+    let wide = open.place.is_some() || card;
+    let width = if wide { theme::FORM_WIDTH } else { WIDTH };
     let padding = if commands { theme::FOCUS_WIDTH } else { S };
     let escapes = picker.on(|ed, (): &()| ed.links_dismiss());
     let closes = picker.on(|ed, (): &()| ed.links_close());
@@ -108,32 +105,19 @@ pub(super) fn layer(
         short,
         move |widest, tallest| {
             let frame = (padding + theme::HAIRLINE_WIDTH + theme::FOCUS_WIDTH) * 2.;
-            let tallest = if commands {
-                let page = frame + theme::MIN_TARGET * kit::picker::PAGE as f32;
+            let mut tallest = tallest;
+            if commands {
+                // The commands show whole rows, below the caret when a page of them fits there.
+                let row = theme::MIN_TARGET;
+                let page = frame + row * kit::picker::PAGE as f32;
                 let below = below.filter(|space| *space >= page);
                 let limit = below.map_or(tallest, |space| space.min(tallest));
-                whole_rows(limit, frame, theme::MIN_TARGET)
-            } else if creating {
-                let name = if naming {
-                    theme::CONTROL_HEIGHT + XS
-                } else {
-                    px(0.)
-                };
-                let fields = theme::CONTROL_HEIGHT + Density::Read.control() + XS * 2. + name;
-                whole_rows(tallest, frame + fields, Density::Glance.row())
-            } else {
-                tallest
-            };
+                tallest = limit.min(frame + row * ((limit - frame) / row).floor().max(1.));
+            }
             let layer = layer.w(width.min(widest)).max_h(tallest);
             kit::surface::raised(kit::target(layer, "Link picker")).into_any_element()
         },
     ))
-}
-
-/// The tallest height up to `limit` that cuts no row.
-fn whole_rows(limit: Pixels, fixed: Pixels, row: Pixels) -> Pixels {
-    let rows = ((limit - fixed) / row).floor().max(1.);
-    limit.min(fixed + row * rows)
 }
 
 /// The fields over the list, for a picker that has its own search or name.
@@ -141,7 +125,7 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     let (picker, view) = (&open.picker, &open.view);
     let mut fields = Vec::new();
     let (prompt, search) = match &open.stage {
-        Stage::Create { definition, .. } => (definition.prompt, false),
+        Stage::Create(new) => (new.definition.prompt, false),
         Stage::Types(_) => ("Find a type", true),
         Stage::Selection { changing: true, .. } => ("Choose existing", true),
         Stage::Selection { .. } => ("Find a note", true),
@@ -177,22 +161,17 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
         let (stage, place) = (open.stage.clone(), place.clone());
         let (view, editor) = (view.clone(), picker.clone());
         let changed = move |words: &str, cx: &mut App| {
-            if let Stage::Create {
-                definition, task, ..
-            } = &stage
-            {
+            if let Stage::Create(new) = &stage {
                 let place = place.as_ref().and_then(|place| place.get());
                 let links = view.read(cx).links.clone();
-                links.set_entry_name(definition.kind(), task, words, place);
+                links.set_entry_name(new.definition.kind(), &new.task, words, place);
             }
             editor.clear_error(cx);
         };
         fields.push(list.hosted_field(prompt, open.focus_field, search, changed, cx));
     }
     let entry = match &open.stage {
-        Stage::Create {
-            definition, task, ..
-        } => Some((definition.kind(), task.clone())),
+        Stage::Create(new) => Some((new.definition.kind(), new.task.clone())),
         _ => None,
     };
     let links = view.read(cx).links.clone();
@@ -221,7 +200,7 @@ fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
     if !rows {
         let words = match (&open.stage, table) {
             (_, Some(Command::Table(Err(hint)))) => hint.to_owned(),
-            (Stage::Create { .. }, _) => return Vec::new(),
+            (Stage::Create(_), _) => return Vec::new(),
             _ if view.links.loading() => "Reading the campaign’s notes…".to_owned(),
             _ if empty => "Type a name, a heading or words from a note.".to_owned(),
             (Stage::Types(_), _) => crate::design::no_matches("types"),

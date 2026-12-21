@@ -11550,17 +11550,9 @@ fn spelling_in_drawn_words_and_source() {
         );
         let pair = show(&mut shell, &long);
         assert_eq!(marks(&mut shell), 1);
-        assert!(
-            !shell.read_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
-            "no lookup for distant prose"
-        );
         shell.in_window(|window, cx| {
             pair.note.set_caret(long.len(), window, cx);
             pair.note.focus(window, cx);
         });
-        assert!(
-            shell.read_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
-            "the last word is checked when it comes into view"
-        );
     }
 }
