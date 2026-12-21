@@ -121,6 +121,14 @@ impl Snapshot {
         self.catalogue.package_label(module)
     }
 
+    fn missing_name(&self, campaigns: &Campaigns, choice: &PackageSelection) -> String {
+        choice
+            .package
+            .id
+            .and_then(|id| campaigns.registered_module(id))
+            .map_or_else(|| choice.display_name().to_owned(), |m| self.label(m.id))
+    }
+
     fn entry_owner(&self, entry: &crate::content_workspace::IndexedEntry) -> String {
         if entry.private {
             "Campaign".to_owned()
@@ -1076,6 +1084,7 @@ impl CampaignContent {
                 {
                     return None;
                 }
+                let name = s.missing_name(campaigns, selection);
                 let id = selection.package.id.unwrap_or_default();
                 let registered = campaigns.registered_module(id);
                 let known = registered.or_else(|| campaigns.unregistered_module(id));
@@ -1088,9 +1097,9 @@ impl CampaignContent {
                     None
                 };
                 let mut words = if registered.is_none() && known.is_some() {
-                    format!("{} is not registered.", selection.display_name())
+                    format!("{name} is not registered.")
                 } else {
-                    selection.unavailable_message()
+                    format!("Splat cannot find {name}.")
                 };
                 if let Some(old) = known {
                     words = if let Some(m) = moved {
@@ -1125,15 +1134,15 @@ impl CampaignContent {
         if self.dirty() {
             return;
         }
-        let Some(s) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.document.selections.get(index))
-        else {
+        let Some(s) = &self.snapshot else {
             return;
         };
+        let Some(choice) = s.document.selections.get(index) else {
+            return;
+        };
+        let name = s.missing_name(campaigns, choice);
         self.answer = (|| {
-            let m = find_package_folder(&s.package, s.name.as_deref(), folder)?;
+            let m = find_package_folder(&choice.package, Some(&name), folder)?;
             let previous = campaigns.registered_module(m.id).cloned();
             campaigns.restore_module(m.clone(), previous.as_ref())?;
             campaigns.package_refresh = Some(m.path.clone());
@@ -1158,22 +1167,22 @@ impl CampaignContent {
         .err();
     }
 
-    pub fn remove(&mut self, index: usize) {
+    pub fn remove(&mut self, campaigns: &Campaigns, index: usize) {
         if self.selections_changed() {
             return;
         }
         let Some(s) = &mut self.snapshot else { return };
-        let d = &mut s.document;
         if s.conflicting_choices.is_some() {
             self.answer = Some(recovery::CHANGED.into());
             return;
         }
-        let before = d.selections.clone();
+        let before = s.document.selections.clone();
         let Some(selection) = before.get(index) else {
             return;
         };
         let users = self.uses.of(selection, &s.catalogue);
-        let name = selection.display_name();
+        let name = s.missing_name(campaigns, selection);
+        let d = &mut s.document;
         let mut after = before.clone();
         after.remove(index);
         if let Err(e) = d.save(&s.catalogue, after) {

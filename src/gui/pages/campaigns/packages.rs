@@ -309,7 +309,9 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
                         page.selections_changed()
                             .then_some("Save or discard package selections first."),
                     )
-                    .on_click(kit::clicked(cx, move |r| r.app.campaign_content.remove(at))),
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.campaign_content.remove(&r.app.campaigns, at)
+                    })),
             )
             .detail(
                 kit::QuietSection::new(("package-details", at), "Technical details")
