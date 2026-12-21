@@ -504,6 +504,30 @@ impl Presses {
         vec![DrawnRow { top, bottom, stops }]
     }
 
+    #[cfg(test)]
+    pub fn drawn(&self, cells: bool) -> Vec<DrawnRow> {
+        let hits = self.hits.borrow();
+        let row = |hit: &Hit| {
+            let mut rows = self.rows(hit);
+            if let (Kind::Row(row, _), false) = (&hit.kind, cells) {
+                rows[0].stops = vec![(row.start, hit.bounds.left())];
+            }
+            rows
+        };
+        let mut rows: Vec<_> = hits.iter().flat_map(row).collect();
+        rows.sort_by(|a, b| a.top.cmp(&b.top));
+        rows
+    }
+
+    #[cfg(test)]
+    pub fn marks(&self) -> Vec<(Bounds<Pixels>, usize)> {
+        let hits = self.hits.borrow();
+        let marks = hits
+            .iter()
+            .filter(|hit| matches!(hit.kind, Kind::Mark { .. }));
+        marks.map(|hit| (hit.bounds, hit.range.start)).collect()
+    }
+
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
         let past = |row: &DrawnRow| {
             f32::from(if down {

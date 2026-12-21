@@ -1,1 +1,695 @@
+use super::*;
+use crate::lookup::ContentIndex;
+use crate::markdown_view::LinkTarget::{Lookup, Missing, Note, Relative, Url};
+use crate::world::Go;
 
+fn read(note: &str, inputs: Inputs<'_>) -> PreparedBlocks {
+    prepare(note, &inputs)
+}
+
+fn reader(note: &str) -> Vec<Block> {
+    read(note, Inputs::reader(Source::Tracked)).blocks
+}
+
+/// The blocks in words: `<label>` is a link, `[mark]` a list's mark.
+fn shown(blocks: &[Block]) -> Vec<String> {
+    let linked = |Cell { words, links }: &Cell| {
+        let mut text = words.text.clone();
+        for link in links.iter().rev() {
+            text.insert(link.range.end, '>');
+            text.insert(link.range.start, '<');
+        }
+        text
+    };
+    let show = |block: &Block| match block {
+        Block::Gap(_) => "gap".to_owned(),
+        Block::Blank => "blank".to_owned(),
+        Block::Hidden { .. } => "hidden".to_owned(),
+        Block::Managed(name) => format!("managed {name}"),
+        Block::Rule { .. } => "rule".to_owned(),
+        Block::Heading(words) => format!("heading {words}"),
+        Block::Anchor(id) => format!("anchor {id}"),
+        Block::Section { title, .. } => format!("section {title}"),
+        Block::Figures(figures, caption) => format!("{} figures: {caption}", figures.len()),
+        Block::Paragraph(p) => {
+            let lead = p
+                .lead
+                .as_ref()
+                .map(|lead| format!("[{}]", lead.text.trim_end()));
+            let (words, links) = (p.words.clone(), p.links.clone());
+            lead.unwrap_or_default() + &linked(&Cell { words, links })
+        }
+        Block::QuoteStart => "quote".to_owned(),
+        Block::QuoteEnd => "end".to_owned(),
+        Block::Table(table) => {
+            let row = |row: &Vec<Cell>| row.iter().map(linked).collect::<Vec<_>>().join("|");
+            table.rows.iter().map(row).collect::<Vec<_>>().join("/")
+        }
+        Block::Fields(rows) => format!("fields {rows:?}"),
+        Block::Embed(embed) => match &embed.shown {
+            Embedded::Summary(words) => format!("summary {words}"),
+            Embedded::Note { caption, words, .. } => format!("embed {caption}: {words}"),
+            Embedded::Fault(words) => format!("fault {words}"),
+        },
+    };
+    blocks.iter().map(show).collect()
+}
+
+fn paragraphs(blocks: &[Block]) -> impl Iterator<Item = &Paragraph> {
+    blocks.iter().filter_map(|block| match block {
+        Block::Paragraph(paragraph) => Some(&**paragraph),
+        _ => None,
+    })
+}
+
+fn links(blocks: &[Block]) -> Vec<LinkTarget> {
+    let cells = blocks.iter().flat_map(|block| match block {
+        Block::Table(table) => table
+            .rows
+            .concat()
+            .into_iter()
+            .flat_map(|c| c.links)
+            .collect(),
+        Block::Paragraph(p) => p.links.clone(),
+        _ => Vec::new(),
+    });
+    cells.map(|link| link.target).collect()
+}
+
+/// The look of the stretch that is exactly `words`.
+fn look(blocks: &[Block], words: &str) -> Look {
+    let looks = paragraphs(blocks).flat_map(|p| {
+        p.words
+            .looks
+            .iter()
+            .map(|(range, look)| (&p.words.text[range.clone()], *look))
+    });
+    let mut found = looks.filter(|(text, _)| *text == words);
+    found
+        .next()
+        .unwrap_or_else(|| panic!("no stretch {words:?}"))
+        .1
+}
+
+#[test]
+fn blocks_keep_headings_lists_quotes_tables_and_links() {
+    let (note, visual) = (Source::Note, Source::Visual);
+    let tracked = Source::Tracked;
+    let row = Mode::Row { muted: false };
+    for (mode, source, words, expected) in [
+        // A note keeps Enter within a quote. A book can wrap its source at any word.
+        (
+            Mode::Reader,
+            note,
+            "> Fog.\n> Rain.",
+            &["quote", "Fog.\nRain.", "end"][..],
+        ),
+        (
+            Mode::Reader,
+            tracked,
+            "> Fog.\n> Rain.",
+            &["quote", "Fog. Rain.", "end"],
+        ),
+        (
+            Mode::Reader,
+            tracked,
+            "# Title\n\nSome **strong** words with [a link](https://a.example).\n\n## Part\n\n\
+             - one\n- two\n  1. inner\n\n> quoted\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n\
+             ```\ncode\n```\n\n---\n",
+            &[
+                "gap",
+                "heading Title",
+                "Title",
+                "Some strong words with <a link>.",
+                "gap",
+                "heading Part",
+                "Part",
+                "rule",
+                "gap",
+                "[•]one",
+                "[•]two",
+                "[1.]inner",
+                "quote",
+                "quoted",
+                "end",
+                "A|B/1|2",
+                "code",
+                "rule",
+            ],
+        ),
+        // Only the mark that starts an item is a task.
+        (
+            Mode::Reader,
+            tracked,
+            "- [x] Done\n- Keep [ ] and [x] here.\n\n[ ] Not a task.\n",
+            &[
+                &format!("[{}]Done", icons::phosphor::CHECK_SQUARE),
+                "[•]Keep [ ] and [x] here.",
+                "[ ] Not a task.",
+            ],
+        ),
+        (
+            Mode::Reader,
+            tracked,
+            "3. [ ] [Read](splat-note:Rook)",
+            &[&format!("[3. {}]<Read>", icons::phosphor::SQUARE)],
+        ),
+        // A callout draws its title in place of its marker. A closed one shows only its title.
+        (
+            Mode::Reader,
+            tracked,
+            "> [!warning] Bridge %% secret %% out\n> The ford is deep.\n\n\
+             > [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n",
+            &[
+                "quote",
+                "Warning · Bridge  out\nThe ford is deep.",
+                "end",
+                "quote",
+                "Tip",
+                "end",
+                "quote",
+                "quote",
+                "Note\nInner.",
+                "end",
+                "end",
+            ],
+        ),
+        // A block id is a landing. An id in a link, in emphasis or in code is words.
+        (
+            Mode::Reader,
+            tracked,
+            "The ford. ^ford-1\n\n- Rope ^rope\n\nNo id^here.\n\nSee [it ^a](https://a.example)\n\n\
+             Is *deep ^b*\n\nCode `x ^c`\n\nSee [it](https://a.example) ^after\n",
+            &[
+                "anchor ford-1",
+                "The ford.",
+                "anchor rope",
+                "[•]Rope",
+                "No id^here.",
+                "See <it ^a>",
+                "Is deep ^b",
+                "Code x ^c",
+                "anchor after",
+                "See <it>",
+            ],
+        ),
+        // The Reader hides comments. The editor shows a mark where each one starts.
+        (
+            Mode::Reader,
+            tracked,
+            "Seen %% hidden %% seen.\n\n%%\nA hidden block.\n\n# Hidden\n%%\n\nAfter.\n",
+            &["Seen  seen.", "After."],
+        ),
+        (
+            Mode::Reader,
+            visual,
+            "Seen %% hidden %% seen.\n\n%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\nAfter.",
+            &["Seen ⋯ seen.", "blank", "hidden", "blank", "After."],
+        ),
+        (
+            Mode::Reader,
+            visual,
+            "\n\n# T\n\nWords.\n",
+            &["blank", "heading T", "T", "blank", "Words.", "blank"],
+        ),
+        // A dense field table is field rows, and a list row keeps its marks in its words.
+        (
+            Mode::Dense,
+            tracked,
+            "| Field | Value |\n|---|---|\n| hit_points | 22 |\n",
+            &[r#"fields [["hit_points", "22"]]"#],
+        ),
+        (row, tracked, "- one\n  - inner\n", &["• one", "  • inner"]),
+        // An inventory shows its items by name, without its keys.
+        (
+            Mode::Reader,
+            tracked,
+            "<!-- splat:inventory -->\n\n| Key | Item | Quantity | Equipment | Attuned | Link |\n\
+             | --- | --- | --- | --- | --- | --- |\n| item_1 | `33` | 2 | carried | false | Dagger |\n",
+            &["Item|Quantity|Equipment|Attuned/Dagger|2|carried|—"],
+        ),
+        // Every cell past the head's is drawn, without its comments.
+        (
+            Mode::Reader,
+            tracked,
+            "| A | B |\n|---|---|\n| 1 | 2 | 3 | | x \\| y\n| 7 |\n| 8 | 9 | %% dusk %% |\n",
+            &["A|B/1|2|3||x | y/7|/8|9|"],
+        ),
+    ] {
+        let read = read(
+            words,
+            Inputs {
+                mode,
+                ..Inputs::reader(source)
+            },
+        );
+        assert_eq!(shown(&read.blocks), expected, "{words}");
+    }
+    let blocks = reader("- one\n- two\n  1. inner\n\nSee [it](https://a.example).");
+    let spaces: Vec<_> = paragraphs(&blocks).map(|p| (p.depth, p.after)).collect();
+    assert_eq!(spaces, [(1, S), (1, XS), (2, M), (0, S)]);
+    let linked = paragraphs(&blocks).last().unwrap();
+    assert_eq!(linked.words.line, XL, "a linked line is a full target tall");
+    assert_eq!(display_field_value(r#"["a","b"]"#), "a, b");
+    assert_eq!(display_field_value("true"), "Yes");
+}
+
+#[test]
+fn callouts_fold_by_their_own_place() {
+    let note =
+        "> [!note]- Outer\n> Words.\n> > [!tip]+ Inner\n> > More.\n\n> [!faq]- Last\n> End.\n";
+    let folds = |flipped: usize, all_open, source| {
+        let flipped = |key: FoldKey| key.at == flipped;
+        let inputs = Inputs {
+            flipped: &flipped,
+            all_open,
+            ..Inputs::reader(source)
+        };
+        let blocks = read(note, inputs).blocks;
+        let marks = paragraphs(&blocks).filter_map(|p| p.fold.clone());
+        let marks = marks.map(|fold| match fold.key {
+            FoldOf::Callout(key) => (key.at, fold.open, fold.control),
+            FoldOf::Heading(_) => unreachable!(),
+        });
+        marks.collect::<Vec<_>>()
+    };
+    let [outer, inner, last] = ["[!note]", "[!tip]", "[!faq]"].map(|at| note.find(at).unwrap());
+    let read = Source::Tracked;
+    assert_eq!(folds(9, false, read), [(0, false, outer), (2, false, last)]);
+    assert_eq!(
+        folds(0, false, read),
+        [(0, true, outer), (1, true, inner), (2, false, last)]
+    );
+    assert_eq!(
+        folds(9, true, read),
+        [(0, true, outer), (1, true, inner), (2, true, last)]
+    );
+    assert_eq!(folds(9, false, Source::Visual), folds(9, false, read));
+    // A closed callout covers the lines of its words: no blank row stands for them.
+    let visual = super::prepare(note, &Inputs::reader(Source::Visual));
+    assert_eq!(
+        shown(&visual.blocks),
+        [
+            "quote",
+            "Note · Outer",
+            "end",
+            "blank",
+            "quote",
+            "Faq · Last",
+            "end",
+            "blank"
+        ]
+    );
+}
+
+#[test]
+fn the_drawn_words_keep_their_source_bytes() {
+    let note = concat!(
+        "# Héading\n\n",
+        r"Plain **bold** *slant* ~~struck~~ `code` [link](https://example.test) ",
+        r"[[Birch]] [[Alder|alias]] [[Ash|edge[é]]] \*escaped &amp; entity",
+        "\nsoft break and `inline\ncode span`.\n\n",
+        "- [x] listed\n  - nested\n\n",
+        "> quoted `first\n> second`\n\n",
+        "> [!warning] Bridge out\n> Deep.\n\n",
+        "```\ncafé [[literal]]\nsecond line\n```\n\n",
+        "*caption* ([image](map.png)) beside the figure.\n\n",
+        "Before %% note %% after.\n\n",
+        "| Bell | Post |\n| --- | --- |\n| North *gate* | [Ring](bell.md) \\| wait |\n",
+    );
+    let index = ContentIndex::load(&[], None).unwrap();
+    let art = |url: &str| (url == "map.png").then(|| PathBuf::from("map.png"));
+    for source in [
+        Source::Tracked,
+        Source::Note,
+        Source::Visual,
+        Source::Literal,
+    ] {
+        let inputs = Inputs {
+            index: Some(&index),
+            art: &art,
+            ..Inputs::reader(source)
+        };
+        let read = read(note, inputs);
+        let cells: Vec<_> = read
+            .blocks
+            .iter()
+            .flat_map(|block| match block {
+                Block::Paragraph(p) => vec![p.words.clone()],
+                Block::Table(table) => table
+                    .rows
+                    .concat()
+                    .into_iter()
+                    .map(|cell| cell.words)
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        for word in [
+            "Héading",
+            "Plain",
+            "bold",
+            "slant",
+            "struck",
+            "code",
+            "link",
+            "Birch",
+            "alias",
+            "edge",
+            "escaped",
+            "entity",
+            "soft break",
+            "inline",
+            "code span",
+            "listed",
+            "nested",
+            "quoted",
+            "first",
+            "second",
+            "Bridge out",
+            "Deep",
+            "café",
+            "[[literal]]",
+            "second line",
+            "caption",
+            "beside the figure",
+            "Before",
+            "after",
+            "Bell",
+            "North",
+            "gate",
+            "Ring",
+            "wait",
+        ] {
+            let at = |words: &Words| Some((words.source.clone(), words.text.find(word)?));
+            let (map, at) = cells
+                .iter()
+                .find_map(at)
+                .unwrap_or_else(|| panic!("no {word:?}"));
+            let start = note.find(word).unwrap();
+            for (byte, _) in word.char_indices() {
+                let from = map.at(at + byte, false);
+                assert_eq!(from, Some(start + byte), "{word:?} in {source:?}");
+            }
+            let end = map.at(at + word.len(), true);
+            assert_eq!(
+                end,
+                Some(start + word.len()),
+                "the end of {word:?} in {source:?}"
+            );
+        }
+        // The rows are in the order of the source. In the editor they cover each line once.
+        let rows = &read.rows;
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].source.start <= pair[1].source.start)
+        );
+        if source.written() {
+            let mut end = 0;
+            for row in rows.iter().filter(|row| !row.source.is_empty()) {
+                assert_eq!(row.source.start, end, "{source:?}");
+                end = row.source.end;
+            }
+            assert_eq!(end, note.len(), "{source:?}");
+        }
+    }
+    // Code over a line break keeps its bytes, also after `\r\n`.
+    let text = "On `long\r\nriverwalk`.";
+    let read = read(text, Inputs::reader(Source::Visual));
+    let words = &paragraphs(&read.blocks).next().unwrap().words;
+    let at = words.text.find("riverwalk").unwrap() + 3;
+    assert_eq!(
+        words.source.at(at, false),
+        text.find("riverwalk").map(|at| at + 3)
+    );
+}
+
+#[test]
+fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
+    let index = ContentIndex::load(&[], None).unwrap();
+    let with = |note: &str, index| {
+        read(
+            note,
+            Inputs {
+                index,
+                ..Inputs::reader(Source::Tracked)
+            },
+        )
+        .blocks
+    };
+    let indexed = |note: &str| with(note, Some(&index));
+    let Go::Item(at, _) = index.resolve_link("Aboleth", None) else {
+        panic!("the built-in creature resolves");
+    };
+    let id = index.items[at].entry.id;
+    let fireball = || Lookup("Fireball".into());
+    let ball = || Note("Fireball".into());
+    let web = |url: &str| Url(url.into());
+    for (note, expected, targets) in [
+        ("Cast **Fireball**.", "Cast <Fireball>.", vec![fireball()]),
+        ("Cast ***Fireball***.", "Cast <Fireball>.", vec![fireball()]),
+        ("**Oren** speaks.", "Oren speaks.", vec![]),
+        (
+            "**Docket __the clerk__ arrives**.",
+            "Docket the clerk arrives.",
+            vec![],
+        ),
+        ("`**Fireball**`", "**Fireball**", vec![]),
+        ("**`Fireball`**", "Fireball", vec![]),
+        ("Cast [[Fireball]].", "Cast <Fireball>.", vec![ball()]),
+        (
+            "Cast [[Fireball|the\nblast]].",
+            "Cast [[Fireball|the blast]].",
+            vec![],
+        ),
+        (
+            "**[it](splat-note:Docket)**",
+            "<it>",
+            vec![Note("Docket".into())],
+        ),
+        (
+            "[**it**](splat-note:Docket)",
+            "<it>",
+            vec![Note("Docket".into())],
+        ),
+        (
+            "**Fireball** reads [**the rules**](https://a.example).",
+            "<Fireball> reads <the rules>.",
+            vec![fireball(), web("https://a.example")],
+        ),
+        // A relative link to a note is a note link. A picture and a web page are not notes.
+        (
+            "[it](Fireball.md), [this](../spells/Fire%20Wall.md#Damage), [map](map.png).",
+            &format!("<it>, {} <this>, map.", icons::WARN),
+            vec![ball(), Missing("../spells/Fire Wall#Damage".into())],
+        ),
+        // A group can store a creature by its id alone.
+        (
+            &format!("| Creature |\n| --- |\n| [[{id}]] |\n| [[{id}\\|The Keeper]] |"),
+            "Creature/<Aboleth>/<The Keeper>",
+            vec![Note(id.to_string()), Note(id.to_string())],
+        ),
+        // An open `|` in a link ends its cell, as Obsidian reads it.
+        (
+            "| Place | Cost |\n|---|---|\n| [[Fireball|Bridge]] | 2 gp |\n",
+            "Place|Cost/[[Fireball|Bridge]]|2 gp",
+            vec![],
+        ),
+        (
+            "| Place | Cost |\n|---|---|\n| [[Fireball\\|Bridge]] | 2 gp |\n",
+            "Place|Cost/<Bridge>|2 gp",
+            vec![ball()],
+        ),
+    ] {
+        let blocks = indexed(note);
+        assert_eq!(shown(&blocks), [expected], "{note}");
+        assert_eq!(links(&blocks), targets, "{note}");
+        // The index changes the words, never the blocks.
+        let kinds = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .map(std::mem::discriminant)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(&blocks), kinds(&with(note, None)), "{note}");
+    }
+    assert_eq!(
+        links(&indexed("## **Fireball**\n\n```\n**Fireball**\n```")),
+        []
+    );
+    // A written link works while the campaign loads.
+    for source in [Source::Note, Source::Visual] {
+        let note = "Visit [[Verori|the rookery]] by [the ford](./Ferry%20Landing.md).";
+        let waiting = read(note, Inputs::reader(source)).blocks;
+        assert_eq!(shown(&waiting), ["Visit <the rookery> by <the ford>."]);
+        let ford = Relative("./Ferry%20Landing.md".into());
+        assert_eq!(links(&waiting), [Note("Verori".into()), ford]);
+    }
+    // A roll and a missing link keep their targets, and a missing link warns.
+    use crate::content::dice_text::{D20, RollLink};
+    let roll = RollLink::d20(D20::Check, 6, "Strength");
+    let blocks = reader(&format!(
+        "Roll {} or [Gone](splat-missing:Gone).",
+        roll.markdown("+6")
+    ));
+    assert_eq!(
+        shown(&blocks),
+        [format!("Roll <+6> or {} <Gone>.", icons::WARN)]
+    );
+    assert_eq!(
+        links(&blocks),
+        [LinkTarget::Roll(roll), Missing("Gone".into())]
+    );
+    // A table rolls from its own columns. Its linked first cell keeps its link.
+    let blocks = indexed(
+        "| [d4](https://a.example) | Result |\n|---|---|\n| 1-2 | A [[Pack|pack]] |\n| 3-4 | Rain |\n",
+    );
+    let Some(Block::Table(table)) = blocks.first() else {
+        panic!("a table: {blocks:?}")
+    };
+    let rolls = table.roll().unwrap().unwrap();
+    assert_eq!(
+        (rolls.rows[0].1.text.as_str(), table.text(1, 2)),
+        ("A [[Pack", "pack]]")
+    );
+    assert!(table.implied && table.control.is_some() && !table.rows[0][0].links.is_empty());
+}
+
+#[test]
+fn words_keep_their_marks_and_figures_their_captions() {
+    let c = colors();
+    let blocks = reader("Roll `1d20` ~~old~~ now, *One _two_ three* and [it](https://a.example).");
+    let code = look(&blocks, "1d20");
+    assert_eq!((code.role, code.fill.is_some()), (Type::Mono, true));
+    assert!(look(&blocks, "old").struck && !look(&blocks, " now, ").struck);
+    assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
+    let link = look(&blocks, "it");
+    assert_eq!((link.color, link.underline), (c.accent, true));
+    for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
+        let look = look(&reader(note), "dusk");
+        assert_eq!((look.role, look.slant), (Type::ProseStrong, true), "{note}");
+    }
+    let blocks = reader("| Post | Signal |\n| --- | --- |\n| North ***gate*** | wait |");
+    let [Block::Table(table)] = &blocks[..] else {
+        panic!("one table: {blocks:?}")
+    };
+    let gate = table.rows[1][0].words.looks.last().unwrap().1;
+    let wait = table.rows[1][1].words.looks[0].1;
+    assert_eq!((gate.role, gate.slant), (Type::StatLabel, true));
+    assert_eq!((wait.role, wait.slant), (Type::Stat, false));
+    // A linked image with a local copy shows in place, without its brackets.
+    let art = |url: &str| (url == "https://a/map.png").then(|| PathBuf::from("map.png"));
+    for (note, expected) in [
+        (
+            "*The keep* ([image](https://a/map.png))",
+            &["1 figures: The keep ", "The keep "][..],
+        ),
+        (
+            "*A map* ([image](https://a/lost.png)).",
+            &["A map (<image>)."],
+        ),
+    ] {
+        let read = read(
+            note,
+            Inputs {
+                art: &art,
+                ..Inputs::reader(Source::Tracked)
+            },
+        );
+        assert_eq!(shown(&read.blocks), expected);
+        if let Block::Figures(figures, _) = &read.blocks[0] {
+            assert_eq!(Some(figures[0].control), note.find("[image"));
+        }
+    }
+}
+
+#[test]
+fn a_paragraph_that_is_only_an_embed_draws_the_note() {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its campaign's notes in a temporary folder"
+    )]
+    let temp = tempfile::tempdir().unwrap();
+    for (path, words) in [
+        (
+            "Ferry.md",
+            "# Ferry\n\nIt crosses at dawn.\n\n## Guards\n\nTwo guards.\n",
+        ),
+        ("Places/Twin.md", "# Twin\n\nNear.\n"),
+        ("NPCs/Twin.md", "# Twin\n\nFar.\n"),
+        ("Loop.md", "# Loop\n\n![[Self]]\n"),
+        ("Self.md", "# Self\n\n![[Self]]\n"),
+    ] {
+        let file = temp.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, words).unwrap();
+    }
+    let campaign = crate::persistence::Campaign {
+        id: uuid::Uuid::new_v4(),
+        name: "Test".into(),
+        path: temp.path().into(),
+        dndbeyond_campaign_id: None,
+        dndbeyond_campaign_name: None,
+    };
+    let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+    let [me, top] = ["Self.md", "Loop.md"].map(crate::world::note_id);
+    let ferry = "embed Ferry: It crosses at dawn.\n\n## Guards\n\nTwo guards.";
+    let last = [top; embed::DEPTH];
+    let deep = [top; embed::DEPTH + 1];
+    let plain = Source::Tracked;
+    for (source, note, chain, expected) in [
+        (plain, "![[Ferry]]", Some(&[top][..]), ferry),
+        (Source::Visual, "![[Ferry]]", Some(&[top]), ferry),
+        (plain, "![[Ferry]]", Some(&last), ferry),
+        (
+            plain,
+            "![[Ferry#Guards|them]]",
+            Some(&[top]),
+            "embed Ferry · Guards: Two guards.",
+        ),
+        (
+            plain,
+            "![[Ferry#Nowhere]]",
+            Some(&[top]),
+            "Ferry has no heading “Nowhere”",
+        ),
+        (
+            plain,
+            "![[Nobody]]",
+            Some(&[top]),
+            "No note is named Nobody",
+        ),
+        (plain, "![[Twin]]", Some(&[top]), "2 notes are named Twin"),
+        (plain, "![[Self]]", Some(&[me]), "This note embeds itself"),
+        (plain, "![[Loop]]", Some(&[top, me]), "already shown"),
+        // Too deep, among words, in a list or with no chain, it is a link.
+        (plain, "![[Ferry]]", Some(&deep), "<Ferry>"),
+        (
+            plain,
+            "See ![[Ferry]] at dawn.",
+            Some(&[top]),
+            "See <Ferry> at dawn.",
+        ),
+        (plain, "- ![[Ferry]]", Some(&[top]), "[•]<Ferry>"),
+        (plain, "![[Ferry]]", None, "<Ferry>"),
+    ] {
+        let from = chain.and_then(|chain| index.position(*chain.last()?));
+        let from = from.map(|at| crate::lookup::NoteFile::of(&index.items[at].entry));
+        let read = read(
+            note,
+            Inputs {
+                index: Some(&index),
+                from: from.as_ref(),
+                embeds: chain,
+                ..Inputs::reader(source)
+            },
+        );
+        let shown = shown(&read.blocks).join(" / ");
+        assert!(shown.contains(expected), "{note}: {shown}");
+        if let Block::Embed(embed) = &read.blocks[0]
+            && let Some(edit) = &embed.edit
+        {
+            assert_eq!((source, &note[edit.clone()]), (Source::Visual, "Ferry"));
+        }
+    }
+}

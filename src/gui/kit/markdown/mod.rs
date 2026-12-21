@@ -13,6 +13,8 @@ mod rows;
 pub(crate) mod select;
 mod source;
 pub(crate) mod table;
+#[cfg(test)]
+mod tests;
 mod tile;
 mod viewer;
 mod words;
@@ -26,6 +28,8 @@ pub use parse::SectionLook;
 pub(crate) use parse::{heading_type, relative_note};
 pub(crate) use previews::{Preview, PreviewContent, Previews, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
+#[cfg(test)]
+pub(crate) use tests::*;
 pub(crate) use tile::TileProse;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
@@ -974,7 +978,9 @@ fn height_keys(
                 Block::Gap(gap) => f32::from(*gap).to_bits().hash(&mut key),
                 Block::Paragraph(p) => {
                     (&p.words.text, p.depth, p.fold.is_some()).hash(&mut key);
-                    [p.after, p.size, p.words.line].map(|size| f32::from(size).to_bits()).hash(&mut key);
+                    [p.after, p.size, p.words.line]
+                        .map(|size| f32::from(size).to_bits())
+                        .hash(&mut key);
                 }
                 Block::Section { title, first, .. } => (title, first).hash(&mut key),
                 Block::Figures(figures, _) => {

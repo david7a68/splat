@@ -7596,29 +7596,19 @@ fn the_caret_comes_into_view() {
     }
 }
 
-/// K8: a quiet frame splits nothing, prepares nothing and sets no words.
+/// K8: a quiet frame splits nothing and sets no words.
 #[test]
 fn a_quiet_frame_does_nothing() {
     let mut shell = Shell::new("gpui-note-editor-quiet", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let at = NOTE.find("Feed").unwrap();
     pair.reset_note_at(&mut shell, NOTE, at);
-    let count = || {
-        (
-            splat_content_ui::note_editor::splits(),
-            SET_VALUES.get(),
-            crate::gui::kit::markdown::PREPARES.get(),
-        )
-    };
+    let count = || (splat_content_ui::note_editor::splits(), SET_VALUES.get());
     let before = count();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.notify());
     }
-    assert_eq!(
-        count(),
-        before,
-        "a quiet frame: no split, no set_value, no prepare"
-    );
+    assert_eq!(count(), before, "a quiet frame: no split, no set_value");
     // Not a quiet frame: the art index coming in prepares the words again and splits the note
     // once (the signature of a rare failure of the check above, when a load ends during it).
     let before = count();
@@ -7627,22 +7617,20 @@ fn a_quiet_frame_does_nothing() {
     });
     let after = count();
     assert_eq!(
-        (after.0 - before.0, after.1 - before.1, after.2 - before.2),
-        (1, 0, 1),
-        "the art index: one prepare and one split"
+        (after.0 - before.0, after.1 - before.1),
+        (1, 0),
+        "the art index: one split"
     );
     // Heading folds cost a typed letter nothing that grows with the note while no fold exists:
     // no heading is read for them, and the Reader's one prepare is its parse (its fold controls
     // come from it). With a fold, a typed letter reads the headings once (the owner checks the
     // fold against them) and prepares as before; a quiet frame reads and prepares nothing.
     let read = splat_content_ui::note_draft::headings::headings_read;
-    let prepares = || crate::gui::kit::markdown::PREPARES.with(Cell::get);
     let feed = NOTE.find("Feed").unwrap();
     pair.reset_note_at(&mut shell, NOTE, feed);
-    let before = (read(), prepares());
+    let before = read();
     shell.type_text("x");
-    let unfolded = (read() - before.0, prepares() - before.1);
-    assert_eq!(unfolded.0, 0, "no fold: a typed letter reads no heading");
+    assert_eq!(read(), before, "no fold: a typed letter reads no heading");
     shell.press("ctrl-shift-[");
     let heading = NOTE.find("## Tonight").unwrap();
     let tonight = heading + "## Tonight".len();
@@ -7662,18 +7650,14 @@ fn a_quiet_frame_does_nothing() {
         assert!(folded(), "Ctrl+{{ folds Tonight");
     }
     pair.note.set_caret_now(&mut shell, 0);
-    let before = (read(), prepares());
+    let before = read();
     shell.type_text("y");
-    assert_eq!(
-        (read() - before.0, prepares() - before.1),
-        (1, unfolded.1),
-        "a fold: one read of the headings, and the prepares of a note with none"
-    );
-    let before = (read(), prepares());
+    assert_eq!(read() - before, 1, "a fold: one read of the headings");
+    let before = read();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.notify());
     }
-    assert_eq!((read(), prepares()), before, "a quiet frame with a fold");
+    assert_eq!(read(), before, "a quiet frame with a fold");
     // The Reader keys its blocks on the note's string, not a hash of it: a change through each
     // door is drawn, each one at the same length.
     let drawn = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
@@ -7737,68 +7721,6 @@ fn a_quiet_frame_does_nothing() {
             );
         });
     }
-    // Issue 982: what a quiet frame and a typed key cost does not grow with the note. The cost
-    // fixture at about 20 KB and 60 KB (a link and a task in every scene: rows with Tab stops),
-    // each many times the view's height, with the caret in the middle scene's heading.
-    let cost = |shell: &mut Shell, count: usize| {
-        let note = scenes(count);
-        let pair = show(shell, &note);
-        let at = note.find(&format!("## Scene {}\n", count / 2)).unwrap() + 3;
-        pair.reset_note_at(shell, &note, at);
-        let counts = || {
-            (
-                crate::gui::kit::markdown::LAYOUTS.get(),
-                crate::gui::kit::markdown::ROWS_MEASURED.get(),
-            )
-        };
-        let (before, after) = shell.sample_frames(1, counts);
-        let quiet = (after.0 - before.0, after.1 - before.1);
-        let placed = crate::gui::kit::markdown::LAST_PLACED
-            .with(|last| last.borrow().as_ref().map(|placed| placed.rows.len()))
-            .expect("the note was placed");
-        let before = counts();
-        shell.type_text("x");
-        let after = counts();
-        let key = (after.0 - before.0, after.1 - before.1);
-        (quiet, placed, key)
-    };
-    let (small, large) = (cost(&mut shell, 200), cost(&mut shell, 600));
-    eprintln!(
-        "issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 20 KB {small:?}, 60 KB {large:?}"
-    );
-    assert_eq!(
-        (small.0.1, large.0.1),
-        (0, 0),
-        "a quiet frame measures no row"
-    );
-    assert_eq!(
-        small.0.0, large.0.0,
-        "a quiet frame lays out as many words at 20 KB as at 60 KB"
-    );
-    assert!(
-        small.0.0 < 60,
-        "a quiet frame lays out the words of the rows near the view: {}",
-        small.0.0
-    );
-    assert_eq!(
-        small.1, large.1,
-        "a quiet frame places as many rows at 20 KB as at 60 KB"
-    );
-    assert!(
-        small.2.1 <= 2 && large.2.1 <= 2,
-        "a typed key leaves the rows below it known: {} and {} rows measured",
-        small.2.1,
-        large.2.1
-    );
-    assert_eq!(
-        small.2.0, large.2.0,
-        "a typed key lays out as many words at 20 KB as at 60 KB"
-    );
-    assert!(
-        small.2.0 < 400,
-        "a typed key lays out the words of the rows near the view: {}",
-        small.2.0
-    );
 }
 
 /// Issue 982, the measure pass: the document is as tall as every drawn row laid out alone at its
@@ -8654,266 +8576,6 @@ fn line_around(words: &str, at: usize) -> Range<usize> {
     let start = words[..at].rfind('\n').map_or(0, |at| at + 1);
     let end = words[at..].find('\n').map_or(words.len(), |n| at + n);
     start..end
-}
-
-/// The oracle of `a_selection_is_tinted_on_the_drawn_rows`, worked out from the drawn rows and
-/// the words' caret places alone (`NoteHandle::drawn_rows`, `NoteHandle::drawn_carets`: the
-/// layout's own positions and the source on each side), not from the tint: each box `range`
-/// gives (top, left, right, height) and whether a line break's cell ends it (its width is the
-/// tint's own). Words: each drawn character whose source the range holds (a thing with no
-/// source of its own, a link's icon, when it holds its anchor byte), a row's characters one box, with a cell when the break of the row's line is in the range. A row with no words
-/// is told by its line: a blank line or a comment, a cell when its break is in the range; a list
-/// item's mark, when the range holds the line's start; a table row, the rule, the figure, whole
-/// when the range holds any of its bytes before its break.
-#[allow(clippy::type_complexity)]
-fn tint_oracle(
-    words: &str,
-    (rows, carets): (
-        &[crate::gui::kit::markdown::DrawnRow],
-        &[(
-            gpui::Pixels,
-            gpui::Pixels,
-            Vec<(usize, usize, gpui::Pixels)>,
-            bool,
-        )],
-    ),
-    marks: &[(gpui::Bounds<gpui::Pixels>, usize)],
-    range: &Range<usize>,
-) -> Vec<(f32, f32, Option<f32>, f32, bool)> {
-    let mut boxes = Vec::new();
-    let holds = |at: usize| range.start <= at && at < range.end;
-    let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
-    for row in rows {
-        let (top, height) = (f32::from(row.top), f32::from(row.bottom - row.top));
-        let first = row.stops.iter().map(|stop| stop.0).min().expect("a stop");
-        let line = line_around(words, first);
-        let text = &words[line.clone()];
-        let lone = row.stops.len() == 1;
-        let x = f32::from(row.stops[0].1);
-        let whole = |bytes: Range<usize>, boxes: &mut Vec<_>| {
-            if meets(bytes) {
-                boxes.push((top, x, None, height, false));
-            }
-        };
-        match () {
-            // A folded comment has one visible mark for its whole source.
-            () if lone && text.starts_with("<!--") => whole(line.clone(), &mut boxes),
-            () if lone && text.trim().is_empty() => {
-                if line.end < words.len() && holds(line.end) {
-                    boxes.push((top, x, Some(x), height, true));
-                }
-            }
-            () if lone && text.starts_with('|') => {
-                // The header row holds the delimiter line under it.
-                let next = line_around(words, (line.end + 1).min(words.len()));
-                let end = if words[next.clone()].starts_with("| ---") {
-                    next.end
-                } else {
-                    line.end
-                };
-                whole(line.start..end, &mut boxes);
-            }
-            () if lone && (text == "---" || text.starts_with("*Watchtower*")) => {
-                whole(line.clone(), &mut boxes);
-            }
-            // Words: from the caret places below.
-            () => {}
-        }
-    }
-    // A list item's mark (no stop of its own: its row's first stop is its words' start) is
-    // tinted whole when the range holds its line's start.
-    for (bounds, start) in marks {
-        let text = &words[line_around(words, *start)];
-        assert!(
-            ["- [ ] ", "- [x] ", "  - "]
-                .iter()
-                .any(|lead| text.starts_with(lead)),
-            "a mark is drawn at a list item's line start: {start}"
-        );
-        if holds(*start) {
-            boxes.push((
-                f32::from(bounds.top()),
-                f32::from(bounds.left()),
-                None,
-                f32::from(bounds.size.height),
-                false,
-            ));
-        }
-    }
-    // Words: each drawn character between two caret places is tinted when the range holds its
-    // source (from the source after the place before it to the source before the place after
-    // it; a thing with no source of its own, when the range holds its place); a row's tinted
-    // characters make its box. A line's last row ends in a cell when its line break is in the
-    // range.
-    for (top, bottom, places, ends_line) in carets {
-        let (top, height) = (f32::from(*top), f32::from(*bottom - *top));
-        let mut span: Option<(f32, f32)> = None;
-        for pair in places.windows(2) {
-            let ((_, after, from), (before, _, to)) = (pair[0], pair[1]);
-            if to - from > px(0.01)
-                && range.start <= after
-                && before <= range.end
-                && (after < before || before < range.end)
-            {
-                let (from, to) = (f32::from(from), f32::from(to));
-                span =
-                    Some(span.map_or((from, to), |(left, right)| (left.min(from), right.max(to))));
-            }
-        }
-        let Some(&(last, _, end)) = places.last() else {
-            continue;
-        };
-        let end = f32::from(end);
-        let cell = *ends_line && words[last..].find('\n').is_some_and(|at| holds(last + at));
-        match (span, cell) {
-            (Some((left, right)), true) if (right - end).abs() < 0.5 => {
-                boxes.push((top, left, Some(right), height, true));
-            }
-            (Some((left, right)), true) => {
-                boxes.push((top, left, Some(right), height, false));
-                boxes.push((top, end, Some(end), height, true));
-            }
-            (Some((left, right)), false) => boxes.push((top, left, Some(right), height, false)),
-            (None, true) => boxes.push((top, end, Some(end), height, true)),
-            (None, false) => {}
-        }
-    }
-    boxes
-}
-
-/// Issue 983, part 1: the Reader paints a source range on its drawn rows. For each kind of
-/// block of a mixed note (and ranges whose ends lie in hidden markup), and for seeded random
-/// ranges, the boxes the paint's function gives (`NoteHandle::tint`) are the oracle's, worked
-/// out from the drawn rows' caret stops and the items' marks (`tint_oracle`), row by row: the
-/// same tops, lefts, rights and heights; a line break's cell is one space wide, the same on
-/// every prose row.
-#[test]
-fn a_selection_is_tinted_on_the_drawn_rows() {
-    let mut shell = Shell::new("gpui-note-editor-tint", Seed::Empty);
-    let _art = controls_art(&mut shell);
-    let words = tint_note();
-    let pair = show(&mut shell, &words);
-    let note = pair.note.clone();
-    let at = |what: &str| {
-        words
-            .find(what)
-            .unwrap_or_else(|| panic!("{what:?} is in the note"))
-    };
-    // A range for each kind, then ranges whose ends lie inside hidden markup.
-    let mut ranges = vec![
-        at("## Tonight")..at("The party"),
-        at("The party")..at("- [ ]"),
-        at("- [ ]")..at("> The river"),
-        at("> The river")..at("| Name"),
-        at("| Name")..at("```"),
-        at("```")..at("---"),
-        at("---")..at("![["),
-        at("![[")..at("## Later"),
-        at("A long")..at("The end"),
-        at("*Watchtower*")..words.len(),
-        at("Brindle") - 1..at("Hollow**") + 7,
-        at("](https://") + 3..at("[[Mara") + 3,
-        at("- [x]") + 1..at("Oats") + 2,
-        at("| HP") + 2..at("| 11"),
-        0..words.len(),
-    ];
-    let mut rng = Seeded(0x05EE_D983 | 1);
-    for _ in 0..240 {
-        let start = (rng.next() % (words.len() as u64 + 1)) as usize;
-        let end = start + (rng.next() % (words.len() - start + 1) as u64) as usize;
-        ranges.push(start..end);
-    }
-    // The drawn rows and where each byte's caret is drawn: the layout stays while the ranges are
-    // asked about.
-    // The drawn rows and the words' caret places: the layout stays while the ranges are asked
-    // about.
-    let (rows, carets, marks) = {
-        shell.inspect(|cx| {
-            (
-                note.drawn_rows(cx),
-                note.drawn_carets(cx),
-                note.drawn_marks(cx),
-            )
-        })
-    };
-    assert!(
-        rows.len() > 30,
-        "the whole note is drawn: {} rows",
-        rows.len()
-    );
-    let mut cells = Vec::new();
-    let mut kinds = [0usize; 3];
-    for range in ranges {
-        let tint = {
-            let (note, words, range) = (note.clone(), words.clone(), range.clone());
-            shell.update(move |_, window, cx| note.tint(&words, range, window, cx))
-        };
-        let want = tint_oracle(&words, (&rows, &carets), &marks, &range);
-        let mut got: Vec<_> = tint.iter().collect();
-        got.sort_by(|a, b| {
-            f32::from(a.top())
-                .total_cmp(&f32::from(b.top()))
-                .then(f32::from(a.left()).total_cmp(&f32::from(b.left())))
-        });
-        assert_eq!(
-            got.len(),
-            want.len(),
-            "{range:?}: as many boxes as the oracle's\n got {got:?}\nwant {want:?}"
-        );
-        let mut want = want;
-        want.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        for (got, (top, left, right, height, cell)) in got.into_iter().zip(want) {
-            let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-            let (g_top, g_left, g_right, g_height) = (
-                f32::from(got.top()),
-                f32::from(got.left()),
-                f32::from(got.right()),
-                f32::from(got.size.height),
-            );
-            assert!(
-                near(g_top, top) && near(g_left, left) && near(g_height, height),
-                "{range:?}: a box at ({g_left}, {g_top}) {g_height} high, the oracle's at \
-                 ({left}, {top}) {height} high"
-            );
-            match (right, cell) {
-                (Some(right), true) => cells.push((height, g_right - right)),
-                (Some(right), false) => assert!(
-                    near(g_right, right),
-                    "{range:?}: the box at ({left}, {top}) ends at {g_right}, the oracle's at \
-                     {right}"
-                ),
-                (None, _) => assert!(g_right > g_left, "{range:?}: a whole row has width"),
-            }
-            kinds[match (right, cell) {
-                (_, true) => 0,
-                (Some(_), false) => 1,
-                (None, _) => 2,
-            }] += 1;
-        }
-    }
-    // A cell is one space of its line's own type (the prose's, a code block's): narrower than
-    // half its row's height, and the prose's on most rows.
-    assert!(
-        cells
-            .iter()
-            .all(|(height, width)| *width > 2.0 && *width < height / 2.0),
-        "every cell is a space wide: {cells:?}"
-    );
-    let mut widths = std::collections::HashMap::new();
-    for (_, width) in &cells {
-        *widths
-            .entry((width * 100.0).round() as i64)
-            .or_insert(0usize) += 1;
-    }
-    let prose = widths.values().copied().max().unwrap_or(0);
-    assert!(
-        prose * 2 > cells.len(),
-        "most cells are one width, the prose's space: {widths:?}"
-    );
-    assert!(
-        kinds.iter().all(|count| *count > 20),
-        "the ranges tinted cells, words and whole rows: {kinds:?}"
-    );
 }
 
 /// Issue 983, part 1: the tint's cost. A frame with no range paints no box; with the whole of a

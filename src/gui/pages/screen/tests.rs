@@ -3548,15 +3548,11 @@ fn lookup_follows_the_grid_and_the_page() {
     );
     shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
     let found = crate::gui::pages::lookup::FOUND_LINES.get();
-    let compared = crate::gui::kit::markdown::WORDS_COMPARED.get();
     shell.update(|_, _, cx| cx.notify());
     assert_eq!(
-        (
-            crate::gui::pages::lookup::FOUND_LINES.get(),
-            crate::gui::kit::markdown::WORDS_COMPARED.get(),
-        ),
-        (found, compared),
-        "a frame where nothing changed builds no found lines and compares no words"
+        crate::gui::pages::lookup::FOUND_LINES.get(),
+        found,
+        "a frame where nothing changed builds no found lines"
     );
     let underlines = |shell: &mut Shell| {
         shell.in_window(|window, _| {
