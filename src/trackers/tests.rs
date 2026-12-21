@@ -621,7 +621,7 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     assert_eq!(race.file(), "", "recovery did not act on the notice");
     // The unticked change leaves the note: the other keeps its own tick.
     race.edit_note(|text| text.replace(">     - {tracker: seals, for: Party, add: 1}\n", ""));
-    assert_eq!(checks(&race.trackers), [two.clone()]);
+    assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
     assert!(race.trackers.ticked(&two.1));
     let wagon = race.trackers.due_rows[0].notice.clone();
     race.trackers.press_dismiss(&wagon, &HERE);

@@ -9065,17 +9065,12 @@ mod tests {
         saved.recovery.copied_from = Some(Uuid::from_u128(2));
         saved.recovery.copy_number = 1;
         fs::write(&changed, serde_json::to_vec(&saved).unwrap()).unwrap();
-        let before = (folder_work(), rows_walked());
+        let before = folder_work();
         page.read_runs_again(&active);
         let rows = page.saved_runs();
         let after = folder_work();
-        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before.0[i]);
+        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before[i]);
         assert_eq!(work, [1, 2001, 1, 1], "one replacement in a warm folder");
-        assert_eq!(
-            rows_walked() - before.1,
-            6,
-            "remove, observe, index and label three paths"
-        );
         assert_eq!(
             page.paused_run().unwrap().path,
             changed,

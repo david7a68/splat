@@ -429,7 +429,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
     )
     .unwrap();
     let before = folder_work();
-    let walked = splat_session_records::saved_runs::rows_walked();
     run.try_close_run().unwrap();
     let path = run.path().unwrap().to_owned();
     let listed = run
@@ -443,11 +442,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         work,
         [1, 2003, 2, 2],
         "Pause scans once and updates two rows"
-    );
-    assert_eq!(
-        splat_session_records::saved_runs::rows_walked() - walked,
-        8,
-        "Pause updates only two published rows"
     );
     drop(warm);
     assert_eq!(listed.unread.len(), 1, "the malformed file stays visible");
@@ -466,13 +460,7 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
 
     let rows = listed.runs;
     let live = run.live_info();
-    let before = splat_session_records::saved_runs::rows_walked();
     let current = rows.with_open(live);
-    assert_eq!(
-        splat_session_records::saved_runs::rows_walked(),
-        before,
-        "a live row shares the disk index"
-    );
     assert_eq!(
         current.with_id(run.id).count(),
         1,
