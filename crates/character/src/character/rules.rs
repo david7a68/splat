@@ -107,7 +107,7 @@ fn pinned_conversion(
         .get(identity)
         .filter(|s| s.source_sha256 == fingerprint(source)))
 }
-fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
+pub(super) fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
     static BUILTIN: OnceLock<Result<BTreeMap<String, &'static Entry>, String>> = OnceLock::new();
     BUILTIN
         .get_or_init(|| {

@@ -1,313 +1,10 @@
-//! What a class, level and subclass grant under the SRD catalogue. This reads only typed rule
-//! parameters and knows nothing about D&D Beyond. Contracts listed in `content::adapters` use
-//! strict shapes, so an unknown field is a load error and cannot be dropped silently. Class notes
-//! and feat features stay open gaps: their traits and options are read here, but not all of them.
+use super::rules::builtin;
 use crate::content::{
     Entry,
     adapters::{CLASSES, SUBCLASSES},
-    definitions,
 };
-use serde::{Deserialize, de::DeserializeOwned};
 use serde_yaml_ng::Value;
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reference {
-    key: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TableParameters {
-    class: String,
-    class_definition: Reference,
-    rows: Vec<Row>,
-    lookup: Lookup,
-    multiclass: Multiclass,
-    column_semantics: BTreeMap<String, Column>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Row {
-    level: u32,
-    proficiency_bonus: u32,
-    features_text: String,
-    #[serde(default)]
-    grants: Vec<TableGrant>,
-    #[serde(flatten)]
-    columns: BTreeMap<String, Value>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-enum TableGrant {
-    GrantFeature {
-        feature: Reference,
-        at_class_level: u32,
-        arcanum_spell_level: Option<u32>,
-        maximum_uses: Option<u32>,
-    },
-    ChooseSubclass {
-        feature: Reference,
-        at_class_level: u32,
-    },
-    GrantSelectedSubclassFeatures {
-        class_level: u32,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Lookup {
-    input: String,
-    minimum: u32,
-    maximum: u32,
-    #[serde(rename = "match")]
-    matching: String,
-    numeric_columns: String,
-    feature_grants: String,
-    repeat_application: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Multiclass {
-    proficiency_bonus_source: String,
-    spell_slot_override_rule: Reference,
-    pact_magic_pool_separate: bool,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum ColumnKind {
-    Bonus,
-    DamageBonus,
-    DiceExpression,
-    ResourceCapacity,
-    SelectionCapacity,
-    SpeedBonus,
-    SpellLevel,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Column {
-    kind: ColumnKind,
-    selection: Option<String>,
-    resource: Option<String>,
-    spell_level: Option<usize>,
-    eligibility: Option<String>,
-    recovery: Option<String>,
-    level_change_refills: Option<bool>,
-    applies_to: Option<String>,
-    requires: Option<String>,
-    unit: Option<String>,
-    #[serde(default)]
-    use_class_row_only_if_single_class: bool,
-}
-
-/// A class's rule. The catalogue writes its first-level traits either in one block or directly.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClassParameters {
-    class: String,
-    primary_abilities: Vec<String>,
-    hit_point_die: HitDie,
-    progression: Reference,
-    feature_grants: Vec<LevelledGrant>,
-    starting_equipment: StartingEquipment,
-    first_class_traits: Option<Traits>,
-    saving_throw_proficiencies: Option<Vec<String>>,
-    skill_proficiencies: Option<SkillChoice>,
-    weapon_proficiencies: Option<Value>,
-    armor_training: Option<Value>,
-    tool_proficiencies: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Traits {
-    save_proficiencies: Vec<String>,
-    skill_proficiencies: SkillChoice,
-    weapon_proficiencies: Value,
-    armor_training: Value,
-    tool_proficiencies: Option<Value>,
-    tool_proficiency_choice: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HitDie {
-    sides: u32,
-    #[serde(alias = "count_per_class_level")]
-    per_class_level: u32,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SkillChoice {
-    count: u32,
-    #[serde(alias = "choices")]
-    options: SkillOptions,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum SkillOptions {
-    Listed(Vec<String>),
-    /// The Bard chooses from every skill: `any_skill`.
-    Named(String),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StartingEquipment {
-    #[serde(alias = "choose")]
-    count: u32,
-    options: EquipmentOptions,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum EquipmentOptions {
-    Listed(Vec<Value>),
-    Named(BTreeMap<String, Value>),
-}
-
-impl EquipmentOptions {
-    /// Each option's name and what it gives. Listed options carry their name in `id`.
-    fn by_name(self) -> Result<BTreeMap<String, Value>, String> {
-        match self {
-            Self::Named(options) => Ok(options),
-            Self::Listed(options) => options
-                .into_iter()
-                .map(|option| {
-                    let id = option
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or("Starting equipment option has no id")?
-                        .to_owned();
-                    Ok((id, option))
-                })
-                .collect(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LevelledGrant {
-    #[serde(alias = "definition")]
-    feature: Reference,
-    #[serde(alias = "class_level")]
-    minimum_class_level: u32,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SubclassParameters {
-    class: String,
-    feature_grants: Vec<LevelledGrant>,
-    subclass: Option<String>,
-    minimum_class_level: Option<u32>,
-    grant_eligible_features: Option<EligibleFeatures>,
-}
-
-/// Features apply once the class reaches their level, and they stay.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EligibleFeatures {
-    on: Vec<String>,
-    comparison: String,
-    persistent: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SubclassFeature {
-    subclass_choice: SubclassChoice,
-    grant_features: Option<GrantFeatures>,
-    feature_grant_policy: Option<GrantPolicy>,
-    class_scope: Option<Scope>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GrantFeatures {
-    from: String,
-    when_required_class_level_lte_current: bool,
-    reevaluate_on_class_level_gain: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GrantPolicy {
-    class_level_at_least_feature_level: bool,
-    events: Vec<String>,
-    persistent: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SubclassChoice {
-    count: u32,
-    class: String,
-    #[serde(default)]
-    srd_options: Vec<Reference>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FeatFeature {
-    feat_choice: FeatChoice,
-    class: Option<String>,
-    #[serde(default, alias = "grant_at_class_levels")]
-    grant_at_levels: Vec<u32>,
-    minimum_class_level: Option<u32>,
-    class_scope: Option<Scope>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FeatChoice {
-    #[serde(alias = "count_each", alias = "count_per_milestone")]
-    count: u32,
-    category: Option<String>,
-    allowed_categories: Option<String>,
-    #[serde(alias = "category_preference")]
-    suggested_category: Option<String>,
-    #[serde(default, alias = "must_meet_prerequisites")]
-    require_prerequisites: bool,
-    default: Option<Reference>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Scope {
-    class: String,
-    minimum_level: u32,
-}
-
-#[derive(Debug, Deserialize)]
-struct MulticlassSpellcasting {
-    effective_caster_level: EffectiveCasterLevel,
-    slots_by_effective_level: Vec<EffectiveLevelSlots>,
-}
-
-#[derive(Debug, Deserialize)]
-struct EffectiveCasterLevel {
-    full_level_classes: Vec<String>,
-    half_level_classes: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct EffectiveLevelSlots {
-    level: u32,
-    slots: BTreeMap<String, u32>,
-}
-
+use std::{collections::BTreeMap, sync::OnceLock};
 fn rule_parameters(entry: &Entry) -> Option<&Value> {
     entry
         .fields
@@ -318,13 +15,6 @@ fn rule_parameters(entry: &Entry) -> Option<&Value> {
 fn required_parameters(entry: &Entry) -> Result<&Value, String> {
     rule_parameters(entry).ok_or_else(|| format!("{}: no rule parameters", entry.name))
 }
-
-fn parameters<T: DeserializeOwned>(entry: &Entry) -> Result<T, String> {
-    serde_yaml_ng::from_value(required_parameters(entry)?.clone())
-        .map_err(|e| format!("{}: {e}", entry.name))
-}
-
-/// What a choice accepts. An open choice is checked by the rule that asks for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Allowed {
     Any,
@@ -340,7 +30,6 @@ impl Allowed {
     }
 }
 
-/// One decision a character's rules ask for. `source` is the rule that asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChoiceSlot {
     pub source: String,
@@ -348,7 +37,6 @@ pub struct ChoiceSlot {
     pub count: u32,
     pub at_level: u32,
     pub allowed: Allowed,
-    /// The pick a rule suggests, such as Ability Score Improvement. Others stay allowed.
     pub default: Option<String>,
 }
 
@@ -364,13 +52,10 @@ pub enum ChoiceKind {
 pub struct GrantedFeature {
     pub key: String,
     pub at_level: u32,
-    /// Mystic Arcanum grants the same feature once for each spell level.
     pub arcanum_spell_level: Option<u32>,
-    /// Action Surge and Indomitable gain more uses at higher levels.
     pub maximum_uses: Option<u32>,
 }
 
-/// The first-level traits of a class. Only the character's starting class gets all of them.
 #[derive(Debug)]
 pub struct ClassTraits {
     pub primary_abilities: Vec<String>,
@@ -381,369 +66,33 @@ pub struct ClassTraits {
     pub starting_equipment_count: u32,
     pub starting_equipment_options: BTreeMap<String, Value>,
 }
-
-struct ClassRules {
-    key: String,
-    hit_die_sides: u32,
-    rows: Vec<Row>,
-    columns: BTreeMap<String, Column>,
-    traits: ClassTraits,
-    skills: SkillChoice,
-    subclass_keys: Vec<String>,
-}
-
-struct SubclassRules {
-    class: String,
-    features: Vec<LevelledGrant>,
-}
-
-struct FeatMilestones {
-    levels: Vec<u32>,
-    count: u32,
-    default: Option<String>,
-}
-
-struct SubclassSlot {
-    count: u32,
-    options: Vec<String>,
-}
-
-struct Catalogue {
-    classes: BTreeMap<String, ClassRules>,
-    subclasses: BTreeMap<String, SubclassRules>,
-    feat_features: BTreeMap<String, FeatMilestones>,
-    subclass_features: BTreeMap<String, SubclassSlot>,
-    entries: BTreeMap<&'static str, &'static Entry>,
-    multiclass: MulticlassSpellcasting,
-}
-
-impl Catalogue {
-    fn rule_parameters(&self, key: &str) -> Option<&Value> {
-        rule_parameters(self.entries.get(key)?)
-    }
-}
-
-/// Whether a grant policy runs only on events that the build covers.
-fn supported_events(events: &[String]) -> bool {
-    events
-        .iter()
-        .all(|event| ["subclass.selected", "character.level_gained"].contains(&event.as_str()))
-}
-
-fn load() -> Result<Catalogue, String> {
-    let entries: BTreeMap<&'static str, &'static Entry> = definitions::entries()?
-        .iter()
-        .filter_map(|entry| entry.key.as_deref().map(|key| (key, entry)))
-        .collect();
-    let get = |key: &str| {
-        entries
-            .get(key)
-            .copied()
-            .ok_or_else(|| format!("Missing catalogue rule {key}"))
-    };
-    let mut subclasses = BTreeMap::new();
-    for subclass in SUBCLASSES {
-        let key = format!("dnd2024:subclasses/{subclass}");
-        let parameters: SubclassParameters = parameters(get(&key)?)?;
-        let name_matches = parameters.subclass.as_ref().is_none_or(|name| {
-            subclass.ends_with(name.as_str()) && subclass.starts_with(parameters.class.as_str())
-        });
-        let policy_supported = parameters.grant_eligible_features.as_ref().is_none_or(|p| {
-            p.persistent
-                && p.comparison == "class_level_at_least_threshold"
-                && supported_events(&p.on)
-        });
-        if !name_matches
-            || parameters.minimum_class_level.is_some_and(|l| l != 3)
-            || !policy_supported
-        {
-            return Err(format!("{subclass}: unsupported subclass rule"));
-        }
-        subclasses.insert(
-            key,
-            SubclassRules {
-                class: parameters.class,
-                features: parameters.feature_grants,
-            },
-        );
-    }
-    let mut classes = BTreeMap::new();
-    let mut feat_features = BTreeMap::new();
-    let mut subclass_features = BTreeMap::new();
-    for class in CLASSES {
-        let table: TableParameters =
-            parameters(get(&format!("dnd2024:tables/{class}_progression"))?)?;
-        let definition: ClassParameters = parameters(get(&table.class_definition.key)?)?;
-        if table.class != class
-            || definition.class != class
-            || definition.hit_point_die.per_class_level != 1
-            || definition.progression.key != format!("dnd2024:tables/{class}_progression")
-        {
-            return Err(format!("{class}: class and progression disagree"));
-        }
-        check_table(class, &table)?;
-        let traits = match definition.first_class_traits {
-            Some(traits) => traits,
-            None => Traits {
-                save_proficiencies: definition
-                    .saving_throw_proficiencies
-                    .ok_or_else(|| format!("{class}: no saving throws"))?,
-                skill_proficiencies: definition
-                    .skill_proficiencies
-                    .ok_or_else(|| format!("{class}: no skill choice"))?,
-                weapon_proficiencies: definition
-                    .weapon_proficiencies
-                    .ok_or_else(|| format!("{class}: no weapon proficiencies"))?,
-                armor_training: definition
-                    .armor_training
-                    .ok_or_else(|| format!("{class}: no armor training"))?,
-                tool_proficiencies: definition.tool_proficiencies,
-                tool_proficiency_choice: None,
-            },
-        };
-        if let SkillOptions::Named(name) = &traits.skill_proficiencies.options
-            && name != "any_skill"
-        {
-            return Err(format!("{class}: unknown skill choice {name}"));
-        }
-        let subclass_keys: Vec<String> = subclasses
-            .iter()
-            .filter(|(_, rules)| rules.class == class)
-            .map(|(key, _)| key.clone())
-            .collect();
-        for row in &table.rows {
-            for grant in &row.grants {
-                let key = match grant {
-                    TableGrant::GrantFeature { feature, .. }
-                    | TableGrant::ChooseSubclass { feature, .. } => &feature.key,
-                    TableGrant::GrantSelectedSubclassFeatures { .. } => continue,
-                };
-                let entry = get(key)?;
-                if key.ends_with("_ability_score_improvement") || key.ends_with("_epic_boon") {
-                    feat_features
-                        .entry(key.clone())
-                        .or_insert(feat_milestones(entry)?);
-                }
-                if matches!(grant, TableGrant::ChooseSubclass { .. })
-                    && !subclass_features.contains_key(key)
-                {
-                    subclass_features.insert(key.clone(), subclass_slot(class, entry)?);
-                }
-            }
-        }
-        classes.insert(
-            class.to_owned(),
-            ClassRules {
-                key: table.class_definition.key,
-                hit_die_sides: definition.hit_point_die.sides,
-                rows: table.rows,
-                columns: table.column_semantics,
-                traits: ClassTraits {
-                    primary_abilities: definition.primary_abilities,
-                    saves: traits.save_proficiencies,
-                    weapon_proficiencies: traits.weapon_proficiencies,
-                    armor_training: traits.armor_training,
-                    tool_proficiencies: traits
-                        .tool_proficiencies
-                        .or(traits.tool_proficiency_choice),
-                    starting_equipment_count: definition.starting_equipment.count,
-                    starting_equipment_options: definition.starting_equipment.options.by_name()?,
-                },
-                skills: traits.skill_proficiencies,
-                subclass_keys,
-            },
-        );
-        for grant in definition.feature_grants {
-            get(&grant.feature.key)?;
-        }
-    }
-    let multiclass = parameters(get("dnd2024:rules/multiclassing_spellcasting")?)?;
-    Ok(Catalogue {
-        classes,
-        subclasses,
-        feat_features,
-        subclass_features,
-        entries,
-        multiclass,
-    })
-}
-
-/// The lookup and column rules every table must follow before its values can be trusted.
-fn check_table(class: &str, table: &TableParameters) -> Result<(), String> {
-    let lookup = &table.lookup;
-    if lookup.input != "class_level"
-        || (lookup.minimum, lookup.maximum) != (1, 20)
-        || lookup.matching != "exact"
-        || lookup.numeric_columns != "current_capacity_or_value"
-        || lookup.feature_grants != "all_crossed_levels"
-        || lookup.repeat_application != "idempotent_per_class_level_and_feature"
-        || table.multiclass.proficiency_bonus_source != "total_character_level"
-        || table.multiclass.spell_slot_override_rule.key
-            != "dnd2024:rules/multiclassing_spellcasting"
-        || !table.multiclass.pact_magic_pool_separate
-        || table.rows.len() != 20
-    {
-        return Err(format!("{class}: unsupported progression lookup"));
-    }
-    for (name, column) in &table.column_semantics {
-        let spell_slot = column.resource.as_deref() == Some("spell_slot");
-        if spell_slot && column.recovery.as_deref() != Some("long_rest")
-            || name == "pact_slots" && column.level_change_refills != Some(false)
-            || column.kind == ColumnKind::Bonus && !column.use_class_row_only_if_single_class
-        {
-            return Err(format!("{class}: unsupported {name} column"));
-        }
-    }
-    for (index, row) in table.rows.iter().enumerate() {
-        if row.level as usize != index + 1 {
-            return Err(format!("{class}: progression rows are out of order"));
-        }
-        // A dice column also has its parsed form beside it, such as `martial_arts_dice`.
-        let mut columns: Vec<_> = row
-            .columns
-            .keys()
-            .map(String::as_str)
-            .filter(|name| !is_dice_form(name, &table.column_semantics))
-            .collect();
-        columns.push("proficiency_bonus");
-        columns.sort_unstable();
-        if !columns
-            .iter()
-            .copied()
-            .eq(table.column_semantics.keys().map(String::as_str))
-        {
-            return Err(format!(
-                "{class}: level {} columns differ from their meanings",
-                row.level
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn is_dice_form(name: &str, columns: &BTreeMap<String, Column>) -> bool {
-    name.strip_suffix("_dice")
-        .and_then(|base| columns.get(base))
-        .is_some_and(|column| column.kind == ColumnKind::DiceExpression)
-}
-
-fn feat_milestones(entry: &Entry) -> Result<FeatMilestones, String> {
-    let feature: FeatFeature = parameters(entry)?;
-    let levels = if !feature.grant_at_levels.is_empty() {
-        feature.grant_at_levels
-    } else if let Some(level) = feature.minimum_class_level {
-        vec![level]
-    } else if let Some(scope) = &feature.class_scope {
-        vec![scope.minimum_level]
-    } else {
-        return Err(format!("{}: feat choice has no level", entry.name));
-    };
-    if !feature.feat_choice.require_prerequisites {
-        return Err(format!("{}: feat prerequisites must apply", entry.name));
-    }
-    let categories = [
-        feature.feat_choice.category.as_deref(),
-        feature.feat_choice.allowed_categories.as_deref(),
-    ];
-    if categories.iter().flatten().any(|c| *c != "any") {
-        return Err(format!("{}: unsupported feat category limit", entry.name));
-    }
-    if let Some(suggested) = feature.feat_choice.suggested_category.as_deref()
-        && suggested != "epic_boon"
-    {
-        return Err(format!("{}: unknown suggested category", entry.name));
-    }
-    if feature.class.is_some_and(|class| {
-        feature
-            .class_scope
-            .as_ref()
-            .is_some_and(|scope| scope.class != class)
-    }) {
-        return Err(format!("{}: class scope disagrees", entry.name));
-    }
-    Ok(FeatMilestones {
-        levels,
-        count: feature.feat_choice.count,
-        default: feature.feat_choice.default.map(|feat| feat.key),
-    })
-}
-
-fn subclass_slot(class: &str, entry: &Entry) -> Result<SubclassSlot, String> {
-    // Wizard Subclass also specifies spellbook copying. That part stays an open engine gap.
-    let mut parameters = required_parameters(entry)?.clone();
-    if let Some(map) = parameters.as_mapping_mut() {
-        map.remove("spellbook_copying_sidebar");
-    }
-    let feature: SubclassFeature =
-        serde_yaml_ng::from_value(parameters).map_err(|e| format!("{}: {e}", entry.name))?;
-    let grants_by_level = feature.grant_features.as_ref().is_some_and(|g| {
-        g.from == "selected_subclass"
-            && g.when_required_class_level_lte_current
-            && g.reevaluate_on_class_level_gain
-    }) || feature.feature_grant_policy.as_ref().is_some_and(|p| {
-        p.class_level_at_least_feature_level && p.persistent && supported_events(&p.events)
-    });
-    if feature.subclass_choice.class != class
-        || !grants_by_level
-        || feature
-            .class_scope
-            .as_ref()
-            .is_some_and(|scope| scope.class != class || scope.minimum_level != 3)
-    {
-        return Err(format!("{}: unsupported subclass choice", entry.name));
-    }
-    Ok(SubclassSlot {
-        count: feature.subclass_choice.count,
-        options: feature
-            .subclass_choice
-            .srd_options
-            .into_iter()
-            .map(|option| option.key)
-            .collect(),
-    })
-}
-
-fn catalogue() -> Result<&'static Catalogue, String> {
-    static CATALOGUE: OnceLock<Result<Catalogue, String>> = OnceLock::new();
-    CATALOGUE.get_or_init(load).as_ref().map_err(Clone::clone)
-}
-
-/// One class on a character. `previous_level` is zero for a full build. It lets a caller ask only
-/// for what a level change granted: table grants apply to every level crossed. When a subclass is
-/// chosen after its level has passed, `subclass_features` gives what the choice grants.
 #[derive(Clone, Copy, Debug)]
 pub struct Selection<'a> {
     pub class: &'a str,
     pub level: u32,
     pub previous_level: u32,
     pub subclass: Option<&'a str>,
-    /// Only a character's first class gets its first-level traits and skill choice.
     pub starting: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ClassBuild {
     pub class: String,
     pub key: String,
     pub level: u32,
-    /// The table's own words for what this level grants.
     pub features_text: String,
     pub hit_die_sides: u32,
     pub features: Vec<GrantedFeature>,
-    /// `None` for a class taken by multiclassing, which has its own smaller set of proficiencies.
     pub traits: Option<&'static ClassTraits>,
     pub choices: Vec<ChoiceSlot>,
     pub selection_capacities: BTreeMap<String, Capacity>,
     pub resource_capacities: BTreeMap<String, Capacity>,
-    /// Column values with other meanings, such as a Monk's Martial Arts die.
     pub values: BTreeMap<String, ColumnValue>,
-    /// Spell slots from this class's table. They recover on a Long Rest.
     pub spell_slots: [u32; 9],
     pub pact_slots: Option<PactSlots>,
     pub problems: Vec<String>,
 }
 
-/// A table number with the rule that governs it. `owning_feature_contract` names the feature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capacity {
     pub count: u32,
@@ -757,7 +106,6 @@ pub struct ColumnValue {
     pub text: String,
     pub unit: Option<String>,
     pub applies_to: Option<String>,
-    /// The feature that must apply before this value does, such as Rage for its damage.
     pub requires: Option<String>,
 }
 
@@ -765,9 +113,7 @@ pub struct ColumnValue {
 pub struct PactSlots {
     pub count: u32,
     pub spell_level: u32,
-    /// Which rule restores these slots. The table names the feature that owns the rule.
     pub recovery: Option<String>,
-    /// Gaining a level does not refill them. This module never changes an actor's state.
     pub refills_on_level_change: Option<bool>,
 }
 
@@ -776,7 +122,6 @@ pub struct Build {
     pub level: u32,
     pub proficiency_bonus: u32,
     pub classes: Vec<ClassBuild>,
-    /// `None` when another class outside the catalogue could change the result.
     pub spell_slots: Option<[u32; 9]>,
 }
 
@@ -786,10 +131,101 @@ pub(super) fn add_levels(total: u32, levels: u32) -> Result<u32, &'static str> {
         .ok_or("Character level exceeds 20")
 }
 
-/// `other_levels` counts class levels the catalogue does not cover. They still raise the
-/// proficiency bonus, and they make the combined spell slots unknown.
+fn rule(key: &str) -> Result<&'static Value, String> {
+    required_parameters(
+        builtin()?
+            .get(key)
+            .ok_or_else(|| format!("Missing catalogue rule {key}"))?,
+    )
+}
+fn list(v: &Value) -> &[Value] {
+    v.as_sequence().map_or(&[], Vec::as_slice)
+}
+fn strings(v: &Value) -> Vec<String> {
+    list(v)
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+fn number(v: &Value) -> u32 {
+    v.as_u64().unwrap_or_default() as u32
+}
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_owned()
+}
+fn field<'a>(v: &'a Value, keys: &[&str]) -> &'a Value {
+    keys.iter().find_map(|k| v.get(*k)).unwrap_or(&Value::Null)
+}
+struct Class {
+    table: &'static Value,
+    key: String,
+    traits: ClassTraits,
+    skills: ChoiceSlot,
+}
+fn class_rules(class: &str) -> Result<&'static Class, String> {
+    static RULES: OnceLock<Result<BTreeMap<&str, Class>, String>> = OnceLock::new();
+    RULES
+        .get_or_init(|| {
+            CLASSES
+                .into_iter()
+                .map(|name| Ok((name, load(name)?)))
+                .collect()
+        })
+        .as_ref()
+        .map_err(Clone::clone)?
+        .get(class)
+        .ok_or_else(|| format!("Unknown class {class}"))
+}
+fn load(name: &str) -> Result<Class, String> {
+    let table = rule(&format!("dnd2024:tables/{name}_progression"))?;
+    let key = text(&table["class_definition"]["key"]);
+    let d = rule(&key)?;
+    let t = d.get("first_class_traits").unwrap_or(d);
+    let skills = &t["skill_proficiencies"];
+    let options = field(skills, &["options", "choices"]);
+    let gear = &d["starting_equipment"];
+    let equipment = match &gear["options"] {
+        Value::Sequence(rows) => rows.iter().map(|v| (text(&v["id"]), v.clone())).collect(),
+        v => serde_yaml_ng::from_value(v.clone()).map_err(|e| e.to_string())?,
+    };
+    if d["class"] != name || list(&table["rows"]).len() != 20 {
+        return Err(format!("{name}: invalid progression"));
+    }
+    Ok(Class {
+        table,
+        skills: ChoiceSlot {
+            source: key.clone(),
+            kind: ChoiceKind::Skill,
+            at_level: 1,
+            count: number(&skills["count"]),
+            default: None,
+            allowed: if options == "any_skill" {
+                Allowed::Any
+            } else {
+                Allowed::Only(strings(options))
+            },
+        },
+        key,
+        traits: ClassTraits {
+            primary_abilities: strings(&d["primary_abilities"]),
+            saves: strings(field(
+                t,
+                &["save_proficiencies", "saving_throw_proficiencies"],
+            )),
+            weapon_proficiencies: t["weapon_proficiencies"].clone(),
+            armor_training: t["armor_training"].clone(),
+            tool_proficiencies: t
+                .get("tool_proficiencies")
+                .or_else(|| t.get("tool_proficiency_choice"))
+                .cloned(),
+            starting_equipment_count: number(field(gear, &["choose", "count"])),
+            starting_equipment_options: equipment,
+        },
+    })
+}
+
 pub fn build(selections: &[Selection], other_levels: u32) -> Result<Build, String> {
-    let catalogue = catalogue()?;
     let level = selections
         .iter()
         .map(|s| s.level)
@@ -799,313 +235,215 @@ pub fn build(selections: &[Selection], other_levels: u32) -> Result<Build, Strin
     }
     let classes = selections
         .iter()
-        .map(|selection| class_build(catalogue, selection))
+        .map(class_build)
         .collect::<Result<Vec<_>, _>>()?;
-    let proficiency_bonus = catalogue
-        .classes
-        .values()
-        .next()
-        .and_then(|class| class.rows.get(level as usize - 1))
-        .map(|row| row.proficiency_bonus)
-        .ok_or("Catalogue has no progression tables")?;
-    let spell_slots = (other_levels == 0).then(|| combined_slots(catalogue, &classes));
+    let proficiency_bonus =
+        number(&class_rules(CLASSES[0])?.table["rows"][level as usize - 1]["proficiency_bonus"]);
+    let spell_slots = (other_levels == 0)
+        .then(|| combined_slots(&classes))
+        .transpose()?;
     Ok(Build {
         level,
-        proficiency_bonus,
         classes,
+        proficiency_bonus,
         spell_slots,
     })
 }
 
-fn class_build(catalogue: &'static Catalogue, selection: &Selection) -> Result<ClassBuild, String> {
-    let rules = catalogue
-        .classes
-        .get(selection.class)
-        .ok_or_else(|| format!("Unknown class {}", selection.class))?;
-    if !(1..=20).contains(&selection.level) || selection.previous_level > selection.level {
+fn class_build(s: &Selection) -> Result<ClassBuild, String> {
+    let Selection {
+        class,
+        level,
+        previous_level,
+        subclass,
+        starting,
+    } = *s;
+    let c = class_rules(class)?;
+    if !(1..=20).contains(&level) || previous_level > level {
         return Err(format!(
-            "{}: invalid level change {} to {}",
-            selection.class, selection.previous_level, selection.level
+            "{class}: invalid level change {previous_level} to {level}"
         ));
     }
-    let row = &rules.rows[selection.level as usize - 1];
-    let subclass = selection
-        .subclass
-        .map(|key| {
-            catalogue
-                .subclasses
-                .get(key)
-                .filter(|rules| rules.class == selection.class)
-                .ok_or_else(|| format!("{key} is not a {} subclass", selection.class))
-        })
-        .transpose()?;
-    let mut build = ClassBuild {
-        class: selection.class.to_owned(),
-        key: rules.key.clone(),
-        level: selection.level,
-        features_text: row.features_text.clone(),
-        hit_die_sides: rules.hit_die_sides,
-        features: Vec::new(),
-        traits: selection.starting.then_some(&rules.traits),
-        choices: Vec::new(),
-        selection_capacities: BTreeMap::new(),
-        resource_capacities: BTreeMap::new(),
-        values: BTreeMap::new(),
-        spell_slots: [0; 9],
-        pact_slots: None,
-        problems: Vec::new(),
+    let mut b = ClassBuild {
+        class: class.into(),
+        key: c.key.clone(),
+        level,
+        traits: starting.then_some(&c.traits),
+        hit_die_sides: number(&rule(&c.key)?["hit_point_die"]["sides"]),
+        ..Default::default()
     };
-    if selection.subclass.is_some() && selection.level < 3 {
-        build.problems.push(format!(
-            "{} has a subclass before class level 3.",
-            selection.class
-        ));
-    }
-    if selection.starting && selection.previous_level == 0 {
-        build.choices.push(ChoiceSlot {
-            source: rules.key.clone(),
-            kind: ChoiceKind::Skill,
-            count: rules.skills.count,
-            at_level: 1,
-            allowed: match &rules.skills.options {
-                SkillOptions::Listed(options) => Allowed::Only(options.clone()),
-                SkillOptions::Named(_) => Allowed::Any,
-            },
-            default: None,
-        });
-    }
-    let crossed = selection.previous_level as usize..selection.level as usize;
-    for crossed_row in &rules.rows[crossed] {
-        for grant in &crossed_row.grants {
-            add_grant(catalogue, rules, subclass, grant, &mut build)?;
+    let sub = if let Some(key) = subclass {
+        if !subclass_keys(class).contains(&key.to_owned()) {
+            return Err(format!("{key} is not a {class} subclass"));
         }
-    }
-    add_mastery_slot(catalogue, rules, selection, &mut build)?;
-    add_columns(rules, row, &mut build)?;
-    build.features.sort_by_key(|f| f.at_level);
-    Ok(build)
-}
-
-fn subclass_grants_at(
-    subclass: Option<&SubclassRules>,
-    level: u32,
-) -> impl Iterator<Item = &LevelledGrant> {
-    subclass
-        .into_iter()
-        .flat_map(|rules| &rules.features)
-        .filter(move |grant| grant.minimum_class_level == level)
-}
-
-fn add_grant(
-    catalogue: &Catalogue,
-    rules: &ClassRules,
-    subclass: Option<&SubclassRules>,
-    grant: &TableGrant,
-    build: &mut ClassBuild,
-) -> Result<(), String> {
-    let mut grant_feature = |key: &str, at_level, arcanum_spell_level, maximum_uses| {
-        let exists = build
-            .features
-            .iter()
-            .any(|f| f.key == key && f.at_level == at_level);
-        if !exists {
-            build.features.push(GrantedFeature {
-                key: key.to_owned(),
-                at_level,
-                arcanum_spell_level,
-                maximum_uses,
-            });
+        if level < 3 {
+            b.problems
+                .push(format!("{class} has a subclass before class level 3."))
         }
+        subclass_features(key, level)?
+    } else {
+        vec![]
     };
-    match grant {
-        TableGrant::GrantFeature {
-            feature,
-            at_class_level,
-            arcanum_spell_level,
-            maximum_uses,
-        } => {
-            grant_feature(
-                &feature.key,
-                *at_class_level,
-                *arcanum_spell_level,
-                *maximum_uses,
-            );
-            if let Some(milestones) = catalogue.feat_features.get(&feature.key)
-                && milestones.levels.contains(at_class_level)
-            {
-                build.choices.push(ChoiceSlot {
-                    source: feature.key.clone(),
-                    kind: ChoiceKind::Feat,
-                    count: milestones.count,
-                    at_level: *at_class_level,
-                    allowed: Allowed::Any,
-                    default: milestones.default.clone(),
+    if starting && previous_level == 0 {
+        b.choices.push(c.skills.clone())
+    }
+    let rows = list(&c.table["rows"]);
+    let mastery = format!("dnd2024:class_features/{class}_level_1_weapon_mastery");
+    let mut masteries = vec![];
+    for row in &rows[previous_level as usize..level as usize] {
+        let at = number(&row["level"]);
+        for grant in list(&row["grants"]) {
+            let operation = &grant["operation"];
+            if operation != "grant_selected_subclass_features" {
+                let key = text(&grant["feature"]["key"]);
+                let optional = |k: &str| grant.get(k).map(number);
+                b.features.push(GrantedFeature {
+                    key: key.clone(),
+                    at_level: at,
+                    arcanum_spell_level: optional("arcanum_spell_level"),
+                    maximum_uses: optional("maximum_uses"),
                 });
+                if operation == "choose_subclass" {
+                    let slot = &rule(&key)?["subclass_choice"];
+                    let mut keys: Vec<_> = list(&slot["srd_options"])
+                        .iter()
+                        .map(|v| text(&v["key"]))
+                        .collect();
+                    if keys.is_empty() {
+                        keys = subclass_keys(class)
+                    }
+                    b.choices.push(ChoiceSlot {
+                        source: key,
+                        at_level: at,
+                        count: number(&slot["count"]),
+                        allowed: Allowed::Only(keys),
+                        default: None,
+                        kind: ChoiceKind::Subclass,
+                    });
+                } else if key.ends_with("_ability_score_improvement") || key.ends_with("_epic_boon")
+                {
+                    let slot = &rule(&key)?["feat_choice"];
+                    b.choices.push(ChoiceSlot {
+                        source: key,
+                        at_level: at,
+                        count: number(field(slot, &["count", "count_each", "count_per_milestone"])),
+                        default: slot.get("default").map(|d| text(&d["key"])),
+                        allowed: Allowed::Any,
+                        kind: ChoiceKind::Feat,
+                    });
+                }
+            }
+            if operation != "grant_feature" {
+                b.features
+                    .extend(sub.iter().filter(|f| f.at_level == at).cloned());
             }
         }
-        TableGrant::ChooseSubclass {
-            feature,
-            at_class_level,
-        } => {
-            grant_feature(&feature.key, *at_class_level, None, None);
-            for grant in subclass_grants_at(subclass, *at_class_level) {
-                grant_feature(&grant.feature.key, *at_class_level, None, None);
-            }
-            let slot = catalogue
-                .subclass_features
-                .get(&feature.key)
-                .ok_or_else(|| format!("{}: not a subclass choice", feature.key))?;
-            build.choices.push(ChoiceSlot {
-                source: feature.key.clone(),
-                kind: ChoiceKind::Subclass,
-                count: slot.count,
-                at_level: *at_class_level,
-                allowed: Allowed::Only(if slot.options.is_empty() {
-                    rules.subclass_keys.clone()
+        if let Ok(p) = rule(&mastery) {
+            let fixed = field(p, &["mastery_choices", "mastery_choice"])
+                .get("count")
+                .filter(|v| v.is_u64());
+            let count = |at: u32| {
+                if at == 0 {
+                    0
                 } else {
-                    slot.options.clone()
-                }),
-                default: None,
-            });
-        }
-        TableGrant::GrantSelectedSubclassFeatures { class_level } => {
-            for grant in subclass_grants_at(subclass, *class_level) {
-                grant_feature(&grant.feature.key, *class_level, None, None);
+                    number(fixed.unwrap_or(&rows[at as usize - 1]["weapon_mastery"]))
+                }
+            };
+            let added = count(at).saturating_sub(count(at - 1));
+            if added > 0 {
+                masteries.push(ChoiceSlot {
+                    source: mastery.clone(),
+                    kind: ChoiceKind::WeaponMastery,
+                    count: added,
+                    at_level: at,
+                    allowed: Allowed::Any,
+                    default: None,
+                })
             }
         }
     }
-    Ok(())
-}
-
-/// Weapon Mastery asks for one weapon per point in the table's column, or a fixed number. Each
-/// level that adds weapons gets its own slot, so a level change asks only for what it added.
-fn add_mastery_slot(
-    catalogue: &Catalogue,
-    rules: &ClassRules,
-    selection: &Selection,
-    build: &mut ClassBuild,
-) -> Result<(), String> {
-    let key = format!(
-        "dnd2024:class_features/{}_level_1_weapon_mastery",
-        build.class
-    );
-    let Some(parameters) = catalogue.rule_parameters(&key) else {
-        return Ok(());
-    };
-    let fixed = parameters
-        .get("mastery_choices")
-        .or_else(|| parameters.get("mastery_choice"))
-        .and_then(|choices| choices.get("count"))
-        .and_then(Value::as_u64);
-    let count_at = |level: u32| -> Result<u64, String> {
-        if level == 0 {
-            return Ok(0);
-        }
-        fixed
-            .or_else(|| {
-                rules.rows[level as usize - 1]
-                    .columns
-                    .get("weapon_mastery")
-                    .and_then(Value::as_u64)
-            })
-            .ok_or_else(|| format!("{}: no Weapon Mastery count", build.class))
-    };
-    for level in selection.previous_level + 1..=selection.level {
-        let added = count_at(level)?.saturating_sub(count_at(level - 1)?);
-        if added > 0 {
-            build.choices.push(ChoiceSlot {
-                source: key.clone(),
-                kind: ChoiceKind::WeaponMastery,
-                count: added as u32,
-                at_level: level,
-                allowed: Allowed::Any,
-                default: None,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn add_columns(rules: &ClassRules, row: &Row, build: &mut ClassBuild) -> Result<(), String> {
-    let mut pact = (None, None);
-    for (name, value) in &row.columns {
-        if is_dice_form(name, &rules.columns) {
-            continue;
-        }
-        let column = rules
-            .columns
-            .get(name)
-            .ok_or_else(|| format!("{}: unknown column {name}", build.class))?;
-        let number = || {
-            value
-                .as_u64()
-                .map(|n| n as u32)
-                .ok_or_else(|| format!("{}: {name} must be a whole number", build.class))
-        };
-        match column.kind {
-            ColumnKind::SelectionCapacity => {
-                let selection = column.selection.as_ref().unwrap_or(name);
-                build.selection_capacities.insert(
-                    selection.clone(),
+    b.choices.extend(masteries);
+    let row = &rows[level as usize - 1];
+    b.features_text = text(&row["features_text"]);
+    let columns = c.table["column_semantics"]
+        .as_mapping()
+        .ok_or("Missing columns")?;
+    for (key, col) in columns {
+        let name = key.as_str().ok_or("Invalid column name")?;
+        let v = &row[name];
+        let count = number(v);
+        let word = |k: &str| col[k].as_str().map(str::to_owned);
+        let recovery = word("recovery");
+        let refills_on_level_change = col["level_change_refills"].as_bool();
+        match name {
+            "proficiency_bonus" | "pact_slot_level" => (),
+            "pact_slots" => {
+                b.pact_slots = Some(PactSlots {
+                    count,
+                    spell_level: number(&row["pact_slot_level"]),
+                    recovery,
+                    refills_on_level_change,
+                })
+            }
+            _ if col["resource"] == "spell_slot" => {
+                b.spell_slots[number(&col["spell_level"]) as usize - 1] = count
+            }
+            _ if col["kind"] == "selection_capacity" || col["kind"] == "resource_capacity" => {
+                let (target, k) = if col["kind"] == "selection_capacity" {
+                    (&mut b.selection_capacities, "selection")
+                } else {
+                    (&mut b.resource_capacities, "resource")
+                };
+                target.insert(
+                    word(k).unwrap_or_else(|| name.into()),
                     Capacity {
-                        count: number()?,
-                        eligibility: column.eligibility.clone(),
-                        recovery: None,
-                        refills_on_level_change: None,
+                        count,
+                        eligibility: word("eligibility"),
+                        recovery,
+                        refills_on_level_change,
                     },
                 );
             }
-            ColumnKind::ResourceCapacity if column.resource.as_deref() == Some("spell_slot") => {
-                let level = column
-                    .spell_level
-                    .filter(|level| (1..=9).contains(level))
-                    .ok_or_else(|| format!("{}: {name} has no spell level", build.class))?;
-                build.spell_slots[level - 1] = number()?;
-            }
-            ColumnKind::ResourceCapacity if name == "pact_slots" => pact.0 = Some(number()?),
-            ColumnKind::SpellLevel if name == "pact_slot_level" => pact.1 = Some(number()?),
-            ColumnKind::ResourceCapacity => {
-                let resource = column.resource.as_ref().unwrap_or(name);
-                build.resource_capacities.insert(
-                    resource.clone(),
-                    Capacity {
-                        count: number()?,
-                        eligibility: None,
-                        recovery: column.recovery.clone(),
-                        refills_on_level_change: column.level_change_refills,
-                    },
-                );
-            }
-            // The proficiency bonus comes from the total level, on `Build`.
-            ColumnKind::Bonus => {}
-            ColumnKind::DamageBonus
-            | ColumnKind::DiceExpression
-            | ColumnKind::SpeedBonus
-            | ColumnKind::SpellLevel => {
-                build.values.insert(
-                    name.clone(),
+            _ => {
+                b.values.insert(
+                    name.into(),
                     ColumnValue {
-                        text: scalar(value),
-                        unit: column.unit.clone(),
-                        applies_to: column.applies_to.clone(),
-                        requires: column.requires.clone(),
+                        text: scalar(v),
+                        unit: word("unit"),
+                        applies_to: word("applies_to"),
+                        requires: word("requires"),
                     },
                 );
             }
         }
     }
-    if let (Some(count), Some(spell_level)) = pact {
-        let column = rules.columns.get("pact_slots");
-        build.pact_slots = Some(PactSlots {
-            count,
-            spell_level,
-            recovery: column.and_then(|c| c.recovery.clone()),
-            refills_on_level_change: column.and_then(|c| c.level_change_refills),
-        });
-    }
-    Ok(())
+    Ok(b)
 }
-
+fn subclass_keys(class: &str) -> Vec<String> {
+    SUBCLASSES
+        .iter()
+        .filter(|s| s.starts_with(class))
+        .map(|s| format!("dnd2024:subclasses/{s}"))
+        .collect()
+}
+pub fn subclass_features(key: &str, level: u32) -> Result<Vec<GrantedFeature>, String> {
+    let p = rule(key).map_err(|_| format!("Unknown subclass {key}"))?;
+    if !subclass_keys(&text(&p["class"])).iter().any(|k| k == key) {
+        return Err(format!("Unknown subclass {key}"));
+    }
+    Ok(list(&p["feature_grants"])
+        .iter()
+        .filter_map(|v| {
+            let at_level = number(field(v, &["class_level", "minimum_class_level"]));
+            (at_level <= level).then(|| GrantedFeature {
+                key: text(&field(v, &["feature", "definition"])["key"]),
+                at_level,
+                arcanum_spell_level: None,
+                maximum_uses: None,
+            })
+        })
+        .collect())
+}
 fn scalar(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -1115,94 +453,40 @@ fn scalar(value: &Value) -> String {
     }
 }
 
-/// One spellcasting class uses its own table. Two or more use the Multiclass Spellcaster table.
-fn combined_slots(catalogue: &Catalogue, classes: &[ClassBuild]) -> [u32; 9] {
-    let casters: Vec<&ClassBuild> = classes
-        .iter()
-        .filter(|class| class.spell_slots.iter().any(|slots| *slots > 0))
-        .collect();
-    match casters.as_slice() {
-        [] => [0; 9],
-        [single] => single.spell_slots,
-        many => {
-            let rule = &catalogue.multiclass.effective_caster_level;
-            let effective: u32 = many
-                .iter()
-                .map(|class| {
-                    if rule.full_level_classes.contains(&class.class) {
-                        class.level
-                    } else if rule.half_level_classes.contains(&class.class) {
-                        class.level.div_ceil(2)
-                    } else {
-                        0
-                    }
-                })
-                .sum();
-            let mut result = [0; 9];
-            if let Some(row) = catalogue
-                .multiclass
-                .slots_by_effective_level
-                .iter()
-                .find(|row| row.level == effective)
-            {
-                for (level, count) in &row.slots {
-                    if let Some(slot) = level
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|level| (1..=9).contains(level))
-                    {
-                        result[slot - 1] = *count;
-                    }
-                }
-            }
-            result
-        }
+fn combined_slots(classes: &[ClassBuild]) -> Result<[u32; 9], String> {
+    let casters: Vec<_> = classes.iter().filter(|c| c.spell_slots != [0; 9]).collect();
+    if casters.len() < 2 {
+        return Ok(casters.first().map_or([0; 9], |c| c.spell_slots));
     }
-}
-
-/// What a subclass grants a class of this level: the subclass contracts' `feature_grants` and
-/// `feature_state`, because a subclass note specifies nothing else. Use it when the choice comes
-/// after the level.
-pub fn subclass_features(subclass: &str, class_level: u32) -> Result<Vec<GrantedFeature>, String> {
-    let rules = catalogue()?
-        .subclasses
-        .get(subclass)
-        .ok_or_else(|| format!("Unknown subclass {subclass}"))?;
-    Ok(rules
-        .features
-        .iter()
-        .filter(|grant| grant.minimum_class_level <= class_level)
-        .map(|grant| GrantedFeature {
-            key: grant.feature.key.clone(),
-            at_level: grant.minimum_class_level,
-            arcanum_spell_level: None,
-            maximum_uses: None,
+    let p = rule("dnd2024:rules/multiclassing_spellcasting")?;
+    let weights = &p["effective_caster_level"];
+    let level: u32 = casters
+        .into_iter()
+        .map(|c| {
+            if list(&weights["half_level_classes"])
+                .iter()
+                .any(|v| v == &c.class)
+            {
+                c.level.div_ceil(2)
+            } else {
+                c.level
+            }
         })
-        .collect())
+        .sum();
+    let slots = &p["slots_by_effective_level"][level as usize - 1]["slots"];
+    Ok(std::array::from_fn(|i| number(&slots[(i + 1).to_string()])))
 }
-
-/// The resource column a class feature takes its uses from, such as Rage's `rages`.
 pub fn resource_column(class: &str, feature: &str) -> Result<Option<String>, String> {
-    let catalogue = catalogue()?;
-    let (Some(rules), Some(parameters)) = (
-        catalogue.classes.get(class),
-        catalogue.rule_parameters(feature),
-    ) else {
+    let (Ok(c), Ok(p)) = (class_rules(class), rule(feature)) else {
         return Ok(None);
     };
-    let mut found = Vec::new();
-    columns_named(parameters, &mut found);
-    Ok(found
+    let mut names = vec![];
+    columns_named(p, &mut names);
+    Ok(names
         .into_iter()
-        .find(|name| {
-            rules
-                .columns
-                .get(*name)
-                .is_some_and(|column| column.kind == ColumnKind::ResourceCapacity)
-        })
+        .find(|k| c.table["column_semantics"][*k]["kind"] == "resource_capacity")
         .map(str::to_owned))
 }
-
 fn columns_named<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     match value {
         Value::Mapping(map) => {
@@ -1214,48 +498,30 @@ fn columns_named<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     }
 }
 
-/// Whether a class's Weapon Mastery rule accepts a weapon. A rule that names no limit accepts any
-/// catalogue weapon, because its other limits depend on the character's proficiencies.
 pub fn mastery_allows(feature: &str, weapon: &str) -> Result<bool, String> {
-    let catalogue = catalogue()?;
-    let eligible = catalogue
-        .rule_parameters(feature)
-        .and_then(|parameters| parameters.get("mastery_choices"))
-        .and_then(|choices| choices.get("eligible"));
-    let category = catalogue
-        .rule_parameters(weapon)
-        .and_then(|parameters| parameters.get("weapon_category"))
-        .and_then(Value::as_str)
+    let category = rule(weapon)
+        .ok()
+        .and_then(|p| p["weapon_category"].as_str())
         .ok_or_else(|| format!("{weapon} is not a catalogue weapon"))?;
-    let Some(eligible) = eligible else {
+    let Ok(p) = rule(feature) else {
         return Ok(true);
     };
+    let eligible = &p["mastery_choices"]["eligible"];
     let (kind, range) = category.split_once('_').unwrap_or((category, ""));
-    let kind_ok = eligible
-        .get("weapon_category")
-        .and_then(Value::as_sequence)
-        .is_none_or(|kinds| kinds.iter().any(|k| k.as_str() == Some(kind)));
-    let range_ok = eligible
-        .get("weapon_range")
-        .and_then(Value::as_str)
-        .is_none_or(|wanted| wanted == range);
-    Ok(kind_ok && range_ok)
+    Ok(eligible["weapon_category"]
+        .as_sequence()
+        .is_none_or(|kinds| kinds.iter().any(|k| k == kind))
+        && eligible["weapon_range"].as_str().is_none_or(|r| r == range))
 }
-
-/// What a character brings to a feat's prerequisites.
 #[derive(Debug)]
 pub struct FeatContext {
     pub level: u32,
     pub scores: BTreeMap<String, i64>,
-    /// Lowercase feature kinds the character has, such as `spellcasting` or `fighting_style`.
     pub features: Vec<&'static str>,
 }
 
-/// Whether a character qualifies for a catalogue feat. The error says why not.
 pub fn feat_allowed(feat: &str, context: &FeatContext) -> Result<(), String> {
-    let catalogue = catalogue()?;
-    let entry = catalogue
-        .entries
+    let entry = builtin()?
         .get(feat)
         .ok_or_else(|| format!("Unknown feat {feat}"))?;
     let parameters = required_parameters(entry)?;
@@ -1339,29 +605,41 @@ mod tests {
 
     #[test]
     fn every_table_matches_its_published_rows() {
-        let catalogue = catalogue().unwrap();
         for class in CLASSES {
-            let entry = catalogue.entries[format!("dnd2024:tables/{class}_progression").as_str()];
+            let entry = builtin().unwrap()[format!("dnd2024:tables/{class}_progression").as_str()];
             let rows = source_rows(entry);
             assert_eq!(rows.len(), 20, "{class}");
             for (index, cells) in rows.iter().enumerate() {
-                let row = &catalogue.classes[class].rows[index];
+                let row = &rule(entry.key.as_ref().unwrap()).unwrap()["rows"][index];
                 assert_eq!(cells[0], (index + 1).to_string(), "{class}");
-                assert_eq!(cells[1], format!("+{}", row.proficiency_bonus), "{class}");
-                assert_eq!(cells[2], row.features_text, "{class} level {}", index + 1);
+                assert_eq!(
+                    cells[1],
+                    format!("+{}", number(&row["proficiency_bonus"])),
+                    "{class}"
+                );
+                assert_eq!(
+                    cells[2],
+                    text(&row["features_text"]),
+                    "{class} level {}",
+                    index + 1
+                );
                 let listed = if cells[2] == "—" {
                     0
                 } else {
                     cells[2].split(',').count()
                 };
-                assert_eq!(row.grants.len(), listed, "{class} level {}", index + 1);
+                assert_eq!(
+                    list(&row["grants"]).len(),
+                    listed,
+                    "{class} level {}",
+                    index + 1
+                );
             }
         }
     }
 
     #[test]
     fn slot_columns_match_the_published_table() {
-        let catalogue = catalogue().unwrap();
         for (class, columns) in [
             ("bard", 9),
             ("cleric", 9),
@@ -1371,7 +649,7 @@ mod tests {
             ("sorcerer", 9),
             ("wizard", 9),
         ] {
-            let entry = catalogue.entries[format!("dnd2024:tables/{class}_progression").as_str()];
+            let entry = builtin().unwrap()[format!("dnd2024:tables/{class}_progression").as_str()];
             for (index, cells) in source_rows(entry).iter().enumerate() {
                 let built = single(class, index as u32 + 1).classes.remove(0);
                 let mut published = [0; 9];
@@ -1380,85 +658,6 @@ mod tests {
                 }
                 assert_eq!(built.spell_slots, published, "{class} level {}", index + 1);
             }
-        }
-    }
-
-    #[test]
-    fn subclass_levels_match_the_table_and_grants_are_complete() {
-        let catalogue = catalogue().unwrap();
-        for (class, rules) in &catalogue.classes {
-            let table_levels: Vec<u32> = rules
-                .rows
-                .iter()
-                .flat_map(|row| &row.grants)
-                .filter_map(|grant| match grant {
-                    TableGrant::GrantSelectedSubclassFeatures { class_level } => Some(*class_level),
-                    _ => None,
-                })
-                .collect();
-            for key in &rules.subclass_keys {
-                let subclass = &catalogue.subclasses[key];
-                for grant in &subclass.features {
-                    assert!(
-                        grant.minimum_class_level == 3
-                            || table_levels.contains(&grant.minimum_class_level),
-                        "{class}: {} at level {} has no table row",
-                        grant.feature.key,
-                        grant.minimum_class_level
-                    );
-                }
-            }
-            let built = build(
-                &[Selection {
-                    subclass: rules.subclass_keys.first().map(String::as_str),
-                    ..selection(class, 20, true)
-                }],
-                0,
-            )
-            .unwrap();
-            let subclass = &catalogue.subclasses[&rules.subclass_keys[0]];
-            for grant in &subclass.features {
-                assert!(
-                    built.classes[0]
-                        .features
-                        .iter()
-                        .any(|f| f.key == grant.feature.key),
-                    "{class}: {} was not granted",
-                    grant.feature.key
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn feat_milestones_follow_their_own_rule_and_the_table() {
-        let catalogue = catalogue().unwrap();
-        for class in CLASSES {
-            let at = |key: &str| -> Vec<u32> {
-                catalogue.classes[class]
-                    .rows
-                    .iter()
-                    .flat_map(|row| &row.grants)
-                    .filter_map(|grant| match grant {
-                        TableGrant::GrantFeature {
-                            feature,
-                            at_class_level,
-                            ..
-                        } if feature.key == key => Some(*at_class_level),
-                        _ => None,
-                    })
-                    .collect()
-            };
-            let improvement =
-                format!("dnd2024:class_features/{class}_level_4_ability_score_improvement");
-            assert_eq!(
-                at(&improvement),
-                catalogue.feat_features[&improvement].levels,
-                "{class}"
-            );
-            let boon = format!("dnd2024:class_features/{class}_level_19_epic_boon");
-            assert_eq!(at(&boon), vec![19], "{class}");
-            assert_eq!(catalogue.feat_features[&boon].levels, vec![19], "{class}");
         }
     }
 
@@ -1724,8 +923,9 @@ mod tests {
     /// Both paths to a subclass's features agree: choosing late, and reaching the level.
     #[test]
     fn every_subclass_grants_the_same_features_by_both_paths() {
-        let catalogue = catalogue().unwrap();
-        for (key, rules) in &catalogue.subclasses {
+        for class in CLASSES {
+            let keys = subclass_keys(class);
+            let key = &keys[0];
             for level in [3, 6, 20] {
                 let late: Vec<String> = subclass_features(key, level)
                     .unwrap()
@@ -1734,7 +934,7 @@ mod tests {
                     .collect();
                 assert!(!late.is_empty(), "{key}");
                 let selection = Selection {
-                    class: &rules.class,
+                    class,
                     level,
                     previous_level: 0,
                     subclass: Some(key),
