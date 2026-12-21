@@ -1,16 +1,9 @@
-//! Who a character is, from the sheet: background, details, characteristics, notes, coins,
-//! companions, custom items and custom actions. No rule reads these.
-//!
-//! They come from the private cache's character v5 record, so an old cache gains them when it is
-//! next published, with no new read.
 use super::content::named_key;
 use super::*;
 use crate::content::character::{
     Background, Characteristics, Coins, Companion, CustomItem, Details, Feature, Gap, Sheet, Story,
 };
 use crate::content::{body_text, inline_text};
-
-// The names behind D&D Beyond's numeric IDs, from its `api/config/json`, read on 2026-11-09.
 const ALIGNMENTS: [(u64, &str); 10] = [
     (1, "Lawful Good"),
     (2, "Neutral Good"),
@@ -23,7 +16,6 @@ const ALIGNMENTS: [(u64, &str); 10] = [
     (9, "Chaotic Evil"),
     (10, "Unaligned"),
 ];
-/// There is no ID 2.
 const LIFESTYLES: [(u64, &str); 7] = [
     (1, "Wretched"),
     (3, "Squalid"),
@@ -46,12 +38,9 @@ const CREATURE_GROUPS: [(u64, &str); 11] = [
     (12, "Infusion"),
     (13, "Wild Shape (2024)"),
 ];
-
-/// Everything on the sheet about who the character is, ready for the campaign note and the viewer.
 #[derive(Clone, Debug, Default)]
 pub struct Profile {
     pub background: Option<Background>,
-    /// The background's own feature, keyed as `background.feature` names it.
     pub background_feature: Option<(String, Feature)>,
     pub details: Details,
     pub characteristics: Characteristics,
@@ -60,33 +49,26 @@ pub struct Profile {
     pub companions: BTreeMap<String, Companion>,
     pub custom_items: BTreeMap<String, CustomItem>,
     pub custom_actions: BTreeMap<String, Feature>,
-    /// Source values that Splat cannot name. The source value stays in the cache.
     pub gaps: Vec<Gap>,
 }
-
-/// Text the player wrote, or `None` when the field is empty.
 fn words(value: &Value) -> Option<String> {
     let text = splat_content::normalise_line_endings(value.as_str()?);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
-/// A name the player wrote, on one line.
 fn one_line(value: &Value) -> Option<String> {
     words(value).map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
-/// Readable text from provider HTML, or `None` when there is none.
 fn prose(value: &Value) -> Option<String> {
     let text = super::content::prose(value);
     (!text.trim().is_empty()).then_some(text)
 }
-/// A number or words, as the sheet shows it.
 fn shown(value: &Value, unit: &str) -> Option<String> {
     match value {
         Value::Number(n) if n.as_f64().is_some_and(|n| n > 0.0) => Some(format!("{n}{unit}")),
         _ => words(value),
     }
 }
-/// The name of a D&D Beyond ID. An ID that Splat cannot name is a gap.
 fn named(
     table: &[(u64, &str)],
     id: Option<u64>,
@@ -104,13 +86,11 @@ fn named(
     }
     name.map(|(_, name)| (*name).to_owned())
 }
-/// The present values, with their labels, in order.
 fn present<T>(rows: impl IntoIterator<Item = (&'static str, Option<T>)>) -> Vec<(&'static str, T)> {
     rows.into_iter()
         .filter_map(|(label, value)| Some((label, value?)))
         .collect()
 }
-
 impl EntitySnapshot {
     pub fn profile(&self) -> Profile {
         let raw = &self.source.raw;
@@ -122,23 +102,19 @@ impl EntitySnapshot {
             ..Profile::default()
         };
         let gaps = &mut profile.gaps;
-        let lifestyle = words(&raw["lifestyle"]["name"]).or_else(|| {
-            let id = raw["lifestyleId"].as_u64();
+        let mut detail = |table: &[(u64, &str)], field: &str, label: &str| {
+            let id = raw[format!("{field}Id")].as_u64();
             named(
-                &LIFESTYLES,
+                table,
                 id,
-                "splat_character/details/lifestyle",
-                "Lifestyle",
+                &format!("splat_character/details/{field}"),
+                label,
                 gaps,
             )
-        });
-        let alignment = named(
-            &ALIGNMENTS,
-            raw["alignmentId"].as_u64(),
-            "splat_character/details/alignment",
-            "Alignment",
-            gaps,
-        );
+        };
+        let lifestyle = words(&raw["lifestyle"]["name"])
+            .or_else(|| detail(&LIFESTYLES, "lifestyle", "Lifestyle"));
+        let alignment = detail(&ALIGNMENTS, "alignment", "Alignment");
         profile.details = Details {
             player: words(&raw["username"]),
             alignment,
@@ -243,8 +219,6 @@ impl EntitySnapshot {
         profile
     }
 }
-
-/// The sheet's coins, or `None` when it has none.
 pub fn coins(raw: &Value) -> Option<Coins> {
     let coins = &raw["currencies"];
     let coin = |name: &str| coins[name].as_u64().unwrap_or(0);
@@ -257,8 +231,6 @@ pub fn coins(raw: &Value) -> Option<Coins> {
     })
     .filter(|coins| *coins != Coins::default())
 }
-
-/// The background, and its own feature keyed as `Background::feature` names it.
 pub fn background(raw: &Value) -> (Option<Background>, Option<(String, Feature)>) {
     let b = &raw["background"];
     let custom = b["hasCustomBackground"] == true;
@@ -275,7 +247,6 @@ pub fn background(raw: &Value) -> (Option<Background>, Option<(String, Feature)>
     else {
         return (None, None);
     };
-    // A custom background can take its feature from a published one.
     let features = if custom { &d["featuresBackground"] } else { d };
     let granted = list(&features["grantedFeats"]);
     let feats = list(&raw["feats"])
@@ -287,7 +258,6 @@ pub fn background(raw: &Value) -> (Option<Background>, Option<(String, Feature)>
         })
         .filter_map(|feat| one_line(&feat["definition"]["name"]))
         .collect::<Vec<_>>();
-    // A 2024 background's feature is a feat, imported with the other feats.
     let feature = one_line(&features["featureName"])
         .filter(|_| granted.is_empty() && features["featureIsFeat"] != true)
         .map(|feature_name| {
@@ -317,10 +287,7 @@ pub fn background(raw: &Value) -> (Option<Background>, Option<(String, Feature)>
     };
     (Some(background), feature)
 }
-
 impl Profile {
-    /// Put these parts into the sheet. The background's feature and custom actions join the
-    /// other features, each with its conversion gap.
     pub(super) fn apply(self, sheet: &mut Sheet, gaps: &mut Vec<Gap>) {
         let mut add = |key: String, feature: Feature, what: &str| {
             gaps.push(Gap {
@@ -359,8 +326,6 @@ impl Profile {
         sheet.custom_items = self.custom_items;
     }
 }
-
-/// The details as label and value pairs, in the sheet's order.
 pub fn detail_rows(d: &Details) -> Vec<(&'static str, String)> {
     present([
         ("Player", d.player.clone()),
@@ -403,39 +368,37 @@ pub fn coin_line(coins: &Coins) -> String {
         coins.cp, coins.sp, coins.ep, coins.gp, coins.pp
     )
 }
-/// The printed stat block values and what the sheet records about a companion now.
 pub fn companion_line(c: &Companion) -> String {
     let mut parts = vec![c.creature.clone()];
     parts.extend(c.group.clone());
     parts.push(if c.active { "Active" } else { "Not active" }.into());
-    if let Some(ac) = c.armor_class {
-        parts.push(format!("AC {ac}"));
-    }
-    if let Some(hp) = c.hit_points {
-        parts.push(format!("stat block HP {hp}"));
-    }
-    if let Some(taken) = c.damage_taken.filter(|n| *n > 0) {
-        parts.push(format!("damage taken {taken}"));
-    }
-    if let Some(temp) = c.temporary_hp.filter(|n| *n > 0) {
-        parts.push(format!("temporary HP {temp}"));
+    for (label, n) in [
+        ("AC", c.armor_class),
+        ("stat block HP", c.hit_points),
+        ("damage taken", c.damage_taken.filter(|n| *n > 0)),
+        ("temporary HP", c.temporary_hp.filter(|n| *n > 0)),
+    ] {
+        if let Some(v) = n {
+            parts.push(format!("{label} {v}"))
+        }
     }
     parts.retain(|p| !p.is_empty());
     parts.join(" · ")
 }
-
-/// The note's sections for these parts. `sheet.features` holds the background feature.
 pub(super) fn markdown(sheet: &Sheet) -> String {
     let mut body = String::new();
-    if let Some(b) = &sheet.background {
-        body.push_str(&format!(
-            "## Background\n\n**{}**{}\n\n",
-            inline_text(&b.name),
-            if b.custom { " (custom)" } else { "" }
-        ));
-        if !b.description.is_empty() {
-            body.push_str(&format!("{}\n\n", body_text(&b.description)));
+    let intro = |s: &str| {
+        if s.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n\n", body_text(s))
         }
+    };
+    if let Some(b) = &sheet.background {
+        let custom = if b.custom { " (custom)" } else { "" };
+        let name = inline_text(&b.name);
+        body += &format!("## Background\n\n**{name}**{custom}\n\n");
+        body += &intro(&b.description);
         if let Some(feature) = b.feature.as_ref().and_then(|k| sheet.features.get(k)) {
             body.push_str(&format!(
                 "- Feature: {} (see Features)\n",
@@ -473,20 +436,14 @@ pub(super) fn markdown(sheet: &Sheet) -> String {
     if !sheet.companions.is_empty() {
         body.push_str("## Companions\n\n");
         for c in sheet.companions.values() {
-            body.push_str(&format!(
-                "### {}\n\n{}\n\n",
-                inline_text(&c.name),
-                inline_text(&companion_line(c))
-            ));
-            if !c.description.is_empty() {
-                body.push_str(&format!("{}\n\n", body_text(&c.description)));
-            }
+            let name = inline_text(&c.name);
+            let line = inline_text(&companion_line(c));
+            body += &format!("### {name}\n\n{line}\n\n");
+            body += &intro(&c.description);
         }
     }
     body
 }
-
-/// Coins and custom items, which follow the inventory tables.
 pub(super) fn equipment_markdown(sheet: &Sheet) -> String {
     let mut body = String::new();
     if let Some(coins) = &sheet.coins {
@@ -518,7 +475,6 @@ pub(super) fn equipment_markdown(sheet: &Sheet) -> String {
     }
     body
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
