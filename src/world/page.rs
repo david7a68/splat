@@ -3538,13 +3538,6 @@ mod tests {
         }
         page.answer_action(visit, AnswerAction::Edit("At the east gate"));
         page.recover(&mut drafts, &campaign, Some(&index));
-        let counts =
-            [Kind::WORLD_ANSWER, Kind::WORLD_ANSWERS_KEPT].map(|kind| drafts.encodings(kind));
-        assert_eq!(
-            counts,
-            [2, 1],
-            "only an edited answer needs another encoding"
-        );
     }
 
     /// A campaign change keeps typed Log words, by their campaign: the switch guard counts

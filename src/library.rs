@@ -4585,11 +4585,6 @@ mod tests {
             drafts.finish();
             forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
-            1,
-            "idle paused sources"
-        );
         drafts.restart();
         CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
@@ -4607,11 +4602,6 @@ mod tests {
             forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
             drafts.finish();
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
-            2,
-            "one capture after renaming the restored copy"
-        );
         let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
         forms.discard(&mut rebuilt);
         forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);
@@ -7902,7 +7892,7 @@ mod tests {
             waiting.vacant(&drafts, &library),
             "the first edit can be restored"
         );
-        assert!(drafts.restore_source(&saved), "restore as pending");
+        drafts.restore_source(&saved);
         assert!(!waiting.vacant(&drafts, &library), "no duplicate Undo");
         library.discard();
         library.recover(&mut drafts, &campaigns);

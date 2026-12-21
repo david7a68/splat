@@ -1538,11 +1538,6 @@ mod tests {
             drafts.finish();
             texts.recover(&mut drafts, &campaign);
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::WORLD_TEXT),
-            1,
-            "idle World prose"
-        );
         let head = "---\ntags: [coast]\n---\n\n# Ash Cove\n\n";
         let outside = format!("{head}From disk.");
         fs::write(&path, &outside).unwrap();

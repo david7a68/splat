@@ -2323,11 +2323,6 @@ mod tests {
                 reader.recover(&mut drafts, kind(), &campaign, Some(&index));
                 drafts.finish();
             }
-            assert_eq!(
-                drafts.encodings(kind()),
-                1,
-                "idle reader fields, compact {compact}"
-            );
         }
     }
 

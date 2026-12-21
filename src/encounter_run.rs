@@ -2086,7 +2086,7 @@ impl Run {
         {
             return;
         }
-        use splat_content::recovery::{Kind, RunField};
+        use splat_content::recovery::key;
         let owner = format!("run/{}", self.id);
         if self.draft_owner != self.id {
             drafts.move_run(self.draft_owner, self.id);
@@ -2095,9 +2095,9 @@ impl Run {
         for index in 0..self.fight.rows().len() {
             let p = &self.fight.rows()[index];
             let row = format!("{owner}/{}/{}", p.definition.id, p.key);
-            let field = |field| Kind::run(&row, field);
+            let field = |field| key::run(&row, field);
             let (note_copy, saved) =
-                drafts.claim::<(String, String)>(&self.draft_editor, field(RunField::Note));
+                drafts.claim::<(String, String)>(&self.draft_editor, field("note"));
             if let Some((mut before, words)) = saved {
                 // A crash between Add note and the next checkpoint can leave
                 // the draft of a line that already reached the run.
@@ -2116,7 +2116,7 @@ impl Run {
                     note.map(|words| (&p.notes, words))
                 });
             }
-            let (effect, saved) = drafts.claim(&self.draft_editor, field(RunField::Effect));
+            let (effect, saved) = drafts.claim(&self.draft_editor, field("effect"));
             if let Some(words) = saved {
                 let field = self.effect_fields.entry(p.key.clone()).or_default();
                 if field.words.is_empty() {
@@ -2136,15 +2136,14 @@ impl Run {
         self.ad_hoc.recover(
             drafts,
             &self.draft_editor,
-            Kind::run(&owner, RunField::Arrival),
+            key::run(&owner, "arrival"),
             self.fight.state(),
             !self.fight.saving().pending(),
         );
         if self.ended() && self.fight.saving().pending() {
             return;
         }
-        let (outcome, saved) =
-            drafts.claim(&self.draft_editor, Kind::run(&owner, RunField::Outcome));
+        let (outcome, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "outcome"));
         if !self.ended()
             && self.outcome.is_empty()
             && let Some(words) = saved
