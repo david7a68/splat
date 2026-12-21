@@ -2,8 +2,8 @@
 use super::parse::{Block, Control, Embedded, FoldMark, FoldOf, Mode, Paragraph, Words};
 use super::rows::Row;
 use super::source::Look;
-use super::{Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select};
 use super::{FOCUSED, SECTION_RULE_GAP, SectionLook, child, parse, rows, source, table, viewer};
+use super::{Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select};
 use super::{follow, task_name, words};
 use crate::gui::icons;
 use crate::gui::kit::focus::{self, Ring};
@@ -15,8 +15,9 @@ use crate::gui::theme::{
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, FontStyle,
-    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, Point, SharedString, StrikethroughStyle,
-    Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img, prelude::*, px,
+    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, Point, SharedString,
+    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img,
+    prelude::*, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -82,7 +83,11 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
             (look.role.family_name(), look.role.weight())
         };
         let slant = look.slant || look.role.style() == FontStyle::Italic;
-        let style = if slant { FontStyle::Italic } else { FontStyle::Normal };
+        let style = if slant {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
         TextRun {
             len: range.len(),
             font: crate::gui::theme::font(family, weight, style),
@@ -108,20 +113,19 @@ impl Draw {
     }
 
     pub fn recorder(&self, at: usize) -> Option<source::Recorder> {
-        Some(source::Recorder { presses: self.presses.clone()?, block: at })
+        Some(source::Recorder {
+            presses: self.presses.clone()?,
+            block: at,
+        })
     }
 
     /// The handle of the control in block `at`. The next frame builds the rows beside it.
-    pub fn focus(
-        &self,
-        at: usize,
-        control: Control,
-        window: &Window,
-        cx: &mut App,
-    ) -> FocusHandle {
+    pub fn focus(&self, at: usize, control: Control, window: &Window, cx: &mut App) -> FocusHandle {
         self.kept.update(cx, |kept, cx| {
             let focus = kept.focus.entry(control);
-            let focus = focus.or_insert_with(|| cx.focus_handle().tab_stop(true)).clone();
+            let focus = focus
+                .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone();
             if focus.is_focused(window) {
                 kept.focused = Some(at);
             }
@@ -134,24 +138,27 @@ impl Draw {
         let doc = &self.doc;
         let linked = |links: &[parse::Link]| {
             let repair = doc.on_missing_link.is_some();
-            let shown = |link: &parse::Link| repair || !matches!(link.target, LinkTarget::Missing(_));
+            let shown =
+                |link: &parse::Link| repair || !matches!(link.target, LinkTarget::Missing(_));
             doc.column.is_some() && links.iter().any(shown)
         };
-        self.blocks[row.blocks.clone()].iter().any(|block| match block {
-            Block::Paragraph(p) => {
-                linked(&p.links)
-                    || p.fold.is_some()
-                    || (doc.on_task_press.is_some() && p.task_source.is_some())
-            }
-            Block::Section { fold, .. } => fold.is_some(),
-            Block::Figures(figures, _) => doc.column.is_some() && !figures.is_empty(),
-            Block::Table(table) => {
-                matches!(table.roll(), Some(Ok(_)))
-                    || table.rows.iter().flatten().any(|cell| linked(&cell.links))
-            }
-            Block::Embed(embed) => embed.interactive(),
-            _ => false,
-        })
+        self.blocks[row.blocks.clone()]
+            .iter()
+            .any(|block| match block {
+                Block::Paragraph(p) => {
+                    linked(&p.links)
+                        || p.fold.is_some()
+                        || (doc.on_task_press.is_some() && p.task_source.is_some())
+                }
+                Block::Section { fold, .. } => fold.is_some(),
+                Block::Figures(figures, _) => doc.column.is_some() && !figures.is_empty(),
+                Block::Table(table) => {
+                    matches!(table.roll(), Some(Ok(_)))
+                        || table.rows.iter().flatten().any(|cell| linked(&cell.links))
+                }
+                Block::Embed(embed) => embed.interactive(),
+                _ => false,
+            })
     }
 
     fn heading_row(&self, row: &Row) -> bool {
@@ -163,7 +170,9 @@ impl Draw {
 
     /// A paragraph, a rule or a heading keeps the prose measure beside wide tables.
     fn measured(&self, element: Div) -> Div {
-        element.when_some(self.prose_measure, |element, measure| element.max_w(measure))
+        element.when_some(self.prose_measure, |element, measure| {
+            element.max_w(measure)
+        })
     }
 
     pub fn row(
@@ -225,7 +234,11 @@ impl Draw {
                 self.source_block(at, self.measured(row).child(kit::rule()))
             }
             Block::Rule { heading } => {
-                let below = if self.doc.mode == Mode::Tile && !heading { S } else { self.spacing };
+                let below = if self.doc.mode == Mode::Tile && !heading {
+                    S
+                } else {
+                    self.spacing
+                };
                 let rule = if *heading && !self.doc.heading_rules {
                     div().h(HAIRLINE_WIDTH).into_any_element()
                 } else {
@@ -251,14 +264,21 @@ impl Draw {
                             .px(S)
                     })
                     .child(self.paragraph(at, p, heading_row, window, cx))
-                    .when(spaced, |body| body.pb(self.spacing).child(kit::gap(p.after)))
+                    .when(spaced, |body| {
+                        body.pb(self.spacing).child(kit::gap(p.after))
+                    })
                     .when(written, |body| body.min_h(p.words.line * lines as f32))
                     .when(p.section_rule && self.doc.heading_rules, |body| {
                         body.relative().child(section_rule())
                     })
                     .into_any_element()
             }
-            Block::Section { title, look, first, fold } => {
+            Block::Section {
+                title,
+                look,
+                first,
+                fold,
+            } => {
                 let heading = if *look == SectionLook::Entry && self.doc.heading_rules {
                     kit::ruled_heading(title.clone(), *first).into_any_element()
                 } else {
@@ -293,7 +313,10 @@ impl Draw {
             Block::Fields(rows) => self.source_block(at, self.fields(at, rows)),
             Block::Embed(embed) => {
                 let element = self.embed(embed, cx);
-                let outside = self.presses.clone().filter(|_| written && embed.interactive());
+                let outside = self
+                    .presses
+                    .clone()
+                    .filter(|_| written && embed.interactive());
                 self.measured(div().w_full().relative())
                     .when_some(outside, |row, presses| {
                         row.child(source::position(move |bounds| presses.ignore(bounds)))
@@ -319,7 +342,10 @@ impl Draw {
             Block::Blank | Block::Hidden { comment: false } => (block.lines.clone(), Look::Blank),
             Block::Rule { .. } => (block.lines.clone(), Look::Whole),
             Block::Fields(_) => (Vec::new(), Look::Whole),
-            _ => (block.lines.first().copied().into_iter().collect(), Look::Whole),
+            _ => (
+                block.lines.first().copied().into_iter().collect(),
+                Look::Whole,
+            ),
         };
         div()
             .child(element)
@@ -367,10 +393,13 @@ impl Draw {
             _ => (None, None),
         };
         let edit = embed.edit.clone().zip(host.1).map(|(range, edit)| {
-            kit::Button::quiet(self.part(format!("edit-embed-{}", embed.control)), "Edit link")
-                .density(Density::Read)
-                .name(format!("Edit link to {}", &self.doc.source[range.clone()]))
-                .on_click(move |_, window, cx| edit(range.clone(), window, cx))
+            kit::Button::quiet(
+                self.part(format!("edit-embed-{}", embed.control)),
+                "Edit link",
+            )
+            .density(Density::Read)
+            .name(format!("Edit link to {}", &self.doc.source[range.clone()]))
+            .on_click(move |_, window, cx| edit(range.clone(), window, cx))
         });
         let (file, caption) = match &embed.shown {
             Embedded::Summary(words) => {
@@ -389,7 +418,9 @@ impl Draw {
         let target = LinkTarget::Note(file.id().to_string());
         let (draw, opens) = (self.clone(), to.clone());
         let from = self.part(format!("from-{}", embed.control));
-        let reader = self.doc.embed_reader(&self.kept, embed, self.doc.given.clone(), cx);
+        let reader = self
+            .doc
+            .embed_reader(&self.kept, embed, self.doc.given.clone(), cx);
         let link = kit::Link::object(from, caption, to)
             .small()
             .wrap()
@@ -398,8 +429,15 @@ impl Draw {
                 None => follow::follow(&draw.doc, &target, opens.as_ref(), window, cx),
             });
         let muted = |words| kit::text(Type::Small, colors().muted, words).flex_none();
-        let from = kit::h_flex().min_w_0().gap(S).child(muted("From")).child(link);
-        let state = kit::h_flex().gap(XS).child(muted("Read only")).children(edit);
+        let from = kit::h_flex()
+            .min_w_0()
+            .gap(S)
+            .child(muted("From"))
+            .child(link);
+        let state = kit::h_flex()
+            .gap(XS)
+            .child(muted("Read only"))
+            .children(edit);
         let body = v_flex()
             .relative()
             .border_l(HAIRLINE_WIDTH)
@@ -432,7 +470,10 @@ impl Draw {
         let (heading, name, open) = match mark.key {
             FoldOf::Heading(line) => {
                 let hidden = |folds: &super::HeadingFolds| {
-                    folds.hidden.binary_search_by_key(&line, |(start, _)| *start).is_ok()
+                    folds
+                        .hidden
+                        .binary_search_by_key(&line, |(start, _)| *start)
+                        .is_ok()
                 };
                 (true, section_fold_name(title), !folds.is_some_and(hidden))
             }
@@ -448,7 +489,9 @@ impl Draw {
             .items_center()
             .justify_center()
             .size(MIN_TARGET)
-            .when(!heading, |control| control.mt(((line - MIN_TARGET) / 2.0).max(px(0.0))))
+            .when(!heading, |control| {
+                control.mt(((line - MIN_TARGET) / 2.0).max(px(0.0)))
+            })
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .text_color(c.muted)
@@ -525,13 +568,15 @@ impl Draw {
         let stop = paragraph.words_at.is_none();
         let mark = paragraph.lead.as_ref().map(|lead| {
             let line = lead.line;
-            let record = recorder.zip(self.source[at].as_ref()).map(|(presses, block)| {
-                let range = block.range.clone();
-                source::position(move |bounds| {
-                    let size = gpui::size(bounds.size.width, line);
-                    presses.mark(Bounds::new(bounds.origin, size), range.clone(), stop);
-                })
-            });
+            let record = recorder
+                .zip(self.source[at].as_ref())
+                .map(|(presses, block)| {
+                    let range = block.range.clone();
+                    source::position(move |bounds| {
+                        let size = gpui::size(bounds.size.width, line);
+                        presses.mark(Bounds::new(bounds.origin, size), range.clone(), stop);
+                    })
+                });
             div()
                 .flex_none()
                 .whitespace_nowrap()
@@ -547,7 +592,13 @@ impl Draw {
             _ => XL * paragraph.depth as f32,
         };
         flex_row()
-            .child(flex_row().flex_none().min_w(room).justify_end().children(mark))
+            .child(
+                flex_row()
+                    .flex_none()
+                    .min_w(room)
+                    .justify_end()
+                    .children(mark),
+            )
             .child(div().flex_1().min_w_0().child(words))
             .into_any_element()
     }
@@ -559,7 +610,12 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let Words { text, looks, source: map, line } = &paragraph.words;
+        let Words {
+            text,
+            looks,
+            source: map,
+            line,
+        } = &paragraph.words;
         let recording = self.recorder(at).zip(self.source[at].as_ref());
         let block = div()
             .relative()
@@ -652,7 +708,10 @@ impl Draw {
             let drawn = link_card::prepare(&link_id, &to, keyboard, window, cx);
             (to, drawn)
         });
-        let answer = doc.ctx.clone().filter(|_| matches!(target, LinkTarget::Roll(_)));
+        let answer = doc
+            .ctx
+            .clone()
+            .filter(|_| matches!(target, LinkTarget::Roll(_)));
         let modes = follow::modes(doc, &target);
         let press: kit::OnAct = {
             let (draw, focus, target) = (self.clone(), focus.clone(), target.clone());
@@ -700,7 +759,12 @@ impl Draw {
                 }
                 if ring {
                     // Outside the words, so the ring covers no letter.
-                    let ring = div().absolute().top_0().bottom_0().left(-XS / 2.0).right(-XS / 2.0);
+                    let ring = div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(-XS / 2.0)
+                        .right(-XS / 2.0);
                     element = element.child(
                         ring.rounded(RADIUS_CONTROL)
                             .border(FOCUS_WIDTH)
@@ -757,7 +821,10 @@ impl Draw {
         for parse::Figure { path, control } in figures {
             // A row keeps no height until its image is there.
             let resource = gpui::Resource::Path(path.as_path().into());
-            if window.use_asset::<gpui::ImgResourceLoader>(&resource, cx).is_none() {
+            if window
+                .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
+                .is_none()
+            {
                 let row = rows::row_of(&self.rows, at);
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
@@ -821,28 +888,40 @@ impl Draw {
             Some(row) => row.blocks.clone(),
             None => 0..0,
         };
-        let covered = covered.start.clamp(drawn.start, drawn.end)
-            ..covered.end.clamp(drawn.start, drawn.end);
+        let covered =
+            covered.start.clamp(drawn.start, drawn.end)..covered.end.clamp(drawn.start, drawn.end);
         let quotes = self.rows.get(covered.start).map_or(0, |row| row.quotes);
         let place = |element: AnyElement| placed::HoleRow {
             covered: covered.clone(),
-            element: v_flex().w_full().child(quoted(element, quotes)).into_any_element(),
+            element: v_flex()
+                .w_full()
+                .child(quoted(element, quotes))
+                .into_any_element(),
         };
         let editor = self.doc.table_editor.as_ref();
         if let Some((editor, cell)) = editor.and_then(|editor| Some((editor, editor.active?)))
             && let Some(width) = self.table_width
         {
             for at in blocks.clone() {
-                let Block::Table(table) = &self.blocks[at] else { continue };
+                let Block::Table(table) = &self.blocks[at] else {
+                    continue;
+                };
                 let laid = self.laid_table(at, table, width, window, cx);
-                if laid.grid.as_ref().is_some_and(|grid| grid.range.start == cell.table) {
-                    self.kept.update(cx, |kept, _| kept.editing = Some((width, laid.clone())));
+                if laid
+                    .grid
+                    .as_ref()
+                    .is_some_and(|grid| grid.range.start == cell.table)
+                {
+                    self.kept
+                        .update(cx, |kept, _| kept.editing = Some((width, laid.clone())));
                     return place(self.table(at, table, &laid, Some(area), window, cx));
                 }
             }
             // An edit can turn the table into one that has no cells to edit.
             let act = editor.act.clone();
-            window.defer(cx, move |window, cx| act(cell, table::Action::Fallback, window, cx));
+            window.defer(cx, move |window, cx| {
+                act(cell, table::Action::Fallback, window, cx)
+            });
         } else {
             self.kept.update(cx, |kept, _| {
                 if kept.editing.take().is_some() {
@@ -861,7 +940,10 @@ impl Draw {
                     let heading = self.folding(at, title, fold, area, window, cx);
                     let rule = p.section_rule && self.doc.heading_rules;
                     let row = self.measured(div().w_full().relative()).child(heading);
-                    return place(row.when(rule, |r| r.child(section_rule())).into_any_element());
+                    return place(
+                        row.when(rule, |r| r.child(section_rule()))
+                            .into_any_element(),
+                    );
                 }
             }
         }
@@ -896,5 +978,8 @@ impl Draw {
 /// A field row's name and value as drawn, copied and searched.
 pub(super) fn field_row(row: &[String]) -> [String; 2] {
     let cell = |at: usize| row.get(at).map_or("", |cell| cell.trim());
-    [cell(0).replace('_', " "), parse::display_field_value(cell(1))]
+    [
+        cell(0).replace('_', " "),
+        parse::display_field_value(cell(1)),
+    ]
 }

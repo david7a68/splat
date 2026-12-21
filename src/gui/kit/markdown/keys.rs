@@ -107,7 +107,12 @@ fn accepts(words: &str, proposal: &Proposal) -> bool {
             before.retain(|shown| !selected.contains(&shown.at));
         }
     }
-    let same = |a: &Shown, b: &Shown| Shown { at: b.at, ..a.clone() } == *b;
+    let same = |a: &Shown, b: &Shown| {
+        Shown {
+            at: b.at,
+            ..a.clone()
+        } == *b
+    };
     before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| same(a, b))
 }
 

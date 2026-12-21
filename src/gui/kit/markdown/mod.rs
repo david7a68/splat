@@ -38,8 +38,8 @@ use crate::gui::theme::{LINE_GAP, READER_MEASURE};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, NoteFile};
 pub use crate::markdown_view::LinkTarget;
-use crate::rolls::RollSource;
 use crate::roll_table::TableAct;
+use crate::rolls::RollSource;
 use crate::state_context::StateContext;
 use draw::Draw;
 use gpui::{
@@ -229,6 +229,9 @@ impl SourceProbe {
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         self.ask(source::Presses::document_extent)
     }
+
+    /// Nothing is held. The note editor still calls it.
+    pub(crate) fn let_go(&self, _: &mut App) {}
 
     pub fn point(&self, at: usize) -> Option<gpui::Point<Pixels>> {
         self.ask(|presses| presses.point_at_source(at))
@@ -684,9 +687,8 @@ impl Markdown {
             None => window.use_keyed_state(self.id.clone(), cx, |_, _| Prepared::default()),
         };
         let width = kept.read(cx).width;
-        let narrow = |width: Pixels| {
-            width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0)
-        };
+        let narrow =
+            |width: Pixels| width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0);
         if self.mode == Mode::Reader && self.view.is_reader() && width.is_some_and(narrow) {
             self.mode = Mode::Compact;
         }
@@ -753,9 +755,11 @@ impl Markdown {
         let selectable =
             self.view.is_reader() && !matches!(self.mode, Mode::Row { .. } | Mode::Card);
         kept.update(cx, |kept, _| {
-            kept.heights
-                .borrow_mut()
-                .carry(height_keys(&prepared.rows, &prepared.blocks, &prepared.source));
+            kept.heights.borrow_mut().carry(height_keys(
+                &prepared.rows,
+                &prepared.blocks,
+                &prepared.source,
+            ));
             kept.copy = selectable.then(|| {
                 let (blocks, rows) = (&prepared.blocks, &prepared.rows);
                 Rc::new(select::Document::new(blocks, rows, self.source.clone()))
@@ -783,7 +787,9 @@ impl Markdown {
         };
         let within = self.within();
         let input = self.find_input.as_ref().map(|input| &input.range);
-        let hole = input.or(self.hole.as_ref().map(|hole| &hole.range)).cloned();
+        let hole = input
+            .or(self.hole.as_ref().map(|hole| &hole.range))
+            .cloned();
         let (blocks, found, stretches) = kept.update(cx, |kept, _| {
             let same = kept.found.as_ref().is_some_and(|found| {
                 Rc::ptr_eq(&found.blocks, &kept.blocks)
@@ -828,7 +834,11 @@ impl Markdown {
                 });
             }
             let found = kept.found.as_ref()?;
-            Some((kept.blocks.clone(), found.found.clone(), found.parts.clone()))
+            Some((
+                kept.blocks.clone(),
+                found.found.clone(),
+                found.parts.clone(),
+            ))
         })?;
         let mut parts = Vec::new();
         for (at, (own, embed)) in stretches.iter().enumerate() {
@@ -869,7 +879,8 @@ impl Markdown {
         let id = child(&self.id, format!("embed-{}-{}", embed.control, file.id()));
         let kept = kept.update(cx, |kept, cx| {
             let kept = kept.embedded.entry(id.clone());
-            kept.or_insert_with(|| cx.new(|_| Prepared::default())).clone()
+            kept.or_insert_with(|| cx.new(|_| Prepared::default()))
+                .clone()
         });
         let mut words = Markdown::new(id, words.clone())
             .read_note()
@@ -890,7 +901,10 @@ impl Markdown {
 
     /// The rows inside folded sections.
     fn hidden_rows(&self, rows: &[Row]) -> placed::Hidden {
-        let hidden = self.heading_folds.iter().flat_map(|folds| folds.hidden.iter());
+        let hidden = self
+            .heading_folds
+            .iter()
+            .flat_map(|folds| folds.hidden.iter());
         let ranges = hidden
             .filter(|(_, body)| !body.is_empty())
             .map(|(_, body)| rows::in_range(rows, body))
@@ -932,7 +946,12 @@ impl Markdown {
                 None
             })?,
         };
-        Some(placed::Jump { row, below, want, opening: false })
+        Some(placed::Jump {
+            row,
+            below,
+            want,
+            opening: false,
+        })
     }
 }
 
@@ -947,12 +966,15 @@ fn height_keys(
         (row.quotes, row.blocks.end == blocks.len()).hash(&mut key);
         for at in row.blocks.clone() {
             std::mem::discriminant(&blocks[at]).hash(&mut key);
-            sources[at].as_ref().map(|source| source.lines.len()).hash(&mut key);
+            sources[at]
+                .as_ref()
+                .map(|source| source.lines.len())
+                .hash(&mut key);
             match &blocks[at] {
                 Block::Gap(gap) => f32::from(*gap).to_bits().hash(&mut key),
                 Block::Paragraph(p) => {
                     (&p.words.text, p.depth, p.fold.is_some()).hash(&mut key);
-                    [p.after, p.size, p.words.line].map(|size| f32::from(size).to_bits().hash(&mut key));
+                    [p.after, p.size, p.words.line].map(|size| f32::from(size).to_bits()).hash(&mut key);
                 }
                 Block::Section { title, first, .. } => (title, first).hash(&mut key),
                 Block::Figures(figures, _) => {
@@ -1000,7 +1022,12 @@ impl RenderOnce for Markdown {
                 });
                 Rc::new(reports.collect())
             });
-            let mut own = Marks { found, current: None, reveal: false, inner: None };
+            let mut own = Marks {
+                found,
+                current: None,
+                reveal: false,
+                inner: None,
+            };
             let mut from = 0;
             for part in &parts {
                 if let Some(given) = given.get(&part.id)
@@ -1010,18 +1037,26 @@ impl RenderOnce for Markdown {
                     own.inner = part.embed;
                     own.current = part.embed.is_none().then_some(from + at);
                 }
-                from += if part.embed.is_none() { part.found.len() } else { 0 };
+                from += if part.embed.is_none() {
+                    part.found.len()
+                } else {
+                    0
+                };
             }
             self.given = Some(given);
             marks = Some(own);
         }
         // Find opens the fold that holds its match, for as long as the match is current.
         if let (Some(folds), Some(marks)) = (&mut self.heading_folds, &marks)
-            && let Some(at) = marks.inner.or(marks.current.map(|at| marks.found[at].anchor))
+            && let Some(at) = marks
+                .inner
+                .or(marks.current.map(|at| marks.found[at].anchor))
             && folds.hides(at)
         {
             let drawn = self.start..self.end.unwrap_or(self.source.len());
-            folds.hidden = folds.owner.read(|owner| hidden_sections(owner, &drawn, Some(at)));
+            folds.hidden = folds
+                .owner
+                .read(|owner| hidden_sections(owner, &drawn, Some(at)));
         }
         let hidden = self.hidden_rows(&rows);
         let presses = (self.on_press_source.is_some()
@@ -1038,8 +1073,14 @@ impl RenderOnce for Markdown {
 
         // An end at the source's end keeps the empty last line.
         let end_at = self.end.filter(|end| *end < self.source.len());
-        let first = if self.start == 0 { 0 } else { rows::first_from(&rows, self.start) };
-        let end = end_at.map_or(rows.len(), |end| rows::first_from(&rows, end)).max(first);
+        let first = if self.start == 0 {
+            0
+        } else {
+            rows::first_from(&rows, self.start)
+        };
+        let end = end_at
+            .map_or(rows.len(), |end| rows::first_from(&rows, end))
+            .max(first);
         let (start, hole) = (self.start, self.hole.take());
         let hole = hole.filter(|Hole { range, .. }| {
             let above = range.end < start || (!range.is_empty() && range.end <= start);
@@ -1053,16 +1094,21 @@ impl RenderOnce for Markdown {
             (folds.on_open)(vec![rows[jump.row].source.start], window, cx);
             jump.opening = true;
         }
-        let (on_press_source, selection) =
-            (self.on_press_source.clone(), std::mem::take(&mut self.selection));
+        let (on_press_source, selection) = (
+            self.on_press_source.clone(),
+            std::mem::take(&mut self.selection),
+        );
         let draw = Rc::new(Draw {
-            reveal_cell: marks.as_ref().filter(|marks| marks.reveal).and_then(|marks| {
-                let hit = marks.found.get(marks.current?)?;
-                match hit.place {
-                    found::Place::Cell { row, position } => Some((hit.block, row, position)),
-                    _ => None,
-                }
-            }),
+            reveal_cell: marks
+                .as_ref()
+                .filter(|marks| marks.reveal)
+                .and_then(|marks| {
+                    let hit = marks.found.get(marks.current?)?;
+                    match hit.place {
+                        found::Place::Cell { row, position } => Some((hit.block, row, position)),
+                        _ => None,
+                    }
+                }),
             spacing: match self.mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } | Mode::Tile => px(0.0),
@@ -1144,13 +1190,14 @@ impl RenderOnce for Markdown {
             let reset = presses.clone();
             document = document
                 .capture_any_mouse_down(move |_, _, _| reset.reset_control())
-                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    match presses.source_at(event.position) {
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    move |event, window, cx| match presses.source_at(event.position) {
                         source::Pressed::Words(at) => handler(Some(at), event, window, cx),
                         source::Pressed::Control => handler(None, event, window, cx),
                         source::Pressed::Field => {}
-                    }
-                });
+                    },
+                );
         }
         if viewing.is_none() && kept.read(cx).viewing.is_some() {
             kept.update(cx, |kept, _| kept.viewing = None);
@@ -1229,6 +1276,10 @@ fn short_name(state: &str, words: &str) -> String {
         return format!("{state}: {words}");
     };
     let short = &words[..cut];
-    let whole = if words[cut..].starts_with(' ') { None } else { short.rfind(' ') };
+    let whole = if words[cut..].starts_with(' ') {
+        None
+    } else {
+        short.rfind(' ')
+    };
     format!("{state}: {}…", &short[..whole.unwrap_or(cut)])
 }

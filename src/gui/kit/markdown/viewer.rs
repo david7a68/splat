@@ -35,11 +35,19 @@ impl Viewing {
         cx: &mut App,
     ) -> Self {
         let read = image::image_dimensions(&path).ok();
-        let size = read.filter(|(width, height)| *width > 0 && *height > 0);
-        let size = size.map(|(width, height)| size(px(width as f32), px(height as f32)));
+        let read = read.filter(|(width, height)| *width > 0 && *height > 0);
+        let size = read.map(|(width, height)| size(px(width as f32), px(height as f32)));
         let (frame, close) = (cx.focus_handle(), cx.focus_handle().tab_stop(true));
         window.focus(&close, cx);
-        Self { path, name, size, opener, lens: Rc::default(), frame, close }
+        Self {
+            path,
+            name,
+            size,
+            opener,
+            lens: Rc::default(),
+            frame,
+            close,
+        }
     }
 
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -70,7 +78,9 @@ const MAX_ZOOM: f32 = 8.0;
 
 /// The scale that fits an image to a room. It never grows.
 fn fit(image: Size<Pixels>, room: Size<Pixels>) -> f32 {
-    (room.width / image.width).min(room.height / image.height).min(1.0)
+    (room.width / image.width)
+        .min(room.height / image.height)
+        .min(1.0)
 }
 
 impl Lens {
@@ -133,7 +143,12 @@ pub(super) fn viewer(
     let child = |name: &'static str| ElementId::NamedChild(Arc::new(id.clone()), name.into());
     let mut controls = flex_row().gap(S);
     let mut frame = v_flex().gap(S).w(room.width);
-    let pane = div().id(child("pane")).relative().w(room.width).h(room.height).overflow_hidden();
+    let pane = div()
+        .id(child("pane"))
+        .relative()
+        .w(room.width)
+        .h(room.height)
+        .overflow_hidden();
     let mut hint = "Wheel to zoom";
     let pane = if let Some(image) = viewing.size {
         let lens = viewing.lens.clone();
@@ -187,7 +202,12 @@ pub(super) fn viewer(
         });
         let hold = |hand| {
             let lens = lens.clone();
-            move |at: Point<Pixels>| lens.set(Lens { hand: Some(at).filter(|_| hand), ..lens.get() })
+            move |at: Point<Pixels>| {
+                lens.set(Lens {
+                    hand: Some(at).filter(|_| hand),
+                    ..lens.get()
+                })
+            }
         };
         let (down, held, up, wheel) = (hold(true), hold(true), hold(false), apply.clone());
         let picture = div()
@@ -225,7 +245,9 @@ pub(super) fn viewer(
         .icon(icons::CLOSE)
         .key("Esc")
         .on_click(move |_, window, cx| close(window, cx));
-    let name = kit::text(Type::Small, c.text, viewing.name.clone()).min_w_0().truncate();
+    let name = kit::text(Type::Small, c.text, viewing.name.clone())
+        .min_w_0()
+        .truncate();
     let hint = kit::secondary_text(hint).flex_none();
     let frame = frame
         .child(flex_row().justify_between().child(controls).child(close))
@@ -253,7 +275,12 @@ pub(super) fn viewer(
 
 /// An image that opens at full size.
 pub fn image_preview(id: ElementId, path: PathBuf, name: String, size: Pixels) -> impl IntoElement {
-    Preview { id, path, name, size }
+    Preview {
+        id,
+        path,
+        name,
+        size,
+    }
 }
 
 #[derive(IntoElement)]
@@ -266,7 +293,12 @@ struct Preview {
 
 impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, path, name, size } = self;
+        let Self {
+            id,
+            path,
+            name,
+            size,
+        } = self;
         let focus = kit::focus::own_stop(&id, window, cx);
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing>);
         let preview = div()
@@ -288,7 +320,7 @@ impl RenderOnce for Preview {
                     window.focus(&opener, cx);
                     window.refresh();
                 });
-                Some(viewer(id, &open, close, window, cx))
+                Some(viewer(id, &open, close, window, cx).into_any_element())
             }
             None => {
                 kept.update(cx, |kept, _| *kept = None);

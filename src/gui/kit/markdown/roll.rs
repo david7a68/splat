@@ -5,7 +5,9 @@ use crate::gui::icons;
 use crate::gui::kit::{self, Button, Copied, flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::roll_table::{self, RollResult, TableAct, TableKey};
-use gpui::{AnyElement, App, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*, px,
+};
 use splat_content_ui::note_editor::table::Table;
 use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
@@ -54,7 +56,8 @@ impl Draw {
         });
         let previous = editing.as_ref().map(|(_, laid)| laid.widths.as_slice());
         let laid = Rc::new(table::lay_out(table, width, window, grid, previous));
-        self.kept.update(cx, |kept, _| kept.tables.insert(at, (width, laid.clone())));
+        self.kept
+            .update(cx, |kept, _| kept.tables.insert(at, (width, laid.clone())));
         laid
     }
 
@@ -79,10 +82,11 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let rolls = table.roll().and_then(Result::ok).zip(table.control);
-        let rolls = rolls.map(|(rolls, control)| (rolls, control, self.roll_key(at, &rolls.marker.key)));
-        let result = rolls.zip(self.doc.ctx.as_ref()).and_then(|((rolls, _, key), ctx)| {
-            roll_table::result_in(ctx, key, &rolls.marker.key)
-        });
+        let rolls =
+            rolls.map(|(rolls, control)| (rolls, control, self.roll_key(at, &rolls.marker.key)));
+        let result = rolls
+            .zip(self.doc.ctx.as_ref())
+            .and_then(|((rolls, _, key), ctx)| roll_table::result_in(ctx, key, &rolls.marker.key));
         let recorder = self.recorder(at);
         let measure = self.prose_measure.filter(|_| {
             self.doc.mode != parse::Mode::Tile
@@ -96,15 +100,26 @@ impl Draw {
             laid,
             result.as_ref().and_then(RollResult::row),
             recorder.as_ref().zip(self.source[at].as_ref()),
-            (self.doc.table_editor.as_ref(), area, self.doc.spelling.is_some()),
+            (
+                self.doc.table_editor.as_ref(),
+                area,
+                self.doc.spelling.is_some(),
+            ),
             (window, cx),
         );
         v_flex()
             .w_full()
-            .when_some(measure, |block, measure| block.max_w(measure.max(laid.width)))
+            .when_some(measure, |block, measure| {
+                block.max_w(measure.max(laid.width))
+            })
             .child(kit::target(div().child(rows), TABLE))
             .children(rolls.map(|rolls| self.roll_control(at, table, rolls, result, window, cx)))
-            .children(table.roll().and_then(Result::err).map(|error| warning(error)))
+            .children(
+                table
+                    .roll()
+                    .and_then(Result::err)
+                    .map(|error| warning(error)),
+            )
             .child(kit::gap(S))
             .into_any_element()
     }
@@ -131,7 +146,10 @@ impl Draw {
                 }
             }
         });
-        let typed = ctx.as_ref().map(|ctx| roll_table::typed_in(ctx, key)).unwrap_or_default();
+        let typed = ctx
+            .as_ref()
+            .map(|ctx| roll_table::typed_in(ctx, key))
+            .unwrap_or_default();
         let focus = self.focus(at, control, window, cx);
         let button = {
             let ask = ask.clone();
@@ -144,7 +162,9 @@ impl Draw {
             let (changed, entered) = (ctx.clone(), ctx.clone());
             let (kept, name) = (self.kept.clone(), marker.key.clone());
             kit::TextField::new(part("typed"), typed.clone())
-                .when(!typed.trim().is_empty(), |field| field.trailing(kit::secondary_text("Enter")))
+                .when(!typed.trim().is_empty(), |field| {
+                    field.trailing(kit::secondary_text("Enter"))
+                })
                 // The row with the keyboard stays built.
                 .on_focused(move |_, cx| kept.update(cx, |kept, _| kept.focused = Some(at)))
                 .placeholder(YOUR_ROLL)
@@ -173,7 +193,9 @@ impl Draw {
             Button::quiet(part("mark-table"), ADD_TO_ROLL_TABLES)
                 .density(Density::Read)
                 .name(format!("Add {label} to roll tables"))
-                .hint("Adds a marker line above the table, so loot and journeys can roll it by name.")
+                .hint(
+                    "Adds a marker line above the table, so loot and journeys can roll it by name.",
+                )
                 .on_click(move |_, window, cx| {
                     let request = roll_table::mark_choice(&words, control, marker.clone());
                     on_table(TableAct::Mark(request), window, cx);
@@ -182,7 +204,13 @@ impl Draw {
         let acts = result.as_ref().and_then(RollResult::matched).map(|roll| {
             let words = roll.words().to_owned();
             let owner = (control, words.clone());
-            let copied = self.kept.read(cx).copied_roll.as_ref().and_then(Copied::owner) == Some(&owner);
+            let copied = self
+                .kept
+                .read(cx)
+                .copied_roll
+                .as_ref()
+                .and_then(Copied::owner)
+                == Some(&owner);
             let kept = self.kept.clone();
             let copy = Button::quiet(part("copy-roll"), "Copy")
                 .copied(copied)
@@ -209,22 +237,44 @@ impl Draw {
             let line = kit::text::one_line(Type::Body, colors().text, result.clone())
                 .id(part("roll-result"))
                 .tooltip(kit::tooltip::tip(result.into()));
-            let line = div().min_w_0().h_full().flex().items_center().child(kit::target(line, words));
+            let line = div()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(kit::target(line, words));
             kit::target(line, ROLL_RESULT)
         });
         // The controls after the first child keep their own pointer.
         let own = |row: gpui::Div| match self.presses.clone() {
             Some(presses) => row.on_children_prepainted(move |bounds, _, _| {
-                bounds.into_iter().skip(1).for_each(|bounds| presses.ignore(bounds));
+                bounds
+                    .into_iter()
+                    .skip(1)
+                    .for_each(|bounds| presses.ignore(bounds));
             }),
             None => row,
         };
-        let button = source::control(div().id(part("roll-place")).child(button), self.presses.as_ref());
+        let button = source::control(
+            div().id(part("roll-place")).child(button),
+            self.presses.as_ref(),
+        );
         // The result has a line of its own from the start, so a roll moves nothing.
-        let line = div().mt(S).h(Density::Read.control()).w_full().flex().items_center().gap(S);
+        let line = div()
+            .mt(S)
+            .h(Density::Read.control())
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(S);
         v_flex()
             .pt(S)
-            .child(own(wrapping_row().gap(S)).child(button).child(field).children(mark))
+            .child(
+                own(wrapping_row().gap(S))
+                    .child(button)
+                    .child(field)
+                    .children(mark),
+            )
             .child(own(line.overflow_hidden()).children(result).children(acts))
             .children(marker.per.warning().map(|words| warning(&words)))
             .into_any_element()

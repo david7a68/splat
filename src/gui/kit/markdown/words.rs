@@ -70,7 +70,10 @@ impl Line {
 
     /// The box of the bytes of `range` on this line, if it has any.
     pub fn part(&self, range: &Range<usize>) -> Option<Bounds<Pixels>> {
-        let (start, end) = (range.start.max(self.bytes.start), range.end.min(self.bytes.end));
+        let (start, end) = (
+            range.start.max(self.bytes.start),
+            range.end.min(self.bytes.end),
+        );
         let (left, right) = (start < end).then(|| (self.x(start), self.x(end)))?;
         let bounds = Bounds::new(point(left, self.top), size(right - left, self.height));
         (right > left).then_some(bounds)
@@ -109,7 +112,12 @@ pub(super) struct Words {
 
 impl Words {
     pub fn new(id: ElementId, label: Label) -> Self {
-        Self { id, label, links: Vec::new(), source: None }
+        Self {
+            id,
+            label,
+            links: Vec::new(),
+            source: None,
+        }
     }
 
     pub fn source(mut self, recorder: Recorder, range: Range<usize>, map: Rc<Map>) -> Self {
@@ -119,14 +127,6 @@ impl Words {
 
     pub fn link(mut self, range: Range<usize>, place: PlaceLink) -> Self {
         self.links.push((range, place));
-        self
-    }
-}
-
-impl IntoElement for Words {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
         self
     }
 }
@@ -162,7 +162,8 @@ impl Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        self.label.prepaint(id, inspector, bounds, layout, window, cx);
+        self.label
+            .prepaint(id, inspector, bounds, layout, window, cx);
         let layout = self.label.text.layout();
         if let Some((recorder, range, map)) = self.source.take() {
             recorder.words(layout.clone(), self.label.words.clone(), map, range);
@@ -192,7 +193,8 @@ impl Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.label.paint(id, inspector, bounds, &mut (), &mut (), window, cx);
+        self.label
+            .paint(id, inspector, bounds, &mut (), &mut (), window, cx);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }

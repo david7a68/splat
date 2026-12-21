@@ -32,7 +32,10 @@ pub(super) struct Map {
 impl Map {
     /// Marks in the words that the note does not hold, such as an icon.
     pub fn additions(&self) -> impl Iterator<Item = Range<usize>> {
-        let added = self.stretches.iter().filter(|s| !s.exact && s.source.is_empty());
+        let added = self
+            .stretches
+            .iter()
+            .filter(|s| !s.exact && s.source.is_empty());
         added.map(|s| s.shown.clone())
     }
 
@@ -47,7 +50,11 @@ impl Map {
                 last.shown.end = shown.end;
                 last.source.end = source.end;
             }
-            _ => self.stretches.push(Stretch { shown, source, exact }),
+            _ => self.stretches.push(Stretch {
+                shown,
+                source,
+                exact,
+            }),
         }
     }
 
@@ -74,7 +81,11 @@ impl Map {
     fn shown(&self, at: usize) -> Option<usize> {
         let holds = |s: &&Stretch| s.source.start <= at && at <= s.source.end;
         let stretch = self.stretches.iter().find(holds)?;
-        let offset = if stretch.exact { at - stretch.source.start } else { 0 };
+        let offset = if stretch.exact {
+            at - stretch.source.start
+        } else {
+            0
+        };
         Some(stretch.shown.start + offset)
     }
 
@@ -154,7 +165,11 @@ fn code_lines(shown: &str, raw: &str) -> Option<Vec<(Range<usize>, bool)>> {
         let marks = words.len() - words.trim_start_matches([' ', '\t', '>']).len();
         let (skip, after) = (0..=if n > 0 { marks } else { 0 }).find_map(|skip| {
             let after = rest.strip_prefix(&words[skip..])?;
-            let after = if broken { after.strip_prefix(' ')? } else { after };
+            let after = if broken {
+                after.strip_prefix(' ')?
+            } else {
+                after
+            };
             (broken || after.is_empty()).then_some((skip, after))
         })?;
         parts.push((at + skip..at + words.len(), true));
@@ -242,7 +257,9 @@ enum Kind {
     /// One drawn row and its own source bytes.
     Row(Range<usize>, Look),
     /// A list item's mark. With `stop`, the caret can stand at it.
-    Mark { stop: bool },
+    Mark {
+        stop: bool,
+    },
     Words(TextLayout, SharedString, Rc<Map>),
 }
 
@@ -299,7 +316,12 @@ pub(super) struct Recorder {
 impl Recorder {
     fn push(&self, bounds: Bounds<Pixels>, range: Range<usize>, kind: Kind) {
         let block = self.block;
-        self.presses.hits.borrow_mut().push(Hit { block, bounds, range, kind });
+        self.presses.hits.borrow_mut().push(Hit {
+            block,
+            bounds,
+            range,
+            kind,
+        });
     }
 
     pub fn editable(&self, hit: Editable) {
@@ -356,7 +378,11 @@ fn word_rows(
                 }
             }
         }
-        DrawnRow { top: line.top, bottom: line.bottom(), stops }
+        DrawnRow {
+            top: line.top,
+            bottom: line.bottom(),
+            stops,
+        }
     })
 }
 
@@ -434,12 +460,17 @@ impl Presses {
     }
 
     pub fn settled(&self) -> bool {
-        self.placement.borrow().as_ref().is_none_or(|placement| placement.settled)
+        self.placement
+            .borrow()
+            .as_ref()
+            .is_none_or(|placement| placement.settled)
     }
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         let placement = self.placement.borrow();
-        placement.as_ref().map(|placement| (placement.top, placement.bottom))
+        placement
+            .as_ref()
+            .map(|placement| (placement.top, placement.bottom))
     }
 
     fn rows(&self, hit: &Hit) -> Vec<DrawnRow> {
@@ -451,7 +482,12 @@ impl Presses {
                 return word_rows(layout, text, map, &hit.range).collect();
             }
             Kind::Row(row, _) => {
-                for cell in self.editable.borrow().iter().filter(|cell| cell.line == row.start) {
+                for cell in self
+                    .editable
+                    .borrow()
+                    .iter()
+                    .filter(|cell| cell.line == row.start)
+                {
                     if cell.words.is_empty() {
                         stops.push((cell.start, cell.bounds.left() + XS));
                     } else {
@@ -470,7 +506,11 @@ impl Presses {
 
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
         let past = |row: &DrawnRow| {
-            f32::from(if down { row.top - edge } else { edge - row.bottom })
+            f32::from(if down {
+                row.top - edge
+            } else {
+                edge - row.bottom
+            })
         };
         let open = |hit: &Hit| {
             !skip.is_empty() && skip.start <= hit.range.start && hit.range.end <= skip.end
@@ -499,7 +539,12 @@ impl Presses {
 
     pub fn source_at(&self, position: Point<Pixels>) -> Pressed {
         let control = self.control.replace(false);
-        if self.ignored.borrow().iter().any(|bounds| bounds.contains(&position)) {
+        if self
+            .ignored
+            .borrow()
+            .iter()
+            .any(|bounds| bounds.contains(&position))
+        {
             return Pressed::Field;
         }
         if control {
@@ -549,7 +594,12 @@ impl Presses {
             (source.as_bytes().get(last) == Some(&b'\n')).then_some(last)
         };
         let mut boxes = Vec::new();
-        for hit in self.hits.borrow().iter().filter(|hit| meets(hit.range.clone())) {
+        for hit in self
+            .hits
+            .borrow()
+            .iter()
+            .filter(|hit| meets(hit.range.clone()))
+        {
             match &hit.kind {
                 Kind::Words(layout, _, map) => {
                     let span = map.shown_span(range);
@@ -558,7 +608,8 @@ impl Presses {
                         let end = map.at(line.bytes.end, true).unwrap_or(hit.range.start);
                         let rest = end.clamp(hit.range.start, hit.range.end)..hit.range.end;
                         let ends = source.get(rest.clone()).and_then(|rest| rest.find('\n'));
-                        if !line.wraps && ends.is_some_and(|at| range.contains(&(rest.start + at))) {
+                        if !line.wraps && ends.is_some_and(|at| range.contains(&(rest.start + at)))
+                        {
                             let end = line.x(line.bytes.end);
                             let left = tint.map_or(end, |tint| tint.left());
                             let size = size(end + space - left, line.height);
@@ -601,12 +652,20 @@ impl Presses {
             found.partition_point(|found| found.block < block)
                 ..found.partition_point(|found| found.block <= block)
         };
-        for hit in self.hits.borrow().iter().filter(|hit| hit.bounds.intersects(&clip)) {
+        for hit in self
+            .hits
+            .borrow()
+            .iter()
+            .filter(|hit| hit.bounds.intersects(&clip))
+        {
             for at in of_block(hit.block) {
                 match (&found[at].place, &hit.kind) {
                     (Place::Words(shown), Kind::Words(layout, ..)) => {
                         let lines = Line::of(layout);
-                        lines.iter().filter_map(|line| line.part(shown)).for_each(|b| each(at, b));
+                        lines
+                            .iter()
+                            .filter_map(|line| line.part(shown))
+                            .for_each(|b| each(at, b));
                     }
                     (Place::Whole, Kind::Row(..)) => each(at, hit.bounds),
                     _ => {}
@@ -614,7 +673,10 @@ impl Presses {
             }
         }
         for ((block, row, position), bounds) in self.cells.borrow().iter() {
-            let place = Place::Cell { row: *row, position: *position };
+            let place = Place::Cell {
+                row: *row,
+                position: *position,
+            };
             for at in of_block(*block).filter(|at| found[*at].place == place) {
                 each(at, *bounds);
             }
@@ -630,24 +692,46 @@ impl Presses {
     ) {
         let note = &draw.doc.source;
         for hit in self.hits.borrow().iter() {
-            let Kind::Words(layout, text, map) = &hit.kind else { continue };
-            let Block::Paragraph(paragraph) = &draw.blocks[hit.block] else { continue };
+            let Kind::Words(layout, text, map) = &hit.kind else {
+                continue;
+            };
+            let Block::Paragraph(paragraph) = &draw.blocks[hit.block] else {
+                continue;
+            };
             let looks = &paragraph.words.looks;
             let skip = |word: &Range<usize>| {
                 let at = looks.partition_point(|(range, _)| range.end <= word.start);
                 spelling::skipped(&map.skip_spelling, word)
-                    || looks.get(at).is_some_and(|(_, look)| look.icon || look.role == Type::Mono)
+                    || looks
+                        .get(at)
+                        .is_some_and(|(_, look)| look.icon || look.role == Type::Mono)
             };
-            misspelled(layout, text, hit.bounds, skip, window, cx, |word, bounds, window| {
-                marks.draw(bounds, exact_source(map, text, word, note), None, window);
-            });
+            misspelled(
+                layout,
+                text,
+                hit.bounds,
+                skip,
+                window,
+                cx,
+                |word, bounds, window| {
+                    marks.draw(bounds, exact_source(map, text, word, note), None, window);
+                },
+            );
         }
         for hit in self.editable.borrow().iter() {
             let skip = |word: &Range<usize>| spelling::skipped(&hit.map.skip_spelling, word);
-            misspelled(&hit.layout, &hit.words, hit.visible, skip, window, cx, |word, b, window| {
-                let source = exact_source(&hit.map, &hit.words, word, note);
-                marks.draw(b, source, Some(hit.cell), window);
-            });
+            misspelled(
+                &hit.layout,
+                &hit.words,
+                hit.visible,
+                skip,
+                window,
+                cx,
+                |word, b, window| {
+                    let source = exact_source(&hit.map, &hit.words, word, note);
+                    marks.draw(b, source, Some(hit.cell), window);
+                },
+            );
         }
     }
 }
@@ -662,13 +746,17 @@ pub(super) fn misspelled(
     cx: &mut App,
     mut draw: impl FnMut(Range<usize>, Bounds<Pixels>, &mut Window),
 ) {
-    let clip = clip.intersect(&window.content_mask().bounds).intersect(&layout.bounds());
+    let clip = clip
+        .intersect(&window.content_mask().bounds)
+        .intersect(&layout.bounds());
     if clip.is_empty() {
         return;
     }
     let mut lines = Line::of(layout);
     lines.retain(|line| line.top < clip.bottom() && line.bottom() > clip.top());
-    let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return };
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return;
+    };
     let words = spelling::check(text, first.bytes.start..last.bytes.end, skip, window, cx);
     for word in words {
         for part in lines.iter().filter_map(|line| line.part(&word)) {
@@ -679,7 +767,9 @@ pub(super) fn misspelled(
 
 /// `element` as a control: a left press on it gives no source byte.
 pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Presses>>) -> E {
-    let Some(presses) = presses.cloned() else { return element };
+    let Some(presses) = presses.cloned() else {
+        return element;
+    };
     element.capture_any_mouse_down(move |event, _, _| {
         if event.button == gpui::MouseButton::Left {
             presses.control.set(true);

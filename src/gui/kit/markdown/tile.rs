@@ -30,7 +30,10 @@ impl TileProse {
         let lines = lines(prefix, "", &Default::default()).into_iter();
         let mut column = kit::v_flex().w_full().gap(XS);
         for line in lines.take((height / Type::Prose.line_px()).ceil() as usize) {
-            let label = line.label.map(|label| format!("{label} · ")).unwrap_or_default();
+            let label = line
+                .label
+                .map(|label| format!("{label} · "))
+                .unwrap_or_default();
             let heading = line.kind == Kind::Heading;
             let role = if heading { Type::Strong } else { Type::Prose };
             let body = kit::text(role, colors().text, label + &line.text).flex_none();

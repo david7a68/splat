@@ -26,7 +26,11 @@ impl Line {
     fn append(&self, range: Range<usize>, to: &mut String) {
         let kept = |at: &usize| !self.added.iter().any(|added| added.contains(at));
         let chars = self.text[range.clone()].char_indices();
-        to.extend(chars.filter(|(at, _)| kept(&(range.start + at))).map(|(_, c)| c));
+        to.extend(
+            chars
+                .filter(|(at, _)| kept(&(range.start + at)))
+                .map(|(_, c)| c),
+        );
     }
 }
 
@@ -41,18 +45,30 @@ pub(super) struct Document {
 
 impl Document {
     pub(super) fn new(blocks: &[Block], rows: &[Row], source: SharedString) -> Self {
-        let mut document = Self { source, ..Self::default() };
+        let mut document = Self {
+            source,
+            ..Self::default()
+        };
         for (at, block) in blocks.iter().enumerate() {
             let lines = &mut document.lines;
             document.starts.push(lines.len());
             let row = super::rows::row_of(rows, at);
             let mut push = |column: usize, text: String, added| {
                 let before = if column == 0 { '\n' } else { '\t' };
-                lines.push(Line { row, text: text.into(), before, added });
+                lines.push(Line {
+                    row,
+                    text: text.into(),
+                    before,
+                    added,
+                });
             };
             match block {
                 Block::Paragraph(p) => {
-                    push(0, p.words.text.clone(), p.words.source.additions().collect());
+                    push(
+                        0,
+                        p.words.text.clone(),
+                        p.words.source.additions().collect(),
+                    );
                 }
                 Block::Section { title, .. } => push(0, title.clone(), Vec::new()),
                 Block::Fields(rows) => {
@@ -183,7 +199,9 @@ impl Press {
     /// Whether the press still stands on the words this frame drew. A link index or an image
     /// can change the drawn words of the same source: a click stands, a selection does not.
     fn refresh(&mut self, readers: &[Reader], clicked: bool) -> bool {
-        let Some(reader) = self.reader(readers) else { return false };
+        let Some(reader) = self.reader(readers) else {
+            return false;
+        };
         if self.parts != reader.parts {
             let sources = |parts: &[Part]| -> Vec<_> {
                 parts.iter().map(|part| part.doc.source.clone()).collect()
@@ -209,15 +227,25 @@ impl Press {
             let Part { doc, lines, hidden } = &self.parts[part];
             for line in lines.clone() {
                 let words = &doc.lines[line];
-                let start = Place { part, line, byte: 0 };
-                let end = Place { byte: words.text.len(), ..start };
+                let start = Place {
+                    part,
+                    line,
+                    byte: 0,
+                };
+                let end = Place {
+                    byte: words.text.len(),
+                    ..start
+                };
                 if end < range.start || start > range.end || hidden.holds(words.row) {
                     continue;
                 }
                 if start > range.start {
                     copied.push(words.before);
                 }
-                words.append(start.max(range.start).byte..end.min(range.end).byte, &mut copied);
+                words.append(
+                    start.max(range.start).byte..end.min(range.end).byte,
+                    &mut copied,
+                );
             }
         }
         (!copied.is_empty()).then_some(copied)
@@ -230,7 +258,10 @@ impl State {
         let mut fields = self.fields.iter().rev();
         let field = fields.find(|(bounds, _)| bounds.contains(&at));
         let readers = &self.readers[field.map_or(0, |(_, first)| *first)..];
-        readers.iter().rev().find(|reader| reader.bounds.contains(&at))
+        readers
+            .iter()
+            .rev()
+            .find(|reader| reader.bounds.contains(&at))
     }
 
     /// The reader of an entry that is open, or a new one.
@@ -242,7 +273,12 @@ impl State {
     }
 
     fn begin(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
-        self.readers.push(Reader { owner, parts: Vec::new(), hits: Vec::new(), bounds });
+        self.readers.push(Reader {
+            owner,
+            parts: Vec::new(),
+            hits: Vec::new(),
+            bounds,
+        });
         self.readers.len() - 1
     }
 
@@ -270,24 +306,32 @@ impl State {
                 true => Pressed(press),
                 false => Cancelled,
             },
-            (Dragging(mut press, head), Event::Frame) => match press.refresh(&self.readers, false) {
-                true => Dragging(press, head),
-                false => Cancelled,
-            },
-            (Selected(mut press, head), Event::Frame) => match press.refresh(&self.readers, false) {
-                true => Selected(press, head),
-                false => Idle,
-            },
+            (Dragging(mut press, head), Event::Frame) => {
+                match press.refresh(&self.readers, false) {
+                    true => Dragging(press, head),
+                    false => Cancelled,
+                }
+            }
+            (Selected(mut press, head), Event::Frame) => {
+                match press.refresh(&self.readers, false) {
+                    true => Selected(press, head),
+                    false => Idle,
+                }
+            }
             (Pressed(press), Event::Move(at)) if draw::still(press.origin, at) => Pressed(press),
             (Pressed(press), Event::Up(at)) if draw::still(press.origin, at) => Idle,
             (Pressed(press) | Dragging(press, _), Event::Move(at)) => {
-                let head = press.reader(&self.readers).and_then(|reader| reader.near(at));
+                let head = press
+                    .reader(&self.readers)
+                    .and_then(|reader| reader.near(at));
                 let head = head.map(|hit| hit.at(at));
                 Dragging(press, head)
             }
             (Pressed(press) | Dragging(press, _), Event::Up(at)) => {
                 stop = true;
-                let head = press.reader(&self.readers).and_then(|reader| reader.near(at));
+                let head = press
+                    .reader(&self.readers)
+                    .and_then(|reader| reader.near(at));
                 match (press.anchor, head.map(|hit| hit.at(at))) {
                     (Some(anchor), Some(head)) if anchor != head => Selected(press, head),
                     _ => Idle,
@@ -323,7 +367,9 @@ pub(crate) fn field() -> impl IntoElement {
     kit::on_paint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
-            state.fields.push((seen(bounds, window), state.readers.len()));
+            state
+                .fields
+                .push((seen(bounds, window), state.readers.len()));
         }
     })
 }
@@ -362,14 +408,20 @@ pub(super) fn document(
 ) -> impl IntoElement {
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
-        let Some(doc) = doc else { return state.stack.push(Scope::Editor) };
+        let Some(doc) = doc else {
+            return state.stack.push(Scope::Editor);
+        };
         let owner = (ElementId::View(id), file, entry);
         let reader = state.reader(owner, seen(bounds, window));
         let parts = &mut state.readers[reader].parts;
         let lines = doc.starts[blocks.start]..doc.starts[blocks.end];
         parts.push(Part { doc, lines, hidden });
         let part = parts.len() - 1;
-        state.stack.push(Scope::Markdown { reader, part, next: None });
+        state.stack.push(Scope::Markdown {
+            reader,
+            part,
+            next: None,
+        });
     })
 }
 
@@ -401,7 +453,12 @@ pub(crate) struct Label {
 pub(crate) fn label(words: impl Into<SharedString>) -> Label {
     let words = words.into();
     let text = StyledText::new(words.clone());
-    Label { words, text, position: None, spelling: None }
+    Label {
+        words,
+        text,
+        position: None,
+        spelling: None,
+    }
 }
 
 pub(super) fn cell(
@@ -411,7 +468,12 @@ pub(super) fn cell(
     index: usize,
     spelling: Option<Vec<Range<usize>>>,
 ) -> Label {
-    Label { words, text, position: Some((block, index)), spelling }
+    Label {
+        words,
+        text,
+        position: Some((block, index)),
+        spelling,
+    }
 }
 
 impl Label {
@@ -424,16 +486,31 @@ impl Label {
                 let words = SharedString::from(layout.text());
                 let spaces = words.match_indices('\u{200a}');
                 let added = spaces.map(|(at, space)| at..at + space.len()).collect();
-                let line = Line { row: 0, text: words.clone(), before: '\n', added };
+                let line = Line {
+                    row: 0,
+                    text: words.clone(),
+                    before: '\n',
+                    added,
+                };
                 let source = words.clone();
-                let doc = Rc::new(Document { starts: vec![0, 1], lines: vec![line], source });
+                let doc = Rc::new(Document {
+                    starts: vec![0, 1],
+                    lines: vec![line],
+                    source,
+                });
                 let parts = &mut state.readers[*reader].parts;
-                parts.push(Part { doc, lines: 0..1, hidden: Hidden::default() });
+                parts.push(Part {
+                    doc,
+                    lines: 0..1,
+                    hidden: Hidden::default(),
+                });
                 (*reader, parts.len() - 1, 0, words)
             }
             Some(Scope::Markdown { reader, part, next }) => {
                 let doc = &state.readers[*reader].parts[*part].doc;
-                let Some((block, index)) = self.position.or(*next) else { return };
+                let Some((block, index)) = self.position.or(*next) else {
+                    return;
+                };
                 let (line, end) = (doc.starts[block] + index, doc.starts[block + 1]);
                 if line >= end || doc.lines[line].text.len() != self.words.len() {
                     return;
@@ -447,17 +524,21 @@ impl Label {
         };
         let seen = seen(layout.bounds(), window);
         if !seen.is_empty() {
-            let (start, layout) = (Place { part, line, byte: 0 }, layout.clone());
-            state.readers[reader].hits.push(Hit { start, layout, words, seen });
+            let (start, layout) = (
+                Place {
+                    part,
+                    line,
+                    byte: 0,
+                },
+                layout.clone(),
+            );
+            state.readers[reader].hits.push(Hit {
+                start,
+                layout,
+                words,
+                seen,
+            });
         }
-    }
-}
-
-impl IntoElement for Label {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -492,7 +573,8 @@ impl Element for Label {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.text.prepaint(id, inspector, bounds, layout, window, cx);
+        self.text
+            .prepaint(id, inspector, bounds, layout, window, cx);
     }
 
     fn paint(
@@ -513,11 +595,20 @@ impl Element for Label {
         }
         if let Some(skip) = &self.spelling {
             let skip = |word: &Range<usize>| spelling::skipped(skip, word);
-            source::misspelled(text, &self.words, bounds, skip, window, cx, |_, bounds, window| {
-                spelling::underline(bounds, window);
-            });
+            source::misspelled(
+                text,
+                &self.words,
+                bounds,
+                skip,
+                window,
+                cx,
+                |_, bounds, window| {
+                    spelling::underline(bounds, window);
+                },
+            );
         }
-        self.text.paint(id, inspector, bounds, layout, prepaint, window, cx);
+        self.text
+            .paint(id, inspector, bounds, layout, prepaint, window, cx);
     }
 }
 
@@ -546,13 +637,18 @@ fn paint(state: &State, window: &mut Window) {
         return;
     };
     for hit in &reader.hits {
-        let end = Place { byte: hit.words.len(), ..hit.start };
+        let end = Place {
+            byte: hit.words.len(),
+            ..hit.start
+        };
         let (from, to) = (range.start.max(hit.start), range.end.min(end));
         if from >= to {
             continue;
         }
         for line in Drawn::of(&hit.layout) {
-            let part = line.part(&(from.byte..to.byte)).map(|part| part.intersect(&hit.seen));
+            let part = line
+                .part(&(from.byte..to.byte))
+                .map(|part| part.intersect(&hit.seen));
             if let Some(part) = part.filter(|part| !part.is_empty()) {
                 window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
             }
@@ -571,7 +667,11 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
                 return;
             }
             let own = event.button == MouseButton::Left && !undo_key::layer_open(window, cx);
-            let event = if own { Event::Down(event.position) } else { Event::Cancel };
+            let event = if own {
+                Event::Down(event.position)
+            } else {
+                Event::Cancel
+            };
             state(window, cx).step(event);
         });
         window.on_mouse_event(|_: &MouseExitEvent, phase, window, cx| {

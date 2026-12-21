@@ -50,7 +50,9 @@ impl Pending {
     fn active(&mut self, document: Option<Uuid>) -> Option<&mut Jump> {
         let over = |jump: &Jump| matches!(jump.state, State::Landed | State::Missed);
         let jump = self.jump.as_mut().filter(|jump| !over(jump))?;
-        document.is_none_or(|document| document == jump.document).then_some(jump)
+        document
+            .is_none_or(|document| document == jump.document)
+            .then_some(jump)
     }
 }
 
@@ -61,12 +63,19 @@ pub struct Landing(Rc<RefCell<Pending>>);
 impl Landing {
     fn ask(&self, document: Uuid, want: Target, column: &ScrollHandle) {
         let (column, state) = (column.clone(), State::Asked);
-        self.0.borrow_mut().jump = Some(Jump { document, want, column, state });
+        self.0.borrow_mut().jump = Some(Jump {
+            document,
+            want,
+            column,
+            state,
+        });
     }
 
     pub(super) fn wanted(&self, document: Option<Uuid>) -> Option<Target> {
         let mut pending = self.0.borrow_mut();
-        pending.active(Some(document?)).map(|jump| jump.want.clone())
+        pending
+            .active(Some(document?))
+            .map(|jump| jump.want.clone())
     }
 
     pub(crate) fn wants(&self, document: Option<Uuid>, heading: &str) -> bool {
@@ -121,7 +130,9 @@ impl Landing {
         }
         let mut pending = self.0.borrow_mut();
         pending.frame.found = true;
-        let Some(jump) = pending.active(document) else { return };
+        let Some(jump) = pending.active(document) else {
+            return;
+        };
         let offset = jump.column.offset();
         let to = offset.y - (top - jump.column.bounds().top());
         let to = to.clamp(-jump.column.max_offset().y, px(0.0));
@@ -129,7 +140,11 @@ impl Landing {
             jump.column.set_offset(point(offset.x, to));
             refresh_next_frame(window);
         }
-        jump.state = if settled { State::Landed } else { State::Waiting(to) };
+        jump.state = if settled {
+            State::Landed
+        } else {
+            State::Waiting(to)
+        };
         drop(pending);
         if settled && matches!(want, Target::Excerpt(_)) {
             let marked = Rc::downgrade(&self.0);
@@ -154,7 +169,9 @@ impl Landing {
         window.defer(cx, move |window, _| {
             let mut pending = landing.0.borrow_mut();
             let frame = std::mem::take(&mut pending.frame);
-            if frame.painted && !frame.incomplete && !frame.found
+            if frame.painted
+                && !frame.incomplete
+                && !frame.found
                 && let Some(jump) = pending.active(None)
             {
                 jump.state = State::Missed;
@@ -178,9 +195,12 @@ impl Excerpt {
     pub(super) fn show(&self, reader: super::Markdown) -> super::Markdown {
         let pending = self.0.0.borrow();
         match &pending.jump {
-            Some(Jump { document, want: Target::Excerpt(bytes), state, .. })
-                if reader.note() == Some(*document) && !matches!(state, State::Missed) =>
-            {
+            Some(Jump {
+                document,
+                want: Target::Excerpt(bytes),
+                state,
+                ..
+            }) if reader.note() == Some(*document) && !matches!(state, State::Missed) => {
                 reader.lands(&self.0).selection(Some(bytes.clone()))
             }
             _ => reader,
@@ -197,7 +217,11 @@ pub struct PaneJump<S> {
 
 impl<S> Default for PaneJump<S> {
     fn default() -> Self {
-        Self { shown: None, landing: Landing::default(), missed: false }
+        Self {
+            shown: None,
+            landing: Landing::default(),
+            missed: false,
+        }
     }
 }
 

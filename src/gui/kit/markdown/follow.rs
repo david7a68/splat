@@ -10,7 +10,11 @@ fn roll_source(doc: &Markdown) -> RollSource {
     if let Some((source, _)) = &doc.roll_source {
         return source.clone();
     }
-    let stem = || std::path::Path::new(doc.file.as_ref()?.path()).file_stem()?.to_str();
+    let stem = || {
+        std::path::Path::new(doc.file.as_ref()?.path())
+            .file_stem()?
+            .to_str()
+    };
     let name = doc.entry.as_ref().map(|name| name.as_ref());
     let name = name.or_else(stem).unwrap_or("Note");
     match &doc.file {

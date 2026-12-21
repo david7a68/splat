@@ -34,7 +34,12 @@ pub(super) fn events<'a>(
     inputs: &Inputs<'_>,
     comments: &[Range<usize>],
 ) -> (Vec<Read<'a>>, Vec<Range<usize>>) {
-    let mut read = Events { note, inputs, comments, out: Vec::new() };
+    let mut read = Events {
+        note,
+        inputs,
+        comments,
+        out: Vec::new(),
+    };
     let mut destinations = Vec::new();
     let mut wiki: Option<(Range<usize>, Wiki)> = None;
     // Where the closing bracket of a captioned figure is.
@@ -62,12 +67,22 @@ pub(super) fn events<'a>(
                 link_type: LinkType::WikiLink { has_pothole },
                 dest_url,
                 ..
-            }) => wiki = Some((range.clone(), read.wiki(range, &dest_url, false, has_pothole))),
+            }) => {
+                wiki = Some((
+                    range.clone(),
+                    read.wiki(range, &dest_url, false, has_pothole),
+                ))
+            }
             Event::Start(Tag::Image {
                 link_type: LinkType::WikiLink { has_pothole },
                 dest_url,
                 ..
-            }) => wiki = Some((range.clone(), read.wiki(range, &dest_url, true, has_pothole))),
+            }) => {
+                wiki = Some((
+                    range.clone(),
+                    read.wiki(range, &dest_url, true, has_pothole),
+                ))
+            }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let url = read.destination(dest_url);
                 if read.figure(&range, &url) {
@@ -77,7 +92,10 @@ pub(super) fn events<'a>(
             }
             Event::Text(text) if bracket == Some(range.start) && text.starts_with(')') => {
                 bracket = None;
-                read.push(Event::Text(text[1..].to_owned().into()), range.start + 1..range.end);
+                read.push(
+                    Event::Text(text[1..].to_owned().into()),
+                    range.start + 1..range.end,
+                );
             }
             event => read.push(event, range),
         }
@@ -87,13 +105,18 @@ pub(super) fn events<'a>(
 
 impl<'a> Events<'a, '_> {
     fn text(&mut self, range: Range<usize>) {
-        self.push(Event::Text(CowStr::Borrowed(&self.note[range.clone()])), range);
+        self.push(
+            Event::Text(CowStr::Borrowed(&self.note[range.clone()])),
+            range,
+        );
     }
 
     /// Add an event without the parts of it in a comment. A line that keeps its place shows a
     /// mark where the comment starts.
     fn push(&mut self, event: Event<'a>, range: Range<usize>) {
-        let first = self.comments.partition_point(|comment| comment.end <= range.start);
+        let first = self
+            .comments
+            .partition_point(|comment| comment.end <= range.start);
         let touching = |comment: &&Range<usize>| {
             comment.start < range.end || (range.is_empty() && comment.start <= range.start)
         };
@@ -101,7 +124,8 @@ impl<'a> Events<'a, '_> {
         if touching.is_empty() {
             return self.out.push((event, range));
         }
-        let holds = |comment: &&Range<usize>| comment.start <= range.start && range.end <= comment.end;
+        let holds =
+            |comment: &&Range<usize>| comment.start <= range.start && range.end <= comment.end;
         let (whole, written) = (touching.iter().any(holds), self.inputs.source.written());
         match event {
             Event::Text(_) => {
@@ -127,7 +151,10 @@ impl<'a> Events<'a, '_> {
     }
 
     fn piece(&self, range: Range<usize>) -> Read<'a> {
-        (Event::Text(CowStr::Borrowed(&self.note[range.clone()])), range)
+        (
+            Event::Text(CowStr::Borrowed(&self.note[range.clone()])),
+            range,
+        )
     }
 
     fn link(&mut self, range: &Range<usize>, url: CowStr<'a>) {
@@ -141,7 +168,9 @@ impl<'a> Events<'a, '_> {
     }
 
     fn destination(&self, url: CowStr<'a>) -> CowStr<'a> {
-        let Some(index) = self.inputs.index else { return url };
+        let Some(index) = self.inputs.index else {
+            return url;
+        };
         let note = relative_note(&url, index, self.inputs.from).map(CowStr::from);
         let url = note.unwrap_or(url);
         let missing = match index.reader_destination(&url, self.inputs.from) {
@@ -176,7 +205,10 @@ impl<'a> Events<'a, '_> {
                 if embed {
                     return Wiki::Label;
                 }
-                self.link(&range, format!("{NOTE_LINK}{}", WikiLink::target(target)).into());
+                self.link(
+                    &range,
+                    format!("{NOTE_LINK}{}", WikiLink::target(target)).into(),
+                );
                 Wiki::Link
             }
             None => {
@@ -193,7 +225,9 @@ impl<'a> Events<'a, '_> {
                 if pothole {
                     return Wiki::Link;
                 }
-                let at = self.note[range.clone()].rfind(&words).filter(|_| !words.is_empty());
+                let at = self.note[range.clone()]
+                    .rfind(&words)
+                    .filter(|_| !words.is_empty());
                 let own = at.map(|at| range.start + at..range.start + at + words.len());
                 self.push(Event::Text(words.into()), own.unwrap_or(range));
                 Wiki::Named
@@ -216,13 +250,17 @@ pub(crate) fn relative_note(
 
 pub(super) fn commented(comments: &[Range<usize>], at: usize) -> bool {
     let next = comments.partition_point(|comment| comment.end <= at);
-    comments.get(next).is_some_and(|comment| comment.contains(&at))
+    comments
+        .get(next)
+        .is_some_and(|comment| comment.contains(&at))
 }
 
 /// The parts of `range` outside the comments.
 pub(super) fn outside(range: &Range<usize>, comments: &[Range<usize>]) -> Vec<Range<usize>> {
     let first = comments.partition_point(|comment| comment.end <= range.start);
-    let touching = comments[first..].iter().take_while(|comment| comment.start < range.end);
+    let touching = comments[first..]
+        .iter()
+        .take_while(|comment| comment.start < range.end);
     let mut at = range.start;
     let mut parts = Vec::new();
     for comment in touching {
@@ -278,10 +316,15 @@ pub(super) fn heading_folds(
                     close(above, at, range.start);
                 }
                 let level = *level;
-                open.push(Open { level, range: range.clone(), body: usize::MAX });
+                open.push(Open {
+                    level,
+                    range: range.clone(),
+                    body: usize::MAX,
+                });
             }
             Event::End(TagEnd::Heading(_)) => {
-                if let Some(heading) = open.last_mut().filter(|heading| heading.body == usize::MAX) {
+                if let Some(heading) = open.last_mut().filter(|heading| heading.body == usize::MAX)
+                {
                     heading.body = at + 1;
                 }
             }

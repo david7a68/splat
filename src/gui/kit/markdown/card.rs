@@ -15,7 +15,10 @@ pub(crate) struct CardHits(Vec<(TextLayout, Rc<Map>)>);
 
 impl CardHits {
     pub(crate) fn at(&self, point: Point<Pixels>) -> usize {
-        let hit = self.0.iter().find(|(layout, _)| layout.bounds().contains(&point));
+        let hit = self
+            .0
+            .iter()
+            .find(|(layout, _)| layout.bounds().contains(&point));
         hit.and_then(|(layout, map)| {
             let (byte, left) = Line::closest(layout, &layout.text(), point);
             map.at(byte, left)
@@ -74,14 +77,24 @@ pub(crate) fn card(
             break;
         }
         let (len, font, color) = (text.len(), role.font(), colors().text);
-        let run = TextRun { len, font, color, ..TextRun::default() };
+        let run = TextRun {
+            len,
+            font,
+            color,
+            ..TextRun::default()
+        };
         let count = kit::measure::lines(&text, role, &[run], width, window);
         room -= role.line_px() * count as f32 + XS;
         let last = rows.peek().is_none_or(|(next, ..)| room < next.line_px());
         if last && count <= fit && (rows.peek().is_some() || prefix.len() < words.len()) {
             text.push('…');
         }
-        let line = div().ty(role).text_color(color).flex_none().line_clamp(fit).text_ellipsis();
+        let line = div()
+            .ty(role)
+            .text_color(color)
+            .flex_none()
+            .line_clamp(fit)
+            .text_ellipsis();
         #[cfg(test)]
         let line = kit::shown_text(line, &text);
         let label = StyledText::new(text);

@@ -41,7 +41,7 @@ impl Input {
         Some(bounds.top())
     }
 
-    pub(super) fn tint(
+    pub(crate) fn tint(
         &self,
         found: &[Match],
         clip: Bounds<Pixels>,
@@ -56,7 +56,9 @@ impl Input {
         let source = |at| self.range.start + map.map_or(at, |map| map.source(at, true));
         let visible = source(lines.shown.start)..source(lines.shown.end);
         // A match can start above the clip and wrap into view.
-        let first = found.partition_point(|m| m.anchor < visible.start).saturating_sub(1);
+        let first = found
+            .partition_point(|m| m.anchor < visible.start)
+            .saturating_sub(1);
         let seen = found.iter().enumerate().skip(first);
         for (at, m) in seen.take_while(|(_, m)| m.anchor < visible.end) {
             if let Place::Source(range) = &m.place {
@@ -80,7 +82,9 @@ pub(crate) struct Match {
 impl Match {
     /// Cells on one row share an anchor. This tells their matches apart.
     pub(crate) fn start(&self) -> usize {
-        self.source.as_ref().map_or(self.anchor, |source| source.start)
+        self.source
+            .as_ref()
+            .map_or(self.anchor, |source| source.start)
     }
 }
 
@@ -89,7 +93,10 @@ impl Match {
 pub(crate) enum Place {
     /// Bytes of a paragraph's shown words.
     Words(Range<usize>),
-    Cell { row: usize, position: usize },
+    Cell {
+        row: usize,
+        position: usize,
+    },
     Whole,
     /// Bytes of the open block, which can hold marks between the words.
     Source(Range<usize>),
@@ -99,13 +106,24 @@ pub(crate) enum Place {
 fn searched(words: &Words, query: &Needle) -> Vec<Range<usize>> {
     let added: Vec<_> = words.source.additions().collect();
     let mut text = words.text.clone();
-    added.iter().rev().for_each(|added| text.replace_range(added.clone(), ""));
+    added
+        .iter()
+        .rev()
+        .for_each(|added| text.replace_range(added.clone(), ""));
     let shown = |at| {
-        let past = |at, added: &Range<usize>| if added.start <= at { at + added.len() } else { at };
+        let past = |at, added: &Range<usize>| {
+            if added.start <= at {
+                at + added.len()
+            } else {
+                at
+            }
+        };
         added.iter().fold(at, past)
     };
     let found = query.matches(&text, 0..text.len()).into_iter();
-    found.map(|found| shown(found.start)..shown(found.end - 1) + 1).collect()
+    found
+        .map(|found| shown(found.start)..shown(found.end - 1) + 1)
+        .collect()
 }
 
 /// The source of `shown`, when it holds the shown words byte for byte.
@@ -140,7 +158,9 @@ impl Shown<'_> {
             let exact = self.source.get(bytes.clone()) == Some(&text[visible]);
             (bytes.clone(), exact.then_some(bytes))
         });
-        found.filter(|(m, _)| m.start >= part.start && m.end <= part.end).collect()
+        found
+            .filter(|(m, _)| m.start >= part.start && m.end <= part.end)
+            .collect()
     }
 }
 
@@ -148,20 +168,28 @@ impl Shown<'_> {
 pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -> Vec<Match> {
     let mut found = Vec::new();
     let cell = shown.input.and_then(|input| input.cell);
-    let mut hole = shown.hole.clone().filter(|hole| {
-        cell.is_none() && hole.start < within.end && within.start < hole.end
-    });
+    let mut hole = shown
+        .hole
+        .clone()
+        .filter(|hole| cell.is_none() && hole.start < within.end && within.start < hole.end);
     let covered = hole.clone().unwrap_or(0..0);
     let inside = |at: usize| within.start <= at && at < within.end.max(within.start + 1);
     let count = |words: &str| query.matches(words, 0..words.len()).len();
     let input_matches = |found: &mut Vec<Match>, block, hole: Range<usize>| {
         for (range, source) in shown.in_input(&hole, &within, query) {
             let anchor = range.start;
-            found.push(Match { block, place: Place::Source(range), anchor, source });
+            found.push(Match {
+                block,
+                place: Place::Source(range),
+                anchor,
+                source,
+            });
         }
     };
     for (at, block) in shown.blocks.iter().enumerate() {
-        let Some(source) = &shown.sources[at] else { continue };
+        let Some(source) = &shown.sources[at] else {
+            continue;
+        };
         let range = &source.range;
         let end = range.end.max(range.start + 1);
         // The open block's matches go where its first block would be drawn.
@@ -180,12 +208,22 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
                     let place = Place::Words(bytes);
-                    found.push(Match { block: at, place, anchor, source });
+                    found.push(Match {
+                        block: at,
+                        place,
+                        anchor,
+                        source,
+                    });
                 }
                 continue;
             }
             Block::Table(table) => {
-                for (row, start) in source.rows.iter().enumerate().filter(|(_, at)| inside(**at)) {
+                for (row, start) in source
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, at)| inside(**at))
+                {
                     for position in 0..table.columns {
                         let place = Place::Cell { row, position };
                         let open = cell.is_some_and(|cell| {
@@ -194,11 +232,18 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         if let Some(input) = shown.input.filter(|_| open) {
                             for (bytes, source) in shown.in_input(&input.range, &within, query) {
                                 let (place, anchor) = (place.clone(), bytes.start);
-                                found.push(Match { block: at, place, anchor, source });
+                                found.push(Match {
+                                    block: at,
+                                    place,
+                                    anchor,
+                                    source,
+                                });
                             }
                             continue;
                         }
-                        let Some(cell) = table.cell(row, position) else { continue };
+                        let Some(cell) = table.cell(row, position) else {
+                            continue;
+                        };
                         let text = &cell.words.text;
                         for bytes in query.matches(text, 0..text.len()) {
                             found.push(Match {
@@ -212,9 +257,11 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                 }
                 continue;
             }
-            Block::Fields(rows) => {
-                rows.iter().flat_map(|row| super::draw::field_row(row)).map(|c| count(&c)).sum()
-            }
+            Block::Fields(rows) => rows
+                .iter()
+                .flat_map(|row| super::draw::field_row(row))
+                .map(|c| count(&c))
+                .sum(),
             Block::Section { title, .. } => count(title),
             _ => 0,
         };

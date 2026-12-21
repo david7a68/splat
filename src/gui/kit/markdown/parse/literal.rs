@@ -9,9 +9,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 fn words(text: &str, runs: &Runs, span: Range<usize>, ty: Type, line: gpui::Pixels) -> Words {
-    let mut words = Words { line, ..Words::default() };
+    let mut words = Words {
+        line,
+        ..Words::default()
+    };
     let first = runs.partition_point(|(range, _)| range.end <= span.start);
-    for (range, look) in runs[first..].iter().take_while(|(range, _)| range.start < span.end) {
+    for (range, look) in runs[first..]
+        .iter()
+        .take_while(|(range, _)| range.start < span.end)
+    {
         let part = range.start.max(span.start)..range.end.min(span.end);
         if skip_spelling(*look) {
             Rc::make_mut(&mut words.source).skip(part.len());

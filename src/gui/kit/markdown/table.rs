@@ -83,7 +83,12 @@ pub(crate) fn cell_menu(
         true => (columns == 1).then_some("Keep at least one column."),
     };
     let delete = |label, delete| item(label, |_, how| Action::Delete(how), Insert::Above, delete);
-    let source = item("Edit table as source", |_, _| Action::Source, Insert::Above, Delete::Row);
+    let source = item(
+        "Edit table as source",
+        |_, _| Action::Source,
+        Insert::Above,
+        Delete::Row,
+    );
     layer
         .item(delete("Delete row", Delete::Row).rule_before().blocked(row))
         .item(delete("Delete column", Delete::Column).blocked(column))
@@ -126,11 +131,17 @@ fn plus(
         (false, true) => "+↓",
         (false, false) => "+→",
     };
-    let shown = whole && editor.active.is_some_and(|active| active.table == cell.table);
+    let shown = whole
+        && editor
+            .active
+            .is_some_and(|active| active.table == cell.table);
     let group = if whole { TABLE_GROUP } else { CELL_GROUP };
     let (act, preview) = (editor.act.clone(), preview.clone());
     let button = div()
-        .id(SharedString::from(format!("{:?}-{cell:?}-{how:?}-{whole}", editor.owner)))
+        .id(SharedString::from(format!(
+            "{:?}-{cell:?}-{how:?}-{whole}",
+            editor.owner
+        )))
         .flex()
         .flex_none()
         .items_center()
@@ -142,7 +153,11 @@ fn plus(
         .rounded(RADIUS_CONTROL)
         .role(gpui::Role::Button)
         .aria_label(name.clone())
-        .when(!shown, |button| button.invisible().group_hover(group, |style| style.visible()))
+        .when(!shown, |button| {
+            button
+                .invisible()
+                .group_hover(group, |style| style.visible())
+        })
         .when_some(strip, |button, bar| {
             let button = button.bg(c.selected).absolute();
             if down {
@@ -183,16 +198,27 @@ pub(super) struct Laid {
 }
 
 fn role(row: usize) -> Type {
-    if row == 0 { Type::StatLabel } else { Type::Stat }
+    if row == 0 {
+        Type::StatLabel
+    } else {
+        Type::Stat
+    }
 }
 
 fn cell_runs(cell: Option<&Words>, row: usize) -> Vec<TextRun> {
-    let Some(Words { words, .. }) = cell else { return Vec::new() };
+    let Some(Words { words, .. }) = cell else {
+        return Vec::new();
+    };
     if !words.looks.is_empty() || words.text.is_empty() {
         return runs(&words.looks);
     }
     let (len, font, color) = (words.text.len(), role(row).font(), colors().text);
-    vec![TextRun { len, font, color, ..TextRun::default() }]
+    vec![TextRun {
+        len,
+        font,
+        color,
+        ..TextRun::default()
+    }]
 }
 
 fn sum(widths: &[Pixels]) -> Pixels {
@@ -209,10 +235,20 @@ pub(super) fn lay_out(
     previous: Option<&[Pixels]>,
 ) -> Laid {
     let edit = grid.is_some();
-    let available = if edit { available - MIN_TARGET } else { available };
+    let available = if edit {
+        available - MIN_TARGET
+    } else {
+        available
+    };
     let count = table.columns;
     let measure = |text: &str| kit::measure::width(window, Type::StatLabel, text) + XS;
-    let inset = |row, column| if edit { buttons(row, column) + XS * 2.0 } else { px(0.0) };
+    let inset = |row, column| {
+        if edit {
+            buttons(row, column) + XS * 2.0
+        } else {
+            px(0.0)
+        }
+    };
     let (mut natural, mut floor) = (vec![px(1.0); count], vec![px(1.0); count]);
     for row in 0..table.rows.len() {
         for at in 0..count {
@@ -234,13 +270,18 @@ pub(super) fn lay_out(
     let room = (available - gaps - XS).max(px(1.0));
     let (total, floors) = (sum(&natural), sum(&floor));
     let mut widths: Vec<Pixels> = if let Some(held) = previous {
-        held.iter().zip(&floor).map(|(width, floor)| width.max(*floor)).collect()
+        held.iter()
+            .zip(&floor)
+            .map(|(width, floor)| (*width).max(*floor))
+            .collect()
     } else if total <= room {
         natural
     } else {
         let share = ((room - floors) / (total - floors).max(px(1.0))).max(0.0);
         let shrunk = natural.iter().zip(&floor);
-        shrunk.map(|(natural, floor)| *floor + (*natural - *floor) * share).collect()
+        shrunk
+            .map(|(natural, floor)| *floor + (*natural - *floor) * share)
+            .collect()
     };
     let mut slot = px(0.0);
     if table.rolls.is_some() {
@@ -262,7 +303,14 @@ pub(super) fn lay_out(
     };
     let heights = (0..table.rows.len()).map(height).collect();
     let width = sum(&widths) + gaps;
-    Laid { grid, width, widths, heights, scrolls: width > available, slot }
+    Laid {
+        grid,
+        width,
+        widths,
+        heights,
+        scrolls: width > available,
+        slot,
+    }
 }
 
 /// Draw a table. `matched` is the rolled row; the header is row 0.
@@ -299,7 +347,9 @@ pub(super) fn draw(
         let content = table.cell(row, position);
         let words = SharedString::from(table.text(row, position).to_owned());
         let styled = StyledText::new(words.clone()).with_runs(cell_runs(content, row));
-        let map = content.map(|cell| cell.words.source.clone()).unwrap_or_default();
+        let map = content
+            .map(|cell| cell.words.source.clone())
+            .unwrap_or_default();
         let width = laid.widths[position];
         if let Some((editor, grid, recorder)) = editing
             && let Some(bytes) = grid.words(grid.cell(row, position))
@@ -327,7 +377,9 @@ pub(super) fn draw(
                     cx.stop_propagation();
                     menu::open_popup(id.clone(), window, cx);
                 })
-                .when(ruled, |root| root.child(rule.w(HAIRLINE_WIDTH).bg(c.hairline)));
+                .when(ruled, |root| {
+                    root.child(rule.w(HAIRLINE_WIDTH).bg(c.hairline))
+                });
             let body = div().flex_1().min_w_0().mx(XS).overflow_hidden();
             let open = area.borrow_mut().take_if(|_| editor.active == Some(cell));
             let root = if let Some(open) = open {
@@ -344,24 +396,27 @@ pub(super) fn draw(
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();
                 let line = source.and_then(|(_, block)| block.rows.get(row).copied());
-                root.child(shown).child(kit::on_prepaint(move |bounds, window, _| {
-                    let Some(line) = line else { return };
-                    recorder.editable(Editable {
-                        line,
-                        visible: bounds.intersect(&window.content_mask().bounds),
-                        bounds,
-                        start: bytes.start,
-                        cell,
-                        layout: layout.clone(),
-                        words: words.clone(),
-                        map: map.clone(),
-                    });
-                }))
+                root.child(shown)
+                    .child(kit::on_prepaint(move |bounds, window, _| {
+                        let Some(line) = line else { return };
+                        recorder.editable(Editable {
+                            line,
+                            visible: bounds.intersect(&window.content_mask().bounds),
+                            bounds,
+                            start: bytes.start,
+                            cell,
+                            layout: layout.clone(),
+                            words: words.clone(),
+                            map: map.clone(),
+                        });
+                    }))
             };
             let insert = |how| plus(&preview, editor, recorder, cell, how, None);
             return root
                 .when(position == 0, |root| root.child(insert(Insert::Below)))
-                .when(row == 0 && rectangular, |root| root.child(insert(Insert::Right)))
+                .when(row == 0 && rectangular, |root| {
+                    root.child(insert(Insert::Right))
+                })
                 .children(popup.map(|popup| div().absolute().bottom_0().w_full().child(popup)));
         }
         let index = row * table.columns + position;
@@ -398,7 +453,8 @@ pub(super) fn draw(
             }))
         });
         let cells = positions.map(|position| {
-            let reveal = laid.scrolls && position > 0 && draw.reveal_cell == Some((at, row, position));
+            let reveal =
+                laid.scrolls && position > 0 && draw.reveal_cell == Some((at, row, position));
             let reveal = reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
             let found = source.map(|(recorder, _)| {
                 let recorder = recorder.clone();
@@ -409,12 +465,19 @@ pub(super) fn draw(
                     }
                 })
             });
-            let cell = cell(row, position).relative().children(found).children(reveal);
+            let cell = cell(row, position)
+                .relative()
+                .children(found)
+                .children(reveal);
             #[cfg(test)]
             let cell = cell.id(format!("table-cell-{row}-{position}"));
             cell
         });
-        let line = flex_row().relative().gap(TABLE_GAP).children(cells).children(record);
+        let line = flex_row()
+            .relative()
+            .gap(TABLE_GAP)
+            .children(cells)
+            .children(record);
         // The open cell can grow in the frame it is typed in.
         let line = match editing.is_some() && !laid.scrolls {
             true => line.min_h(height(row)),
@@ -427,16 +490,30 @@ pub(super) fn draw(
     };
     let rows = 0..table.rows.len();
     // The scroll bar has its own room below the last row.
-    let bar = if laid.scrolls { SCROLL_BAR_WIDTH + XS } else { px(0.0) };
+    let bar = if laid.scrolls {
+        SCROLL_BAR_WIDTH + XS
+    } else {
+        px(0.0)
+    };
     let body = if laid.scrolls {
-        let room = bar + if editing.is_some() { MIN_TARGET } else { px(0.0) };
+        let room = bar
+            + if editing.is_some() {
+                MIN_TARGET
+            } else {
+                px(0.0)
+            };
         let mut half = |columns: Range<usize>| {
             let header = row(0, columns.clone()).into_any_element();
             let rows = rows.clone().skip(1).map(|at| row(at, columns.clone()));
-            let rows = v_flex().children(rows.collect::<Vec<_>>()).into_any_element();
+            let rows = v_flex()
+                .children(rows.collect::<Vec<_>>())
+                .into_any_element();
             v_flex().pb(room).child(Pinned { header, rows })
         };
-        let first = half(0..1).flex_none().border_r(HAIRLINE_WIDTH).border_color(c.hairline);
+        let first = half(0..1)
+            .flex_none()
+            .border_r(HAIRLINE_WIDTH)
+            .border_color(c.hairline);
         let rest = kit::scroll::sideways(draw.part(format!("table-{at}")), half(1..count));
         flex_row()
             .w_full()
@@ -449,12 +526,21 @@ pub(super) fn draw(
         None => body,
         Some((editor, grid, recorder)) => {
             let strip = |row, column, how| {
-                plus(&preview, editor, recorder, grid.cell(row, column), how, Some(bar))
+                plus(
+                    &preview,
+                    editor,
+                    recorder,
+                    grid.cell(row, column),
+                    how,
+                    Some(bar),
+                )
             };
             let right = rectangular.then(|| strip(0, count - 1, Insert::Right));
             let preview = preview.clone();
             let edge = kit::on_paint(move |bounds: Bounds<Pixels>, window, _| {
-                let Some((down, at)) = preview.get() else { return };
+                let Some((down, at)) = preview.get() else {
+                    return;
+                };
                 let mut line = bounds;
                 line.size.width -= MIN_TARGET;
                 line.size.height -= MIN_TARGET + bar;
@@ -494,14 +580,6 @@ struct Pinned {
     rows: AnyElement,
 }
 
-impl IntoElement for Pinned {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Pinned {
     type RequestLayoutState = LayoutId;
     type PrepaintState = ContentMask<Pixels>;
@@ -524,7 +602,11 @@ impl Element for Pinned {
         let header = self.header.request_layout(window, cx);
         let rows = self.rows.request_layout(window, cx);
         let (display, flex_direction) = (Display::Flex, FlexDirection::Column);
-        let style = Style { display, flex_direction, ..Style::default() };
+        let style = Style {
+            display,
+            flex_direction,
+            ..Style::default()
+        };
         (window.request_layout(style, [header, rows], cx), header)
     }
 
