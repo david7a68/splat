@@ -13,7 +13,6 @@ impl NoteHandle {
         Self::of(placeholder.into(), NoteModel::new(""), window, cx)
     }
 
-    /// An editor of one part of the note.
     pub fn part(
         placeholder: impl Into<SharedString>,
         rule: PartRule,
@@ -28,7 +27,6 @@ impl NoteHandle {
         Self(cx.new(|cx| NoteState::new(placeholder, model, window, cx)))
     }
 
-    /// Changes the model for the page.
     fn program(&self, window: &mut Window, cx: &mut App, act: impl FnOnce(&mut NoteModel)) {
         host(&self.0, window, cx, |ed| ed.program(act));
     }
@@ -101,7 +99,6 @@ impl NoteHandle {
         })
     }
 
-    /// The bytes of the note that this editor shows.
     pub fn window(&self, cx: &App) -> Range<usize> {
         self.0.read(cx).window()
     }
@@ -129,7 +126,6 @@ impl NoteHandle {
         });
     }
 
-    /// Jumps to a passage, puts it at the top and marks it for a moment.
     pub(crate) fn show_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
         self.jump_to(bytes.start, window, cx);
         self.mark_passage(bytes, window, cx);
@@ -161,7 +157,6 @@ impl NoteHandle {
         });
     }
 
-    /// The edit that puts words at the caret, for the page to give to its draft.
     pub fn at_caret(
         &self,
         revision: BodyRevision,

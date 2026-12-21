@@ -23,14 +23,12 @@ pub(crate) struct LinkView {
     pub local: Option<Vec<String>>,
     /// The new note's name while its type is chosen, or the key of the typed command.
     pub subject: String,
-    /// How many notes the list shows, of how many found.
     pub found: Cell<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LinkKey {
     ChooseType,
-    /// A heading or block, of another note or of this one.
     Section(Option<NoteKey>, String),
     Type(WorldType),
     Note(NoteKey),
@@ -46,6 +44,17 @@ pub(crate) struct Found {
     first: Option<usize>,
     /// Only prose holds the words: create, unless the DM opened the list on chosen words.
     prose: bool,
+}
+
+impl Found {
+    fn of(rows: Vec<(LinkKey, SharedString, Detail)>) -> Self {
+        let first = Some(0);
+        Self {
+            rows,
+            first,
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) struct Rows;
@@ -86,17 +95,12 @@ impl PickerSource<LinkView> for Rows {
                     let detail = Detail::Words(to.unwrap_or_else(|why| why).into());
                     (LinkKey::Type(kind), label, detail)
                 };
-                Found {
-                    rows: kinds.map(row).collect(),
-                    first: Some(0),
-                    ..Found::default()
-                }
+                Found::of(kinds.map(row).collect())
             }
             Mode::Create(_) => Found {
                 creates: creates(words),
                 ranked: true,
-                first: Some(0),
-                ..Found::default()
+                ..Found::of(Vec::new())
             },
             Mode::Commands(block) => {
                 let mut found = commands(words, block);
@@ -107,11 +111,7 @@ impl PickerSource<LinkView> for Rows {
                     let detail = Detail::Words(hint.into());
                     (LinkKey::Command(command), command.word().into(), detail)
                 };
-                Found {
-                    rows: found.into_iter().map(row).collect(),
-                    first: Some(0),
-                    ..Found::default()
-                }
+                Found::of(found.into_iter().map(row).collect())
             }
         }
     }
@@ -165,11 +165,9 @@ impl PickerSource<LinkView> for Rows {
 fn notes(view: &LinkView, query: &str) -> Found {
     let links = &view.links;
     let rank = |at: usize| links.completion_rank(at, query);
-    let (mut hits, total) = if query.is_empty() {
-        (Vec::new(), 0)
-    } else {
-        links.find(query, BEST)
-    };
+    let typed = !query.is_empty();
+    let found = typed.then(|| links.find(query, BEST));
+    let (mut hits, total) = found.unwrap_or_default();
     hits.sort_by_cached_key(|&at| rank(at).unwrap_or((u8::MAX, false)));
     view.found.set((hits.len(), total));
     let best = hits.first().and_then(|&at| rank(at));
@@ -198,20 +196,17 @@ fn notes(view: &LinkView, query: &str) -> Found {
     }
 }
 
-/// The headings and blocks for the words after `#`.
 fn sections(view: &LinkView, words: &str) -> Option<Found> {
     let typed = view.links.link_text(words);
     let part = typed.heading?;
-    let other;
     let (file, anchors) = if typed.name.is_empty() {
-        (None, view.local.as_ref()?)
+        (None, view.local.clone()?)
     } else {
         let (key, found) = view.links.sections(typed.name)?;
-        other = found;
-        (Some(key), &other)
+        (Some(key), found)
     };
     let mut seen = std::collections::HashMap::new();
-    for anchor in anchors {
+    for anchor in &anchors {
         *seen.entry(LinkHeading::of_link(anchor)).or_insert(0) += 1;
     }
     let mut found: Vec<_> = anchors
@@ -236,9 +231,5 @@ fn sections(view: &LinkView, words: &str) -> Option<Found> {
         let key = LinkKey::Section(file.clone(), anchor.clone());
         (key, format!("#{anchor}").into(), detail)
     });
-    Some(Found {
-        rows: rows.collect(),
-        first: Some(0),
-        ..Found::default()
-    })
+    Some(Found::of(rows.collect()))
 }

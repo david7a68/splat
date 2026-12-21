@@ -41,7 +41,6 @@ pub use link_source::{
 };
 
 pub const EMPTY_HINT: &str = "Nothing written yet. Type [[ to link a note, or / for commands.";
-/// The room that the text area keeps at its right edge.
 const LIBRARY_WRAP_MARGIN: Pixels = px(10.0);
 
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
@@ -49,12 +48,10 @@ type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<Snapshot>>;
 type OnMove = Rc<dyn Fn(&mut Window, &mut App)>;
 type ResumeTask = Rc<dyn Fn(&str, usize, &mut App) -> bool>;
 
-/// From the editor's edge to its words.
 pub(crate) fn frame_inset() -> Pixels {
     XS + FOCUS_WIDTH
 }
 
-/// What the draft did with an edit, and its words now.
 pub struct EditAnswer {
     pub applied: Option<Applied>,
     pub now: Snapshot,
@@ -89,7 +86,6 @@ enum Height {
     Rows(usize),
 }
 
-/// What the host gives the editor's state on each frame.
 #[derive(Clone, Default)]
 struct Host {
     links: Links,
@@ -182,7 +178,6 @@ impl NoteEditor {
         self
     }
 
-    /// Takes a press on an open task that has an unfinished title.
     pub(crate) fn resume_task(
         mut self,
         resume: impl Fn(&str, usize, &mut App) -> bool + 'static,
@@ -273,7 +268,6 @@ impl NoteEditor {
         self.prose_width(measure)
     }
 
-    /// The caller draws the search bar.
     pub fn find(mut self, find: &find::FindHandle) -> Self {
         self.find = Some(find.clone());
         self.search_bar = None;
@@ -300,7 +294,6 @@ impl NoteEditor {
         ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
     }
 
-    /// The open block: the text area, its spelling marks and its links.
     fn area(
         &self,
         state: &Entity<NoteState>,
@@ -493,14 +486,9 @@ impl NoteEditor {
         }
     }
 
-    /// The search bar above the note.
     fn with_search(&self, frame: Div, find: &find::FindHandle, narrow: bool) -> Div {
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
-        let frame = if fill {
-            frame.flex_1().min_h_0()
-        } else {
-            frame
-        };
+        let frame = frame.when(fill, |frame| frame.flex_1().min_h_0());
         let column = super::v_flex()
             .w_full()
             .when(fill, |column| column.h_full());
@@ -525,13 +513,26 @@ impl NoteEditor {
     }
 }
 
-/// An event handler that runs as one event of the editor.
 fn on<E>(
     state: &Entity<NoteState>,
     act: impl Fn(&mut Ed, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
     let state = state.clone();
     move |event, window, cx| edit(&state, window, cx, |ed| act(ed, event))
+}
+
+/// Keeps what a drag brings over the editor, and draws its caret.
+fn holds<T: Clone + 'static>(
+    state: &Entity<NoteState>,
+    what: fn(T) -> Dropped,
+) -> impl Fn(&DragMoveEvent<T>, &mut Window, &mut App) + 'static {
+    let state = state.clone();
+    move |event, _, cx| {
+        let what = what(event.drag(cx).clone());
+        state.update(cx, |state, cx| {
+            state.hold_drop(what, event.event.position, cx)
+        });
+    }
 }
 
 /// Keeps a press from the text area and from the window's own text selection.
@@ -579,7 +580,6 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
     })
 }
 
-/// Brings the caret into view after a move of it, and when the column gets smaller.
 fn keep_caret(state: &Entity<NoteState>, cx: &App) -> Option<impl IntoElement + use<>> {
     let editor = state.read(cx);
     let reveal = editor.reveal.is_some();
@@ -596,7 +596,6 @@ fn keep_caret(state: &Entity<NoteState>, cx: &App) -> Option<impl IntoElement + 
     })
 }
 
-/// The words beside the caret (`Bold`, or why a key did nothing).
 fn caret_hint(state: &NoteState, window: &mut Window, cx: &App) -> Option<Div> {
     let (label, at) = state.caret_hint(cx)?;
     let width = super::measure::width(window, Type::Small, label) + S;
@@ -606,7 +605,6 @@ fn caret_hint(state: &NoteState, window: &mut Window, cx: &App) -> Option<Div> {
     Some(hint.child(super::text(Type::Small, colors().text, label)))
 }
 
-/// The frame of a note that is part of a page: the focus mark only.
 fn page_frame(focused: bool) -> Div {
     let mark = div()
         .absolute()
@@ -666,24 +664,14 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
-        let (files, entries, passage) = (state.clone(), state.clone(), state.clone());
+        let passage = state.clone();
         let content = div()
             .id(self.part("drop"))
             .relative()
             .w_full()
             .cursor_text()
-            .on_drag_move(move |event: &DragMoveEvent<gpui::ExternalPaths>, _, cx| {
-                let what = Dropped::Files(event.drag(cx).clone());
-                files.update(cx, |state, cx| {
-                    state.hold_drop(what, event.event.position, cx)
-                });
-            })
-            .on_drag_move(move |event: &DragMoveEvent<super::drag::Entry>, _, cx| {
-                let what = Dropped::Entry(event.drag(cx).clone());
-                entries.update(cx, |state, cx| {
-                    state.hold_drop(what, event.event.position, cx)
-                });
-            })
+            .on_drag_move(holds(&state, Dropped::Files))
+            .on_drag_move(holds(&state, Dropped::Entry))
             .child(super::on_paint(move |_, window, cx| {
                 passage.read(cx).paint_passage(window, cx);
             }))
@@ -797,19 +785,13 @@ gpui::actions!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKeyAct {
-    Bold,
-    Italic,
-    Link,
-    Follow,
     Source,
     Fold,
     Open,
-    Nest,
-    Unnest,
     TableMenu,
     Insert,
-    /// Taken as a typed word or by the text area: for the shortcut list only.
-    Typed,
+    /// Another binding has the key: for the shortcut list only.
+    Other,
 }
 
 use Chord::{Ctrl, CtrlAltArrows, CtrlShift, Plain, Shift};
@@ -830,22 +812,22 @@ const OPEN_KEYS: &[Chord] = &[
 ];
 
 pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
-    KeyRow::new(Act::Bold, &[Ctrl("b")], "Toggle bold"),
-    KeyRow::new(Act::Italic, &[Ctrl("i")], "Toggle italic"),
-    KeyRow::new(Act::Link, &[Ctrl("k")], "Link words or change a link"),
-    KeyRow::new(Act::Follow, &[Ctrl("enter")], "Open the link at the caret"),
+    KeyRow::new(Act::Other, &[Ctrl("b")], "Toggle bold"),
+    KeyRow::new(Act::Other, &[Ctrl("i")], "Toggle italic"),
+    KeyRow::new(Act::Other, &[Ctrl("k")], "Link words or change a link"),
+    KeyRow::new(Act::Other, &[Ctrl("enter")], "Open the link at the caret"),
     KeyRow::new(Act::Source, &[Ctrl("e")], "Switch Source and Formatted"),
     KeyRow::new(Act::Insert, &[CtrlAltArrows], "Add a table row or column"),
     KeyRow::new(Act::TableMenu, &[Shift("f10")], "Open the menu here"),
     KeyRow::new(Act::Fold, FOLD_KEYS, "Fold the section at the caret"),
     KeyRow::new(Act::Open, OPEN_KEYS, "Open the section at the caret"),
-    KeyRow::new(Act::Nest, &[Plain("tab"), Ctrl("]")], "Nest the list item"),
-    KeyRow::new(Act::Unnest, &[Shift("tab"), Ctrl("[")], "Move the item out"),
-    KeyRow::new(Act::Typed, &[Plain("escape")], "Let Tab leave the note"),
-    KeyRow::new(Act::Typed, &[Plain("/")], "Add a link, NPC, image or table"),
-    KeyRow::new(Act::Typed, &[Plain("[[")], "Find a note to link"),
-    KeyRow::new(Act::Typed, &[CtrlShift("v")], "Paste as plain text"),
-    KeyRow::new(Act::Typed, &[CtrlShift("z")], "Redo the last edit"),
+    KeyRow::new(Act::Other, &[Plain("tab"), Ctrl("]")], "Nest the list item"),
+    KeyRow::new(Act::Other, &[Shift("tab"), Ctrl("[")], "Move the item out"),
+    KeyRow::new(Act::Other, &[Plain("escape")], "Let Tab leave the note"),
+    KeyRow::new(Act::Other, &[Plain("/")], "Add a link, NPC, image or table"),
+    KeyRow::new(Act::Other, &[Plain("[[")], "Find a note to link"),
+    KeyRow::new(Act::Other, &[CtrlShift("v")], "Paste as plain text"),
+    KeyRow::new(Act::Other, &[CtrlShift("z")], "Redo the last edit"),
 ];
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {

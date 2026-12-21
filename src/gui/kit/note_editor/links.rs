@@ -65,7 +65,6 @@ impl Stage {
 pub(super) struct Open {
     pub stage: Stage,
     pub place: Option<Rc<Cell<Option<uuid::Uuid>>>>,
-    /// The heading or block that the link keeps.
     pub heading: Option<String>,
     pub range: Stamped<Range<NoteByte>>,
     context: LinkContext,
@@ -116,7 +115,6 @@ impl Picker {
         });
     }
 
-    /// An event handler that acts on the open picker.
     pub(super) fn on<E: ?Sized>(
         &self,
         act: impl Fn(&mut Ed, &E) + 'static,
@@ -153,7 +151,6 @@ impl Links {
     }
 }
 
-/// The words of a link that Splat wrote, and what they replaced.
 pub(super) struct Written {
     pub base: BodyRevision,
     pub range: Range<usize>,
@@ -298,7 +295,6 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// Opens an unfinished name again at its task or its command.
     pub(super) fn resume_name(&mut self, words: &str, place: NamePlace) -> bool {
         if self.composing() || self.model.source() != words {
             return false;
@@ -336,7 +332,6 @@ impl Ed<'_, '_> {
         true
     }
 
-    /// Opens the picker again for an unfinished `[[` or `/` before the caret.
     fn resume_picker(&mut self, caret: usize) -> Option<()> {
         let before = &self.model.source()[..caret];
         let link = before.rsplit('\n').next()?.rsplit_once("[[");
@@ -845,7 +840,6 @@ impl Ed<'_, '_> {
         self.flush().then_some(self.cache).flatten()
     }
 
-    /// Writes a link to a note over the selected words, or at the caret.
     pub(super) fn insert_link(&mut self, key: &NoteKey) -> Result<(), String> {
         self.settle();
         let model = &self.model;
@@ -866,7 +860,6 @@ impl Ed<'_, '_> {
         })
     }
 
-    /// Writes the link to an entry that the DM dropped on the note.
     pub(super) fn drop_entry(&mut self, entry: &crate::lookup::EntryFile, place: InsertPlace) {
         let written = self.insert_with(place, |links, context| {
             links.entry_link(entry, None, context)
@@ -917,7 +910,7 @@ impl Ed<'_, '_> {
         let joiner = model.joiner(place.range.start);
         let mut replaced = model.source()[place.range.clone()].to_owned();
         let total = images.len();
-        let (mut attached, mut refused) = (Vec::new(), String::new());
+        let (mut saved, mut refused) = (Vec::new(), String::new());
         let mut written = place.before.to_owned();
         for image in images {
             let name = match &image {
@@ -928,16 +921,12 @@ impl Ed<'_, '_> {
             match links.attach(&file, image, self.cx) {
                 Ok(done) => {
                     // The first embed also owns the words before it.
-                    let start = if attached.is_empty() {
-                        0
-                    } else {
-                        written.len()
-                    };
+                    let start = if saved.is_empty() { 0 } else { written.len() };
                     if start > 0 {
                         written.push_str(&joiner);
                     }
                     written.push_str(&done.embed);
-                    attached.push((done.made, start..written.len()));
+                    saved.push((done.made, start..written.len()));
                 }
                 Err(why) if total == 1 => return Err(why),
                 Err(why) => {
@@ -948,9 +937,9 @@ impl Ed<'_, '_> {
             }
         }
         if !refused.is_empty() {
-            refused.insert_str(0, &format!("Added {} of {total} images.", attached.len()));
+            refused.insert_str(0, &format!("Added {} of {total} images.", saved.len()));
         }
-        if let Some((_, last)) = attached.last_mut() {
+        if let Some((_, last)) = saved.last_mut() {
             written.push_str(place.then);
             last.end = written.len();
             let at = place.range.start;
@@ -958,14 +947,14 @@ impl Ed<'_, '_> {
             let Some(base) = base else {
                 let mut why =
                     "The note changed as the images went in, so no embed was added.".into();
-                for made in attached.into_iter().filter_map(|(made, _)| made) {
+                for made in saved.into_iter().filter_map(|(made, _)| made) {
                     if let Err(kept) = (made.unmake)(self.cx) {
                         why = format!("{why} {}", kept.reason());
                     }
                 }
                 return Err(why);
             };
-            for (made, span) in attached {
+            for (made, span) in saved {
                 let embed = Written {
                     base,
                     range: at + span.start..at + span.end,
@@ -977,11 +966,7 @@ impl Ed<'_, '_> {
                 }
             }
         }
-        if refused.is_empty() {
-            Ok(())
-        } else {
-            Err(refused)
-        }
+        refused.is_empty().then_some(()).ok_or(refused)
     }
 
     pub(super) fn save_npc(&mut self) {
@@ -1000,7 +985,6 @@ impl Ed<'_, '_> {
         self.links_dismiss();
     }
 
-    /// Opens a held NPC at the caret.
     pub(super) fn resume_npc(&mut self, card: NpcCard) {
         let place = self.dm(|model| {
             model.open();

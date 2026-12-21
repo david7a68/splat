@@ -120,7 +120,6 @@ pub(super) fn layer(
     ))
 }
 
-/// The fields over the list, for a picker that has its own search or name.
 fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     let (picker, view) = (&open.picker, &open.view);
     let mut fields = Vec::new();

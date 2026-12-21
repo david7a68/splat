@@ -72,7 +72,6 @@ impl Links {
 }
 
 impl Ed<'_, '_> {
-    /// Removes an added file, then its link from the note.
     fn unmake(&mut self, id: uuid::Uuid) {
         self.settle();
         self.cx.notify();

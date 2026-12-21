@@ -51,7 +51,6 @@ impl Command {
     }
 }
 
-/// A table small enough to draw as a grid beside its size.
 pub(super) fn previews(size: Size) -> bool {
     size.rows() <= 6 && size.columns() <= 6
 }
@@ -97,7 +96,6 @@ pub(super) fn commands(typed: &str, block: bool) -> Vec<Command> {
         .collect()
 }
 
-/// A `/` just before the caret, where a line or a word starts.
 pub(super) fn starts_command(words: &str, caret: usize) -> bool {
     let mut before = slice(words, 0..caret).chars().rev();
     before.next() == Some('/') && before.next().is_none_or(char::is_whitespace)

@@ -138,7 +138,6 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// Folds the section that the caret is in, or opens the fold of the heading at the caret.
     pub(super) fn fold_key(&mut self, fold: bool) {
         let Some((selection, now)) = self.model.selection().zip(self.folded_note()) else {
             return;

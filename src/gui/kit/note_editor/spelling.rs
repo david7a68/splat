@@ -219,10 +219,7 @@ impl Ed<'_, '_> {
     fn open_menu(&mut self, popup: Popup) {
         let focus = menu::open_layer(menu_id(&self.cx.entity()), self.window, self.cx);
         if popup.format.is_some() || matches!(popup.cell, Some(CellMenu::Paste(..))) {
-            let input = &self.s.input;
-            input.update(self.cx, |input, cx| {
-                input.set_selection_focus(Some(focus), cx)
-            });
+            self.area(|input, _, cx| input.set_selection_focus(Some(focus), cx));
         }
         self.menu = Some(popup);
         self.cx.notify();
@@ -296,7 +293,6 @@ struct Menu<'a> {
 }
 
 impl Menu<'_> {
-    /// An item that acts only while the note is as the menu found it.
     fn item(&self, item: MenuItem, act: impl Fn(&mut Ed) + 'static) -> MenuItem {
         let (state, kept) = (self.state.clone(), self.popup.target);
         item.on_click(move |_, window, cx| {

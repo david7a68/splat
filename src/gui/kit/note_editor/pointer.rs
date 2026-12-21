@@ -152,13 +152,7 @@ impl NoteState {
         let at = *model.read(&hit.at)?;
         if let Some(offset) = model.seat().and_then(|seat| seat.seat(at)) {
             let (offset, input) = (model.shown(offset), self.input.read(cx));
-            if hit.line_end
-                && let Some(last) = model.display()?.text[..offset].chars().next_back()
-                && let Some(mut last) = input.range_to_bounds(&(offset - last.len_utf8()..offset))
-            {
-                last.origin.x = last.right();
-                return Some((at, last));
-            }
+
             if let Some(caret) = input.range_to_bounds(&(offset..offset)) {
                 return Some((at, caret));
             }
@@ -205,9 +199,7 @@ impl Ed<'_, '_> {
         hit.at = self.model.stamp(at);
         if press != Press::Control {
             self.keyboard_to_note();
-            self.s
-                .input
-                .update(self.cx, |input, cx| input.pause_blink_cursor(cx));
+            self.area(|input, _, cx| input.pause_blink_cursor(cx));
         }
         self.pointer = Pointer::Pressed(Held {
             press,
@@ -365,7 +357,6 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// A release over the editor drops what it holds there.
     pub(super) fn drop_held(&mut self, position: Point<Pixels>) {
         let Some(held) = self.held_drop.take() else {
             return;

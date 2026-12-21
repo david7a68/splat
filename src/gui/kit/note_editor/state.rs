@@ -31,6 +31,8 @@ pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
 
+const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
+
 /// The column that Up and Down keep, and the selection that it belongs to.
 pub(super) type Goal = (Pixels, Stamped<Option<Selection>>);
 
@@ -57,7 +59,7 @@ pub struct NoteState {
     seated: Option<(Seat, Revision)>,
     styled: SharedString,
     pub(super) skip_spelling: Vec<Range<usize>>,
-    shown_links: Vec<(Range<usize>, LinkTarget)>,
+    shown_links: Vec<Range<usize>>,
     prose: Type,
     pub(super) rules: Rc<Vec<usize>>,
     pub(super) words: SharedString,
@@ -281,7 +283,6 @@ impl NoteState {
         (ty, ty.line_px())
     }
 
-    /// The bytes of the note that the text area draws in place of the Reader's rows.
     fn hole(&self) -> Option<Range<usize>> {
         let (model, source) = (&self.model, self.model.source());
         let seat = model.seat()?.range();
@@ -307,7 +308,6 @@ impl NoteState {
         }
     }
 
-    /// The note's byte for a byte of the text area.
     pub(super) fn source_byte(&self, byte: usize) -> Option<usize> {
         let map = self.model.projection();
         let local = map.map_or(byte, |map| map.source(byte, false));
@@ -416,7 +416,6 @@ impl NoteState {
         Some((label, point(caret.left() + S, top) - self.origin))
     }
 
-    /// Hover hints over the links of the open block.
     pub(super) fn link_hints(&self, cx: &App) -> Vec<AnyElement> {
         let mut hints = Vec::new();
         let view = self
@@ -426,25 +425,18 @@ impl NoteState {
         let (input, column) = (self.input.read(cx), self.scroll.bounds());
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
-        for (range, target) in &self.shown_links {
+        for range in &self.shown_links {
             let range = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
             if range.is_empty() {
                 continue;
             }
-            let target =
-                markdown_source::resolve(target.clone(), self.host.links.from.as_ref(), cx);
-            let missing = target.is_some_and(|to| field::missing_link(&to, &self.host.links, cx));
-            let words = if missing {
-                "Ctrl+click or Ctrl+Enter to choose a destination."
-            } else {
-                "Click to edit. Ctrl+click or Ctrl+Enter to open."
-            };
+
             lines.each(input, &range, |bounds| {
                 let at = bounds.origin - self.origin;
                 let hint = div().id(("note-link-hint", hints.len())).absolute();
                 let hint = hint.left(at.x).top(at.y);
                 let hint = hint.w(bounds.size.width).h(bounds.size.height);
-                let tip = crate::gui::kit::tooltip::line_tip(words.into(), bounds);
+                let tip = crate::gui::kit::tooltip::line_tip(LINK_HINT.into(), bounds);
                 hints.push(hint.tooltip(tip).into_any_element());
             });
         }
@@ -468,10 +460,16 @@ impl Ed<'_, '_> {
         }
     }
 
+    pub(super) fn area<R>(
+        &mut self,
+        act: impl FnOnce(&mut TextareaState, &mut Window, &mut Context<TextareaState>) -> R,
+    ) -> R {
+        let input = &self.s.input;
+        input.update(self.cx, |input, cx| act(input, self.window, cx))
+    }
+
     pub(super) fn composing(&mut self) -> bool {
-        self.s.input.update(self.cx, |input, cx| {
-            input.marked_text_range(self.window, cx).is_some()
-        })
+        self.area(|input, window, cx| input.marked_text_range(window, cx).is_some())
     }
 
     /// Nothing is taken while an input method composes.
@@ -549,9 +547,7 @@ impl Ed<'_, '_> {
     fn end_composition(&mut self) {
         if self.composing() {
             self.composed = true;
-            self.s
-                .input
-                .update(self.cx, |input, cx| input.unmark_text(self.window, cx));
+            self.area(|input, window, cx| input.unmark_text(window, cx));
         }
     }
 
@@ -602,23 +598,16 @@ impl Ed<'_, '_> {
         let empty = self.model.source().is_empty();
         if empty != self.placeholder_shown {
             self.placeholder_shown = empty;
-            let words = self.placeholder.clone();
-            let words = if empty {
-                words
-            } else {
-                SharedString::default()
-            };
-            self.s.input.update(self.cx, |input, cx| {
-                input.set_placeholder(words, self.window, cx);
-            });
+            let words = empty.then(|| self.placeholder.clone());
+            let words = words.unwrap_or_default();
+            self.area(|input, window, cx| input.set_placeholder(words, window, cx));
         }
         let (text, selection) = self.in_text_area(self.cx);
         let key = self.model.seat().map(|seat| (seat, self.model.revision()));
         let reseat = text != shown || self.seated != key;
         if reseat {
-            self.s.input.update(self.cx, |input, cx| {
-                input.set_value(shown.clone(), self.window, cx);
-            });
+            let words = shown.clone();
+            self.area(|input, window, cx| input.set_value(words, window, cx));
             self.seated = key;
         }
         if reseat || text != self.styled {
@@ -631,7 +620,7 @@ impl Ed<'_, '_> {
         if reseat || selection != wanted || line_end.is_some() {
             let (range, reversed) = (wanted.range(), wanted.reversed());
             let line_end = line_end.unwrap_or(false);
-            self.s.input.update(self.cx, |input, cx| {
+            self.area(|input, _, cx| {
                 input.set_selected_range_with_affinity(range, reversed, line_end, cx);
             });
         }
@@ -645,7 +634,7 @@ impl Ed<'_, '_> {
         if source.contains(['[', '<']) {
             let links = markdown_source::link_ranges(source);
             let links = links.filter(|(range, _)| range.start >= start);
-            let links = links.map(|(at, target)| (at.start - start..at.end - start, target));
+            let links = links.map(|(at, _)| at.start - start..at.end - start);
             state.shown_links.extend(links);
         }
         if let Some(map) = state.model.projection() {
@@ -657,7 +646,7 @@ impl Ed<'_, '_> {
                 .decorations
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
-            state.shown_links.retain_mut(|(range, _)| project(range));
+            state.shown_links.retain_mut(project);
             for rule in &mut style.rules {
                 *rule = map.shown(*rule);
             }
@@ -666,9 +655,7 @@ impl Ed<'_, '_> {
         state.styled = text;
         state.prose = style.prose;
         state.rules = Rc::new(style.rules);
-        state.input.update(self.cx, |input, cx| {
-            input.set_decorations(style.decorations, cx)
-        });
+        self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
 
     pub(super) fn paste_words(&mut self, words: &str) -> bool {
@@ -753,7 +740,6 @@ impl Ed<'_, '_> {
         self.cx.notify();
     }
 
-    /// Takes what the host gives this frame.
     pub(super) fn frame(&mut self, given: &NoteEditor) -> Frame {
         let before = std::mem::replace(&mut self.host, given.host.clone());
         if let Some(scroll) = &given.scroll {
@@ -779,8 +765,7 @@ impl Ed<'_, '_> {
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
         if std::mem::take(&mut self.refit) {
-            let input = &self.s.input;
-            input.update(self.cx, |input, cx| input.set_auto_grow(1, usize::MAX, cx));
+            self.area(|input, _, cx| input.set_auto_grow(1, usize::MAX, cx));
         }
         if hole.is_some() && self.fitted != Some(ty) {
             self.fitted = Some(ty);
@@ -830,8 +815,7 @@ impl Ed<'_, '_> {
 
     pub(super) fn keyboard_to_note(&mut self) {
         if self.model.seat().is_some() {
-            let input = &self.s.input;
-            input.update(self.cx, |input, cx| input.focus(self.window, cx));
+            self.area(|input, window, cx| input.focus(window, cx));
         } else {
             self.s.focus.focus(self.window, self.cx);
         }
@@ -861,24 +845,13 @@ impl Ed<'_, '_> {
 
 /// The bytes of `old` that an edit replaced to give `new`, with the caret after the edit.
 fn replaced(old: &str, new: &str, selected: Range<usize>, caret: usize) -> Range<usize> {
-    let around = old.get(..selected.start).zip(old.get(selected.end..));
-    let kept = around.is_some_and(|(before, after)| {
-        let rest = new.strip_prefix(before);
-        rest.is_some_and(|rest| rest.ends_with(after))
-    });
-    if kept {
+    let rest = new.strip_prefix(&old[..selected.start]);
+    if rest.is_some_and(|rest| rest.ends_with(&old[selected.end..])) {
         return selected;
     }
-    let same = |(a, b): &(char, char)| a == b;
     let after = new.get(caret..).filter(|after| old.ends_with(after));
-    let after = after.map_or_else(
-        || {
-            let pairs = old.chars().rev().zip(new.chars().rev());
-            pairs.take_while(same).map(|(c, _)| c.len_utf8()).sum()
-        },
-        str::len,
-    );
+    let after = after.map_or(0, str::len);
     let (old, new) = (&old[..old.len() - after], &new[..new.len() - after]);
-    let pairs = old.chars().zip(new.chars()).take_while(same);
-    pairs.map(|(c, _)| c.len_utf8()).sum()..old.len()
+    let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b);
+    same.map(|(c, _)| c.len_utf8()).sum()..old.len()
 }
