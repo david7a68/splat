@@ -54,7 +54,7 @@ impl super::NoteModel {
             return None;
         }
         let markdown = if self.active_cell().is_some() {
-            super::table::escape_pipes(markdown.into(), |_, _| {})
+            super::table::escape_pipes("", markdown, |_| {})
         } else {
             markdown.into()
         };

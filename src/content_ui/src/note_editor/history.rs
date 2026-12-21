@@ -59,7 +59,7 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     {
         let (was, now) = (bytes(&a[op.old_range()]), bytes(&b[op.new_range()]));
         if op.tag() != similar::DiffTag::Equal {
-            let (prefix, suffix) = common(&old[from..from + was], &new[to..to + now], usize::MAX);
+            let (prefix, suffix) = common(&old[from..from + was], &new[to..to + now]);
             changes.push(Change {
                 at: to + prefix,
                 old: was - prefix - suffix,
@@ -198,14 +198,26 @@ impl Edit {
         }
     }
 
+    /// A step of its own that no newer words can carry.
+    pub(super) fn exact(
+        range: Range<usize>,
+        text: String,
+        before: Selection,
+        after: Selection,
+    ) -> Self {
+        Self {
+            exact: true,
+            ..Self::alone(range, text, before, after)
+        }
+    }
+
     /// The task box whose `[` is at `at`, set to `done`.
     pub fn task(at: usize, done: bool) -> Self {
-        let caret = Selection::of(at..at, false);
+        let caret = Selection::caret(at);
         let mark = if done { "x" } else { " " };
         Self {
             joining: Joining::Task,
-            exact: true,
-            ..Self::alone(at + 1..at + 2, mark.into(), caret, caret)
+            ..Self::exact(at + 1..at + 2, mark.into(), caret, caret)
         }
     }
 

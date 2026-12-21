@@ -6844,7 +6844,6 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "unicode-properties",
- "unicode-segmentation",
  "uuid",
  "zeroize",
 ]
