@@ -114,7 +114,7 @@ impl<M: InputModeKind> FieldState<M> {
                     input.set_value(value.clone(), window, cx);
                 }
             });
-            self.restyle(&value, cx);
+            self.restyle(value, cx);
         }
         self.shown = true;
     }
@@ -472,12 +472,9 @@ impl RenderOnce for TextField {
             .text_color(colors().text)
             .when(self.search, |frame| {
                 frame.child(
-                    div()
+                    super::icon(crate::gui::icons::SEARCH, ty, colors().muted)
                         .flex_none()
-                        .pr(S)
-                        .icon_font(ty)
-                        .text_color(colors().muted)
-                        .child(SharedString::new_static(crate::gui::icons::SEARCH)),
+                        .pr(S),
                 )
             });
         let mut escape = self.on_escape;
@@ -639,8 +636,8 @@ pub struct TextEditor {
     on_change: Option<OnChange>,
     focus: bool,
     handle: Option<EditorHandle>,
-    ty: Option<Type>,
-    markdown: bool,
+    text_type: Option<Type>,
+    markdown_source: bool,
     read_only: bool,
     own_write: bool,
     links: Option<Links>,
@@ -794,8 +791,8 @@ impl TextEditor {
             on_change: None,
             focus: false,
             handle: None,
-            ty: None,
-            markdown: false,
+            text_type: None,
+            markdown_source: false,
             read_only: false,
             own_write: false,
             links: None,
@@ -823,20 +820,14 @@ impl TextEditor {
 
     properties! { read_only(bool), own_write(bool), }
 
-    pub fn markdown_source(mut self) -> Self {
-        self.markdown = true;
-        self
-    }
+    properties! { markdown_source, }
 
     pub fn handle(mut self, handle: &EditorHandle) -> Self {
         self.handle = Some(handle.clone());
         self
     }
 
-    pub fn text_type(mut self, ty: Type) -> Self {
-        self.ty = Some(ty);
-        self
-    }
+    properties! { text_type(Type), }
 
     properties! { focus(bool), placeholder(impl Into<SharedString>), }
 
@@ -852,12 +843,13 @@ impl TextEditor {
 
 impl RenderOnce for TextEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (placeholder, rows) = (self.placeholder.clone(), self.rows);
+        let rows = self.rows;
         let state = match &self.handle {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
                 let input = cx.new(|cx| {
-                    let input = TextareaState::new(window, cx).placeholder(placeholder);
+                    let input =
+                        TextareaState::new(window, cx).placeholder(self.placeholder.clone());
                     if self.wrapped_line.is_some() {
                         input.auto_grow(rows, 4)
                     } else {
@@ -868,7 +860,7 @@ impl RenderOnce for TextEditor {
             }),
         };
         state.update(cx, |state, cx| {
-            if self.markdown && state.markdown.is_none() {
+            if self.markdown_source && state.markdown.is_none() {
                 state.markdown = Some(state.input.clone());
                 if self.value == state.last {
                     state.restyle(&self.value, cx);
@@ -888,9 +880,9 @@ impl RenderOnce for TextEditor {
         }
         let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
-        let ty = self.ty.unwrap_or(if self.mono {
+        let ty = self.text_type.unwrap_or(if self.mono {
             Type::Mono
-        } else if self.markdown {
+        } else if self.markdown_source {
             Type::Prose
         } else {
             Type::Body
@@ -942,15 +934,8 @@ impl RenderOnce for TextEditor {
             let whole = field_link_at(&input, links.from.clone());
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole, None);
         }
-        frame = tab_keys(
-            frame,
-            &self.id,
-            &input,
-            (self.indent, self.markdown),
-            window,
-            cx,
-        );
-        if self.markdown {
+        frame = tab_keys(frame, &input, self.indent, self.markdown_source);
+        if self.markdown_source {
             frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
                 input,
@@ -970,19 +955,11 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
-fn tab_keys(
-    frame: Div,
-    id: &ElementId,
-    input: &Entity<TextareaState>,
-    (indent, nests): (bool, bool),
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    let out = window.use_keyed_state((id.clone(), "tab-out"), cx, TabOut::new);
+fn tab_keys(frame: Div, input: &Entity<TextareaState>, indent: bool, nests: bool) -> Div {
     let input = input.clone();
-    let key = out.clone();
     let moves = move |back: bool, window: &mut Window, cx: &mut App| {
-        if !key.read(cx).after {
+        let out = super::layer::of(window, cx).tab_out.take();
+        if !out.is_some_and(|focus| focus.is_focused(window)) {
             if indent {
                 return;
             }
@@ -1003,33 +980,10 @@ fn tab_keys(
     frame
         .capture_action(move |_: &IndentInline, window, cx| moves(false, window, cx))
         .capture_action(move |_: &OutdentInline, window, cx| back(true, window, cx))
-        .capture_action(move |_: &Escape, _, cx| out.update(cx, |out, _| out.armed = true))
-}
-
-struct TabOut {
-    armed: bool,
-    after: bool,
-    _keystrokes: gpui::Subscription,
-}
-
-impl TabOut {
-    fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
-        let this = cx.weak_entity();
-        let home = window.window_handle();
-        let keystrokes = cx.intercept_keystrokes(move |_, window, cx| {
-            if window.window_handle() != home {
-                return;
-            }
-            if let Some(this) = this.upgrade() {
-                this.update(cx, |out, _| out.after = std::mem::take(&mut out.armed));
-            }
-        });
-        Self {
-            armed: false,
-            after: false,
-            _keystrokes: keystrokes,
-        }
-    }
+        .capture_action(|_: &Escape, window, cx| {
+            let focus = window.focused(cx);
+            super::layer::of(window, cx).tab_out = focus;
+        })
 }
 
 pub(super) fn follow_links_in(

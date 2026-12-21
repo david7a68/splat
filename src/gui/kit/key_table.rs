@@ -89,14 +89,6 @@ impl Chord {
         }
     }
 
-    fn keystrokes(self) -> Vec<String> {
-        if matches!(self, Self::Click(_)) {
-            Vec::new()
-        } else {
-            self.strokes()
-        }
-    }
-
     pub fn is(self, key: &str, modifiers: Modifiers, ctrl: bool) -> bool {
         let (prefix, name) = self.parts();
         let held = match prefix {
@@ -177,25 +169,16 @@ pub fn bindings<A: Copy>(
     let mut out = Vec::new();
     for row in rows {
         for (action, context) in bind(row.action) {
-            let predicate = context.map(|context| {
-                Rc::new(
-                    gpui::KeyBindingContextPredicate::parse(context)
-                        .expect("a key context is one word"),
-                )
-            });
-            for chord in row.chords {
-                for keys in chord.keystrokes() {
-                    out.push(
-                        KeyBinding::load(
-                            &keys,
-                            action.boxed_clone(),
-                            predicate.clone(),
-                            false,
-                            None,
-                            cx,
-                        )
-                        .expect("every chord of a table is a keystroke"),
-                    );
+            let when = context
+                .map(|c| Rc::new(gpui::KeyBindingContextPredicate::parse(c).expect("key context")));
+            for &chord in row.chords {
+                if matches!(chord, Chord::Click(_)) {
+                    continue;
+                }
+                for keys in chord.strokes() {
+                    let action = action.boxed_clone();
+                    let binding = KeyBinding::load(&keys, action, when.clone(), false, None, cx);
+                    out.push(binding.expect("table keystroke"));
                 }
             }
         }
@@ -207,10 +190,11 @@ pub fn bindings<A: Copy>(
 pub struct Line {
     keys: String,
     words: &'static str,
+    #[cfg(test)]
     chords: &'static [Chord],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Section {
     pub heading: &'static str,
     mode: Option<&'static str>,
@@ -225,6 +209,7 @@ impl Section {
         self.lines.push(Line {
             keys: row.keys(),
             words: row.words,
+            #[cfg(test)]
             chords: row.chords,
         });
     }
@@ -232,11 +217,7 @@ impl Section {
     pub fn new<A>(heading: &'static str, rows: &[KeyRow<A>]) -> Self {
         let mut section = Self {
             heading,
-            mode: None,
-            field: false,
-            lines: Vec::with_capacity(rows.len()),
-            note: None,
-            orders: &[],
+            ..Default::default()
         };
         for row in rows {
             section.push(row);
@@ -246,16 +227,14 @@ impl Section {
 
     properties! { orders(&'static [Chord]), }
 
+    #[cfg(test)]
     fn orders_stroke(&self, stroke: &str) -> bool {
         self.orders
             .iter()
             .any(|chord| chord.strokes().iter().any(|key| key == stroke))
     }
 
-    pub fn note(mut self, words: &'static str) -> Self {
-        self.note = Some(words);
-        self
-    }
+    properties! { note(&'static str), }
 
     pub fn in_mode<A>(heading: &'static str, mode: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
@@ -279,6 +258,7 @@ impl Section {
     }
 }
 
+#[cfg(test)]
 pub fn clashes(sections: &[Section]) -> Vec<String> {
     let mut rows: Vec<(&Section, &Line, String)> = Vec::new();
     for section in sections {
@@ -325,16 +305,12 @@ pub fn panel(sections: &[Section]) -> gpui::Div {
                     super::flex_row()
                         .items_start()
                         .gap(XS)
-                        .child(div().w(px(136.0)).flex_none().child(super::text(
-                            Type::Body,
-                            c.muted,
-                            keys.to_owned(),
-                        )))
-                        .child(div().flex_1().min_w_0().child(super::text(
-                            Type::Body,
-                            c.text,
-                            words,
-                        )))
+                        .child(
+                            super::text(Type::Body, c.muted, keys.to_owned())
+                                .w(px(136.))
+                                .flex_none(),
+                        )
+                        .child(super::body_text(words).flex_1().min_w_0())
                 }))
                 .children(
                     section

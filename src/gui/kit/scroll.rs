@@ -35,17 +35,20 @@ impl ScrollColumn {
 impl RenderOnce for ScrollColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = offset(&self.id, window, cx);
-        let frame = column(self.id.clone(), &handle, self.content, self.fill);
-        frame
-            .when(self.reading, |frame| {
-                keys(frame, &self.id, &handle, Area::Reading, window, cx)
-            })
-            .vertical_scrollbar(&handle)
+        pane(
+            self.id,
+            &handle,
+            self.content,
+            self.fill,
+            self.reading,
+            window,
+            cx,
+        )
     }
 }
 
 pub(super) fn offset(id: &ElementId, window: &mut Window, cx: &mut App) -> ScrollHandle {
-    let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "offset".into());
+    let key = (id.clone(), "offset");
     window
         .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
         .read(cx)
@@ -74,12 +77,17 @@ fn column(
     content: impl IntoElement,
     fill: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    scrolled(id, handle, fill, |scroll| scroll.child(lane(content)))
+}
+pub(super) fn scrolled(
+    id: ElementId,
+    handle: &ScrollHandle,
+    fill: bool,
+    build: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+) -> gpui::Stateful<gpui::Div> {
     let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
     div()
-        .id(ElementId::NamedChild(
-            std::sync::Arc::new(id.clone()),
-            "frame".into(),
-        ))
+        .id((id.clone(), "frame"))
         .relative()
         .w_full()
         .when(fill, |frame| frame.h_full())
@@ -98,22 +106,28 @@ fn column(
                 .when(!fill, |scroll| scroll.min_h_0().flex_shrink(1.))
                 .overflow_y_scroll()
                 .track_scroll(handle)
-                .child(lane(content)),
+                .map(build),
         )
         .when(fill, |frame| frame.child(super::layer::room_end()))
         .child(after)
 }
 
-pub(super) fn reading(
+pub(super) fn pane(
     id: ElementId,
     handle: &ScrollHandle,
     content: impl IntoElement,
     fill: bool,
+    reading: bool,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
+) -> AnyElement {
     let frame = column(id.clone(), handle, content, fill);
-    keys(frame, &id, handle, Area::Reading, window, cx).vertical_scrollbar(handle)
+    frame
+        .when(reading, |frame| {
+            keys(frame, &id, handle, Area::Reading, window, cx)
+        })
+        .vertical_scrollbar(handle)
+        .into_any_element()
 }
 
 pub(super) fn results(
@@ -531,17 +545,10 @@ pub struct Sideways {
 
 impl RenderOnce for Sideways {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let child = |name: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
-        };
-        // The strip's offset, kept across frames by its id.
-        let handle = window
-            .use_keyed_state(child("offset"), cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
+        let handle = offset(&self.id, window, cx);
         let (before, after) = takes_asks(&handle, gpui::Axis::Horizontal);
         div()
-            .id(child("frame"))
+            .id((self.id.clone(), "frame"))
             .relative()
             .w_full()
             .min_w_0()

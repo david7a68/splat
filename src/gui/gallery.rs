@@ -160,12 +160,10 @@ impl<V: Host> kit::PickerSource<V> for Fights {
 }
 
 fn press<V: Host>(
+    cx: &Context<V>,
     word: &'static str,
-) -> impl Fn(&mut V, &gpui::ClickEvent, &mut Window, &mut Context<V>) {
-    move |root, _, _, cx| {
-        root.gallery_mut().record(word);
-        cx.notify();
-    }
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    kit::clicked(cx, move |root| root.gallery_mut().record(word))
 }
 
 impl Gallery {
@@ -311,14 +309,13 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let row = || wrapping_row().gap(theme::S);
 
     let buttons = kit::button::inline_line([
-        kit::Button::primary("g-primary", "Start fight")
-            .on_click(cx.listener(press("Start fight"))),
+        kit::Button::primary("g-primary", "Start fight").on_click(press(cx, "Start fight")),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
-            .on_click(cx.listener(press("Save"))),
+            .on_click(press(cx, "Save")),
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
-            .on_click(cx.listener(press("Connect"))),
+            .on_click(press(cx, "Connect")),
     ]);
     const KINDS: [(&str, &str); 17] = [
         ("Creature", "A monster or ally"),
@@ -339,95 +336,81 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         ("Session", "A day of play"),
         ("Event", "A moment on the timeline"),
     ];
-    let fields = row()
-        .items_start()
-        .child(
-            div().w(px(280.0)).child(kit::field(
-                "Name",
-                None,
-                None,
-                kit::TextField::new("g-name", gallery.name.clone())
-                    .name("Name")
-                    .placeholder(gallery.kind.unwrap_or("Choose a kind"))
-                    .on_change(kit::on_edit(cx, |root, words: &str| {
-                        root.gallery_mut().name = words.to_owned();
-                    })),
-            )),
+    let field = |label: &'static str, width, control: AnyElement| {
+        div()
+            .w(px(width))
+            .child(kit::field(label, None, None, control))
+    };
+    let name = kit::TextField::new("g-name", gallery.name.clone())
+        .name("Name")
+        .placeholder(gallery.kind.unwrap_or("Choose a kind"))
+        .on_change(kit::on_edit(cx, |root, words: &str| {
+            words.clone_into(&mut root.gallery_mut().name)
+        }));
+    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
+        .placeholder("Choose a kind")
+        .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
+        .on_select(kit::on_edit(cx, |root, kind: &&str| {
+            root.gallery_mut().kind = Some(*kind)
+        }));
+    let fights = kit::Picker::new("g-picker", "Fight", Fights, cx)
+        .chosen(
+            gallery
+                .fight
+                .map_or_else(|| "No fight".to_owned(), |key| fight(key).0),
+            gallery.fight,
         )
-        .child(
-            div().w(px(220.0)).child(kit::field(
-                "Kind",
-                None,
-                None,
-                kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
-                    .placeholder("Choose a kind")
-                    .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
-                    .on_select(kit::on_edit(cx, |root, kind: &&str| {
-                        root.gallery_mut().kind = Some(*kind);
-                    })),
-            )),
-        );
-    let fights = div().w(px(240.0)).child(kit::field(
-        "Fight",
-        None,
-        None,
-        kit::Picker::new("g-picker", "Fight", Fights, cx)
-            .chosen(
-                gallery
-                    .fight
-                    .map_or_else(|| "No fight".to_owned(), |key| fight(key).0),
-                gallery.fight,
-            )
-            .search_name("Find a fight")
-            .clear("No fight")
-            .create("Create")
-            .create_alternate("Create a rematch", |root, words, _, _| {
-                root.gallery_mut().picked =
-                    Some(kit::Pick::Create(format!("Rematch of {}", words.trim())));
-            })
-            .on_pick(|root, pick, _, cx| {
-                if pick == kit::Pick::Row(7) {
-                    return kit::Answer::Refused("Fight 7 is in use. Pick another.".into());
-                }
-                {
-                    let gallery = root.gallery_mut();
-                    gallery.fight = match &pick {
-                        kit::Pick::Row(key) => Some(*key),
-                        _ => None,
-                    };
-                    gallery.picked = Some(pick);
-                }
-                cx.notify();
-                kit::Answer::Took
-            }),
-    ));
-    let rematch = div().w(px(240.0)).child(kit::field(
-        "Rematch",
-        None,
-        None,
-        {
-            let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
-            match gallery.rematch {
-                Some(key) => picker.chosen(fight(key).0, Some(key)),
-                None => picker.placeholder("Choose a rematch"),
-            }
-        }
-        .search_name("Find a rematch")
-        .initial_search(match &gallery.picked {
-            Some(kit::Pick::Create(words)) => words.clone(),
-            _ => String::new(),
+        .search_name("Find a fight")
+        .clear("No fight")
+        .create("Create")
+        .create_alternate("Create a rematch", |root, words, _, _| {
+            root.gallery_mut().picked =
+                Some(kit::Pick::Create(format!("Rematch of {}", words.trim())));
         })
-        .clear("No rematch")
-        .on_pick(|root, pick, _, cx| {
-            root.gallery_mut().rematch = match pick {
-                kit::Pick::Row(key) => Some(key),
+        .on_pick(|root, pick, _, _| {
+            if pick == kit::Pick::Row(7) {
+                return kit::Answer::Refused("Fight 7 is in use. Pick another.".into());
+            }
+            let gallery = root.gallery_mut();
+            gallery.fight = match &pick {
+                kit::Pick::Row(key) => Some(*key),
                 _ => None,
             };
-            cx.notify();
+            gallery.picked = Some(pick);
             kit::Answer::Took
-        }),
-    ));
-    let fields = fields.child(fights).child(rematch);
+        });
+    let rematch = {
+        let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
+        match gallery.rematch {
+            Some(key) => picker.chosen(fight(key).0, Some(key)),
+            None => picker.placeholder("Choose a rematch"),
+        }
+    }
+    .search_name("Find a rematch")
+    .initial_search(match &gallery.picked {
+        Some(kit::Pick::Create(words)) => words.clone(),
+        _ => String::new(),
+    })
+    .clear("No rematch")
+    .on_pick(|root, pick, _, _| {
+        root.gallery_mut().rematch = match pick {
+            kit::Pick::Row(key) => Some(key),
+            _ => None,
+        };
+        kit::Answer::Took
+    });
+    let fields = row()
+        .items_start()
+        .child(field("Name", 280., name.into_any_element()))
+        .child(field("Kind", 220., kind.into_any_element()))
+        .child(field("Fight", 240., fights.into_any_element()))
+        .child(field("Rematch", 240., rematch.into_any_element()));
+    let toggle = |field: fn(&mut Gallery) -> &mut bool| {
+        kit::clicked(cx, move |root| {
+            let value = field(root.gallery_mut());
+            *value = !*value;
+        })
+    };
     let choices = row()
         .child(
             kit::MenuButton::new(
@@ -438,13 +421,13 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 kit::MenuItem::new("Rename")
                     .icon(icons::EDIT)
                     .key("F2")
-                    .on_click(cx.listener(press("Rename"))),
+                    .on_click(press(cx, "Rename")),
             )
             .item(kit::key_list::move_at_edge(true, true))
             .item(
                 kit::MenuItem::new("Remove")
                     .removal()
-                    .on_click(cx.listener(press("Remove"))),
+                    .on_click(press(cx, "Remove")),
             ),
         )
         .child(
@@ -460,31 +443,20 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             ),
         )
         .child(
-            kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember).on_click(
-                kit::clicked(cx, |root| {
-                    let gallery = root.gallery_mut();
-                    gallery.remember = !gallery.remember;
-                }),
-            ),
+            kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
+                .on_click(toggle(|g| &mut g.remember)),
         )
         .child(
-            kit::Switch::new("g-sync", "Combat sync", gallery.sync).on_click(kit::clicked(
-                cx,
-                |root| {
-                    let gallery = root.gallery_mut();
-                    gallery.sync = !gallery.sync;
-                },
-            )),
+            kit::Switch::new("g-sync", "Combat sync", gallery.sync)
+                .on_click(toggle(|g| &mut g.sync)),
         )
         .child(
             kit::MenuButton::new(
                 "g-layer-menu",
                 kit::Button::quiet("g-layer-open", "Row actions"),
             )
-            .item(kit::MenuItem::new("Roll the bite").on_click(cx.listener(press("Roll the bite"))))
-            .item(
-                kit::MenuItem::new("Skip the bite").on_click(cx.listener(press("Skip the bite"))),
-            ),
+            .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
+            .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
         );
     let saved = kit::UndoScope::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
@@ -508,11 +480,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             )
             .action(
                 kit::Button::destructive("g-lose", "Close and lose changes")
-                    .on_click(cx.listener(press("Close and lose changes"))),
+                    .on_click(press(cx, "Close and lose changes")),
             )
             .action(
                 kit::Button::secondary("g-keep", "Keep running")
-                    .on_click(cx.listener(press("Keep running"))),
+                    .on_click(press(cx, "Keep running")),
             ),
         )
         .child(
@@ -520,11 +492,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
                     .action(
                         kit::Button::secondary("g-narrow-keep", "Keep editing")
-                            .on_click(cx.listener(press("Keep editing"))),
+                            .on_click(press(cx, "Keep editing")),
                     )
                     .action(
                         kit::Button::destructive("g-narrow-lose", "Close and discard changes")
-                            .on_click(cx.listener(press("Close and discard changes"))),
+                            .on_click(press(cx, "Close and discard changes")),
                     ),
             ),
         );

@@ -37,17 +37,7 @@ pub(crate) fn dismiss(ctx: &StateContext, window: &mut Window) {
 
 pub(crate) fn result(ctx: Option<&StateContext>, focus: &gpui::FocusHandle) -> Option<gpui::Div> {
     let (key, words) = ctx?.get(SHOWN)?;
-    (key == *focus).then(|| {
-        super::layer::passive(&"number-result".into(), move |width, _| {
-            target(
-                super::tooltip::tip_box(words)
-                    .max_w(width.min(super::super::theme::TOOLTIP_WIDTH))
-                    .whitespace_normal(),
-                "Roll result",
-            )
-            .into_any_element()
-        })
-    })
+    (key == *focus).then(|| super::tooltip::anchored_named("number-result", words, "Roll result"))
 }
 
 pub fn armed_line(
@@ -128,15 +118,8 @@ impl RenderOnce for Modes {
             if at == 0 {
                 item = item.heading_before(rolls::link_label(&ask.link).to_owned());
             }
-            let item = item.on_click(move |_, window, cx| {
-                if let Some(host) = cx.try_global::<Host>() {
-                    if let Some(key) = &keyboard {
-                        pressed(&host.0, key);
-                    }
-                    ask.clone().send(&host.0);
-                    window.refresh();
-                }
-            });
+            let item = item
+                .on_click(move |_, window, cx| send(ask.clone(), keyboard.as_ref(), window, cx));
             menu = menu.item(item);
         }
         div()
@@ -172,16 +155,20 @@ pub(crate) fn press(
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
         super::link_card::followed(window, cx);
-        if let Some(host) = cx.try_global::<Host>() {
-            if let Some(key) = &control {
-                pressed(&host.0, key);
-            }
-            let keys = window.modifiers();
-            let mut ask = click.clone();
-            ask.mode = rolls::Mode::from_held(&ask.link, keys.shift, keys.control || keys.platform);
-            ask.send(&host.0);
-            window.refresh();
+        let keys = window.modifiers();
+        let mut ask = click.clone();
+        ask.mode = rolls::Mode::from_held(&ask.link, keys.shift, keys.control || keys.platform);
+        send(ask, control.as_ref(), window, cx);
+    }
+}
+
+fn send(ask: rolls::Ask, control: Option<&gpui::FocusHandle>, window: &mut Window, cx: &mut App) {
+    if let Some(host) = cx.try_global::<Host>() {
+        if let Some(key) = control {
+            pressed(&host.0, key);
         }
+        ask.send(&host.0);
+        window.refresh();
     }
 }
 
@@ -202,7 +189,7 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     if !matches!(ask.link, RollLink::D20 { .. }) {
         return element;
     }
-    let id = ElementId::NamedChild(std::sync::Arc::new(owner), "roll-modes".into());
+    let id = ElementId::from((owner, "roll-modes"));
     let pointer = id.clone();
     let keys = id.clone();
     let inspired = ask.roller.is_some() && inspired;
@@ -370,11 +357,9 @@ impl RollNumber {
             Layout::Number => number,
         };
         let owner = self.id.clone();
-        let element = div()
+        let element = super::h_flex()
             .id(self.id)
-            .flex()
             .flex_none()
-            .items_center()
             .justify_center()
             .min_w(MIN_TARGET)
             .min_h(MIN_TARGET)
@@ -404,27 +389,19 @@ pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
 
 impl RenderOnce for RollNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let keyboard = focus::own_stop(&self.id, window, cx);
         let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
-        let row = matches!(self.layout, Layout::Row { .. });
         let (element, hint) = self.control(&keyboard, cx.try_global::<Host>().map(|host| &host.0));
         let element = element
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(hint.clone()))
             .with_tooltip(hint);
-        let ring = if keyboard.is_focused(window) && window.last_input_was_keyboard() {
-            focus::Ring::Border
-        } else {
-            focus::Ring::None
-        };
-        let element = focus::tab_stop_due(element, &keyboard, ring, false);
-        #[cfg(test)]
-        let element = element.children(keyboard.is_focused(window).then(focus::probe_focused));
-        div()
-            .flex()
-            .flex_none()
-            .when(row, |el| el.w_full())
-            .child(target(element, name))
-            .children(focus::field_ask(&keyboard, window, cx))
+        focus::tab_stop(
+            target(element, name),
+            &keyboard,
+            focus::Ring::Border,
+            window,
+            cx,
+        )
     }
 }

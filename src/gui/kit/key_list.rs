@@ -325,40 +325,6 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        self.draw_list(
-            id,
-            name,
-            (count, Some((row_height, page)), true),
-            rows,
-            handler,
-        )
-    }
-
-    pub fn fill<R: IntoElement + 'static>(
-        &self,
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        count: usize,
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        self.draw_list(
-            id,
-            name,
-            (count, None, self.active(count).is_none()),
-            rows,
-            handler,
-        )
-    }
-
-    fn draw_list<R: IntoElement + 'static>(
-        &self,
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        (count, page, show_ring): (usize, Option<(Pixels, usize)>, bool),
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
         let id = id.into();
         let name = name.into();
         let keys = ElementId::from((id.clone(), "keys"));
@@ -372,17 +338,12 @@ impl KeyList {
             .border_color(gpui::transparent_black())
             .capture_key_down(handler)
             .child(uniform_column(id, &self.scroll, count, rows));
-        let list = match page {
-            Some((height, rows)) => list.h(Self::height_for_rows(height, count.min(rows))),
-            None => list.size_full(),
-        };
-        let ring = if show_ring {
-            super::focus::Ring::Edge
-        } else {
-            super::focus::Ring::None
-        };
-        let list = super::target(list, name);
-        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
+        let list = super::target(
+            list.h(Self::height_for_rows(row_height, count.min(page))),
+            name,
+        );
+        super::focus::stop(list, keys, self.focus.clone(), super::focus::Ring::Edge)
+            .into_any_element()
     }
 
     pub fn focused(&self, window: &Window) -> bool {
@@ -415,28 +376,14 @@ struct Tree<V> {
     set_open: fn(&mut V, usize, bool),
 }
 
-#[derive(Clone, Copy)]
-pub enum TreeKey {
-    Left,
-    Right,
-}
-
 use Chord::{Alt, Ctrl, Plain, Shift};
 use RowAction::*;
 use RowGesture::Command;
 
-pub const TREE_KEYS: &[KeyRow<TreeKey>] = &[
-    KeyRow::new(
-        TreeKey::Left,
-        &[Plain("left")],
-        "Collapse or move to the parent",
-    ),
-    KeyRow::new(
-        TreeKey::Right,
-        &[Plain("right")],
-        "Expand or move to the first child",
-    ),
-];
+super::key_table::actions!(pub TreeKey, TREE_KEYS {
+    Left [Plain("left")] => "Collapse or move to the parent",
+    Right [Plain("right")] => "Expand or move to the first child",
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowGesture {
@@ -1239,15 +1186,7 @@ impl<V: 'static> Keys<V> {
                 .w_full()
                 .child(row);
             if ring {
-                frame = frame.child(super::target(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(RADIUS_CONTROL)
-                        .border(FOCUS_WIDTH)
-                        .border_color(c.focus),
-                    "Keyboard row",
-                ));
+                frame = frame.child(super::target(super::focus::stroke(c.focus), "Keyboard row"));
             }
             let Some(object) = object else {
                 return frame.into_any_element();
@@ -1274,23 +1213,6 @@ impl<V: 'static> Keys<V> {
         }
     }
 
-    fn framed<R: IntoElement + 'static>(
-        &self,
-        id: &ElementId,
-        view: &mut V,
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        cx: &mut Context<V>,
-    ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
-        let decorate = self.decorate(id, view, cx);
-        move |range, window, cx| {
-            let drawn = rows(range.clone(), window, cx);
-            range
-                .zip(drawn)
-                .map(|(at, row)| decorate(at, row.into_any_element(), window, cx))
-                .collect()
-        }
-    }
-
     pub fn list(
         &self,
         id: impl Into<ElementId>,
@@ -1308,19 +1230,11 @@ impl<V: 'static> Keys<V> {
                     .height(row_height),
             )
         });
-        let id = id.into();
-        self.follow(view);
-        let rows = self.framed(&id, view, rows, cx);
-        let handler = self.handler(false, cx);
-        let list = (self.owner)(view);
-        let ring = list.active(self.count).is_none();
-        list.draw_list(
-            id,
-            name,
-            (self.count, Some((row_height, self.page)), ring),
-            rows,
-            handler,
-        )
+        let height = KeyList::height_for_rows(row_height, self.count.min(self.page));
+        div()
+            .h(height)
+            .child(self.fill(id, name, view, rows, cx))
+            .into_any_element()
     }
 
     pub fn fill<R: IntoElement + 'static>(
@@ -1333,7 +1247,14 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
-        let rows = self.framed(&id, view, rows, cx);
+        let decorate = self.decorate(&id, view, cx);
+        let rows = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
+            let drawn = rows(range.clone(), window, cx);
+            range
+                .zip(drawn)
+                .map(|(at, row)| decorate(at, row.into_any_element(), window, cx))
+                .collect::<Vec<_>>()
+        };
         let handler = self.handler(false, cx);
         let name = name.into();
         let element = self.frame(view, &id, &name, handler).child(uniform_column(
@@ -1356,6 +1277,7 @@ impl<V: 'static> Keys<V> {
         let focus = list.focus.as_ref().expect("framed list");
         div()
             .id((id.clone(), "keys"))
+            .key_context(WALKS)
             .track_focus(focus)
             .when(list.active(self.count).is_none(), |frame| {
                 frame.focus(|s| s.border_color(colors().focus))

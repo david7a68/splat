@@ -160,11 +160,12 @@ impl Dialog {
             .flex_none()
             .pt(S)
             .when(self.review_height.is_none(), |line| line.justify_end());
-        let body = super::scroll::reading(
+        let body = super::scroll::pane(
             body_id,
             &scroll,
             super::v_flex().gap(XS).children(self.body),
             self.review_height.is_some(),
+            true,
             window,
             cx,
         );
@@ -175,7 +176,7 @@ impl Dialog {
                 .flex_shrink(1.)
                 .child(body)
                 .into_any_element(),
-            None => body.into_any_element(),
+            None => body,
         };
         let frame = super::menu::raised()
             .id(self.id.clone())

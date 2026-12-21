@@ -6,10 +6,10 @@ pub use crate::lookup::card::Destination;
 use crate::lookup::card::{Card, LINK_MANY, LINK_MISSING};
 use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
-    ScrollHandle, Stateful, Styled, Task, Window, WindowId, div, prelude::*,
+    ScrollHandle, Stateful, Styled, Task, Window, div, prelude::*,
 };
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_millis(500);
@@ -109,27 +109,13 @@ impl Preview {
 
 pub type Owner = Rc<RefCell<Cards>>;
 
-thread_local! {
-    static DRAWING: RefCell<Option<(WindowId, Weak<RefCell<Cards>>)>> = const { RefCell::new(None) };
-}
-
 #[cfg(test)]
 thread_local! {
     pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn drawing(window: &Window) -> Option<Owner> {
-    let id = window.window_handle().window_id();
-    DRAWING.with(|drawing| {
-        let drawing = drawing.borrow();
-        let (window, owner) = drawing.as_ref()?;
-        (*window == id).then(|| owner.upgrade()).flatten()
-    })
-}
-
 pub fn begin_frame(owner: &Owner, window: &mut Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    DRAWING.with(|drawing| *drawing.borrow_mut() = Some((id, Rc::downgrade(owner))));
+    layer::of(window, cx).cards = owner.clone();
     let mut cards = owner.borrow_mut();
     if !cards.link_now
         || !window.is_window_active()
@@ -265,9 +251,7 @@ pub fn pressed(owner: &Owner, window: &mut Window, cx: &mut App) {
 }
 
 pub fn followed(window: &mut Window, cx: &mut App) {
-    if let Some(owner) = drawing(window) {
-        escape(&owner, window, cx);
-    }
+    escape(&layer::of(window, cx).cards.clone(), window, cx);
 }
 
 #[derive(Clone, Default)]
@@ -287,9 +271,7 @@ pub fn prepare(
     window: &mut Window,
     cx: &mut App,
 ) -> Drawn {
-    let Some(owner) = drawing(window) else {
-        return Drawn::default();
-    };
+    let owner = layer::of(window, cx).cards.clone();
     if keyboard {
         enter(&owner, link, to, None, window, cx);
     }
@@ -390,7 +372,7 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Opt
     };
     Some(
         base.child(layer::passive(
-            &ElementId::Name("link-card".into()),
+            &"link-card".into(),
             move |widest, tallest| {
                 card_box(&card, &owner, widest, tallest, editable).into_any_element()
             },
@@ -407,7 +389,7 @@ fn card_box(
     editable: bool,
 ) -> gpui::Div {
     let c = colors();
-    let painted = Rc::downgrade(owner);
+    let painted = owner.clone();
     let base = super::v_flex()
         .relative()
         .whitespace_normal()
@@ -420,18 +402,9 @@ fn card_box(
         .border(HAIRLINE_WIDTH)
         .border_color(c.rule)
         .rounded(RADIUS_LAYER)
-        .child(
-            gpui::canvas(
-                |_, _, _| {},
-                move |_, _, _, _| {
-                    if let Some(owner) = painted.upgrade() {
-                        owner.borrow_mut().card_now = true;
-                    }
-                },
-            )
-            .absolute()
-            .size_0(),
-        );
+        .child(super::on_paint(move |_, _, _| {
+            painted.borrow_mut().card_now = true
+        }));
     let base = super::target(base, "Link card");
     let edit = |card: gpui::Div| {
         card.when(editable, |card| {

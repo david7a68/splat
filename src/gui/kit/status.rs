@@ -154,7 +154,7 @@ impl StatusLink {
 impl RenderOnce for StatusLink {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let keyboard = super::focus::own_stop(&self.id, window, cx);
         let mut link = div()
             .id(self.id.clone())
             .flex()
@@ -185,15 +185,10 @@ impl RenderOnce for StatusLink {
         };
         link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
-            if self.show_hint_on_focus
+            let show = self.show_hint_on_focus
                 && keyboard.is_focused(window)
-                && window.last_input_was_keyboard()
-            {
-                link = link
-                    .relative()
-                    .child(super::tooltip::anchored("blocked-reason", hint.clone()));
-            }
-            link = link.aria_description(hint.clone()).tooltip(tip(hint));
+                && window.last_input_was_keyboard();
+            link = super::button::with_hint(link, hint, show);
         }
         if let Some(on_click) = self.on_click {
             link = link.on_click(move |event, window, cx| on_click(event, window, cx));

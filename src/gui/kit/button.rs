@@ -124,9 +124,8 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
         self.ring_always = true;
-        self
+        self.track(handle)
     }
 
     pub fn track(mut self, handle: &gpui::FocusHandle) -> Self {
@@ -309,18 +308,10 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     fn measured_width(&self, words: Pixels) -> Pixels {
-        let icon = if self.icon.is_some() {
-            ICON_SLOT
-        } else {
-            px(0.0)
-        };
-        let sides = if self.start == Start::Flush {
-            self.padding()
-        } else {
-            self.padding() * 2.0
-        };
+        let icon = self.icon.map_or(px(0.), |_| ICON_SLOT);
+        let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
         let edges = if self.reserve_label.is_some() || self.outside_border() {
-            HAIRLINE_WIDTH * 2.0
+            HAIRLINE_WIDTH * 2.
         } else {
             px(0.)
         };
@@ -346,12 +337,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         if !self.is_quiet() || self.full_width || self.start == Start::Flush {
             return px(0.);
         }
-        self.padding()
-            + if self.icon.is_some() {
-                ICON_SLOT
-            } else {
-                px(0.0)
-            }
+        self.padding() + self.icon.map_or(px(0.), |_| ICON_SLOT)
     }
 
     pub fn leading_width(&self, window: &Window) -> Pixels {
@@ -386,17 +372,8 @@ pub(super) fn action(
     let Some(reason) = blocked else {
         return enabled(element);
     };
-    let element = element
-        .aria_description(reason.clone())
-        .tooltip(tip(reason.clone()));
-    if focus.is_focused(window) && window.last_input_was_keyboard() {
-        // Keep the focus ring and the reason at full contrast.
-        element
-            .relative()
-            .child(super::tooltip::anchored("blocked-reason", reason))
-    } else {
-        element.opacity(DISABLED_OPACITY)
-    }
+    let show = focus.is_focused(window) && window.last_input_was_keyboard();
+    with_hint(element, reason, show).when(!show, |el| el.opacity(DISABLED_OPACITY))
 }
 
 impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
@@ -428,9 +405,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             self.padding()
         };
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        // A leading action hangs its padding and icon left of the text edge.
         let hang = self.hang();
-        // The caller's handle, or the button's own, kept under its id (`focus::tab_stop`).
         let keyboard = self
             .focus
             .clone()
@@ -445,7 +420,6 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         let mut button = super::h_flex()
             .id(self.id.clone())
             .flex_none()
-            // In a flex parent it gives up width to the parent's room (`fit`).
             .when(self.fit, |button| button.flex_shrink(1.0))
             .h(self.height)
             .min_w(self.height)

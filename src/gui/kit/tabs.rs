@@ -7,24 +7,12 @@ use gpui::{
 
 type OnSelect = super::OnSelect<usize>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabKey {
-    Next,
-    Previous,
-}
+use super::Chord::Plain;
 
-pub const KEYS: &[super::KeyRow<TabKey>] = &[
-    super::KeyRow {
-        action: TabKey::Next,
-        chords: &[super::Chord::Plain("right")],
-        words: "The next tab",
-    },
-    super::KeyRow {
-        action: TabKey::Previous,
-        chords: &[super::Chord::Plain("left")],
-        words: "The tab before",
-    },
-];
+super::key_table::actions!(pub TabKey, KEYS {
+    Next [Plain("right")] => "The next tab",
+    Previous [Plain("left")] => "The tab before",
+});
 
 #[derive(IntoElement)]
 pub struct Segmented {

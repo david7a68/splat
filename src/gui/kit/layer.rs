@@ -13,6 +13,8 @@ thread_local! {
 #[derive(Default)]
 pub(super) struct Layers {
     pub(super) filters: HashMap<ElementId, super::creature_filter::Open>,
+    pub(super) cards: super::link_card::Owner,
+    pub(super) tab_out: Option<gpui::FocusHandle>,
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,

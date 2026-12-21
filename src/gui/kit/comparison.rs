@@ -9,8 +9,8 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
 use gpui::{
-    App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
-    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
+    App, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels,
+    RenderOnce, SharedString, Styled, Window, div, prelude::*, px,
 };
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
@@ -138,7 +138,6 @@ struct Kept {
     current: Option<usize>,
     summary: SharedString,
     copied: Option<Copied<(usize, usize)>>,
-    scroll: bool,
     room: Option<gpui::Size<Pixels>>,
 }
 
@@ -151,26 +150,19 @@ impl Kept {
             texts,
             compare,
             current,
-            summary: summary(&aligned, current).into(),
+            summary: aligned.summary_at(current.unwrap_or_default()).into(),
             copied: None,
             aligned,
             list,
-            scroll: true,
             room: None,
         }
     }
 
     fn show_change(&mut self, current: Option<usize>) {
         self.current = current;
-        self.summary = summary(&self.aligned, current).into();
-        self.scroll = true;
+        self.summary = self.aligned.summary_at(current.unwrap_or_default()).into();
+        self.room = None;
     }
-}
-
-fn next_change(groups: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
-    let at = groups.binary_search(&current?).ok()?;
-    let step = if back { groups.len() - 1 } else { 1 };
-    Some(groups[(at + step) % groups.len()])
 }
 
 fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
@@ -180,10 +172,6 @@ fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
         .filter_map(|row| row.sides[side].as_deref())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn summary(aligned: &Aligned, current: Option<usize>) -> String {
-    aligned.summary_at(current.unwrap_or(0))
 }
 
 impl RenderOnce for DraftComparison {
@@ -200,35 +188,21 @@ impl RenderOnce for DraftComparison {
                     kept.show_change(current);
                 }
             }
-        });
-        let (aligned, list, summary) = {
-            let kept = state.read(cx);
-            (
-                kept.aligned.clone(),
-                kept.list.clone(),
-                kept.summary.clone(),
-            )
-        };
-        let ty = if self.source { Type::Mono } else { Type::Prose };
-        let room = list.viewport_bounds().size;
-        state.update(cx, |kept, _| {
-            if kept.room != Some(room) {
-                kept.room = Some(room);
-                kept.scroll = true;
-            }
-            if std::mem::take(&mut kept.scroll) {
+            let room = kept.list.viewport_bounds().size;
+            if kept.room.replace(room) != Some(room) {
                 kept.list.scroll_to(ListOffset {
                     item_ix: kept.current.unwrap_or(0),
-                    offset_in_item: px(0.0),
+                    offset_in_item: Pixels::ZERO,
                 });
             }
         });
+        let ty = if self.source { Type::Mono } else { Type::Prose };
         let kept = state.read(cx);
+        let aligned = &kept.aligned;
+        let summary = kept.summary.clone();
         let current = kept.current;
         let copied = kept.copied.as_ref().and_then(Copied::owner).copied();
-        let child = |name: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
-        };
+        let child = |name: &'static str| ElementId::from((self.id.clone(), name));
         let mut line = flex_row().gap(S).min_h(Density::Read.control());
         if let Some(start) = current
             && aligned.groups.len() > 1
@@ -243,7 +217,9 @@ impl RenderOnce for DraftComparison {
                 };
                 IconButton::new(child(id), icon, name).on_click(move |_, _, cx| {
                     state.update(cx, |kept, cx| {
-                        kept.show_change(next_change(&kept.aligned.groups, kept.current, back));
+                        let groups = &kept.aligned.groups;
+                        let step = if back { groups.len() - 1 } else { 1 };
+                        kept.show_change(groups.get((at + step) % groups.len()).copied());
                         cx.notify();
                     });
                 })
@@ -298,11 +274,10 @@ impl RenderOnce for DraftComparison {
             headings = headings.child(column);
         }
         let rows = aligned.clone();
-        let body = super::virtual_list::measured_column(
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
-            &list,
-            move |at, _, _| row(&rows, at, current, ty),
-        );
+        let body =
+            super::virtual_list::measured_column(child("rows"), &kept.list, move |at, _, _| {
+                row(&rows, at, current, ty)
+            });
         v_flex()
             .size_full()
             .when(!self.source, |view| {
@@ -341,7 +316,11 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
                     .role(gpui::Role::Label)
                     .aria_label("No line")
                     .with_tooltip("No line")
-                    .child(hatch()),
+                    .child(div().absolute().inset_0().bg(gpui::pattern_slash(
+                        c.rule,
+                        HAIRLINE_WIDTH.into(),
+                        S.into(),
+                    ))),
                 "No line",
             )
             .into_any_element(),
@@ -354,22 +333,4 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
         .child(cell(0))
         .child(cell(1))
         .into_any_element()
-}
-
-fn hatch() -> impl IntoElement {
-    super::on_paint(|bounds: Bounds<Pixels>, window, _| {
-        let height = bounds.size.height;
-        let mut x = bounds.left() - height;
-        while x < bounds.right() {
-            let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
-            path.move_to(point(x, bounds.bottom()));
-            path.line_to(point(x + height, bounds.top()));
-            if let Ok(path) = path.build() {
-                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    window.paint_path(path, colors().rule);
-                });
-            }
-            x += S;
-        }
-    })
 }

@@ -2,9 +2,8 @@ use crate::design::list_place::Places;
 pub use crate::design::list_place::{ListPlace, PlaceKey, RowKey};
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
-    AnyElement, ElementId, InteractiveElement, IntoElement, ListOffset, ListState, ParentElement,
-    Pixels, ScrollHandle, ScrollStrategy, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, px,
+    AnyElement, ElementId, IntoElement, ListOffset, ListState, ParentElement, Pixels, ScrollHandle,
+    ScrollStrategy, Styled, UniformListScrollHandle, Window, px,
 };
 use gpui_component::scroll::ScrollableElement;
 use std::collections::HashMap;
@@ -124,10 +123,6 @@ impl ListPlaces {
     pub fn restore(&mut self, place: ListPlace) {
         self.places.restore(place);
     }
-
-    fn column(&mut self, list: &'static str) -> ScrollHandle {
-        self.columns.entry(list).or_default().clone()
-    }
 }
 
 pub fn kept_column(
@@ -139,7 +134,7 @@ pub fn kept_column(
     window: &Window,
 ) -> AnyElement {
     let list = key.list();
-    let handle = places.column(list);
+    let handle = places.columns.entry(list).or_default().clone();
     // The last frame showed a place from older bounds: show it again from that frame's layout.
     if let Some((shown, index, within)) = places.settle.remove(list)
         && shown == *key
@@ -154,31 +149,13 @@ pub fn kept_column(
         places.settle.insert(list, (key.clone(), index, within));
         window.request_animation_frame();
     }
-    let id = ElementId::Name(list.into());
-    // A control in it that a key gave the keyboard, or a page's reveal, comes into view.
-    let (before, after) = super::scroll::takes_asks(&handle, gpui::Axis::Vertical);
-    div()
-        .id(ElementId::NamedChild(
-            std::sync::Arc::new(id.clone()),
-            "frame".into(),
-        ))
-        .relative()
-        .size_full()
-        .min_h_0()
-        .child(before)
-        .child(
-            div()
-                .id(id)
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&handle)
-                .flex()
-                .flex_col()
-                .gap(gap)
-                .pr(SCROLL_BAR_WIDTH)
-                .children(rows),
-        )
-        .child(after)
-        .vertical_scrollbar(&handle)
-        .into_any_element()
+    super::scroll::scrolled(ElementId::Name(list.into()), &handle, true, |list| {
+        list.flex()
+            .flex_col()
+            .gap(gap)
+            .pr(SCROLL_BAR_WIDTH)
+            .children(rows)
+    })
+    .vertical_scrollbar(&handle)
+    .into_any_element()
 }

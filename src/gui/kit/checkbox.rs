@@ -168,12 +168,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             cx,
             |line| {
                 let line = line.when_some(hint, |line, hint| {
-                    line.aria_description(hint.clone())
-                        .tooltip(super::tooltip::tip(hint.clone()))
-                        .when(show, |line| {
-                            line.relative()
-                                .child(super::tooltip::anchored("choice-hint", hint))
-                        })
+                    super::button::with_hint(line, hint, show)
                 });
                 line.when_some(on_click, |line, on_click| {
                     line.cursor_pointer()

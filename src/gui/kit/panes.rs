@@ -58,7 +58,10 @@ impl Pane {
     }
 
     pub fn form(id: impl Into<ElementId>, scope: &super::UndoScope) -> Self {
-        Self::new(id).flush().scope(scope)
+        Self {
+            scope: Some(scope.clone()),
+            ..Self::new(id).flush()
+        }
     }
 
     pub fn editor(
@@ -73,15 +76,7 @@ impl Pane {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    fn scope(mut self, scope: &super::UndoScope) -> Self {
-        self.scope = Some(scope.clone());
-        self
-    }
-
-    pub fn fit(mut self) -> Self {
-        self.fit = true;
-        self
-    }
+    properties! { fit, }
 
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
         self.scroll = BodyScroll::Tracked(handle.clone());
@@ -154,10 +149,7 @@ impl ParentElement for Pane {
 impl RenderOnce for Pane {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let body = v_flex().w_full().children(self.body);
-        let body_id = ElementId::NamedChild(
-            std::sync::Arc::new(self.id.clone()),
-            SharedString::new_static("body"),
-        );
+        let body_id = (self.id.clone(), "body").into();
         let mut lines = self.footer;
         let share = if let Some(section) = self.review {
             lines.insert(0, section.into_any_element());
@@ -165,18 +157,18 @@ impl RenderOnce for Pane {
         } else {
             results::SHARE
         };
-        let lane = if matches!(self.scroll, BodyScroll::Fixed) {
-            gpui::px(0.0)
-        } else {
-            crate::gui::theme::SCROLL_BAR_WIDTH
-        };
-        let fit = !lines.is_empty() && !matches!(self.scroll, BodyScroll::Fixed);
-        let compact = fit || self.fit;
         let handle = match &self.scroll {
             BodyScroll::Fixed => None,
             BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
             BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => Some(handle.clone()),
         };
+        let lane = if handle.is_some() {
+            crate::gui::theme::SCROLL_BAR_WIDTH
+        } else {
+            Pixels::ZERO
+        };
+        let fit = !lines.is_empty() && handle.is_some();
+        let compact = fit || self.fit;
         let rule = handle
             .as_ref()
             .filter(|_| fit || matches!(self.scroll, BodyScroll::Ruled(_)))
@@ -191,15 +183,15 @@ impl RenderOnce for Pane {
             .unwrap_or_default();
         let body = match &handle {
             None => body.size_full().into_any_element(),
-            Some(handle) if matches!(self.scroll, BodyScroll::Column) => {
-                if compact {
-                    super::scroll::fitting_column_with(body_id, handle, body).into_any_element()
-                } else {
-                    super::scroll::scroll_column_with(body_id, handle, body).into_any_element()
-                }
-            }
-            Some(handle) => super::scroll::reading(body_id, handle, body, !compact, window, cx)
-                .into_any_element(),
+            Some(handle) => super::scroll::pane(
+                body_id,
+                handle,
+                body,
+                !compact,
+                !matches!(self.scroll, BodyScroll::Column),
+                window,
+                cx,
+            ),
         };
         let (find, bar, reader) = match self.find {
             None => (None, None, None),
@@ -208,10 +200,7 @@ impl RenderOnce for Pane {
                 (Some(find), None, Some(reader))
             }
             Some((find, Some(words))) => {
-                let id = ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    SharedString::new_static("find"),
-                );
+                let id = (self.id.clone(), "find");
                 let narrow = handle.as_ref().is_some_and(|scroll| {
                     scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH
                 });
@@ -244,7 +233,7 @@ impl RenderOnce for Pane {
                     .on_action(find.on_replace())
                     .child(find.region())
             })
-            .when_some(self.header, |pane, header| pane.child(header))
+            .children(self.header)
             .children(bar)
             .child(
                 div()
