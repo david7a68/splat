@@ -1,5 +1,4 @@
 //! Read-only schema reader. Parsing/reference validation never implies execution support.
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
@@ -404,12 +403,15 @@ impl Entry {
             &kind,
             fields.contains_key("splat_character") || body.contains("path=splat_payload"),
         );
-        if tables {
-            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)
-                .map_err(Failed::unknown)?;
+        let clean;
+        let source_body = if tables {
+            clean = stat_blocks::without_marked_stats(body, &kind);
+            &clean
         } else {
-            markdown::read(body, &mut fields).map_err(Failed::unknown)?;
-        }
+            body
+        };
+        let (inventory, inventory_containers) =
+            markdown::read(source_body, &mut fields).map_err(Failed::unknown)?;
         let mut flags = formats::read(&text, &mut fields);
         if kind == "spell" && flags.is_empty() {
             let source = body
@@ -425,7 +427,6 @@ impl Entry {
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(body).map_err(Failed::unknown)?;
         let entry = Self::from(EntryData {
             path: path.into(),
             id,
@@ -449,20 +450,21 @@ impl Entry {
             flags,
         });
         // Every field is read: a fault from here on leaves the note's facts known.
-        let checked = entry
-            .validate_shape()
-            .and_then(|()| entry.reading())
-            .and_then(|_| character::validate(&entry))
-            .and_then(|()| definitions::conversion(&entry));
-        match checked {
-            Ok(_) => Ok(entry),
+        match entry.validate() {
+            Ok(()) => Ok(entry),
             Err(message) => Err(Failed {
                 message,
                 known: entry.whole().then(|| Box::new(entry)),
             }),
         }
     }
-
+    fn validate(&self) -> Result<(), String> {
+        self.validate_shape()?;
+        self.reading()?;
+        character::validate(self)?;
+        definitions::conversion(self)?;
+        Ok(())
+    }
     fn whole(&self) -> bool {
         self.flags.is_empty()
             && self.kind != "campaign"
@@ -583,190 +585,30 @@ impl Entry {
     }
 }
 
-fn inventory(body: &str) -> Result<(Vec<InventoryRow>, Vec<String>), String> {
-    // The parser only recognizes this literal marker. Avoid a second Markdown
-    // pass for notes without one; code examples containing it still go through
-    // the parser so they cannot become inventory data.
-    if !body.contains("<!-- splat:inventory") {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let mut result = Vec::new();
-    let mut keys = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    let mut pending: Option<Option<String>> = None;
-    let mut current: Option<Option<String>> = None;
-    let mut headers = Vec::<String>::new();
-    let mut cells = Vec::<String>::new();
-    let mut cell = String::new();
-    let mut in_head = false;
-    let mut in_cell = false;
-    for event in Parser::new_ext(body, Options::ENABLE_TABLES) {
-        match event {
-            Event::Html(ref s) | Event::InlineHtml(ref s)
-                if s.trim().starts_with("<!-- splat:inventory") =>
-            {
-                if pending.is_some() {
-                    return Err("Inventory marker without table".into());
-                }
-                let marker = s.trim();
-                let target = if marker == "<!-- splat:inventory -->" {
-                    None
-                } else {
-                    let key = marker
-                        .strip_prefix("<!-- splat:inventory container=")
-                        .and_then(|s| s.strip_suffix(" -->"))
-                        .ok_or("Invalid inventory marker")?;
-                    if !local_key(key) {
-                        return Err("Invalid container row key".into());
-                    }
-                    Some(key.to_owned())
-                };
-                if !targets.insert(target.clone()) {
-                    return Err("Duplicate inventory table target".into());
-                }
-                pending = Some(target);
-            }
-            Event::Start(Tag::Table(_)) => {
-                current = pending.take();
-                headers.clear();
-            }
-            Event::Start(Tag::TableHead) if current.is_some() => {
-                in_head = true;
-                cells.clear();
-            }
-            Event::Start(Tag::TableRow) if current.is_some() => {
-                cells.clear();
-            }
-            Event::Start(Tag::TableCell) if current.is_some() => {
-                in_cell = true;
-                cell.clear();
-            }
-            Event::Text(s) | Event::Code(s) if in_cell => cell.push_str(&s),
-            Event::End(TagEnd::TableCell) if current.is_some() => {
-                cells.push(cell.trim().to_owned());
-                in_cell = false;
-            }
-            Event::End(TagEnd::TableHead) if current.is_some() => {
-                headers = cells.clone();
-                in_head = false;
-                if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
-                    return Err("Duplicate inventory column".into());
-                }
-                for name in ["Key", "Item", "Quantity", "Equipment"] {
-                    if !headers.iter().any(|h| h == name) {
-                        return Err(format!("Missing inventory column {name}"));
-                    }
-                }
-                if headers.iter().any(|h| {
-                    !["Key", "Item", "Quantity", "Equipment", "Attuned", "Link"]
-                        .contains(&h.as_str())
-                }) {
-                    return Err("Unknown inventory column".into());
-                }
-            }
-            Event::End(TagEnd::TableRow) if current.is_some() && !in_head => {
-                let get = |name: &str| {
-                    headers
-                        .iter()
-                        .position(|h| h == name)
-                        .and_then(|i| cells.get(i))
-                        .map(String::as_str)
-                        .unwrap_or("")
-                };
-                let key = get("Key");
-                if !local_key(key) || !keys.insert(key.to_owned()) {
-                    return Err(format!("Invalid or duplicate inventory key {key}"));
-                }
-                let quantity = get("Quantity")
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|q| *q > 0)
-                    .ok_or("Quantity must be a positive integer")?;
-                let equipment = get("Equipment");
-                if !["carried", "worn", "wielded", "stored"].contains(&equipment) {
-                    return Err("Invalid equipment state".into());
-                }
-                let attuned = match get("Attuned") {
-                    "" | "false" => false,
-                    "true" => true,
-                    _ => return Err("Attuned must be true or false".into()),
-                };
-                result.push(InventoryRow {
-                    key: key.into(),
-                    item: reference(get("Item"))?,
-                    quantity,
-                    equipment: equipment.into(),
-                    attuned,
-                    container: current.clone().flatten(),
-                });
-            }
-            Event::End(TagEnd::Table) => {
-                current = None;
-            }
-            Event::Start(_) if pending.is_some() => {
-                return Err("Inventory marker must immediately precede a table".into());
-            }
-            _ => (),
-        }
-    }
-    if pending.is_some() {
-        return Err("Inventory marker without table".into());
-    }
-    let containers: Vec<_> = targets.into_iter().flatten().collect();
-    for key in &containers {
-        if !keys.contains(key) {
-            return Err(format!("Missing container row {key}"));
-        }
-    }
-    for row in &result {
-        let mut seen = BTreeSet::new();
-        let mut parent = row.container.as_deref();
-        while let Some(key) = parent {
-            if key == row.key || !seen.insert(key) {
-                return Err("Inventory containment cycle".into());
-            }
-            parent = result
-                .iter()
-                .find(|r| r.key == key)
-                .ok_or_else(|| format!("Missing container row {key}"))?
-                .container
-                .as_deref();
-        }
-    }
-    Ok((result, containers))
-}
-
 fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     match value {
         Value::Mapping(map) => {
             if !map.is_empty()
-                && map.keys().all(|k| {
-                    k.as_str()
-                        .is_some_and(|s| ["id", "key", "link"].contains(&s))
-                })
+                && map
+                    .keys()
+                    .all(|k| matches!(k.as_str(), Some("id" | "key" | "link")))
             {
-                let id = map.get("id");
-                let key = map.get("key");
-                if id.is_some() && key.is_some() {
-                    return Err("Reference has both id and key".into());
-                }
-                if let Some(id) = id {
-                    out.push(Reference::Id(
+                let target = match (map.get("id"), map.get("key")) {
+                    (Some(_), Some(_)) => return Err("Reference has both id and key".into()),
+                    (Some(id), None) => Reference::Id(
                         Uuid::parse_str(id.as_str().ok_or("Reference id must be string")?)
                             .map_err(|_| "Invalid reference UUID")?,
-                    ));
-                } else if let Some(key) = key {
-                    out.push(reference(
-                        key.as_str().ok_or("Reference key must be string")?,
-                    )?);
-                } else {
-                    return Err("Reference requires id or key".into());
-                }
-                if let Some(link) = map.get("link")
-                    && !link.is_string()
-                {
+                    ),
+                    (None, Some(key)) => {
+                        reference(key.as_str().ok_or("Reference key must be string")?)?
+                    }
+                    _ => return Err("Reference requires id or key".into()),
+                };
+                out.push(target);
+                if map.get("link").is_some_and(|v| !v.is_string()) {
                     return Err("Reference link must be string".into());
                 }
+                return Ok(());
             }
             for v in map.values() {
                 references(v, out)?
@@ -900,45 +742,6 @@ pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report:
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-struct FieldChecks {
-    errors: Vec<String>,
-    targets: Vec<Reference>,
-}
-
-fn check_fields(fields: &Mapping) -> FieldChecks {
-    let mut checks = FieldChecks::default();
-    let mut required_fields: Vec<_> = fields
-        .iter()
-        .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
-        .collect();
-    // Provenance is optional: deleting the original must not invalidate a copy.
-
-    for name in ["splat_optional", "splat_reading", "splat_origin"] {
-        if let Some(at) = required_fields
-            .iter()
-            .position(|(key, _)| key.as_str() == Some(name))
-        {
-            required_fields.swap_remove(at);
-        }
-    }
-    for key in ["splat_origin", "splat_optional"] {
-        if let Some(value) = fields.get(key)
-            && let Err(msg) = references(value, &mut Vec::new())
-        {
-            checks.errors.push(msg);
-        }
-    }
-    // The fields are named splat_*, so the top level is never a reference itself.
-    if let Err(msg) = required_fields
-        .into_iter()
-        .try_for_each(|(_, value)| references(value, &mut checks.targets))
-    {
-        checks.errors.push(msg)
-    }
-    checks
-}
-
 pub fn validate_contents<'a>(
     entries: &[&Entry],
     resolve: impl Fn(&Reference) -> Option<&'a Entry>,
@@ -948,17 +751,26 @@ pub fn validate_contents<'a>(
         entry
             .fields
             .field("splat_item")
-            .as_mapping()
-            .is_some_and(|item| item.contains_key("containment"))
+            .get("containment")
+            .is_some()
     };
     for &e in entries {
         let mut error = |message| report.error(e, message);
-        let checks = check_fields(&e.fields);
-        for message in checks.errors {
-            error(message);
+        let mut targets = vec![];
+        for (key, value) in e.fields.iter() {
+            let Some(name) = key.as_str().and_then(|s| s.strip_prefix("splat_")) else {
+                continue;
+            };
+            let result = match name {
+                "reading" => continue,
+                "origin" | "optional" => references(value, &mut vec![]),
+                _ => references(value, &mut targets),
+            };
+            if let Err(msg) = result {
+                error(msg);
+            }
         }
-        for r in checks
-            .targets
+        for r in targets
             .iter()
             .chain(e.inventory.iter().map(|row| &row.item))
         {
@@ -985,18 +797,17 @@ pub fn validate_contents<'a>(
                 ));
             }
         }
-        if let Some(character) = e.fields.get("splat_character") {
-            match serde_yaml_ng::from_value::<character::Sheet>(character.clone()) {
-                Ok(sheet) => {
-                    for spell in sheet.spells.values() {
-                        if resolve(&Reference::Id(spell.entry.id))
-                            .is_some_and(|e| e.kind != "spell")
-                        {
-                            error(format!("{} must reference a spell entry", spell.name));
-                        }
-                    }
+        let sheet = e.fields.field("splat_character");
+        if let Some(spells) = sheet["spells"].as_mapping() {
+            for spell in spells.values() {
+                if let Some(id) = spell["entry"]["id"]
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    && resolve(&Reference::Id(id)).is_some_and(|e| e.kind != "spell")
+                {
+                    let name = spell["name"].as_str().unwrap_or("Spell");
+                    error(format!("{name} must reference a spell entry"));
                 }
-                Err(message) => error(message.to_string()),
             }
         }
         for row in &e.inventory {
@@ -1030,11 +841,9 @@ pub fn validate_contents<'a>(
             error("splat_inventory_details must be a mapping".into());
             continue;
         };
+        let by_key: HashMap<_, _> = e.inventory.iter().map(|r| (r.key.as_str(), r)).collect();
         for (key, detail) in details {
-            let Some(row) = key
-                .as_str()
-                .and_then(|key| e.inventory.iter().find(|r| r.key == key))
-            else {
+            let Some(row) = key.as_str().and_then(|key| by_key.get(key)) else {
                 error(format!("Inventory details name unknown row {key:?}"));
                 continue;
             };

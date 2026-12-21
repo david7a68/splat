@@ -1,6 +1,6 @@
 //! Markdown parser profiles and the reader for explicitly marked body data.
 use super::Yaml;
-use super::local_key;
+use super::{InventoryRow, local_key, reference};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,11 +91,23 @@ struct Marker {
 
 fn marker(raw: &str) -> Result<Option<Marker>, String> {
     let raw = raw.trim();
-    if !raw.starts_with("<!-- splat:")
-        || raw.starts_with("<!-- splat:inventory")
-        || raw.starts_with(super::ROLLS_MARKER)
-    {
+    if !raw.starts_with("<!-- splat:") || raw.starts_with(super::ROLLS_MARKER) {
         return Ok(None);
+    }
+    if raw.starts_with("<!-- splat:inventory") {
+        let path = if raw == "<!-- splat:inventory -->" {
+            ""
+        } else {
+            raw.strip_prefix("<!-- splat:inventory container=")
+                .and_then(|s| s.strip_suffix(" -->"))
+                .filter(|s| local_key(s))
+                .ok_or("Invalid inventory marker")?
+        };
+        return Ok(Some(Marker {
+            mode: "inventory".into(),
+            path: path.into(),
+            mapping: None,
+        }));
     }
     if let Some(config) = raw
         .strip_prefix("<!-- splat:table\n")
@@ -400,7 +412,68 @@ fn check_fence(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
+fn inventory(
+    container: &str,
+    headers: &[String],
+    rows: Vec<Vec<String>>,
+    items: &mut Vec<InventoryRow>,
+) -> Result<(), String> {
+    let columns: BTreeMap<_, _> = headers
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.as_str(), i))
+        .collect();
+    if columns.len() != headers.len() {
+        return Err("Duplicate inventory column".into());
+    }
+    for required in ["Key", "Item", "Quantity", "Equipment"] {
+        if !columns.contains_key(required) {
+            return Err(format!("Missing inventory column {required}"));
+        }
+    }
+    if columns.keys().any(|k| {
+        !matches!(
+            *k,
+            "Key" | "Item" | "Quantity" | "Equipment" | "Attuned" | "Link"
+        )
+    }) {
+        return Err("Unknown inventory column".into());
+    }
+    for cells in rows {
+        let get = |name: &str| {
+            columns
+                .get(name)
+                .and_then(|&i| cells.get(i))
+                .map_or("", String::as_str)
+        };
+        let equipment = get("Equipment");
+        if !matches!(equipment, "carried" | "worn" | "wielded" | "stored") {
+            return Err("Invalid equipment state".into());
+        }
+        items.push(InventoryRow {
+            key: get("Key").into(),
+            item: reference(get("Item"))?,
+            quantity: get("Quantity")
+                .parse()
+                .ok()
+                .filter(|q| *q > 0)
+                .ok_or("Quantity must be a positive integer")?,
+            equipment: equipment.into(),
+            attuned: match get("Attuned") {
+                "" | "false" => false,
+                "true" => true,
+                _ => return Err("Attuned must be true or false".into()),
+            },
+            container: (!container.is_empty()).then(|| container.to_owned()),
+        });
+    }
+    Ok(())
+}
+
+pub fn read(body: &str, fields: &mut Mapping) -> Result<(Vec<InventoryRow>, Vec<String>), String> {
+    let mut items = vec![];
+    let mut containers = vec![];
+
     let mut root = Node::default();
     for (key, value) in std::mem::take(fields) {
         root.children.insert(
@@ -450,7 +523,10 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
                 insert(&mut root, &mark.path, yaml(&code)?)?;
             }
             Event::Start(Tag::Table(_)) if mark.mode != "yaml" => {
-                check_table_width(&body[range])?;
+                let is_inventory = mark.mode == "inventory";
+                if !is_inventory {
+                    check_table_width(&body[range])?;
+                }
                 let mut headers = Vec::new();
                 let mut rows = Vec::new();
                 let mut links = Vec::new();
@@ -465,6 +541,7 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
                                 match part {
                                     Event::End(TagEnd::TableCell) => break,
                                     Event::Text(s) | Event::Code(s) => cell.push_str(&s),
+                                    _ if is_inventory => (),
                                     Event::Start(Tag::Link { title, .. })
                                         if mark.mapping.is_some() =>
                                     {
@@ -500,7 +577,12 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
                         _ => (),
                     }
                 }
-                if let Some(mapping) = &mark.mapping {
+                if is_inventory {
+                    inventory(&mark.path, &headers, rows, &mut items)?;
+                    if !mark.path.is_empty() {
+                        containers.push(mark.path);
+                    }
+                } else if let Some(mapping) = &mark.mapping {
                     add_mapped_table(&mut root, mapping, &headers, &rows, &links, &mut orders)?;
                 } else {
                     add_table(&mut root, &mark, &headers, &rows, &mut orders)?;
@@ -525,7 +607,31 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
             Value::Sequence(vec![Value::String(id)]),
         );
     }
-    Ok(())
+    containers.sort();
+    let mut parents = BTreeMap::new();
+    for item in &items {
+        if !local_key(&item.key) || parents.insert(&item.key, item.container.as_ref()).is_some() {
+            return Err(format!("Invalid or duplicate inventory key {}", item.key));
+        }
+    }
+    let mut done = BTreeSet::new();
+    for key in &containers {
+        let mut at = Some(key);
+        let mut path = BTreeSet::new();
+        while let Some(id) = at {
+            if done.contains(id) {
+                break;
+            }
+            if !path.insert(id) {
+                return Err("Inventory containment cycle".into());
+            }
+            at = *parents
+                .get(id)
+                .ok_or_else(|| format!("Missing container row {id}"))?;
+        }
+        done.extend(path);
+    }
+    Ok((items, containers))
 }
 
 pub fn body_text(text: &str) -> String {
