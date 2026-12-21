@@ -753,6 +753,19 @@ impl<F: NoteFile> FileDraft<F> {
 thread_local! {
     /// A test's failing disk: each write of a note fails with this system error (28: full).
     pub static FAILING_WRITES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// The same for one file.
+    pub static FAILING_FILE: std::cell::RefCell<Option<(PathBuf, i32)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn failing_write(path: &Path) -> Option<io::Error> {
+    let file = FAILING_FILE.with_borrow(|failing| {
+        let (file, code) = failing.as_ref()?;
+        (file == path).then_some(*code)
+    });
+    file.or(FAILING_WRITES.get())
+        .map(io::Error::from_raw_os_error)
 }
 
 /// Replace a file that holds no person's words.
@@ -761,8 +774,8 @@ pub fn replace_owned_io(
     text: &str,
 ) -> io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_WRITES.get() {
-        return Err(io::Error::from_raw_os_error(code));
+    if let Some(error) = failing_write(Path::new("")) {
+        return Err(error);
     }
     splat_campaign::file_batch::owned::write(file, text.as_bytes())
 }

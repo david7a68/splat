@@ -118,6 +118,7 @@ impl NoteBody {
             changes,
             selection,
             step,
+            load: false,
         });
         self.read = Read::default();
     }
@@ -148,10 +149,13 @@ impl NoteBody {
             return applied;
         }
         if behind {
-            let since = self.log.iter().skip_while(|logged| logged.from != base);
-            let range = since
-                .flat_map(|logged| &logged.changes)
-                .fold(edit.range, |range, change| change.covering(range));
+            // An edit from words the log no longer holds takes no word away.
+            let since = self.log.iter().position(|logged| logged.from == base);
+            let range = match since {
+                Some(first) => (self.log[first..].iter().flat_map(|logged| &logged.changes))
+                    .fold(edit.range, |range, change| change.covering(range)),
+                None => edit.range.start..edit.range.start,
+            };
             let end = floor_boundary(&self.text, range.end);
             edit.range = floor_boundary(&self.text, range.start).min(end)..end;
             edit.before = Selection::of(edit.range.clone(), false);
@@ -277,8 +281,10 @@ impl NoteBody {
     /// Words from the file: the typing history ends, and each view takes the words whole.
     pub fn loaded(&mut self, words: &str) {
         self.act(words);
-        self.log.clear();
         self.load = self.revision;
+        if let Some(logged) = self.log.last_mut() {
+            logged.load = true;
+        }
     }
 
     /// Undo (`back`) or Redo one step. False when there is none.

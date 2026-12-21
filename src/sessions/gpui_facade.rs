@@ -707,7 +707,8 @@ impl Sessions {
     /// Make the open note's writes fail with OS error `code` (`None`: write again).
     #[cfg(any(test, feature = "test-support"))]
     pub fn gv_fail_note_writes(&mut self, code: Option<i32>) {
-        super::super::FAILING_WRITES.set(code);
+        let file = self.draft.as_ref().map(|draft| draft.path.clone());
+        splat_content_ui::note_draft::FAILING_FILE.set(file.zip(code));
     }
 
     /// The note's draft state, while a draft is open.

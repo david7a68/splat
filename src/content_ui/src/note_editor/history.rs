@@ -88,6 +88,8 @@ pub(crate) struct Logged {
     pub selection: Option<Placement>,
     /// A step of Undo: its selection is for the view that asked.
     pub step: bool,
+    /// Words from the file: a view takes them whole, but an edit under way is carried.
+    pub load: bool,
 }
 
 /// The note as a view follows it.
@@ -124,8 +126,12 @@ pub fn path(
         return Some(Vec::new());
     }
     let first = snapshot.log.iter().position(|logged| logged.from == at)?;
+    let writes = &snapshot.log[first..];
+    if writes.iter().any(|logged| logged.load) {
+        return None;
+    }
     let mut path = Vec::new();
-    for logged in &snapshot.log[first..] {
+    for logged in writes {
         path.extend(logged.changes.iter().map(|change| (*change, None)));
         if !logged.changes.is_empty()
             && (!logged.step || asked == Some(logged.to))

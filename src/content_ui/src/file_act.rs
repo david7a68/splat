@@ -113,8 +113,7 @@ impl Refusal {
 
 pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = crate::note_draft::FAILING_WRITES.get() {
-        let error = std::io::Error::from_raw_os_error(code);
+    if let Some(error) = crate::note_draft::failing_write(path) {
         let failed = file_batch::Failed::new(file_batch::Act::Save)(error);
         return Err(Refusal::Disk(file_batch::Refusal::Io(failed)));
     }
