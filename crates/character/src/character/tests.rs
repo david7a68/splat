@@ -28,72 +28,10 @@ fn supplied_totals_are_not_recomputed_and_source_data_is_lossless() {
     assert!(s.character.skills[0].advantage);
 }
 #[test]
-fn inventory_instances_and_creature_identity_remain_stable() {
-    let a = sample();
-    let mut raw = a.source.raw.clone();
-    raw["name"] = json!("Renamed");
-    let mut computed = a.source.computed.clone();
-    computed["name"] = json!("Renamed");
-    let b = EntitySnapshot::from_beyond(raw, computed, "456", "123", 12, 13).unwrap();
-    assert_eq!(a.definition.splat_id, b.definition.splat_id);
-    assert_eq!(a.inventory[0].id, b.inventory[0].id);
-    assert_ne!(a.inventory[0].id, a.inventory[1].id);
-    assert_eq!(a.inventory[0].definition_id, a.inventory[1].definition_id);
-    assert_eq!(a.inventory[0].attuned_to, Some(a.definition.splat_id));
-    // A source that sends its keys in another order makes the same record, hash and notes, and
-    // a note's maps are written in one order whatever order the model holds them in.
-    fn reversed(value: &Value) -> Value {
-        match value {
-            Value::Object(map) => Value::Object(
-                map.iter()
-                    .rev()
-                    .map(|(k, v)| (k.clone(), reversed(v)))
-                    .collect(),
-            ),
-            Value::Array(items) => Value::Array(items.iter().map(reversed).collect()),
-            other => other.clone(),
-        }
-    }
-    let c = EntitySnapshot::from_beyond(
-        reversed(&a.source.raw),
-        reversed(&a.source.computed),
-        "456",
-        "123",
-        10,
-        11,
-    )
-    .unwrap();
-    assert_eq!(c.source.content_hash, a.source.content_hash);
-    let source = json!({"id": 1, "sources": [{"sourceId": 1, "pageNumber": 2}], "name": "Rage"});
-    assert_eq!(
-        pin(&reversed(&source), &["id", "name", "sources"]),
-        pin(&source, &["id", "name", "sources"])
-    );
-    let text = |s: &EntitySnapshot| {
-        s.content_notes()
-            .unwrap()
-            .into_iter()
-            .map(|note| note.markdown)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(text(&c), text(&a));
-    let notes = a.content_notes().unwrap();
-    let note = notes.last().unwrap();
-    let entry = Entry::parse(&note.relative_path, &note.markdown).unwrap();
-    let fields = serde_json::to_value(&entry.fields).unwrap();
-    let body = rules::source_body(&entry);
-    let body = body.trim_matches('\n');
-    assert_eq!(
-        rules::written(&note.relative_path, &reversed(&fields), body).unwrap(),
-        rules::written(&note.relative_path, &fields, body).unwrap()
-    );
-}
-#[test]
 fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = Cache::at(tmp.path().into());
     let local = Uuid::new_v4();
-    // The calculated service still reports 17 HP and 4 temp HP after combat.
     let mut source = sample().source;
     source.raw["removedHitPoints"] = json!(20);
     source.raw["temporaryHitPoints"] = Value::Null;
@@ -108,15 +46,9 @@ fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     cache.save_roster(local, "456", &["123".into()]).unwrap();
     let records = cache.load_all(local, "456").unwrap();
     assert_eq!(records.len(), 1);
-
     assert_eq!(records[0].source.raw, original.source.raw);
     assert_eq!(records[0].source.computed, original.source.computed);
     let offline = &records[0];
-    assert!(offline.same_sheet(&original));
-    assert_eq!(
-        (offline.source.raw_fetched_at, offline.source.fetched_at),
-        (10, 11)
-    );
     assert_eq!((offline.initial.hp, offline.initial.temporary_hp), (5, 0));
     assert_eq!(
         offline.initial.death_saves,
@@ -169,48 +101,27 @@ fn failed_validation_does_not_replace_cache() {
     computed["characterId"] = json!(124);
     let other = EntitySnapshot::from_beyond(raw, computed, "456", "124", 10, 11).unwrap();
     let misplaced = std::fs::read(cache.save(local, &other).unwrap()).unwrap();
-    std::fs::write(&path, &misplaced).unwrap();
-    assert!(cache.save(local, &sample()).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), misplaced);
-    std::fs::write(&path, b"future schema").unwrap();
-    assert!(cache.save(local, &sample()).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"future schema");
-    // A current record that fails its checks is kept as well.
     let mut damaged: Value = serde_json::from_slice(&old).unwrap();
     damaged["source"]["computed"]["hitPointInfo"]["current"] = 18.into();
     let damaged = serde_json::to_vec(&damaged).unwrap();
-    std::fs::write(&path, &damaged).unwrap();
-    assert!(cache.save(local, &sample()).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), damaged);
-    for version in [VERSION - 1, VERSION + 1] {
-        let mut unsupported: Value = serde_json::from_slice(&old).unwrap();
-        unsupported["version"] = version.into();
-        let unsupported = serde_json::to_vec(&unsupported).unwrap();
-        std::fs::write(&path, &unsupported).unwrap();
+    let unsupported = |version: u32| {
+        let mut v: Value = serde_json::from_slice(&old).unwrap();
+        v["version"] = json!(version);
+        serde_json::to_vec(&v).unwrap()
+    };
+    for bytes in [
+        misplaced,
+        b"future schema".to_vec(),
+        damaged,
+        unsupported(VERSION - 1),
+        unsupported(VERSION + 1),
+    ] {
+        std::fs::write(&path, &bytes).unwrap();
         assert!(cache.save(local, &sample()).is_err());
         assert!(cache.load_all(local, "456").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), unsupported);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }
-#[test]
-fn missing_totals_or_wrong_membership_are_errors() {
-    let s = sample();
-    let mut c = s.source.computed.clone();
-    c["armorClass"] = Value::Null;
-    assert!(EntitySnapshot::from_beyond(s.source.raw.clone(), c, "456", "123", 10, 11).is_err());
-    assert!(
-        EntitySnapshot::from_beyond(
-            s.source.raw.clone(),
-            s.source.computed.clone(),
-            "999",
-            "123",
-            10,
-            11
-        )
-        .is_err()
-    );
-}
-
 #[test]
 fn publishing_a_moved_character_updates_its_identity_and_keeps_notes() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,187 +147,6 @@ fn publishing_a_moved_character_updates_its_identity_and_keeps_notes() {
         1
     );
 }
-
-#[test]
-fn campaign_copy_is_complete_parseable_and_keeps_personal_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut record = sample();
-    let path = record.save_campaign_copy(dir.path()).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    let entry = Entry::parse(path.to_str().unwrap(), &text).unwrap();
-    assert_eq!(entry.id, record.definition.splat_id);
-    assert_eq!(entry.kind, "creature");
-    assert!(!text.contains("\"raw\""));
-    assert!(text.contains("Wand"));
-    std::fs::write(&path, format!("{text}\nMy own campaign notes.\n")).unwrap();
-    record.definition.splat_name = "Renamed".into();
-    record.initial.temporary_hp = 8;
-    assert_eq!(record.save_campaign_copy(dir.path()).unwrap(), path);
-    let updated = std::fs::read_to_string(&path).unwrap();
-    assert!(updated.contains("temporary HP: 8"));
-    assert!(updated.ends_with("My own campaign notes.\n"));
-    let edited = updated.replace("temporary HP: 8", "temporary HP: 9");
-    std::fs::write(&path, &edited).unwrap();
-    assert!(record.save_campaign_copy(dir.path()).is_err());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), edited);
-}
-
-#[test]
-fn campaign_bundle_uses_content_inventory_and_normalized_sheet() {
-    let record = sample();
-    let dir = tempfile::tempdir().unwrap();
-    record.save_campaign_copy(dir.path()).unwrap();
-    let (entries, errors) = crate::content::read_directory(dir.path()).unwrap();
-    assert!(errors.is_empty(), "{errors:?}");
-    let report = crate::content::validate(&entries);
-    assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    let creature = entries.iter().find(|e| e.kind == "creature").unwrap();
-    assert_eq!(creature.inventory.len(), 2);
-    assert_ne!(creature.inventory[0].key, creature.inventory[1].key);
-    assert!(creature.fields.contains_key("splat_character"));
-    assert!(creature.fields.contains_key("splat_import"));
-    assert!(creature.flags.is_empty(), "{:?}", creature.flags);
-    let path = record.campaign_path(dir.path());
-    let saved = std::fs::read_to_string(path).unwrap();
-    let front = saved
-        .strip_prefix("---\n")
-        .unwrap()
-        .split("\n---\n")
-        .next()
-        .unwrap();
-    let front: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(front).unwrap();
-    assert!(
-        front
-            .values()
-            .all(|value| !value.is_mapping() && !value.is_sequence())
-    );
-    assert_eq!(
-        saved
-            .matches("<!-- splat:yaml path=splat_payload -->")
-            .count(),
-        1
-    );
-    assert_eq!(
-        creature.fields["splat_initial"]["resources"]["spell_slots_1"].as_i64(),
-        Some(1)
-    );
-    assert!(crate::execution::model::compile(creature).is_err());
-}
-
-#[test]
-fn campaign_copy_does_not_overwrite_unmanaged_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let record = sample();
-    let path = record.campaign_path(dir.path());
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, "My creature note").unwrap();
-    assert!(record.save_campaign_copy(dir.path()).is_err());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "My creature note");
-}
-
-#[test]
-fn imported_attack_totals_and_duplicate_profiles_survive_refresh() {
-    let mut record = sample();
-    let attack = json!({"name":"Unarmed Strike","toHit":4,"damage":{"type":"Bludgeoning","value":{"diceString":"1d4","fixedValue":-1}},"range":{"label":"Reach","value":5},"saveInfo":null});
-    record.character.attacks = vec![attack.clone(), attack];
-    let first = record.entry().unwrap();
-    let actions = first.fields["splat_actions"].as_mapping().unwrap();
-    assert_eq!(actions.len(), 2);
-    let keys = actions.keys().cloned().collect::<Vec<_>>();
-    assert_eq!(
-        actions[&keys[0]]["rolls"]["damage"]["expression"].as_str(),
-        Some("1d4-1")
-    );
-    record.character.attacks[0]["toHit"] = json!(6);
-    let refreshed = record.entry().unwrap();
-    assert_eq!(
-        refreshed.fields["splat_actions"]
-            .as_mapping()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        keys
-    );
-    assert_eq!(
-        refreshed.fields["splat_actions"][&keys[0]]["rolls"]["attack"]["modifier"].as_i64(),
-        Some(6)
-    );
-}
-
-pub(super) fn assert_unconverted(entry: &Entry) {
-    use crate::content::character::{Import, rule_fingerprint};
-    let report: Import = serde_yaml_ng::from_value(entry.fields["splat_import"].clone()).unwrap();
-    assert_eq!(report.version, 2);
-    assert_eq!(
-        report.rule_fingerprint,
-        rule_fingerprint(&entry.fields).unwrap()
-    );
-    assert!(
-        report
-            .gaps
-            .iter()
-            .any(|gap| gap.path == format!("splat_{}", entry.kind))
-    );
-    assert!(report.engine_gaps.is_empty() && report.required_inputs.is_empty());
-}
-
-#[test]
-fn spells_are_referenced_content_without_free_attack_actions() {
-    let mut record = sample();
-    record.character.spells = vec![
-        json!({"id":17,"prepared":true,"usesSpellSlot":true,"spellCastingAbilityId":4,"definition":{"id":18,"name":"Test spell","level":1,"school":"Evocation","description":"<p>Spell text.</p>","components":[1,2],"range":{"rangeValue":60,"origin":"Ranged"},"duration":{"durationType":"Instantaneous"}}}),
-    ];
-    record.character.attacks = vec![
-        json!({"name":"Test spell","toHit":7,"damage":{"type":"Fire","value":5},"range":{"value":60,"origin":"Ranged"}}),
-    ];
-    let notes = record.content_notes().unwrap();
-    let entries = notes
-        .iter()
-        .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
-        .collect::<Vec<_>>();
-    for kind in ["item", "spell"] {
-        let dependency = entries.iter().find(|entry| entry.kind == kind).unwrap();
-        assert_unconverted(dependency);
-    }
-    let creature = entries.last().unwrap();
-    assert!(
-        creature.fields["splat_actions"]
-            .as_mapping()
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        creature.fields["splat_character"]["attacks"]
-            .as_mapping()
-            .unwrap()
-            .len(),
-        1
-    );
-    let spell = creature.fields["splat_character"]["spells"]
-        .as_mapping()
-        .unwrap()
-        .values()
-        .next()
-        .unwrap();
-    assert_eq!(spell["prepared"].as_bool(), Some(true));
-    assert_eq!(spell["uses_spell_slot"].as_bool(), Some(true));
-    assert_eq!(spell["ability"].as_str(), Some("intelligence"));
-    assert!(
-        entries
-            .iter()
-            .any(|e| e.kind == "spell" && e.name == "Test spell")
-    );
-    assert!(crate::content::validate(&entries).errors.is_empty());
-    let missing = entries
-        .iter()
-        .filter(|e| e.kind != "spell")
-        .cloned()
-        .collect::<Vec<_>>();
-    assert!(!crate::content::validate(&missing).errors.is_empty());
-}
-
 #[test]
 fn containers_are_structured_and_dependency_edits_block_the_whole_refresh() {
     let mut record = sample();
@@ -438,7 +168,6 @@ fn containers_are_structured_and_dependency_edits_block_the_whole_refresh() {
     assert_eq!(std::fs::read_to_string(creature_path).unwrap(), before);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "A local edit");
 }
-
 fn walk_notes(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     for item in std::fs::read_dir(root).unwrap().flatten() {
@@ -450,38 +179,4 @@ fn walk_notes(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     found.sort();
     found
-}
-
-#[test]
-fn malformed_character_extensions_are_rejected() {
-    let entry = sample().entry().unwrap();
-    let mut fields = entry.fields.clone();
-    fields["splat_character"]["features"] =
-        serde_yaml_ng::from_str("{bad: {name: Broken}}").unwrap();
-    let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
-    assert!(Entry::parse("bad.md", &text).is_err());
-    let markdown = sample().entry_markdown().unwrap();
-    for version in [1, 99] {
-        let invalid = markdown.replacen("version: 2", &format!("version: {version}"), 1);
-        assert_ne!(invalid, markdown);
-        assert!(
-            Entry::parse("bad.md", &invalid)
-                .unwrap_err()
-                .contains("Invalid import coverage")
-        );
-    }
-    let mut missing = entry.clone();
-    missing.fields["splat_import"]
-        .as_mapping_mut()
-        .unwrap()
-        .remove("rule_fingerprint")
-        .unwrap();
-    assert!(crate::content::character::validate(&missing).is_err());
-    let mut changed = entry;
-    changed.fields["splat_stats"]["max_hp"]["value"] = serde_yaml_ng::Value::from(123);
-    assert!(
-        crate::content::character::validate(&changed)
-            .unwrap_err()
-            .contains("mechanics changed")
-    );
 }

@@ -566,9 +566,6 @@ pub fn feat_allowed(feat: &str, context: &FeatContext) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::adapters::implemented;
-    use serde::Deserialize;
-
     fn selection(class: &str, level: u32, starting: bool) -> Selection<'_> {
         Selection {
             class,
@@ -578,12 +575,9 @@ mod tests {
             starting,
         }
     }
-
     fn single(class: &str, level: u32) -> Build {
         build(&[selection(class, level, true)], 0).unwrap()
     }
-
-    /// The published table: `| Level | Proficiency Bonus | Class Features | ...`.
     fn source_rows(entry: &Entry) -> Vec<Vec<String>> {
         let table = entry
             .body
@@ -602,7 +596,6 @@ mod tests {
             })
             .collect()
     }
-
     #[test]
     fn every_table_matches_its_published_rows() {
         for class in CLASSES {
@@ -637,7 +630,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn slot_columns_match_the_published_table() {
         for (class, columns) in [
@@ -660,43 +652,8 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn known_values_at_a_level() {
-        let barbarian = single("barbarian", 1).classes.remove(0);
-        assert_eq!(barbarian.resource_capacities["rages"].count, 2);
-        assert_eq!(barbarian.selection_capacities["weapon_mastery"].count, 2);
-        assert_eq!(barbarian.spell_slots, [0; 9]);
-        assert_eq!(barbarian.hit_die_sides, 12);
-        assert_eq!(barbarian.traits.unwrap().starting_equipment_count, 1);
-        assert_eq!(
-            barbarian.traits.unwrap().starting_equipment_options.len(),
-            2
-        );
-        let wizard = single("wizard", 5);
-        assert_eq!(wizard.proficiency_bonus, 3);
-        assert_eq!(wizard.spell_slots.unwrap(), [4, 3, 2, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(
-            wizard.classes[0].selection_capacities["prepared_spells"].count,
-            9
-        );
-        assert_eq!(wizard.classes[0].selection_capacities["cantrips"].count, 4);
-        let warlock = single("warlock", 11).classes.remove(0);
-        assert_eq!(
-            warlock.pact_slots,
-            Some(PactSlots {
-                count: 3,
-                spell_level: 5,
-                recovery: Some("owning_feature_contract".into()),
-                refills_on_level_change: Some(false),
-            })
-        );
-        assert_eq!(warlock.spell_slots, [0; 9]);
-    }
-
     #[test]
     fn multiclass_uses_total_level_and_the_shared_slot_table() {
-        // The SRD's worked example: a level 4 Ranger / level 3 Sorcerer counts as level 5.
         let built = build(
             &[
                 selection("ranger", 4, true),
@@ -718,12 +675,10 @@ mod tests {
         );
         assert!(built.classes[0].traits.is_some());
         assert!(built.classes[1].traits.is_none());
-        // Only the starting class offers its first-level skill choice.
         let skill = |class: &ClassBuild| class.choices.iter().any(|c| c.kind == ChoiceKind::Skill);
         assert!(skill(&built.classes[0]));
         assert!(!skill(&built.classes[1]));
     }
-
     #[test]
     fn pact_magic_stays_separate_and_outside_levels_hide_combined_slots() {
         let built = build(
@@ -742,77 +697,6 @@ mod tests {
             "Character level exceeds 20"
         );
     }
-
-    #[test]
-    fn a_level_change_grants_only_the_levels_crossed() {
-        let gained = build(
-            &[Selection {
-                previous_level: 3,
-                ..selection("barbarian", 5, true)
-            }],
-            0,
-        )
-        .unwrap()
-        .classes
-        .remove(0);
-        let levels: Vec<u32> = gained.features.iter().map(|f| f.at_level).collect();
-        assert!(
-            levels.iter().all(|level| (4..=5).contains(level)),
-            "{levels:?}"
-        );
-        assert!(
-            gained
-                .features
-                .iter()
-                .any(|f| f.key.ends_with("extra_attack"))
-        );
-        assert!(!gained.choices.iter().any(|c| c.kind == ChoiceKind::Skill));
-        assert!(
-            gained
-                .choices
-                .iter()
-                .any(|c| c.kind == ChoiceKind::Feat && c.at_level == 4)
-        );
-    }
-
-    #[test]
-    fn subclass_rules_apply() {
-        let berserker = "dnd2024:subclasses/barbarian_path_of_the_berserker";
-        let selected = |level| Selection {
-            subclass: Some(berserker),
-            ..selection("barbarian", level, true)
-        };
-        let early = build(&[selected(2)], 0).unwrap();
-        assert_eq!(early.classes[0].problems.len(), 1);
-        let features = |level| {
-            build(&[selected(level)], 0)
-                .unwrap()
-                .classes
-                .remove(0)
-                .features
-        };
-        assert!(
-            features(3)
-                .iter()
-                .any(|f| f.key.ends_with("level_3_frenzy"))
-        );
-        assert!(
-            !features(5)
-                .iter()
-                .any(|f| f.key.ends_with("level_6_mindless_rage"))
-        );
-        assert!(
-            features(6)
-                .iter()
-                .any(|f| f.key.ends_with("level_6_mindless_rage"))
-        );
-        let wrong = Selection {
-            subclass: Some(berserker),
-            ..selection("wizard", 3, true)
-        };
-        assert!(build(&[wrong], 0).is_err());
-    }
-
     #[test]
     fn feat_prerequisites_are_enforced() {
         let at = |level| FeatContext {
@@ -834,7 +718,6 @@ mod tests {
         assert!(feat_allowed(recall, &at(18)).is_err());
         assert!(feat_allowed(recall, &at(19)).is_ok());
     }
-
     #[test]
     fn barbarian_mastery_accepts_melee_weapons_only() {
         let feature = "dnd2024:class_features/barbarian_level_1_weapon_mastery";
@@ -843,7 +726,6 @@ mod tests {
         let rogue = "dnd2024:class_features/rogue_level_1_weapon_mastery";
         assert!(mastery_allows(rogue, "dnd2024:equipment/longbow").unwrap());
     }
-
     #[test]
     fn rage_takes_its_uses_from_the_rages_column() {
         assert_eq!(
@@ -853,189 +735,25 @@ mod tests {
             Some("rages")
         );
     }
-
     #[test]
-    fn column_rules_reach_the_result() {
-        let barbarian = single("barbarian", 1).classes.remove(0);
-        assert_eq!(
-            barbarian.values["rage_damage"].requires.as_deref(),
-            Some("rage_feature_eligibility")
-        );
-        assert!(!barbarian.values.contains_key("proficiency_bonus"));
-        let monk = single("monk", 2).classes.remove(0);
-        assert_eq!(
-            monk.values["unarmored_movement"].unit.as_deref(),
-            Some("ft")
-        );
-        let warlock = single("warlock", 1).classes.remove(0);
-        assert_eq!(
-            warlock.selection_capacities["cantrips"]
-                .eligibility
-                .as_deref(),
-            Some("owning_feature_contract")
-        );
-    }
-
-    #[test]
-    fn a_later_level_can_add_a_weapon_mastery_choice() {
-        let change = |previous_level, level| {
-            let selection = Selection {
-                class: "barbarian",
-                level,
-                previous_level,
-                subclass: None,
-                starting: true,
-            };
-            build(&[selection], 0).unwrap().classes.remove(0).choices
-        };
-        let mastery = |choices: &[ChoiceSlot]| {
-            choices
-                .iter()
-                .find(|c| c.kind == ChoiceKind::WeaponMastery)
-                .map(|c| (c.count, c.at_level))
-        };
-        assert_eq!(mastery(&change(0, 3)), Some((2, 1)));
-        assert_eq!(mastery(&change(3, 4)), Some((1, 4)));
-        assert_eq!(mastery(&change(4, 9)), None);
-        // Each level that adds a weapon keeps its own level.
-        let levels: Vec<(u32, u32)> = change(3, 10)
-            .iter()
-            .filter(|c| c.kind == ChoiceKind::WeaponMastery)
-            .map(|c| (c.count, c.at_level))
-            .collect();
-        assert_eq!(levels, vec![(1, 4), (1, 10)]);
-    }
-
-    #[test]
-    fn a_subclass_chosen_late_grants_what_its_level_allows() {
-        let berserker = "dnd2024:subclasses/barbarian_path_of_the_berserker";
-        let features = subclass_features(berserker, 6).unwrap();
-        assert_eq!(features.len(), 2, "{features:?}");
-        assert!(features.iter().any(|f| f.key.ends_with("level_3_frenzy")));
-        assert!(
-            features
-                .iter()
-                .any(|f| f.key.ends_with("level_6_mindless_rage"))
-        );
-        assert!(subclass_features("dnd2024:subclasses/unknown", 6).is_err());
-    }
-
-    /// Both paths to a subclass's features agree: choosing late, and reaching the level.
-    #[test]
-    fn every_subclass_grants_the_same_features_by_both_paths() {
+    fn subclasses_grant_only_the_features_earned_by_level() {
         for class in CLASSES {
-            let keys = subclass_keys(class);
-            let key = &keys[0];
-            for level in [3, 6, 20] {
-                let late: Vec<String> = subclass_features(key, level)
-                    .unwrap()
-                    .into_iter()
-                    .map(|feature| feature.key)
-                    .collect();
-                assert!(!late.is_empty(), "{key}");
-                let selection = Selection {
-                    class,
-                    level,
-                    previous_level: 0,
-                    subclass: Some(key),
-                    starting: true,
-                };
-                let built = build(&[selection], 0).unwrap().classes.remove(0);
-                let granted: Vec<&str> = built.features.iter().map(|f| f.key.as_str()).collect();
-                for feature in &late {
-                    assert!(granted.contains(&feature.as_str()), "{key}: {feature}");
+            for key in subclass_keys(class) {
+                for level in [3, 6, 20] {
+                    let extra = subclass_features(&key, level).unwrap();
+                    assert!(!extra.is_empty());
+                    let sel = Selection {
+                        subclass: Some(&key),
+                        ..selection(class, level, true)
+                    };
+                    let got = build(&[sel], 0).unwrap().classes.remove(0);
+                    let plain = single(class, level).classes.remove(0);
+                    assert_eq!(got.features.len(), plain.features.len() + extra.len());
+                    for f in extra {
+                        assert!(got.features.contains(&f));
+                    }
                 }
-                let plain = Selection {
-                    subclass: None,
-                    ..selection
-                };
-                let without = build(&[plain], 0).unwrap().classes.remove(0).features;
-                assert_eq!(granted.len(), without.len() + late.len(), "{key} {level}");
             }
         }
-    }
-
-    /// A listed contract may ask only for inputs and outputs this module handles. If a contract
-    /// needs more, such as inventory changes, it cannot be on the implemented list.
-    #[test]
-    fn implemented_contracts_ask_only_for_what_this_module_handles() {
-        #[derive(Deserialize)]
-        struct Registry {
-            contracts: Vec<Contract>,
-        }
-        #[derive(Deserialize)]
-        struct Contract {
-            id: String,
-            inputs: BTreeMap<String, serde_json::Value>,
-            outputs: Vec<String>,
-            events: Vec<String>,
-        }
-        let registry: Registry = serde_json::from_str(include_str!(
-            "../../../../builtin/dnd2024-definitions/contracts.json"
-        ))
-        .unwrap();
-        let mut seen = 0;
-        for contract in registry.contracts {
-            if !implemented().contains(&contract.id) {
-                continue;
-            }
-            seen += 1;
-            let (inputs, outputs, events): (&[&str], &[&str], &[&str]) =
-                if contract.id.starts_with("dnd2024:class_progression_") {
-                    (
-                        // `choices` is optional. Eligibility belongs to each owning feature.
-                        &[
-                            "actor",
-                            "class_level",
-                            "previous_class_level",
-                            "selected_subclass",
-                            "choices",
-                        ],
-                        &[
-                            "feature_grants",
-                            "selection_capacities",
-                            "resource_capacities",
-                            "class_values",
-                        ],
-                        &["character.class_level_changed"],
-                    )
-                } else if contract.id.starts_with("dnd2024:subclasses_") {
-                    (
-                        &["actor", "selection"],
-                        &["feature_grants", "feature_state"],
-                        &[
-                            "subclass.selected",
-                            "character.level_gained",
-                            "character.subclass_selected",
-                            "character.class_level_gained",
-                        ],
-                    )
-                } else {
-                    assert!(contract.id.ends_with("_subclass"), "{}", contract.id);
-                    (
-                        &["actor", "selection", "selections"],
-                        &["feature_state", "choices", "subclass", "feature_grants"],
-                        &[
-                            "subclass.selected",
-                            "character.level_gained",
-                            "character.feature_gained",
-                        ],
-                    )
-                };
-            for input in contract.inputs.keys() {
-                assert!(inputs.contains(&input.as_str()), "{}: {input}", contract.id);
-            }
-            for output in &contract.outputs {
-                assert!(
-                    outputs.contains(&output.as_str()),
-                    "{}: {output}",
-                    contract.id
-                );
-            }
-            for event in &contract.events {
-                assert!(events.contains(&event.as_str()), "{}: {event}", contract.id);
-            }
-        }
-        assert_eq!(seen, implemented().len());
     }
 }

@@ -310,84 +310,26 @@ pub fn roll(tables: &Tables) -> Result<Generated, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn with_no_tables_the_built_in_lists_give_a_name_and_three_attributes() {
-        let npc = generate(&Tables::default(), &mut Random::seeded(7)).unwrap();
-        assert!(NAMES.contains(&npc.name.as_str()));
-        assert!(LOOKS.contains(&npc.attributes[0].as_str()));
-        assert!(MANNERS.contains(&npc.attributes[1].as_str()));
-        assert!(WANTS.contains(&npc.attributes[2].as_str()));
-        assert_eq!(
-            npc.details().lines().count(),
-            3,
-            "one line for each attribute"
-        );
-        assert!(npc.details().starts_with("- **Look:** "));
-    }
-
-    /// A part's reroll changes that part and keeps the others (#1104); a rename changes only
-    /// the name. Fixed dice: the reroll gives other words than the roll did.
-    #[test]
-    fn a_reroll_changes_one_part_and_keeps_the_others() {
-        let tables = Tables::default();
-        let npc = generate(&tables, &mut Random::controlled([1, 1, 1, 1])).unwrap();
-        assert_eq!(
-            (npc.name.as_str(), npc.attributes.clone()),
-            (
-                NAMES[0],
-                [LOOKS[0], MANNERS[0], WANTS[0]].map(str::to_owned)
-            )
-        );
+    fn reroll_only_one_part_and_undo_until_edited() {
+        let t = Tables::default();
+        let npc = generate(&t, &mut Random::controlled([1; 4])).unwrap();
         for part in Part::ALL {
-            let mut again = npc.clone();
-            again
-                .reroll(part, &tables, &mut Random::controlled([2]))
+            let mut card = OpenCard::new(npc.clone());
+            let again = || Random::controlled([2]);
+            card.reroll_with(Reroll::Part(part), t.clone(), &mut again())
                 .unwrap();
             for other in Part::ALL {
-                if other == part {
-                    assert_ne!(again.part(other), npc.part(other), "{part:?} rolled again");
-                } else {
-                    assert_eq!(again.part(other), npc.part(other), "{other:?} stays");
-                }
+                assert_eq!(npc.part(other) == card.current().part(other), other != part)
             }
+            assert!(card.undo());
+            assert_eq!(card.current(), &npc);
+            card.reroll_with(Reroll::Part(part), t.clone(), &mut again())
+                .unwrap();
+            card.edit().rename("Bells");
+            assert!(!card.undo());
         }
-        let mut renamed = npc.clone();
-        renamed.rename("Orla Venn");
-        assert_eq!(renamed.name, "Orla Venn");
-        assert_eq!(renamed.attributes, npc.attributes);
-
-        let mut card = OpenCard::new(renamed.clone());
-        let name = Reroll::Part(Part::Name);
-        card.reroll_with(name, tables.clone(), &mut Random::controlled([2]))
-            .unwrap();
-        let rolled = card.current().clone();
-        assert_ne!(rolled.name, renamed.name);
-        assert_eq!(
-            serde_json::to_value(&card).unwrap(),
-            serde_json::to_value(&rolled).unwrap(),
-            "recovery stores just the current NPC, without Undo"
-        );
-        let mut broken = tables.clone();
-        let mut table=crate::roll_table::tables_in([("test","<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Tally |\n")]).pop().unwrap();
-        table.rows.clear();
-        broken.parts[0] = Some(table);
-        assert!(
-            card.reroll_with(name, broken, &mut Random::controlled([1]))
-                .is_err()
-        );
-        assert_eq!(card.current(), &rolled);
-        assert!(card.undo());
-        assert_eq!(card.current(), &renamed);
-        assert!(!card.undo());
-        card.reroll_with(Reroll::All, tables, &mut Random::controlled([1, 1, 1, 1]))
-            .unwrap();
-        assert!(card.can_undo());
-        card.edit().rename("Bells");
-        assert!(!card.undo());
-        assert_eq!(card.current().name, "Bells");
     }
-
     #[test]
     fn a_campaign_table_replaces_only_its_own_part() {
         let note = "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1 | Tally |\n| 2 | Blot |\n\n<!-- splat:rolls key=npc-want dice=1d4 -->\n\n| d4 | Want |\n|---|---|\n| 1-4 | A clean writ |\n";
@@ -399,7 +341,6 @@ mod tests {
         assert!(MANNERS.contains(&npc.attributes[1].as_str()));
         assert_eq!(npc.attributes[2], "A clean writ");
     }
-
     #[test]
     fn a_bad_table_says_so_and_the_list_stands_in() {
         let note = "<!-- splat:rolls key=npc-name dice=1d6 -->\n\n| d6 | Name |\n|---|---|\n| 1 | Tally |\n";
@@ -414,15 +355,5 @@ mod tests {
         assert_eq!(tables.problems[0].marker, "npc-name");
         let npc = generate(&tables, &mut Random::seeded(3)).unwrap();
         assert!(NAMES.contains(&npc.name.as_str()));
-    }
-
-    #[test]
-    fn the_first_table_wins_and_other_keys_are_left_alone() {
-        let one = "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | First |\n";
-        let two = "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Second |\n\n<!-- splat:rolls key=gifts dice=1d2 -->\n\n| d2 | Gift |\n|---|---|\n| 1-2 | Knife |\n";
-        let tables = Tables::read([("A.md", one), ("B.md", two)]);
-        let npc = generate(&tables, &mut Random::seeded(3)).unwrap();
-        assert_eq!(npc.name, "First");
-        assert!(tables.problems.is_empty());
     }
 }

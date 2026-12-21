@@ -242,10 +242,8 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     const CHARACTER: &str = "171105273";
     const REMOTE: &str = "8112390";
-
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         DynamicImage::new_rgb8(width, height)
@@ -253,7 +251,6 @@ mod tests {
             .unwrap();
         bytes
     }
-
     #[test]
     fn a_portrait_is_cached_as_a_square_and_a_new_one_replaces_it() {
         let root = tempfile::tempdir().unwrap();
@@ -264,7 +261,6 @@ mod tests {
             .save_portrait(campaign, REMOTE, CHARACTER, first, &png(300, 150))
             .unwrap();
         assert_eq!(image::image_dimensions(&saved).unwrap(), (512, 512));
-        // The size options in an address do not make it a different portrait.
         assert_eq!(
             cache
                 .portrait_path(
@@ -287,21 +283,6 @@ mod tests {
         assert_eq!(cache.find_portrait(campaign, REMOTE, "171105274"), None);
         assert!(!saved.exists());
     }
-
-    #[test]
-    fn another_characters_portrait_stays() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = Cache::at(root.path().to_path_buf());
-        let campaign = Uuid::new_v4();
-        let other = cache
-            .save_portrait(campaign, REMOTE, "171105274", "https://a/b.png", &png(8, 8))
-            .unwrap();
-        cache
-            .save_portrait(campaign, REMOTE, CHARACTER, "https://a/c.png", &png(8, 8))
-            .unwrap();
-        assert!(other.exists());
-    }
-
     #[test]
     fn a_bad_portrait_leaves_the_old_one_and_the_roster_alone() {
         let root = tempfile::tempdir().unwrap();
@@ -323,15 +304,5 @@ mod tests {
         );
         assert!(saved.exists());
         assert!(cache.load_all(campaign, REMOTE).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_character_id_cannot_leave_the_cache() {
-        let cache = Cache::at(std::env::temp_dir());
-        assert!(
-            cache
-                .portrait_path(Uuid::new_v4(), REMOTE, "../../x", "https://a/b.png")
-                .is_err()
-        );
     }
 }

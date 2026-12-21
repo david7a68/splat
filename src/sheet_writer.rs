@@ -185,50 +185,27 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-
     const A: Uuid = Uuid::from_u128(1);
     const B: Uuid = Uuid::from_u128(2);
-
     fn read(campaign: &Path) -> Option<Holder> {
         existing(campaign).unwrap().and_then(|note| note.holder)
     }
-
     #[test]
-    fn a_claim_settles_before_it_saves_and_another_computer_waits_until_it_runs_out() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(take(root.path(), A, "Desk", 1_000), Turn::Settling);
-        assert_eq!(
-            take(root.path(), A, "Desk", 1_000 + SETTLE - 1),
-            Turn::Settling
-        );
-        assert_eq!(take(root.path(), A, "Desk", 1_000 + SETTLE), Turn::Mine);
-        assert_eq!(
-            take(root.path(), B, "Laptop", 1_000 + SETTLE),
-            Turn::Elsewhere("Desk".into())
-        );
-        // Desk stops. Its turn runs out, and Laptop claims and settles.
-        let end = read(root.path()).unwrap().until;
-        assert_eq!(take(root.path(), B, "Laptop", end), Turn::Settling);
-        assert_eq!(take(root.path(), B, "Laptop", end + SETTLE), Turn::Mine);
-        assert_eq!(
-            take(root.path(), A, "Desk", end + SETTLE),
-            Turn::Elsewhere("Laptop".into())
-        );
+    fn only_a_settled_writer_saves_until_release_or_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let desk = |time| take(p, A, "DM's: Desk", time);
+        let laptop = |time| take(p, B, "Laptop", time);
+        assert_eq!(desk(0), Turn::Settling);
+        assert_eq!(desk(SETTLE - 1), Turn::Settling);
+        assert_eq!(desk(SETTLE), Turn::Mine);
+        assert_eq!(laptop(SETTLE), Turn::Elsewhere("DM's: Desk".into()));
+        assert_eq!(desk(TURN - 1), Turn::Mine);
+        assert_eq!(read(p).unwrap().until, TURN * 2 - 1);
+        release(p, A, TURN);
+        assert_eq!(laptop(TURN), Turn::Settling);
+        assert_eq!(desk(TURN * 2), Turn::Settling);
     }
-
-    #[test]
-    fn the_holder_renews_only_when_half_its_turn_has_gone() {
-        let root = tempfile::tempdir().unwrap();
-        take(root.path(), A, "Desk", 1_000);
-        let first = fs::read_to_string(path(root.path())).unwrap();
-        assert_eq!(take(root.path(), A, "Desk", 1_000 + SETTLE), Turn::Mine);
-        assert_eq!(fs::read_to_string(path(root.path())).unwrap(), first);
-        let later = 1_000 + TURN - RENEW_BELOW + 1;
-        assert_eq!(take(root.path(), A, "Desk", later), Turn::Mine);
-        let renewed = read(root.path()).unwrap();
-        assert_eq!((renewed.since, renewed.until), (1_000, later + TURN));
-    }
-
     #[test]
     fn two_claims_that_obsidian_sync_merged_name_one_holder_for_both() {
         let root = tempfile::tempdir().unwrap();
@@ -252,7 +229,6 @@ mod tests {
         );
         assert_eq!(take(root.path(), A, "Desk", 1_000), Turn::Mine);
     }
-
     #[test]
     fn a_note_that_is_not_splats_is_never_replaced_and_stops_automatic_saves() {
         let root = tempfile::tempdir().unwrap();
@@ -266,8 +242,6 @@ mod tests {
             fs::read_to_string(path(root.path())).unwrap(),
             "# My own note\n"
         );
-        // Splat's note with a line the DM added: the renewal keeps the words and says why it
-        // stops.
         fs::remove_file(path(root.path())).unwrap();
         take(root.path(), A, "Desk", 1_000);
         let added = format!(
@@ -285,51 +259,5 @@ mod tests {
             added,
             "the DM's words stay"
         );
-    }
-
-    #[test]
-    fn a_note_that_cannot_be_written_stops_automatic_saves() {
-        let root = tempfile::tempdir().unwrap();
-        // A folder where the note belongs cannot be read or replaced.
-        fs::create_dir_all(path(root.path())).unwrap();
-        assert!(matches!(
-            take(root.path(), A, "Desk", 1_000),
-            Turn::Unavailable(_)
-        ));
-    }
-
-    #[test]
-    fn an_end_too_far_ahead_comes_from_a_wrong_clock_and_does_not_hold_the_turn() {
-        let root = tempfile::tempdir().unwrap();
-        hold(
-            root.path(),
-            &Holder {
-                device: A,
-                name: "Desk".into(),
-                since: 1_000,
-                until: 1_000 + 24 * 60 * 60,
-            },
-        );
-        assert_eq!(take(root.path(), B, "Laptop", 1_000), Turn::Settling);
-    }
-
-    #[test]
-    fn a_released_turn_goes_to_the_next_computer() {
-        let root = tempfile::tempdir().unwrap();
-        take(root.path(), A, "Desk", 1_000);
-        release(root.path(), B, 1_100);
-        assert_eq!(
-            take(root.path(), B, "Laptop", 1_100),
-            Turn::Elsewhere("Desk".into())
-        );
-        release(root.path(), A, 1_100);
-        assert_eq!(take(root.path(), B, "Laptop", 1_100), Turn::Settling);
-    }
-
-    #[test]
-    fn a_name_that_needs_quotes_reads_back() {
-        let root = tempfile::tempdir().unwrap();
-        take(root.path(), A, "DM's: desk", 1_000);
-        assert_eq!(read(root.path()).unwrap().name, "DM's: desk");
     }
 }

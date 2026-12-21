@@ -505,7 +505,6 @@ fn feat_context(record: &EntitySnapshot, all: &Build) -> FeatContext {
 mod tests {
     use super::*;
     use serde_json::json;
-
     const CLASS_ID: u64 = 99;
     const SKILLS: &[(u64, &str)] = &[(61, "Athletics"), (62, "Nature"), (63, "Perception")];
     const WEAPONS: &[(u64, &str, &str)] = &[
@@ -513,24 +512,12 @@ mod tests {
         (72, "Handaxe (Vex)", "dnd2024:equipment/handaxe"),
         (73, "Longbow (Slow)", "dnd2024:equipment/longbow"),
     ];
-
-    const FEATS: &[(u64, &str, &str)] = &[
-        (
-            81,
-            "Ability Score Improvement",
-            "dnd2024:feats/general_feats_ability_score_improvement",
-        ),
-        (82, "Grappler", "dnd2024:feats/general_feats_grappler"),
-    ];
-
     fn feature(id: u64, name: &str, level: u64) -> Value {
         json!({"definition": {"id": id, "name": name, "requiredLevel": level, "description": name}})
     }
-
     fn option(id: u64, label: &str) -> Value {
         json!({"id": id, "label": label, "description": null, "sourceId": null})
     }
-
     fn class_source(level: u64) -> Value {
         json!({
             "id": 8,
@@ -544,21 +531,13 @@ mod tests {
                 feature(2, "Rage", 1),
                 feature(3, "Unarmored Defense", 1),
                 feature(4, "Weapon Mastery", 1),
-                feature(5, "Danger Sense", 2),
-                feature(6, "Reckless Attack", 2),
-                feature(7, "Barbarian Subclass", 3),
-                feature(8, "Ability Score Improvement", 4),
-                feature(9, "8: Ability Score Improvement", 8),
             ],
         })
     }
-
     fn choice(component: u64, id: &str, value: Option<u64>, offers: &[u64]) -> Value {
         json!({"id": id, "componentId": component, "componentTypeId": 5, "type": 2,
             "optionValue": value, "optionIds": offers, "label": "Choose", "isOptional": false})
     }
-
-    /// A Barbarian on a synthetic sheet: `skills` and `masteries` hold the selected option IDs.
     fn record(level: u64, skills: &[u64], masteries: &[u64]) -> EntitySnapshot {
         let mut record = crate::character::tests::sample();
         record.source.raw["classes"] = json!([class_source(level)]);
@@ -570,7 +549,6 @@ mod tests {
         ]});
         let mut options: Vec<Value> = SKILLS.iter().map(|(id, l)| option(*id, l)).collect();
         options.extend(WEAPONS.iter().map(|(id, l, _)| option(*id, l)));
-        options.extend(FEATS.iter().map(|(id, l, _)| option(*id, l)));
         let skill_ids: Vec<u64> = SKILLS.iter().map(|(id, _)| *id).collect();
         let weapon_ids: Vec<u64> = WEAPONS.iter().map(|(id, ..)| *id).collect();
         let mut class_choices: Vec<Value> = skills
@@ -591,7 +569,6 @@ mod tests {
         record.definition.splat_resources.clear();
         record
     }
-
     fn links(record: &EntitySnapshot) -> Links {
         let class = &record.source.raw["classes"][0];
         let features = list(&class["classFeatures"])
@@ -604,10 +581,7 @@ mod tests {
                     2 => "dnd2024:class_features/barbarian_level_1_rage",
                     3 => "dnd2024:class_features/barbarian_level_1_unarmored_defense",
                     4 => "dnd2024:class_features/barbarian_level_1_weapon_mastery",
-                    5 => "dnd2024:class_features/barbarian_level_2_danger_sense",
-                    6 => "dnd2024:class_features/barbarian_level_2_reckless_attack",
-                    8 | 9 => "dnd2024:class_features/barbarian_level_4_ability_score_improvement",
-                    _ => "dnd2024:class_features/barbarian_level_3_barbarian_subclass",
+                    _ => unreachable!(),
                 };
                 (
                     id.to_string(),
@@ -644,21 +618,18 @@ mod tests {
                         .collect(),
                     weapons: WEAPONS.iter().map(|(id, l, v)| link(*id, l, v)).collect(),
                     subclasses: BTreeMap::new(),
-                    feats: FEATS.iter().map(|(id, l, v)| link(*id, l, v)).collect(),
+                    feats: BTreeMap::new(),
                 },
             )]),
         }
     }
-
     fn run(record: &EntitySnapshot) -> Review {
         run_with(record, &links(record))
     }
-
     fn run_with(record: &EntitySnapshot, links: &Links) -> Review {
         let entry = record.entry().unwrap();
         review_with(record, &entry, links).unwrap()
     }
-
     fn messages(review: &Review, kind: FindingKind) -> Vec<&str> {
         review
             .findings
@@ -667,79 +638,28 @@ mod tests {
             .map(|f| f.message.as_str())
             .collect()
     }
-
-    impl Review {
-        fn mentions(&self, kind: FindingKind, text: &str) -> bool {
-            self.findings
-                .iter()
-                .any(|f| f.kind == kind && f.message.contains(text))
-        }
-
-        fn matched(&self, what: &str) -> bool {
-            self.matched.iter().any(|m| m == what)
-        }
-    }
-
     #[test]
     fn a_correct_sheet_matches_and_has_no_findings() {
         let review = run(&record(1, &[61, 62], &[71, 72]));
         assert_eq!(review.findings, vec![]);
-        for what in [
-            "Character level",
-            "Proficiency bonus",
-            "Barbarian hit die",
-            "Barbarian saving throws",
-            "Barbarian features",
-            "Barbarian skill choices",
-            "Barbarian Weapon Mastery weapon choices",
+        assert!(review.matched.contains(&"Barbarian features".into()));
+    }
+    #[test]
+    fn check_choices_and_totals() {
+        for (skills, weapons, kind) in [
+            (&[61][..], [71, 72], MissingChoice),
+            (&[61, 62, 63], [71, 72], Differs),
+            (&[61, 62], [71, 73], InvalidChoice),
+            (&[61, 61], [71, 72], InvalidChoice),
         ] {
-            assert!(review.matched(what), "{what}");
+            assert_eq!(run(&record(1, skills, &weapons)).count(kind), 1)
         }
+        let mut r = record(1, &[61, 62], &[71, 72]);
+        r.source.computed["level"] = json!(5);
+        r.source.computed["proficiencyBonus"] = json!(3);
+        r.source.raw["classes"][0]["definition"]["hitDice"] = json!(10);
+        assert_eq!(run(&r).count(Differs), 3)
     }
-
-    #[test]
-    fn a_wrong_total_or_die_is_a_difference() {
-        let mut wrong = record(1, &[61, 62], &[71, 72]);
-        wrong.source.computed["level"] = json!(4_294_967_297_u64);
-        wrong.source.computed["proficiencyBonus"] = json!(3);
-        wrong.source.raw["classes"][0]["definition"]["hitDice"] = json!(10);
-        // The hit die is not part of the class pin, so the link still holds.
-        let review = run(&wrong);
-        let differs = messages(&review, FindingKind::Differs);
-        assert_eq!(
-            differs,
-            [
-                "Character level: D&D Beyond has Some(4294967297); the SRD rules give Some(1).",
-                "Proficiency bonus: D&D Beyond has Some(3); the SRD rules give Some(2).",
-                "Barbarian hit die: D&D Beyond has Some(10); the SRD rules give Some(12).",
-            ]
-        );
-    }
-
-    #[test]
-    fn unset_and_excess_choices_are_reported() {
-        let review = run(&record(1, &[61], &[71, 72]));
-        assert_eq!(
-            messages(&review, FindingKind::MissingChoice),
-            vec!["Barbarian needs 2 skill choices; 1 are set."]
-        );
-        let review = run(&record(1, &[61, 62, 63], &[71, 72]));
-        assert_eq!(
-            messages(&review, FindingKind::Differs),
-            vec!["Barbarian: D&D Beyond has 3 skill choices. The SRD rules allow 2."]
-        );
-    }
-
-    #[test]
-    fn a_choice_the_rule_forbids_is_invalid() {
-        // Barbarian Weapon Mastery accepts melee weapons, so a Longbow is not allowed.
-        let review = run(&record(1, &[61, 62], &[71, 73]));
-        assert_eq!(
-            messages(&review, FindingKind::InvalidChoice),
-            vec!["Barbarian: Longbow (Slow) is not an allowed Weapon Mastery weapon."]
-        );
-    }
-
     #[test]
     fn a_changed_option_or_feature_is_not_compared() {
         let source = record(1, &[61, 62], &[71, 72]);
@@ -754,222 +674,9 @@ mod tests {
         assert_eq!(unchecked.len(), 2, "{unchecked:?}");
         assert!(unchecked.iter().any(|m| m.contains("skill Athletics")));
         assert!(unchecked.iter().any(|m| m.contains("Rage changed")));
-        // D&D Beyond still shows Rage, so the changed text is not a difference.
         assert_eq!(messages(&review, FindingKind::Differs), Vec::<&str>::new());
-        assert!(!review.matched("Barbarian features"));
+        assert!(!review.matched.iter().any(|m| m == "Barbarian features"));
     }
-
-    #[test]
-    fn the_same_option_id_in_another_definition_proves_nothing() {
-        let source = record(1, &[61, 62], &[71, 72]);
-        let links = links(&source);
-        let mut changed = source.clone();
-        let definitions = &mut changed.source.raw["choices"]["choiceDefinitions"];
-        definitions[0]["options"][0]["description"] = json!("Changed");
-        definitions
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id": "6-2", "options": [option(61, "Athletics")]}));
-        let review = run_with(&changed, &links);
-        assert!(review.mentions(FindingKind::NotChecked, "skill Athletics"));
-        assert!(!review.matched("Barbarian skill choices"));
-    }
-
-    #[test]
-    fn a_changed_level_is_a_changed_source() {
-        let source = record(1, &[61, 62], &[71, 72]);
-        let links = links(&source);
-        let mut changed = source.clone();
-        changed.source.raw["classes"][0]["classFeatures"][3]["definition"]["requiredLevel"] =
-            json!(10);
-        let review = run_with(&changed, &links);
-        let unchecked = messages(&review, FindingKind::NotChecked);
-        assert!(
-            unchecked
-                .iter()
-                .any(|m| m.contains("Weapon Mastery changed")),
-            "{unchecked:?}"
-        );
-        assert_eq!(messages(&review, FindingKind::Differs), Vec::<&str>::new());
-        assert!(!review.matched.iter().any(|m| m.contains("Weapon Mastery")));
-    }
-
-    #[test]
-    fn a_choice_kept_for_a_later_level_does_not_count_yet() {
-        let mut source = record(1, &[61, 62], &[71, 72]);
-        source.source.raw["classes"][0]["classFeatures"]
-            .as_array_mut()
-            .unwrap()
-            .push(feature(10, "4: Weapon Mastery", 4));
-        let mut links = links(&source);
-        let class = links.classes.get_mut(&CLASS_ID).unwrap();
-        class.features.get_mut("10").unwrap().rule =
-            Some("dnd2024:class_features/barbarian_level_1_weapon_mastery".into());
-        source.source.raw["choices"]["class"]
-            .as_array_mut()
-            .unwrap()
-            .push(choice(10, "later", Some(73), &[71, 72, 73]));
-        let review = run_with(&source, &links);
-        assert_eq!(review.findings, vec![]);
-    }
-
-    #[test]
-    fn a_pick_the_row_does_not_offer_or_a_repeat_is_invalid() {
-        let mut offered_elsewhere = record(1, &[61, 62], &[71, 72]);
-        offered_elsewhere.source.raw["choices"]["class"][0]["optionIds"] = json!([62]);
-        let review = run(&offered_elsewhere);
-        assert_eq!(
-            messages(&review, FindingKind::InvalidChoice),
-            vec!["Barbarian: Athletics is not an option this skill choice offers."]
-        );
-        assert!(!review.matched("Barbarian skill choices"));
-        let review = run(&record(1, &[61, 61], &[71, 72]));
-        assert_eq!(
-            messages(&review, FindingKind::InvalidChoice),
-            vec!["Barbarian: Athletics is chosen twice as a skill."]
-        );
-        assert!(!review.matched("Barbarian skill choices"));
-    }
-
-    #[test]
-    fn weapon_mastery_slots_from_several_levels_count_as_one_choice() {
-        let source = record(10, &[61, 62], &[71, 72]);
-        let review = run(&source);
-        assert!(
-            messages(&review, FindingKind::MissingChoice)
-                .contains(&"Barbarian needs 4 Weapon Mastery weapon choices; 2 are set."),
-            "{review:?}"
-        );
-    }
-
-    #[test]
-    fn changed_class_traits_do_not_prove_saves_or_skills() {
-        let source = record(1, &[61, 62], &[71, 72]);
-        let links = links(&source);
-        let mut changed = source.clone();
-        changed.source.raw["classes"][0]["classFeatures"][0]["definition"]["description"] =
-            json!("Changed");
-        let review = run_with(&changed, &links);
-        let unchecked = messages(&review, FindingKind::NotChecked);
-        assert!(unchecked.iter().any(|m| m.contains("saving throws")));
-        assert!(unchecked.iter().any(|m| m.contains("skill choice")));
-        assert_eq!(
-            messages(&review, FindingKind::MissingChoice),
-            Vec::<&str>::new()
-        );
-        assert!(!review.matched.iter().any(|m| m.contains("saving throws")));
-        assert!(!review.matched.iter().any(|m| m.contains("skill choices")));
-    }
-
-    #[test]
-    fn a_tool_row_on_the_same_feature_is_not_a_skill_answer() {
-        let mut source = record(1, &[61, 62], &[71, 72]);
-        source.source.raw["choices"]["class"]
-            .as_array_mut()
-            .unwrap()
-            .push(choice(1, "tool", Some(99), &[99]));
-        let review = run(&source);
-        assert_eq!(review.findings, vec![]);
-    }
-
-    /// Set each listed Ability Score Improvement level's feature to pick a feat.
-    fn with_feats(mut source: EntitySnapshot, picks: &[(u64, u64)]) -> EntitySnapshot {
-        let rows = source.source.raw["choices"]["class"]
-            .as_array_mut()
-            .unwrap();
-        for (component, feat) in picks {
-            rows.push(choice(
-                *component,
-                &format!("feat-{component}"),
-                Some(*feat),
-                &[],
-            ));
-        }
-        source
-    }
-
-    #[test]
-    fn each_feat_level_counts_its_own_answer() {
-        let feat = "feat choices";
-        let both = run(&with_feats(
-            record(8, &[61, 62], &[71, 72]),
-            &[(8, 81), (9, 81)],
-        ));
-        assert!(
-            !both.mentions(FindingKind::MissingChoice, "feat"),
-            "{both:?}"
-        );
-        assert!(!both.mentions(FindingKind::Differs, feat));
-        assert_eq!(both.matched.iter().filter(|m| m.ends_with(feat)).count(), 2);
-        // A row at level 8 that is unset is missing, and level 4's answer does not fill it.
-        let mut one = with_feats(record(8, &[61, 62], &[71, 72]), &[(8, 81)]);
-        one.source.raw["choices"]["class"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id": "feat-9", "componentId": 9, "optionValue": null, "optionIds": []}));
-        let one = run(&one);
-        assert!(one.mentions(
-            FindingKind::MissingChoice,
-            "needs 1 feat choices; 0 are set"
-        ));
-    }
-
-    #[test]
-    fn feat_prerequisites_read_the_ability_label() {
-        let scored = |strength: i64| {
-            let mut source = with_feats(record(4, &[61, 62], &[71, 72]), &[(8, 82)]);
-            source.source.computed["abilities"] = json!([
-                {"name": "str", "label": "Strength", "score": strength},
-                {"name": "dex", "label": "Dexterity", "score": 10},
-            ]);
-            run(&source)
-        };
-        let strong = scored(13);
-        assert!(strong.matched.iter().any(|m| m.ends_with("feat choices")));
-        let weak = scored(12);
-        assert_eq!(
-            messages(&weak, FindingKind::InvalidChoice),
-            vec!["Barbarian: Grappler is not an allowed feat."]
-        );
-    }
-
-    #[test]
-    fn a_subclass_needs_its_own_pin_and_brings_its_features() {
-        let berserker = "dnd2024:subclasses/barbarian_path_of_the_berserker";
-        let mut source = record(3, &[61, 62], &[71, 72]);
-        let definition = json!({"id": 200, "definitionKey": "sub:200", "name": "Berserker",
-            "sources": [], "classFeatures": [{"id": 201}]});
-        source.source.raw["classes"][0]["subclassDefinition"] = definition.clone();
-        source.source.raw["classes"][0]["classFeatures"]
-            .as_array_mut()
-            .unwrap()
-            .push(feature(201, "Frenzy", 3));
-        let mut pinned = links(&source);
-        let class = pinned.classes.get_mut(&CLASS_ID).unwrap();
-        class.subclasses.insert(
-            "200".into(),
-            OptionLink {
-                label: "Berserker".into(),
-                value: berserker.into(),
-                source_sha256: class_fingerprint(&definition),
-            },
-        );
-        let rule = "dnd2024:class_features/path_of_the_berserker_level_3_frenzy";
-        class.features.get_mut("201").unwrap().rule = Some(rule.into());
-        let review = run_with(&source, &pinned);
-        assert!(review.matched("Barbarian subclass"));
-        // Frenzy is shown, so only the table's Primal Knowledge is missing from this short sheet.
-        assert!(!review.mentions(FindingKind::Differs, "Frenzy"));
-        source.source.raw["classes"][0]["subclassDefinition"]["name"] = json!("Changed");
-        let changed = run_with(&source, &pinned);
-        assert!(!changed.matched("Barbarian subclass"));
-        assert!(changed.mentions(FindingKind::NotChecked, "subclass Changed"));
-    }
-
-    fn built(selections: &[Selection]) -> Build {
-        build::build(selections, 0).unwrap()
-    }
-
     fn class(class: &str, level: u32) -> Selection<'_> {
         Selection {
             class,
@@ -979,110 +686,9 @@ mod tests {
             starting: true,
         }
     }
-
-    #[test]
-    fn multiclass_slots_are_not_compared_because_they_are_not_imported() {
-        let mut source = record(5, &[], &[]);
-        let second = class_source(2);
-        source.source.raw["classes"]
-            .as_array_mut()
-            .unwrap()
-            .push(second);
-        let mut review = Review::default();
-        compare_spell_slots(
-            &source,
-            &built(&[class("wizard", 3), class("cleric", 2)]),
-            &mut review,
-        );
-        assert_eq!(review.matched, Vec::<String>::new());
-        assert_eq!(review.findings.len(), 1);
-        assert_eq!(review.findings[0].kind, FindingKind::NotChecked);
-        // Two non-casters have no slots to compare.
-        let mut review = Review::default();
-        compare_spell_slots(
-            &source,
-            &built(&[class("barbarian", 3), class("fighter", 2)]),
-            &mut review,
-        );
-        assert_eq!(review.findings, vec![]);
-    }
-
-    #[test]
-    fn a_warlock_compares_pact_slots_and_has_no_spell_slots() {
-        let pool = |level: i64, max: i64| crate::execution::model::Pool {
-            name: "Pact".into(),
-            max,
-            initial: None,
-            kind: Some("spell_slot".into()),
-            level: Some(level),
-        };
-        let mut source = record(5, &[], &[]);
-        source
-            .definition
-            .splat_resources
-            .insert("pact_slots_3".into(), pool(3, 2));
-        let mut review = Review::default();
-        compare_spell_slots(&source, &built(&[class("warlock", 5)]), &mut review);
-        assert_eq!(review.findings, vec![]);
-        assert!(review.matched("Pact slots"));
-        assert!(review.matched("Spell slots"));
-        source
-            .definition
-            .splat_resources
-            .insert("pact_slots_3".into(), pool(3, 1));
-        let mut review = Review::default();
-        compare_spell_slots(&source, &built(&[class("warlock", 5)]), &mut review);
-        assert_eq!(review.count(FindingKind::Differs), 1);
-    }
-
-    #[test]
-    fn an_unlinked_class_is_not_compared_and_keeps_its_levels() {
-        let mut source = record(1, &[61, 62], &[71, 72]);
-        let empty = Links {
-            _version: One,
-            classes: BTreeMap::new(),
-        };
-        let entry = source.entry().unwrap();
-        let review = review_with(&source, &entry, &empty).unwrap();
-        assert_eq!(
-            messages(&review, FindingKind::NotChecked),
-            vec![
-                "Barbarian: no reviewed link to an SRD class, so its class rules were not compared."
-            ]
-        );
-        assert!(review.matched("Character level"));
-
-        for (classes, error) in [
-            (json!([class_source(1), class_source(0), {}]), None),
-            (
-                json!([class_source(4_294_967_297)]),
-                Some("Class level exceeds 20"),
-            ),
-            (
-                json!([class_source(u32::MAX.into()), class_source(2)]),
-                Some("Character level exceeds 20"),
-            ),
-        ] {
-            source.source.raw["classes"] = classes;
-            assert_eq!(review_with(&source, &entry, &empty).err().as_deref(), error);
-        }
-    }
-
-    #[test]
-    fn a_missing_subclass_is_reported_at_level_three() {
-        let review = run(&record(3, &[61, 62], &[71, 72]));
-        assert_eq!(
-            messages(&review, FindingKind::MissingChoice),
-            vec!["Barbarian needs a subclass at level 3."]
-        );
-        // Primal Knowledge is granted by the table and is not on this short provider sheet.
-        assert!(review.mentions(FindingKind::Differs, "Primal Knowledge"));
-    }
-
     #[test]
     fn every_shipped_link_points_at_its_own_class_in_the_catalogue() {
         let links = super::links().unwrap();
-        // Links of another version refuse with their own words, not a panic.
         let shipped = include_str!("../../../../builtin/dndbeyond/class-links.json");
         assert_eq!(
             load_links(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),

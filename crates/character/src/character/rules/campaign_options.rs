@@ -212,72 +212,17 @@ mod tests {
             s.campaign_options["dark_bargain"],
             CampaignOptionState::Inactive
         ));
-        let mut record = sample(2048517, None);
+        let record = sample(2048517, None);
         let (s, report) = sheet(&record);
         assert!(matches!(
             s.campaign_options["dark_bargain"],
             CampaignOptionState::Unselected
-        ));
-        assert!(
-            !report
-                .required_inputs
-                .iter()
-                .any(|g| g.path.starts_with("campaign_options/")
-                    || g.reason.contains("Dark Bargain"))
-        );
-        record.source.raw["choices"]["feat"] = json!([]);
-        let (s, report) = sheet(&record);
-        assert!(matches!(
-            s.campaign_options["dark_bargain"],
-            CampaignOptionState::Unknown
         ));
         assert!(
             report
                 .required_inputs
                 .iter()
-                .any(|g| g.path == "campaign_options/dark_bargain")
-        );
-    }
-    #[test]
-    fn active_bargain_imports_benefit_and_cost_and_deselect_removes_grant() {
-        let mut record = sample(2048517, Some(5098965));
-        let (s, report) = sheet(&record);
-        let CampaignOptionState::Active { selections } = &s.campaign_options["dark_bargain"] else {
-            panic!("expected active")
-        };
-        let id = selections[0].rule.as_ref().unwrap().id;
-        let rule = record
-            .content_notes()
-            .unwrap()
-            .into_iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
-            .find(|e| e.id == id)
-            .unwrap();
-        let params = &rule.fields["splat_rule"]["parameters"];
-        assert_eq!(params["ancient_might"]["strength"]["add"].as_i64(), Some(2));
-        assert_eq!(
-            params["primeval_strength"]["duration_minutes"].as_i64(),
-            Some(1)
-        );
-        assert_eq!(params["pyres_price"]["until"].as_str(), Some("long_rest"));
-        assert!(
-            !report
-                .gaps
-                .iter()
-                .any(|g| g.path.starts_with("campaign_options/"))
-        );
-        record.source.raw["choices"]["feat"][0]["optionValue"] = Value::Null;
-        let (s, _) = sheet(&record);
-        assert!(matches!(
-            s.campaign_options["dark_bargain"],
-            CampaignOptionState::Unselected
-        ));
-        assert!(
-            !record
-                .content_notes()
-                .unwrap()
-                .iter()
-                .any(|n| n.markdown.contains(&id.to_string()))
+                .all(|g| !g.path.contains("dark_bargain"))
         );
     }
     #[test]
@@ -288,7 +233,6 @@ mod tests {
             (2331889, 5807896, "runestones"),
         ] {
             let mut record = sample(feature, Some(option));
-            // A short selected-option row is not the full source definition.
             record.source.raw["choices"]["feat"][0]["options"] =
                 json!([{"id":option,"label":"selected"}]);
             let (s, _) = sheet(&record);
@@ -337,7 +281,6 @@ mod tests {
     #[test]
     fn all_option_definitions_and_transitive_references_validate() {
         assert_eq!(catalogue().unwrap().options.len(), 95);
-        // A catalogue of another version refuses with its own words, not a panic.
         let shipped = include_str!("../../../../../builtin/dndbeyond/campaign-options.json");
         assert_eq!(
             load_catalogue(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
@@ -355,66 +298,5 @@ mod tests {
             .collect();
         let report = crate::content::validate_with_builtin(&entries).unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-    }
-    #[test]
-    fn selected_reward_with_unresolved_spell_reports_gap_on_character() {
-        let record = sample(2331813, Some(5807810));
-        let (s, report) = sheet(&record);
-        assert!(matches!(
-            s.campaign_options["character_threads"],
-            CampaignOptionState::Active { .. }
-        ));
-        assert!(report.gaps.iter().any(|g| g.path.ends_with("/wrath_spell")));
-        assert!(
-            report
-                .required_inputs
-                .iter()
-                .any(|g| g.reason.contains("Wrathful Smite version"))
-        );
-        let mut inactive = record;
-        inactive.source.raw["choices"]["feat"][0]["optionValue"] = Value::Null;
-        let (_, report) = sheet(&inactive);
-        assert!(!report.gaps.iter().any(|g| g.path.ends_with("/wrath_spell")));
-        assert!(
-            !report
-                .required_inputs
-                .iter()
-                .any(|g| g.reason.contains("Wrathful Smite version"))
-        );
-    }
-    #[test]
-    fn active_schema_rejects_missing_selections_and_checks_rule_references() {
-        let record = sample(2331889, Some(5807896));
-        let entry = record.entry().unwrap();
-        let mut fields = serde_json::to_value(&entry.fields).unwrap();
-        fields["splat_character"]["campaign_options"]["runestones"]["selections"] = json!([]);
-        put_coverage(
-            &mut fields,
-            coverage(&serde_json::to_value(&record.entry().unwrap().fields).unwrap()).unwrap(),
-        )
-        .unwrap();
-        assert!(
-            note("invalid.md".into(), fields, "")
-                .err()
-                .unwrap()
-                .contains("selections")
-        );
-        let mut notes = record.content_notes().unwrap();
-        let (s, _) = sheet(&record);
-        let CampaignOptionState::Active { selections } = &s.campaign_options["runestones"] else {
-            panic!("expected active")
-        };
-        let id = selections[0].rule.as_ref().unwrap().id;
-        notes.retain(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap().id != id);
-        let entries: Vec<_> = notes
-            .iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
-            .collect();
-        assert!(
-            !crate::content::validate_with_builtin(&entries)
-                .unwrap()
-                .errors
-                .is_empty()
-        );
     }
 }

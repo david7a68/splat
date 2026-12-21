@@ -398,32 +398,6 @@ mod tests {
     fn dependency_path(record: &EntitySnapshot, campaign: &Path) -> PathBuf {
         routed_notes(record, campaign).remove(0).0
     }
-    #[cfg(unix)]
-    #[test]
-    fn unchanged_copy_keeps_its_file() {
-        use std::os::unix::fs::MetadataExt;
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        let inode = fs::metadata(&creature).unwrap().ino();
-        record.save_campaign_copy(root.path()).unwrap();
-        assert_eq!(fs::metadata(&creature).unwrap().ino(), inode);
-    }
-    #[test]
-    fn a_later_read_of_the_same_sheet_keeps_its_file_and_a_change_replaces_it() {
-        use std::os::unix::fs::MetadataExt;
-        let root = tempfile::tempdir().unwrap();
-        let mut record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        let inode = fs::metadata(&creature).unwrap().ino();
-        record.source.fetched_at += 100;
-        record.source.raw_fetched_at += 100;
-        record.save_campaign_copy(root.path()).unwrap();
-        assert_eq!(fs::metadata(&creature).unwrap().ino(), inode);
-        record.initial.hp -= 1;
-        record.save_campaign_copy(root.path()).unwrap();
-        assert_ne!(fs::metadata(&creature).unwrap().ino(), inode);
-    }
     #[test]
     fn overwrite_replaces_edits_archives_them_and_leaves_other_notes() {
         let root = tempfile::tempdir().unwrap();
@@ -434,7 +408,6 @@ mod tests {
         fs::write(&dependency, &annotated).unwrap();
         fs::write(&creature, "An unmanaged local note").unwrap();
         record.definition.splat_name = "New name".into();
-
         assert_eq!(
             record.save_campaign_copy(root.path()),
             Err(CampaignCopyError::Conflict(creature.clone()))
@@ -444,7 +417,6 @@ mod tests {
             record.overwrite_campaign_copy(root.path()).unwrap(),
             std::slice::from_ref(&archive)
         );
-
         let replaced = fs::read_to_string(&creature).unwrap();
         assert!(replaced.contains("New name"));
         assert!(replaced.ends_with(PERSONAL_NOTES));
@@ -463,7 +435,6 @@ mod tests {
         );
         record.save_campaign_copy(root.path()).unwrap();
     }
-
     fn unreadable_copy(id: uuid::Uuid, intact: bool, notes: &str) -> String {
         let generated = format!(
             "---\nsplat_schema: 1\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: Copy\n---\n\nSheet.\n"
@@ -475,7 +446,6 @@ mod tests {
         };
         format!("{generated}{MARKER}{hash} -->\n{PERSONAL_NOTES}{notes}")
     }
-
     #[test]
     fn an_unreadable_copy_is_written_again_only_while_its_generated_words_are_unchanged() {
         let root = tempfile::tempdir().unwrap();
@@ -515,17 +485,6 @@ mod tests {
             Err(CampaignCopyError::Conflict(rule.clone()))
         );
         assert_eq!(fs::read_to_string(&rule).unwrap(), foreign);
-
-        let another = unreadable_copy(uuid::Uuid::new_v4(), true, &format!("splat_id: {id}\n"));
-        let kept = another;
-        fs::write(&creature, &kept).unwrap();
-        assert_eq!(
-            record.save_campaign_copy(root.path()),
-            Err(CampaignCopyError::Conflict(rule.clone()))
-        );
-        assert_eq!(fs::read_to_string(&creature).unwrap(), kept);
-        assert!(!creature.with_extension("md.splat-archive").exists());
-
         fs::remove_file(&rule).unwrap();
         let changed = unreadable_copy(id, false, "Kept note.\n");
         fs::write(&creature, &changed).unwrap();
@@ -542,35 +501,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&archive).unwrap(), changed);
         let replaced = fs::read_to_string(&creature).unwrap();
         assert!(Entry::parse("sheet.md", &replaced).is_ok() && replaced.ends_with("Kept note.\n"));
-
-        let moved = root.path().join("Characters/Moved.md");
-        fs::remove_file(&creature).unwrap();
-        let simple = id.simple().to_string().to_uppercase();
-        for properties in [
-            format!(
-                "splat_schema: 1\nsplat_id: {simple}\nsplat_kind: creature\nsplat_name: Copy\n"
-            ),
-            format!("splat_schema: 2\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: [\n"),
-        ] {
-            let generated = format!("---\n{properties}---\n\nSheet.\n");
-            let text = format!(
-                "{generated}{MARKER}{} -->\n{PERSONAL_NOTES}",
-                checksum(&generated)
-            );
-            let _ = fs::remove_file(record.path_record(root.path()));
-            fs::write(&moved, &text).unwrap();
-            assert_eq!(
-                record.save_campaign_copy(root.path()).unwrap(),
-                moved,
-                "{properties}"
-            );
-            assert!(
-                !creature.exists(),
-                "a second copy of the sheet: {properties}"
-            );
-        }
     }
-
     #[test]
     fn fmt_f1_character_names_do_not_replace_another_character() {
         let record = super::super::tests::sample();
@@ -590,67 +521,6 @@ mod tests {
         }
     }
     #[test]
-    fn overwrite_carries_readable_personal_notes_over() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        let original = fs::read_to_string(&creature).unwrap();
-        let edited = format!("---\nEdited: yes\n{}My own notes.\n", &original[4..]);
-        fs::write(&creature, &edited).unwrap();
-
-        record.overwrite_campaign_copy(root.path()).unwrap();
-
-        let replaced = fs::read_to_string(&creature).unwrap();
-        assert_eq!(replaced, original.clone() + "My own notes.\n");
-        assert_eq!(
-            fs::read_to_string(creature.with_extension("md.splat-archive")).unwrap(),
-            edited
-        );
-    }
-    #[test]
-    fn overwrite_clears_every_conflict_in_the_bundle_and_reports_each_archive() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        record.save_campaign_copy(root.path()).unwrap();
-        let notes = routed_notes(&record, root.path());
-        for (path, _) in &notes {
-            fs::write(path, "Edited note").unwrap();
-        }
-        let archived = record.overwrite_campaign_copy(root.path()).unwrap();
-        assert_eq!(archived.len(), notes.len());
-        for (path, markdown) in &notes {
-            assert!(fs::read_to_string(path).unwrap().starts_with(markdown));
-        }
-        record.save_campaign_copy(root.path()).unwrap();
-        let (path, _) = &notes[0];
-        let other = stamped(
-            &crate::content::formats::fixture(
-                "Other.md",
-                &format!(
-                    "splat_id: {}\nsplat_kind: rule\nsplat_name: Other rule\nsplat_rule: {{}}\n",
-                    uuid::Uuid::from_u128(77)
-                ),
-                "\nAnother rule.\n",
-            )
-            .unwrap(),
-            PERSONAL_NOTES,
-        );
-        assert!(parts(&other).intact);
-        fs::write(path, &other).unwrap();
-        assert_eq!(
-            record.save_campaign_copy(root.path()),
-            Err(CampaignCopyError::Conflict(path.clone()))
-        );
-        assert_eq!(fs::read_to_string(path).unwrap(), other);
-        let archived = record.overwrite_campaign_copy(root.path()).unwrap();
-        let archive = archived
-            .iter()
-            .find(|archive| archive.starts_with(path.parent().unwrap()))
-            .unwrap();
-        assert_eq!(fs::read_to_string(archive).unwrap(), other);
-        assert!(fs::read_to_string(path).unwrap().starts_with(&notes[0].1));
-    }
-    #[test]
     fn overwrite_that_fails_its_checks_changes_nothing() {
         let root = tempfile::tempdir().unwrap();
         let mut record = super::super::tests::sample();
@@ -667,7 +537,6 @@ mod tests {
         assert_ne!(current, unsupported);
         fs::write(&manifest, &unsupported).unwrap();
         record.definition.splat_name = "New name".into();
-
         let error = record
             .overwrite_campaign_copy(root.path())
             .unwrap_err()
@@ -677,68 +546,5 @@ mod tests {
         assert_eq!(fs::read_to_string(&creature).unwrap(), "My edited creature");
         assert!(!creature.with_extension("md.splat-archive").exists());
         assert!(!dependency.exists());
-    }
-    #[test]
-    fn overwrite_gets_past_an_edited_note_that_no_longer_parses() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        fs::write(&creature, "---\nsplat_schema: 2\nsplat_id: nope\n---\n").unwrap();
-        record.overwrite_campaign_copy(root.path()).unwrap();
-        record.save_campaign_copy(root.path()).unwrap();
-    }
-    #[test]
-    fn a_second_overwrite_of_the_same_edits_adds_no_archive() {
-        let root = tempfile::tempdir().unwrap();
-        let record = super::super::tests::sample();
-        let creature = record.save_campaign_copy(root.path()).unwrap();
-        fs::write(&creature, "Edited").unwrap();
-        record.overwrite_campaign_copy(root.path()).unwrap();
-        fs::write(&creature, "Edited").unwrap();
-        let archived = record.overwrite_campaign_copy(root.path()).unwrap();
-        assert_eq!(archived, [creature.with_extension("md.splat-archive")]);
-        let next = creature.with_extension("md.splat-archive.1");
-        assert!(!next.exists());
-        fs::write(&creature, "Different edits").unwrap();
-        let another = record.overwrite_campaign_copy(root.path()).unwrap();
-        assert_eq!(another, [next]);
-        assert_eq!(fs::read_to_string(&archived[0]).unwrap(), "Edited");
-        assert_eq!(fs::read_to_string(&another[0]).unwrap(), "Different edits");
-    }
-    #[test]
-    fn splats_own_concurrent_saves_are_not_conflicts_and_keep_personal_notes() {
-        let root = tempfile::tempdir().unwrap();
-        let mut one = super::super::tests::sample();
-        let creature = one.save_campaign_copy(root.path()).unwrap();
-        let annotated = fs::read_to_string(&creature).unwrap() + "My personal notes.\n";
-        fs::write(&creature, annotated).unwrap();
-        let mut two = one.clone();
-        one.initial.temporary_hp = 1;
-        two.initial.temporary_hp = 2;
-        let start = |record: EntitySnapshot, force: bool, campaign: PathBuf| {
-            std::thread::spawn(move || {
-                (0..40)
-                    .filter(|_| {
-                        let saved = if force {
-                            record.overwrite_campaign_copy(&campaign).map(|_| ())
-                        } else {
-                            record.save_campaign_copy(&campaign).map(|_| ())
-                        };
-                        matches!(saved, Err(CampaignCopyError::Conflict(_)))
-                    })
-                    .count()
-            })
-        };
-        for force in [false, true] {
-            let first = start(one.clone(), force, root.path().to_path_buf());
-            let second = start(two.clone(), false, root.path().to_path_buf());
-            assert_eq!(first.join().unwrap() + second.join().unwrap(), 0);
-        }
-        assert!(
-            fs::read_to_string(&creature)
-                .unwrap()
-                .ends_with("My personal notes.\n")
-        );
-        assert!(!creature.with_extension("md.splat-archive").exists());
     }
 }

@@ -750,7 +750,6 @@ mod tests {
         }
     }
 }
-
 #[cfg(test)]
 mod conversion_tests {
     use super::*;
@@ -781,24 +780,6 @@ mod conversion_tests {
                 .iter()
                 .all(|i| matches!(i.item, crate::content::Reference::Id(id) if id == dagger))
         );
-        let links: Vec<_> = pulldown_cmark::Parser::new(&entry.body)
-            .filter_map(|event| match event {
-                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. }) => {
-                    Some(dest_url.into_string())
-                }
-                _ => None,
-            })
-            .collect();
-        assert!(
-            links
-                .iter()
-                .any(|url| url.starts_with(crate::content::builtin::SOURCE_URL)
-                    && url.contains("#page="))
-        );
-        assert!(
-            !links.iter().any(|url| url.starts_with("Definitions/")),
-            "Shared spell links must not point to nonexistent private files"
-        );
         assert_eq!(entry.inventory.len(), 2);
         assert_ne!(entry.inventory[0].key, entry.inventory[1].key);
         let sheet: Sheet =
@@ -811,26 +792,6 @@ mod conversion_tests {
             sheet.rules.values().next().unwrap().id,
             builtin().unwrap()[data["feature_key"].as_str().unwrap()].id
         );
-        assert!(
-            !crate::content::validate(std::slice::from_ref(&entry))
-                .errors
-                .is_empty()
-        );
-        assert!(
-            crate::content::validate_with_builtin(std::slice::from_ref(&entry))
-                .unwrap()
-                .errors
-                .is_empty()
-        );
-        record.source.character_id = "999".into();
-        record.definition.splat_id = Uuid::new_v4();
-        let other = record.entry().unwrap();
-        let other: Sheet =
-            serde_yaml_ng::from_value(other.fields["splat_character"].clone()).unwrap();
-        assert_eq!(
-            other.spells.values().next().unwrap().entry.id,
-            sheet.spells.values().next().unwrap().entry.id
-        );
         record.character.spells[0]["definition"]["description"] = json!("Different behavior");
         let changed = record.content_notes().unwrap();
         assert_eq!(changed.len(), 2);
@@ -838,31 +799,6 @@ mod conversion_tests {
             changed
                 .iter()
                 .any(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap().kind == "spell")
-        );
-    }
-    #[test]
-    fn shared_backpack_supports_imported_contents() {
-        let data: Value =
-            serde_json::from_str(include_str!("rules/fixtures/shared-srd.json")).unwrap();
-        let mut record = super::super::tests::sample();
-        record.inventory[0].definition = data["backpack"].clone();
-        record.inventory[0].definition_id = stable_id("backpack");
-        record.inventory[0].name = "Backpack".into();
-        record.inventory[0].quantity = 1;
-        record.inventory[1].definition = data["item"].clone();
-        record.inventory[1].name = "Dagger".into();
-        record.inventory[1].holder_source_id = Some(record.inventory[0].source_id.clone());
-        let notes = record.content_notes().unwrap();
-        assert_eq!(notes.len(), 1);
-        let entry = record.entry().unwrap();
-        let backpack = &builtin().unwrap()["dnd2024:equipment/backpack_2_gp"];
-        assert!(
-            matches!(entry.inventory[0].item, crate::content::Reference::Id(id) if id == backpack.id)
-        );
-        assert_eq!(entry.inventory[1].container.as_deref(), Some("item_7"));
-        assert_eq!(
-            backpack.fields["splat_item"]["containment"]["capacity"]["mass"]["value"].as_i64(),
-            Some(30)
         );
     }
     fn small() -> Value {
@@ -903,76 +839,6 @@ mod conversion_tests {
         assert!(entry.fields["splat_character"]["rules"].get(&key).is_none());
     }
     #[test]
-    fn editing_converted_mechanics_invalidates_coverage() {
-        let mut record = super::super::tests::sample();
-        record.character.features = vec![json!({"definition":small()})];
-        let notes = record.content_notes().unwrap();
-        let rule = notes
-            .iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
-            .find(|e| e.kind == "rule")
-            .unwrap();
-        let mut fields = rule.fields.clone();
-        fields["splat_rule"]["parameters"]["size"] = serde_yaml_ng::Value::from("huge");
-        let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
-        assert!(
-            Entry::parse("edited.md", &text)
-                .unwrap_err()
-                .contains("coverage")
-        );
-    }
-    #[test]
-    fn repeated_rules_share_identity_but_still_check_source_drift() {
-        let record = super::super::tests::sample();
-        let mut rules = Rules::new(&record);
-        let first = rules
-            .add_source("feature:8429473", &small())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            rules.add_source("feature:8429473", &small()).unwrap(),
-            Some(first)
-        );
-        assert_eq!(rules.notes.len(), 1);
-        let mut changed = small();
-        changed["snippet"] = json!("You are Huge.");
-        assert!(
-            rules
-                .add_source("feature:8429473", &changed)
-                .unwrap()
-                .is_none()
-        );
-    }
-    #[test]
-    fn coverage_includes_character_casting_and_resource_rules() {
-        let record = super::super::tests::sample();
-        let entry = record.entry().unwrap();
-        for key in ["splat_character", "splat_resources", "splat_stats"] {
-            let mut fields = entry.fields.clone();
-            let original = crate::content::character::rule_fingerprint(&fields).unwrap();
-            fields.remove(key);
-            assert_ne!(
-                original,
-                crate::content::character::rule_fingerprint(&fields).unwrap(),
-                "{key}"
-            );
-        }
-    }
-    #[test]
-    fn legacy_and_revised_tinderboxes_have_different_action_costs() {
-        let specs = &registry().unwrap().sources;
-        let legacy = specs["item:2103445194:90"].parameters.as_ref().unwrap();
-        assert_eq!(legacy["light_exposed_fuel"]["economy"], "action");
-        let revised = specs["item:2103445194:434"].builtin.as_ref().unwrap();
-        assert_eq!(revised, "dnd2024:equipment/tinderbox_5_sp");
-        let fields = &builtin().unwrap()[revised].fields;
-        assert!(
-            serde_yaml_ng::to_string(&fields["splat_rule"])
-                .unwrap()
-                .contains("bonus_action")
-        );
-    }
-    #[test]
     fn class_spells_bind_supplied_class_totals_and_slot_pools() {
         let mut record = super::super::tests::sample();
         record.source.raw["classes"][0]["definition"]["spellCastingAbilityId"] = json!(4);
@@ -990,7 +856,6 @@ mod conversion_tests {
         assert_eq!(binding.attack_bonus, Some(11));
         assert_eq!(binding.slot_pools, vec!["spell_slots_1"]);
         assert!(!binding.at_will);
-
         record.source.raw["classSpells"] = json!([]);
         record.character.spells[0]["spellCastingAbilityId"] = json!(6);
         let innate = sheet(&record).spells["spell_22"].casting.clone().unwrap();

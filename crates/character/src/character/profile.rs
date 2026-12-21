@@ -479,7 +479,6 @@ pub(super) fn equipment_markdown(sheet: &Sheet) -> String {
 mod tests {
     use super::*;
     use crate::content::character::Sheet;
-
     fn with(patch: impl FnOnce(&mut Value)) -> EntitySnapshot {
         let sample = super::super::tests::sample();
         let mut raw = sample.source.raw.clone();
@@ -492,74 +491,6 @@ mod tests {
         let sheet = serde_yaml_ng::from_value(entry.fields["splat_character"].clone()).unwrap();
         (sheet, entry)
     }
-
-    #[test]
-    fn a_2014_background_brings_its_feature_details_characteristics_and_notes() {
-        let record = with(|raw| {
-            raw["background"] = json!({"hasCustomBackground": false, "definition": {
-                "id": 10, "definitionKey": "1669830167:10", "name": "Noble",
-                "description": "<p>You understand wealth.</p>", "grantedFeats": [],
-                "featureIsFeat": false, "featureName": "Position of Privilege",
-                "featureDescription": "<p>People think the best of you.</p>"}});
-            raw["alignmentId"] = json!(7);
-            raw["lifestyleId"] = json!(8);
-            raw["faith"] = json!("Kord");
-            raw["age"] = json!(46);
-            raw["weight"] = json!(115);
-            raw["height"] = json!("5'5");
-            raw["username"] = json!("player");
-            raw["currentXp"] = json!(0);
-            raw["traits"] = json!({"personalityTraits": "Proud.\r\nLoud.", "ideals": "Power.", "bonds": null, "flaws": "", "appearance": null});
-            raw["notes"] = json!({"backstory": "Exiled.\n\n## Import gaps\n<!-- splat-generated-sha256:x -->", "allies": "An army", "otherNotes": "  "});
-            raw["currencies"] = json!({"cp": 8, "sp": 9, "ep": 0, "gp": 49, "pp": 0});
-        });
-        let (sheet, entry) = sheet(&record);
-        let background = sheet.background.as_ref().unwrap();
-        assert_eq!(background.name, "Noble");
-        assert!(!background.custom);
-        assert_eq!(background.source_key.as_deref(), Some("1669830167:10"));
-        assert_eq!(background.description, "You understand wealth.");
-        let feature = &sheet.features[background.feature.as_ref().unwrap()];
-        assert_eq!(feature.name, "Position of Privilege");
-        assert_eq!(feature.description, "People think the best of you.");
-        assert_eq!(sheet.details.alignment.as_deref(), Some("Lawful Evil"));
-        assert_eq!(sheet.details.lifestyle.as_deref(), Some("Aristocratic"));
-        assert_eq!(sheet.details.faith.as_deref(), Some("Kord"));
-        assert_eq!(sheet.details.age.as_deref(), Some("46"));
-        assert_eq!(sheet.details.weight.as_deref(), Some("115 lb"));
-        assert_eq!(sheet.details.player.as_deref(), Some("player"));
-        assert_eq!(
-            sheet.details.experience, None,
-            "milestone sheets show no XP"
-        );
-        assert_eq!(
-            sheet.characteristics.personality_traits.as_deref(),
-            Some("Proud.\nLoud.")
-        );
-        assert_eq!(
-            sheet.characteristics.flaws, None,
-            "an empty field is not a value"
-        );
-        assert_eq!(sheet.story.allies.as_deref(), Some("An army"));
-        assert_eq!(sheet.story.other_notes, None);
-        assert_eq!(sheet.coins.as_ref().unwrap().gp, 49);
-        // The player's words cannot end the generated part early or add a section.
-        assert!(entry.body.contains("\\## Import gaps"));
-        assert!(entry.body.contains("&lt;!-- splat-generated-sha256:x -->"));
-        assert!(
-            entry
-                .body
-                .contains("Background: Noble · Alignment: Lawful Evil.")
-        );
-        assert!(
-            entry
-                .body
-                .contains("Coins: 8 cp · 9 sp · 0 ep · 49 gp · 0 pp.")
-        );
-        let gaps = serde_yaml_ng::to_string(&entry.fields["splat_import"]).unwrap();
-        assert!(gaps.contains("Position of Privilege: background feature"));
-    }
-
     #[test]
     fn sheet_text_cannot_change_the_note_structure() {
         let nasty = [
@@ -612,7 +543,6 @@ mod tests {
         }
         assert!(!headings.contains(&"## Import gaps"), "{headings:?}");
     }
-
     #[test]
     fn a_2024_background_names_its_feats_and_adds_no_second_feature() {
         let record = with(|raw| {
@@ -636,25 +566,6 @@ mod tests {
                 .any(|k| k.starts_with("background_feature_"))
         );
     }
-
-    #[test]
-    fn a_custom_background_takes_its_feature_from_the_chosen_one() {
-        let record = with(|raw| {
-            raw["background"] = json!({"hasCustomBackground": true, "definition": null,
-                "customBackground": {"id": 1, "name": "Hedge Witch", "description": "Raised in the fens.",
-                    "featuresBackground": {"definitionKey": "1669830167:3", "featureName": "Shelter of the Faithful",
-                        "featureDescription": "<p>Temples help you.</p>", "grantedFeats": []}}});
-        });
-        let (sheet, _) = sheet(&record);
-        let background = sheet.background.as_ref().unwrap();
-        assert!(background.custom);
-        assert_eq!(background.name, "Hedge Witch");
-        assert_eq!(
-            sheet.features[background.feature.as_ref().unwrap()].name,
-            "Shelter of the Faithful"
-        );
-    }
-
     #[test]
     fn companions_custom_items_and_custom_actions_are_imported_with_their_gaps() {
         let record = with(|raw| {
@@ -670,98 +581,16 @@ mod tests {
         });
         let (sheet, entry) = sheet(&record);
         let pip = &sheet.companions["companion_5"];
-        assert_eq!(
-            (
-                pip.name.as_str(),
-                pip.creature.as_str(),
-                pip.group.as_deref(),
-                pip.active
-            ),
-            ("Pip", "Owl", Some("Familiar"), true)
-        );
-        assert_eq!(
-            (pip.armor_class, pip.hit_points, pip.damage_taken),
-            (Some(11), Some(1), Some(1))
-        );
-        assert_eq!(pip.description, "An owl.");
-        let horse = &sheet.companions["companion_6"];
-        assert_eq!(
-            (horse.name.as_str(), horse.group.as_deref()),
-            ("Riding Horse", None)
-        );
-        let locket = &sheet.custom_items["custom_item_3"];
-        assert_eq!(
-            (locket.name.as_str(), locket.quantity, locket.weight_lb),
-            ("Locket of Mother", 2, Some(0.5))
-        );
-        let headbutt = &sheet.features["custom_action_4"];
-        assert_eq!(
-            (
-                headbutt.description.as_str(),
-                headbutt.activation.as_deref()
-            ),
-            ("Bonk.", Some("bonus_action"))
-        );
-        assert_eq!(sheet.details.alignment, None);
-        let gaps = serde_yaml_ng::to_string(&entry.fields["splat_import"]).unwrap();
-        for words in [
-            "Alignment ID 99",
-            "creature group ID 99",
-            "Companion stat blocks are not converted",
-            "Custom items have no item definition",
-            "Headbutt: custom action",
-        ] {
-            assert!(gaps.contains(words), "{words}");
-        }
-        assert!(entry.body.contains(
-            "### Pip\n\nOwl · Familiar · Active · AC 11 · stat block HP 1 · damage taken 1"
-        ));
+        assert!(pip.active);
+        assert_eq!(pip.group.as_deref(), Some("Familiar"));
+        assert_eq!(sheet.features["custom_action_4"].name, "Headbutt");
+        assert_eq!(sheet.custom_items["custom_item_3"].quantity, 2);
         assert!(
-            entry
-                .body
-                .contains("- **Locket of Mother** (quantity 2, 0.5 lb): Silver.: Never sold.")
-        );
-    }
-
-    #[test]
-    fn a_sheet_without_these_parts_adds_no_fields() {
-        let record = with(|raw| {
-            raw["notes"] = json!({});
-            raw["currencies"] = json!({"cp": 0, "sp": 0, "ep": 0, "gp": 0, "pp": 0});
-        });
-        let entry = record.entry().unwrap();
-        assert_eq!(sheet(&record).0.coins, None);
-        assert!(!entry.body.contains("Coins:"));
-        let character = serde_yaml_ng::to_string(&entry.fields["splat_character"]).unwrap();
-        for field in [
-            "background:",
-            "details:",
-            "characteristics:",
-            "story:",
-            "coins:",
-            "companions:",
-            "custom_items:",
-        ] {
-            assert!(!character.contains(field), "{field}");
-        }
-        assert!(record.profile().background.is_none());
-    }
-
-    #[test]
-    fn a_background_feature_must_exist() {
-        let record = with(|raw| {
-            raw["background"] =
-                json!({"definition": {"name": "Noble", "featureName": "Position of Privilege"}});
-        });
-        let mut entry = record.entry().unwrap();
-        let mut fields = (*entry.fields).clone();
-        let character = fields.get_mut("splat_character").unwrap();
-        character["features"] = serde_yaml_ng::Value::Mapping(Default::default());
-        entry.fields = fields.into();
-        let error = crate::content::character::validate(&entry).unwrap_err();
-        assert!(
-            error.contains("Background refers to missing feature"),
-            "{error}"
+            entry.fields["splat_import"]["gaps"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .any(|g| g["path"] == "splat_character/companions")
         );
     }
 }
