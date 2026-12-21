@@ -975,7 +975,7 @@ impl RenderOnce for Markdown {
         let parts = self.find_parts(&kept, window, cx);
         let now = kept.read(cx);
         let (blocks, rows, width) = (now.blocks.clone(), now.rows.clone(), now.width);
-        let source = now.source.clone();
+        let (source, version) = (now.source.clone(), now.version);
         let mut marks = None;
         if let (Some(find), Some((found, parts))) = (self.find.clone(), parts) {
             let given = self.given.take().unwrap_or_else(|| {
@@ -1076,6 +1076,7 @@ impl RenderOnce for Markdown {
                 ),
             ),
             kept: kept.clone(),
+            version,
             presses: presses.clone(),
             blocks: blocks.clone(),
             rows: rows.clone(),

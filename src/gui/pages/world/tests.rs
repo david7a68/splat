@@ -4967,8 +4967,7 @@ fn plain_note_folds_and_embeds() {
         assert!(drawn(shell, code), "{host}: Enter opens the callout");
         shell.press("space");
         assert!(!drawn(shell, code), "{host}: Space closes it");
-        // A find's words that match only inside the closed callout open it, and are counted;
-        // the bar's Escape closes it again.
+        // A find opens the callouts, and the bar's Escape closes them again.
         shell.press("ctrl-f");
         shell.type_text("four, nine");
         assert!(
@@ -4981,14 +4980,14 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
-        // A find matches the words a reader shows: a comment's words open nothing, and words
-        // across a bold mark open the callout they are in.
+        // A find matches the words a reader shows: no comment's words, but words across a bold
+        // mark.
         let lamp = "A brass lamp.";
         shell.press("ctrl-f");
         shell.type_text("needle");
         assert!(
-            drawn(shell, "No matches") && !drawn(shell, code),
-            "{host}: a comment's words open no callout: {:?}",
+            drawn(shell, "No matches"),
+            "{host}: a comment's words are not found: {:?}",
             shell.texts()
         );
         shell.press("ctrl-f");

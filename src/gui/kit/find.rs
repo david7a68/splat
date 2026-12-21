@@ -944,19 +944,15 @@ impl RenderOnce for FindBar {
             let row = row.pb(self.gap_below).child(options).children(navigation);
             return bar.child(row).into_any_element();
         };
-        // Tab goes from one field to the next, so the options come last.
-        let menu = super::h_flex().absolute().top_0().right_0();
-        let replace = super::h_flex()
-            .gap(XS)
-            .w_full()
-            .pb(S)
-            .child(with.flex_1().min_w_0())
-            .children(buttons)
-            .children(navigation);
+        // Tab goes from one field to the next, so the controls come last.
+        let controls = super::h_flex().gap(XS).absolute().top_0().right_0();
+        let controls = controls.h(CONTROL_HEIGHT).child(options);
+        let replace = super::h_flex().gap(XS).w_full().pb(S);
+        let replace = replace.child(with.flex_1().min_w_0()).children(buttons);
         bar.relative()
-            .child(row.pb(S).pr(IconButton::SIZE + XS))
+            .child(row.pb(S).pr((IconButton::SIZE + XS) * 4.0))
             .child(replace)
-            .child(menu.h(CONTROL_HEIGHT).child(options))
+            .child(controls.children(navigation))
             .into_any_element()
     }
 }

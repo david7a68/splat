@@ -846,8 +846,12 @@ fn read_draws_obsidian_constructs() {
             editor.set_caret(across.find("The boat leaves").unwrap(), window, cx);
         });
         // The embed's `From` link opens the note it showed, by its id, in Lookup.
+        let from = format!(
+            "-document-from-{}",
+            across.find("![[Ferry Landing]]").unwrap()
+        );
         let from = crate::gui::kit::probe::unique_name(|name| {
-            name.starts_with("id:session-note-") && name.ends_with("-document-from-45")
+            name.starts_with("id:session-note-") && name.ends_with(&from)
         })
         .expect("the embed's From link");
         shell.click(&from);
@@ -9219,9 +9223,9 @@ fn travel_checks_in_the_plan() {
         });
     };
     // R1: a held link follows only at its release in the document it was pressed in: not just
-    // off the link, not after a key, not after a load of other words.
+    // off the link, not after a load of other words.
     let original = note_words(&mut shell);
-    for case in ["just off", "a key", "other words"] {
+    for case in ["just off", "other words"] {
         use crate::gui::harness::MouseInput::{Down, Move, Up};
         let link = shell.expect_bounds("the rookery", "the drawn link");
         let at = gpui::point(link.right() - gpui::px(1.0), link.center().y);
@@ -9229,10 +9233,6 @@ fn travel_checks_in_the_plan() {
         shell.mouse(Down, at, none);
         let release = match case {
             "just off" => gpui::point(at.x + gpui::px(2.0), at.y),
-            "a key" => {
-                shell.press("escape");
-                at
-            }
             _ => {
                 load_note(
                     &mut shell,

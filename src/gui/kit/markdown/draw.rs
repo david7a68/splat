@@ -26,6 +26,8 @@ use std::rc::Rc;
 pub(super) struct Draw {
     pub doc: Markdown,
     pub kept: Entity<Prepared>,
+    /// A press held on a control while the words change does not act.
+    pub version: u64,
     pub blocks: Rc<Vec<Block>>,
     pub rows: Rc<Vec<Row>>,
     pub source: Rc<Vec<Option<source::BlockSource>>>,
@@ -349,10 +351,8 @@ impl Draw {
         let (byte, done) = (paragraph.task_source?, paragraph.task?);
         let focus = self.focus(byte, "task", window, cx);
         let name = SharedString::from(task_name(done, &paragraph.words.text));
-        // A press held while the words change does not act.
-        let version = kept.read(cx).version;
         let control = div()
-            .id(self.part(format!("task-{byte}-{version}")))
+            .id(self.part(format!("task-{byte}-{}", self.version)))
             .absolute()
             .right_0()
             .top((paragraph.words.line - MIN_TARGET) / 2.0)
@@ -632,7 +632,7 @@ impl Draw {
         let mut entry = 0;
         for link in links {
             let mut range = link.range.clone();
-            let mut words = &text[range.clone()];
+            let mut words = text[range.clone()].trim().to_owned();
             if matches!(link.target, LinkTarget::Missing(_)) {
                 if self.doc.on_missing_link.is_none() {
                     continue;
@@ -645,9 +645,8 @@ impl Draw {
                 let blank = |c: char| c.is_whitespace() && c != '\u{a0}';
                 range.start = entry + gap.rfind(blank).map_or(0, |at| at + 1);
                 entry = range.end;
-                words = &text[range.clone()];
+                words = text[range.clone()].trim().replace('\u{a0}', " ");
             }
-            let words = words.trim().replace('\u{a0}', " ");
             let place = self.link_target(link, words.into(), window, cx);
             part.links.push((range, place));
         }
@@ -709,7 +708,7 @@ impl Draw {
             });
             let place = |(line, bounds): (usize, &Bounds<Pixels>)| {
                 let height = bounds.size.height.max(MIN_TARGET);
-                let id = draw.part(format!("link-{control}-{line}"));
+                let id = draw.part(format!("link-{control}-{line}-{}", draw.version));
                 let press = press.clone();
                 let mut element = div()
                     .id(id.clone())

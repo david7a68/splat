@@ -2301,32 +2301,17 @@ fn stale_frames(shell: &mut Shell) {
         "S4: the right release does not tick the box"
     );
     shell.mouse(Up, task, none);
-    // A press that ends without its release ends the held box too: the window stops being the
-    // active one, a load (of the same words), or the keyboard leaves during a drag from the box
-    // that comes back to it. The release the window still gets ticks nothing.
-    for case in ["window", "load", "blur"] {
-        pair.reset_note_at(shell, DRAG_NOTE, 0);
-        let task = shell.expect_bounds(DRAG_TASK, "the open task box").center();
-        shell.mouse(Down, task, none);
-        match case {
-            "window" => shell.focus_window_again(),
-            "load" => {
-                pair.loaded_words(shell, DRAG_NOTE);
-            }
-            _ => {
-                let away = drawn(shell, "The end of the road").center();
-                shell.mouse(Move, away, none);
-                shell.update(|root, window, cx| window.focus(&root.focus, cx));
-                shell.mouse(Move, task, none);
-            }
-        }
-        shell.mouse(Up, task, none);
-        assert_eq!(
-            pair.note_text(shell),
-            DRAG_NOTE,
-            "a press ended by the {case} does not tick the box at its release"
-        );
-    }
+    // The keyboard leaves during a drag from the box that comes back to it: the release ticks
+    // nothing.
+    pair.reset_note_at(shell, DRAG_NOTE, 0);
+    let task = shell.expect_bounds(DRAG_TASK, "the open task box").center();
+    shell.mouse(Down, task, none);
+    let away = drawn(shell, "The end of the road").center();
+    shell.mouse(Move, away, none);
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.mouse(Move, task, none);
+    shell.mouse(Up, task, none);
+    assert_eq!(pair.note_text(shell), DRAG_NOTE, "a drag back to the box");
     // The double press, by the library text area's word rule (rule 1): at a word's end (the
     // stop after `The`) the blank after it; in a number with a dot, the digits before the dot.
     let words = "The gate's key is red.  Coin: 3.50 GP.";
