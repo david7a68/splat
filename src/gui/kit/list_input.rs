@@ -1,4 +1,3 @@
-//! Keyboard commands for a list, shared by list rows, search fields and page bindings.
 use super::{Chord::Plain, KeyRow};
 use gpui::Keystroke;
 
@@ -24,7 +23,6 @@ pub enum ListEffect {
 pub enum ListCursor {
     Inactive,
     Active(usize),
-    /// The first step enters the list at the selected row.
     EnterAt(usize),
 }
 
@@ -35,7 +33,6 @@ impl From<Option<usize>> for ListCursor {
 }
 
 impl ListCommand {
-    /// The list's keys, used by keyboard dispatch, GPUI bindings and the Keys panel.
     pub const ROWS: &[KeyRow<Self>] = &[
         KeyRow::new(Self::Up, &[Plain("up")], "The entry above"),
         KeyRow::new(Self::Down, &[Plain("down")], "The entry below"),
@@ -69,8 +66,6 @@ impl ListCommand {
         matches!(self, Self::Up | Self::Down)
     }
 
-    /// With no active row, Down starts at the first row and Up starts at the last.
-    /// `EnterAt` lets a page start at its current selection for either key.
     pub fn effect(self, cursor: ListCursor, count: usize, page: usize) -> Option<ListEffect> {
         let last = count.checked_sub(1)?;
         let active = match cursor {

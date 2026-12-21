@@ -1,35 +1,3 @@
-//! Menus, drop-downs and popovers (`design::menu_popup`, `Dropdown`, `row_menu`).
-//!
-//! - `MenuButton`: a button that opens a menu of `MenuItem`s under it (a row's `⋯`, `New ▾`).
-//! - `Dropdown`: a choice of one value from a list, shown in a field-like frame with a caret (the
-//!   campaign switcher, a kind).
-//! - `Popover`: any content in a raised layer under a trigger.
-//!
-//! One layer is open at a time in each window. The window's layers (`kit::layer::Layers`) keep
-//! which one (`OpenPopup`), so a caller keeps no open flag, and a layer open in one window is not
-//! open in another. A press on another trigger switches layers. Other outside presses
-//! only close it. A choice closes it, and the root's Escape closes it
-//! (`escape_open_popup`; a layer with levels of its own closes its inner one first,
-//! `on_inner_escape`). A close by a key gives the keyboard back to what had it when the layer
-//! opened.
-//!
-//! A popover's keys (`popover_key`): as it opens, its first Tab stop takes the keyboard (its
-//! content's own focus, such as a search field, first). Down and Up move to the next and the
-//! previous Tab stop inside it and wrap, except in a text field or a key list, whose arrows are
-//! their own; Enter or Space acts on the control with the keyboard (its own click); Tab stays
-//! inside; Escape closes it and gives the keyboard back to its opener. A popover taller than its
-//! room scrolls by key: Down and Up by a line when no other Tab stop is left to move to (the Keys
-//! panel's one button), Page Down and Page Up by its view less a line, Home and End to its ends.
-//! Tab and Shift+Tab bring the control with the keyboard back into view.
-//!
-//! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
-//! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
-//! the first and the last. Page Up and Page Down move by a view, keeping one row of context.
-//! A typed letter or digit goes to the next item whose words start with
-//! it, and Enter or Space acts. Each item keeps its own focus under its key, so the keyboard stays
-//! on the same item when the items around it change. The layer opens
-//! under its trigger, or above it when there is more room there, inside the pane or column that
-//! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
@@ -44,82 +12,47 @@ use gpui::{
 };
 use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 
-/// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
 #[derive(Default, Clone)]
 enum PopupMode {
     #[default]
     Popover,
-    /// The enabled choices, in keyboard order. A menu may have none.
     Menu(Rc<[MenuRow]>),
-    /// The arrows scroll the panel. Tab reaches its actions.
     Reading,
 }
 
-/// Which layer is open in one window, what had the keyboard when it opened, and the open menu's
-/// keys. A part of that window's layers (`kit::layer::Layers`), reached only through the window
-/// ([`state`], [`state_ref`]).
 #[derive(Default)]
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
-    /// Only a menu whose actions share an Undo scope may pass Ctrl+Z to it.
     undo: Option<super::UndoScope>,
-    /// What Escape closes first inside the open layer, as the layer last drew it
-    /// (`on_inner_escape`).
     inner_escape: Option<(ElementId, InnerEscape)>,
-    /// What had the keyboard as the layer opened: it gets the keyboard back when the layer
-    /// closes (`close_layer`).
     opener: Option<FocusHandle>,
-    /// The layer opened and its menu has not yet given the keyboard to an item (`items`), nor
-    /// its frame to itself (`open_from`).
     focus_in: bool,
     mode: PopupMode,
-    /// The open layer's frame: it takes the keyboard as the layer opens when no item or field of
-    /// its content took it, and holds Tab inside (`frame`).
     frame_focus: Option<FocusHandle>,
-    /// The open layer's scroll, so the row with the keyboard can be brought into view.
     scroll: ScrollHandle,
-    /// The row with the keyboard is to be brought into view as it is next placed: as the layer
-    /// opens, and after each key that moves the keyboard.
     reveal: bool,
-    /// Each layer drawn open in this frame (a kit layer, the note's `/` menu): the place it
-    /// covers and how it closes. A press outside all of them closes them (`press_outside`).
     outside: Vec<(gpui::Bounds<Pixels>, Dismiss)>,
-    /// Only another visible popup trigger may take the same press that closes this one.
     triggers: Vec<gpui::HitboxId>,
-    /// The open layer was drawn from its trigger, in view, in the last frame.
     drawn: bool,
-    /// The open layer opened since the last frame began, so it has not been drawn yet.
     fresh: bool,
-    /// Its frame took the keyboard as it opened: as the next frame begins, the layer's first Tab
-    /// stop takes it (`begin_frame`).
     first_stop: bool,
-    /// Where the open layer opens while its own trigger is out of view: the trigger and room of
-    /// the menu whose item opened it (`stand_in`). Only a menu item's act sets it.
     stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
 }
 
-/// The open layer of `window`.
 fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
     &mut super::layer::of(window, cx).popup
 }
 
-/// The open layer of `window`, if the window has layers yet.
 fn state_ref<'a>(window: &Window, cx: &'a App) -> Option<&'a OpenPopup> {
     super::layer::get(window, cx).map(|layers| &layers.popup)
 }
 
-/// One level inside an open layer that Escape closes first; true when it closed one.
 type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
-/// How an open layer closes on a press outside it.
 type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// As each frame starts (the root calls it): a layer that stayed open but was not drawn in the
-/// last frame closes. Its trigger left the window (a row a reload removed, a form that closed)
-/// or was scrolled out of its room. So no invisible menu keeps the global keys refused or eats the
-/// next press.
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
@@ -129,13 +62,9 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     popup.drawn = false;
     popup.fresh = false;
-    // The layer was drawn with its frame holding the keyboard: its first Tab stop takes it now,
-    // unless its content took it as it drew.
     let first = std::mem::take(&mut popup.first_stop)
         .then(|| popup.frame_focus.clone())
         .flatten();
-    // The open layers give their inner Escape and their places again as they draw. The rows
-    // stay until the menu draws again, which compares them with its new ones (`items`).
     popup.inner_escape = None;
     popup.outside.clear();
     popup.triggers.clear();
@@ -148,9 +77,6 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// An open layer's mark of the place it covers (its last child, in a `relative` layer): while
-/// it is drawn, a press outside it calls `dismiss` (`press_outside`). Every
-/// layer over the page uses it, the kit's own and a page's (the note's `/` menu).
 pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let dismiss: Dismiss = Rc::new(dismiss);
     super::on_prepaint(move |bounds, window, cx| {
@@ -158,8 +84,6 @@ pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> imp
     })
 }
 
-/// An expanded control and its hit area. Use the window's hit test so a trigger hidden
-/// behind a dialog or outside a scroll cannot pass a press to the control above it.
 pub(super) fn trigger(button: gpui::Stateful<Div>, open: bool) -> gpui::Stateful<Div> {
     button.aria_expanded(open).when(!open, |button| {
         button
@@ -173,7 +97,6 @@ pub(super) fn trigger(button: gpui::Stateful<Div>, open: bool) -> gpui::Stateful
     })
 }
 
-/// A press outside closes the layer. Consume it except on another popup trigger.
 pub fn press_outside(
     position: Point<Pixels>,
     button: gpui::MouseButton,
@@ -206,9 +129,6 @@ pub fn press_outside(
     !switch
 }
 
-/// While the open layer `id` draws: what Escape closes inside it first (a filter menu's open
-/// fact). `escape` returns true when it closed one level, and the layer stays open; false lets the
-/// Escape close the layer (`escape_open_popup`).
 pub fn on_inner_escape(
     id: &ElementId,
     escape: impl Fn(&mut Window, &mut App) -> bool + 'static,
@@ -221,8 +141,6 @@ pub fn on_inner_escape(
     }
 }
 
-/// The root's Escape: one level inside the open layer (`on_inner_escape`), else the layer
-/// (`close_open_popup`). True when it closed something.
 pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
     let inner = state_ref(window, cx).and_then(|popup| {
         popup
@@ -239,7 +157,6 @@ pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
     close_open_popup(window, cx)
 }
 
-/// The open layer `id` was placed in view in this frame (`kit::layer`).
 pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
     let popup = state(window, cx);
     if popup.open.as_ref() == Some(id) {
@@ -247,8 +164,6 @@ pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
     }
 }
 
-/// While layer `id` is open from a menu item: the trigger and room of that menu, where the layer
-/// opens when its own trigger is out of view (`kit::layer`).
 pub(super) fn stand_in(
     id: &ElementId,
     window: &Window,
@@ -258,12 +173,10 @@ pub(super) fn stand_in(
     popup.stand_in.filter(|_| popup.open.as_ref() == Some(id))
 }
 
-/// Whether the layer of `id` is open in `window`.
 pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
     state_ref(window, cx).is_some_and(|popup| popup.open.as_ref() == Some(id))
 }
 
-/// Whether any kit layer is open in `window` (a modal test).
 pub fn any_open(window: &Window, cx: &App) -> bool {
     state_ref(window, cx).is_some_and(|popup| popup.open.is_some())
 }
@@ -275,25 +188,20 @@ pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> 
         .clone()
 }
 
-/// Close the open layer, if any; true when one closed. The root calls it on Escape first.
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
     close_layer(window, cx)
 }
 
-/// Open the layer of `id` from code (a key that opens a menu).
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
 
-/// A reference panel opens with the keyboard on the scrolling frame. Tab reaches its controls.
 pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     let frame = open_layer(id, window, cx);
     state(window, cx).mode = PopupMode::Reading;
     give_keyboard(&frame, window, cx);
 }
 
-/// Keep the opener for Escape and return the new layer's frame. A text
-/// input can keep its selection highlighted while the menu has focus.
 pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
@@ -312,15 +220,11 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     frame_focus
 }
 
-/// The one way the open layer takes the keyboard as it opens: to its row (`items`), else to its
-/// frame (`open_from`). Until one of them takes it, `focus_in` stays, so a menu with no row to
-/// take it (every choice blocked) leaves it to the frame and never behind the layer.
 fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     state(window, cx).focus_in = false;
     window.focus(to, cx);
 }
 
-/// Tests: the open layer has the keyboard (its frame, or a row or a field inside it).
 #[cfg(test)]
 pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
     state_ref(window, cx)
@@ -329,11 +233,6 @@ pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
         .is_some_and(|frame| frame.contains_focused(window, cx))
 }
 
-/// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger).
-/// A close by a key (Escape, Enter or Space on an item) gives the keyboard back to what had it as
-/// the layer opened; a close by the pointer leaves the keyboard where the pointer put it (on a
-/// press that no control took, the page: a scope chosen with the mouse, then Down walks the list).
-/// True when a layer was open.
 fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let popup = state(window, cx);
     let closed = popup.open.take().is_some();
@@ -357,7 +256,6 @@ pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// A drop-down can offer commands as well as values. Keep their identities separate.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum ItemId {
     Command(SharedString),
@@ -376,20 +274,14 @@ impl ItemId {
     }
 }
 
-/// One enabled item of the open menu, for its keys.
 struct MenuRow {
-    /// The item's identity in its menu (`MenuItem::keyed`, `Dropdown::keyed`).
     key: ItemId,
     focus: FocusHandle,
     bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
-    /// The first letter or digit of its words, in lower case (type-ahead).
     initial: Option<char>,
     act: Option<OnClick>,
 }
 
-/// The open menu's keys, before any binding of a page or a part (so the Library's Up, Down and
-/// Space, or the run's letters, do not take them): only while one of its items has the keyboard.
-/// The root keeps the subscription.
 pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(|event, window, cx| {
         if menu_key(&event.keystroke, window, cx) {
@@ -398,7 +290,6 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
     })
 }
 
-/// The open menu's answer to `keystroke`, or the open popover's; true when it took the key.
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     let Some(PopupMode::Menu(rows)) = state_ref(window, cx).map(|popup| &popup.mode) else {
         return popover_key(keystroke, window, cx);
@@ -418,8 +309,6 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         "home" if !mods.shift => 0,
         "end" if !mods.shift => count - 1,
         key @ ("pageup" | "pagedown") if !mods.shift => {
-            // Leave the current row in view. Headers, blocked choices and wrapped
-            // details occupy space even though none is a separate keyboard stop.
             let height = state(window, cx).scroll.bounds().size.height;
             let from = rows[at].bounds.get();
             if key == "pagedown" {
@@ -475,16 +364,8 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// The most Tab stops a popover's arrow walks over before it gives up.
 const WALK: usize = 4096;
 
-/// The open popover's keys (a layer with no menu items: `Popover`, a status's list, the Keys
-/// panel): while the keyboard is in it and not in a text field or a key list, Down and Up move it
-/// to the next and the previous Tab stop inside the layer, wrapping. A layer taller than its room
-/// scrolls by key: Down and Up by a line when it holds no other Tab stop to move to, Page Down
-/// and Page Up by its view less a line, Home and End to its ends (`scroll::key_step`). Tab and
-/// Shift+Tab bring the control with the keyboard back into view and go on to the focus trap. True
-/// when it took the key.
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     let Some((frame, scroll, reading)) = state_ref(window, cx)
         .filter(|popup| popup.open.is_some())
@@ -503,9 +384,6 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     }
     let mods = keystroke.modifiers;
     if keystroke.key == "tab" && !(mods.control || mods.alt || mods.platform || mods.function) {
-        // A scroll key may have taken the control with the keyboard out of view; Tab and
-        // Shift+Tab bring it back, also when they leave the keyboard on it (the layer's only
-        // stop). The focus trap moves the keyboard.
         super::focus::show_again(window, cx);
         return false;
     }
@@ -527,8 +405,6 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
             if stepped && window.focused(cx) != start {
                 return true;
             }
-            // The walk came back to the stop it left (the layer's only one), or found none: the
-            // arrow scrolls the layer.
             super::scroll::key_step(&scroll, key, window) || stepped
         }
         key @ ("pagedown" | "pageup" | "home" | "end") => {
@@ -538,16 +414,12 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     }
 }
 
-/// The open layer's scroll, the one its frame follows.
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
     state_ref(window, cx)
         .filter(|popup| popup.open.is_some())
         .map(|popup| popup.scroll.clone())
 }
 
-/// Give the keyboard to the next (`forward`) or the previous Tab stop inside `frame`, wrapping;
-/// true when one took it. The walk goes over the window's Tab stops and leaves the keyboard where it
-/// was when none is inside.
 pub(super) fn step_in(
     frame: &FocusHandle,
     forward: bool,
@@ -579,8 +451,6 @@ pub(super) fn step_in(
     false
 }
 
-/// The row with the keyboard was placed at `row`: when it is to be revealed, it asks the layer
-/// to show it whole.
 fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
     if !popup.reveal {
@@ -597,11 +467,6 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     super::reveal::ask(row, super::reveal::Align::Least, window, cx);
 }
 
-/// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
-/// raised colour, the rule's hairline, the layer's corners and its shadow. Every layer over the
-/// page starts from it, so none can draw another, and each one marks its window as holding a
-/// raised layer (`layer::raised_drawn`: F6 waits under it). The design lint keeps the layer's
-/// shadow here.
 pub fn raised() -> Div {
     let c = colors();
     div()
@@ -613,8 +478,6 @@ pub fn raised() -> Div {
         .child(super::layer::raised_mark())
 }
 
-/// The raised layer's frame around `content`: at most as wide and tall as its room allows, and
-/// it scrolls past that. A press outside it closes it and does nothing else (`dismiss_outside`).
 fn frame(
     id: ElementId,
     content: AnyElement,
@@ -645,8 +508,6 @@ fn frame(
         .occlude()
         .role(gpui::Role::Menu)
         .child(asks.0)
-        // GPUI adds scroll padding to the bounds of every child, including
-        // the marker that fills the frame. Only the content needs the inset.
         .child(
             div()
                 .p(XS)
@@ -682,13 +543,6 @@ fn frame(
     super::surface::raised(frame).into_any_element()
 }
 
-/// `container` (the trigger's box) with the layer of `id` open from it (`kit::layer::attach`).
-/// `match_width`: the layer is at least as wide as the trigger (a drop-down's list).
-///
-/// The one focus rule of every layer: a menu's item takes the keyboard as it opens (`items`);
-/// a layer whose content took nothing (a popover of words, the Keys panel) gives it to its own
-/// frame, so a key never reaches a field behind the layer. Its close gives it back to the opener
-/// (`close_layer`).
 pub(super) fn open_from(
     container: Div,
     id: &ElementId,
@@ -719,17 +573,12 @@ fn open_capped(
         .frame_focus
         .clone()
         .filter(|_| popup.open.as_ref() == Some(id));
-    // The content did not take the keyboard as it was made (no row it can take, as in a menu
-    // whose every choice is blocked): the keyboard is still where the layer opened from.
     if popup.open.as_ref() == Some(id)
         && popup.focus_in
         && focused == popup.opener
         && let Some(focus) = &focus
     {
         give_keyboard(focus, window, cx);
-        // Once the layer is drawn, its first Tab stop takes the keyboard from the frame
-        // (`begin_frame`), unless its content took it in the meantime (a field that takes it as
-        // it draws).
         state(window, cx).first_stop = true;
         crate::gui::kit::refresh_next_frame(window);
     }
@@ -739,9 +588,6 @@ fn open_capped(
     })
 }
 
-/// The raised layer of `id` for a menu that opens from code, such as a row's right-click menu
-/// (`open_popup`): draw it after the element it belongs to while `is_open(id)`. It opens under the
-/// place it is drawn, or above it when there is more room there.
 pub fn layer_for(
     id: &ElementId,
     content: impl IntoElement,
@@ -751,10 +597,6 @@ pub fn layer_for(
     open_from(div().w_full().h(px(0.0)), id, false, content, window, cx)
 }
 
-/// A menu that opens from code (`open_popup`), such as a run row's right-click menu: what it
-/// asks (`top`) above its items, drawn through `layer_for` and keyed by `items` as every kit
-/// menu is (arrows, Home, End, type-ahead, Enter, Escape, a press outside). Use `on_row`
-/// inside a row while `is_open(id)`.
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
@@ -775,7 +617,6 @@ impl LayerMenu {
         }
     }
 
-    /// Open at a point in the parent, with room to cross a narrow pane.
     pub fn at(self, at: Point<Pixels>) -> Div {
         div()
             .absolute()
@@ -785,8 +626,6 @@ impl LayerMenu {
             .child(super::layer::in_window(self))
     }
 
-    /// Add to the row as a child. Use both edges of the row for placement
-    /// without contributing to its height or taking its press.
     pub(crate) fn on_row(self) -> Div {
         div()
             .absolute()
@@ -794,26 +633,20 @@ impl LayerMenu {
             .child(self.on_trigger(div().size_full()))
     }
 
-    /// Keep the whole line clear whether the menu fits below it or opens above.
     pub(super) fn on_line(self, height: Pixels) -> Self {
         self.on_trigger(div().w_full().h(height))
     }
 
-    /// Place the menu against the control itself. An empty line after a
-    /// control at the bottom of the window can fall outside the menu room.
     pub(crate) fn on_trigger(mut self, trigger: Div) -> Self {
         self.trigger = Some(Box::new(trigger));
         self
     }
 
-    /// Leave some of the page visible beside a long, scrollable list.
     pub fn height_limit(mut self, limit: Pixels) -> Self {
         self.height_limit = Some(limit);
         self
     }
 
-    /// End a history menu after a whole choice. For free-form content the
-    /// text itself determines row heights, so use the original limit.
     fn whole_rows(&self, limit: Pixels) -> Pixels {
         let mut height = (XS + HAIRLINE_WIDTH) * 2.;
         for item in &self.items {
@@ -837,7 +670,6 @@ impl LayerMenu {
         height
     }
 
-    /// Words above the items, such as the question its choices answer.
     pub fn top(mut self, top: impl IntoElement) -> Self {
         self.top = Some(top.into_any_element());
         self
@@ -862,46 +694,33 @@ impl RenderOnce for LayerMenu {
     }
 }
 
-/// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
-/// a note under its words, as `choice_note` does).
 #[derive(Clone)]
 pub struct MenuItem {
-    /// Its identity in its menu: its element, its keyboard focus and its place in the menu's
-    /// keys. No two items of one menu share it (`items` asserts it).
     id: ItemId,
     label: SharedString,
     accessible_name: Option<SharedString>,
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
-    /// Blocked by its menu, whose reason heads the layer (`blocked_reason`): no note of its own.
     held: bool,
-    /// One muted line under its words that says what the choice is.
     detail: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
-    /// Its words keep one line, whole on hover and keyboard focus (`one_line`).
     one_line: bool,
     choice_hint: Option<SharedString>,
     choice_limit: Option<Pixels>,
-    /// Its words in `Small` (a small drop-down's list).
     small: bool,
-    /// A muted heading above this item, which starts a named group (`heading_before`).
     heading_before: Option<SharedString>,
     key: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
 impl MenuItem {
-    /// An item of the app's own fixed words, which are its identity in its menu.
     pub fn new(label: impl Into<SharedString>) -> Self {
         let label = label.into();
         Self::keyed(label.clone(), label)
     }
 
-    /// An item built from the DM's data (an encounter, a note): `id` is that object's id, so two
-    /// objects of one name stay two items, and the keyboard stays on its object when the list
-    /// changes.
     pub fn keyed(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self::with_id(ItemId::Command(id.into()), label.into())
     }
@@ -929,28 +748,20 @@ impl MenuItem {
     }
 
     properties! {
-        /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
-        /// `Small`, as a button's key is.
         key(text),
-        /// A rule above this item: it starts a new group.
         rule_before,
     }
 
-    /// A heading in muted `Small` above this item: it starts a named group (a run row's
-    /// `Concentration save, DC 15`).
     pub fn heading_before(mut self, words: impl Into<SharedString>) -> Self {
         self.heading_before = Some(words.into());
         self
     }
 
-    /// Retain the group name for a row whose visible heading is shared with its neighbours.
     pub fn accessible_name(mut self, words: impl Into<SharedString>) -> Self {
         self.accessible_name = Some(words.into());
         self
     }
 
-    /// A reversible removal keeps the normal text colour. Add `.destructive()`
-    /// only when the next step can lose work without Undo.
     pub fn removal(self) -> Self {
         self.icon(icons::REMOVE)
     }
@@ -960,48 +771,37 @@ impl MenuItem {
         self
     }
 
-    /// A choice that is on or off (a filter): a check before its words when on.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
     }
 
-    /// One muted `Small` line under its words that says what the choice is (a tile kind's
-    /// `about`). A blocked item shows its reason in that place instead.
     pub fn detail(mut self, words: impl Into<SharedString>) -> Self {
         self.detail = Some(words.into());
         self
     }
 
-    /// Disabled, with its reason under its words.
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
     }
 
-    /// The group's heading gives the shared reason these choices are unavailable.
     pub(super) fn held(mut self, blocked: bool) -> Self {
         self.held = blocked;
         self
     }
 
-    /// It takes a press and the keyboard: not blocked, by its own reason or by its menu's.
     fn enabled(&self) -> bool {
         self.blocked.is_none() && !self.held
     }
 
     properties! {
-        /// Red words for an action without Undo.
         destructive,
-        /// Its words keep one line in any room: a long name is cut at its end, and is whole on
-        /// hover, on keyboard focus and in its accessible name.
         one_line,
     }
 
     event_handler!(on_click(&gpui::ClickEvent));
 
-    /// The item's element, and its row for the menu's keys while it is enabled. `take`: it takes
-    /// the keyboard as the menu opens; `reveal`: the row with the keyboard is to come into view.
     fn render(
         self,
         menu: &ElementId,
@@ -1013,8 +813,6 @@ impl MenuItem {
         let c = colors();
         let enabled = self.enabled();
         let key = self.id.element(menu);
-        // The item's own keyboard focus, kept under its identity, so the menu's keys move it by
-        // the item and not by its place.
         let focus = window
             .use_keyed_state(
                 ElementId::NamedChild(
@@ -1029,8 +827,6 @@ impl MenuItem {
             .tab_stop(enabled);
         // The row to bring into view: the one with the keyboard, or the one that takes it now.
         let reveal = enabled && reveal && (take || focus.is_focused(window));
-        // Give one-line choices room for their full label. When the label still
-        // cannot fit, show the same words on keyboard focus as on hover.
         let ty = if self.small { Type::Small } else { Type::Body };
         let natural = self.one_line.then(|| {
             let icon = if icon_slot { ICON_SLOT } else { px(0.) };
@@ -1055,12 +851,8 @@ impl MenuItem {
         } else {
             c.text
         };
-        // The one checked value the painted mark, the accessible state and the tests' record are
-        // all made from, here.
         let checked = self.checked;
         let mark = self.icon.or(checked.filter(|on| *on).map(|_| icons::OK));
-        // The line under the words (a blocked reason, else the detail) is part of the item: in
-        // its one target, its one focus place and its accessible name.
         let note = self.blocked.clone().or(self.detail.clone());
         let name = self.accessible_name.as_ref().unwrap_or(&self.label);
         let spoken: SharedString = match &note {
@@ -1097,8 +889,6 @@ impl MenuItem {
                         }),
                 )
             })
-            // The words keep one line while the layer's room allows; a narrow room wraps them,
-            // or cuts them at their end for a one-line item, whole on hover.
             .when(self.one_line, |row| {
                 if beside {
                     let (bounds, hint) = (bounds.clone(), hint.clone());
@@ -1136,8 +926,6 @@ impl MenuItem {
                     if reveal {
                         reveal_row(rect, window, cx);
                     }
-                    // Both hints defer drawing outside the menu clip. Only schedule
-                    // one while this frame still shows part of the focused row.
                     if reading && rect.intersects(&window.content_mask().bounds) {
                         let tip = if beside {
                             super::tooltip::beside_focus(hint)
@@ -1149,11 +937,6 @@ impl MenuItem {
                     }
                 }
             }));
-        // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
-        // by a press, or by Enter or Space from the menu's keys.
-        // A layer the act opens (a picker, from `Move to another encounter…`) gives the keyboard
-        // back to what had it as this menu opened, and opens from this menu's trigger while its
-        // own is out of view (`stand_in`).
         let act: Option<OnClick> = self.on_click.map(|on_click| {
             Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1207,8 +990,6 @@ impl MenuItem {
                 super::target_as(row, self.label.clone(), Some(gpui::Role::MenuItem)),
                 enabled,
             ));
-        // Tests: the checked value the mark and the accessible state are made from, by the
-        // item's words.
         let item = match checked {
             Some(true) => target(item, format!("{} (checked)", self.label)),
             _ => item,
@@ -1217,17 +998,7 @@ impl MenuItem {
     }
 }
 
-/// The menu's column of items. While the menu is open, it gives its enabled items to the menu's
-/// keys (`watch_keys`), and as it opens its chosen item, else its first enabled one, takes the
-/// keyboard.
-///
-/// Each item is known by its identity, never by its place: two items of one menu with one
-/// identity are a fault of the caller (an object's words used where its id belongs), and a
-/// debug build stops on it. When the item with the keyboard leaves the menu (a sync removed its
-/// object), the menu closes before a key can act on another item.
 fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> Div {
-    // Keep all removals after the safe choices before assigning keyboard focus.
-    // A plain sort is stable, so edits, moves and multiple removals retain their order.
     items.sort_by_key(|item| item.icon == Some(icons::REMOVE));
     let icon_slot = items
         .iter()
@@ -1289,13 +1060,10 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
 }
 
 impl super::IconButton {
-    /// Overflow with its own name (e.g. "More suggestions" or a tab's commands).
-    /// For actions on an object, use `more` so the name always includes the object.
     pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self::new(id, icons::EXPAND, name)
     }
 
-    /// The same name on hover, on keyboard focus and in the accessibility tree.
     pub fn more(id: impl Into<ElementId>, subject: &str) -> Self {
         let subject = if subject.trim().is_empty() {
             "the unnamed item"
@@ -1305,24 +1073,15 @@ impl super::IconButton {
         Self::overflow(id, format!("More actions for {subject}"))
     }
 
-    /// A row that anchors its own `LayerMenu` also opens it by Shift+F10.
-    /// Announce the actual layer state and allow switching from another open menu.
     pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
         self.expanded(is_open(menu, window, cx)).row_shortcut()
     }
 
-    /// For a menu anchored to its button but also available from the row's keys.
     pub fn row_shortcut(self) -> Self {
         self.hint("More actions (Shift+F10)")
     }
 }
 
-/// A button that opens a menu under it.
-///
-/// ```ignore
-/// kit::MenuButton::more(("row-menu", id), ("row-more", id), "Ash Tower")
-///     .item(kit::MenuItem::new("Rename").on_click(...))
-/// ```
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
@@ -1331,15 +1090,12 @@ pub struct MenuButton {
     field: Option<Box<super::TextField>>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
-    /// Items made only while the menu is open (`items_when_open`).
     made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
     match_width: bool,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// How many items menus made from data on this thread (`MenuButton::items_when_open`): a
-    /// closed menu makes none.
     pub(crate) static ITEMS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1363,12 +1119,10 @@ impl MenuButton {
         }
     }
 
-    /// `trigger` is a kit button; its own `on_click` is replaced by the toggle.
     pub fn new(id: impl Into<ElementId>, trigger: super::Button) -> Self {
         Self::from_trigger(id, MenuTrigger::Button(trigger))
     }
 
-    /// An object's actions. Keep the layer id separate from its button's focus id.
     pub fn more(id: impl Into<ElementId>, button: impl Into<ElementId>, subject: &str) -> Self {
         Self::icon(id, super::IconButton::more(button, subject))
     }
@@ -1380,7 +1134,6 @@ impl MenuButton {
         }
     }
 
-    /// Only a text button has padding to hang in the gutter.
     pub(super) fn at_text_edge(mut self) -> Self {
         if let MenuTrigger::Button(button) = self.trigger {
             self.trigger = MenuTrigger::Button(button.at_text_edge());
@@ -1388,38 +1141,30 @@ impl MenuButton {
         self
     }
 
-    /// A link under an empty-state message can open a choice of next steps.
     pub fn link(id: impl Into<ElementId>, trigger: super::Link) -> Self {
         Self::from_trigger(id, MenuTrigger::Link(trigger))
     }
 
-    /// A square icon trigger for a menu in a compact row.
     pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
         Self::from_trigger(id, MenuTrigger::Icon(trigger))
     }
 
-    /// The commands in this menu belong to the given surface. Ctrl+Z closes
-    /// the menu and uses that surface's newest Undo.
     pub fn undo_in(mut self, scope: super::UndoScope) -> Self {
         self.undo = Some(scope);
         self
     }
 
-    /// An editable combo. The button stays inside the field, but the menu
-    /// takes the full field as its anchor, including when opening above.
     pub fn in_field(mut self, field: super::TextField) -> Self {
         self.field = Some(Box::new(field));
         self.match_width = true;
         self
     }
 
-    /// The menu at least as wide as its button (a menu of short words under a wider button).
     pub fn match_width(mut self) -> Self {
         self.match_width = true;
         self
     }
 
-    /// Muted words above the items that say what they apply to (`This roll only`).
     pub fn heading(mut self, words: impl Into<SharedString>) -> Self {
         self.heading = Some(words.into());
         self
@@ -1430,9 +1175,6 @@ impl MenuButton {
         self
     }
 
-    /// Items made from data (a note's headings) after those given by `item`: `make` runs only
-    /// in a frame that draws the menu open, so a closed menu costs nothing however long its
-    /// list would be.
     pub fn items_when_open(mut self, make: impl FnOnce() -> Vec<MenuItem> + 'static) -> Self {
         self.made = Some(Box::new(make));
         self
@@ -1489,7 +1231,6 @@ impl RenderOnce for MenuButton {
     }
 }
 
-/// A side is identified by its original name. Formatting may change spaces or case.
 pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)> {
     sides.into_iter().map(|side| {
         let words = crate::design::reader::human_label(&side);
@@ -1497,13 +1238,9 @@ pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)
     })
 }
 
-/// A choice of one value from a list (`design::Dropdown`): the chosen words (or the placeholder in
-/// faint) and a caret in a field-like frame; its menu lists every choice with a check on the
-/// chosen one.
 #[derive(IntoElement)]
 pub struct Dropdown<K: Eq + Hash + Clone + 'static> {
     id: ElementId,
-    /// Each choice's identity (its value) and words.
     options: Vec<(K, SharedString)>,
     chosen: Option<K>,
     trigger_label: Option<SharedString>,
@@ -1526,7 +1263,6 @@ pub struct Dropdown<K: Eq + Hash + Clone + 'static> {
 }
 
 impl Dropdown<&'static str> {
-    /// Only fixed application words can serve as their own keys.
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1543,9 +1279,6 @@ impl Dropdown<&'static str> {
 }
 
 impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
-    /// A choice among the DM's data (sessions, campaigns, events): each choice's value (its id)
-    /// and words, so two choices of one name stay two, and the keyboard stays on its value when
-    /// the list changes.
     pub fn keyed(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1580,23 +1313,15 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
     }
 
     properties! {
-        /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
-        /// lines of a long name); by default they are `Body`, as a text field's are.
         small,
-        /// A normal-size trigger and each choice keep one line, cut at the end and whole on hover (`MenuItem::one_line`): a
-        /// list of the DM's names in a narrow column.
         one_line,
     }
 
-    /// The choices from `index` on start a new group, under a rule (`Everything` apart from
-    /// `D&D 2024` and the packages).
     pub fn group_at(mut self, index: usize) -> Self {
         self.groups.push(index);
         self
     }
 
-    /// Bound one-line choices independently of the trigger. In row order, give
-    /// their full names and identifying details on focus as well as hover.
     pub fn compact_choices(
         mut self,
         width: Pixels,
@@ -1608,8 +1333,6 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         self
     }
 
-    /// A short label for a narrow trigger. The menu, tooltip and accessible
-    /// value keep the full text of the chosen option.
     pub fn trigger_label(mut self, key: K, label: impl Into<SharedString>) -> Self {
         if self.chosen.as_ref() == Some(&key) {
             self.trigger_label = Some(label.into());
@@ -1617,67 +1340,49 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         self
     }
 
-    /// The choice with `key` cannot be chosen now, with its reason on its row (`Already linked
-    /// to another campaign.`).
     pub fn blocked_choice(mut self, key: K, reason: impl Into<SharedString>) -> Self {
         self.locks.push((key, reason.into()));
         self
     }
 
-    /// Words shown while nothing is chosen.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
-    /// Its choices cannot be chosen now: it still opens, by a press or a key, with `reason` at
-    /// the top of its list and every choice blocked (`blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
     }
 
-    /// A fixed width (default: its parent's).
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// While blocked, it shows a lock in place of its caret and keeps its words in the text
-    /// colour, so the DM reads the value and sees that it cannot change now (the campaign
-    /// switcher during a run or a draft). The reason heads its list, and shows on hover.
     pub fn lock_when_blocked(mut self) -> Self {
         self.locked_look = true;
         self
     }
 
     properties! {
-        /// Take the keyboard in this frame (a form that opens on this choice). Give `true` for one
-        /// frame; the caller keeps the request.
         focus(bool),
         density(Density),
     }
 
-    /// A way to resolve a block. These stay usable above the locked choices.
     pub fn remedies(mut self, items: Vec<MenuItem>) -> Self {
         self.remedies = items;
         self
     }
 
-    /// A command after the choices (`Add campaign…`).
     pub fn command(mut self, item: MenuItem) -> Self {
         self.extra.push(item);
         self
     }
 
-    event_handler!(
-        /// The value the DM chose, even if the list was reordered.
-        on_select(&K)
-    );
+    event_handler!(on_select(&K));
 }
 
-/// The top of a blocked trigger's layer (`Dropdown::blocked`, `Picker::blocked`): why nothing
-/// in it can be chosen now, in the place a blocked choice's note takes, as a choice's note reads.
 pub(super) fn blocked_reason(reason: SharedString) -> AnyElement {
     div()
         .px(S)
@@ -1686,11 +1391,9 @@ pub(super) fn blocked_reason(reason: SharedString) -> AnyElement {
         .into_any_element()
 }
 
-/// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).
 pub(super) struct ChoiceFrame {
     pub id: ElementId,
     pub name: SharedString,
-    /// The chosen words; `None` shows the placeholder in faint.
     pub words: Option<SharedString>,
     pub trigger_label: Option<SharedString>,
     pub placeholder: SharedString,
@@ -1704,7 +1407,6 @@ pub(super) struct ChoiceFrame {
     pub ty: Type,
 }
 
-/// The frame beside the title words, including the caret, gap and borders.
 pub fn title_width(window: &Window, words: &str) -> Pixels {
     super::measure::width(window, Type::Title, words)
         + S
@@ -1713,8 +1415,6 @@ pub fn title_width(window: &Window, words: &str) -> Pixels {
 }
 
 impl ChoiceFrame {
-    /// The trigger in its column: the chosen words and a caret in a field-like frame, with its
-    /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
     pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
         let title = self.ty == Type::Title;
@@ -1722,8 +1422,6 @@ impl ChoiceFrame {
         let clipped = title || self.ty == Type::Small || self.one_line || short.is_some();
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
-        // The trigger's keyboard focus, kept under the drop-down's id so the caller can give it
-        // the keyboard (`focus`).
         let keyboard = window
             .use_keyed_state(
                 ElementId::NamedChild(
@@ -1809,9 +1507,6 @@ impl ChoiceFrame {
             Some(width) => trigger.w(width),
             None => trigger.w_full(),
         };
-        // A blocked trigger still opens, by a press or a key: its layer says why at its top
-        // and its choices are blocked (`blocked_reason`), so the DM on the keyboard reads the
-        // reason too. Its accessible description is the reason.
         if let Some(reason) = self.blocked.clone() {
             if !self.locked_look {
                 trigger = trigger.opacity(super::button::DISABLED_OPACITY);
@@ -1877,8 +1572,6 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
-        // This state lives only while the menu is drawn open. Never recycle a removed
-        // value's ID for its replacement, even when both have the same words.
         let ids = window.use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "choices".into()),
             cx,
@@ -1944,9 +1637,6 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
     }
 }
 
-/// Any content in a raised layer under a trigger (a form that opens from a button, a picker).
-/// `Popover::on_status` opens it from a status link instead (a count of faults whose list opens
-/// under it), and makes its content only while it is open.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -1954,16 +1644,13 @@ pub struct Popover {
     content: Content,
 }
 
-/// What makes a popover's content in a frame where its layer is open.
 type MakeContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
-/// What a popover's layer holds: made with the popover, or made only while the layer is open.
 enum Content {
     Made(AnyElement),
     WhenOpen(MakeContent),
 }
 
-/// What a popover opens from.
 enum Trigger {
     Button(super::Button),
     Status(super::status::StatusLink),
@@ -1982,9 +1669,6 @@ impl Popover {
         }
     }
 
-    /// A popover under a status link (`kit::status_link`); its own `on_click` is replaced by the
-    /// toggle. `make` makes the content only in a frame where the layer is open, so a closed
-    /// layer costs no row of a long list.
     pub fn on_status(
         id: impl Into<ElementId>,
         trigger: super::status::StatusLink,
@@ -2021,9 +1705,6 @@ impl RenderOnce for Popover {
     }
 }
 
-/// A status that opens a menu under it (`TitleLine::status`): the page header's
-/// `2 notes need fixing`, whose menu lists each note. The status keeps its icon, word and colour;
-/// the press opens or closes the menu as a `MenuButton`'s does.
 #[derive(IntoElement)]
 pub struct StatusMenu {
     id: ElementId,

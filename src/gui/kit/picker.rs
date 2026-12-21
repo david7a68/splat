@@ -1,28 +1,3 @@
-//! A searchable picker (`docs/design-system.md`, Widgets): a choice of one object from a list that
-//! grows with the campaign (every encounter, every event, every World note). A trigger like a
-//! drop-down's opens a raised layer with a search field over a key list. Use it in place of a
-//! `Dropdown` for any list that can grow with the campaign.
-//!
-//! **Cost.** The caller never hands over its rows. It gives a [`PickerSource`], which the picker
-//! asks for what it needs: the matches of the words once for each change of the words or of the
-//! source's revision ([`PickerSource::find`]), and the rows in view as they are drawn
-//! ([`PickerSource::rows`], with a range). A redraw, a key and an open cost O(rows on screen).
-//!
-//! **Identity.** A row is known by its object's key, never by its place or its words: two objects
-//! with one name are two rows (the source gives each a `detail` that tells them apart), the act
-//! is told the key, and the active row follows its object when the rows change under it. When the
-//! active object leaves the source (a sync removed it), no row is active, so no key acts on the
-//! row in its place.
-//!
-//! **Keys.** The search has the keyboard as the layer opens; typing filters, and makes the first
-//! match active. Up, Down, Page Up and Page Down move the active row from the search and from the
-//! list, Home and End from the list; Enter chooses it, from both. Escape closes the layer and
-//! gives the keyboard back to the trigger (the root's Escape, `menu::escape_open_popup`). A press
-//! outside closes it and does nothing else (`menu::dismiss_outside`). Tab leaves the search for
-//! the list, and the list as a key list does.
-//!
-//! **Optional rows.** Show Clear first unless the picker offers Create. In that case
-//! put matches first, followed by Clear and Create. All are rows of the same key list.
 use super::field::SearchEdit;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListEffect};
@@ -39,69 +14,45 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
-/// Open picker `id` from code, as a press on its trigger does: a menu item that names it (an
-/// encounter's group's `Move to another encounter…`). Its search takes the keyboard as it
-/// draws; Escape gives the keyboard back to what had it.
 pub fn open(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     super::menu::open_popup(id, window, cx);
 }
 
-/// The rows in view at most; more scroll.
 pub const PAGE: usize = 8;
 
-/// The layer's least width.
 const MIN_WIDTH: Pixels = px(240.0);
 
-/// What a picker lists, asked by the picker for only what it draws. `V` is the view that owns
-/// the data (the root); each call reads it as it is now.
 pub trait PickerSource<V>: 'static {
-    /// A row's identity: its object's id.
     type Key: Clone + PartialEq + std::fmt::Debug + 'static;
-    /// The rows that hold some words, as [`find`](Self::find) made them: places in an index, or
-    /// keys. Read only through `count`, `rows` and `position`.
     type Matches: 'static;
-    /// What changes whenever the rows can change (a read of the notes, a draft's name). O(1).
     type Revision: Clone + PartialEq + 'static;
 
     fn revision(&self, view: &V) -> Self::Revision;
 
-    /// A kind icon for pickers whose rows act immediately instead of choosing a value.
     fn row_icon(&self) -> Option<&'static str> {
         None
     }
 
-    /// The rows that hold `words` (trimmed and in lower case; empty: every row), in the list's
-    /// order. Called once for each change of the words or of the revision, never per frame. It
-    /// reads an index where the caller has one; a caller with none may make one pass over its
-    /// objects here, and says so.
     fn find(&self, view: &V, words: &str) -> Self::Matches;
 
     fn count(&self, matches: &Self::Matches) -> usize;
 
-    /// Initial match for a nonempty search. The index just past the last match
-    /// selects Create if available. None waits for an explicit choice.
-    /// By default, accept the first match, or Create when there are none.
     fn preselect(&self, _: &V, _: &Self::Matches, _: &str, _: bool) -> Option<usize> {
         Some(0)
     }
 
-    /// Ranked note searches recompute the implicit choice when files change.
-    /// Ordinary pickers keep their first choice by identity, as before.
     fn ranked(&self, _: &Self::Matches) -> bool {
         false
     }
 
-    /// A restricted list can hide Create for a name taken outside its matches.
     fn allow_create(&self, _: &V, _: &Self::Matches, _: &str) -> bool {
         true
     }
 
-    /// The destination of a new object. Show it before the user chooses Create.
     fn create_detail(&self, _: &V, _: &str) -> Option<Detail> {
         None
     }
 
-    /// Rows `range` of `matches` (the rows in view, or the one a key made active).
     fn rows(
         &self,
         view: &V,
@@ -109,22 +60,16 @@ pub trait PickerSource<V>: 'static {
         range: Range<usize>,
     ) -> Vec<PickerRow<Self::Key>>;
 
-    /// Where the object `key` is in `matches`, if it is there: asked only when the revision
-    /// changed under an active row, to keep that row's object active.
     fn position(&self, view: &V, matches: &Self::Matches, key: &Self::Key) -> Option<usize>;
 }
 
-/// One row as the source gives it.
 pub struct PickerRow<K> {
     pub key: K,
     pub words: SharedString,
-    /// What tells this row from another of the same words, in quiet `Small` after the words.
     pub detail: Option<Detail>,
 }
 
 impl<K> PickerRow<K> {
-    /// A duplicate name shows its file, or its numbered place when the list supplies one.
-    /// A creature's source uses the same field as a file but reads from the start.
     pub fn choice(
         row: ChoiceRow<K>,
         place_label: Option<&str>,
@@ -143,11 +88,9 @@ impl<K> PickerRow<K> {
     }
 }
 
-/// Read the revision and index together. Return `None` for a missing or stale index.
 type ReadChoices<V, K, R> = fn(&V) -> Option<(R, &ChoiceList<K>)>;
 type Preview = dyn Fn(&str) -> Detail;
 
-/// A picker source for an existing name index. Only the rows in view need their words.
 pub struct Indexed<V, K, R> {
     read: ReadChoices<V, K, R>,
     exclude: Option<K>,
@@ -158,7 +101,6 @@ pub struct Indexed<V, K, R> {
 }
 
 impl<V, K, R> Indexed<V, K, R> {
-    /// Show the indexed words and distinguish duplicates by file.
     pub fn new(read: ReadChoices<V, K, R>) -> Self {
         Self {
             read,
@@ -175,7 +117,6 @@ impl<V, K, R> Indexed<V, K, R> {
         self
     }
 
-    /// Distinguish duplicates without files by their place, e.g. “Event 3”.
     pub fn place_label(mut self, label: &'static str) -> Self {
         self.place_label = Some(label);
         self
@@ -186,13 +127,11 @@ impl<V, K, R> Indexed<V, K, R> {
         self
     }
 
-    /// Draw live data for a place in the index without copying its search words.
     pub fn row_at(mut self, row: fn(&V, usize) -> PickerRow<K>) -> Self {
         self.row_at = Some(row);
         self
     }
 
-    /// Show what the same action will do for both an indexed and an entered name.
     pub fn preview(mut self, preview: impl Fn(&str) -> Detail + 'static) -> Self {
         self.preview = Some(Box::new(preview));
         self
@@ -258,19 +197,13 @@ where
     }
 }
 
-/// What tells a row from another of its words.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
-    /// Words, cut at their end when they do not fit.
     Words(SharedString),
-    /// A file's path, cut at its start: its end tells two files apart. When the file is
-    /// named as the row is, the row shows only its folder, since the file name is the same
-    /// for two rows of one name and would fill the room.
     Path(SharedString),
 }
 
 impl Detail {
-    /// The words drawn after the row's `words`.
     fn shown(&self, words: &str) -> SharedString {
         match self {
             Self::Words(detail) => detail.clone(),
@@ -282,33 +215,23 @@ impl Detail {
     }
 }
 
-/// What the DM chose.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick<K> {
-    /// The object of this key.
     Row(K),
-    /// The `clear` row: no choice.
     Clear,
-    /// The `create` row, with the typed words (trimmed).
     Create(String),
 }
 
-/// What the act of a pick answers. `Refused`: it did nothing, and why. The picker stays open
-/// with its words, its rows and its active row, and shows the reason over its list, so the DM
-/// can pick again or leave by Escape.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Took,
-    /// A hosted list stays intact until its owner completes the deferred action.
     Deferred,
     Refused(SharedString),
 }
 
-/// The act of a pick, on the view that owns the data.
 type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
 type Alternate<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
 
-/// A searchable picker. Make it in the view's render with [`Picker::new`] and draw it as a child.
 #[derive(IntoElement)]
 pub struct Picker<V: 'static, S: PickerSource<V>> {
     id: ElementId,
@@ -333,7 +256,6 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
 }
 
 impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
-    /// A picker named `name` (its accessible name) over `source`, in the view of `cx`.
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -364,39 +286,31 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         }
     }
 
-    /// What the trigger shows: the chosen object's words, and its key (its row shows a check).
-    /// `None` as the key: no object is chosen (the `clear` row shows the check).
     pub fn chosen(mut self, words: impl Into<SharedString>, key: Option<S::Key>) -> Self {
         self.chosen = Some((words.into(), key));
         self
     }
 
-    /// Words shown while nothing is chosen.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
-    /// The search field's name and faint hint (`Find an encounter`).
     pub fn search_name(mut self, name: impl Into<SharedString>) -> Self {
         self.search_name = name.into();
         self
     }
 
-    /// A row for no choice, with these words (`Any encounter`).
     pub fn clear(mut self, words: impl Into<SharedString>) -> Self {
         self.clear = Some(words.into());
         self
     }
 
-    /// A row that makes a new object of the typed words, with this verb (`Create`): it reads
-    /// `Create “words”` while words are typed.
     pub fn create(mut self, verb: impl Into<SharedString>) -> Self {
         self.create = Some(verb.into());
         self
     }
 
-    /// Add an explicit alternative directly after Create. It never becomes the default.
     pub fn create_alternate(
         mut self,
         label: impl Into<SharedString>,
@@ -411,7 +325,6 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    /// Include the keyboard shortcut with the full name on hover.
     pub fn shortcut(mut self, chord: impl Into<SharedString>) -> Self {
         self.shortcut = Some(chord.into());
         self
@@ -422,41 +335,31 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    /// The chosen object is the page title. Keep its caret beside its name.
     pub fn title(mut self) -> Self {
         self.trigger_type = Type::Title;
         self
     }
 
-    /// A fixed width (default: its parent's).
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// Give a lookup with long details a second line and a wider list if
-    /// its column permits. The trigger uses its usual width.
     pub fn choices_width(mut self, width: Pixels) -> Self {
         self.choices_width = Some(width);
         self
     }
 
-    /// Nothing can be picked now: it still opens, by a press or a key, and its layer holds only
-    /// `reason` (`menu::blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
     }
 
-    /// Start each open with a search kept by the caller, for example
-    /// on return from creating an object. Does not replace typing.
     pub fn initial_search(mut self, words: impl Into<SharedString>) -> Self {
         self.initial_search = words.into();
         self
     }
 
-    /// What a pick does. The layer has closed when it runs; a refusal opens it again as it was
-    /// (`Answer::Refused`).
     pub fn on_pick(
         self,
         handler: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) -> Answer + 'static,
@@ -464,7 +367,6 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self.on_search_pick(move |view, pick, _, window, cx| handler(view, pick, window, cx))
     }
 
-    /// Keep the search words for destinations that reveal the matched passage.
     pub fn on_search_pick(
         mut self,
         handler: impl Fn(&mut V, Pick<S::Key>, &str, &mut Window, &mut Context<V>) -> Answer + 'static,
@@ -474,7 +376,6 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     }
 }
 
-/// A row in the list. Layout maps these choices to their visible positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Clear,
@@ -483,7 +384,6 @@ enum Slot {
     Match(usize),
 }
 
-/// The rows of the list as they stand: whether each optional row shows, and the matches' count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Layout {
     clear: bool,
@@ -493,8 +393,6 @@ struct Layout {
 }
 
 impl Layout {
-    // Empty search keeps Clear in sight. When the user types a new name, the
-    // matches come first and the commands follow them.
     fn lead(self) -> usize {
         usize::from(self.clear && !self.create)
     }
@@ -536,7 +434,6 @@ impl Layout {
     }
 }
 
-/// The active row's identity, kept apart from its place so it follows its object.
 #[derive(Clone, Debug, PartialEq)]
 enum Active<K> {
     Clear,
@@ -545,30 +442,21 @@ enum Active<K> {
     Row(K),
 }
 
-/// The words' matches, for the revision and the words they were found for.
 struct Found<M, R> {
     revision: R,
     words: String,
-    /// The opening label stays a prefilled label until the DM edits it.
     prefilled: bool,
     matches: M,
 }
 
-/// A picker's own state, kept under its id: the one owner of its words, its matches, its
-/// active row and its scroll.
 struct PickerState<K, M, R> {
     words: String,
     found: Option<Found<M, R>>,
-    /// The results' version: it moves each time `found` is made again. A drawn row's press
-    /// carries the version it was drawn from.
     version: u64,
     layout: Layout,
     list: KeyList,
     active: Option<Active<K>>,
-    /// The layer was open in the last frame: the search takes the keyboard once, as it opens.
     was_open: bool,
-    /// Why the last pick was refused (`Answer::Refused`), until the words change or the next
-    /// pick.
     refused: Option<SharedString>,
 }
 
@@ -587,7 +475,6 @@ impl<K, M, R> Default for PickerState<K, M, R> {
     }
 }
 
-/// The options a refresh needs from the picker: whether it has its optional rows.
 #[derive(Clone, Copy)]
 struct Rows {
     clear: bool,
@@ -595,8 +482,6 @@ struct Rows {
     alternate: bool,
 }
 
-/// A row as it was drawn: its choice and the results' version. A press acts on it only while
-/// the results are the same, and then on its choice, never on a place.
 #[derive(Clone)]
 struct Drawn<K> {
     choice: Active<K>,
@@ -604,10 +489,6 @@ struct Drawn<K> {
 }
 
 impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
-    /// The one path that makes the matches agree with the source and the words, for a draw, a
-    /// key and a press alike. A ranked search recomputes its suggestion when
-    /// the files change. An explicit choice follows its object or clears if it
-    /// disappears. True when the rows changed.
     fn refresh<V, S>(&mut self, source: &S, view: &V, rows: Rows, start: Option<&Active<K>>) -> bool
     where
         S: PickerSource<V, Key = K, Matches = M, Revision = R>,
@@ -631,8 +512,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         };
         let opened = self.found.is_none();
         self.layout = layout;
-        // As it opens, the chosen row is active (and in view); when the rows change under the
-        // words, the active object keeps the keyboard where it now is; gone, no row is active.
         let keep = if opened { start } else { self.active.as_ref() };
         let prefilled = opened || same_words && self.found.as_ref().is_some_and(|f| f.prefilled);
         let suggest = self.list.suggested() || (!same_words && (!opened || start.is_none()));
@@ -678,7 +557,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         true
     }
 
-    /// The identity of row `row`: one row asked of the source for a match.
     fn identity<V, S>(&self, row: usize, source: &S, view: &V) -> Option<Active<K>>
     where
         S: PickerSource<V, Key = K, Matches = M, Revision = R>,
@@ -695,10 +573,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         }
     }
 
-    /// A key in the search (`from_field`) or in the list: what it did, and whether the rows
-    /// changed since the last draw (a sync, words typed before a frame). They agree again
-    /// first, and the key moves from the active object's new place, or from none. A key that
-    /// is not the list's is `Pass` whatever changed: it goes on to the field.
     fn key<V, S>(
         &mut self,
         source: &S,
@@ -727,14 +601,10 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         (outcome, changed)
     }
 
-    /// What a press on `drawn` picks: its choice, while the results are the ones it was drawn
-    /// from (`changed`: a refresh just made them again). A row of earlier results picks
-    /// nothing.
     fn press(&self, drawn: &Drawn<K>, changed: bool) -> Option<Active<K>> {
         (!changed && drawn.version == self.version).then(|| drawn.choice.clone())
     }
 
-    /// The layer closed: the next open starts with no words and no active row.
     fn close(&mut self) {
         self.refused = None;
         self.words.clear();
@@ -745,12 +615,9 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
     }
 }
 
-/// What a key or a press did.
 #[derive(Debug, PartialEq)]
 enum Outcome<K> {
-    /// Not the picker's key.
     Pass,
-    /// The active row moved, or the rows changed under it.
     Moved,
     Pick(Active<K>),
 }
@@ -890,20 +757,17 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     }
 }
 
-/// An open picker's parts, shared by its field's keys, its list's keys and its rows.
 struct Part<V: 'static, S: PickerSource<V>> {
     id: ElementId,
     source: Rc<S>,
     view: Entity<V>,
     state: Entity<PickerState<S::Key, S::Matches, S::Revision>>,
     rows: Rows,
-    /// The checked row when the picker opens. A placeholder has no row.
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     alternate: Option<(SharedString, Alternate<V>)>,
     row_height: Pixels,
     stacked: bool,
-    /// The list is in the picker's own layer, which a pick closes (`Hosted`: the host's).
     popup: bool,
 }
 
@@ -934,14 +798,12 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         state.refresh(&*self.source, view, self.rows, self.start.as_ref())
     }
 
-    /// A key in the search (`from_field`) or in the list.
     fn key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
         if self.keystroke(&event.keystroke, from_field, window, cx) {
             cx.stop_propagation();
         }
     }
 
-    /// A key in the search (`from_field`) or in the list: true when the picker took it.
     fn keystroke(
         &self,
         keystroke: &gpui::Keystroke,
@@ -960,8 +822,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             )
         });
         match outcome {
-            // Not the picker's key: it goes on to the field (a letter, Home, End), and the
-            // picker stops nothing; rows that changed are drawn again.
             Outcome::Pass => {
                 if changed {
                     self.view.update(cx, |_, cx| cx.notify());
@@ -979,7 +839,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
     }
 
-    /// A press on a drawn row.
     fn press(&self, drawn: &Drawn<S::Key>, window: &mut Window, cx: &mut App) {
         let pick = self.state.update(cx, |state, cx| {
             let view = self.view.read(cx);
@@ -992,9 +851,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
     }
 
-    /// The one way a pick ends: the layer closes, then the caller's act runs. A refusal
-    /// (`Answer::Refused`) keeps the words, the rows and the active row, opens the layer again
-    /// with the keyboard in its search, and shows why.
     fn choose(&self, choice: Active<S::Key>, window: &mut Window, cx: &mut App) {
         if self.popup {
             close_open_popup(window, cx);
@@ -1038,7 +894,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
     }
 
-    /// The rows in `range`: the optional rows, then the matches the source gives for the rest.
     fn rows(
         &self,
         range: Range<usize>,
@@ -1108,7 +963,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             .collect()
     }
 
-    /// One row: its check or icon slot, its words, its detail.
     fn row(
         &self,
         drawn: Drawn<S::Key>,
@@ -1163,18 +1017,12 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
     }
 }
 
-/// A picker's list for a host that keeps the words and the keys itself: the note editor's link
-/// picker, whose words are those typed after `[[` in the note. No trigger and no search field:
-/// the host gives the words (`set_words`), passes its keys (`key`) and draws the list in its own
-/// layer (`list`). The same state, rows and identity rules as a [`Picker`]'s.
 pub struct Hosted<V: 'static, S: PickerSource<V>> {
     part: Part<V, S>,
     name: SharedString,
     create: Option<SharedString>,
 }
 
-/// The selection and scroll belong to one search. Escape leaves its words
-/// alone. Editing them offers suggestions again.
 struct Suggestions<V: 'static, S: PickerSource<V>> {
     words: SharedString,
     picker: Option<Hosted<V, S>>,
@@ -1200,8 +1048,6 @@ impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
 }
 
 impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
-    /// A list named `name` over `source`, read from `view`. `create`: the verb of a row that makes
-    /// a new object of the words (`Create`).
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1220,7 +1066,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         )
     }
 
-    /// Give a deferred action the original spelling before the list closes.
     pub fn with_search_words(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1252,7 +1097,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         }
     }
 
-    /// Offer a second action on the current words whenever Create is available.
     pub fn create_alternate(
         mut self,
         label: impl Into<SharedString>,
@@ -1263,8 +1107,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self
     }
 
-    /// Attach a picker below an existing search field. The field keeps its
-    /// results and typing history. Build the picker only when the words change.
     pub(crate) fn suggestions(
         id: ElementId,
         (field, input): (Div, SearchEdit),
@@ -1293,8 +1135,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let content = picker
             .list(cx)
             .unwrap_or_else(|| super::secondary_text("No matching values.").into_any_element());
-        // The field retains its keyboard while the choices are open. Take
-        // list keys before its own results and Escape before its parent.
         let keys = kept.clone();
         let field = field
             .key_context("FilledSearch")
@@ -1323,8 +1163,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     .max_h(tallest)
                     .overflow_hidden()
                     .p(XS)
-                    // Keep focus in the field before the list can take it on press.
-                    // Losing focus would hide the row before its click on release.
                     .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .child(content)
                     .child(super::menu::dismiss_outside(move |window, cx| {
@@ -1335,20 +1173,17 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         )
     }
 
-    /// Give a destination or template the full row width below its action.
     pub fn stacked(mut self) -> Self {
         self.part.stacked = true;
         self.part.row_height = Density::Glance.row();
         self
     }
 
-    /// Short, single-line commands that must fit under the caret.
     pub fn compact(mut self) -> Self {
         self.part.row_height = MIN_TARGET;
         self
     }
 
-    /// Let Up and Down move between the first and last matching rows.
     pub fn wrap_arrows(self, cx: &mut App) -> Self {
         self.part
             .state
@@ -1356,8 +1191,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self
     }
 
-    /// The words the rows hold, as the host has them now. The matches follow at the next key or
-    /// draw, once for each change.
     pub fn set_words(&self, words: &str, cx: &mut App) {
         self.part.state.update(cx, |state, _| {
             if state.words != words {
@@ -1367,24 +1200,18 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
     }
 
-    /// The words the rows hold now.
     pub fn words(&self, cx: &App) -> String {
         self.part.state.read(cx).words.clone()
     }
 
-    /// After drawing the list, whether Enter has an active choice.
     pub(super) fn has_active(&self, cx: &App) -> bool {
         self.part.state.read(cx).active.is_some()
     }
 
-    /// A search field for the words, for a host whose words are not typed in place (Ctrl+K on
-    /// selected words in a note: the DM may search other words than the link shows). Up, Down,
-    /// Page Up, Page Down and Enter act in the list; `focus`: it takes the keyboard now.
     pub fn field(&self, search_name: &str, focus: bool, cx: &mut App) -> AnyElement {
         self.hosted_field(search_name, focus, true, |_, _| {}, cx)
     }
 
-    /// A host can keep the entry being named when the layer goes away.
     pub(crate) fn hosted_field(
         &self,
         search_name: &str,
@@ -1418,13 +1245,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .into_any_element()
     }
 
-    /// A key the host passes (Up, Down, Page Up, Page Down, Enter): true when the list took it.
-    /// Enter picks the active row.
     pub fn key(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut App) -> bool {
         self.part.keystroke(keystroke, true, window, cx)
     }
 
-    /// The rows the words match now (tests, and the host's empty state).
     pub fn count(&self, cx: &mut App) -> usize {
         self.part.state.update(cx, |state, cx| {
             let view = self.part.view.read(cx);
@@ -1433,8 +1257,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         })
     }
 
-    /// The list, as the words find it now: the rows in view, with why the last pick was refused
-    /// over them (`Answer::Refused`); `None` when neither shows.
     pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
         let count = self.count(cx);
         let refused = self
@@ -1472,7 +1294,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 }
 
-/// An element id under the picker's.
 fn child(id: &ElementId, part: &str) -> ElementId {
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.to_owned().into())
 }

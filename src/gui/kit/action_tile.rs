@@ -1,6 +1,3 @@
-//! One roll or readable spell, shared by stat blocks and character sheets.
-//! Readers supply their own Find and keyboard handling. Each reference spell has
-//! separate controls for reading and rolling, in that order.
 use crate::gui::kit::{self, WithTooltip};
 use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
@@ -15,15 +12,12 @@ use gpui::{
 };
 use splat::content::dice_text::RollLink;
 
-/// A roll is always separate from opening a spell.
 #[derive(Clone)]
 pub struct Press {
     pub link: RollLink,
     pub occurrence: Option<SpellOccurrence>,
 }
 
-/// Sheet actions and inline combat rolls share the same emphasis, even when
-/// a page puts its own controls or printed rules around the action.
 pub struct Appearance {
     pub title: Type,
     pub icon: gpui::Hsla,
@@ -31,7 +25,6 @@ pub struct Appearance {
 }
 
 impl Appearance {
-    /// Keep the frame the same size when an attack is armed or disarmed.
     pub fn frame(&self, tile: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
         let c = colors();
         let tile = tile
@@ -74,8 +67,6 @@ pub fn compact(
     tile(id, view, press, Some(ctx), entry, Layout::Compact).into_any_element()
 }
 
-/// One focus handle drives both the tile's keyboard actions and its spell card.
-/// A reader supplies the handle and its reveal behaviour. Other tiles own a Tab stop.
 #[derive(IntoElement)]
 pub struct Tile {
     id: ElementId,
@@ -151,7 +142,6 @@ impl Tile {
         self
     }
 
-    /// A live spell uses a short label with its own controls next to it.
     pub fn spell(
         id: ElementId,
         element: gpui::Stateful<gpui::Div>,
@@ -225,9 +215,6 @@ pub fn tile(
     let element = div()
         .id(id.clone())
         .role(gpui::Role::Button)
-        // As many tiles as fit at their width share a line, and a tile alone on its line takes the
-        // line (never wider than the reader measure), so a damage line does not wrap beside an
-        // empty half of the panel.
         .flex_grow(1.0)
         .flex_basis(if compact {
             px(0.)
@@ -292,7 +279,6 @@ impl Press {
     }
 }
 
-/// A separate roll for one effect of a spell.
 pub struct SpellRoll<'a> {
     pub view: TileView,
     pub link: RollLink,
@@ -301,8 +287,6 @@ pub struct SpellRoll<'a> {
     pub source: RollSource,
 }
 
-/// Three spells fit one reader measure. Reading and rolling are sibling stops,
-/// so activating a spell name can never request a roll.
 pub fn spell(
     id: ElementId,
     view: TileView,
@@ -320,8 +304,6 @@ pub enum SpellHost<'a> {
     Reader(Option<&'a kit::FindHandle>),
 }
 
-/// Present a single reading target followed by its effects in Tab order.
-/// The reader supplies its own focus handles and reveal behaviour.
 pub fn spell_for<'a>(
     id: ElementId,
     mut view: TileView,
@@ -465,7 +447,6 @@ pub fn spell_for<'a>(
         .children(effects.into_iter().map(|(tile, name)| track(tile, &name)))
 }
 
-/// A fixed title band above the scrolling spell text. Actions follow the level.
 pub fn spell_heading(
     name: impl Into<gpui::SharedString>,
     level: impl Into<gpui::SharedString>,
@@ -481,8 +462,6 @@ pub fn spell_heading(
         .child(kit::secondary_text(level).flex_none())
 }
 
-/// Keep the heading and its controls visible while the text scrolls.
-/// The host sets the maximum height to suit the room below the spells.
 pub fn spell_reader(id: impl Into<ElementId>, heading: gpui::Div, words: gpui::Div) -> gpui::Div {
     kit::v_flex()
         .flex_none()

@@ -1,27 +1,11 @@
-//! A reveal: an ask that the scroll column around a part shows it, made in the frame the part
-//! is laid out. Give it for one frame: the frame after an add or an act whose result the DM must
-//! see (a plan row after an add, a check's result after a roll).
-//!
-//! Every ask to show something, a reveal's or a control's that a key gave the keyboard
-//! (`kit::focus`), goes to the one ask slot of the window, and the nearest column around it takes
-//! it once, after its content is placed (`kit::scroll`): one resolve per column per frame, from
-//! the bounds of that layout. A later ask in the same column takes the place of an earlier one,
-//! so a form's reveal, drawn after the control in it, wins over the control's ask. No scroll the
-//! app makes is animated (R43).
 use gpui::{App, Bounds, IntoElement, ParentElement, Pixels, Styled, Window, div};
 
-/// How a reveal places its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
-    /// The least scroll that brings it whole into view (or its top, when it is taller than the
-    /// column).
     Least,
-    /// Its top at the column's top.
     Top,
 }
 
-/// The scroll offset that shows `target` in a column of `view` scrolled to `offset` (negative
-/// down, as GPUI keeps it), at most `max` down.
 pub fn offset_for(
     target: Bounds<Pixels>,
     view: Bounds<Pixels>,
@@ -42,20 +26,15 @@ pub fn offset_for(
     wanted.clamp(-max, gpui::px(0.0))
 }
 
-/// Ask the column around `bounds` to show them, in this frame, whatever the last input was
-/// (the page's ask; a control's ask by a key is `kit::focus`'s). Call it while GPUI places the
-/// part (a canvas's prepaint).
 pub fn ask(bounds: Bounds<Pixels>, align: Align, window: &mut Window, cx: &mut App) {
     window.request_autoscroll(bounds);
     super::focus::note_page_ask((bounds, align), window, cx);
 }
 
-/// Put in a parent: asks the column around it to show the parent, once per frame it is drawn.
 pub fn reveal(align: Align) -> impl IntoElement {
     super::on_prepaint(move |bounds, window, cx| ask(bounds, align, window, cx))
 }
 
-/// `element` with a reveal over it while `align` is given.
 pub fn revealed(element: impl IntoElement, align: Option<Align>) -> gpui::AnyElement {
     match align {
         Some(align) => div()

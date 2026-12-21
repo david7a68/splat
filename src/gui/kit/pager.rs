@@ -1,5 +1,3 @@
-//! Page turns belong to the section. Their positions and keyboard handles
-//! stay the same when a target changes, disappears or gains a digit.
 use super::{Button, IconButton, button, h_flex, secondary_text, wrapping_row};
 use crate::gui::{
     icons,
@@ -34,7 +32,6 @@ impl<K: 'static> Pager<K> {
         density(Density),
     }
 
-    /// Both variants take the same pair of slots. Only the callback knows the target.
     fn slots(
         self,
         turn: impl Fn(&K, &mut Window, &mut App) + 'static,

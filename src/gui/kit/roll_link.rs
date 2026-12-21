@@ -1,14 +1,3 @@
-//! A number that rolls: an ability's modifier, a save, a skill, a sheet's
-//! bonus. Accent words with a quiet underline, at least 24 px each way, the focus colour on hover
-//! and the roll's words (`rolls::hint`) as its hover words. A press asks for the roll through the
-//! same rolls API as a Markdown dice link (Shift for advantage, Ctrl for
-//! disadvantage): beside the run, a number in a participant's own sheet rolls for them
-//! (`.roller(Some(row))`); anywhere else it is a preview. The frame logic routes the ask
-//! (`Splat::route_rolls`).
-//!
-//! ```ignore
-//! kit::RollNumber::new(("save", at), "+5", Type::Numeral, link, source)
-//! ```
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
@@ -22,8 +11,6 @@ use gpui::{
 };
 use splat::content::dice_text::RollLink;
 
-// The exact control that asked gets the result. Two readers of the same entry
-// can show the same number. The last roll stays in the rail after the next press.
 const PRESSED: Slot<gpui::WeakFocusHandle> = Slot::new("number-pressed");
 const SHOWN: Slot<(gpui::WeakFocusHandle, SharedString)> = Slot::new("number-shown");
 
@@ -31,7 +18,6 @@ pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle) {
     ctx.set(PRESSED, key.downgrade());
 }
 
-/// Both a participant's roll and a preview answer beside the number that was pressed.
 pub(crate) fn show(ctx: &StateContext, preview: Option<&str>, live: Option<&crate::rolls::Rolled>) {
     if let Some(key) = ctx.take(PRESSED) {
         let roll = preview
@@ -64,8 +50,6 @@ pub(crate) fn result(ctx: Option<&StateContext>, focus: &gpui::FocusHandle) -> O
     })
 }
 
-/// Shared by action tiles, the pinned card and the compact controls beside Lookup.
-/// A save's result can wrap. Reserve its two lines and the wider reroll button up front.
 pub fn armed_line(
     view: &ArmedView,
     id: impl Fn(usize) -> ElementId,
@@ -92,7 +76,6 @@ pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
         )
 }
 
-/// Run's pinned actions also fit beside a compact instruction.
 pub(crate) fn armed_actions(
     view: &ArmedView,
     id: impl Fn(usize) -> ElementId,
@@ -117,7 +100,6 @@ pub(crate) fn armed_actions(
     )
 }
 
-/// Capture the roller at the source. A menu can be above both a live card and a preview.
 #[derive(IntoElement)]
 struct Modes {
     id: ElementId,
@@ -167,7 +149,6 @@ impl RenderOnce for Modes {
     }
 }
 
-/// Bind an action title or number to the same request for a click or an explicit mode.
 pub(crate) fn bind(
     element: gpui::Stateful<gpui::Div>,
     owner: ElementId,
@@ -185,7 +166,6 @@ pub(crate) fn bind(
     )
 }
 
-/// The ordinary press on a roll, including a choice in an overflow menu.
 pub(crate) fn press(
     click: rolls::Ask,
     control: Option<gpui::FocusHandle>,
@@ -205,7 +185,6 @@ pub(crate) fn press(
     }
 }
 
-/// The button retains its own Tab stop and press. Anchor the menu outside its clipped label.
 pub(crate) fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> gpui::Div {
     let owner = button.element_id().clone();
     let button = button.on_click(press(ask.clone(), None));
@@ -213,8 +192,6 @@ pub(crate) fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> 
     modes(host, owner, ask, None, inspired)
 }
 
-/// Inline links own their primary press and position. Live actions also know
-/// whether their participant can spend inspiration while Lookup is drawn.
 pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     element: E,
     owner: ElementId,
@@ -289,14 +266,11 @@ impl RollNumber {
         }
     }
 
-    /// An ability score beside the modifier inside the same button.
     pub fn score(mut self, words: impl Into<SharedString>) -> Self {
         self.layout = Layout::Score(words.into());
         self
     }
 
-    /// The whole row rolls. Keep the number centred in the last column and
-    /// include the row's scores or marks in the accessible name and hover.
     pub fn row(
         mut self,
         label: impl IntoElement,
@@ -311,14 +285,11 @@ impl RollNumber {
         self
     }
 
-    /// The run's row that rolls it, or `None` for a preview.
     pub fn roller(mut self, roller: Option<usize>) -> Self {
         self.roller = roller;
         self
     }
 
-    /// The reader owns the Tab stop and reveal. Capture the actor while its
-    /// entry is being drawn, before another reader can supply a different one.
     pub(crate) fn in_reader(
         self,
         keyboard: &gpui::FocusHandle,
@@ -338,7 +309,6 @@ impl RollNumber {
         target(super::named_target(element, gpui::Role::Button, words), id)
     }
 
-    /// A right-aligned stat table cell. The table sets its own row height and column width.
     pub(crate) fn in_cell(
         self,
         keyboard: &gpui::FocusHandle,
@@ -360,8 +330,6 @@ impl RollNumber {
         ctx: Option<&StateContext>,
     ) -> (gpui::Stateful<gpui::Div>, String) {
         let c = colors();
-        // A Party preview has a fixed place beneath the name. A live Run roll
-        // still answers at its control, as do file-backed and plain readers.
         let answer = if self.entry.sheet_id().is_some() && self.roller.is_none() {
             None
         } else {
@@ -430,7 +398,6 @@ impl RollNumber {
     }
 }
 
-/// The same quiet underline marks a roll in a score, a row or a spell tile.
 pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
     div()
         .border_b(HAIRLINE_WIDTH)

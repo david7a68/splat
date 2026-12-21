@@ -1,22 +1,3 @@
-//! A whole number with − and +: `Decrease <name>`, the number in a well
-//! the DM can type in, then `Increase <name>`. At a limit the − or + is disabled. A typed number
-//! keeps to the range; a value already outside it only steps back towards it, never further, as
-//! the stepper does. `.change()` shows a change (`+3`, `−1`) whose steps skip 0; `.signed()` a
-//! modifier (`+0`, `−1`); `.grouped()` a count with its digits grouped (`1,000`).
-//!
-//! The well keeps the DM's words while they type: an empty well, a lone sign or a number out of
-//! range stays as typed, and never jumps back to the old number between keys. Each whole number
-//! typed is the value at once, or with `.on_enter_or_leave(handler)` only on Enter or when the well loses
-//! the keyboard (one command for a running fight). A step starts at the number on screen.
-//! With a separate confirmation the review keeps rejected words too. Up and Down in
-//! the well do what + and − do, and nothing at a limit.
-//! The wheel and touchpad always scroll the enclosing view.
-//!
-//! ```ignore
-//! kit::Stepper::new(("hp", id), "Current HP", hp, 0..=max)
-//!     .well(well)
-//!     .on_change(cx.listener(move |root, value: &i64, _, cx| { …; cx.notify() }))
-//! ```
 use super::{IconButton, TextField};
 use crate::gui::icons;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS, colors};
@@ -27,20 +8,16 @@ use gpui::{
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-/// The narrowest well: a control's least width.
 pub const MIN_WELL: Pixels = px(40.0);
 
 fn gap() -> Pixels {
     XS / 2.0
 }
 
-/// Width before the well when a plain value lines up with a stepper.
 pub(crate) fn well_offset() -> Pixels {
     Density::Read.control() + gap()
 }
 
-/// Align the resting value with the field's first digit. A row that never
-/// shows a stepper can use the decrease button's space for its description.
 pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui::Div {
     let side = well_offset();
     let before = if adjustable { side } else { px(0.) };
@@ -54,8 +31,6 @@ pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui:
 type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
 type OnReview = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
 
-/// A live value, one command on Enter or blur, or a proposal with a
-/// separate confirmation. Only that last owner also keeps invalid input.
 enum Commit {
     Immediate(OnValue),
     OnLeave(OnValue),
@@ -64,11 +39,8 @@ enum Commit {
         report: OnReview,
     },
 }
-/// Step down for a negative count.
 type StepBy = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
-/// Between draws, a key may already have committed a different number.
-/// Keep that number even through another unfinished edit.
 struct Entry {
     accepted: i64,
     words: Words,
@@ -77,7 +49,6 @@ struct Entry {
 enum Words {
     Formatted,
     Typed(String),
-    /// Kept in the review as well, even when its row scrolls out of view.
     Rejected(String),
 }
 
@@ -149,27 +120,20 @@ impl Entry {
     }
 }
 
-/// How the well shows its number.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Shown {
-    /// `3`
     #[default]
     Plain,
-    /// `+3`, `−1`: a change, whose steps skip 0.
     Change,
-    /// `+3`, `+0`, `−1`: a modifier.
     Signed,
-    /// `1,000`: a count with its digits grouped.
     Grouped,
 }
 
-/// A grid replaces the note beside a number with its validation error.
 enum Feedback {
     Below,
     Beside(Option<String>),
 }
 
-/// Only a stepper bound to exactly one owner can be drawn.
 #[derive(IntoElement)]
 pub struct Bound {
     field: Stepper,
@@ -187,12 +151,10 @@ pub struct Stepper {
     shown: Shown,
     feedback: Feedback,
     on_escape: Option<super::OnAct>,
-    /// How far − and + move it; a typed number is taken as typed.
     step: i64,
 }
 
 impl Stepper {
-    /// `name` names the value: its − is `Decrease <name>`, its + `Increase <name>`.
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -214,42 +176,28 @@ impl Stepper {
         }
     }
 
-    /// In a grid an invalid entry replaces this optional note without adding another row.
     pub fn inline_note(mut self, note: Option<String>) -> Self {
         self.feedback = Feedback::Beside(note);
         self
     }
 
-    /// The well's width. A block of steppers gives each the same one ([`well_for`]), so every −
-    /// and every + of the block share an x.
     pub fn well(mut self, well: Pixels) -> Self {
         self.well = well;
         self
     }
 
-    /// − and + move it by `step` (a row height in steps of 4); a typed number is still the
-    /// value as typed, kept to the range, for the caller to fit to its own rule.
     pub fn step(mut self, step: i64) -> Self {
         self.step = step.max(1);
         self
     }
 
     properties! {
-        /// Fit the well and both buttons into a minimum-height list row.
         compact,
-        /// A reason the whole field is locked takes precedence over a limit.
         blocked(reason),
     }
 
-    event_handler!(
-        /// Let the form handle Escape. No value is supplied when the draft has
-        /// no accepted number to restore.
-        on_escape()
-    );
+    event_handler!(on_escape());
 
-    /// A typed number becomes the value only on Enter or when the well loses the keyboard, so
-    /// the words typed in between are one change (a running fight's command, its Log line and
-    /// its Undo step). − and + still change it at once.
     pub fn on_enter_or_leave(
         self,
         change: impl Fn(&i64, &mut Window, &mut App) + 'static,
@@ -260,8 +208,6 @@ impl Stepper {
         }
     }
 
-    /// A separate confirmation must see the whole input, including a rejected
-    /// number. Its owner keeps the rejection until correction, Escape or Cancel.
     pub fn review(
         self,
         rejected: Option<&str>,
@@ -276,14 +222,11 @@ impl Stepper {
         }
     }
 
-    /// A count that can reach the thousands (a group's member count): `1,000`, typed with or
-    /// without the commas.
     pub fn grouped(mut self) -> Self {
         self.shown = Shown::Grouped;
         self
     }
 
-    /// The new value, after a − or + or a typed number.
     pub fn on_change(self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
         Bound {
             field: self,
@@ -293,34 +236,27 @@ impl Stepper {
 }
 
 impl Bound {
-    /// A change (`+3`, `−1`): its − and + step over 0, which changes nothing.
     pub fn change(mut self) -> Self {
         self.field.shown = Shown::Change;
         self
     }
 
-    /// A modifier (`+2`, `+0`, `−1`): typed with a true minus, a hyphen or a `+`.
     pub fn signed(mut self) -> Self {
         self.field.shown = Shown::Signed;
         self
     }
 }
 
-/// What a text field takes around its words: the input's own padding (10 px a side), the
-/// frame's `XS` a side, a focus border a side, and room for the caret.
 const FIELD_CHROME: Pixels = px(36.0);
 
-/// A well that holds `digits` characters of the stepper's number, never below [`MIN_WELL`].
 pub fn well_for(window: &Window, digits: usize) -> Pixels {
     well_for_digit_width(super::measure::digit_width(window, Type::Body), digits)
 }
 
-/// A list measures its digits once for all the rows on screen.
 pub fn well_for_digit_width(digit: Pixels, digits: usize) -> Pixels {
     (digit * digits as f32 + FIELD_CHROME).max(MIN_WELL)
 }
 
-/// The characters a whole number shows: its digits, and a minus sign when it is negative.
 pub fn digits(value: i64) -> usize {
     value
         .unsigned_abs()
@@ -329,7 +265,6 @@ pub fn digits(value: i64) -> usize {
         + usize::from(value < 0)
 }
 
-/// A typed number, with a true minus or a hyphen, a `+`, and commas or spaces between digits.
 fn parse(words: &str) -> Option<i64> {
     crate::design::parse_signed(
         &words
@@ -340,7 +275,6 @@ fn parse(words: &str) -> Option<i64> {
 }
 
 impl Shown {
-    /// The words the well shows for `value`.
     fn words(self, value: i64) -> String {
         match self {
             Self::Plain => value.to_string(),
@@ -356,8 +290,6 @@ impl Shown {
         }
     }
 
-    /// One step from `value` by `by` (± the step): a change steps over 0.
-    /// It adds with saturation, so a step from near a limit of `i64` stays at that limit.
     fn step(self, value: i64, by: i64) -> i64 {
         let next = value.saturating_add(by);
         if self == Self::Change && next == 0 {
@@ -367,14 +299,10 @@ impl Shown {
         }
     }
 
-    /// `steps` steps of `step` from `from` (down when negative), each kept to `low..=high`; it
-    /// stops at a limit. The one path of every step: − and +, Up and Down.
     fn steps(self, from: i64, step: i64, steps: i64, (low, high): (i64, i64)) -> i64 {
         let by = if steps < 0 { -step } else { step };
         let mut at = from;
         for _ in 0..steps.unsigned_abs() {
-            // A stale value may move back toward the current range. It
-            // cannot extend the range for typing or for a step away.
             let next = self.step(at, by).clamp(low.min(at), high.max(at));
             if next == at {
                 break;
@@ -464,8 +392,6 @@ impl RenderOnce for Bound {
                 window.refresh();
             })
         };
-        // A pointer step on a pending edit must not blur the well and commit the
-        // unstepped number on mouse-down. Only a completed click takes the step.
         let button = |button: IconButton| {
             let entry = entry.clone();
             div()
@@ -479,8 +405,6 @@ impl RenderOnce for Bound {
                 })
                 .child(button.compact(field.compact))
         };
-        // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
-        // its caret moves, so the stepper takes them before it (the capture phase).
         let key_step = |by: i64| {
             let step_by = step_by.clone();
             move |window: &mut Window, cx: &mut App| {

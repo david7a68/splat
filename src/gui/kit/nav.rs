@@ -1,5 +1,3 @@
-//! The rail's items: `NavItem` (a page) and `NavToggle` (a panel
-//! beside the page, with its key). Only the shell's rail uses these.
 use super::{
     OnClick,
     button::{element_name, with_hint},
@@ -12,12 +10,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-/// Keep the same inset as status links. Leave space for Trackers and its shortcut.
 const ICON_LEFT: f32 = 4.0;
 const WORDS_LEFT: f32 = 22.0;
 
-/// One page in the rail: an icon and a word, the accent bar and selected fill when it is the
-/// page shown.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -50,7 +45,6 @@ impl NavItem {
     }
 
     properties! {
-        /// The page shown.
         selected(bool),
     }
 
@@ -127,7 +121,6 @@ impl RenderOnce for NavItem {
     }
 }
 
-/// A panel always keeps its shortcut. A filled background and accent mark show an open panel.
 #[derive(IntoElement)]
 pub struct NavToggle {
     id: ElementId,
@@ -171,7 +164,6 @@ impl NavToggle {
         }
     }
 
-    /// An independent action in the icon slot. Tab reaches it before the toggle.
     pub fn count(mut self, count: Option<super::Button>) -> Self {
         self.count = count;
         self
@@ -228,8 +220,6 @@ impl RenderOnce for NavToggle {
             .when(!open, |item| item.hover(|s| s.bg(c.hover)))
             .cursor_pointer()
             .role(gpui::Role::Button)
-            // The name, and the state apart from it (`expanded`): assistive technology reads
-            // `Lookup`, expanded, never the shown words run together (`LookupOpen`).
             .aria_label(name.clone())
             .when(self.count.is_some(), |item| item.gap(XS))
             .children(self.count.is_none().then(|| {
@@ -286,8 +276,6 @@ impl RenderOnce for NavToggle {
         let item = target(item, self.label.clone());
         let item = target(item, element_name(&self.id));
         if let Some(count) = self.count {
-            // Use half the rail inset for the gap. A wide count needs its
-            // padding clear of the mark, so borrow from the other edge then.
             let wide = label_type == Type::Small;
             super::h_flex()
                 .relative()

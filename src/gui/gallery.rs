@@ -1,10 +1,6 @@
 //! The same kit examples in a standalone window and in the test shell. The host
 //! supplies the samples, never a campaign or a route to a campaign operation.
 use super::{icons, kit, theme};
-use crate::design::{
-    outcome::{Done, Messages, PaneFrame, Verb},
-    results,
-};
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -78,7 +74,6 @@ struct Reference {
 pub(crate) struct Gallery {
     page: Page,
     layouts: layouts::Samples,
-    removals: Removals,
     receipt: Option<gpui::SharedString>,
     controls_scroll: gpui::ScrollHandle,
     reference: Option<Reference>,
@@ -137,15 +132,9 @@ fn fight(key: u32) -> (String, Option<String>) {
     }
 }
 
-/// The fights that hold the words: every one, or the keys of those that do.
-enum FightMatches {
-    Every(usize),
-    Keys(Vec<u32>),
-}
-
 impl<V: Host> kit::PickerSource<V> for Fights {
     type Key = u32;
-    type Matches = FightMatches;
+    type Matches = Vec<u32>;
     type Revision = u64;
 
     fn revision(&self, root: &V) -> u64 {
@@ -153,38 +142,28 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     }
 
     /// One pass over the fights for each change of the words: the gallery has no index.
-    fn find(&self, root: &V, words: &str) -> FightMatches {
+    fn find(&self, root: &V, words: &str) -> Vec<u32> {
         #[cfg(test)]
         FIGHT_FINDS.with(|finds| finds.set(finds.get() + 1));
         let gallery = root.gallery();
-        let count = u32::try_from(gallery.fights.unwrap_or(40)).unwrap_or(u32::MAX);
-        if words.is_empty() && gallery.gone.is_none() {
-            return FightMatches::Every(count as usize);
-        }
-        FightMatches::Keys(
-            (0..count)
-                .filter(|key| Some(*key) != gallery.gone)
-                .filter(|key| fight(*key).0.to_lowercase().contains(words))
-                .collect(),
-        )
+        (0..gallery.fights.unwrap_or(40) as u32)
+            .filter(|key| Some(*key) != gallery.gone)
+            .filter(|key| words.is_empty() || fight(*key).0.to_lowercase().contains(words))
+            .collect()
     }
 
-    fn count(&self, matches: &FightMatches) -> usize {
-        match matches {
-            FightMatches::Every(count) => *count,
-            FightMatches::Keys(keys) => keys.len(),
-        }
+    fn count(&self, matches: &Self::Matches) -> usize {
+        matches.len()
     }
 
-    fn ranked(&self, _: &FightMatches) -> bool {
+    fn ranked(&self, _: &Self::Matches) -> bool {
         true
     }
 
     // Both copies of Bridge Ambush remain visible. For duplicate exact
     // names, Enter waits until the DM chooses the intended folder.
-    fn preselect(&self, _: &V, matches: &FightMatches, words: &str, _: bool) -> Option<usize> {
-        if let FightMatches::Keys(keys) = matches
-            && let [first, second, ..] = keys.as_slice()
+    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str, _: bool) -> Option<usize> {
+        if let [first, second, ..] = matches.as_slice()
             && fight(*first).0.eq_ignore_ascii_case(words)
             && fight(*second).0.eq_ignore_ascii_case(words)
         {
@@ -202,19 +181,13 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     fn rows(
         &self,
         _: &V,
-        matches: &FightMatches,
+        matches: &Self::Matches,
         range: std::ops::Range<usize>,
     ) -> Vec<kit::PickerRow<u32>> {
-        let keys: Vec<u32> = match matches {
-            FightMatches::Every(count) => range
-                .filter(|at| at < count)
-                .filter_map(|at| u32::try_from(at).ok())
-                .collect(),
-            FightMatches::Keys(keys) => keys.get(range).unwrap_or_default().to_vec(),
-        };
+        let keys = matches.get(range).unwrap_or_default();
         #[cfg(test)]
         FIGHT_ROWS_ASKED.with(|asked| asked.set(asked.get() + keys.len()));
-        keys.into_iter()
+        keys.iter().copied()
             .map(|key| {
                 let (words, detail) = fight(key);
                 kit::PickerRow {
@@ -226,11 +199,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
             .collect()
     }
 
-    fn position(&self, _: &V, matches: &FightMatches, key: &u32) -> Option<usize> {
-        match matches {
-            FightMatches::Every(count) => (((*key) as usize) < *count).then_some(*key as usize),
-            FightMatches::Keys(keys) => keys.iter().position(|at| at == key),
-        }
+    fn position(&self, _: &V, matches: &Self::Matches, key: &u32) -> Option<usize> {
+        matches.iter().position(|at| at == key)
     }
 }
 
@@ -278,63 +248,22 @@ impl Gallery {
     }
 }
 
-/// Use the same kept result and Undo labels as a real footer. Each example
-/// starts with a removal, so both Undo keys are available for inspection.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Removed(&'static str);
-
-results::result_scope!(Removed, ());
-
-impl results::Kept for Removed {
-    type Owner = Self;
-    const ENDS: results::Ends = results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-
-    fn owner(&self) -> Self {
-        *self
-    }
-}
-
-struct Removals(results::Results<Removed, Removed>);
-
-impl Default for Removals {
-    fn default() -> Self {
-        let mut kept = results::Results::new();
-        kept.record(Removed("Ash"));
-        kept.record(Removed("Rook"));
-        Self(kept)
-    }
-}
-
 fn undo_pane<V: Host>(
-    gallery: &Gallery,
     name: &'static str,
     width: gpui::Pixels,
     word: &'static str,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let frame = PaneFrame::new();
-    let mut messages = Messages::new();
-    if let Some(shown) = gallery.removals.0.get(&Removed(name)) {
-        messages.kept(shown.outcome(&frame, |removed| {
-            Done::named(Verb::Remove, removed.0).undo(()).into()
-        }));
-    }
-    let mut shown = messages.into_plain();
-    if name == "Ash"
-        && let Some(line) = shown.first_mut()
-    {
-        line.help = vec!["Its notes stay in the campaign folder.".to_owned()];
-    }
     let id = name.to_lowercase();
-    let scope = kit::UndoScope::new(gpui::ElementId::Name(format!("g-pane-{id}").into()));
-    let lines = kit::messages::lines(
-        gpui::ElementId::Name(format!("g-lines-{id}").into()),
-        &scope,
-        shown,
-        kit::messages::handler(cx, move |root, _, _, cx| {
-            root.gallery_mut().record(word);
-            cx.notify();
-        }),
+    let scope = kit::UndoScope::new(gpui::SharedString::from(format!("g-pane-{id}")));
+    let mut message = kit::Message::new(kit::Tone::Success, format!("Removed “{name}”."));
+    if name == "Ash" {
+        message = message.detail(kit::help("Its notes stay in the campaign folder."));
+    }
+    let undo = kit::Undo::new(
+        &scope, None,
+        kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), word).density(theme::Density::Read),
+        kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
     let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()), &scope)
         .fit()
@@ -345,7 +274,7 @@ fn undo_pane<V: Host>(
         .on_click(kit::clicked(cx, move |root| {
             root.gallery_mut().receipt = Some(name.into())
         }))]))
-        .messages(lines);
+        .footer(message.action(undo));
     div()
         .w(width)
         .max_w_full()
@@ -761,9 +690,9 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     kit::IconButton::new(
                         "g-dismiss",
                         icons::CLOSE,
-                        crate::design::outcome::DISMISS_NAME,
+                        "Dismiss this message",
                     )
-                    .on_click(kit::clicked(cx, show(crate::design::outcome::DISMISS_NAME))),
+                    .on_click(kit::clicked(cx, show("Dismiss this message"))),
                 ),
         )
         .child(kit::button::line([compare.button("g-compare").on_click(
@@ -796,24 +725,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .action(
                         kit::Button::destructive("g-narrow-lose", "Close and discard changes")
                             .on_click(kit::clicked(cx, show("Close and discard changes"))),
-                    ),
-            ),
-        )
-        // A narrow conflict wraps the choices to the text edge.
-        .child(
-            div().w(px(320.0)).child(
-                kit::Message::new(kit::Tone::Warning, "Mira changed on disk.")
-                    .copy_draft("g-narrow-copy", "Mira stays in the village.")
-                    .draft_choices(
-                        ("g-overwrite", crate::design::OVERWRITE_DRAFT),
-                        ("g-reload", crate::design::RELOAD_DRAFT),
-                        kit::outcome::DraftRisk::Write,
-                        kit::on_edit(cx, |root, choice| {
-                            root.gallery_mut().record(match choice {
-                                crate::design::DraftChoice::Keep => crate::design::OVERWRITE_DRAFT,
-                                crate::design::DraftChoice::Discard => crate::design::RELOAD_DRAFT,
-                            });
-                        }),
                     ),
             ),
         )
@@ -1007,8 +918,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     // A footer line's Undo: under its help it starts its line at the text; with no help it
     // follows the words. Each is in a pane of its own, with a button in its body: Ctrl+Z
     // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
-    let ash_pane = undo_pane(gallery, "Ash", px(320.0), "Undo remove Ash", cx);
-    let rook_pane = undo_pane(gallery, "Rook", px(420.0), "Undo remove Rook", cx);
+    let ash_pane = undo_pane("Ash", px(320.0), "Undo remove Ash", cx);
+    let rook_pane = undo_pane("Rook", px(420.0), "Undo remove Rook", cx);
     let submit = |root: &mut V| {
         let gallery = root.gallery_mut();
         gallery.receipt = Some(kit::field::roll_label(&gallery.roll, "Roll").into());

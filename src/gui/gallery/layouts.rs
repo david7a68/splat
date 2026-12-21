@@ -1,6 +1,6 @@
 //! Working layouts, built with the same templates as the campaign pages.
 use super::{Gallery, Host, Sample, icons, kit, theme};
-use crate::design::save_row::{DraftOrigin, DraftState, Primary};
+use crate::design::Save;
 use crate::matching::choices::ChoiceList;
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Pixels, RenderOnce, Styled,
@@ -110,12 +110,8 @@ impl Samples {
         }
     }
 
-    fn state(&self) -> DraftState<'static> {
-        DraftState::new(
-            DraftOrigin::Saved,
-            (self.saved != self.draft).into(),
-            Primary::Draft,
-        )
+    fn state(&self) -> Save<'static> {
+        Save { changed: self.saved != self.draft, ..Default::default() }
     }
 
     pub(super) fn save(&mut self) {
@@ -363,12 +359,7 @@ pub(super) fn settings<V: Host>(
 ) -> AnyElement {
     let sample = &gallery.layouts;
     let draft = &sample.draft;
-    let save = kit::SaveRow::new(
-        crate::SettingsForm::RunSettings,
-        "Save sample",
-        &sample.state(),
-    )
-    .key(true)
+    let save = kit::SaveBar::new("run-settings", "Save sample", &sample.state())
     .on_save(kit::clicked(cx, |root| root.gallery_mut().layouts.save()))
     .on_discard(kit::clicked(cx, |root| {
         root.gallery_mut().layouts.discard()

@@ -1,13 +1,3 @@
-//! A caret section (`design::section`, `design::Section`; the quiet one is `QuietSection`): a `Strong` title after a caret that
-//! points right while closed and down while open; the body shows under the title while open.
-//! The caller keeps whether it is open when it gives `on_toggle` (its state, so a reopened page
-//! keeps it); without `on_toggle` the section keeps it under its id, starting at `open`.
-//!
-//! ```ignore
-//! kit::Section::new("cookie-help", "How to get your sign-in cookie", state.cookie_help)
-//!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { root.pages.settings.cookie_help = *open; cx.notify() }))
-//!     .child(kit::body_text("1. Sign in…"))
-//! ```
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{Density, ICON_SLOT, S, Type, TypeExt, XS, colors};
@@ -46,19 +36,12 @@ impl Section {
     }
 
     properties! {
-        /// The title cannot open or close now, with the reason on hover and keyboard focus.
         blocked(reason),
-        /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
-        /// before the title, so the count reads as a status on every page.
         warning,
-        /// Give the title the keyboard and reveal this section. Request for one frame only.
         focus(bool),
     }
 
-    event_handler!(
-        /// The DM opened (`true`) or closed it.
-        on_toggle(&bool)
-    );
+    event_handler!(on_toggle(&bool));
 }
 
 impl ParentElement for Section {

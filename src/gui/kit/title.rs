@@ -1,5 +1,3 @@
-//! The page title and count stay together. Give the actions one natural width, so they
-//! move below the title as a group before any one of them wraps to a further line.
 use crate::design;
 use crate::gui::kit::{self, flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, L, LINE_GAP, S, Type, XS, colors};
@@ -8,15 +6,12 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-/// Convert a control while its leading edge is still known. When the first action
-/// changes, its spacing follows the visible edge of the new control.
 pub struct Action {
     element: AnyElement,
     inset: Pixels,
 }
 
 trait Control: IntoElement {
-    /// The distance from the target's edge to its first visible mark.
     fn inset(&self) -> Pixels {
         px(0.)
     }
@@ -61,7 +56,6 @@ impl<T: Control> From<T> for Action {
     }
 }
 
-/// A page title with optional muted context on its baseline, then its controls.
 pub fn page_header(
     title: impl Into<SharedString>,
     context: Option<SharedString>,
@@ -71,8 +65,6 @@ pub fn page_header(
     page_header_with(title, context, actions)
 }
 
-/// A manual disk read belongs at the end of the page title. Keep the button private
-/// so a form or a menu cannot put the same action somewhere else.
 pub struct Reload(super::Button);
 
 impl Reload {
@@ -104,7 +96,6 @@ pub fn with_reload(
     page_header(title, context, actions)
 }
 
-/// A page whose context has its own treatment, such as a status with an icon.
 pub fn page_header_with(
     title: impl Into<SharedString>,
     context: Option<AnyElement>,
@@ -122,9 +113,6 @@ pub fn page_header_with(
     planned_header(heading, actions, None, 0)
 }
 
-/// The title, auxiliary actions and an action group that changes in place.
-/// The final group stays together (for example, Stop and More). On two lines
-/// the auxiliary actions can share the title's line, down to its minimum.
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderWidths {
     pub heading: Pixels,
@@ -157,8 +145,6 @@ impl HeaderWidths {
         L - first.inset()
     }
 
-    /// Prefer whole groups. When they cannot share the second line, put
-    /// the tools beside the title if the title still shows its number.
     pub fn plan(self, end: Pixels, title_room: Pixels) -> HeaderPlan {
         let placement = design::title_placement(
             self.heading.into(),
@@ -176,9 +162,6 @@ impl HeaderWidths {
     }
 }
 
-/// A title that is itself a control, such as the session picker or title editor.
-/// When the actions belong to the last column, keep them over it even when
-/// they wrap below the heading. A wider group borrows space to its left.
 pub fn planned_header(
     heading: Div,
     actions: Vec<Action>,
@@ -194,9 +177,6 @@ pub fn planned_header(
         row = row.gap_x(gap).child(action_group(actions).when_some(
             last_column,
             |group, (width, needed)| {
-                // Grow into the last column only after the title takes
-                // its natural width. In a narrow column align the end
-                // of the group instead of wrapping the controls early.
                 group.ml_auto().when(width >= needed + gap, |group| {
                     group.flex_grow(1.).max_w(width - gap)
                 })
@@ -215,7 +195,6 @@ pub fn planned_header(
         .child(kit::gap(L))
 }
 
-/// A group that shares the title line when another group needs its own line.
 pub fn action_group(actions: Vec<Action>) -> Div {
     wrapping_row()
         .flex_none()

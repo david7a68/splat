@@ -1,13 +1,3 @@
-//! A fold heading: a list group's heading that folds the group's rows away and opens them again.
-//! A caret before the heading's own words points down while open and right while folded. A press,
-//! Enter or Space toggles it; Left folds and Right opens. The caller keeps whether it is open (the
-//! World list keeps it per campaign in the window) and draws the rows only while it is open.
-//!
-//! ```ignore
-//! kit::FoldHeading::new(("world-fold", at), "NPCs", open)
-//!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { … }))
-//!     .child(kit::text::group_label("NPCs", 3))
-//! ```
 use super::button::element_name;
 use super::target;
 use crate::gui::icons;
@@ -19,13 +9,10 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The same directions for a heading and for an independent toggle button.
 pub fn caret(open: bool) -> &'static str {
     if open { icons::DOWN } else { icons::NEXT }
 }
 
-/// The whole row folds. Put the caret first, before any title, count or warning.
-/// The caller supplies the focus and the action, including any blocked state.
 pub(super) fn header(
     id: ElementId,
     name: SharedString,
@@ -35,7 +22,6 @@ pub(super) fn header(
     row(id, name, open, ICON_SLOT, content)
 }
 
-/// A small heading whose content does not need to line up with a list's icon column.
 pub fn compact_header(
     id: ElementId,
     name: SharedString,
@@ -73,8 +59,6 @@ fn row(
     target(row, element_name(&id))
 }
 
-/// Reserve the same column when a section is empty or its title is being edited.
-/// The words set the height even when the first line is shorter than the target.
 pub(super) fn title(words: AnyElement, toggle: Option<(Pixels, AnyElement)>) -> AnyElement {
     div()
         .relative()
@@ -105,7 +89,6 @@ pub struct FoldHeading {
 }
 
 impl FoldHeading {
-    /// The heading `name` (its accessible name and test target), open or folded.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, open: bool) -> Self {
         Self {
             id: id.into(),
@@ -120,7 +103,6 @@ impl FoldHeading {
         self.open
     }
 
-    /// The tree owns the keyboard and hover fill. Only the arrow brightens here.
     pub(super) fn in_row(self) -> Stateful<Div> {
         super::row_control(row(
             self.id,
@@ -139,7 +121,6 @@ impl FoldHeading {
         })
     }
 
-    /// The DM opened (`true`) or folded the group.
     pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self

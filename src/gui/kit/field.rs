@@ -1,17 +1,3 @@
-//! Text fields and the field block (`design::field`, `labelled_field`, `TextDraft` editors).
-//!
-//! - `TextField`: one line of text. `TextEditor`: several lines that wrap (a note, a description).
-//!   Both wrap gpui-component's input and keep a two-way sync with the caller's `String`: give the
-//!   current value each frame with `value`, and take the DM's edits in `on_change`. When the
-//!   program changes the value (a load, a reset), the field shows the new words; while the DM
-//!   types, the field keeps the caret and the words.
-//! - `field`: a sentence-case muted `Small` caption, the control, help and an error, then `L`
-//!   before the next thing, so help never reads as the next field's.
-//! - `help`: `Small` muted words that wrap at `READER_MEASURE`.
-//!
-//! The field's GPUI state (its input entity, caret, Undo) is kept under its id, so the id says
-//! whose text the field edits: give each object's field its own id (`("note", note_id)`), never a
-//! place in the layout.
 use super::{button::element_name, target};
 use crate::gui::kit::v_flex;
 use crate::gui::theme::TypeFace;
@@ -39,27 +25,18 @@ enum Change {
     Replace(OnReplace),
 }
 
-/// The kept state of one field: its input, the words it last agreed with the caller on, and the
-/// caller's latest change handler.
 pub struct FieldState<S: 'static> {
     pub input: Entity<S>,
     last: SharedString,
     on_change: Option<Change>,
-    /// The caller's handler of focus leaving the field (`TextField::on_blur`).
     on_blur: Option<super::OnAct>,
-    /// The words are Markdown source, styled where they are typed (`TextEditor::markdown_source`).
     markdown: bool,
-    /// Where each section heading of the source ends (its rule goes under that line).
     rules: Rc<Vec<usize>>,
-    /// A link that Ctrl+press found under the pointer (`LinkPress`).
     press: Entity<LinkPress>,
-    /// The field has taken the caller's words once (`follow`).
     shown: bool,
     _changes: Subscription,
 }
 
-/// A field whose words can carry decorations (a text editor's Markdown source); a one-line
-/// field carries none.
 trait Decorate {
     fn decorate(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>)
     where
@@ -105,8 +82,6 @@ macro_rules! field_state {
                         match &this.on_change {
                             Some(Change::Words(change)) => change(&now, window, cx),
                             Some(Change::Replace(replace)) if !replace(&before, &now, cx) => {
-                                // An outside write won. Drop the stale history even when the
-                                // attempted Undo happened to produce the newly loaded value.
                                 this.last = before.clone();
                                 input.update(cx, |input, cx| input.set_value(before, window, cx));
                             }
@@ -127,7 +102,6 @@ macro_rules! field_state {
                 }
             }
 
-            /// Style the words again, when they are Markdown source: once per change of them.
             fn restyle(&mut self, words: &str, cx: &mut Context<Self>) {
                 if !self.markdown {
                     return;
@@ -139,14 +113,6 @@ macro_rules! field_state {
                 });
             }
 
-            /// Take the caller's value: words the program changed replace the field's.
-            ///
-            /// `own`: the change is the field's own edit (a command typed in it took its words
-            /// out, words went in at its caret, the page added words to the open note), so the
-            /// field's Undo history stays and Ctrl+Z goes back through the change. Any other
-            /// change (a load, a reload, another object's words) ends the history, so another
-            /// object's words never come back through Ctrl+Z. A field that has shown no words yet
-            /// takes its first words with no history either way.
             fn follow(
                 &mut self,
                 value: &SharedString,
@@ -181,13 +147,6 @@ macro_rules! field_state {
 field_state!(InputState);
 field_state!(TextareaState);
 
-/// One line of text.
-///
-/// ```ignore
-/// kit::TextField::new(("campaign-name", campaign.id), &self.draft.name)
-///     .placeholder("Campaign name")
-///     .on_change(cx.listener(|root, words: &str, _, cx| root.draft.name = words.to_owned()))
-/// ```
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
@@ -221,16 +180,12 @@ enum Trailing {
         id: ElementId,
         name: &'static str,
         when_empty: bool,
-        /// Lookup's Clear also closes its reader. Escape still belongs to the panel.
         custom: Option<super::OnAct>,
     },
 }
 
-/// The keys of a list under a search field (`TextField::list_keys`).
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
-/// A command on the search words the DM saw. Keep the same field, focus
-/// and typing history as an edit made at its keyboard.
 #[derive(Clone)]
 pub(crate) struct SearchEdit {
     input: Entity<InputState>,
@@ -257,7 +212,6 @@ impl SearchEdit {
     }
 }
 
-/// A physical roll has the same field in encounter checks and due notices.
 pub fn roll(id: impl Into<ElementId>, typed: String, label: &str) -> TextField {
     TextField::new(id, typed)
         .placeholder("Enter a roll")
@@ -265,7 +219,6 @@ pub fn roll(id: impl Into<ElementId>, typed: String, label: &str) -> TextField {
         .width(crate::gui::theme::XXL * 3.0)
 }
 
-/// A filled field must never invite the DM to generate a different result.
 pub fn roll_label(typed: &str, automatic: &str) -> String {
     if typed.trim().is_empty() {
         automatic.to_owned()
@@ -275,13 +228,11 @@ pub fn roll_label(typed: &str, automatic: &str) -> String {
 }
 
 impl TextField {
-    /// A stepper in a minimum-height row. Keep the well's normal text inset.
     pub(super) fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
     }
 
-    /// A named search input, with its change handler bound to the view that owns its words.
     pub fn search_for<V: 'static>(
         id: impl Into<ElementId>,
         words: impl Into<SharedString>,
@@ -347,29 +298,18 @@ impl TextField {
         }
     }
 
-    /// A second search action next to the existing Clear button.
     pub(crate) fn search_tool(mut self, tool: impl IntoElement) -> Self {
         self.search_tool = Some(tool.into_any_element());
         self
     }
 
-    event_handler!(
-        /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
-        /// field's own. While an input method composes, every key is the field's: Enter commits
-        /// the words and picks nothing. The handler stops only the keys it takes.
-        list_keys(&gpui::KeyDownEvent)
-    );
+    event_handler!(list_keys(&gpui::KeyDownEvent));
 
     properties! {
-        /// A search field: the magnifier in muted at its left, then the words.
         search,
-        /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
-        /// total) shows its whole placeholder and number.
         tight,
     }
 
-    /// Keep a completion or an exact-match link beside the caption. Neither changes
-    /// the input's position while typing. A choice is one undoable text edit.
     pub fn suggestion_field(
         mut self,
         caption: impl Into<SharedString>,
@@ -380,14 +320,11 @@ impl TextField {
         self
     }
 
-    /// A control inside the field's frame, after the words: an editable combo's chevron.
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
         self.trailing = Some(Trailing::Control(trailing.into_any_element()));
         self
     }
 
-    /// Keep Browse beside a folder field. The field gives way first on a narrow form.
-    /// The caller configures the button and decides what to do with a picked path.
     pub fn with_browse(
         self,
         id: impl Into<ElementId>,
@@ -399,7 +336,6 @@ impl TextField {
             .child(configure(super::Button::quiet(id, "Browse…")))
     }
 
-    /// A list filter clears on Escape or the trailing button. Both leave the caret here.
     pub fn clearable(mut self, id: impl Into<ElementId>, name: &'static str) -> Self {
         self.trailing = Some(Trailing::Clear {
             id: id.into(),
@@ -410,7 +346,6 @@ impl TextField {
         self
     }
 
-    /// For Lookup, which has a distinct Clear command and handles Escape itself.
     pub fn clear_with(
         mut self,
         id: impl Into<ElementId>,
@@ -430,41 +365,32 @@ impl TextField {
         self
     }
 
-    /// Faint words while the field is empty. A new hint preserves typing history.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
     properties! {
-        /// The accessible name, when no `field` caption names it.
         name(text),
-        /// Dots in place of the words (a password, a sign-in cookie).
         masked,
-        /// Shown, not editable.
         disabled(bool),
     }
 
-    /// A fixed width (default: its parent's).
     pub fn width(mut self, width: gpui::Pixels) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// Read the validation message drawn beside a numeric well.
     pub(super) fn warning(mut self, warning: Option<SharedString>) -> Self {
         self.warning = warning;
         self
     }
 
-    /// The DM's edit: the field's whole words after it.
     pub fn on_change(mut self, change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Change::Words(Rc::new(change)));
         self
     }
 
-    /// Give the owner the actual words replaced by each edit, even between draws. An owner
-    /// that can load other words returns false for a stale change, including Undo.
     pub fn on_replace<V: 'static>(
         mut self,
         cx: &Context<V>,
@@ -482,28 +408,14 @@ impl TextField {
         self
     }
 
-    event_handler!(
-        /// Enter in the field (a form's Create).
-        on_enter()
-    );
+    event_handler!(on_enter());
 
-    event_handler!(
-        /// Escape in the field (an amount that ends unused, a picker's Cancel). The press stops here:
-        /// the window's Escape (close a panel) does not also run.
-        on_escape()
-    );
+    event_handler!(on_escape());
 
-    event_handler!(
-        /// Focus left the field (a length that the event takes when the DM moves on).
-        /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
-        /// drawn).
-        on_focused()
-    );
+    event_handler!(on_focused());
 
     event_handler!(on_blur());
 
-    /// Take the keyboard in this frame, the caret after the words (a field that opens for
-    /// typing). Give `true` for one frame; the caller keeps the request.
     pub fn focus(mut self, focus: bool) -> Self {
         if focus {
             self.focus = Some(FocusAt::End);
@@ -511,15 +423,11 @@ impl TextField {
         self
     }
 
-    /// The words' type (`Body` by default): `Heading` for a name that heads its editor, with the
-    /// field one `Scan` control high.
     pub fn text_type(mut self, ty: Type) -> Self {
         self.text_type = Some(ty);
         self
     }
 
-    /// Take the keyboard in this frame with all the words selected, so typing replaces them (a
-    /// rename that a press opened, `design::focus_and_select`). Give `true` for one frame.
     pub fn focus_selected(mut self, focus: bool) -> Self {
         if focus {
             self.focus = Some(FocusAt::All);
@@ -528,16 +436,12 @@ impl TextField {
     }
 }
 
-/// Where a field that takes the keyboard puts its caret.
 #[derive(Clone, Copy)]
 enum FocusAt {
-    /// After the words.
     End,
-    /// Around all the words.
     All,
 }
 
-/// A nonempty local filter owns Escape before its containing picker, panel or dialog.
 pub(crate) fn clears_on_escape(window: &Window) -> bool {
     window
         .context_stack()
@@ -586,8 +490,6 @@ impl RenderOnce for TextField {
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
         let ty = self.text_type.unwrap_or(Type::Body);
-        // gpui-component sets a smaller size and padding of its own; the field's words and
-        // placeholder are the field's type, and their inset is the frame's.
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
@@ -601,8 +503,6 @@ impl RenderOnce for TextField {
             element = element.mask_toggle();
         }
         let enter = self.on_enter.clone();
-        // One line, one control high (the button beside it is too); the words start where a
-        // drop-down's do, `S` in, or `XS` in a narrow field.
         let inset = if self.tight { XS } else { S };
         let height = if self.compact {
             crate::gui::theme::MIN_TARGET
@@ -675,8 +575,6 @@ impl RenderOnce for TextField {
             Some(Trailing::Control(control)) => Some(control),
             None => None,
         };
-        // Measure just the words. With a trailing control, the inner wrapper
-        // excludes both it and the magnifier, even while Clear is hidden.
         #[cfg(test)]
         if trailing.is_none() {
             let inset = HAIRLINE_WIDTH + inset;
@@ -697,8 +595,6 @@ impl RenderOnce for TextField {
         frame = frame
             .children(self.search_tool)
             .child(caret_mark(input_caret(input.clone())));
-        // A search field is where Ctrl+F puts the keyboard in its part of the window
-        // (`find::fallback`).
         if self.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 input.clone(),
@@ -807,7 +703,6 @@ impl RenderOnce for TextField {
     }
 }
 
-/// Several lines that wrap: a note, a description, a template.
 #[derive(IntoElement)]
 pub struct TextEditor {
     id: ElementId,
@@ -829,20 +724,13 @@ pub struct TextEditor {
     indent: bool,
 }
 
-/// What Ctrl+click on a link in a text editor does (`TextEditor::follow_links`).
 #[derive(Clone, Default)]
 pub(super) struct Links {
-    /// The file of the note being edited, which its links resolve from.
     pub(super) from: Option<crate::lookup::NoteFile>,
-    /// The caller's own way to open a note link; else the Reader's (Lookup opens it).
     pub(super) on_note: Option<OnChange>,
-    /// The caller's acts under a roll table, in a note's drawn words (`Markdown::on_table`).
     pub(super) on_table: Option<super::markdown::OnTable>,
 }
 
-/// A link that Ctrl+press found under the pointer in a Markdown source field, followed if the
-/// release is a click there. The words changing, focus leaving, and the pointer moving past
-/// `CLICK_SLOP` or out of the field drop it (`press_watch`).
 #[derive(Default)]
 pub(super) struct LinkPress(
     Option<(
@@ -858,9 +746,6 @@ impl LinkPress {
     }
 }
 
-/// A text editor's state that the caller keeps (`TextEditor::handle`), so the caller can read and
-/// place the caret and insert words: a note the program writes into at the caret. Keep one per
-/// thing it edits, and drop it when that thing goes away.
 #[derive(Clone)]
 pub struct EditorHandle(Entity<FieldState<TextareaState>>, Entity<TextareaState>);
 
@@ -872,39 +757,30 @@ impl EditorHandle {
         Self(state, input)
     }
 
-    /// The caret, as a byte offset into the words. It can be read from the change handler.
     pub fn caret(&self, cx: &App) -> usize {
         self.1.read(cx).cursor()
     }
 
-    /// Put the caret at byte offset `at` (clipped to a character boundary).
     pub fn set_caret(&self, at: usize, cx: &mut App) {
         self.1
             .update(cx, |input, cx| input.set_selected_range(at..at, cx));
     }
 
-    /// Select the bytes `range` (clipped to character boundaries): a value the DM types over.
     pub fn select(&self, range: std::ops::Range<usize>, cx: &mut App) {
         self.1
             .update(cx, |input, cx| input.set_selected_range(range, cx));
     }
 
-    /// The selected bytes (empty at the caret), for a test of where a page put the caret.
     #[cfg(test)]
     pub fn selection(&self, cx: &App) -> std::ops::Range<usize> {
         self.1.read(cx).selected_range()
     }
 
-    /// The selected bytes (empty at the caret), and whether the caret is at the range's start:
-    /// a page that replaces the words keeps them with it (`select_with_direction` after
-    /// `show_words`).
     pub fn selected(&self, cx: &App) -> (std::ops::Range<usize>, bool) {
         let input = self.1.read(cx);
         (input.selected_range(), input.is_selection_reversed())
     }
 
-    /// Select the bytes `range`, the caret at its start when `reversed` (clipped to character
-    /// boundaries).
     pub fn select_with_direction(
         &self,
         range: std::ops::Range<usize>,
@@ -916,13 +792,10 @@ impl EditorHandle {
         });
     }
 
-    /// The words the field shows now, as it last took or sent them.
     pub fn shown_words(&self, cx: &App) -> SharedString {
         self.0.read(cx).last.clone()
     }
 
-    /// Start or go on with an input method's composition at the caret: `text` is marked, not
-    /// yet committed (tests).
     #[cfg(test)]
     pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
@@ -931,7 +804,6 @@ impl EditorHandle {
         });
     }
 
-    /// Commit the composition as `text` (tests).
     #[cfg(test)]
     pub fn commit(&self, text: &str, window: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
@@ -940,51 +812,35 @@ impl EditorHandle {
         });
     }
 
-    /// The text area (tests).
     #[cfg(test)]
     pub(crate) fn input(&self) -> Entity<TextareaState> {
         self.1.clone()
     }
 
-    /// Where the character at byte `at` was last drawn, in window coordinates (its line's
-    /// height, no width): a place to open a menu at (the note's `/` menu). `None` while that
-    /// line is not drawn.
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.1.read(cx).range_to_bounds(&(at..at))
     }
 
-    /// Where the caret was last drawn, in window coordinates.
     pub fn caret_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.bounds_at(self.caret(cx), cx)
     }
 
-    /// Whether it has the keyboard.
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
         self.1.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// Give it the keyboard, its caret drawn at once. (`window.focus` alone does not start
-    /// gpui-base's caret, so a field the program focused showed none until a key or a press.)
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.1.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// The words it shows now.
     pub fn words(&self, cx: &App) -> SharedString {
         self.1.read(cx).value()
     }
 
-    /// Show `words` now, before the editor draws again, so a caret placed next lands in the new
-    /// words. They are the field's own edit (a command's result, words put in at the caret, the
-    /// page's words added to the open note): the DM's Undo history stays under them, and Ctrl+Z
-    /// takes the change back. For words from elsewhere (a reload, another note), use
-    /// `show_other_words`.
     pub fn show_words(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         self.show(words.into(), true, window, cx);
     }
 
-    /// Show words that did not come from the field's own edit (a reload of an outside edit, a
-    /// discard): its Undo history ends there.
     pub fn show_other_words(
         &self,
         words: impl Into<SharedString>,
@@ -1025,26 +881,17 @@ impl TextEditor {
         }
     }
 
-    /// A form value that may wrap. Two rows keep nearby actions still for most edits.
-    /// Plain Enter submits the form. Longer values grow up to four rows, then scroll.
     pub(crate) fn wrapped_line(mut self, enter: super::OnAct) -> Self {
         self.rows = 2;
         self.wrapped_line = Some(enter);
         self
     }
 
-    /// Tab and Shift+Tab indent and outdent the line, for words where a tab is part of the text.
-    /// Escape, then Tab or Shift+Tab, still moves the keyboard on (`tab_keys`). Without it, Tab and
-    /// Shift+Tab move the keyboard, as in every other field.
     pub fn indent(mut self, indent: bool) -> Self {
         self.indent = indent;
         self
     }
 
-    /// With Ctrl held (Cmd on a Mac), a click on a link in the words follows it: a note link opens
-    /// in Lookup, a web link in the browser. A link that names nothing in the campaign and a dice
-    /// link do nothing (rolls are made in a reader). A plain press only places the caret. `from` is
-    /// the note being edited.
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
         self.links = Some(Links {
@@ -1055,8 +902,6 @@ impl TextEditor {
         self
     }
 
-    /// As `follow_links`, with the caller's own way to open a note link (a session note opens an
-    /// event in the Timeline). It gets the note the link names.
     pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         let from = self.links.take().and_then(|links| links.from);
         self.links = Some(Links {
@@ -1067,43 +912,31 @@ impl TextEditor {
         self
     }
 
-    /// The words can be read, selected and copied, but not changed (a built-in entry's source).
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
     }
 
-    /// The value's change since the last frame, if any, is the field's own edit (the owner's
-    /// own write into the words the DM may be typing: a recording's summary, a plan's link), so
-    /// the DM's Undo history stays under it (`docs/design-system.md`, text fields). Without it a
-    /// changed value ends the history.
     pub fn own_write(mut self, own: bool) -> Self {
         self.own_write = own;
         self
     }
 
-    /// The words are Markdown source (a note): styled where they are typed, as the Reader sets
-    /// them, with a rule under each section heading (`kit::markdown_source`). Every character
-    /// stays, markup included. Its words are `Prose` (the body serif at reading size, with
-    /// italics) unless `text_type` says otherwise.
     pub fn markdown_source(mut self) -> Self {
         self.markdown = true;
         self
     }
 
-    /// Use the caller's state (`EditorHandle`) in place of one kept under the id.
     pub fn handle(mut self, handle: &EditorHandle) -> Self {
         self.handle = Some(handle.clone());
         self
     }
 
-    /// The words' type (default `Body`; `Mono` with `mono`; `Prose` with `markdown_source`).
     pub fn text_type(mut self, ty: Type) -> Self {
         self.ty = Some(ty);
         self
     }
 
-    /// Take the keyboard in this frame. Give it once, not every frame.
     pub fn focus(mut self, focus: bool) -> Self {
         self.focus = focus;
         self
@@ -1116,11 +949,8 @@ impl TextEditor {
 
     properties! {
         name(text),
-        /// Its height in rows when it does not fill its parent (default 4).
         rows(usize),
-        /// Source text in `Type::Mono` (a Markdown source, a template).
         mono,
-        /// As tall as its parent (a document editor).
         fill,
     }
 
@@ -1179,8 +1009,6 @@ impl RenderOnce for TextEditor {
             .items_start()
             .w_full()
             .child({
-                // With only a minimum height, an EditorHandle's input receives presses
-                // on the first row alone. Size the input for every row and both insets.
                 let area = Textarea::new(&input)
                     .appearance(false)
                     .readonly(self.read_only)
@@ -1193,16 +1021,12 @@ impl RenderOnce for TextEditor {
                     area.h(ty.line_px() * self.rows as f32
                         + gpui_component::Size::default().input_py() * 2.0)
                 };
-                // gpui-component sets its own small size and line; the editor's type replaces
-                // them always.
                 area.font(ty.font())
                     .text_size(ty.size_px())
                     .line_height(ty.line_px())
             });
         frame = frame.child(caret_mark(area_caret(input.clone())));
         if self.fill {
-            // A filled editor scrolls within the height its parent gave it.
-            // A row minimum here would paint over the next control in a short pane.
             frame = frame.h_full().min_h_0();
         }
         if let Some(enter) = self.wrapped_line {
@@ -1248,21 +1072,12 @@ impl RenderOnce for TextEditor {
     }
 }
 
-/// How far a press may move and still be a click on a link.
 const CLICK_SLOP: gpui::Pixels = gpui::px(3.0);
 
-/// Whether the pointer at `now` is past `CLICK_SLOP` from the press at `at`: the one allowance
-/// of a click, a link's in the source and the note editor's alike.
 pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
-/// Tab and Shift+Tab in a text editor move the keyboard to the next and the last control, so
-/// the keyboard is never caught in a field of several lines. With `indent`, they indent and
-/// outdent; in Markdown source (`nests`), in a list item they nest the item or move it out
-/// (`markdown_source::tab`). Then Escape, then Tab or Shift+Tab, moves the keyboard on: while
-/// the selection and the words are still those Escape found. They are gpui-base's indent
-/// actions, taken here before the text area acts on them.
 fn tab_keys(
     frame: Div,
     id: &ElementId,
@@ -1310,13 +1125,8 @@ fn tab_keys(
         })
 }
 
-/// The way out of a field whose Tab is its own (`tab_keys`): the field's Escape arms it, every
-/// keystroke in the window disarms it before it is dispatched, so the next Tab or Shift+Tab
-/// after Escape, and only that one, moves the keyboard on.
 struct TabOut {
-    /// Whether the window's last keystroke was the field's Escape.
     armed: bool,
-    /// Whether the keystroke before the one being dispatched was the field's Escape.
     after: bool,
     _keystrokes: gpui::Subscription,
 }
@@ -1341,11 +1151,6 @@ impl TabOut {
     }
 }
 
-/// Ctrl+click on a link in the Markdown source of `input`, inside `frame`: a completed click with
-/// Ctrl (Cmd) held follows the link. The press finds the link; the release follows it only if the
-/// pointer never went past `CLICK_SLOP` from the press nor left the field (`press_watch` sees every
-/// move in the window). The click limit is a distance, not a change of character: a press that
-/// moves 1 px over a letter's edge is still a click. A text editor's and the note editor's.
 pub(super) fn follow_links_in(
     frame: Div,
     input: &Entity<TextareaState>,
@@ -1381,9 +1186,6 @@ pub(super) fn follow_links_in(
         })
 }
 
-/// The link a press follows at its release (`follow_links_in`): a press with Ctrl (Cmd) on a
-/// link's characters. Shift and Alt with the key are the input's own selection gestures (extend;
-/// add a caret, or a block selection): they never follow a link.
 pub(super) fn link_press(
     input: &Entity<TextareaState>,
     whole: &LinkAt,
@@ -1397,10 +1199,6 @@ pub(super) fn link_press(
         .flatten()
 }
 
-/// Watches the whole window while a Ctrl+press on a link is held (an element's own move and
-/// release handlers see only the pointer over it): a move past `CLICK_SLOP`, a move out of the
-/// editor, the pointer leaving the window and a release outside the editor each drop the press, so
-/// a drag out and back opens nothing.
 fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     super::on_paint(move |bounds, window, _| {
         let moves = state.clone();
@@ -1413,8 +1211,6 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
                 moves.update(cx, LinkPress::drop);
             }
         });
-        // The pointer left the window: the input ends its own drag there, and a return to the
-        // press point must not pass for a click.
         let exits = state.clone();
         window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
             if phase.capture() && exits.read(cx).0.is_some() {
@@ -1430,11 +1226,9 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     })
 }
 
-/// Resolve a displayed byte in the enclosing note.
 pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
 pub(super) type RepairLink = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// Ctrl+Enter and Ctrl+click must agree which editor links need a choice.
 pub(super) fn missing_link(target: &super::markdown::LinkTarget, links: &Links, cx: &App) -> bool {
     use super::markdown::LinkTarget;
     match target {
@@ -1449,7 +1243,6 @@ pub(super) fn missing_link(target: &super::markdown::LinkTarget, links: &Links, 
     }
 }
 
-/// In a plain field the input already holds the whole document.
 fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::NoteFile>) -> LinkAt {
     let input = input.clone();
     Rc::new(move |byte, cx| {
@@ -1457,7 +1250,6 @@ fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::Note
     })
 }
 
-/// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
     whole: &LinkAt,
@@ -1469,7 +1261,6 @@ fn link_at_point(
     Some((byte, whole(byte, cx)?))
 }
 
-/// The displayed byte under the pointer, for Ctrl+click and a link's context menu.
 pub(super) fn character_at_point(
     input: &Entity<TextareaState>,
     position: gpui::Point<gpui::Pixels>,
@@ -1488,17 +1279,12 @@ pub(super) fn character_at_point(
         units += letter.len_utf16();
         here.then_some(byte)
     })?;
-    // GPUI gives the first character for a press in the blank indent of a wrapped row.
-    // Its drawn start includes that indent, so only presses from there on can follow it.
     if position.x < input.read(cx).range_to_bounds(&(byte..byte))?.left() {
         return None;
     }
     Some(byte)
 }
 
-/// Follow a link after the caller has handled a missing target. A note link opens the caller's
-/// way or in Lookup. A web link opens the browser. A dice link and anything else do nothing: the
-/// source is not where rolls are made, and a roll there would land in another reader's result.
 pub(super) fn follow_link(
     target: super::markdown::LinkTarget,
     links: &Links,
@@ -1529,7 +1315,6 @@ pub(super) fn follow_link(
     }
 }
 
-/// Visible rows of a text area. Find and spelling mark the same wrapped lines.
 pub(super) struct AreaLines {
     pub shown: Range<usize>,
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -1564,8 +1349,6 @@ impl AreaLines {
         })
     }
 
-    /// The input puts a wrap's byte at the start of the next row. Each
-    /// piece of a wrapped mark belongs to the same range.
     pub fn each(
         &self,
         input: &TextareaState,
@@ -1588,12 +1371,6 @@ impl AreaLines {
     }
 }
 
-/// The rule under each section heading of a Markdown source, as the Reader draws it: a hairline
-/// in the rule colour `RULE_GAP` under the heading's last line, across the text. Only headings in
-/// view have a place (`range_to_bounds`), so a frame paints only those.
-///
-/// `below` is the room under the field where a rule may still be drawn: a note's open heading is
-/// one line high, and its rule lies under that line, where the Reader draws it.
 pub(super) fn section_rules(
     input: Entity<TextareaState>,
     rules: Rc<Vec<usize>>,
@@ -1631,13 +1408,9 @@ pub(super) fn section_rules(
     })
 }
 
-/// Where the caret of a text area that has the keyboard was laid out this frame, and the room it
-/// is drawn in. gpui-base paints its caret at this place from this same geometry, after the
-/// layout that the caller's paint follows.
 type CaretAt =
     Rc<dyn Fn(&Window, &App) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>>;
 
-/// The caret of a one-line field (`caret_mark`).
 fn input_caret(input: Entity<InputState>) -> CaretAt {
     Rc::new(move |window, cx| {
         let input = input.read(cx);
@@ -1649,7 +1422,6 @@ fn input_caret(input: Entity<InputState>) -> CaretAt {
     })
 }
 
-/// The caret of a text area: an editor, a note editor (`caret_mark`).
 pub(super) fn area_caret(input: Entity<TextareaState>) -> CaretAt {
     Rc::new(move |window, cx| {
         let input = input.read(cx);
@@ -1661,15 +1433,8 @@ pub(super) fn area_caret(input: Entity<TextareaState>) -> CaretAt {
     })
 }
 
-/// How wide the caret is drawn: a 1 px stroke at the text edge of an empty line is hard to find
-/// from a seat at the table.
 pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
-/// The caret of every field the kit draws (a text field, an editor, the note editor):
-/// `CARET_WIDTH` in the focus colour, steady, over the text area's own 1 px caret at its place.
-/// gpui-base draws its caret 1 px wide and gives no way to change that, so the kit owns the
-/// caret's width here. It shows while the text area has the keyboard and the window is active,
-/// as gpui-base's does, and only inside the text area's room.
 pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
     super::on_paint(move |_, window, cx| {
         if !window.is_window_active() {
@@ -1682,7 +1447,6 @@ pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
     })
 }
 
-/// A drop has a caret even before the editor or its window takes focus.
 pub(super) fn paint_caret(
     at: gpui::Bounds<gpui::Pixels>,
     room: gpui::Bounds<gpui::Pixels>,
@@ -1701,13 +1465,10 @@ pub(super) fn paint_caret(
 
 #[cfg(test)]
 thread_local! {
-    /// The one-line field that last drew with the keyboard (tests: an input method's text).
     static FOCUSED_INPUT: std::cell::RefCell<Option<Entity<InputState>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Start or go on with an input method's composition in the one-line field that has the
-/// keyboard: `text` is marked, not yet committed (tests).
 #[cfg(test)]
 pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
     use gpui::EntityInputHandler as _;
@@ -1719,13 +1480,8 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
     });
 }
 
-/// The key context of every field the kit draws (`frame`), which tells a page's keys that the
-/// keyboard is typing ([`typing`]).
 const TYPING: &str = "SplatTextField";
 
-/// Whether a field that takes typed words has the keyboard (a kit field, or a note editor): then
-/// a typed character is the field's, never a page's key. Every page that gives a plain character
-/// a meaning asks here.
 pub fn typing(window: &Window) -> bool {
     window
         .context_stack()
@@ -1733,9 +1489,6 @@ pub fn typing(window: &Window) -> bool {
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
 }
 
-/// A field in a form has a well and a 3:1 edge. An editor that fills its pane reads
-/// on the host's surface. Both reserve the same inset, so the focus ring never moves
-/// the words or anything under a held pointer.
 pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
     #[cfg(test)]
@@ -1771,8 +1524,6 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
 }
 
 impl TextField {
-    /// A missing value can block work now. Read that warning with the input
-    /// and show it before its help. An ordinary validation error follows help.
     pub fn field(
         mut self,
         caption: impl Into<SharedString>,
@@ -1786,7 +1537,6 @@ impl TextField {
     }
 }
 
-/// A form field: its caption, its control, its help and its error, then `L`.
 pub fn field(
     caption: impl Into<SharedString>,
     help: Option<SharedString>,
@@ -1817,7 +1567,6 @@ fn field_block(
         })
 }
 
-/// Help under a field or a section: `Small` muted words that wrap at `READER_MEASURE`.
 pub fn help(words: impl Into<SharedString>) -> Div {
     super::text::secondary_text(words).max_w(READER_MEASURE)
 }

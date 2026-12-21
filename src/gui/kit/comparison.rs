@@ -1,9 +1,3 @@
-//! Compare aligned text and copy one group of changed lines from either side.
-//! Previous and Next wrap. The selected group owns the count, accent and clipboard actions.
-//!
-//! The alignment (`design::aligned`) is kept under the part's id and made
-//! again only when either text changes; the rows are a measured virtual list, so a long note
-//! costs a frame no more than a short one.
 use super::WithTooltip as _;
 use super::text::{label, text};
 use super::{Button, Copied, IconButton};
@@ -22,8 +16,6 @@ use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The snapshot requested in one editor. A new disk revision ends the comparison.
-/// Typing keeps the snapshot in view without realigning two documents on every key.
 #[derive(Default)]
 pub struct Review(Option<Compared>);
 
@@ -65,7 +57,6 @@ impl Compare {
         Button::quiet(id, words).density(Density::Read)
     }
 
-    /// Leave enough context around a short change without taking half the screen.
     pub fn apply(
         self,
         seen_at: u64,
@@ -98,11 +89,6 @@ impl Compare {
     }
 }
 
-/// The draft and the file now, side by side.
-///
-/// ```ignore
-/// kit::DraftComparison::new(("note-conflict", note.id), &draft, &disk)
-/// ```
 #[derive(IntoElement)]
 pub struct DraftComparison {
     id: ElementId,
@@ -113,8 +99,6 @@ pub struct DraftComparison {
 }
 
 impl DraftComparison {
-    /// `draft` is the DM's words, `disk` the file's now. Its state is kept under `id`: give it
-    /// the identity of what it compares.
     pub fn new(
         id: impl Into<ElementId>,
         draft: impl Into<SharedString>,
@@ -129,19 +113,16 @@ impl DraftComparison {
         }
     }
 
-    /// A domain comparison may recognise alternate spellings of one reference.
     pub fn compare_with(mut self, compare: fn([&str; 2]) -> Aligned) -> Self {
         self.compare = compare;
         self
     }
 
-    /// Markdown source in `Mono` (a repair, an entry's source), not the note's prose.
     pub fn source(mut self) -> Self {
         self.source = true;
         self
     }
 
-    /// The two columns' headings (default `Your draft`, `In the file now`).
     pub fn headings(
         mut self,
         draft: impl Into<SharedString>,
@@ -152,19 +133,15 @@ impl DraftComparison {
     }
 }
 
-/// What the part keeps between frames.
 struct Kept {
     compare: fn([&str; 2]) -> Aligned,
-    /// The texts the alignment was made for.
     texts: [SharedString; 2],
     aligned: Rc<Aligned>,
     list: ListState,
-    /// The change shown (a row), and whether the list still has to scroll to it.
     current: Option<usize>,
     summary: SharedString,
     copied: Option<Copied<(usize, usize)>>,
     scroll: bool,
-    /// The list's room in the last frame: a new room shows the change again.
     room: Option<gpui::Size<Pixels>>,
 }
 
@@ -193,7 +170,6 @@ impl Kept {
     }
 }
 
-/// Navigation uses the same group boundaries as the counter and the copy buttons.
 fn next_change(groups: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
     let at = groups.binary_search(&current?).ok()?;
     let step = if back { groups.len() - 1 } else { 1 };
@@ -209,8 +185,6 @@ fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
         .join("\n")
 }
 
-/// The count, and the heading the change is under (the last `#` line of the draft's side at or
-/// above it), in one sentence.
 fn summary(aligned: &Aligned, current: Option<usize>) -> String {
     aligned.summary_at(current.unwrap_or(0))
 }
@@ -238,8 +212,6 @@ impl RenderOnce for DraftComparison {
                 kept.summary.clone(),
             )
         };
-        // Target the change itself. A single preceding paragraph can wrap past
-        // the viewport. At the end GPUI fills spare space with earlier rows.
         let ty = if self.source { Type::Mono } else { Type::Prose };
         let room = list.viewport_bounds().size;
         state.update(cx, |kept, _| {
@@ -336,8 +308,6 @@ impl RenderOnce for DraftComparison {
         );
         v_flex()
             .size_full()
-            // Keep matching prose lines close enough to compare. Each side
-            // gets one reading width plus its cell padding. Source uses the pane.
             .when(!self.source, |view| {
                 let column = READER_MEASURE + M + XS;
                 view.max_w(column * 2.0 + S + SCROLL_BAR_WIDTH)
@@ -349,8 +319,6 @@ impl RenderOnce for DraftComparison {
     }
 }
 
-/// One aligned row: the two sides, each on the selection fill with an accent edge when they
-/// differ, a missing line hatched.
 fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::AnyElement {
     let c = colors();
     let row = &aligned.rows[at];
@@ -391,7 +359,6 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
         .into_any_element()
 }
 
-/// A missing line's hatch: rule-coloured diagonals `S` apart across the cell.
 fn hatch() -> impl IntoElement {
     super::on_paint(|bounds: Bounds<Pixels>, window, _| {
         let height = bounds.size.height;

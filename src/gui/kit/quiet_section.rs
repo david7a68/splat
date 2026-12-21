@@ -1,9 +1,3 @@
-//! A quiet section (`design::quiet_section`): a caret and `Small` muted words that open or close
-//! the section's content under them. It keeps its own open state under its id and starts
-//! closed. Use it for what most readers skip: Technical
-//! details, File and source, a form that waits (`New location…`). A caller that keeps the
-//! open state itself (to build a costly body only while open, or to remember it per record)
-//! gives `.open(bool)` and `.on_toggle(f)`.
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{S, XS, colors};
 use gpui::{
@@ -11,7 +5,6 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, prelude::*,
 };
 
-/// `QuietSection::new(("tech", id), "Technical details").child(…)`.
 #[derive(IntoElement)]
 pub struct QuietSection {
     id: ElementId,
@@ -24,7 +17,6 @@ pub struct QuietSection {
 
 type OnToggle = std::rc::Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// Content made only while the section is open (`children_when_open`).
 type Later = Box<dyn FnOnce(&mut Window, &mut App) -> Vec<AnyElement>>;
 
 impl QuietSection {
@@ -39,20 +31,13 @@ impl QuietSection {
         }
     }
 
-    /// The caller keeps whether it is open: it shows `open`, and a press gives the new state to
-    /// `on_toggle` (give both).
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
     }
 
-    event_handler!(
-        /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
-        on_toggle(&bool)
-    );
+    event_handler!(on_toggle(&bool));
 
-    /// Content that `make` makes only while the section is open, after its children: a closed
-    /// section of many rows costs its frame nothing for them.
     pub fn children_when_open(
         mut self,
         make: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement> + 'static,
@@ -61,7 +46,6 @@ impl QuietSection {
         self
     }
 
-    /// Start open (a short list), until the DM closes it.
     pub fn default_open(mut self, open: bool) -> Self {
         self.open = open;
         self

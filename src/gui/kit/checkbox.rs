@@ -1,6 +1,3 @@
-//! A checkbox (a yes-or-no setting with words: `Remember my D&D Beyond sign-in on this computer`)
-//! and a switch (a setting that acts at once, such as Combat sync). The whole line is the target,
-//! at least 24 px high.
 use super::{OnClick, button::element_name, target};
 use crate::gui::icons::phosphor;
 use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
@@ -9,8 +6,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-/// `Checkbox::new("remember", "Remember my sign-in", checked).on_click(...)`; the handler flips
-/// the caller's value.
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
@@ -43,27 +38,20 @@ impl Checkbox {
         }
     }
 
-    /// Keep the count visible in a single-line list. Only the value can shrink.
     pub(super) fn counted(mut self, count: usize, row_width: gpui::Pixels) -> Self {
         self.count = Some((count, row_width));
         self
     }
 
-    /// As on a button, a jump can give this box the keyboard and show its ring.
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
     }
 
     properties! {
-        /// Disabled with a reason on hover and keyboard focus.
         blocked(reason),
-        /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
-        /// whose words are `Underdark (12)`); the harness finds it by this name too.
         name(text),
-        /// The choice and what pressing it will do, on hover and keyboard focus.
         hint(text),
-        /// Partly chosen (an indeterminate box): a dash in place of the check.
         mixed(bool),
     }
 
@@ -111,7 +99,6 @@ impl RenderOnce for Checkbox {
     }
 }
 
-/// A switch: a track with a knob, on or off, then its words.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,

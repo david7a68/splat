@@ -1,12 +1,3 @@
-//! The results of acts in a pane's footer (`design::Acts`) and a draft's save bar
-//! (`design::Save`).
-//!
-//! ```ignore
-//! let shown = root.app.timeline.acts.newest_first();
-//! kit::Pane::form("timeline", &scope).messages(kit::acts(
-//!     "timeline-acts", &scope, shown, cx, |root| &mut root.app.timeline, |book| &mut book.acts,
-//! ))
-//! ```
 use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, Tone};
@@ -18,7 +9,6 @@ use gpui::{
     div,
 };
 
-/// The newest result, then the older ones under one closed section.
 pub fn acts<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -68,8 +58,6 @@ pub fn acts<'a, W: 'static>(
     shown
 }
 
-/// A draft's state word and Discard at the left, its Save at the right, and why Save waits
-/// under them while the draft has changes. The parts' ids are `{id}-save` and `{id}-discard`.
 #[derive(IntoElement)]
 #[must_use = "place it with the fields it saves"]
 pub struct SaveBar {
@@ -102,7 +90,6 @@ impl SaveBar {
         }
     }
 
-    /// Whether Ctrl+S is this form's: one form on screen at a time.
     pub fn key(mut self, owns: bool) -> Self {
         self.key = owns;
         self

@@ -1,14 +1,3 @@
-//! A modal dialog (`design::dialog`, `dialog_actions`), for the brief's modal tasks only (closing
-//! with unsaved work, the copy dialog, a confirm that loses data).
-//!
-//! Its look: a raised layer `XXL` from the window's top, `FORM_WIDTH` wide by default, a dim backdrop
-//! that takes every press, the title in `Section` type, the body, then one action line. The safe
-//! action comes first, then the commit, then `L` and any destructive action.
-//! When it opens, the keyboard goes to its first action that is
-//! not the primary commit, the safe one, so Enter keeps the DM's work (`Keep editing`); with no
-//! such action the frame takes it. Tab and Shift+Tab stay inside it (gpui-component's focus trap,
-//! which the window root's Tab honours); Escape is the safe action (`on_escape`). Draw it as the
-//! last child of the page or the root while it is open; it covers the window wherever it is drawn.
 use crate::gui::theme::{DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -18,18 +7,11 @@ use gpui::{
 use gpui_component::FocusTrapElement;
 use std::rc::Rc;
 
-// The Escape of the dialog drawn in this window's frame, so the root's Escape reaches it wherever
-// the keyboard is (`escape_open_dialog`), is the window's (`kit::layer::Layers::dialog`): each
-// frame starts with none (`kit::layer::begin_frame`).
 
-/// Run the window's open dialog's Escape; true when a dialog took it. The root's Escape calls it
-/// first, after an open menu.
 pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
     let escape = super::layer::get(window, cx).and_then(|layers| layers.dialog.clone());
     match escape {
         Some(escape) => {
-            // After the current update: the handler usually changes the view that is handling
-            // Escape now (the root).
             window.defer(cx, move |window, cx| escape(window, cx));
             true
         }
@@ -37,20 +19,14 @@ pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
     }
 }
 
-/// A full-window layer that is not a `Dialog` (a figure full size, `kit::markdown`) takes the
-/// root's Escape with `escape`, and blocks what a dialog blocks, in the window and the frame it is
-/// drawn in.
 pub fn open_layer(window: &Window, cx: &mut App, escape: super::OnAct) {
     super::layer::of(window, cx).dialog = Some(escape);
 }
 
-/// Whether a kit dialog was drawn in the window's last frame.
 pub fn any_open(window: &Window, cx: &App) -> bool {
     super::layer::get(window, cx).is_some_and(|layers| layers.dialog.is_some())
 }
 
-/// `Dialog::new("unsaved-on-close", "Unsaved changes").child(...).action(keep)
-///     .action(commit).on_escape(...).present(window, cx)`.
 pub struct Dialog {
     id: ElementId,
     title: SharedString,
@@ -78,8 +54,6 @@ impl Dialog {
         }
     }
 
-    /// Choose the foreground action while the page is built. A dialog can be
-    /// opened by a page or by the shell. Only the last (topmost) one owns it.
     pub fn present(self, window: &Window, cx: &mut App) -> AnyElement {
         super::layer::of(window, cx).primary = self
             .choices
@@ -93,40 +67,29 @@ impl Dialog {
         Presented(self).into_any_element()
     }
 
-    /// Give a comparison more space, within the window's insets.
     pub fn wide(mut self, width: gpui::Pixels) -> Self {
         self.width = width;
         self
     }
 
-    /// While a filter changes the results, keep the body the same height
-    /// and anchor the safe action at the start, even when a commit disappears.
     pub(crate) fn stable_review(mut self, height: gpui::Pixels) -> Self {
         self.review_height = Some(height);
         self
     }
 
-    /// A destructive button always follows the safe actions and the commit.
     pub fn action(mut self, action: super::Button) -> Self {
         self.choices.push(action, std::convert::identity);
         self
     }
 
-    /// Give the keyboard to a list or field when the dialog opens.
     pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
         self.initial_focus = Some(focus);
         self
     }
 
-    event_handler!(
-        /// Only a form with an explicit Save can claim Ctrl+S inside the dialog.
-        on_save()
-    );
+    event_handler!(on_save());
 
-    event_handler!(
-        /// What Escape does: the safe action's handler.
-        on_escape()
-    );
+    event_handler!(on_escape());
 }
 
 impl ParentElement for Dialog {
@@ -135,8 +98,6 @@ impl ParentElement for Dialog {
     }
 }
 
-/// The dialog's kept keyboard focus (its frame's, and its safe action's), and whether it has
-/// taken the keyboard yet.
 struct Keyboard {
     focus: FocusHandle,
     safe: FocusHandle,
@@ -193,9 +154,6 @@ impl Dialog {
             .use_keyed_state(body_id.clone(), cx, |_, _| gpui::ScrollHandle::new())
             .read(cx)
             .clone();
-        // Escape reaches the dialog through the root's order only (`escape_open_dialog`), after an
-        // open menu: a listener of its own would also close it on the Escape that closed the
-        // menu.
         super::layer::of(window, cx).dialog = Some(
             self.on_escape
                 .clone()

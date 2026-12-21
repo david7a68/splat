@@ -1,27 +1,3 @@
-//! The card of a link to a campaign or Library object: after the pointer rests on the link, or
-//! the keyboard stays on it, for `WAIT`, a small raised card shows where the link goes
-//! (`lookup::card::Destination`, the value its press opens): the object's name and kind, its
-//! main facts and its first line, or a spell’s full description.
-//!
-//! The card belongs to the link parts: an object link (`kit::Link::object`) and every note link
-//! and bold name the Reader's Markdown draws call [`prepare`], [`hook`] and [`layer`]. No page
-//! draws a card or decides what a link's hover shows.
-//!
-//! The window owns the card (`Owner`, a field of the window's root): its state, its wait, and
-//! what the last frame drew. The card ends when its link is not drawn, when the card could not
-//! be drawn (its link scrolled out of its room), when the window stops being the active one,
-//! when its link's destination changes, when the pointer or the keyboard leaves the link and
-//! its spell card, at an outside press, while a menu is open, and at Escape. Escape is taken only
-//! for a card the last frame drew.
-//!
-//! A spell tile already knows its rules, including any changes for this cast. It supplies
-//! that display directly and keeps its own press, keyboard handling and action hint.
-//!
-//! Cost: a link gives only its destination; nothing is read from the index before the wait
-//! ends, and the card's words are made once per show. The card opens on the kit's layer
-//! (`kit::layer::passive`) from the link's whole box (every line of a wrapped link), so it
-//! covers no part of the link: under it, or above it near the room's bottom, inside its room.
-//! A spell can scroll within that room. The card takes no part in Ctrl+F's find.
 use super::layer;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, RADIUS_LAYER, READER_MEASURE, S, TOOLTIP_WIDTH, Type, XS, colors,
@@ -36,11 +12,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-/// How long the pointer rests on a link, or the keyboard stays on it, before its card shows.
 pub const WAIT: Duration = Duration::from_millis(500);
 
-/// A link resolves once after the wait. A tile keeps the exact spell from its sheet or
-/// creature, even when another source has the same name.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subject {
     Link(Destination),
@@ -51,30 +24,22 @@ pub enum Subject {
     },
 }
 
-/// What brought the card: it ends when that leaves the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
     Pointer,
     Keyboard,
 }
 
-/// The card of one window. One link at a time has it. `under`: the link's boxes the pointer is
-/// on (a wrapped link has one per line); a card the pointer brought ends at the next frame once
-/// it is on none, so the pointer moving from one line of the link to the next keeps it, whether
-/// it leaves the one before it comes to the other or after.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
     #[default]
     Idle,
-    /// The wait runs for this link.
     Waiting {
         link: ElementId,
         cause: Cause,
         to: Subject,
         under: Vec<ElementId>,
     },
-    /// The card shows, with what it says. `checked`: a frame has started since it was made, so
-    /// whether the last frame drew it counts.
     Shown {
         link: ElementId,
         cause: Cause,
@@ -83,8 +48,6 @@ pub enum State {
         under: Vec<ElementId>,
         checked: bool,
     },
-    /// Escape or a press hid it: it stays hidden while the same link keeps the pointer or the
-    /// keyboard.
     Hidden {
         link: ElementId,
         cause: Cause,
@@ -92,32 +55,23 @@ pub enum State {
     },
 }
 
-/// What happens to a window's card.
 #[derive(Debug)]
 pub enum Move {
-    /// The pointer came to the box `at` of the link, or the keyboard came to the link.
     Enter {
         link: ElementId,
         at: ElementId,
         cause: Cause,
         to: Subject,
     },
-    /// The pointer left the box `at` of the link, or the keyboard left the link.
     Leave {
         link: ElementId,
         at: ElementId,
         cause: Cause,
     },
-    /// The wait for `link` ended.
     Waited { link: ElementId },
-    /// The card was made for the waiting link or refreshed for a changed note.
     Made { card: Card },
-    /// Escape: `drawn` when the last frame drew the card.
     Escape { drawn: bool },
-    /// A press of any button, anywhere, or the link was followed.
     Press,
-    /// A frame starts: whether the last frame drew the card's link and the card, and whether
-    /// the window is the active one.
     Frame {
         link_drawn: bool,
         card_drawn: bool,
@@ -125,17 +79,12 @@ pub enum Move {
     },
 }
 
-/// What the caller does after a move.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Nothing,
-    /// Start the wait (and drop any other).
     Wait,
-    /// Make the card of the waiting destination.
     Build,
-    /// The drawn card changed or went: draw again.
     Redraw,
-    /// Escape was taken.
     Taken,
 }
 
@@ -167,7 +116,6 @@ impl State {
         }
     }
 
-    /// The pointer brought the card and is on no box of its link.
     fn left(&self) -> bool {
         match self {
             Self::Idle => false,
@@ -198,7 +146,6 @@ impl State {
         }
     }
 
-    /// The one function for the card's moves.
     pub fn step(&mut self, change: Move) -> Effect {
         let shown = matches!(self, Self::Shown { .. });
         let (next, effect) = match change {
@@ -304,9 +251,6 @@ impl State {
                 Self::Waiting { .. } | Self::Shown { .. } => (self.hidden(), Effect::Nothing),
                 _ => return Effect::Nothing,
             },
-            // A press follows the link (or lands elsewhere): its card stays hidden until the
-            // pointer or the keyboard lets the link go, so it does not come back over the place
-            // the press opened.
             Move::Press => match self {
                 Self::Waiting { .. } | Self::Shown { .. } => (self.hidden(), Effect::Nothing),
                 _ => return Effect::Nothing,
@@ -338,43 +282,29 @@ impl State {
     }
 }
 
-/// The window's card: its state, its wait, and what the frames drew. The window's root keeps it
-/// (`Owner`); it goes with the window.
 #[derive(Default)]
 pub struct Cards {
     state: State,
     wait: Option<Task<()>>,
-    /// Only index-backed cards need to be checked after a content refresh.
     generation: Option<u64>,
-    /// A new scroll for each showing of a spell.
     spell: Option<ScrollHandle>,
-    /// The card's link was drawn (or the pointer came to it) since the frame being drawn began,
-    /// and in the frame before.
     link_now: bool,
     link_last: bool,
-    /// The card was painted in the frame being drawn (between frames: the last frame), and in
-    /// the frame before.
     card_now: bool,
     card_last: bool,
 }
 
-/// The window's card, as its root keeps it.
 pub type Owner = Rc<RefCell<Cards>>;
 
 thread_local! {
-    /// The window being drawn and its card: the root sets it as its frame starts (`begin_frame`),
-    /// so the links it draws find their window's card. A pointer only: the root owns the card.
     static DRAWING: RefCell<Option<(WindowId, Weak<RefCell<Cards>>)>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// How many cards were made (a test reads it: a link that is only drawn, or a wait that has
-    /// not ended, makes none).
     pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The card of the window being drawn.
 fn drawing(window: &Window) -> Option<Owner> {
     let id = window.window_handle().window_id();
     DRAWING.with(|drawing| {
@@ -384,8 +314,6 @@ fn drawing(window: &Window) -> Option<Owner> {
     })
 }
 
-/// The root's frame starts: the card ends if the last frame did not draw its link or the card,
-/// or the window is not the active one; and this window's links find `owner`.
 pub fn begin_frame(owner: &Owner, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     DRAWING.with(|drawing| *drawing.borrow_mut() = Some((id, Rc::downgrade(owner))));
@@ -402,16 +330,12 @@ pub fn begin_frame(owner: &Owner, window: &mut Window, cx: &mut App) {
     moved(owner, change, window, cx);
 }
 
-/// The state of the window's card, for a test.
 #[cfg(test)]
 pub(crate) fn state(owner: &Owner) -> State {
     owner.borrow().state.clone()
 }
 
-/// Move the window's card, and act on what the move asks. Whether Escape was taken.
 fn moved(owner: &Owner, change: Move, window: &mut Window, cx: &mut App) -> bool {
-    // A link can become available under a still pointer when the index arrives
-    // after a right press. Leave the open menu in sole charge of Escape.
     if matches!(change, Move::Enter { .. } | Move::Waited { .. })
         && super::menu::any_open(window, cx)
     {
@@ -470,9 +394,6 @@ fn moved(owner: &Owner, change: Move, window: &mut Window, cx: &mut App) -> bool
     effect == Effect::Taken
 }
 
-/// Resolve a link after the wait, then only when its index changes. A sync can
-/// change the words without changing the destination. Keep the scroll on an
-/// unrelated edit. A tile already supplied its particular cast or sheet spell.
 fn update_card(owner: &Owner, to: &Subject, window: &mut Window, cx: &mut App) {
     let card = match to {
         Subject::Link(to) => {
@@ -506,16 +427,12 @@ fn update_card(owner: &Owner, to: &Subject, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// The root's Escape, first of all (`EscapeOrder`): hide the card the last frame drew and take
-/// the key. A card still waiting is let go and the key goes on.
 pub fn escape(owner: &Owner, window: &mut Window, cx: &mut App) -> bool {
     // Between frames: what the frame drawn last painted.
     let drawn = owner.borrow().card_now;
     moved(owner, Move::Escape { drawn }, window, cx)
 }
 
-/// Let Page Up and Page Down scroll the spell on the focused link. Arrows,
-/// Tab and Enter keep their usual work on the link or its list.
 pub fn page_key(owner: &Owner, key: &gpui::Keystroke, window: &mut Window) -> bool {
     if key.modifiers.modified() || !matches!(key.key.as_str(), "pageup" | "pagedown") {
         return false;
@@ -529,7 +446,6 @@ pub fn page_key(owner: &Owner, key: &gpui::Keystroke, window: &mut Window) -> bo
             .is_some_and(|scroll| super::scroll::key_step(scroll, &key.key, window))
 }
 
-/// Leave a press on a spell's scrollbar to the bar.
 pub fn pressed(owner: &Owner, window: &mut Window, cx: &mut App) {
     if owner
         .borrow()
@@ -542,29 +458,22 @@ pub fn pressed(owner: &Owner, window: &mut Window, cx: &mut App) {
     moved(owner, Move::Press, window, cx);
 }
 
-/// A followed link, from a part that does not hold the card's owner.
 pub fn followed(window: &mut Window, cx: &mut App) {
     if let Some(owner) = drawing(window) {
         moved(&owner, Move::Press, window, cx);
     }
 }
 
-/// What a link draws of its card in this frame (`prepare`), for `hook` and `layer`.
 #[derive(Clone, Default)]
 pub struct Drawn {
     owner: Option<Owner>,
     card: Option<Rc<Card>>,
 }
 
-/// Whether the keyboard is on the link whose tab stop is `focus`: it has the focus, by a key.
 pub fn keyboard_on(focus: &FocusHandle, window: &Window) -> bool {
     focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
-/// A link's side of its card, once per link per frame (in render): the keyboard on the link
-/// (`keyboard`: its focus, `keyboard_on`, or an object row made active by an arrow key) starts
-/// the wait for the card of `to`, and the keyboard gone ends it; a link whose destination
-/// changed starts again.
 pub fn prepare(
     link: &ElementId,
     to: &Subject,
@@ -637,9 +546,6 @@ pub fn prepare(
     }
 }
 
-/// The box `at` of the link `link` (a wrapped link has one per line; a one-box link's box is
-/// the link): the pointer that comes to it starts the wait for the card of `to`; the pointer
-/// that leaves it, for no other box of the link, ends the card at the next frame.
 pub fn hook(
     element: Stateful<gpui::Div>,
     link: ElementId,
@@ -700,9 +606,6 @@ fn pointer_box(
     })
 }
 
-/// The card on the kit's layer, from `over`: the link's whole box in its parent's coordinates
-/// (every line of a wrapped link), or the parent's own box (`None`). Nothing while the link has
-/// no card.
 pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Option<AnyElement> {
     let (owner, card) = (drawn.owner.clone()?, drawn.card.clone()?);
     let base = div().absolute();
@@ -725,9 +628,6 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Opt
     )
 }
 
-/// The card's box: the name in `Strong`, the kind in muted `Small`, each fact on its own line
-/// (`Label: value`) and the first line cut with `…`. A spell's facts wrap above its whole
-/// description. A link with no single destination says so. Report each paint to the window.
 fn card_box(
     card: &Card,
     owner: &Owner,
@@ -802,8 +702,6 @@ fn card_box(
                 scroll,
                 edit(content),
             ));
-        // The card and the small gap to its trigger are one more hover box
-        // of the same link. Moving to the scrollbar keeps the original wait.
         let at = spell_body();
         let hover = div()
             .id(at.clone())

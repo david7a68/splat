@@ -1,60 +1,31 @@
-//! Keys as tables (`docs/design-system.md`, Keys): each row is an action, the keys that do it
-//! and its words. A page's key dispatch finds a pressed key here ([`find`]), or GPUI binds the
-//! row's keys to its action ([`bindings`]); the one Keys panel lists the same rows ([`panel`]).
-//! So a key cannot exist without its row, and a row cannot name a key that does nothing.
-//!
-//! The app's table and each page's tables become [`Section`]s; [`clashes`] refuses one keystroke
-//! in two rows that are live together, which a test runs over every page.
-//!
-//! A pointer chord (`Ctrl+click`) is listed and never found by a key. A table that a part
-//! dispatches itself (a DM screen tile's keys) still names its real chords, so the clash check
-//! sees them.
 use crate::gui::theme::{Type, XS, colors};
 use gpui::{Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, div, px};
 use std::rc::Rc;
 
-/// The keys held with a pointer press, for a row that a click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     Shift,
     Ctrl,
 }
 
-/// One way to do a row's action. Key names are GPUI's (`n`, `enter`, `up`, `space`, `f10`,
-/// `menu`, `,`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chord {
-    /// The key with no modifier.
     Plain(&'static str),
-    /// The key with Shift only.
     Shift(&'static str),
-    /// The key with Ctrl (the platform's command key) only.
     Ctrl(&'static str),
-    /// The key with Ctrl and Shift only.
     CtrlShift(&'static str),
-    /// The key with Alt only.
     Alt(&'static str),
-    /// The key with Ctrl and Alt only.
     CtrlAlt(&'static str),
-    /// A digit 0 to 9 with no modifier.
     Digit,
-    /// Ctrl and a digit 1 to 9.
     CtrlDigit,
-    /// Alt and a digit 1 to 9.
     AltDigit,
-    /// Left, Right, Up or Down with no modifier.
     Arrows,
-    /// Left, Right, Up or Down with Shift only.
     ShiftArrows,
-    /// Left, Right, Up or Down with Ctrl and Alt only.
     CtrlAltArrows,
-    /// A pointer press with these keys held: shown in the panel, never dispatched.
     Click(Held),
-    /// A digit 1 to 9 with no modifier.
     OneToNine,
 }
 
-/// A key as the DM reads it: `N`, `Enter`, `F6`, `PageDown`, `,`.
 fn key_words(key: &str) -> String {
     match key {
         "pagedown" => "PageDown".to_owned(),
@@ -72,7 +43,6 @@ fn key_words(key: &str) -> String {
     }
 }
 
-/// One keystroke, as [`clashes`] compares them: the modifiers and the key, or a pointer press.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stroke {
     ctrl: bool,
@@ -96,7 +66,6 @@ const ARROWS: [&str; 4] = ["left", "right", "up", "down"];
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 impl Chord {
-    /// How the panel names it.
     pub fn words(self) -> String {
         match self {
             Self::Plain(key) => key_words(key),
@@ -117,7 +86,6 @@ impl Chord {
         }
     }
 
-    /// Every keystroke it takes (none for a part's keys).
     fn strokes(self) -> Vec<Stroke> {
         let digits = |from: usize, ctrl: bool, alt: bool| {
             DIGITS[from..]
@@ -149,7 +117,6 @@ impl Chord {
         }
     }
 
-    /// GPUI's words for each keystroke it takes, for a binding (`ctrl-k`, `alt-left`, `f1`).
     fn keystrokes(self) -> Vec<String> {
         self.strokes()
             .into_iter()
@@ -171,8 +138,6 @@ impl Chord {
             .collect()
     }
 
-    /// Whether this key press is this chord. `ctrl` is the platform's command key alone (the
-    /// caller reads it, `Modifiers::secondary`).
     pub fn is(self, key: &str, modifiers: Modifiers, ctrl: bool) -> bool {
         let plain = !modifiers.modified();
         let shift_only =
@@ -202,8 +167,6 @@ impl Chord {
     }
 }
 
-/// For a table with one row per action, declare the two together in panel order.
-/// Tables with several rows for one action use `KeyRow::new` directly.
 macro_rules! actions {
     ($vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,7 +179,6 @@ macro_rules! actions {
 }
 pub(crate) use actions;
 
-/// One row of a key table.
 #[derive(Clone, Copy, Debug)]
 pub struct KeyRow<A: 'static> {
     pub action: A,
@@ -233,7 +195,6 @@ impl<A> KeyRow<A> {
         }
     }
 
-    /// Its keys as the panel lists them: `U or Ctrl+Z`.
     pub fn keys(&self) -> String {
         self.chords
             .iter()
@@ -243,7 +204,6 @@ impl<A> KeyRow<A> {
     }
 }
 
-/// The row a key press does, if any.
 pub fn find<A: Copy>(rows: &[KeyRow<A>], key: &str, modifiers: Modifiers, ctrl: bool) -> Option<A> {
     rows.iter()
         .find(|row| {
@@ -254,12 +214,8 @@ pub fn find<A: Copy>(rows: &[KeyRow<A>], key: &str, modifiers: Modifiers, ctrl: 
         .map(|row| row.action)
 }
 
-/// What GPUI binds for one row: its action, in a key context (`None`: everywhere).
 pub type Bound = (Box<dyn Action>, Option<&'static str>);
 
-/// GPUI's bindings for a table whose rows are GPUI actions: each chord of each row, to each of
-/// `bind(row.action)`. A row that binds nothing is a key that something else takes (a part's,
-/// the run's listener): it binds no key here.
 pub fn bindings<A: Copy>(
     rows: &[KeyRow<A>],
     bind: impl Fn(A) -> Vec<Bound>,
@@ -294,7 +250,6 @@ pub fn bindings<A: Copy>(
     out
 }
 
-/// One line of the Keys panel: the keys, the words, and the chords [`clashes`] compares.
 #[derive(Clone, Debug)]
 pub struct Line {
     keys: String,
@@ -302,24 +257,17 @@ pub struct Line {
     chords: &'static [Chord],
 }
 
-/// A table as the Keys panel shows it, under a heading. `mode` names when its rows act: a page's
-/// mode (the DM screen's Arrange), or a place the keyboard must be (a row of tabs). Rows of two
-/// different modes are never live together. `None`: whenever the page is shown.
 #[derive(Clone, Debug)]
 pub struct Section {
     pub heading: &'static str,
     mode: Option<&'static str>,
-    /// Its rows are a text field's own keys (`in_field`).
     field: bool,
     lines: Vec<Line>,
-    /// One line of words under the rows: when the keys work.
     note: Option<&'static str>,
-    /// The keys whose order its rows say (`orders`).
     orders: &'static [Chord],
 }
 
 impl Section {
-    /// Add a shared shortcut to an existing group with the same context.
     pub(crate) fn push<A>(&mut self, row: &KeyRow<A>) {
         self.lines.push(Line {
             keys: row.keys(),
@@ -328,7 +276,6 @@ impl Section {
         });
     }
 
-    /// A table whose rows act whenever its page (or the app) is shown.
     pub fn new<A>(heading: &'static str, rows: &[KeyRow<A>]) -> Self {
         let mut section = Self {
             heading,
@@ -344,31 +291,22 @@ impl Section {
         section
     }
 
-    /// The app's table: its rows of `chords` are the order of every press of them. Escape:
-    /// an open menu or dialog, then Notes, then Lookup, then the page's own step
-    /// (`SplatRoot::take_escape`). Ctrl+Z: a field's own, else the Undo of the place the
-    /// keyboard is, where a page that claims the key is that place (`kit::undo_key`). A page's
-    /// one row of such a key is its step in that order, so it is no clash with this row; two rows
-    /// of it live together anywhere else are.
     pub fn orders(mut self, chords: &'static [Chord]) -> Self {
         self.orders = chords;
         self
     }
 
-    /// Whether its rows say the order of `stroke` (`orders`).
     fn orders_stroke(&self, stroke: &Stroke) -> bool {
         self.orders
             .iter()
             .any(|chord| chord.strokes().contains(stroke))
     }
 
-    /// One line of words under the rows: when the keys work.
     pub fn note(mut self, words: &'static str) -> Self {
         self.note = Some(words);
         self
     }
 
-    /// A table whose rows act only in the page's `mode`.
     pub fn in_mode<A>(heading: &'static str, mode: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
             mode: Some(mode),
@@ -376,10 +314,6 @@ impl Section {
         }
     }
 
-    /// A text field's own keys (a find bar's Enter and Escape), acting while `field` has the
-    /// keyboard. They are bound in the field's own context, the deepest one there, so the field
-    /// takes their strokes before any page or app row: they meet only other rows of the same
-    /// field, never a page's or the app's.
     pub fn in_field<A>(heading: &'static str, field: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
             mode: Some(field),
@@ -388,7 +322,6 @@ impl Section {
         }
     }
 
-    /// Its lines as the panel shows them: keys, then words.
     pub fn lines(&self) -> impl Iterator<Item = (&str, &'static str)> {
         self.lines
             .iter()
@@ -396,8 +329,6 @@ impl Section {
     }
 }
 
-/// Every keystroke that two rows live together take, as `Ctrl+K: "Open Lookup" and "…"`.
-/// Rows of one section in two modes are never live together.
 pub fn clashes(sections: &[Section]) -> Vec<String> {
     let mut rows: Vec<(&Section, &Line, Stroke)> = Vec::new();
     for section in sections {
@@ -432,8 +363,6 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
     found
 }
 
-/// The Keys panel: each section's heading, then its rows, each row's keys in `Heading` and its
-/// words beside them, in two columns.
 pub fn panel(sections: &[Section]) -> gpui::Div {
     let c = colors();
     super::v_flex()

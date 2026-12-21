@@ -1,5 +1,3 @@
-//! Words on hover. Use a tooltip for a hint that says more than a control's name (its key, what it
-//! opens) or for a blocked control's reason. Never put something the DM needs only there.
 use crate::gui::theme::{
     HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, XS, colors,
 };
@@ -8,7 +6,6 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 
-/// The hover layer's own view.
 pub struct Tip {
     words: SharedString,
     clearance: Option<(Pixels, Pixels)>,
@@ -17,15 +14,11 @@ pub struct Tip {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         tip_box(self.words.clone()).when_some(self.clearance, |tip, (below, above)| {
-            // The line height already pads the words. Fit the hint in the
-            // blank line between paragraphs, including when it flips above.
             div().pt(below).pb(above).child(tip.py_0())
         })
     }
 }
 
-/// The tooltip's box with `words`, for a part that shows the same words while it holds keyboard
-/// focus (GPUI's tooltip shows on hover only).
 pub fn tip_box(words: SharedString) -> gpui::Div {
     let c = colors();
     let tip = div()
@@ -43,8 +36,6 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
-/// Keep a row's hint out of the neighbouring rows. GPUI flips it to the
-/// other side of the trigger if that side has more room.
 pub fn beside(target: Bounds<Pixels>, words: SharedString, cx: &mut App) -> AnyView {
     cx.new(|_| Beside { target, words }).into()
 }
@@ -67,7 +58,6 @@ fn side_box(words: SharedString) -> gpui::Anchored {
         .child(tip_box(words).whitespace_normal())
 }
 
-/// A compact menu reserves room to its right for the focused row's details.
 pub(super) fn beside_focus(words: SharedString) -> gpui::Div {
     div()
         .absolute()
@@ -76,13 +66,10 @@ pub(super) fn beside_focus(words: SharedString) -> gpui::Div {
         .child(gpui::deferred(side_box(words)).with_priority(4))
 }
 
-/// Wrap a hint clear of its whole control or action row, even in a single-line button.
-/// Open above when there is no room below.
 pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {
     anchored_tip(id.into(), words, None)
 }
 
-/// Name the tip itself so a test can check its bounds after placement.
 pub fn anchored_named(
     id: impl Into<gpui::ElementId>,
     words: impl Into<SharedString>,
@@ -101,7 +88,6 @@ fn anchored_tip(id: gpui::ElementId, words: SharedString, name: Option<SharedStr
     })
 }
 
-/// Build a tooltip view of `words` (for `StatefulInteractiveElement::tooltip`).
 pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         cx.new(|_| Tip {
@@ -112,8 +98,6 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     }
 }
 
-/// GPUI places the tip at the pointer and flips it above near the bottom
-/// edge. Keep the line under the pointer clear in either position.
 pub(super) fn line_tip(
     words: SharedString,
     line: Bounds<Pixels>,
@@ -128,12 +112,6 @@ pub(super) fn line_tip(
     }
 }
 
-/// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus
-/// (GPUI's tooltip shows on hover only): `element` takes `focus` (else a handle the kit keeps
-/// under `id`) as a Tab stop with `ring`
-/// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
-/// the box (named `box_name`) beside its visible part. For a control with its own name and a
-/// blocked reason, see `button::action`.
 pub fn on_focus(
     element: gpui::Stateful<gpui::Div>,
     (id, focus): (gpui::ElementId, Option<&gpui::FocusHandle>),
@@ -161,8 +139,6 @@ pub fn on_focus(
         })
 }
 
-/// The focused row of a list shares the list's Tab stop. Give it the same
-/// tooltip as an independent stop without adding another focus handle.
 pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
     let name = name.into();
     super::layer::focus_tip(move |width, _| {
@@ -176,9 +152,7 @@ pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Di
     })
 }
 
-/// `.with_tooltip(words)` on any element with an id.
 pub trait WithTooltip: StatefulInteractiveElement + Sized {
-    /// Show `words` on hover.
     fn with_tooltip(self, words: impl Into<SharedString>) -> Self {
         self.tooltip(tip(words.into()))
     }

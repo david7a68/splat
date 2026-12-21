@@ -1,16 +1,3 @@
-//! Panes and the columns between them (`design::pane`, `design::Column`).
-//!
-//! - `Pane`: one task's column: an optional header that stays, a body that scrolls (with the bar's
-//!   lane kept), and an optional footer under the scroll for the pane's results, reasons and
-//!   notices (`kit::Message`s), so a message never moves the form the DM works in.
-//! - `ListDetail`: one or more lists beside their detail with a splitter between each pair.
-//!   The detail fills the room the lists leave. Every list names its saved width when it is
-//!   added, so the splitter always has a name and keeps the DM's width after a restart. Each
-//!   splitter is a tab stop too: with the keyboard on it, it shows the focus colour, Left and Right
-//!   move it by `L`, and Home gives the column back its default width; so does a double-click on
-//!   it (`reset_column`).
-//!
-//! - `FormLayout`: settings that stack in reading order or share the available width.
 mod forms;
 mod results;
 #[cfg(test)]
