@@ -7866,7 +7866,7 @@ mod tests {
         assert!(
             sessions
                 .notice()
-                .is_some_and(|notice| notice.words.contains("in its place now"))
+                .is_some_and(|notice| notice.words.contains("changed on disk"))
                 && fs::read_to_string(first).unwrap() == before
                 && fs::read(second).unwrap() == b"Occupied",
             "The partial restore reports the blocked file"
@@ -7880,7 +7880,7 @@ mod tests {
                 && !second.exists()
                 && sessions
                     .notice()
-                    .is_some_and(|notice| notice.words.contains("in its place now")
+                    .is_some_and(|notice| notice.words.contains("changed on disk")
                         && notice.words.contains(&super::super::path_name(first)))
                 && sessions.deleted_sessions.get_by(&undo()).is_some(),
             "A byte edit at the restored name stops the retry"
@@ -7916,7 +7916,7 @@ mod tests {
                 .err()
                 .as_deref(),
             Some(
-                "Not saved. No permission to save. Give your user account permission to change the file and its folder."
+                "Splat has no permission to save Copy.md. Give your user account permission to change the file and its folder."
             )
         );
         failing(None);

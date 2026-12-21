@@ -43,14 +43,14 @@ impl Filters {
             return day > 0 && number == day;
         }
         let mut found = false;
-        searched(event, day, &mut |text| {
-            found |= text.to_lowercase().contains(&search)
-        });
+        searched(event, day, &mut |text| found |= text.contains(&search));
         found
     }
 }
 
+/// The words that the search reads, in lower case.
 fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
+    let mut add = |text: &str| add(&text.to_lowercase());
     add(&event.label(day));
     for text in [&event.place, &event.notes, &event.result] {
         add(text);
@@ -498,7 +498,13 @@ mod tests {
         let mut book = Book::default();
         for (kind, title, place, notes, of) in [
             (Kind::Day, "", "", "", 1),
-            (Kind::Travel, "", "Old road", "Rain.\nThe *Toll keeper* waits.", 1),
+            (
+                Kind::Travel,
+                "",
+                "Old road",
+                "Rain.\nThe *Toll keeper* waits.",
+                1,
+            ),
             (Kind::Encounter, "Bridge", "", "", 1),
             (Kind::LongRest, "", "", "", 1),
             (Kind::Day, "Market day", "", "", 3),
@@ -556,10 +562,17 @@ mod tests {
         };
         search(&mut page, "toll gate");
         assert_eq!(*page.view(&book), [5]);
-        assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2, 00:00");
+        assert_eq!(
+            page.header_context(&book),
+            "1 of 6 events · Now: Day 2, 00:00"
+        );
         let gate = book.events()[5].id.clone();
         book.edit_event(&gate, |event| event.title = "Ferry".into());
-        assert_eq!(*page.view(&book), [5], "the open row stays while it changes");
+        assert_eq!(
+            *page.view(&book),
+            [5],
+            "the open row stays while it changes"
+        );
         search(&mut page, "ferry");
         assert_eq!(*page.view(&book), [5]);
         search(&mut page, "toll gate");
@@ -574,7 +587,7 @@ mod tests {
         let mut page = TimelinePage::default();
         let road = book.events()[1].id.clone();
         for (search, target) in [
-            ("toll", Some(DetailReveal::Notes(6))),
+            ("toll", Some(DetailReveal::Notes(11))),
             ("wolf", Some(DetailReveal::Check(0))),
             ("old road", None),
         ] {
@@ -592,7 +605,10 @@ mod tests {
             ("[[Wolf", Some(DetailReveal::Check(0))),
         ] {
             let at = text.find(words).unwrap();
-            assert!(written_text(&book.events()[1], Some(at)).1 == target, "{words}");
+            assert!(
+                written_text(&book.events()[1], Some(at)).1 == target,
+                "{words}"
+            );
         }
     }
 
@@ -615,8 +631,18 @@ mod tests {
         for (at, session, title, detail) in [
             (0, None, "Day 1", ""),
             (1, None, "Travel", late.as_str()),
-            (2, Some("Session 1"), "Bridge", "Day 1 · Encounter · Round 2 · Session 1"),
-            (3, None, "Long rest", &format!("Day 1 · {ok} Full starting HP")),
+            (
+                2,
+                Some("Session 1"),
+                "Bridge",
+                "Day 1 · Fight · Round 2 · Session 1",
+            ),
+            (
+                3,
+                None,
+                "Long rest",
+                &format!("Day 1 · {ok} Full starting HP"),
+            ),
             (4, None, "Day 2: Market day", ""),
             (5, None, "Toll gate", "Day 2 · Major event"),
         ] {

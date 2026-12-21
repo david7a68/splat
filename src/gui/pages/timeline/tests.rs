@@ -5,8 +5,8 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
-use crate::timeline::{Event, Kind, Place, page::Session};
-use gpui::{point, px, size};
+use crate::timeline::{Event, Kind};
+use gpui::{px, size};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -449,7 +449,11 @@ fn event_notes_link_to_events_and_make_notes() {
     let notes = |shell: &mut Shell, id: &str| event(shell, id).notes;
     shell.click(NOTES);
     shell.press("ctrl-z");
-    assert_eq!(notes(&mut shell, &day), "Dawn", "each event has its history");
+    assert_eq!(
+        notes(&mut shell, &day),
+        "Dawn",
+        "each event has its history"
+    );
     assert_eq!(notes(&mut shell, &rest), words);
 
     shell.press("ctrl-end");
@@ -495,7 +499,10 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
         shell.advance_clock(Duration::from_millis(500));
     }
     shell.settle();
-    assert!(on_disk(&path, &day).notes.len() >= 19, "typing never paused");
+    assert!(
+        on_disk(&path, &day).notes.len() >= 19,
+        "typing never paused"
+    );
     shell.type_text(" [[cinder wolf");
     shell.expect_bounds("Link picker", "the notes offer links");
     shell.press("enter");
@@ -517,7 +524,9 @@ fn a_journeys_checks() {
     new_session_on_page(&mut shell, "The Crossing");
     crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
     let journey = events(&mut shell)[1].id.clone();
-    edit(&mut shell, &journey, |event| event.duration = "3 days".into());
+    edit(&mut shell, &journey, |event| {
+        event.duration = "3 days".into()
+    });
     shell.click("Travel");
     let checks = |shell: &mut Shell| {
         let checks = event(shell, &journey).checks;
@@ -531,11 +540,18 @@ fn a_journeys_checks() {
         let table = format!("id:{host}-checks-{journey}-table-button");
         shell.scroll_into_view(&table);
         shell.click_through(&[&table, "On the road"]);
-        assert_eq!(event(&mut shell, &journey).checks_table.as_deref(), Some("road"));
+        assert_eq!(
+            event(&mut shell, &journey).checks_table.as_deref(),
+            Some("road")
+        );
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         shell.click("Roll empty rows (1)");
-        assert_eq!(checks(&mut shell), [Some(48)], "{host}: only Day 3 was empty");
+        assert_eq!(
+            checks(&mut shell),
+            [Some(48)],
+            "{host}: only Day 3 was empty"
+        );
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
         shell.click("Use roll for Day 1");
@@ -563,7 +579,11 @@ fn a_journeys_checks() {
     shell.click("Plan “Bridge Ambush”");
     shell.expect_words("In the plan");
     let note = session_file(&mut shell);
-    let planned = || fs::read_to_string(&note).unwrap().contains("[[Bridge Ambush]]");
+    let planned = || {
+        fs::read_to_string(&note)
+            .unwrap()
+            .contains("[[Bridge Ambush]]")
+    };
     assert!(planned());
 
     shell.replace_in("How long", "1 day");
@@ -619,7 +639,9 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     shell.press("down enter");
     let order = self::ids(&mut shell);
     assert_eq!(order[41], ids[57]);
-    edit(&mut shell, &ids[10], |event| event.notes = "The bell.".into());
+    edit(&mut shell, &ids[10], |event| {
+        event.notes = "The bell.".into()
+    });
     shell.click("Undo move Stop 57");
     assert_eq!(self::ids(&mut shell), ids);
     assert_eq!(event(&mut shell, &ids[10]).notes, "The bell.");
@@ -757,7 +779,12 @@ fn the_timeline_at_each_window_size() {
         },
         |shell| {
             let rest = selected(shell).unwrap();
-            for part in ["Add long rest to Timeline", "Title", "Close details", &row(&rest)] {
+            for part in [
+                "Add long rest to Timeline",
+                "Title",
+                "Close details",
+                &row(&rest),
+            ] {
                 shell.expect_unclipped(part);
             }
             let notes = shell.scroll_into_view(NOTES);

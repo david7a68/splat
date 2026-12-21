@@ -1742,7 +1742,12 @@ mod tests {
             });
             book.save();
             assert_eq!(campaign.read(), STORY);
-            assert!(book.error.as_ref().unwrap().contains("cannot hold the words"));
+            assert!(
+                book.error
+                    .as_ref()
+                    .unwrap()
+                    .contains("cannot hold the words")
+            );
             for _ in 0..2 {
                 restart(&campaign, &mut book, &mut drafts);
                 assert_eq!(get(&book, "t-ferry").notes, notes);
@@ -1754,7 +1759,11 @@ mod tests {
                 event.notes = "Short".into();
             });
             book.save();
-            assert!(book.event_not_saved("t-ferry").unwrap().contains("permission"));
+            assert!(
+                book.event_not_saved("t-ferry")
+                    .unwrap()
+                    .contains("permission")
+            );
             assert_eq!(book.event_not_saved("t-mill"), None);
         });
         book.retry_save();
@@ -1853,7 +1862,10 @@ mod tests {
         let id = book.events[4].id.clone();
         book.save();
         let before = campaign.read();
-        let next = RunFact { round: 4, ..running.clone() };
+        let next = RunFact {
+            round: 4,
+            ..running.clone()
+        };
         book.record_run(&next, session, true);
         book.save();
         assert_eq!(campaign.read(), before.replace("Round 3", "Round 4"));
@@ -1890,7 +1902,10 @@ mod tests {
             book.reload();
             let shape = book.shape();
             assert_eq!(sessions.map(|s| !shape.of_session(s).is_empty()), expected);
-            assert_eq!(sessions.map(|s| !party_state(&book.events, s).fights.is_empty()), expected);
+            assert_eq!(
+                sessions.map(|s| !party_state(&book.events, s).fights.is_empty()),
+                expected
+            );
         };
         book.record_run(&run, sessions[1], false);
         check(&mut book, [true, false, false]);
@@ -1978,7 +1993,12 @@ mod tests {
         let mark = checks::RoadMark::new(&road, &check).unwrap();
         let within = mark.place(&book.events, session).unwrap();
         let running = fact(RunState::Running);
-        book.record_change(Some(&fact(RunState::Setup)), &running, session, Some(&within));
+        book.record_change(
+            Some(&fact(RunState::Setup)),
+            &running,
+            session,
+            Some(&within),
+        );
         book.save();
         assert_eq!(book.events[2].run, Some(running.id));
         let starts = [Some(0), Some(0), Some(DAY), Some(2 * DAY)];
@@ -1988,7 +2008,12 @@ mod tests {
         book.save();
         assert_eq!(campaign.read(), before, "taken back whole");
 
-        book.record_change(Some(&fact(RunState::Setup)), &running, session, Some(&within));
+        book.record_change(
+            Some(&fact(RunState::Setup)),
+            &running,
+            session,
+            Some(&within),
+        );
         book.save();
         campaign.replace("16 · [[Bridge Ambush]] waits.", "17 · Nothing happens.");
         assert!(book.read_if_changed());
@@ -2020,28 +2045,62 @@ mod tests {
         }
         use Kind::{Day, Encounter, LongRest, ShortRest, Travel};
         for (events, days, now) in [
-            (vec![(Travel, "1 day"), (Day, ""), (Travel, "1 day"), (Day, "")], vec![0, 1, 1, 3], 2 * DAY),
-            (vec![(Day, ""), (LongRest, ""), (Day, "")], vec![1, 1, 2], DAY),
-            (vec![(Day, ""), (Travel, "1439 minutes"), (ShortRest, "")], vec![1, 1, 1], DAY + 59),
-            (vec![(Day, ""), (LongRest, "2 hours"), (Encounter, "")], vec![1, 1, 1], 120),
+            (
+                vec![(Travel, "1 day"), (Day, ""), (Travel, "1 day"), (Day, "")],
+                vec![0, 1, 1, 3],
+                2 * DAY,
+            ),
+            (
+                vec![(Day, ""), (LongRest, ""), (Day, "")],
+                vec![1, 1, 2],
+                DAY,
+            ),
+            (
+                vec![(Day, ""), (Travel, "1439 minutes"), (ShortRest, "")],
+                vec![1, 1, 1],
+                DAY + 59,
+            ),
+            (
+                vec![(Day, ""), (LongRest, "2 hours"), (Encounter, "")],
+                vec![1, 1, 1],
+                120,
+            ),
             (vec![(Day, ""), (Travel, "soon")], vec![1, 1], 0),
         ] {
-            let events: Vec<_> = events.iter().map(|(kind, length)| event(*kind, length)).collect();
+            let events: Vec<_> = events
+                .iter()
+                .map(|(kind, length)| event(*kind, length))
+                .collect();
             assert_eq!(day_numbers(&events), days);
             assert_eq!(clock_now(&events), Some(now));
         }
         assert_eq!(clock_words(DAY - 1), "Day 1, 23:59");
         assert_eq!(clock_words(DAY), "Day 2, 00:00");
-        for (kind, length, warns) in [(Travel, "soon", true), (Travel, "", false), (Day, "soon", false)] {
+        for (kind, length, warns) in [
+            (Travel, "soon", true),
+            (Travel, "", false),
+            (Day, "soon", false),
+        ] {
             assert_eq!(event(kind, length).time_warning().is_some(), warns);
         }
         let road = event(Travel, "2 days");
         let mut fight = event(Encounter, "2 days");
-        fight.within = Some(Within { journey: road.id.clone(), at: 24 });
+        fight.within = Some(Within {
+            journey: road.id.clone(),
+            at: 24,
+        });
         let events = [event(Day, ""), road.clone(), fight.clone()];
         assert_eq!(clock(&events)[2], Some(DAY));
-        assert_eq!(clock_now(&events), Some(3 * DAY), "it ends after the journey");
-        assert_eq!(clock(&[event(Day, ""), fight, road])[1], Some(0), "before its journey");
+        assert_eq!(
+            clock_now(&events),
+            Some(3 * DAY),
+            "it ends after the journey"
+        );
+        assert_eq!(
+            clock(&[event(Day, ""), fight, road])[1],
+            Some(0),
+            "before its journey"
+        );
     }
 
     #[test]
@@ -2057,7 +2116,10 @@ mod tests {
         // Each act on A, then an edit of B, a sync of C, and the Undo of A.
         type Act = fn(&mut Book);
         let acts: [Act; 4] = [
-            |book| book.place("t-fight", &Place::After("t-mill".into())).unwrap(),
+            |book| {
+                book.place("t-fight", &Place::After("t-mill".into()))
+                    .unwrap()
+            },
             |book| book.remove("t-fight", &["Session 2".into()]),
             |book| book.set_kind("t-fight", Kind::Event),
             |book| book.set_session("t-fight", Some(Uuid::from_u128(4))),
@@ -2122,11 +2184,18 @@ mod tests {
         let mut book = campaign.book();
         book.remove("t-mill", &["Session 2".into(), "Session 3".into()]);
         let words = &book.acts.of("t-mill").unwrap().words;
-        assert!(words.ends_with("still link to it: Session 2, Session 3."), "{words}");
+        assert!(
+            words.ends_with("still link to it: Session 2, Session 3."),
+            "{words}"
+        );
         book.save();
         campaign.write(STORY);
         undo(&mut book, "t-mill");
-        assert_eq!(ids(&book), ["t-day", "t-fight", "t-ferry", "t-mill"], "no second one");
+        assert_eq!(
+            ids(&book),
+            ["t-day", "t-fight", "t-ferry", "t-mill"],
+            "no second one"
+        );
     }
 
     #[test]
@@ -2134,9 +2203,15 @@ mod tests {
         let text = "## 01:00:00\n\n<!-- splat:event kind=\"long_rest\" at=\"01:00:00\" title=\"Rest at the mill\" duration=\"8 hours\" place=\"Old mill\" -->\nWe sleep.\n<!-- splat:event kind=\"dance\" title=\"Not a kind\" -->\n<!-- other comment -->\n<!-- splat:event kind=\"day\" -->\nMorning.\n";
         let markers = parse_markers(text);
         assert_eq!(markers.len(), 2);
-        assert_eq!((markers[1].kind, markers[1].title.as_str()), (Kind::Day, ""));
+        assert_eq!(
+            (markers[1].kind, markers[1].title.as_str()),
+            (Kind::Day, "")
+        );
         let reading = markers_for_reading(text);
-        assert!(reading.contains("**Long rest: Rest at the mill**\n\nWe sleep."), "{reading}");
+        assert!(
+            reading.contains("**Long rest: Rest at the mill**\n\nWe sleep."),
+            "{reading}"
+        );
         assert!(reading.contains("**Day: Day**\n\nMorning."), "{reading}");
         assert!(parse_markers("<!-- splat:event kind=\"day\"").is_empty());
 

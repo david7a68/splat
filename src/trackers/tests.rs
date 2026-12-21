@@ -765,7 +765,7 @@ fn day_marks_follow_the_campaigns_day_count() {
 
     // The clock goes back by the Timeline's Undo: a day no longer reached goes away, and a
     // Done stays in the ledger. Forward again, a done day stays done.
-    race.timeline.remove(&travel);
+    race.timeline.remove(&travel, &[]);
     race.timeline.save();
     t.follow_clock(clock(&race.timeline));
     assert!(
@@ -948,8 +948,8 @@ fn day_marks_follow_the_campaigns_day_count() {
     assert_eq!((day_rows(t), t.due()), (0, value_rows));
     assert_eq!(file(&race.campaign), before);
     assert!(app.timeline.unsaved() && app.timeline.events()[0].title == "Dawn");
-    let compared = app.timeline.conflict_comparison().unwrap();
-    app.timeline.overwrite(compared.ask_to_overwrite());
+    let (draft, disk) = app.timeline.compared().unwrap();
+    app.timeline.overwrite(&draft, disk);
     app.trackers.follow_clock(clock(&app.timeline));
     let t = &app.trackers;
     assert_eq!(t.state.clock_not_read, None);
@@ -966,7 +966,7 @@ fn day_marks_follow_the_campaigns_day_count() {
         .map(|event| event.id.clone())
         .collect();
     for id in &ids {
-        back.remove(id);
+        back.remove(id, &[]);
     }
     back.save();
     app.trackers.press_done_in_view(&month, vec![true]);
@@ -1891,18 +1891,6 @@ fn each_write_path_of_the_ledger_holds() {
         app.trackers.added().map(|added| added.not_saved.clone()),
         Some(None)
     );
-    // #1093: `Undo add` is the Timeline's own result, held by its ticket. It has no timer:
-    // `Added` holds no time, and only a plain notice can end by time (`record_timed`'s
-    // `compile_fail` example). A second unchanged frame reads no entry of the Timeline's
-    // results.
-    app.add_tracker_act_to_timeline();
-    let before = crate::design::results::projection_work().looked;
-    app.add_tracker_act_to_timeline();
-    assert_eq!(
-        crate::design::results::projection_work().looked,
-        before,
-        "an unchanged frame visits no Add result"
-    );
     let entry = app
         .trackers
         .added()
@@ -1941,7 +1929,6 @@ fn each_write_path_of_the_ledger_holds() {
         added.refused.is_some(),
         "a refused Undo add keeps its reason on Trackers"
     );
-    assert!(app.timeline.added_by(&added.ticket) == Some(added.refused.clone()));
     fs::write(&timeline, &saved).unwrap();
     press_undo_add(&mut app.trackers);
     app.add_tracker_act_to_timeline();

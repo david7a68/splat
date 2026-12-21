@@ -4778,6 +4778,7 @@ mod tests {
         let played = b.event_mut(&id).unwrap();
         played.title = "Scouts".into();
         played.run = Some(Uuid::from_u128(123));
+        b.touch();
         b.save();
         (dir, sessions, b, marks, id)
     }
@@ -6206,7 +6207,11 @@ mod tests {
         let id = book.add_long_rest(session);
         Sessions::default().record_plan_add(&id, &mut book, &runs);
         let act = book.acts.of(&id).unwrap();
-        assert!(act.words.contains("Bridge keeps its saved HP."), "{}", act.words);
+        assert!(
+            act.words.contains("Bridge keeps its saved HP."),
+            "{}",
+            act.words
+        );
     }
 
     /// A Timeline fight resumes by its run's ID, with no planned source: the row offers its

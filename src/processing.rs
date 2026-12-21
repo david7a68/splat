@@ -2000,7 +2000,7 @@ mod tests {
         });
         assert_eq!(
             result,
-            Err("night.summary.md changed on disk, so Splat kept your edit. Process again to replace it.".to_owned())
+            Err("night.summary.md changed on disk. No outside edit was replaced. Process again to replace it.".to_owned())
         );
         assert_eq!(read(summary_path(&again.recording)), corrected);
         assert!(read(review_path(&again.recording)).contains("- Restored two."));
@@ -2063,7 +2063,7 @@ mod tests {
         );
         assert!(
             held.contains(
-                "night.summary.md changed on disk, so Splat kept your edit. Process again to replace it."
+                "night.summary.md changed on disk. No outside edit was replaced. Process again to replace it."
             ) && held.contains("Splat left night.review.md as it is."),
             "{held}"
         );

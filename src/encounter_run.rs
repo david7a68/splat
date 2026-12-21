@@ -9493,8 +9493,7 @@ mod tests {
         // the note kept for Undo reload.
         noted.save();
         assert!(noted.conflict(), "a save merges nothing");
-        noted.reload_keeping_undo();
-        assert!(noted.dropped().is_some());
+        noted.use_disk();
         again.unend(&mut noted);
         assert!(again.ended());
         assert_eq!(answer(&again), later("B did not go on."));

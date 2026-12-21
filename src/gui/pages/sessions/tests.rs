@@ -6279,7 +6279,7 @@ fn session_delete_and_undo() {
     );
     shell.click("Timeline");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.list_filters().session),
+        shell.read(|root| root.app.timeline_page.filters().session),
         None,
         "a filter by a deleted session shows every session"
     );
@@ -9096,7 +9096,7 @@ fn travel_checks_in_the_plan() {
     // How long has the keyboard while the journey has no length.
     shell.type_text("2");
     assert_eq!(
-        shell.read(|root| root.app.timeline.length.words(&event_of(root, &journey))),
+        shell.read(|root| event_of(root, &journey).duration.clone()),
         "2",
         "How long takes the keyboard"
     );

@@ -12586,7 +12586,7 @@ mod tests {
         // The save asks too. The DM's choice (here the file's version) settles it.
         timeline.save();
         assert!(timeline.conflict(), "a save merges nothing");
-        timeline.reload_keeping_undo();
+        timeline.use_disk();
         editor.follow_continue_rule(&timeline);
         assert_eq!(
             reason(&editor),

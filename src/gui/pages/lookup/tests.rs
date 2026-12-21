@@ -568,7 +568,7 @@ fn search_open_and_back() {
     );
     shell.expect_contains("Timeline.md links");
     shell.update_app(|app| {
-        app.timeline.remove(&event);
+        app.timeline.remove(&event, &[]);
         app.timeline.save();
     });
     shell.click(&undo("Qorvax Wharf"));

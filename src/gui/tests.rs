@@ -4093,7 +4093,7 @@ fn a_list_keeps_its_place_after_a_visit() {
             Page::Timeline => {
                 // The Timeline opens at its latest events: its last row.
                 let view = root.app.timeline_page.view(&root.app.timeline);
-                let index = *view.rows.last().expect("an event");
+                let index = *view.last().expect("an event");
                 format!("id:timeline-row-{}", root.app.timeline.events()[index].id)
             }
             _ => unreachable!(),

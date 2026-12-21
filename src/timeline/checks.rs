@@ -212,7 +212,10 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
                 return Ok(false);
             }
             table = Some(first_table(book.events(), id, tables));
-            ("Encounter checks added to this journey.".into(), "checks".into())
+            (
+                "Encounter checks added to this journey.".into(),
+                "checks".into(),
+            )
         }
         Act::Choose(Some(key)) => {
             table = Some(key.clone());
@@ -445,7 +448,10 @@ mod tests {
             heading: Some(heading.into()),
             per,
             problem: None,
-            rows: vec![row(1, 14, "Nothing stirs."), row(15, 20, "Wolf Pack waits.")],
+            rows: vec![
+                row(1, 14, "Nothing stirs."),
+                row(15, 20, "Wolf Pack waits."),
+            ],
             markup: vec!["Nothing stirs.".into(), "[[Wolf Pack]] waits.".into()],
         }
     }
@@ -467,10 +473,18 @@ mod tests {
         let line = format!("- [[Wolf Pack]] {}", mark.comment());
         for (line, words, read) in [
             (line.clone(), "- [[Wolf Pack]] ", Some(&mark)),
-            (format!("{line} Bring silver."), "- [[Wolf Pack]]  Bring silver.", Some(&mark)),
+            (
+                format!("{line} Bring silver."),
+                "- [[Wolf Pack]]  Bring silver.",
+                Some(&mark),
+            ),
             ("- [[Wolf Pack]]".into(), "- [[Wolf Pack]]", None),
             ("- A <!-- splat:check at=x -->".into(), "- A ", None),
-            ("- A <!-- splat:check at=2".into(), "- A <!-- splat:check at=2", None),
+            (
+                "- A <!-- splat:check at=2".into(),
+                "- A <!-- splat:check at=2",
+                None,
+            ),
         ] {
             let found = marked(&line);
             assert_eq!((found.words.as_str(), found.mark.as_ref()), (words, read));
@@ -517,14 +531,21 @@ mod tests {
 
     #[test]
     fn a_new_journey_takes_the_table_of_the_last_one() {
-        let (road, sea) = (table("road", "Road", Per::Day), table("sea", "Sea", Per::Watch));
+        let (road, sea) = (
+            table("road", "Road", Per::Day),
+            table("sea", "Sea", Per::Watch),
+        );
         let earlier = [Some("sea"), Some("road"), Some(""), None].map(|key| journey("t", key));
         for (events, tables, first) in [
             (&earlier[..], vec![road.clone()], "road"),
             (&earlier[..], vec![road.clone(), sea.clone()], "road"),
             (&earlier[..1], vec![road.clone(), sea.clone()], "sea"),
             (&earlier[2..], vec![road.clone(), sea.clone()], ""),
-            (&earlier[..], vec![sea.clone(), table("x", "X", Per::Day)], ""),
+            (
+                &earlier[..],
+                vec![sea.clone(), table("x", "X", Per::Day)],
+                "",
+            ),
         ] {
             assert_eq!(first_table(events, "this", &tables), first);
         }

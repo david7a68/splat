@@ -760,7 +760,7 @@ fn quick_actions_notices_and_amounts() {
     expect_focus(&mut shell, "History of End of month");
     press_in_view(&mut shell, "Done: End of month, Day 32");
     shell.update_and_notify(|root| {
-        root.app.timeline.remove(&road);
+        root.app.timeline.remove(&road, &[]);
         root.app.timeline.save();
     });
     assert_eq!(shell.due_count(), 2);
@@ -1098,7 +1098,7 @@ fn tracker_panel_layout() {
                     "warn about withheld days and do not forecast a later Market"
                 );
                 shell.update_and_notify(|root| {
-                    root.app.timeline.remove(&road);
+                    root.app.timeline.remove(&road, &[]);
                     root.app.timeline.save();
                 });
             }
