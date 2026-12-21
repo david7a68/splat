@@ -19,16 +19,6 @@ pub enum Ready {
     Page(Campaign),
 }
 
-pub struct RepairRow {
-    pub key: DraftKey,
-    pub path: String,
-    pub words: String,
-    pub tone: crate::design::Tone,
-    pub state: Option<Save<'static>>,
-    pub draft: String,
-    pub error_line: Option<usize>,
-}
-
 pub struct PackageRow {
     pub id: Uuid,
     pub name: String,
@@ -629,38 +619,6 @@ impl CampaignContent {
         self.open_lookup = Some(id);
     }
 
-    pub fn repair_rows(&self, open: &dyn Fn(&str) -> bool) -> Vec<RepairRow> {
-        self.repairs
-            .iter()
-            .map(|r| {
-                let path = &r.path;
-                let words = if let Some(problem) = r.failure.as_ref().or(r.refusal.as_ref()) {
-                    format!("{path} cannot be read. {problem}")
-                } else {
-                    format!("The repair to {path} is ready to save.")
-                };
-                RepairRow {
-                    key: r.draft.key(),
-                    path: path.clone(),
-                    words,
-                    tone: if r.ready() && r.failure.is_none() {
-                        crate::design::Tone::Info
-                    } else {
-                        crate::design::Tone::Error
-                    },
-                    state: open(path).then(|| Save {
-                        changed: r.dirty(),
-                        wrong: r.refusal.clone().map(Into::into),
-                        failed: r.failure.is_some(),
-                        ..Save::default()
-                    }),
-                    draft: r.draft.as_str().to_owned(),
-                    error_line: r.error_line,
-                }
-            })
-            .collect()
-    }
-
     fn current_repair(repairs: &mut [super::Repair], key: DraftKey) -> Option<&mut super::Repair> {
         repairs
             .iter_mut()
@@ -823,10 +781,6 @@ impl CampaignContent {
         self.acts.changed("apply");
         self.answer = None;
         self.start_check(ctx, campaigns, active, Some(super::Act::Apply(reviewed)));
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn failure_words(&self) -> Option<&str> {
-        self.answer.as_deref()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn check_now(&mut self, ctx: &StateContext, campaigns: &Campaigns) {

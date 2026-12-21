@@ -495,8 +495,7 @@ fn packages_repair_an_invalid_note() {
     .unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
-    let draft =
-        |s: &mut Shell| s.read_app(|a| a.campaign_content.repair_rows(&|_| true).remove(0).draft);
+    let draft = |s: &mut Shell| s.read_app(|a| a.campaign_content.repairs()[0].draft.to_string());
     shell.expect_no_target("Save repaired note", "closed, no editor");
     shell.capture("campaign-content__11-repair-needed__1200x800");
     shell.click("Repair");

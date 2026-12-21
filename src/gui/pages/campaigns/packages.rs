@@ -1,4 +1,4 @@
-use crate::campaign_content::view::{APPLY_HINT, Ready, RepairRow, Review};
+use crate::campaign_content::view::{APPLY_HINT, Ready, Review};
 type SaveBar = crate::design::Save<'static>;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
@@ -47,7 +47,8 @@ pub(crate) fn render(
     let footer = messages(root, &scope, cx);
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
     let mut column = kit::v_flex().w(room);
-    let (bar, rows, target) = saves(root);
+    let bar = root.app.campaign_content.save_bar();
+    let target = save_target(root);
     let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(bar) = &bar {
         pane = pane.header(save_bar(bar, target == Some(SaveTarget::Selections), cx));
@@ -98,8 +99,13 @@ pub(crate) fn render(
         )
     });
     column = column.children(check.map(|words| Message::new(Tone::Error, words)));
-    let editing = rows.iter().any(|r| r.state.is_some());
-    column = column.children(repairs(root, rows, target, &active, window, cx));
+    let editing = root
+        .app
+        .campaign_content
+        .repairs()
+        .iter()
+        .any(|r| root.pages.campaigns.repairs_open.contains(&r.path));
+    column = column.children(repairs(root, target, active.id, window, cx));
     if missing_folder {
         let moved = active.clone();
         let choose = kit::clicked(cx, move |r| {
@@ -170,6 +176,22 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
         |root| &mut root.app.campaign_content,
         |page| &mut page.acts,
     );
+    lines.extend(kit::acts::guarded(
+        "registration",
+        scope,
+        app.campaigns.packages.newest_first(),
+        cx,
+        |r| &mut r.app.campaigns,
+        |c| &mut c.packages,
+        |r| {
+            if r.app.campaign_content.dirty() {
+                r.app.campaign_content.answer = Some("Save or discard your changes first.".into());
+                false
+            } else {
+                true
+            }
+        },
+    ));
     if let Some(words) = &page.answer {
         lines.insert(
             0,
@@ -206,7 +228,12 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
                 Button::secondary(id("write-manifest", m.id), label)
                     .blocked(wait)
                     .on_click(kit::clicked(cx, move |r| {
-                        r.app.campaign_content.write_manifest(&m, &path, exists)
+                        r.app.campaign_content.write_manifest(
+                            &mut r.app.campaigns,
+                            &m,
+                            &path,
+                            exists,
+                        )
                     })),
             )
             .into_any_element(),
@@ -326,7 +353,7 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
 }
 #[derive(PartialEq, Eq)]
 enum SaveTarget {
-    Repair(crate::design::text_draft::DraftId),
+    Repair(crate::design::text_draft::DraftKey),
     Selections,
 }
 
@@ -334,66 +361,61 @@ impl super::super::save::Form for SaveTarget {
     fn key(&self) -> SharedString {
         match self {
             Self::Selections => crate::SettingsForm::Packages.key(),
-            Self::Repair(id) => format!("repair:{id:?}").into(),
+            Self::Repair(id) => format!("repair:{:?}", id.draft()).into(),
         }
     }
 }
 
-fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, Option<SaveTarget>) {
+fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
+    let c = &root.app.campaign_content;
+    let selections = std::iter::once((SaveTarget::Selections, c.selections_changed()));
     let open = &root.pages.campaigns.repairs_open;
-    let content = &mut root.app.campaign_content;
-    let bar = content.save_bar();
-    let rows = content.repair_rows(&|path| open.contains(path));
-    let selections = bar.iter().map(|bar| (SaveTarget::Selections, bar.changed));
-    let repairs = rows.iter().filter_map(|row| {
-        let state = row.state.as_ref()?;
-        Some((SaveTarget::Repair(row.key.draft()), state.changed))
-    });
-    let target = root.pages.save.owner(selections.chain(repairs));
-    (bar, rows, target)
+    let repairs = c
+        .repairs()
+        .iter()
+        .filter(|r| open.contains(&r.path))
+        .map(|r| (SaveTarget::Repair(r.draft.key()), r.dirty()));
+    root.pages.save.owner(selections.chain(repairs))
 }
 
 pub(super) fn save_key(root: &mut SplatRoot) {
-    let (_, rows, target) = saves(root);
-    let crate::gui::SplatRoot { app, ctx, .. } = root;
-    match target {
-        Some(SaveTarget::Repair(id)) => {
-            if let Some(row) = rows.iter().find(|row| row.key.draft() == id)
-                && row.state.as_ref().is_some_and(|state| state.can_save())
-            {
-                app.campaign_content
-                    .save_repair(ctx, &app.campaigns, row.key);
-            }
+    match save_target(root) {
+        Some(SaveTarget::Repair(key)) => {
+            root.app
+                .campaign_content
+                .save_repair(&root.ctx, &root.app.campaigns, key)
         }
-        Some(SaveTarget::Selections) => app.campaign_content.save_now(),
+        Some(SaveTarget::Selections) => root.app.campaign_content.save_now(),
         None => {}
     }
 }
 
 fn repairs(
     root: &mut SplatRoot,
-    rows: Vec<RepairRow>,
     target: Option<SaveTarget>,
-    active: &crate::persistence::Campaign,
+    campaign: uuid::Uuid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    let rows = root.app.campaign_content.repairs();
     if rows.is_empty() {
         return None;
     }
-    let mut any_open = false;
-    let editors = rows.iter().filter(|row| row.state.is_some()).count().max(1);
+    let page = &mut root.pages.campaigns;
+    let editors = rows
+        .iter()
+        .filter(|r| page.repairs_open.contains(&r.path))
+        .count()
+        .max(1);
     let height = (window.viewport_size().height / 3.0 / editors as f32)
         .min(px(320.0))
         .max(Density::Read.row() * 2.0);
     let mut column = kit::v_flex().w_full();
-    for (at, row) in rows.into_iter().enumerate() {
-        let toggle_path = row.path.clone();
-        let label = if row.state.is_some() {
-            "Close repair"
-        } else {
-            "Repair"
-        };
+    for (at, row) in rows.iter().enumerate() {
+        let path = row.path.clone();
+        let toggle_path = path.clone();
+        let open = page.repairs_open.contains(&path);
+        let label = if open { "Close repair" } else { "Repair" };
         let toggle = Button::secondary(("content-repair-toggle", at), label)
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |r| {
@@ -403,21 +425,24 @@ fn repairs(
                     page.focus_repair = Some(toggle_path.clone());
                 }
             }));
-        let message = Message::new(row.tone, row.words)
-            .actions_under()
-            .action(toggle);
-        column = column.child(div().pb(S).child(message));
-        let Some(state) = row.state else {
-            continue;
+        let (tone, words) = match row.failure.as_ref().or(row.refusal.as_ref()) {
+            Some(error) => (Tone::Error, format!("{path} cannot be read. {error}")),
+            None => (
+                Tone::Info,
+                format!("The repair to {path} is ready to save."),
+            ),
         };
-        any_open = true;
-        let editors = &mut root.pages.campaigns;
-        let handle = editors
+        let message = Message::new(tone, words).actions_under().action(toggle);
+        column = column.child(div().pb(S).child(message));
+        if !open {
+            continue;
+        }
+        let handle = page
             .repair_editors
-            .entry((active.id, row.path.clone()))
+            .entry((campaign, path.clone()))
             .or_insert_with(|| kit::EditorHandle::new("", window, cx));
-        if editors.focus_repair.as_ref() == Some(&row.path) {
-            editors.focus_repair = None;
+        if page.focus_repair.as_ref() == Some(&row.path) {
+            page.focus_repair = None;
             let at = row
                 .draft
                 .lines()
@@ -425,16 +450,22 @@ fn repairs(
                 .map(|line| line.len() + 1)
                 .sum::<usize>()
                 .min(row.draft.len());
-            handle.show_words(row.draft.clone(), window, cx);
+            handle.show_words(row.draft.shared(), window, cx);
             handle.focus(window, cx);
             handle.set_caret(at, cx);
         }
-        let form = SaveTarget::Repair(row.key.draft());
+        let key = row.draft.key();
+        let form = SaveTarget::Repair(key);
+        let state = SaveBar {
+            changed: row.dirty(),
+            wrong: row.refusal.clone().map(Into::into),
+            failed: row.failure.is_some(),
+            ..Default::default()
+        };
         let owns_save = target.as_ref() == Some(&form);
-        let key = row.key;
         let editor = kit::TextEditor::new(
-            ElementId::Name(format!("content-repair-editor-{}", row.path).into()),
-            row.draft,
+            ElementId::Name(format!("content-repair-editor-{path}").into()),
+            row.draft.shared(),
         )
         .handle(handle)
         .name(crate::world::repair::editor_name(&row.path))
@@ -460,9 +491,6 @@ fn repairs(
             .child(div().h(height).child(editor))
             .child(save);
         column = column.child(form);
-    }
-    if any_open {
-        column = column.child(kit::gap(S));
     }
     Some(column.into_any_element())
 }

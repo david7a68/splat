@@ -87,6 +87,9 @@ pub struct Campaigns {
     pub clear: design::Acts<Self>,
     pub acts: design::Acts<Self>,
     pub links: design::Acts<Self>,
+    pub packages: design::Acts<Self>,
+    pub package_refresh: Option<PathBuf>,
+    pub manifests: HashMap<Uuid, std::rc::Rc<crate::content_workspace::ManifestWrite>>,
     pub details: design::Acts<Self>,
     pub opened_after_removal: Option<Uuid>,
     pub added: Option<(Uuid, String)>,
@@ -183,6 +186,9 @@ impl Campaigns {
             acts: Default::default(),
             details: Default::default(),
             links: Default::default(),
+            packages: Default::default(),
+            package_refresh: None,
+            manifests: Default::default(),
             opened_after_removal: None,
             added: None,
             copies: Default::default(),
@@ -567,6 +573,8 @@ impl Campaigns {
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
+            self.packages.clear();
+            self.manifests.clear();
             self.opened_after_removal = None;
             if let Some((_, words)) = &mut self.added {
                 *words = "Current campaign.".into();
@@ -1105,6 +1113,12 @@ impl Campaigns {
     }
 
     pub fn end_superseded(&mut self) {
+        self.manifests.retain(|id, write| {
+            if write.act().superseded() || !write.on_disk() {
+                self.packages.changed(id);
+            }
+            self.packages.of(id).is_some()
+        });
         self.copies.retain(|id, copy| {
             if copy.superseded() || !copy.on_disk() {
                 self.acts.changed(id);

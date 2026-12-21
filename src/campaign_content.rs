@@ -277,13 +277,13 @@ struct PackageCounts {
 type KeptIds = ((Option<Uuid>, String), Arc<Vec<Uuid>>);
 
 pub struct Repair {
-    path: String,
+    pub path: String,
     baseline: Revised<String>,
-    draft: TextDraft,
+    pub draft: TextDraft,
     same: KeptCompare,
-    refusal: Option<String>,
-    error_line: Option<usize>,
-    failure: Option<String>,
+    pub refusal: Option<String>,
+    pub error_line: Option<usize>,
+    pub failure: Option<String>,
 }
 
 impl Repair {
@@ -310,7 +310,7 @@ impl Repair {
             crate::world::repair::refusal(campaign, &self.path, &self.draft);
     }
 
-    fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         !self
             .draft
             .same_as(self.baseline.revision(), &self.baseline, &self.same)
@@ -375,9 +375,7 @@ pub struct CampaignContent {
     pub user_pages: HashMap<usize, usize>,
     pub removed: Option<Arc<Usage>>,
     pub answer: Option<String>,
-    checks: HashMap<String, Box<dyn Fn() -> bool>>,
     undo_apply: Option<Applied>,
-    change: Option<PackageChange>,
     reconcile: Reconcile,
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Loaded>>,
@@ -395,7 +393,6 @@ pub struct CampaignContent {
 }
 use crate::content_workspace::ManifestWrite;
 use std::collections::HashMap;
-type PackageChange = Box<dyn FnOnce(&mut Campaigns) -> Result<PathBuf, String>>;
 
 pub struct Missing {
     pub index: usize,
@@ -495,17 +492,10 @@ fn folder_words(path: &Path) -> String {
 
 impl CampaignContent {
     pub fn apply_package_change(&mut self, campaigns: &mut Campaigns) -> Option<PathBuf> {
-        match self.change.take()?(campaigns) {
-            Ok(path) => {
-                self.refresh_pending = true;
-                self.answer = None;
-                Some(path)
-            }
-            Err(error) => {
-                self.answer = Some(error);
-                None
-            }
-        }
+        let path = campaigns.package_refresh.take()?;
+        self.refresh_pending = true;
+        self.answer = None;
+        Some(path)
     }
 
     fn clear_choices(&mut self) {
@@ -558,6 +548,10 @@ impl CampaignContent {
             .map(|campaign| campaign.id)
     }
 
+    pub fn repairs(&self) -> &[Repair] {
+        &self.repairs
+    }
+
     pub fn dirty_repairs(&self) -> impl Iterator<Item = &str> {
         self.repairs
             .iter()
@@ -590,7 +584,6 @@ impl CampaignContent {
         let id = campaigns.active_id();
         if self.active.as_ref().is_some_and(|c| Some(c.id) != id) {
             self.acts.clear();
-            self.checks.clear();
             self.answer = None;
         }
         if !self.applying() && self.reconcile.campaign != id {
@@ -850,18 +843,7 @@ impl CampaignContent {
         self.refresh_pending = self.active.is_some();
     }
 
-    pub fn end_superseded(&mut self) {
-        self.checks.retain(|key, valid| {
-            if !valid() {
-                self.acts.changed(key);
-                return false;
-            }
-            self.acts.of(key).is_some()
-        });
-    }
-
     pub fn reload_now(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: &Campaign) {
-        self.end_superseded();
         self.clear_choices();
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
             self.search.clear();
@@ -966,20 +948,18 @@ impl CampaignContent {
     }
 
     pub fn write_campaign_now(&mut self, campaigns: &mut Campaigns, active: &Campaign) {
-        self.written(
-            Some(active.clone()),
-            active.id,
-            "Campaign.md".into(),
-            campaigns.write_campaign_again(active),
-        )
+        let write = campaigns.write_campaign_again(active);
+        let restored = campaigns.active_campaign();
+        self.written(campaigns, active.id, None, write, restored)
     }
 
     fn written(
         &mut self,
-        campaign: Option<Campaign>,
+        campaigns: &mut Campaigns,
         id: Uuid,
-        name: String,
+        name: Option<&str>,
         result: Result<ManifestWrite, String>,
+        active: Option<Campaign>,
     ) {
         let write = match result {
             Ok(w) => std::rc::Rc::new(w),
@@ -988,39 +968,28 @@ impl CampaignContent {
                 return;
             }
         };
-        let words = if campaign.is_some() {
-            "Campaign.md was written again.".into()
-        } else {
-            format!("{name}: {}", write.message())
+        let words = match name {
+            None => "Campaign.md was written again.".into(),
+            Some(label) => format!("{label}: {}", write.message()),
         };
-        let key = format!("manifest:{id}");
-        let check = write.clone();
-        self.checks.insert(
-            key.clone(),
-            Box::new(move || !check.act().superseded() && check.on_disk()),
-        );
-        self.acts.done(
-            key,
+        campaigns.manifests.insert(id, write.clone());
+        campaigns.packages.done(
+            id,
             words,
             format!("Undo write {}", write.path()),
-            move |page| {
-                if page.dirty() {
-                    return Err("Save or discard package selections first.".into());
-                }
-                if let Some(active) = campaign.clone() {
-                    let w = write.clone();
-                    page.change = Some(Box::new(move |c| {
-                        c.undo_campaign_write(&active, &w)?;
-                        Ok(active.path)
-                    }));
+            move |c| {
+                let path = if let Some(active) = &active {
+                    c.undo_campaign_write(active, &write)?;
+                    active.path.clone()
                 } else {
-                    write.undo()?;
-                    page.refresh_pending = true;
-                }
+                    write.undo()?
+                };
+                c.package_refresh = Some(path);
                 Ok(())
             },
         );
         self.refresh_pending = true;
+        self.answer = None;
     }
 
     pub fn save_now(&mut self) {
@@ -1073,13 +1042,20 @@ impl CampaignContent {
             .collect()
     }
 
-    pub fn write_manifest(&mut self, module: &Module, path: &str, exists: bool) {
+    pub fn write_manifest(
+        &mut self,
+        campaigns: &mut Campaigns,
+        module: &Module,
+        path: &str,
+        exists: bool,
+    ) {
         if !self.dirty() {
             self.written(
-                None,
+                campaigns,
                 module.id,
-                module.name.clone(),
+                Some(&module.name),
                 ManifestWrite::write_as(module, path, exists),
+                None,
             );
         }
     }
@@ -1160,23 +1136,20 @@ impl CampaignContent {
             let m = find_package_folder(&s.package, s.name.as_deref(), folder)?;
             let previous = campaigns.registered_module(m.id).cloned();
             campaigns.restore_module(m.clone(), previous.as_ref())?;
-            let path = m.path.clone();
-            self.change = Some(Box::new(move |_| Ok(path)));
-            self.acts.done(
+            campaigns.package_refresh = Some(m.path.clone());
+            campaigns.packages.done(
                 format!("folder:{}", m.id),
                 format!("Recovered “{}” in {}/.", m.name, folder_words(&m.path)),
-                format!("Undo recover {}", m.name),
-                move |page| {
-                    let (m, old) = (m.clone(), previous.clone());
-                    page.change = Some(Box::new(move |c| {
-                        if let Some(old) = old {
-                            c.restore_module(old.clone(), Some(&m))?;
-                            Ok(old.path)
-                        } else {
-                            c.unregister_module(&m)?;
-                            Ok(m.path)
-                        }
-                    }));
+                format!("Undo recover {} in {}/", m.name, folder_words(&m.path)),
+                move |c| {
+                    let path = if let Some(old) = &previous {
+                        c.restore_module(old.clone(), Some(&m))?;
+                        &old.path
+                    } else {
+                        c.unregister_module(&m)?;
+                        &m.path
+                    };
+                    c.package_refresh = Some(path.clone());
                     Ok(())
                 },
             );
@@ -1191,6 +1164,10 @@ impl CampaignContent {
         }
         let Some(s) = &mut self.snapshot else { return };
         let d = &mut s.document;
+        if s.conflicting_choices.is_some() {
+            self.answer = Some(recovery::CHANGED.into());
+            return;
+        }
         let before = d.selections.clone();
         let Some(selection) = before.get(index) else {
             return;
@@ -1199,11 +1176,12 @@ impl CampaignContent {
         let name = selection.display_name();
         let mut after = before.clone();
         after.remove(index);
-        if let Err(e) = d.save(&s.catalogue, after.clone()) {
+        if let Err(e) = d.save(&s.catalogue, after) {
             self.answer = Some(e);
             return;
         }
         self.saved_selections = d.choices.base().clone();
+        let after = d.selections.clone();
         let words = format!("Removed “{name}” from this campaign.");
         let undo = format!("Undo remove {name}");
         self.removed = Some(users);
@@ -1297,18 +1275,10 @@ pub struct HeldApply(mpsc::Sender<Checked>);
 impl HeldApply {
     pub fn vanish(self) {}
 
-    pub fn finish_with(self, applied: Applied) {
-        let _ = self.0.send((FinishedAct::Applied(applied), Ok(vec![])));
-    }
-
-    pub fn finish_undo(self, applied: Applied, undone: Undone) {
+    pub fn finish(self) {
         let _ = self
             .0
-            .send((FinishedAct::Undone(applied, undone), Ok(vec![])));
-    }
-
-    pub fn finish(self) {
-        self.finish_with(Applied::of_lines(Vec::new()));
+            .send((FinishedAct::Applied(Applied::of_lines(vec![])), Ok(vec![])));
     }
 }
 #[path = "campaign_content/recovery.rs"]
