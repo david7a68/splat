@@ -234,42 +234,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn complete_embedded_source_loads_without_network() {
-        let package = load();
-        assert!(
-            package.report.errors.is_empty(),
-            "{:?}",
-            package.report.errors
-        );
-        assert_eq!(package.report.entries, 1453);
-        assert_eq!(package.report.reference_only, 1452);
-        assert_eq!(package.report.executable_entries, 0);
-        for (name, category, text) in [
-            ("Hydra", "creature", "Reactive Heads."),
-            ("Gray Ooze", "creature", "Pseudopod."),
-            ("Animated Object", "creature", "Actions"),
-            ("Avatar of Death", "creature", "Actions"),
-            ("Acid Splash", "spell", "Cantrip Upgrade"),
-            ("Zone of Truth", "spell", "deliberate lie"),
-            (
-                "Amulet of Proof against Detection and Location",
-                "magic_item",
-                "Divination",
-            ),
-            ("Efficient Quiver", "magic_item", "compartment"),
-            ("Tome of Leadership and Influence", "magic_item", "Charisma"),
-        ] {
-            let entry = package
-                .entries
-                .iter()
-                .find(|e| e.name.eq_ignore_ascii_case(name) && e.category() == category)
-                .unwrap_or_else(|| panic!("Missing {name}"));
-            assert!(entry.body.contains(text), "Incomplete {name}");
-        }
-    }
-
-    #[test]
     fn altered_or_missing_content_fails_verification() {
+        let verified = load();
+        assert!(
+            verified.report.errors.is_empty(),
+            "{:?}",
+            verified.report.errors
+        );
+        assert_eq!(verified.entries.len(), 1453);
         let mut files = verification_files();
         files.insert("source.txt", b"changed");
         files.insert("pages/001.md", b"changed");

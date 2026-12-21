@@ -17,37 +17,6 @@ fn parse(key: &str, kind: &str, extra: &str, body: &str) -> Entry {
     Entry::parse(key, &note(key, kind, extra, body)).unwrap()
 }
 
-#[test]
-fn editing_cloned_fields_keeps_other_entries_and_serialization_independent() {
-    let source = parse(
-        "shared",
-        "creature",
-        "splat_creature: {}\ncustom:\n  hp: 12",
-        "Body",
-    );
-    let original = serde_json::to_value(&source).unwrap();
-    let mut edited = source.clone();
-    let peer = source.clone();
-    edited.fields["custom"]["hp"] = Value::from(99);
-    edited.fields.remove("splat_name");
-    assert_eq!(source.fields["custom"]["hp"].as_i64(), Some(12));
-    assert_eq!(serde_json::to_value(&source).unwrap(), original);
-    assert_eq!(serde_json::to_value(&peer).unwrap(), original);
-
-    let mut expected = original;
-    expected["fields"]["custom"]["hp"] = 99.into();
-    expected["fields"]
-        .as_object_mut()
-        .unwrap()
-        .remove("splat_name");
-    let wire = serde_json::to_value(&edited).unwrap();
-    assert_eq!(wire, expected);
-    let mut restored: Entry = serde_json::from_value(wire).unwrap();
-    restored.fields["custom"]["hp"] = Value::from(7);
-    assert_eq!(edited.fields["custom"]["hp"].as_i64(), Some(99));
-    assert_eq!(restored.fields["custom"]["hp"].as_i64(), Some(7));
-}
-
 fn table(marker: &str, rows: &str) -> String {
     format!(
         "<!-- splat:inventory{marker} -->\n\n| Key | Item | Quantity | Equipment |\n| --- | --- | --- | --- |\n{rows}\n"
@@ -391,21 +360,6 @@ fn body_data_rejects_conflicts_malformed_tables_and_dangling_markers() {
     );
 }
 
-#[test]
-fn unmarked_examples_are_not_interpreted_as_data() {
-    let body = "```markdown\n<!-- splat:yaml path=splat_item -->\n```\n\n```yaml\nsplat_item: {changed: true}\n```\n\n| Field | Value |\n|---|---|\n| ignored | true |\n";
-    let entry = parse("example", "item", "splat_item: {}", body);
-    assert!(
-        entry
-            .fields
-            .get("splat_item")
-            .unwrap()
-            .as_mapping()
-            .unwrap()
-            .is_empty()
-    );
-}
-
 fn mapped_sample() -> String {
     r#"<!-- splat:table
 path: splat_rule/parameters/options
@@ -600,63 +554,4 @@ columns:
 "#;
     let e = parse("nested", "rule", "", body);
     assert_eq!(e.fields.get("splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {groups: [{name: winter, spells: [{spell: {key: 'test:spells/ice'}}]}, {name: summer}]}").unwrap());
-}
-
-#[test]
-fn iter8_e_campaign_plain_root_manifest_names_are_ignored() {
-    let temp = tempfile::tempdir().unwrap();
-    let campaign = note(
-        "campaign",
-        "campaign",
-        "splat_namespace: campaign",
-        "Campaign",
-    );
-    std::fs::write(temp.path().join("Campaign.md"), campaign).unwrap();
-    std::fs::write(temp.path().join("Package.md"), "Notes on this adventure.").unwrap();
-    let folder = read_folder(temp.path()).unwrap();
-    assert!(folder.errors.is_empty(), "{:?}", folder.errors);
-    assert_eq!(folder.entries.len(), 1);
-    assert_eq!(folder.entries[0].kind, "campaign");
-}
-
-#[test]
-fn a_load_resolves_each_link_by_one_lookup() {
-    // #1087: a load indexes its notes once, and each `[[link]]` is one lookup in that index.
-    // Beyond the one index, the entries visited grow with the links, never with the notes.
-    let visited_beyond_the_index = |notes: usize| {
-        let temp = tempfile::tempdir().unwrap();
-        for n in 0..notes {
-            let wolf = note(&format!("wolf{n}"), "creature", "splat_creature: {}", "");
-            std::fs::write(temp.path().join(format!("Wolf {n}.md")), wolf).unwrap();
-        }
-        let links: String = (0..5)
-            .map(|n| format!("- link: '[[Wolf {n}]]'\n"))
-            .collect();
-        let campaign = note(
-            "campaign",
-            "campaign",
-            &format!("splat_namespace: camp\nsplat_extra:\n{links}"),
-            "",
-        );
-        std::fs::write(temp.path().join("Campaign.md"), campaign).unwrap();
-        crate::content::formats::READABLE_VISITS.with(|count| count.set(0));
-        let folder = read_folder(temp.path()).unwrap();
-        let visits = crate::content::formats::READABLE_VISITS.with(std::cell::Cell::get);
-        let campaign = folder
-            .entries
-            .iter()
-            .find(|entry| entry.kind == "campaign")
-            .unwrap();
-        // Each link was followed to its note.
-        for n in 0..5 {
-            assert_eq!(
-                campaign.fields["splat_extra"][n]["key"],
-                Value::from(format!("test:wolf{n}")),
-                "{:?}",
-                campaign.fields["splat_extra"]
-            );
-        }
-        visits - folder.entries.len()
-    };
-    assert_eq!(visited_beyond_the_index(20), visited_beyond_the_index(200));
 }

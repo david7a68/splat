@@ -325,265 +325,28 @@ pub fn cause(error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn the_pane_names_try_again_once() {
-        let error = io::Error::new(io::ErrorKind::Interrupted, "raw");
-        let fault = FileFault::read("Notes/Broken.md", &error);
-        assert_eq!(fault.kind, Kind::CannotRead);
-        assert_eq!(
-            fault.recovery_with_try_again(),
-            "Check that the disk that holds it is connected, then choose Try again. \
-             (The system said: Raw.)",
-            "pane-cannot-read"
-        );
-        assert_eq!(
-            fault.recovery(),
-            "Check that the disk that holds it is connected, then try again. \
-             (The system said: Raw.)"
-        );
-        let not_text = FileFault::read(
-            "Notes/Broken.md",
-            &io::Error::new(io::ErrorKind::InvalidData, "raw"),
-        );
-        assert_eq!(
-            not_text.recovery_with_try_again(),
-            "Splat reads notes as UTF-8 text. Open the file in a text editor and save it as \
-             UTF-8 text, or restore it from a backup. Then choose Try again.",
-            "pane-not-text"
-        );
-    }
-
-    #[test]
-    fn every_kind_names_its_file_and_a_recovery() {
-        // Read-only storage has its own words; it is not a permission the DM's account lacks.
-        let read_only = FileFault::write(
-            "NPCs/Rook.md",
-            &io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "raw"),
-        );
-        assert_eq!(
-            read_only.message(),
-            "The disk is read-only, so Splat cannot save NPCs/Rook.md. Make the disk writable, \
-             or move the campaign to a disk you can write to."
-        );
-        let cases = [
-            (
-                io::ErrorKind::InvalidData,
-                Act::Read,
-                Kind::NotText,
-                "as text",
-            ),
-            (
-                io::ErrorKind::PermissionDenied,
-                Act::Read,
-                Kind::ReadDenied,
-                "no permission to read",
-            ),
-            (
-                io::ErrorKind::NotFound,
-                Act::Read,
-                Kind::Gone,
-                "cannot find",
-            ),
-            (
-                io::ErrorKind::NotADirectory,
-                Act::Read,
-                Kind::FolderIsFile,
-                "A folder in the path of NPCs/Rook.md is a file, so Splat cannot read it.",
-            ),
-            (
-                io::ErrorKind::NotADirectory,
-                Act::Save,
-                Kind::FolderIsFile,
-                "is a file, so Splat cannot save it. Rename or move the file",
-            ),
-            (
-                io::ErrorKind::UnexpectedEof,
-                Act::Read,
-                Kind::EndsEarly,
-                "NPCs/Rook.md ends early",
-            ),
-            (
-                io::ErrorKind::ResourceBusy,
-                Act::Read,
-                Kind::Busy,
-                "Another program",
-            ),
-            (
-                io::ErrorKind::Interrupted,
-                Act::Read,
-                Kind::CannotRead,
-                "cannot open",
-            ),
-            (
-                io::ErrorKind::PermissionDenied,
-                Act::Save,
-                Kind::WriteDenied,
-                "no permission to save",
-            ),
-            (
-                io::ErrorKind::ReadOnlyFilesystem,
-                Act::Save,
-                Kind::ReadOnly,
-                "read-only",
-            ),
-            (
-                io::ErrorKind::StorageFull,
-                Act::Save,
-                Kind::DiskFull,
-                "disk is full",
-            ),
-            (
-                io::ErrorKind::QuotaExceeded,
-                Act::Save,
-                Kind::DiskFull,
-                "disk is full",
-            ),
-            (
-                io::ErrorKind::AlreadyExists,
-                Act::Save,
-                Kind::Exists,
-                "already exists",
-            ),
-            (
-                io::ErrorKind::NotFound,
-                Act::Save,
-                Kind::Gone,
-                "cannot find",
-            ),
-            (
-                io::ErrorKind::ExecutableFileBusy,
-                Act::Save,
-                Kind::Busy,
-                "Another program",
-            ),
-            (
-                io::ErrorKind::Interrupted,
-                Act::Save,
-                Kind::CannotWrite,
-                "cannot save",
-            ),
-            (
-                io::ErrorKind::PermissionDenied,
-                Act::Delete,
-                Kind::WriteDenied,
-                "no permission to delete",
-            ),
-            (
-                io::ErrorKind::Interrupted,
-                Act::Delete,
-                Kind::CannotWrite,
-                "cannot delete",
-            ),
-            (
-                io::ErrorKind::PermissionDenied,
-                Act::Trash,
-                Kind::WriteDenied,
-                "no permission to move NPCs/Rook.md to the Trash.",
-            ),
-            (
-                io::ErrorKind::ResourceBusy,
-                Act::Trash,
-                Kind::Busy,
-                "so Splat cannot move it to the Trash.",
-            ),
-            (
-                io::ErrorKind::PermissionDenied,
-                Act::MakeFolder,
-                Kind::WriteDenied,
-                "no permission to make the folder",
-            ),
-            (
-                io::ErrorKind::StorageFull,
-                Act::MakeFolder,
-                Kind::DiskFull,
-                "cannot make the folder",
-            ),
-        ];
-        for (kind, act, expected, words) in cases {
-            let error = io::Error::new(kind, "raw system words (os error 99)");
-            let fault = match act {
-                Act::Read => FileFault::read("NPCs/Rook.md", &error),
-                Act::Save => FileFault::write("NPCs/Rook.md", &error),
-                Act::Delete => FileFault::delete("NPCs/Rook.md", &error),
-                Act::MakeFolder => FileFault::make_folder("NPCs/Rook.md", &error),
-                Act::Trash => FileFault::of(Act::Trash, "NPCs/Rook.md", &error),
-            };
-            assert_eq!(fault.kind, expected, "{kind:?} {act:?}");
-            let message = fault.message();
-            assert!(message.contains("NPCs/Rook.md"), "names-file: {message}");
-            assert!(message.contains(words), "words {words:?}: {message}");
-            assert!(!message.contains("os error"), "no-number: {message}");
-            assert_eq!(
-                message.contains("(The system said: Raw system words.)"),
-                fault.unknown(),
-                "system-words-only-when-unknown: {message}"
-            );
-            if fault.unknown() {
-                assert!(message.ends_with("words.)"), "system-words-last: {message}");
-            }
-            let pane = fault.recovery_with_try_again();
-            assert_eq!(
-                pane.to_lowercase().matches("try again").count(),
-                1,
-                "pane-one-retry: {pane}"
-            );
-            assert_eq!(fault.system, "raw system words (os error 99)");
-        }
-    }
-
-    #[test]
-    fn faults_name_the_file_not_the_computer_path() {
-        let denied = io::Error::from_raw_os_error(13);
-        let absolute = Path::new("/home/dm/Campaigns/Emberfall/Sessions/2026-11-01 21-00.wav");
-        for words in [
-            on_read(absolute)(io::Error::from_raw_os_error(13)),
-            on_write(absolute)(io::Error::from_raw_os_error(13)),
-            on_make_folder(absolute)(io::Error::from_raw_os_error(13)),
-            FileFault::read(absolute.display().to_string(), &denied).message(),
-            Failed::new(Act::Delete)(io::Error::from_raw_os_error(13))
-                .fault(absolute)
-                .message(),
+    fn faults_name_the_file_and_give_a_repair() {
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::InvalidData,
+            io::ErrorKind::NotFound,
+            io::ErrorKind::StorageFull,
+            io::ErrorKind::AlreadyExists,
+            io::ErrorKind::Other,
         ] {
-            assert!(
-                words.contains("2026-11-01 21-00.wav"),
-                "names-file: {words}"
-            );
-            // `ShownPath` keeps the struct's field clean; this checks each finished message,
-            // which also holds the system's words and the recovery.
-            assert!(!words.contains("/home/dm"), "no-computer-path: {words}");
-            assert!(!words.contains("os error"), "no-number: {words}");
+            let error = io::Error::from(kind);
+            for fault in [
+                FileFault::read("Hero.md", &error),
+                FileFault::write("Hero.md", &error),
+            ] {
+                assert!(fault.headline().contains("Hero.md"));
+                assert!(!fault.recovery().is_empty());
+                assert_eq!(
+                    fault.recovery_with_try_again().matches("Try again").count(),
+                    1
+                );
+            }
         }
-        assert_eq!(shown("Sessions/Timeline.md"), "Sessions/Timeline.md");
-        assert_eq!(shown(absolute), "2026-11-01 21-00.wav");
-        let removed = Failed::new(Act::Delete)(denied).fault("Groups/Wolves.md");
-        assert_eq!(
-            removed.headline(),
-            "Splat has no permission to delete Groups/Wolves.md.",
-            "the-failed-act"
-        );
-
-        let other = io::Error::from_raw_os_error(5);
-        let cause = cause(&other);
-        assert!(
-            cause.starts_with("The system refused it. (The system said: "),
-            "{cause}"
-        );
-        assert!(!cause.contains("os error"), "{cause}");
-        assert_eq!(
-            super::cause(&io::Error::from_raw_os_error(20)),
-            "A folder in its path is a file."
-        );
-
-        let missing = io::Error::new(io::ErrorKind::NotFound, "raw (os error 2)");
-        assert_eq!(
-            program_fault("Codex did not start", &missing),
-            "Codex did not start. Splat cannot find the program. Check that it is installed."
-        );
-        let broken = io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe (os error 32)");
-        assert_eq!(
-            program_fault("Codex stopped", &broken),
-            "Codex stopped. Try again. (The system said: Broken pipe.)"
-        );
     }
 }

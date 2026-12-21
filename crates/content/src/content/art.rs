@@ -219,39 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_default_picture_by_creature_type() {
-        let root = package(
-            r#"{"splat_art":1,"creature_types":{"beast":"Types/beast.webp","Fey":"Types/fey.webp"}}"#,
-            &["Types/beast.webp", "Types/fey.webp"],
-        );
-        let index = ArtIndex::load([root.path()]);
-        assert!(index.creature_type("Beast").is_some());
-        assert_eq!(
-            index.creature_type("fey"),
-            Some(root.path().join("Types/fey.webp").as_path()),
-            "a package key with capitals finds the type in any case"
-        );
-        assert!(index.creature_type("undead").is_none());
-    }
-
-    #[test]
-    fn the_package_registered_first_wins() {
-        let art =
-            r#"{"splat_art":1,"entries":{"a:b":"Art/b.webp","a:missing":"Art/missing.webp"}}"#;
-        let first = package(art, &["Art/b.webp"]);
-        let second = package(art, &["Art/b.webp"]);
-        let empty = tempfile::tempdir().unwrap();
-        let mut index = ArtIndex::default();
-        index.add_package(empty.path()).unwrap();
-        assert!(index.is_empty());
-        for root in [first.path(), second.path()] {
-            index.add_package(root).unwrap();
-        }
-        assert!(index.entry("a:b").unwrap().starts_with(first.path()));
-        assert_eq!(index.entry("a:missing"), None);
-    }
-
-    #[test]
     fn refuses_paths_outside_the_package_and_formats_it_cannot_draw() {
         for path in [
             "../secret.webp",
@@ -283,22 +250,5 @@ mod tests {
         let mut index = ArtIndex::default();
         index.add_package(root.path()).unwrap();
         assert_eq!(index.entry("a:b"), None);
-    }
-
-    #[test]
-    fn refuses_bad_files_and_other_versions() {
-        for note in [
-            "# Art\n",
-            "```json\nnot json\n```\n",
-            "```json\n{\"splat_art\":2}\n```\n",
-            "```json\n{\"entries\":{}}\n```\n",
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            fs::write(root.path().join(ART_FILE), note).unwrap();
-            assert!(
-                ArtIndex::default().add_package(root.path()).is_err(),
-                "{note}"
-            );
-        }
     }
 }

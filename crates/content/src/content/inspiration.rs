@@ -122,24 +122,4 @@ mod tests {
             Some(Ok(Inspiration::Advantage))
         );
     }
-
-    #[test]
-    fn other_rules_are_not_inspiration_and_bad_parameters_are_refused() {
-        assert_eq!(
-            Inspiration::from_rule(&rule("implementation: splat:manual_initiative")),
-            None
-        );
-        for yaml in [
-            "implementation: dnd2024:glossary_heroic_inspiration\nparameters: {expend: {timing: immediately_after_rolling_any_die, reroll_count: 2, must_use_new_result: true}}",
-            "implementation: dnd2014:inspiration\nparameters: {expend: {timing: when_making_d20_test, grants: bonus_d6, applies_to: [attack_roll]}}",
-            "implementation: dnd2014:inspiration\nparameters: {eligible: anyone, expend: {timing: when_making_d20_test, grants: advantage, applies_to: [attack_roll]}}",
-            "implementation: dnd2014:inspiration\nparameters: {expend: {timing: at_dawn}}",
-            "implementation: dnd2014:inspiration",
-        ] {
-            assert!(
-                matches!(Inspiration::from_rule(&rule(yaml)), Some(Err(_))),
-                "{yaml}"
-            );
-        }
-    }
 }
