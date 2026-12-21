@@ -96,6 +96,14 @@ pub(crate) struct Cell {
     pub links: Vec<Link>,
 }
 
+impl Cell {
+    fn plain(text: &str) -> Self {
+        let mut cell = Self::default();
+        cell.words.text = text.to_owned();
+        cell
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Figure {
     pub path: PathBuf,
@@ -355,6 +363,7 @@ struct Pending {
     plain: bool,
 }
 
+#[derive(Default)]
 struct OpenTable {
     rows: Vec<Vec<Cell>>,
     starts: Vec<usize>,
@@ -492,6 +501,12 @@ impl Reader<'_> {
         self.out.push(block, source);
     }
 
+    fn reach(&mut self, end: usize) {
+        if let Some(span) = &mut self.next.span {
+            span.end = span.end.max(end);
+        }
+    }
+
     fn sink(&mut self) -> (&mut Words, &mut Vec<Link>) {
         let table = self.table.as_mut();
         match table.and_then(|table| table.rows.last_mut()?.last_mut()) {
@@ -502,13 +517,10 @@ impl Reader<'_> {
 
     fn add(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>) {
         let exact = self.note.get(source.clone()) == Some(text);
-        let next = self
-            .destinations
-            .partition_point(|url| url.end <= source.start);
-        let skip = self
-            .destinations
-            .get(next)
-            .is_some_and(|url| url.start < source.end);
+        let urls = &self.destinations;
+        let next = urls.partition_point(|url| url.end <= source.start);
+        let next = urls.get(next);
+        let skip = next.is_some_and(|url| url.start < source.end);
         let words = self.sink().0;
         if skip {
             Rc::make_mut(&mut words.source).skip(text.len());
@@ -648,10 +660,7 @@ impl Reader<'_> {
                 Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph)
             );
             if range.start < line_end && !breaks && !paragraph {
-                if let Some(span) = &mut self.next.span {
-                    span.end = span.end.max(range.end);
-                }
-                return;
+                return self.reach(range.end);
             }
             if range.start >= line_end || matches!(event, Event::End(_)) {
                 self.callout_line = None;
@@ -665,11 +674,11 @@ impl Reader<'_> {
         match &event {
             // A comment between paragraphs is one row, whatever it covers.
             Event::Start(Tag::Paragraph) if own && self.inputs.source == Source::Visual => {
-                let next = self
+                let at = self
                     .comments
-                    .partition_point(|comment| comment.start < range.start);
-                if let Some(comment) = self.comments.get(next).cloned()
-                    && comment.start == range.start
+                    .binary_search_by_key(&range.start, |at| at.start);
+                if let Ok(at) = at
+                    && let comment = self.comments[at].clone()
                     && note[comment.clone()].contains('\n')
                     && (matches!(&note[comment.end..], "" | "\n")
                         || note[comment.end..].starts_with("\n\n"))
@@ -680,11 +689,8 @@ impl Reader<'_> {
             Event::Start(Tag::BlockQuote(_) | Tag::HtmlBlock)
                 if self.written() && self.quotes == 0 =>
             {
-                let name = self
-                    .inputs
-                    .managed
-                    .and_then(|managed| managed(&note[range.clone()]));
-                if let Some(name) = name {
+                let managed = self.inputs.managed;
+                if let Some(name) = managed.and_then(|managed| managed(&note[range.clone()])) {
                     self.rolls = roll_table::rolls_marker(&note[range.clone()]);
                     return self.whole(Block::Managed(name), range);
                 }
@@ -700,9 +706,7 @@ impl Reader<'_> {
             return;
         }
         if inline(&event) {
-            if let Some(span) = &mut self.next.span {
-                span.end = span.end.max(range.end);
-            }
+            self.reach(range.end);
             let text = matches!(event, Event::Text(_));
             let marked = self.strong + self.emphasis + self.strike > 0 || self.link.is_some();
             self.next.plain = text && !marked;
@@ -764,12 +768,8 @@ impl Reader<'_> {
     }
 
     fn row_indent(&self) -> String {
-        let depth = if self.in_row() {
-            self.lists.len().saturating_sub(1)
-        } else {
-            0
-        };
-        "  ".repeat(depth)
+        let depth = if self.in_row() { self.lists.len() } else { 0 };
+        "  ".repeat(depth.saturating_sub(1))
     }
 
     fn task(&mut self, done: bool, range: Range<usize>) {
@@ -828,11 +828,8 @@ impl Reader<'_> {
                     };
                     return self.whole(Block::Embed(Box::new(embed)), range);
                 }
-                let start = self
-                    .next
-                    .span
-                    .as_ref()
-                    .map_or(range.start, |span| span.start);
+                let before = self.next.span.take();
+                let start = before.map_or(range.start, |span| span.start);
                 self.next.span = Some(start..range.end);
             }
             Tag::HtmlBlock if self.written() => {
@@ -909,11 +906,9 @@ impl Reader<'_> {
                     self.rolls = None;
                     return;
                 }
-                let (rows, starts) = (Vec::new(), Vec::new());
                 self.table = Some(OpenTable {
-                    rows,
-                    starts,
                     head: alignments.len(),
+                    ..OpenTable::default()
                 });
             }
             Tag::TableHead | Tag::TableRow => {
@@ -922,11 +917,7 @@ impl Reader<'_> {
                     table.starts.push(self.lines.start_at(range.start));
                 }
             }
-            Tag::TableCell => {
-                if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
-                    row.push(Cell::default());
-                }
-            }
+            Tag::TableCell => self.cell(),
             _ => {}
         }
     }
@@ -934,9 +925,7 @@ impl Reader<'_> {
     fn end(&mut self, tag: TagEnd, range: Range<usize>) {
         match tag {
             TagEnd::Paragraph => {
-                if let Some(span) = &mut self.next.span {
-                    span.end = range.end;
-                }
+                self.reach(range.end);
                 self.flush();
             }
             TagEnd::Item => {
@@ -1008,9 +997,7 @@ impl Reader<'_> {
                     return;
                 };
                 for cell in excess_cells(&self.note[range.clone()], range.start, head) {
-                    if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
-                        row.push(Cell::default());
-                    }
+                    self.cell();
                     let (look, line) = self.look(false);
                     for piece in outside(&cell, &self.comments) {
                         let words = self.note[piece.clone()].replace("\\|", "|");
@@ -1020,6 +1007,12 @@ impl Reader<'_> {
             }
             TagEnd::Table => self.end_table(range),
             _ => {}
+        }
+    }
+
+    fn cell(&mut self) {
+        if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
+            row.push(Cell::default());
         }
     }
 
@@ -1048,16 +1041,10 @@ impl Reader<'_> {
         let relative = || LinkTarget::relative(url).filter(|_| loading);
         let mut target = LinkTarget::from_destination(url).or_else(relative);
         if self.table.is_none() {
-            let local = self
-                .inputs
-                .art
-                .and_then(|art| art(url))
-                .or_else(|| Some(url.strip_prefix(FILE_LINK)?.into()));
-            if let Some(path) = local {
-                self.next.figures.push(Figure {
-                    path,
-                    control: range.start,
-                });
+            let art = self.inputs.art.and_then(|art| art(url));
+            if let Some(path) = art.or_else(|| Some(url.strip_prefix(FILE_LINK)?.into())) {
+                let control = range.start;
+                self.next.figures.push(Figure { path, control });
                 self.in_figure = true;
                 return;
             }
@@ -1097,13 +1084,8 @@ impl Reader<'_> {
             let go = index.resolve_link(&name, self.inputs.from);
             matches!(go, crate::world::Go::Item(..) | crate::world::Go::Many(..))
         }) {
-            for (_, look) in words
-                .looks
-                .iter_mut()
-                .filter(|(range, _)| range.start >= start)
-            {
-                look.color = color;
-                look.underline = true;
+            for (_, look) in words.looks.iter_mut().filter(|(at, _)| at.start >= start) {
+                (look.color, look.underline) = (color, true);
             }
             let range = start..words.text.len();
             let target = LinkTarget::Lookup(name);
@@ -1223,12 +1205,10 @@ impl Reader<'_> {
     }
 
     fn end_quote(&mut self, range: Range<usize>) {
-        let line = self
-            .lines
-            .line(range.start.max(range.end.saturating_sub(1)))
-            + 1;
-        self.out
-            .push(Block::QuoteEnd, Some(self.lines.block(line..line)));
+        let last = range.start.max(range.end.saturating_sub(1));
+        let line = self.lines.line(last) + 1;
+        let source = self.lines.block(line..line);
+        self.out.push(Block::QuoteEnd, Some(source));
         self.quotes = self.quotes.saturating_sub(1);
     }
 
@@ -1294,14 +1274,7 @@ impl Reader<'_> {
                     "false" => "—",
                     _ => return cell.clone(),
                 };
-                let words = Words {
-                    text: text.to_owned(),
-                    ..Words::default()
-                };
-                Cell {
-                    words,
-                    links: Vec::new(),
-                }
+                Cell::plain(text)
             };
             for row in &mut rows {
                 *row = columns
@@ -1323,17 +1296,10 @@ impl Reader<'_> {
             && let Some(header) = first.filter(|cell| cell.words.text.trim().is_empty())
         {
             let die = dice.strip_prefix('1').filter(|die| die.starts_with('d'));
-            let text = die.unwrap_or(dice).to_owned();
-            header.words = Words {
-                text,
-                ..Words::default()
-            };
+            *header = Cell::plain(die.unwrap_or(dice));
         }
-        let rule = self.note[range.clone()]
-            .find('\n')
-            .filter(|_| linked)
-            .unwrap_or(0);
-        let control = marker.is_some().then_some(range.start + rule);
+        let rule = self.note[range.clone()].find('\n').filter(|_| linked);
+        let control = marker.is_some().then_some(range.start + rule.unwrap_or(0));
         texts.iter_mut().for_each(|row| row.truncate(head));
         let table = Table {
             columns: rows.iter().map(Vec::len).max().unwrap_or(0),
@@ -1416,11 +1382,8 @@ fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews
     for (block, source) in prepared.blocks.into_iter().zip(prepared.sources) {
         // The quote marks stay balanced.
         let quote = matches!(block, Block::QuoteStart | Block::QuoteEnd);
-        let Some(start) = source
-            .as_ref()
-            .filter(|_| !quote)
-            .map(|source| source.range.start)
-        else {
+        let place = source.as_ref().filter(|_| !quote);
+        let Some(start) = place.map(|source| source.range.start) else {
             out.push(block, source);
             continue;
         };

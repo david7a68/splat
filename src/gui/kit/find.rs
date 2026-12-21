@@ -302,11 +302,11 @@ impl State {
         if !self.open {
             return false;
         }
-        let same = drawing.len() == self.shown.len()
-            && drawing
-                .iter()
-                .zip(&self.shown)
-                .all(|(now, was)| now.id == was.id && now.found.revision() == was.found.revision());
+        let same = |(now, was): (&Part, &Part)| {
+            now.id == was.id && now.found.revision() == was.found.revision()
+        };
+        let pairs = drawing.iter().zip(&self.shown);
+        let same = drawing.len() == self.shown.len() && pairs.map(same).all(|same| same);
         self.shown = drawing;
         let held = self.held.take();
         let moved = !matches!(held, None | Some(Held::Match(..)));
@@ -350,10 +350,8 @@ impl FindHandle {
 
     pub(super) fn reader_focus(&self, cx: &mut App) -> FocusHandle {
         let mut state = self.state();
-        state
-            .reader
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone()
+        let reader = &mut state.reader;
+        reader.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
     pub fn focus_reader(&self, window: &mut Window, cx: &mut App) {
@@ -517,26 +515,20 @@ impl FindHandle {
     }
 
     pub(crate) fn excerpt(&self, word: &str, occurrence: usize, window: &mut Window, cx: &mut App) {
-        let options = FindOptions::default();
-        self.at(word.to_owned(), options, occurrence, window, cx);
+        let found = ReaderMatch {
+            words: word.to_owned(),
+            options: FindOptions::default(),
+            occurrence,
+            source: None,
+        };
+        self.restore_match(found, window, cx);
     }
 
     pub(crate) fn restore_match(&self, found: ReaderMatch, window: &mut Window, cx: &mut App) {
-        self.at(found.words, found.options, found.occurrence, window, cx);
-    }
-
-    fn at(
-        &self,
-        words: String,
-        options: FindOptions,
-        occurrence: usize,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
         self.open(window, cx);
         let mut state = self.state();
-        state.search(words, options);
-        (state.held, state.current) = (None, Some(occurrence));
+        state.search(found.words, found.options);
+        (state.held, state.current) = (None, Some(found.occurrence));
     }
 
     pub(crate) fn current_match(&self) -> Option<ReaderMatch> {
@@ -841,11 +833,8 @@ impl RenderOnce for FindBar {
         handle.schedule(window, cx);
         let mut state = handle.state();
         let take = std::mem::take(&mut state.take_keyboard);
-        let (words, with, told) = (
-            state.words.clone(),
-            state.with.clone(),
-            state.told.is_some(),
-        );
+        let (words, with) = (state.words.clone(), state.with.clone());
+        let told = state.told.is_some();
         let editable = self.editable
             || state.from_editor
             || state.shown.iter().any(|part| part.replace.is_some());
@@ -1073,10 +1062,8 @@ pub fn fallback(
         }
     };
     targets.retain(|(target, at)| rank(target, at).is_some());
-    let first = targets
-        .into_iter()
-        .min_by_key(|(target, at)| rank(target, at));
-    match first {
+    let targets = targets.into_iter();
+    match targets.min_by_key(|(target, at)| rank(target, at)) {
         Some((Target::Search(input), _)) => {
             input.update(cx, |input, cx| input.focus(window, cx));
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);

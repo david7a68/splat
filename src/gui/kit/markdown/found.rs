@@ -93,9 +93,8 @@ impl Match {
 
     /// Cells on one row share an anchor. This tells their matches apart.
     pub(crate) fn start(&self) -> usize {
-        self.source
-            .as_ref()
-            .map_or(self.anchor, |source| source.start)
+        let source = self.source.as_ref();
+        source.map_or(self.anchor, |source| source.start)
     }
 }
 
@@ -111,19 +110,12 @@ pub(crate) enum Place {
 fn searched(words: &Words, query: &Needle) -> Vec<Range<usize>> {
     let added: Vec<_> = words.source.additions().collect();
     let mut text = words.text.clone();
-    added
-        .iter()
-        .rev()
-        .for_each(|added| text.replace_range(added.clone(), ""));
+    for added in added.iter().rev() {
+        text.replace_range(added.clone(), "");
+    }
     let shown = |at| {
-        let past = |at, added: &Range<usize>| {
-            if added.start <= at {
-                at + added.len()
-            } else {
-                at
-            }
-        };
-        added.iter().fold(at, past)
+        let before = |at, added: &Range<usize>| if added.start <= at { added.len() } else { 0 };
+        added.iter().fold(at, |at, added| at + before(at, added))
     };
     let found = query.matches(&text, 0..text.len()).into_iter();
     found
@@ -209,12 +201,8 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                 continue;
             }
             Block::Table(table) => {
-                for (row, start) in source
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, at)| inside(**at))
-                {
+                let rows = source.rows.iter().enumerate();
+                for (row, start) in rows.filter(|(_, at)| inside(**at)) {
                     for position in 0..table.columns {
                         let place = Place::Cell { row, position };
                         let open = cell.is_some_and(|cell| {

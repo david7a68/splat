@@ -26,13 +26,9 @@ struct Line {
 
 impl Line {
     fn append(&self, range: Range<usize>, to: &mut String) {
-        let kept = |at: &usize| !self.added.iter().any(|added| added.contains(at));
+        let kept = |at: usize| !self.added.iter().any(|added| added.contains(&at));
         let chars = self.text[range.clone()].char_indices();
-        to.extend(
-            chars
-                .filter(|(at, _)| kept(&(range.start + at)))
-                .map(|(_, c)| c),
-        );
+        to.extend(chars.filter_map(|(at, c)| kept(range.start + at).then_some(c)));
     }
 }
 
@@ -64,11 +60,8 @@ impl Document {
             };
             match block {
                 Block::Paragraph(p) => {
-                    push(
-                        0,
-                        p.words.text.clone(),
-                        p.words.source.additions().collect(),
-                    );
+                    let added = p.words.source.additions().collect();
+                    push(0, p.words.text.clone(), added);
                 }
                 Block::Section { title, .. } => push(0, title.clone(), Vec::new()),
                 Block::Fields(rows) => {
@@ -239,10 +232,8 @@ impl Press {
                 if start > range.start {
                     copied.push(words.before);
                 }
-                words.append(
-                    start.max(range.start).byte..end.min(range.end).byte,
-                    &mut copied,
-                );
+                let bytes = start.max(range.start).byte..end.min(range.end).byte;
+                words.append(bytes, &mut copied);
             }
         }
         (!copied.is_empty()).then_some(copied)
@@ -255,10 +246,8 @@ impl State {
         let mut fields = self.fields.iter().rev();
         let field = fields.find(|(bounds, _)| bounds.contains(&at));
         let readers = &self.readers[field.map_or(0, |(_, first)| *first)..];
-        readers
-            .iter()
-            .rev()
-            .find(|reader| reader.bounds.contains(&at))
+        let mut last = readers.iter().rev();
+        last.find(|reader| reader.bounds.contains(&at))
     }
 
     fn reader(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
@@ -351,9 +340,8 @@ pub(crate) fn field() -> impl IntoElement {
     kit::on_paint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
-            state
-                .fields
-                .push((seen(bounds, window), state.readers.len()));
+            let first = state.readers.len();
+            state.fields.push((seen(bounds, window), first));
         }
     })
 }
@@ -572,9 +560,8 @@ impl Element for Label {
         let lines = Drawn::of(layout);
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
             let boxes = lines.iter().filter_map(|line| line.part(range));
-            boxes
-                .map(|part| (at, part - bounds.origin))
-                .collect::<Vec<_>>()
+            let boxes = boxes.map(|part| (at, part - bounds.origin));
+            boxes.collect::<Vec<_>>()
         };
         let boxes: Vec<_> = self.links.iter().enumerate().flat_map(of_link).collect();
         let targets = self.links.iter().enumerate().flat_map(|(at, (_, place))| {
@@ -651,9 +638,8 @@ fn paint(state: &State, window: &mut Window) {
             continue;
         }
         for line in Drawn::of(&hit.layout) {
-            let part = line
-                .part(&(from.byte..to.byte))
-                .map(|part| part.intersect(&hit.seen));
+            let part = line.part(&(from.byte..to.byte));
+            let part = part.map(|part| part.intersect(&hit.seen));
             if let Some(part) = part.filter(|part| !part.is_empty()) {
                 window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
             }
@@ -672,10 +658,9 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
                 return;
             }
             let own = event.button == MouseButton::Left && !undo_key::layer_open(window, cx);
-            let event = if own {
-                Event::Down(event.position)
-            } else {
-                Event::Cancel
+            let event = match own {
+                true => Event::Down(event.position),
+                false => Event::Cancel,
             };
             state(window, cx).step(event);
         });

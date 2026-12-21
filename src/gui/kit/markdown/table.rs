@@ -121,17 +121,15 @@ fn plus(
         (false, true) => "+↓",
         (false, false) => "+→",
     };
-    let shown = whole
-        && editor
-            .active
-            .is_some_and(|active| active.table == cell.table);
+    let open = editor.active.is_some_and(|open| open.table == cell.table);
+    let shown = whole && open;
     let group = if whole { TABLE_GROUP } else { CELL_GROUP };
-    let act = editor.act.clone();
+    let (id, act) = (
+        format!("{:?}-{cell:?}-{how:?}-{whole}", editor.owner),
+        editor.act.clone(),
+    );
     let button = div()
-        .id(SharedString::from(format!(
-            "{:?}-{cell:?}-{how:?}-{whole}",
-            editor.owner
-        )))
+        .id(SharedString::from(id))
         .flex()
         .flex_none()
         .items_center()
@@ -173,10 +171,9 @@ pub(super) struct Laid {
 }
 
 fn role(row: usize) -> Type {
-    if row == 0 {
-        Type::StatLabel
-    } else {
-        Type::Stat
+    match row {
+        0 => Type::StatLabel,
+        _ => Type::Stat,
     }
 }
 
@@ -238,10 +235,8 @@ pub(super) fn lay_out(
     let room = (available - gaps - XS).max(px(1.0));
     let (total, floors) = (sum(&natural), sum(&floor));
     let mut widths: Vec<Pixels> = if let Some(held) = previous {
-        held.iter()
-            .zip(&floor)
-            .map(|(width, floor)| (*width).max(*floor))
-            .collect()
+        let held = held.iter().zip(&floor);
+        held.map(|(width, floor)| (*width).max(*floor)).collect()
     } else if total <= room {
         natural
     } else {

@@ -37,6 +37,10 @@ pub(super) struct Draw {
     pub reader: crate::roll_table::Reader,
 }
 
+pub(super) fn hash(value: impl Hash) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
+}
+
 /// The pointer did not move far enough for a drag.
 pub(super) fn still(from: Point<Pixels>, to: Point<Pixels>) -> bool {
     let moved = to - from;
@@ -67,11 +71,8 @@ fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
 }
 
 fn section_rule() -> impl IntoElement {
-    kit::rule()
-        .absolute()
-        .top_full()
-        .left_0()
-        .mt(SECTION_RULE_GAP)
+    let rule = kit::rule().absolute().top_full().left_0();
+    rule.mt(SECTION_RULE_GAP)
 }
 
 pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
@@ -115,7 +116,6 @@ impl Draw {
         })
     }
 
-    /// The handle of the control in block `at`. The next frame builds the rows beside it.
     /// The handle of the control that `same` tells from others at its byte, such as a link with
     /// another target. The next frame builds the rows beside it.
     pub fn focus(
@@ -125,7 +125,7 @@ impl Draw {
         window: &Window,
         cx: &mut App,
     ) -> FocusHandle {
-        let same = BuildHasherDefault::<DefaultHasher>::default().hash_one(same);
+        let same = hash(same);
         self.kept.update(cx, |kept, cx| {
             let focus = kept.focus.entry((control, same));
             let focus = focus.or_insert_with(|| cx.focus_handle().tab_stop(true));
@@ -167,9 +167,7 @@ impl Draw {
     }
 
     fn measured(&self, element: Div) -> Div {
-        element.when_some(self.prose_measure, |element, measure| {
-            element.max_w(measure)
-        })
+        element.when_some(self.prose_measure, Div::max_w)
     }
 
     pub fn row(
@@ -351,8 +349,10 @@ impl Draw {
         let (byte, done) = (paragraph.task_source?, paragraph.task?);
         let focus = self.focus(byte, "task", window, cx);
         let name = SharedString::from(task_name(done, &paragraph.words.text));
+        // A press held while the words change does not act.
+        let version = kept.read(cx).version;
         let control = div()
-            .id(self.part(format!("task-{byte}")))
+            .id(self.part(format!("task-{byte}-{version}")))
             .absolute()
             .right_0()
             .top((paragraph.words.line - MIN_TARGET) / 2.0)
@@ -413,15 +413,9 @@ impl Draw {
                 None => follow::follow(&draw.doc, &target, opens.as_ref(), window, cx),
             });
         let muted = |words| kit::text(Type::Small, colors().muted, words).flex_none();
-        let from = kit::h_flex()
-            .min_w_0()
-            .gap(S)
-            .child(muted("From"))
-            .child(link);
-        let state = kit::h_flex()
-            .gap(XS)
-            .child(muted("Read only"))
-            .children(edit);
+        let from = kit::h_flex().min_w_0().gap(S);
+        let from = from.child(muted("From")).child(link);
+        let state = kit::h_flex().gap(XS).child(muted("Read only"));
         let body = v_flex()
             .relative()
             .border_l(HAIRLINE_WIDTH)
@@ -432,7 +426,12 @@ impl Draw {
             return body.into_any_element();
         };
         body.child(select::entry(reader.id.clone(), reader.file.clone()))
-            .child(wrapping_row().gap_x(M).child(from).child(state))
+            .child(
+                wrapping_row()
+                    .gap_x(M)
+                    .child(from)
+                    .child(state.children(edit)),
+            )
             .child(reader)
             .child(select::end())
             .into_any_element()
@@ -452,10 +451,8 @@ impl Draw {
         let (heading, name, open) = match mark.key {
             FoldOf::Heading(line) => {
                 let hidden = |folds: &super::HeadingFolds| {
-                    folds
-                        .hidden
-                        .binary_search_by_key(&line, |(start, _)| *start)
-                        .is_ok()
+                    let found = folds.hidden.binary_search_by_key(&line, |fold| fold.0);
+                    found.is_ok()
                 };
                 (true, section_fold_name(title), !folds.is_some_and(hidden))
             }
@@ -682,10 +679,8 @@ impl Draw {
             let drawn = link_card::prepare(&link_id, &to, keyboard, window, cx);
             (to, drawn)
         });
-        let answer = doc
-            .ctx
-            .clone()
-            .filter(|_| matches!(target, LinkTarget::Roll(_)));
+        let rolls = matches!(target, LinkTarget::Roll(_));
+        let answer = doc.ctx.clone().filter(|_| rolls);
         let modes = follow::modes(doc, &target);
         let press: kit::OnAct = {
             let (draw, focus, target) = (self.clone(), focus.clone(), target.clone());
@@ -787,16 +782,15 @@ impl Draw {
         for parse::Figure { path, control } in figures {
             // A row keeps no height until its image is there.
             let resource = gpui::Resource::Path(path.as_path().into());
-            if window
-                .use_asset::<gpui::ImgResourceLoader>(&resource, cx)
-                .is_none()
-            {
+            let image = window.use_asset::<gpui::ImgResourceLoader>(&resource, cx);
+            if image.is_none() {
                 let row = rows::row_of(&self.rows, at);
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
             let focus = self.focus(*control, "figure", window, cx);
             let (kept, opener) = (self.kept.clone(), focus.clone());
             let shown = (path.clone(), name.clone());
+            let image = img(path.clone()).max_w_full().max_h(px(520.0));
             let figure = div()
                 .id(self.part(format!("figure-{control}")))
                 .max_w_full()
@@ -811,12 +805,7 @@ impl Draw {
                     kept.update(cx, |kept, _| kept.viewing = Some(open));
                     window.refresh();
                 }))
-                .child(
-                    img(path.clone())
-                        .max_w_full()
-                        .max_h(px(520.0))
-                        .object_fit(ObjectFit::Contain),
-                );
+                .child(image.object_fit(ObjectFit::Contain));
             let mut figure = source::control(figure, self.presses.as_ref());
             if self.doc.column.is_some() {
                 figure = focus::tab_stop(figure, &focus, Ring::Border, window, cx);
@@ -899,10 +888,8 @@ impl Draw {
                     let heading = self.folding(title, fold, area, window, cx);
                     let rule = p.section_rule && !self.doc.unruled;
                     let row = self.measured(div().w_full().relative()).child(heading);
-                    return place(
-                        row.when(rule, |r| r.child(section_rule()))
-                            .into_any_element(),
-                    );
+                    let row = row.when(rule, |row| row.child(section_rule()));
+                    return place(row.into_any_element());
                 }
             }
         }
@@ -936,8 +923,6 @@ impl Draw {
 
 pub(super) fn field_row(row: &[String]) -> [String; 2] {
     let cell = |at: usize| row.get(at).map_or("", |cell| cell.trim());
-    [
-        cell(0).replace('_', " "),
-        parse::display_field_value(cell(1)),
-    ]
+    let value = parse::display_field_value(cell(1));
+    [cell(0).replace('_', " "), value]
 }

@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, App, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*, px,
 };
 use splat_content_ui::note_editor::table::Table;
-use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
 pub(crate) const YOUR_ROLL: &str = "Your roll";
@@ -59,15 +58,16 @@ impl Draw {
         laid
     }
 
-    /// A table keeps its roll while the words around it change.
-    fn roll_key(&self, at: usize, key: &str) -> TableKey {
+    /// A table keeps its roll while the words around it change, but not its own.
+    fn roll_key(&self, at: usize, table: &parse::Table, key: &str) -> TableKey {
         let same = |block: &&parse::Block| {
             matches!(block, parse::Block::Table(table)
                 if table.rolls.as_ref().is_some_and(|rolls| matches!(rolls, Ok(rolls) if rolls.marker.key == key)))
         };
         let nth = self.blocks[..at].iter().filter(same).count();
-        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(key);
-        self.reader.table(nth, hash)
+        let cells = table.rows.iter().flatten().map(|cell| &cell.words.text);
+        let words: Vec<_> = cells.collect();
+        self.reader.table(nth, super::draw::hash((key, words)))
     }
 
     pub(super) fn table(
@@ -80,8 +80,8 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let rolls = table.roll().and_then(Result::ok).zip(table.control);
-        let rolls =
-            rolls.map(|(rolls, control)| (rolls, control, self.roll_key(at, &rolls.marker.key)));
+        let rolls = rolls
+            .map(|(rolls, control)| (rolls, control, self.roll_key(at, table, &rolls.marker.key)));
         let result = rolls
             .zip(self.doc.ctx.as_ref())
             .and_then(|((rolls, _, key), ctx)| roll_table::result_in(ctx, key, &rolls.marker.key));
@@ -105,6 +105,7 @@ impl Draw {
             ),
             (window, cx),
         );
+        let fault = table.roll().and_then(Result::err).map(warning);
         v_flex()
             .w_full()
             .when_some(measure, |block, measure| {
@@ -112,12 +113,7 @@ impl Draw {
             })
             .child(kit::target(div().child(rows), TABLE))
             .children(rolls.map(|rolls| self.roll_control(table, rolls, result, window, cx)))
-            .children(
-                table
-                    .roll()
-                    .and_then(Result::err)
-                    .map(|error| warning(error)),
-            )
+            .children(fault)
             .child(kit::gap(S))
             .into_any_element()
     }
@@ -143,10 +139,8 @@ impl Draw {
                 }
             }
         });
-        let typed = ctx
-            .as_ref()
-            .map(|ctx| roll_table::typed_in(ctx, key))
-            .unwrap_or_default();
+        let typed = ctx.as_ref().map(|ctx| roll_table::typed_in(ctx, key));
+        let typed = typed.unwrap_or_default();
         let focus = self.focus(control, &marker.key, window, cx);
         let button = {
             let ask = ask.clone();
@@ -201,13 +195,8 @@ impl Draw {
         let acts = result.as_ref().and_then(RollResult::matched).map(|roll| {
             let words = roll.words().to_owned();
             let owner = (control, words.clone());
-            let copied = self
-                .kept
-                .read(cx)
-                .copied_roll
-                .as_ref()
-                .and_then(Copied::owner)
-                == Some(&owner);
+            let copied = self.kept.read(cx).copied_roll.as_ref();
+            let copied = copied.and_then(Copied::owner) == Some(&owner);
             let kept = self.kept.clone();
             let copy = Button::quiet(part("copy-roll"), "Copy")
                 .copied(copied)
@@ -245,17 +234,13 @@ impl Draw {
         // The controls after the first child keep their own pointer.
         let own = |row: gpui::Div| match self.presses.clone() {
             Some(presses) => row.on_children_prepainted(move |bounds, _, _| {
-                bounds
-                    .into_iter()
-                    .skip(1)
-                    .for_each(|bounds| presses.ignore(bounds));
+                let controls = bounds.into_iter().skip(1);
+                controls.for_each(|bounds| presses.ignore(bounds));
             }),
             None => row,
         };
-        let button = source::control(
-            div().id(part("roll-place")).child(button),
-            self.presses.as_ref(),
-        );
+        let button = div().id(part("roll-place")).child(button);
+        let button = source::control(button, self.presses.as_ref());
         // The result has a line of its own from the start, so a roll moves nothing.
         let line = div()
             .mt(S)
@@ -264,14 +249,10 @@ impl Draw {
             .flex()
             .items_center()
             .gap(S);
+        let controls = own(wrapping_row().gap(S)).child(button).child(field);
         v_flex()
             .pt(S)
-            .child(
-                own(wrapping_row().gap(S))
-                    .child(button)
-                    .child(field)
-                    .children(mark),
-            )
+            .child(controls.children(mark))
             .child(own(line.overflow_hidden()).children(result).children(acts))
             .children(marker.per.warning().map(|words| warning(&words)))
             .into_any_element()

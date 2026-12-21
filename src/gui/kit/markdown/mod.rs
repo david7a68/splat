@@ -581,6 +581,8 @@ struct Key {
 #[derive(Default)]
 struct Prepared {
     key: Option<Key>,
+    /// A hash of the words.
+    version: u64,
     blocks: Rc<Vec<Block>>,
     source: Rc<Vec<Option<source::BlockSource>>>,
     rows: Rc<Vec<Row>>,
@@ -720,6 +722,7 @@ impl Markdown {
                 kept.focus = focus.collect();
                 kept.focused = kept.focused.and_then(moved);
             }
+            kept.version = draw::hash(&key.words);
             kept.key = Some(key);
         });
         kept
@@ -849,11 +852,9 @@ impl Markdown {
     }
 
     fn hidden_rows(&self, rows: &[Row]) -> placed::Hidden {
-        let hidden = self
-            .heading_folds
-            .iter()
-            .flat_map(|folds| folds.hidden.iter());
-        let ranges = hidden
+        let folds = self.heading_folds.iter();
+        let ranges = folds
+            .flat_map(|folds| folds.hidden.iter())
             .filter(|(_, body)| !body.is_empty())
             .map(|(_, body)| rows::in_range(rows, body))
             .filter(|rows| !rows.is_empty());
@@ -948,12 +949,8 @@ fn height_keys(
 fn moved(old: &[u8], new: &[u8], at: usize) -> Option<usize> {
     let same = |(a, b): &(&u8, &u8)| a == b;
     let before = old.iter().zip(new).take_while(same).count();
-    let after = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(same)
-        .count();
+    let ends = old.iter().rev().zip(new.iter().rev());
+    let after = ends.take_while(same).count();
     let least = old.len().min(new.len());
     if at < before.min(least - after) {
         return Some(at);
@@ -1017,9 +1014,8 @@ impl RenderOnce for Markdown {
                 .or(marks.current.map(|at| marks.found[at].anchor))
             && folds.hides(at)
         {
-            folds.hidden = folds
-                .owner
-                .read(|owner| hidden_sections(owner, &drawn, Some(at)));
+            let owner = &folds.owner;
+            folds.hidden = owner.read(|owner| hidden_sections(owner, &drawn, Some(at)));
         }
         let hidden = self.hidden_rows(&rows);
         let presses = (self.on_press_source.is_some()
@@ -1091,18 +1087,16 @@ impl RenderOnce for Markdown {
         let hole_range = hole.as_ref().map(|hole| hole.range.clone());
         let hole = hole.map(|hole| draw.hole(hole, first..end, window, cx));
         let figure = |viewing: &viewer::Viewing| {
-            blocks
-                .iter()
-                .zip(draw.source.iter())
-                .find_map(|(block, source)| {
-                    let start = source.as_ref()?.range.start;
-                    let covered = hole_range.as_ref().is_some_and(|hole| in_hole(hole, start));
-                    let Block::Figures(figures, _) = block else {
-                        return None;
-                    };
-                    let figure = figures.iter().find(|figure| figure.path == viewing.path)?;
-                    (!covered).then_some(figure.control)
-                })
+            let mut sourced = blocks.iter().zip(draw.source.iter());
+            sourced.find_map(|(block, source)| {
+                let start = source.as_ref()?.range.start;
+                let covered = hole_range.as_ref().is_some_and(|hole| in_hole(hole, start));
+                let Block::Figures(figures, _) = block else {
+                    return None;
+                };
+                let figure = figures.iter().find(|figure| figure.path == viewing.path)?;
+                (!covered).then_some(figure.control)
+            })
         };
         let viewing = kept.read(cx).viewing.clone();
         let viewing = viewing.filter(|viewing| viewing.has_focus(window, cx));
@@ -1169,10 +1163,10 @@ impl RenderOnce for Markdown {
             kept.update(cx, |kept, _| kept.viewing = None);
         }
         if let Some(viewing) = viewing {
-            let opener = viewing.opener.clone();
+            let focus = viewing.opener.clone();
             let close: super::OnAct = Rc::new(move |window, cx| {
-                kept.update(cx, |kept, _| kept.viewing = None);
-                window.focus(&opener, cx);
+                kept.update(cx, |kept, _| (kept.viewing, kept.focused) = (None, opener));
+                window.focus(&focus, cx);
                 window.refresh();
             });
             let id = draw.part("viewer");
@@ -1205,12 +1199,8 @@ pub fn push_section(words: &mut String, title: &str, body: &str) {
     }
     if title != "Overview" {
         words.push_str("## ");
-        for c in title.chars() {
-            if c.is_ascii_punctuation() {
-                words.push('\\');
-            }
-            words.push(c);
-        }
+        let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
+        words.extend(title.chars().flat_map(|c| escape(c).into_iter().chain([c])));
         words.push_str("\n\n");
     }
     words.push_str(body);
@@ -1239,10 +1229,6 @@ fn short_name(state: &str, words: &str) -> String {
         return format!("{state}: {words}");
     };
     let short = &words[..cut];
-    let whole = if words[cut..].starts_with(' ') {
-        None
-    } else {
-        short.rfind(' ')
-    };
+    let whole = short.rfind(' ').filter(|_| !words[cut..].starts_with(' '));
     format!("{state}: {}…", &short[..whole.unwrap_or(cut)])
 }
