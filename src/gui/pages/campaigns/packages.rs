@@ -575,9 +575,12 @@ fn review_row(
         }
         None => {
             let shown = rows.clone();
-            Checkbox::new(("content-review", at), row.words.clone(), row.chosen)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaign_content.toggle_change(&shown, at);
+            let chosen = root.app.campaign_content.chosen(row);
+            Checkbox::new(("content-review", at), rows.words(row), chosen)
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app
+                        .campaign_content
+                        .select_changes(&shown, Some(at), !chosen)
                 }))
                 .into_any_element()
         }
@@ -635,17 +638,20 @@ fn review(
         );
     }
     if rows.available > 1 {
-        let other = rows.chosen_rows
-            - rows.rows[start..end]
-                .iter()
-                .filter(|row| row.chosen)
-                .count();
+        let other = rows
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| !(start..end).contains(i) && root.app.campaign_content.chosen(p))
+            .count();
         let actions = [(true, "Select all"), (false, "Clear all")].map(|(selected, label)| {
             let shown = rows.clone();
             Button::quiet(("content-review-all", usize::from(selected)), label)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaign_content.select_changes(&shown, selected);
+                    root.app
+                        .campaign_content
+                        .select_changes(&shown, None, selected);
                 }))
         });
         list = list.child(kit::button::flush_line(actions).when(total > page, |line| {
@@ -720,19 +726,19 @@ fn issues(
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.module.is_none();
-    let mut section = Section::new("content-issues", issues.heading, open)
+    let mut section = Section::new("content-issues", issues.heading.clone(), open)
         .warning()
         .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
             root.pages.campaigns.issues_open[usize::from(flagged)] = Some(*open);
         }));
     if open {
-        for (at, f) in issues.flags.into_iter().enumerate() {
+        for (at, f) in issues.flags.iter().cloned().enumerate() {
             section = section.child(flag(f, at, cx));
         }
-        for error in issues.errors {
-            section = section.child(kit::secondary_text(error));
+        for error in &issues.errors {
+            section = section.child(kit::secondary_text(error.clone()));
         }
-        for (at, (words, repairs)) in issues.missing.into_iter().enumerate() {
+        for (at, (words, repairs)) in issues.missing.iter().cloned().enumerate() {
             let mut message = Message::new(Tone::Warning, words);
             for (index, (label, repair)) in repairs.into_iter().enumerate() {
                 message = message.action(
@@ -757,7 +763,7 @@ fn issues(
                         "affected encounter",
                         "affected encounters",
                     )));
-            for (entry, name) in issues.affected {
+            for (entry, name) in issues.affected.iter().cloned() {
                 affected = affected.child(
                     kit::Link::new(id("content-open-affected", entry), format!("Open {name}"))
                         .on_click(kit::clicked(cx, move |root| {

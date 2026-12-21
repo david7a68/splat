@@ -158,5 +158,5 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     let held = page.hold_apply(id);
     held.vanish();
     assert!(!page.finish_check(Some(id)));
-    assert!(matches!(page.reconcile.latest, LastCheck::Failed(_)));
+    assert!(page.reconcile.failure.is_some());
 }

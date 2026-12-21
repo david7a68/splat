@@ -138,6 +138,12 @@ pub(crate) fn footer(
             |c| &mut c.acts,
             |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
         ));
+        if let Some(owner) = c.opened_after_removal
+            && c.acts.of(owner).is_some()
+            && let Some(name) = c.active_id().and_then(|id| c.campaign_label(id))
+        {
+            lines.push(kit::secondary_text(format!("Opened “{name}”.")).into_any_element());
+        }
         if let Some((id, words)) = &c.added
             && c.active_id() == Some(*id)
         {

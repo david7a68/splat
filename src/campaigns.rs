@@ -81,6 +81,7 @@ pub struct Campaigns {
     pub acts: design::Acts<Self>,
     pub links: design::Acts<Self>,
     pub details: design::Acts<Self>,
+    pub opened_after_removal: Option<Uuid>,
     pub added: Option<(Uuid, String)>,
     copies: HashMap<Uuid, std::rc::Rc<crate::content_workspace::PackageCopy>>,
     imports: HashMap<String, (String, String)>,
@@ -179,6 +180,7 @@ impl Campaigns {
             acts: Default::default(),
             details: Default::default(),
             links: Default::default(),
+            opened_after_removal: None,
             added: None,
             copies: Default::default(),
             imports: Default::default(),
@@ -568,6 +570,7 @@ impl Campaigns {
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
+            self.opened_after_removal = None;
             if let Some((_, words)) = &mut self.added {
                 *words = "Current campaign.".into();
             }

@@ -579,9 +579,7 @@ fn remove_campaign_and_undo() {
     shell.press("ctrl-z");
     let why = "Undo cannot put Renamed By Hand back";
     assert!(
-        crate::gui::kit::probe::names()
-            .iter()
-            .any(|name| name.starts_with(why)),
+        shell.has_text(|message| message.starts_with(why)),
         "the refusal says why: {:?}",
         crate::gui::kit::probe::names()
     );

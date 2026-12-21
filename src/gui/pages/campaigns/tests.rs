@@ -579,6 +579,7 @@ fn packages_choose_and_discard() {
             .issues(&active)
             .expect("the issues")
             .heading
+            .clone()
     });
     shell.click(&heading);
     shell.expect_no_target("Choose in Rules and runs", "closed");
@@ -598,7 +599,7 @@ fn packages_choose_and_discard() {
         let active = app.campaigns.active_campaign().expect("a campaign");
         app.campaign_content
             .issues(&active)
-            .map(|issues| (issues.heading, issues.flags.len()))
+            .map(|issues| (issues.heading.clone(), issues.flags.len()))
     });
     assert!(
         now.as_ref()
@@ -632,7 +633,13 @@ fn packages_choose_and_discard() {
             let active = app.campaigns.active_campaign().expect("a campaign");
             app.campaign_content
                 .issues(&active)
-                .map(|issues| (issues.heading, issues.errors, issues.flags.len()))
+                .map(|issues| {
+                    (
+                        issues.heading.clone(),
+                        issues.errors.clone(),
+                        issues.flags.len(),
+                    )
+                })
                 .expect("the issues")
         })
     };
@@ -1679,7 +1686,13 @@ fn packages_review_and_apply() {
             }) => (
                 rows.rows
                     .iter()
-                    .map(|row| (row.words.clone(), row.blocked.clone(), row.chosen))
+                    .map(|row| {
+                        (
+                            rows.words(row),
+                            row.blocked.clone(),
+                            app.campaign_content.chosen(row),
+                        )
+                    })
                     .collect::<Vec<_>>(),
                 apply,
                 refusal,
@@ -2778,7 +2791,8 @@ fn list_formats_campaign() {
             let issues = shell.update_app(|app| app.campaign_content.issues(&active).unwrap());
             let labels = issues
                 .missing
-                .into_iter()
+                .iter()
+                .cloned()
                 .flat_map(|(_, actions)| actions)
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>();

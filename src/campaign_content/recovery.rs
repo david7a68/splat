@@ -85,9 +85,6 @@ impl CampaignContent {
             if let Some(declined) = review_work {
                 self.set_check_owner(Some(id));
                 self.reconcile.declined = declined;
-                if let super::LastCheck::Changes(changes) = &mut self.reconcile.latest {
-                    changes.rows = None;
-                }
             }
             let declined = &self.reconcile.declined;
             if review.can_write(drafts) {

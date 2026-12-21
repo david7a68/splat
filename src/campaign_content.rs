@@ -103,7 +103,7 @@ pub struct Snapshot {
     dependencies: crate::content_workspace::Dependencies,
     counted: Counted,
     subtitles: HashMap<Uuid, String>,
-    issues: Option<Vec<String>>,
+    issues: Option<Arc<view::Issues>>,
     entry_ids: Option<KeptIds>,
     names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     members: Vec<(Uuid, Arc<[UseTarget]>)>,
@@ -198,17 +198,9 @@ impl Snapshot {
         let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
             return;
         };
-        let mut groups = HashMap::<_, Vec<_>>::new();
-        for user in users {
-            let name = catalogue.entries[user].entry.name.as_str();
-            groups.entry(name).or_default().push(user);
-        }
-        for (name, group) in groups {
-            if group.len() > 1 {
-                reasons.remove(name);
-                let labels = CampaignContent::user_labels(catalogue, group.into_iter());
-                reasons.extend(labels.into_iter().map(|(_, label)| label));
-            }
+        for (user, label) in CampaignContent::duplicate_labels(catalogue, users.iter()) {
+            reasons.remove(&catalogue.entries[&user].entry.name);
+            reasons.insert(label);
         }
     }
 
@@ -277,29 +269,23 @@ impl Counted {
             })
             .map(|entry| (entry.entry.id, entry.entry.name.clone()))
             .collect();
-        let packages: HashMap<_, _> = catalogue
-            .modules
-            .iter()
-            .filter(|module| !module.private)
-            .map(|module| {
-                let mut counts = PackageCounts::default();
-                for id in module
-                    .entries
-                    .iter()
-                    .filter(|id| catalogue.selectable(**id))
-                {
-                    counts.total += 1;
-                    if closure.direct.contains(id) {
-                        counts.ticked += 1;
-                    } else if closure.required.contains_key(id) {
-                        counts.required += 1;
-                        counts.ticked += 1;
-                    }
-                }
-                (module.id, counts)
-            })
-            .collect();
-        let chosen = packages.values().map(|counts| counts.ticked).sum();
+        let mut packages = HashMap::<Uuid, PackageCounts>::new();
+        let mut chosen = 0;
+        for module in catalogue.modules.iter().filter(|m| !m.private) {
+            let count = packages.entry(module.id).or_default();
+            for id in module
+                .entries
+                .iter()
+                .filter(|id| catalogue.selectable(**id))
+            {
+                count.total += 1;
+                let required = closure.required.contains_key(id);
+                let direct = closure.direct.contains(id);
+                count.required += usize::from(required && !direct);
+                count.ticked += usize::from(required || direct);
+            }
+            chosen += count.ticked;
+        }
         Self {
             affected,
             packages,
@@ -308,23 +294,6 @@ impl Counted {
     }
 }
 type KeptIds = ((Option<Uuid>, String), Arc<Vec<Uuid>>);
-
-impl Snapshot {
-    fn issue_lines(&mut self, campaign: Uuid) -> &[String] {
-        let (catalogue, closure) = (&self.catalogue, &self.closure);
-        self.issues.get_or_insert_with(|| {
-            let flags = catalogue
-                .entries
-                .get(&campaign)
-                .map(|entry| entry.entry.flags.as_slice())
-                .unwrap_or_default();
-            issue_errors(catalogue, closure, flags)
-                .into_iter()
-                .cloned()
-                .collect()
-        })
-    }
-}
 
 pub struct Repair {
     path: String,
@@ -431,20 +400,9 @@ struct Reconcile {
     campaign: Option<Uuid>,
     checked_at: Option<Instant>,
     pending: Option<PendingCheck>,
-    latest: LastCheck,
+    review: Option<Arc<view::ReviewRows>>,
+    failure: Option<String>,
     declined: BTreeSet<String>,
-}
-#[derive(Default)]
-enum LastCheck {
-    #[default]
-    Empty,
-    Failed(String),
-    Changes(Changes),
-}
-struct Changes {
-    proposals: Vec<Proposal>,
-    available: usize,
-    rows: Option<std::sync::Arc<view::ReviewRows>>,
 }
 struct PendingCheck {
     receiver: mpsc::Receiver<Checked>,
@@ -587,18 +545,11 @@ fn manifest_mark(on_disk: bool) -> (design::Tone, &'static str) {
 }
 
 fn folder_words(path: &std::path::Path) -> String {
-    path.parent()
-        .and_then(|parent| parent.file_name())
-        .map_or_else(
-            || path.display().to_string(),
-            |parent| {
-                format!(
-                    "{}/{}",
-                    parent.to_string_lossy(),
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                )
-            },
-        )
+    let from = path.parent().and_then(std::path::Path::parent);
+    from.and_then(|p| path.strip_prefix(p).ok())
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 impl CampaignContent {
@@ -724,11 +675,11 @@ impl CampaignContent {
 
     fn set_check_owner(&mut self, owner: Option<Uuid>) {
         if self.reconcile.campaign != owner {
-            self.reconcile.latest = LastCheck::Empty;
-            self.reconcile.declined.clear();
-            self.reconcile.checked_at = None;
+            self.reconcile = Reconcile {
+                campaign: owner,
+                ..Default::default()
+            };
         }
-        self.reconcile.campaign = owner;
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
@@ -755,11 +706,8 @@ impl CampaignContent {
     }
 
     pub fn review_detail(&self) -> Option<String> {
-        let LastCheck::Changes(changes) = &self.reconcile.latest else {
-            return None;
-        };
-        let count = changes.available;
-        (count > 0).then(|| design::count(count, "to review", "to review"))
+        let n = self.reconcile.review.as_ref()?.available;
+        (n > 0).then(|| format!("{n} to review"))
     }
 
     fn finish_check(&mut self, active: Option<Uuid>) -> bool {
@@ -780,28 +728,22 @@ impl CampaignContent {
             return false;
         }
         self.reconcile.checked_at = Some(Instant::now());
-        self.reconcile.latest = match checked.proposals {
-            Ok(proposals) if proposals.is_empty() => {
-                self.reconcile.declined.clear();
-                LastCheck::Empty
-            }
-            Ok(proposals) => {
-                if !self.reconcile.declined.is_empty() {
-                    let keys: BTreeSet<_> = proposals.iter().map(|p| &p.key).collect();
-                    self.reconcile.declined.retain(|key| keys.contains(key));
-                }
-                let available = proposals
+        let r = &mut self.reconcile;
+        r.review = None;
+        r.failure = checked
+            .proposals
+            .map(|proposals| {
+                let keys: BTreeSet<_> = proposals
                     .iter()
-                    .filter(|item| item.blocked.is_none())
-                    .count();
-                LastCheck::Changes(Changes {
-                    proposals,
-                    available,
-                    rows: None,
-                })
-            }
-            Err(error) => LastCheck::Failed(error),
-        };
+                    .filter(|p| p.blocked.is_none())
+                    .map(|p| &p.key)
+                    .collect();
+                r.declined.retain(|key| keys.contains(key));
+                if !proposals.is_empty() {
+                    r.review = Some(Arc::new(view::ReviewRows::new(proposals)));
+                }
+            })
+            .err();
         let clean = match checked.change {
             FinishedAct::Review => false,
             FinishedAct::Applied(Ok(applied)) => {
@@ -849,6 +791,7 @@ impl CampaignContent {
                         "Undo did not work: {words} Review the affected notes before making another change."
                     ),
                     Undone::Refused(words) => {
+                        self.refresh_pending = false;
                         self.answer = Some(format!(
                             "Undo did not work: {words} Check the file and try Undo again."
                         ));
@@ -860,7 +803,7 @@ impl CampaignContent {
                 clean
             }
         };
-        clean && !matches!(self.reconcile.latest, LastCheck::Failed(_))
+        clean && self.reconcile.failure.is_none()
     }
 
     pub fn show_applied(&mut self, applied: Applied) {
@@ -1047,7 +990,7 @@ impl CampaignContent {
             Some(Ok(loaded)) => loaded,
         };
         self.pending = None;
-        let mut by_path: HashMap<_, _> = repairs
+        let by_path: HashMap<_, _> = repairs
             .iter()
             .enumerate()
             .map(|(at, row)| (row.path.clone(), at))
@@ -1056,7 +999,6 @@ impl CampaignContent {
             if let Some(&at) = by_path.get(&draft.path) {
                 repairs[at] = draft;
             } else {
-                by_path.insert(draft.path.clone(), repairs.len());
                 repairs.push(draft);
             }
         }
@@ -1105,6 +1047,7 @@ impl CampaignContent {
     pub fn write_campaign_now(&mut self, campaigns: &mut Campaigns, active: &Campaign) {
         self.written(
             Some(active.clone()),
+            active.id,
             "Campaign.md".into(),
             campaigns.write_campaign_again(active),
         )
@@ -1113,6 +1056,7 @@ impl CampaignContent {
     fn written(
         &mut self,
         campaign: Option<Campaign>,
+        id: Uuid,
         name: String,
         result: Result<ManifestWrite, String>,
     ) {
@@ -1128,7 +1072,7 @@ impl CampaignContent {
         } else {
             format!("{name}: {}", write.message())
         };
-        let key = format!("manifest:{name}");
+        let key = format!("manifest:{id}");
         let check = write.clone();
         self.checks.insert(
             key.clone(),
@@ -1212,6 +1156,7 @@ impl CampaignContent {
         if !self.dirty() {
             self.written(
                 None,
+                module.id,
                 module.name.clone(),
                 ManifestWrite::write_as(module, path, exists),
             );

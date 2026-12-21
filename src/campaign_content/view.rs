@@ -1,11 +1,11 @@
+use super::Proposal;
 use super::{
-    CampaignContent, FileAction, FileState, LastCheck, MISSING_CAMPAIGN, manifest_mark,
-    manifest_on_disk, needed_by, package_count,
+    CampaignContent, FileAction, FileState, MISSING_CAMPAIGN, manifest_mark, manifest_on_disk,
+    needed_by, package_count,
 };
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::Save;
-use crate::design::memo::Revised;
 use crate::design::text_draft::{DraftId, DraftKey};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
@@ -63,33 +63,48 @@ pub enum Review {
 }
 
 pub struct ReviewRows {
-    pub rows: Vec<ReviewRow>,
+    pub rows: Vec<Proposal>,
     pub available: usize,
-    pub chosen_rows: usize,
-    chosen: Revised<std::collections::BTreeSet<String>>,
+    names: std::collections::HashMap<String, usize>,
 }
 
-fn review_words(proposal: &splat::character::campaign_package::Proposal) -> String {
-    let change = match &proposal.change {
-        Move::ToPackage(package) => format!("move to {package}"),
-        Move::ToCampaign => {
-            "move back to the campaign package; its package is no longer chosen".to_owned()
+impl ReviewRows {
+    pub(super) fn new(mut rows: Vec<Proposal>) -> Self {
+        rows.sort_by_key(|p| p.blocked.is_some());
+        let available = rows.partition_point(|p| p.blocked.is_none());
+        let mut names = std::collections::HashMap::new();
+        for p in &rows {
+            *names.entry(p.name.clone()).or_default() += 1;
         }
-        Move::Forget => "remove; no current entry uses it".to_owned(),
-        Move::Unknown => "cannot be checked".to_owned(),
-        Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
-    };
-    let kind = splat::content::dm_words::kind_word(&proposal.kind).to_lowercase();
-    format!("{} ({kind}): {change}", proposal.name)
-}
+        Self {
+            rows,
+            available,
+            names,
+        }
+    }
 
-pub struct ReviewRow {
-    key: String,
-    pub words: String,
-    pub name: String,
-    pub blocked: Option<String>,
-    pub review_file: Option<(Uuid, String)>,
-    pub chosen: bool,
+    pub fn words(&self, proposal: &Proposal) -> String {
+        let change = match &proposal.change {
+            Move::ToPackage(package) => format!("move to {package}"),
+            Move::ToCampaign => {
+                "move back to the campaign package; its package is no longer chosen".to_owned()
+            }
+            Move::Forget => "remove; no current entry uses it".to_owned(),
+            Move::Unknown => "cannot be checked".to_owned(),
+            Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
+        };
+        let kind = splat::content::dm_words::kind_word(&proposal.kind).to_lowercase();
+        let mut words = format!("{} ({kind}): {change}", proposal.name);
+        if self.names[&proposal.name] > 1
+            && let Some(path) = proposal
+                .removal_path()
+                .or_else(|| proposal.review_file.as_ref().map(|(_, p)| p.as_str()))
+        {
+            words.push_str(" · ");
+            words.push_str(path);
+        }
+        words
+    }
 }
 pub const APPLY_HINT: &str = "Moves update sheets and add D&D Beyond IDs to package notes. Archive unused notes in a separate review.";
 
@@ -170,11 +185,7 @@ impl CampaignContent {
                 Some((error.clone(), None))
             }
         });
-        let check = match &self.reconcile.latest {
-            LastCheck::Failed(words) => Some(words.clone()),
-            _ => None,
-        };
-        (error, check)
+        (error, self.reconcile.failure.clone())
     }
 
     pub fn create_folder(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
@@ -246,119 +257,126 @@ impl CampaignContent {
         self.reload(ctx, campaigns, active.clone());
     }
 
-    pub fn issues(&mut self, active: &Campaign) -> Option<Issues> {
-        let snapshot = self.snapshot.as_mut()?;
-        snapshot.issue_lines(active.id);
-        let errors: Vec<String> = snapshot
-            .issues
-            .iter()
-            .flatten()
-            .filter(|error| {
-                !self.repairs.iter().any(|repair| {
-                    error
-                        .strip_prefix(&repair.path)
-                        .is_some_and(|rest| rest.starts_with(": "))
+    pub fn issues(&mut self, active: &Campaign) -> Option<Arc<Issues>> {
+        let s = self.snapshot.as_mut()?;
+        let issues = s.issues.get_or_insert_with(|| {
+            let catalogue = &s.catalogue;
+            let closure = &s.closure;
+            let affected = s.counted.affected.clone();
+            let file_flags = catalogue
+                .entries
+                .get(&active.id)
+                .map(|e| e.entry.flags.as_slice())
+                .unwrap_or_default();
+            let repairs: std::collections::HashSet<_> =
+                self.repairs.iter().map(|r| r.path.as_str()).collect();
+            let messages: std::collections::HashSet<_> = closure
+                .missing_dependencies
+                .iter()
+                .map(|i| &i.message)
+                .collect();
+            let errors = super::issue_errors(catalogue, closure, file_flags)
+                .into_iter()
+                .filter(|e| {
+                    !messages.contains(e)
+                        && !e
+                            .split_once(": ")
+                            .is_some_and(|(path, _)| repairs.contains(path))
                 })
+                .cloned()
+                .collect::<Vec<_>>();
+            let flags: Vec<_> = file_flags
+                .iter()
+                .map(|flag| {
+                    (
+                        format!(
+                            "Campaign.md, {}",
+                            flag.message.replacen("Line ", "line ", 1)
+                        ),
+                        flag.kind == splat::content::layout::FlagKind::RuleChoice,
+                    )
+                })
+                .collect();
+            let n = errors.len() + flags.len() + messages.len();
+            let mut heading = crate::content_actions::content_issue_count(n);
+            if !affected.is_empty() {
+                heading += &format!(
+                    " · {}",
+                    crate::design::count(
+                        affected.len(),
+                        "affected encounter",
+                        "affected encounters"
+                    )
+                );
+            }
+            let missing = closure
+                .missing_dependencies
+                .iter()
+                .map(|issue| {
+                    let labels = Self::duplicate_labels(catalogue, issue.owners.iter());
+                    let mut owners = issue
+                        .owners
+                        .iter()
+                        .filter_map(|id| {
+                            let path = catalogue.file_path_of(*id)?;
+                            let owner = &catalogue.entries[id].entry;
+                            let line = issue.target.as_ref().and_then(|target| {
+                                splat::content::list_formats::row_linking(owner, target)
+                            });
+                            let name = labels.get(id).unwrap_or(&owner.name);
+                            let label = match line {
+                                Some(line) => crate::design::outcome::with_line_number(
+                                    format_args!("Repair {name} in Library"),
+                                    line,
+                                ),
+                                None => {
+                                    format!("Repair {name} in Library · {}", issue.reference)
+                                }
+                            };
+                            Some((
+                                label,
+                                crate::requests::LibraryRepair {
+                                    path: path.to_path_buf(),
+                                    link: issue
+                                        .target
+                                        .clone()
+                                        .map(|target| (target, issue.message.clone())),
+                                },
+                            ))
+                        })
+                        .collect::<Vec<_>>();
+                    owners.sort_by(|a, b| a.0.cmp(&b.0));
+                    (issue.message.clone(), owners)
+                })
+                .collect();
+            Arc::new(Issues {
+                heading,
+                flags,
+                errors,
+                missing,
+                affected,
             })
-            .cloned()
-            .collect();
-        let catalogue = &snapshot.catalogue;
-        let closure = &snapshot.closure;
-        let affected: Vec<_> = snapshot.counted.affected.clone();
-        let flags: Vec<(String, bool)> = catalogue
-            .entries
-            .get(&active.id)
-            .map(|entry| entry.entry.flags.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .map(|flag| {
-                (
-                    format!(
-                        "Campaign.md, {}",
-                        flag.message.replacen("Line ", "line ", 1)
-                    ),
-                    flag.kind == splat::content::layout::FlagKind::RuleChoice,
-                )
-            })
-            .collect();
-        if errors.is_empty() && flags.is_empty() {
-            return None;
+        });
+        (!issues.flags.is_empty() || !issues.errors.is_empty() || !issues.missing.is_empty())
+            .then(|| issues.clone())
+    }
+
+    pub(super) fn duplicate_labels<'a>(
+        c: &crate::content_workspace::Catalogue,
+        users: impl Iterator<Item = &'a Uuid>,
+    ) -> std::collections::HashMap<Uuid, String> {
+        let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+        for id in users {
+            groups
+                .entry(&c.entries[id].entry.name)
+                .or_default()
+                .push(id);
         }
-        let mut heading = crate::content_actions::content_issue_count(errors.len() + flags.len());
-        if !affected.is_empty() {
-            heading.push_str(" · ");
-            heading.push_str(&crate::design::count(
-                affected.len(),
-                "affected encounter",
-                "affected encounters",
-            ));
-        }
-        let missing = closure
-            .missing_dependencies
-            .iter()
-            .map(|issue| {
-                let mut labels = std::collections::HashMap::new();
-                let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
-                for id in &issue.owners {
-                    groups
-                        .entry(&catalogue.entries[id].entry.name)
-                        .or_default()
-                        .push(id);
-                }
-                for group in groups.into_values().filter(|group| group.len() > 1) {
-                    labels.extend(Self::user_labels(catalogue, group.into_iter()));
-                }
-                let mut owners = issue
-                    .owners
-                    .iter()
-                    .filter_map(|id| {
-                        let path = catalogue.file_path_of(*id)?;
-                        let owner = &catalogue.entries[id].entry;
-                        let line = issue.target.as_ref().and_then(|target| {
-                            splat::content::list_formats::row_linking(owner, target)
-                        });
-                        let name = labels.get(id).unwrap_or(&owner.name);
-                        let label = match line {
-                            Some(line) => crate::design::outcome::with_line_number(
-                                format_args!("Repair {name} in Library"),
-                                line,
-                            ),
-                            None => {
-                                format!("Repair {name} in Library · {}", issue.reference)
-                            }
-                        };
-                        Some((
-                            label,
-                            crate::requests::LibraryRepair {
-                                path: path.to_path_buf(),
-                                link: issue
-                                    .target
-                                    .clone()
-                                    .map(|target| (target, issue.message.clone())),
-                            },
-                        ))
-                    })
-                    .collect::<Vec<_>>();
-                owners.sort_by(|a, b| a.0.cmp(&b.0));
-                (issue.message.clone(), owners)
-            })
-            .collect();
-        let errors = errors
-            .into_iter()
-            .filter(|error| {
-                !closure
-                    .missing_dependencies
-                    .iter()
-                    .any(|issue| issue.message.as_str() == error.as_str())
-            })
-            .collect();
-        Some(Issues {
-            heading,
-            flags,
-            errors,
-            missing,
-            affected,
-        })
+        groups
+            .into_values()
+            .filter(|g| g.len() > 1)
+            .flat_map(|g| Self::user_labels(c, g.into_iter()))
+            .collect()
     }
 
     pub fn package_rows(&self, campaigns: &Campaigns) -> Vec<PackageRow> {
@@ -763,60 +781,16 @@ impl CampaignContent {
         self.start_read(ctx, campaigns, campaign);
     }
 
-    pub fn review(&mut self) -> Option<Review> {
+    pub fn chosen(&self, p: &Proposal) -> bool {
+        p.blocked.is_none() && !self.reconcile.declined.contains(&p.key)
+    }
+
+    pub fn review(&self) -> Option<Review> {
         if self.applying() {
             return Some(Review::Applying);
         }
-        let reconcile = &mut self.reconcile;
-        let LastCheck::Changes(changes) = &mut reconcile.latest else {
-            return None;
-        };
-        let rows = changes
-            .rows
-            .get_or_insert_with(|| {
-                let mut names = std::collections::HashMap::new();
-                for proposal in &changes.proposals {
-                    *names.entry(&proposal.name).or_insert(0) += 1;
-                }
-                let mut rows = changes
-                    .proposals
-                    .iter()
-                    .map(|proposal| ReviewRow {
-                        key: proposal.key.clone(),
-                        words: {
-                            let mut words = review_words(proposal);
-                            if names[&proposal.name] > 1
-                                && let Some(path) = proposal.removal_path().or_else(|| {
-                                    proposal.review_file.as_ref().map(|(_, path)| path.as_str())
-                                })
-                            {
-                                words.push_str(" · ");
-                                words.push_str(path);
-                            }
-                            words
-                        },
-                        name: proposal.name.clone(),
-                        blocked: proposal.blocked.clone(),
-                        review_file: proposal.review_file.clone(),
-                        chosen: proposal.blocked.is_none()
-                            && !reconcile.declined.contains(&proposal.key),
-                    })
-                    .collect::<Vec<_>>();
-                rows.sort_by_key(|row| row.blocked.is_some());
-                let chosen = rows
-                    .iter()
-                    .filter(|row| row.chosen)
-                    .map(|row| row.key.clone())
-                    .collect();
-                Arc::new(ReviewRows {
-                    available: changes.available,
-                    chosen_rows: rows.iter().filter(|row| row.chosen).count(),
-                    rows,
-                    chosen: Revised::new(chosen),
-                })
-            })
-            .clone();
-        let count = rows.chosen.len();
+        let rows = self.reconcile.review.clone()?;
+        let count = rows.rows.iter().filter(|p| self.chosen(p)).count();
         let refusal = if self.reconcile.pending.is_some() {
             Some("Checking the campaign package…")
         } else if rows.available == 0 {
@@ -839,58 +813,51 @@ impl CampaignContent {
         })
     }
 
-    fn current_review(&mut self, shown: &ReviewRows) -> Option<&mut super::Changes> {
-        if self.applying() {
-            return None;
+    pub fn select_changes(&mut self, shown: &Arc<ReviewRows>, at: Option<usize>, selected: bool) {
+        if self.applying()
+            || !self
+                .reconcile
+                .review
+                .as_ref()
+                .is_some_and(|r| Arc::ptr_eq(r, shown))
+        {
+            return;
         }
-        let LastCheck::Changes(changes) = &mut self.reconcile.latest else {
-            return None;
-        };
-        let current = changes.rows.as_ref()?.chosen.revision();
-        (current == shown.chosen.revision()).then_some(changes)
-    }
-
-    pub fn toggle_change(&mut self, shown: &ReviewRows, at: usize) {
-        let Some(row) = shown.rows.get(at).filter(|row| row.blocked.is_none()) else {
-            return;
-        };
-        self.select_rows(shown, std::slice::from_ref(row), !row.chosen);
-    }
-
-    pub fn select_changes(&mut self, shown: &ReviewRows, selected: bool) {
-        self.select_rows(shown, &shown.rows[..shown.available], selected);
-    }
-
-    fn select_rows(&mut self, shown: &ReviewRows, rows: &[ReviewRow], selected: bool) {
-        let Some(changes) = self.current_review(shown) else {
-            return;
-        };
-        changes.rows = None;
-        for row in rows {
-            if selected {
-                self.reconcile.declined.remove(&row.key);
-            } else {
-                self.reconcile.declined.insert(row.key.clone());
+        for (i, p) in shown.rows[..shown.available].iter().enumerate() {
+            if at.is_none_or(|at| at == i) {
+                if selected {
+                    self.reconcile.declined.remove(&p.key);
+                } else {
+                    self.reconcile.declined.insert(p.key.clone());
+                }
             }
         }
     }
 
-    pub fn apply_changes(&mut self, ctx: &StateContext, campaigns: &Campaigns, shown: &ReviewRows) {
+    pub fn apply_changes(
+        &mut self,
+        ctx: &StateContext,
+        campaigns: &Campaigns,
+        shown: &Arc<ReviewRows>,
+    ) {
         let Some(active) = campaigns.active_campaign() else {
             return;
         };
-        if self.reconcile.campaign != Some(active.id)
-            || !matches!(self.review(), Some(Review::List { refusal: None, .. }))
-        {
-            return;
-        }
-        let Some(changes) = self.current_review(shown) else {
+        let Some(Review::List {
+            rows,
+            refusal: None,
+            ..
+        }) = self.review()
+        else {
             return;
         };
-        let reviewed = changes
-            .proposals
+        if self.reconcile.campaign != Some(active.id) || !Arc::ptr_eq(shown, &rows) {
+            return;
+        }
+        let reviewed = rows
+            .rows
             .iter()
-            .filter(|proposal| proposal.blocked.is_none() && shown.chosen.contains(&proposal.key))
+            .filter(|p| self.chosen(p))
             .cloned()
             .collect();
         self.acts.changed("apply");

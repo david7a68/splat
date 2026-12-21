@@ -43,7 +43,9 @@ pub(super) fn poll(root: &mut SplatRoot, menu_open: bool) {
         || root.app.settings_tab != crate::SettingsTab::Account
         || campaigns.is_empty()
     {
-        state.scan = None;
+        if let Some(scan) = &mut state.scan {
+            scan.campaigns.clear();
+        }
         return;
     }
     if state.scan.as_ref().is_none_or(|s| s.campaigns != campaigns) {
@@ -56,7 +58,7 @@ pub(super) fn poll(root: &mut SplatRoot, menu_open: bool) {
         });
         state.scan = Some(Scan {
             campaigns: campaigns.to_vec(),
-            counts: Totals::new(),
+            counts: state.scan.take().map(|s| s.counts).unwrap_or_default(),
             job: Some(job),
         });
     }

@@ -76,10 +76,9 @@ impl Campaigns {
         match self.persist(data) {
             Ok(()) => {
                 if let (Some(before), Some(written)) = (before, baseline(self)) {
-                    let opened_label = opened.flatten().and_then(|id| self.campaign_label(id));
-                    let opened_words = opened_label
-                        .map(|n| format!(" Opened “{n}”."))
-                        .unwrap_or_default();
+                    if opened.flatten().is_some() {
+                        self.opened_after_removal = Some(id);
+                    }
                     let removal = Removal {
                         campaign,
                         at,
@@ -89,7 +88,7 @@ impl Campaigns {
                     };
                     self.acts.done(
                         id,
-                        format!("Removed “{label}”. Folder kept.{opened_words}"),
+                        format!("Removed “{label}”. Folder kept."),
                         format!("Undo remove {label}"),
                         move |page| {
                             let data = page.register_again(&removal)?;
