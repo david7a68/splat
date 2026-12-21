@@ -31,7 +31,7 @@ pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
 
-const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
+pub(super) const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
 
 /// The column that Up and Down keep, and the selection that it belongs to.
 pub(super) type Goal = (Pixels, Stamped<Option<Selection>>);
