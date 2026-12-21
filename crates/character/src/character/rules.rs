@@ -206,8 +206,10 @@ pub(super) fn source_body(entry: &Entry) -> String {
 
 fn note(path: String, fields: Value, body: &str) -> Result<ContentNote, String> {
     let body = body.split("\n> [!note]- Splat data").next().unwrap_or(body);
+    let markdown = written(&path, &fields, body)?;
     Ok(ContentNote {
-        markdown: written(&path, &fields, body)?,
+        entry: Entry::parse_generated(&path, &markdown)?,
+        markdown,
         relative_path: path,
         sources: Vec::new(),
     })
@@ -485,7 +487,7 @@ impl Rules<'_> {
             }
         });
         for rule in notes.iter().chain(self.notes.values()) {
-            let entry = Entry::parse(&rule.relative_path, &rule.markdown)?;
+            let entry = &rule.entry;
             let cov: Import = serde_yaml_ng::from_value(entry.fields["splat_import"].clone())
                 .map_err(|e| e.to_string())?;
             report.engine_gaps.extend(cov.engine_gaps);

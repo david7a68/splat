@@ -475,11 +475,10 @@ fn link_to(sheet_folder: &Path, target: &Path) -> String {
 
 fn rewritten(
     relative_path: &str,
-    markdown: &str,
+    entry: &Entry,
     ids: &BTreeMap<String, String>,
     links: &BTreeMap<String, String>,
 ) -> Result<String, String> {
-    let entry = Entry::parse_generated(relative_path, markdown)?;
     let replace = |mut text: String| {
         for (from, to) in links.iter().chain(ids) {
             text = text.replace(from.as_str(), to);
@@ -492,7 +491,7 @@ fn rewritten(
     let mut fields: Value = serde_json::from_str(&replace(fields)).map_err(|e| e.to_string())?;
     let report = rules::coverage(&fields)?;
     rules::put_coverage(&mut fields, report)?;
-    let body = replace(rules::source_body(&entry));
+    let body = replace(rules::source_body(entry));
     rules::written(relative_path, &fields, body.trim_matches('\n'))
 }
 
@@ -511,18 +510,15 @@ pub(super) fn route(
     let root = campaign.join("Characters").join("D&D Beyond");
     let owner = destinations.owner(campaign)?;
     let before = manifest.routes.clone();
-    let parsed = notes
-        .iter()
-        .map(|note| Entry::parse_generated(&note.relative_path, &note.markdown))
-        .collect::<Result<Vec<_>, _>>()?;
-    let local: Vec<String> = parsed.iter().map(|entry| entry.id.to_string()).collect();
+    let local: Vec<_> = notes.iter().map(|n| n.entry.id.to_string()).collect();
     let (mut ids, mut links) = (BTreeMap::new(), BTreeMap::new());
     let mut placed = Vec::new();
     let mut shared = BTreeMap::new();
     let mut assignments = manifest.assignments();
-    for (note, entry) in notes.iter().zip(&parsed) {
+    for note in notes {
+        let entry = &note.entry;
         let hash = source_key(entry, &local)?;
-        let mut sources = note.sources.clone();
+        let mut sources = note.sources;
         sources.sort();
         sources.dedup();
         let assigned: BTreeSet<_> = sources
@@ -604,8 +600,8 @@ pub(super) fn route(
                             route.name
                         )
                     })?;
-                links.insert(note.relative_path.clone(), link_to(&root, &path));
-                placed.push((note, path, relative.clone()));
+                links.insert(note.relative_path, link_to(&root, &path));
+                placed.push((note.entry, path, relative.clone()));
             }
             Place::Package { package, link } => {
                 let found = match destinations.target(*package, route.id) {
@@ -636,16 +632,16 @@ pub(super) fn route(
                     *link = Some(link_to(&root, found));
                 }
                 if let Some(link) = link {
-                    links.insert(note.relative_path.clone(), link.clone());
+                    links.insert(note.relative_path, link.clone());
                 }
             }
         }
     }
     let mut output = Vec::new();
     for (note, path, relative) in placed {
-        output.push((path, rewritten(&relative, &note.markdown, &ids, &links)?));
+        output.push((path, rewritten(&relative, &note, &ids, &links)?));
     }
-    let sheet = rewritten(&creature.relative_path, &creature.markdown, &ids, &links)?;
+    let sheet = rewritten(&creature.relative_path, &creature.entry, &ids, &links)?;
     output.push((root.join(&creature.relative_path), sheet));
     let mut updates: Vec<_> = shared.into_values().collect();
     if manifest.routes != before || manifest.previous.is_none() {
@@ -780,6 +776,7 @@ pub struct Proposal {
     target: Option<PathBuf>,
     note: Option<(Uuid, String)>,
     expected: BTreeSet<Uuid>,
+    sheets: BTreeSet<Uuid>,
 }
 
 impl Proposal {
@@ -799,6 +796,7 @@ impl Proposal {
             target: None,
             note: None,
             expected: BTreeSet::new(),
+            sheets: BTreeSet::new(),
         }
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -967,7 +965,7 @@ fn local_groups<'a>(
 fn return_groups<'a>(
     manifest: &'a Manifest,
     destinations: &Destinations,
-    records: &[EntitySnapshot],
+    aliases: &[Vec<String>],
 ) -> BTreeMap<&'a String, Vec<String>> {
     let mut seen = BTreeSet::new();
     let mut returning = BTreeMap::new();
@@ -994,14 +992,8 @@ fn return_groups<'a>(
     for route in returning.values() {
         join(&route.sources);
     }
-    for record in records {
-        if let Ok(notes) = record.content_notes() {
-            for note in notes {
-                if note.sources.len() > 1 {
-                    join(&note.sources);
-                }
-            }
-        }
+    for sources in aliases {
+        join(sources);
     }
     groups
         .sets()
@@ -1070,16 +1062,16 @@ impl<'a> Notes<'a> {
             for reference in refs(e)? {
                 let id = match reference {
                     Reference::Id(id) => id,
-                    Reference::Key(k) => {
-
-match keys.get(&k){
-Some(group) if group.len()==1=>*group.first_key_value().unwrap().0,
-Some(group)=>{let paths=group.values().cloned().collect::<Vec<_>>().join(" and ");return Err(format!("{path}: the key {k} names {paths}, so Splat cannot tell which one it needs."))},
-None if d.is_none()=>continue,
-None=>*builtin_keys().get(k.as_str()).ok_or_else(||format!("{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs."))?,
-}
-}
-};
+                    Reference::Key(k) => match keys.get(&k) {
+                        Some(group) if group.len() == 1 => *group.first_key_value().unwrap().0,
+                        Some(group) => {
+                            let paths = group.values().cloned().collect::<Vec<_>>().join(" and ");
+                            return Err(format!("{path}: the key {k} names {paths}, so Splat cannot tell which one it needs."));
+                        }
+                        None if d.is_none() => continue,
+                        None => *builtin_keys().get(k.as_str()).ok_or_else(||format!("{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs."))?,
+                    },
+                };
                 if broken {
                     n.broken_users.entry(id).or_insert(path);
                 } else {
@@ -1174,23 +1166,32 @@ fn check_with(
     let mut proposals = Vec::new();
     let assigned = manifest.assignments();
     let mut pending = BTreeSet::new();
+    let mut aliases = Vec::new();
+    let mut carried = BTreeMap::<String, BTreeSet<Uuid>>::new();
     for record in records {
-        let Some(sheet) = notes.here(record.definition.splat_id) else {
-            continue;
+        let id = record.definition.splat_id;
+        let sheet = notes.here(id);
+        let mut definitions = match record.content_notes() {
+            Err(_) if sheet.is_none() => continue,
+            result => result?,
         };
-        let mut definitions = record.content_notes()?;
         let creature = definitions.pop().ok_or("Missing creature")?;
         let mut targets = BTreeMap::new();
         for note in definitions {
             if let Some(key) = note.sources.iter().find_map(|s| assigned.get(s)?.first()) {
-                let entry = Entry::parse_generated(&note.relative_path, &note.markdown)?;
-                targets.insert(entry.id, &manifest.routes[key]);
+                targets.insert(note.entry.id, &manifest.routes[key]);
+            }
+            for source in &note.sources {
+                carried.entry(source.clone()).or_default().insert(id);
+            }
+            if note.sources.len() > 1 {
+                aliases.push(note.sources);
             }
         }
+        let Some(sheet) = sheet else { continue };
         if targets.is_empty() {
             continue;
         }
-        let generated = Entry::parse_generated(&creature.relative_path, &creature.markdown)?;
         let mut actual = notes
             .required
             .get(sheet.path.as_str())
@@ -1198,7 +1199,7 @@ fn check_with(
             .unwrap_or_default();
         let mut expected = BTreeSet::new();
         let mut away = None;
-        for reference in refs(&generated)? {
+        for reference in refs(&creature.entry)? {
             let Reference::Id(source) = reference else {
                 continue;
             };
@@ -1232,6 +1233,7 @@ fn check_with(
                 review_file: Some((sheet.id, sheet.path.clone())),
                 blocked,
                 expected,
+                sheets: BTreeSet::from([sheet.id]),
                 ..Proposal::new("", "", "", Move::UpdateSheet, None)
             });
         }
@@ -1323,7 +1325,7 @@ fn check_with(
         }
         proposals.push(p);
     }
-    let mut returns = return_groups(manifest, destinations, records);
+    let mut returns = return_groups(manifest, destinations, &aliases);
     taken.extend(returns.values().flatten().cloned());
     let mut routed = BTreeSet::new();
     for (key, r) in &manifest.routes {
@@ -1389,6 +1391,24 @@ fn check_with(
         }
     }
     for p in &mut proposals {
+        if let Some(to) = &p.to {
+            for source in &to.sources {
+                for &id in carried.get(source).into_iter().flatten() {
+                    if notes.here(id).is_some() {
+                        p.sheets.insert(id);
+                    } else if let Some(path) = notes.broken.get(&id) {
+                        p.blocked.get_or_insert_with(|| unreadable_words(path));
+                    }
+                }
+            }
+            for (_, route) in &p.from {
+                for e in notes.users.get(&route.id).into_iter().flatten() {
+                    if cached.contains(&e.id) {
+                        p.sheets.insert(e.id);
+                    }
+                }
+            }
+        }
         if let Some((_, path)) = &p.note {
             p.blocked = p
                 .blocked
@@ -1638,54 +1658,16 @@ fn apply_lines(
 ) -> Result<(), String> {
     let manifest = Manifest::read(lock, campaign)?;
     let fresh = check_with(campaign, d, records, &manifest)?;
-    let folder = crate::content::read_folder(campaign)?;
-    let notes = Notes::read(&folder, Some(d))?;
-    let mut moves = BTreeMap::<usize, BTreeSet<Uuid>>::new();
+    let mut moves = BTreeMap::new();
     let mut removals = vec![];
     let mut seen = BTreeSet::new();
-    let mut carried = BTreeMap::new();
-    for record in records {
-        let sources = record.content_notes().ok().map(|notes| {
-            notes
-                .into_iter()
-                .flat_map(|n| n.sources)
-                .collect::<BTreeSet<_>>()
-        });
-        carried.insert(record.definition.splat_id, sources);
-    }
     for (i, p) in reviewed.iter().enumerate() {
         if !seen.insert(&p.key) || p.blocked.is_some() || !fresh.contains(p) {
             results[i] = Some(Outcome::Stale);
-            continue;
-        }
-        if p.change == Move::Forget {
+        } else if p.change == Move::Forget {
             removals.push(i);
-            continue;
-        }
-        let mut sheets = BTreeSet::new();
-        if let Some(to) = &p.to {
-            for (&id, sources) in &carried {
-                let carries = sources
-                    .as_ref()
-                    .is_none_or(|s| to.sources.iter().any(|k| s.contains(k)));
-                if let Some(e) = notes.here(id) {
-                    if carries
-                        || notes
-                            .required
-                            .get(e.path.as_str())
-                            .is_some_and(|ids| p.from.iter().any(|(_, r)| ids.contains_key(&r.id)))
-                    {
-                        sheets.insert(id);
-                    }
-                } else if carries && let Some(path) = notes.broken.get(&id) {
-                    results[i] = Some(Outcome::not_done(unreadable_words(path)))
-                }
-            }
-        } else if let Some((id, _)) = p.review_file {
-            sheets.insert(id);
-        }
-        if results[i].is_none() {
-            moves.insert(i, sheets);
+        } else {
+            moves.insert(i, &p.sheets);
         }
     }
     let mut shared = BTreeSet::new();
@@ -1721,7 +1703,7 @@ fn apply_lines(
             continue;
         }
         let mut local = BTreeMap::new();
-        let sheets: BTreeSet<_> = moves.values().flatten().copied().collect();
+        let sheets: BTreeSet<_> = moves.values().copied().flatten().copied().collect();
         for r in records {
             let id = r.definition.splat_id;
             if !sheets.contains(&id) {
@@ -1738,7 +1720,7 @@ fn apply_lines(
                     }
                 }
                 Err(error) => {
-                    let name = notes.here(id).map_or(&r.definition.splat_name, |e| &e.name);
+                    let name = &r.definition.splat_name;
                     for (&i, ids) in &moves {
                         if ids.contains(&id) && results[i].is_none() {
                             results[i] = Some(Outcome::not_done(format!("{name}: {error}")))
@@ -1812,36 +1794,14 @@ fn apply_lines(
     }
 
     let mut manifest = Manifest::read(lock, campaign)?;
-    let folder = crate::content::read_folder(campaign)?;
-    let notes = Notes::read(&folder, Some(d))?;
+    let fresh = check_with(campaign, d, records, &manifest)?;
     let mut archives = BTreeMap::new();
     let mut changed = vec![];
     for i in removals {
         let p = &reviewed[i];
         let mut remove = || {
-            for id in p
-                .from
-                .iter()
-                .map(|(_, r)| r.id)
-                .chain(p.note.iter().map(|(id, _)| *id))
-            {
-                if let Some(e) = notes.problem(id).or_else(|| notes.several(id)) {
-                    return Err(Outcome::not_done(e));
-                }
-                if !notes.unused(id) {
-                    return Err(Outcome::not_done(format!("{} is used again.", p.name)));
-                }
-            }
-            if p.from
-                .iter()
-                .any(|(key, r)| manifest.routes.get(key) != Some(r))
-                || p.from.is_empty()
-                    && manifest
-                        .routes
-                        .values()
-                        .any(|r| p.note.as_ref().is_some_and(|(id, _)| r.id == *id))
-            {
-                return Err(Outcome::not_done("Its route changed."));
+            if !fresh.contains(p) {
+                return Err(Outcome::Stale);
             }
             let Some((id, path)) = &p.note else {
                 return Ok(None);

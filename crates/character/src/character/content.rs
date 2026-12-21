@@ -5,6 +5,7 @@ use crate::content::character::{
 
 #[derive(Clone)]
 pub struct ContentNote {
+    pub(super) entry: Entry,
     pub relative_path: String,
     pub markdown: String,
     pub sources: Vec<String>,
@@ -687,10 +688,7 @@ impl EntitySnapshot {
             gaps,
             body,
         )?;
-        let entries = notes
-            .iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown))
-            .collect::<Result<Vec<_>, _>>()?;
+        let entries: Vec<_> = notes.iter().map(|n| n.entry.clone()).collect();
         let report = crate::content::validate_with_builtin(&entries)?;
         if !report.errors.is_empty() {
             return Err(format!("Invalid imported content: {:?}", report.errors));
