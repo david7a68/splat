@@ -51,8 +51,9 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         }
     }
     let (linked, _, hand) = app.party.glance_revisions();
+    let members = Some((linked, hand));
     let name = campaign.as_ref().map(|c| &c.name);
-    if state.revisions != Some((linked, hand)) || state.campaign_name.as_ref() != name {
+    if state.revisions != members || state.campaign_name.as_ref() != name {
         state.campaign_name = name.cloned();
         state.local_names.clear();
         let linked = app.party.reader.members.iter().map(|member| &member.name);
@@ -65,7 +66,7 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
                 state.local_names.insert(spelling::key(word));
             });
         }
-        state.revisions = Some((linked, hand));
+        state.revisions = members;
         state.known.clear();
     }
     let index = app.lookup.index();

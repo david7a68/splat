@@ -1,17 +1,14 @@
 //! The menu of a right click or Shift+F10 in a note: its link, style, spelling and table cell.
 use super::field;
 use super::links::{self, LINK_SELECTION};
-use super::state::{NoteState, Target, target};
+use super::state::{Ed, NoteState, Target, edit, target};
 use crate::gui::kit::markdown::{KeyReader, LinkTarget, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::menu::{self, LayerMenu, MenuItem};
 use crate::gui::kit::spelling::{self, Mark};
 use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
-use gpui::{
-    Action, AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, IntoElement as _,
-    ParentElement as _, Pixels, Point, Styled as _, Window,
-};
+use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
 use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
 use splat_content_ui::note_editor::table::Cell;
@@ -103,69 +100,64 @@ impl NoteState {
             });
         }
     }
+}
 
+impl Ed<'_, '_> {
     /// Asks what to do with a paste of several lines into a table cell.
-    pub(super) fn offer_cell_paste(
-        &mut self,
-        words: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn offer_cell_paste(&mut self, words: &str) -> bool {
         let cell = self.model.active_cell();
         let Some(cell) = cell.filter(|_| words.contains(['\n', '\r'])) else {
             return false;
         };
         let words = words.replace("\r\n", "\n").replace(['\n', '\r'], " ");
-        let line = self.caret_line(cx);
+        let line = self.caret_line(self.cx);
         let popup = Popup {
             target: target(&self.model),
-            line: line.unwrap_or_else(|| self.input.read(cx).input_bounds()),
+            line: line.unwrap_or_else(|| self.input.read(self.cx).input_bounds()),
             format: None,
             link: None,
             mark: None,
             cell: Some(CellMenu::Paste(cell, words)),
         };
-        self.open_menu(popup, window, cx);
+        self.open_menu(popup);
         true
     }
 
     /// Opens the menu at a point, or at the caret or the focused link. `false`: none fits there.
-    pub(super) fn context_menu(
-        &mut self,
-        point: Option<Point<Pixels>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.end_hold(window, cx);
-        self.dm(window, cx, |_, _, _| ());
+    pub(super) fn context_menu(&mut self, point: Option<Point<Pixels>>) -> bool {
+        self.end_hold();
+        self.settle();
+        // A link that the Reader draws at the point, or that has the keyboard.
+        let drawn = self.probe.context_link(point, self.window);
+        let open = point.filter(|at| drawn.is_none() && self.in_open_area(*at, self.cx));
+        let hit =
+            open.and_then(|at| field::character_at_point(&self.s.input, at, self.window, self.cx));
         let model = &self.model;
         let caret = model.selection().map(|now| now.head.get());
-        let drawn = self.probe.context_link(point, window);
         let mark = self.marks.find(|mark| match (point, caret) {
             (Some(point), _) => mark.bounds.contains(&point),
             (None, Some(at)) => drawn.is_none() && mark.range.start <= at && at <= mark.range.end,
             _ => false,
         });
+        let input = self.input.read(self.cx);
         let selected = model.display().map(|view| view.selection.range());
         let selected = selected.filter(|range| !range.is_empty() && drawn.is_none());
-        let input = self.input.read(cx);
-        let on_selection = selected.is_some_and(|range| {
-            point.is_none_or(|point| {
-                let (at, _) = input.index_for_mouse_position(point);
-                input.input_bounds().contains(&point) && (range.start..=range.end).contains(&at)
-            })
+        let on_selection = selected.is_some_and(|range| match (point, open) {
+            (None, _) => true,
+            (_, Some(at)) => {
+                (range.start..=range.end).contains(&input.index_for_mouse_position(at).0)
+            }
+            _ => false,
         });
-        let format = on_selection.then(|| self.format(cx));
-        let open = point.filter(|point| drawn.is_none() && self.in_open_area(*point, cx));
-        let hit = open.and_then(|at| field::character_at_point(&self.input, at, window, cx));
-        let at = drawn.map(|(at, _)| at);
-        let at = at.or_else(|| match point {
-            Some(_) => self.source_byte(hit?),
-            None => caret,
-        });
+        let format = on_selection.then(|| self.format(self.cx));
+        let at = match (drawn, point) {
+            (Some((at, _)), _) => Some(at),
+            (None, Some(_)) => hit.and_then(|hit| self.source_byte(hit)),
+            (None, None) => caret,
+        };
         let link = at.and_then(|at| {
             let (_, label) = model.link_around(at..at)?;
-            let target = self.source_link(at, cx).filter(LinkTarget::editable);
+            let target = self.source_link(at, self.cx).filter(LinkTarget::editable);
             let label = model.stamp(label);
             Some(Link { at, label, target })
         });
@@ -173,7 +165,7 @@ impl NoteState {
         let place = match (point, drawn) {
             (None, Some(place)) => Some(place),
             (Some(point), _) if format.is_none() => {
-                let Some((at, line)) = self.drop_target(point, cx) else {
+                let Some((at, line)) = self.drop_target(point, self.cx) else {
                     return false;
                 };
                 let table = model.table_at(at.get()).is_some() && open.is_none();
@@ -184,22 +176,18 @@ impl NoteState {
             }
             _ => None,
         };
-        let input = self.input.read(cx);
         let line = drawn
             .map(|(_, line)| line)
             .or(mark.as_ref().map(|mark| mark.bounds))
             .or(place.map(|(_, line)| line))
-            .or_else(|| {
-                let at = hit.or(Some(input.index_for_mouse_position(point?).0))?;
-                input.range_to_bounds(&(at..at))
-            })
-            .or_else(|| self.caret_line(cx));
+            .or_else(|| input.range_to_bounds(&(hit?..hit?)))
+            .or_else(|| self.caret_line(self.cx));
         let Some(mut line) = line else { return false };
         if let Some(point) = point {
             line.origin.x = point.x;
         }
         if let Some((at, _)) = place {
-            self.dm(window, cx, |model, _, _| {
+            self.dm(|model| {
                 model.set_selection(model.caret(at));
                 model.resume_cell();
             });
@@ -211,8 +199,11 @@ impl NoteState {
         };
         let cell = cell.and_then(|cell| {
             let table = model.table_at(cell.table)?;
-            let (rectangular, columns) = (table.rectangular(), table.columns());
-            Some(CellMenu::Structure(cell, rectangular, columns))
+            Some(CellMenu::Structure(
+                cell,
+                table.rectangular(),
+                table.columns(),
+            ))
         });
         let popup = Popup {
             target: target(model),
@@ -222,38 +213,30 @@ impl NoteState {
             mark,
             cell,
         };
-        self.open_menu(popup, window, cx);
+        self.open_menu(popup);
         true
     }
 
-    fn open_menu(&mut self, popup: Popup, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = menu::open_layer(menu_id(&cx.entity()), window, cx);
+    fn open_menu(&mut self, popup: Popup) {
+        let focus = menu::open_layer(menu_id(&self.cx.entity()), self.window, self.cx);
         if popup.format.is_some() || matches!(popup.cell, Some(CellMenu::Paste(..))) {
-            self.input.update(cx, |input, cx| {
-                input.set_selection_focus(Some(focus), cx);
+            let input = &self.s.input;
+            input.update(self.cx, |input, cx| {
+                input.set_selection_focus(Some(focus), cx)
             });
         }
         self.menu = Some(popup);
-        cx.notify();
+        self.cx.notify();
     }
 
-    fn correct(
-        &mut self,
-        range: &Range<usize>,
-        word: &str,
-        with: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn correct(&mut self, range: &Range<usize>, word: &str, with: &str) {
         let ranges = std::slice::from_ref(range);
-        let replaced = self.dm(window, cx, |model, _, _| {
-            model.replace_matches(ranges, with, |text, range| {
-                text.get(range.clone()) == Some(word)
-            })
+        let replaced = self.dm(|model| {
+            model.replace_matches(ranges, with, |text, at| text.get(at.clone()) == Some(word))
         });
         self.edited(replaced.made.map(|(edit, _)| edit));
-        self.keyboard_to_note(window, cx);
-        cx.notify();
+        self.keyboard_to_note();
+        self.cx.notify();
     }
 }
 
@@ -287,13 +270,10 @@ pub(super) fn context_layer(
     layer = match &popup.cell {
         Some(CellMenu::Paste(cell, words)) => {
             let (words, cell, act) = (words.clone(), *cell, tables.act.clone());
-            let paste = menu.item(
-                MenuItem::new("Paste as one line"),
-                move |state, window, cx| {
-                    state.keyboard_to_note(window, cx);
-                    state.paste_words(&words, window, cx);
-                },
-            );
+            let paste = menu.item(MenuItem::new("Paste as one line"), move |ed| {
+                ed.keyboard_to_note();
+                ed.paste_words(&words);
+            });
             let source = MenuItem::new("Edit table as source");
             let source =
                 source.on_click(move |_, window, cx| act(cell, table::Action::Source, window, cx));
@@ -318,63 +298,52 @@ struct Menu<'a> {
 
 impl Menu<'_> {
     /// An item that acts only while the note is as the menu found it.
-    fn item(
-        &self,
-        item: MenuItem,
-        act: impl Fn(&mut NoteState, &mut Window, &mut Context<NoteState>) + 'static,
-    ) -> MenuItem {
-        let kept = self.popup.target;
-        item.on_click(super::on(
-            self.state,
-            move |state, _: &ClickEvent, window, cx| {
-                if target(&state.model) == kept {
-                    act(state, window, cx);
+    fn item(&self, item: MenuItem, act: impl Fn(&mut Ed) + 'static) -> MenuItem {
+        let (state, kept) = (self.state.clone(), self.popup.target);
+        item.on_click(move |_, window, cx| {
+            edit(&state, window, cx, |ed| {
+                if target(&ed.model) == kept {
+                    act(ed);
                 }
-            },
-        ))
+            });
+        })
     }
 
     fn command(&self, item: MenuItem, action: impl Action) -> MenuItem {
-        self.item(item, move |state, window, cx| {
-            state.keyboard_to_note(window, cx);
-            window.dispatch_action(action.boxed_clone(), cx);
+        self.item(item, move |ed| {
+            ed.keyboard_to_note();
+            ed.window.dispatch_action(action.boxed_clone(), ed.cx);
         })
     }
 
     fn link(&self, mut layer: LayerMenu, link: &Link, cx: &App) -> LayerMenu {
         let (at, label) = (link.at, link.label.clone());
         let edit = MenuItem::new("Edit label");
-        layer = layer.item(self.item(edit, move |state, window, cx| {
-            state.edit_range(&label, false, window, cx);
-        }));
+        layer = layer.item(self.item(edit, move |ed| ed.edit_range(&label, false)));
         let links = &self.editor.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
             if let LinkTarget::Note(note) = &to {
+                use crate::lookup::card::Destination;
                 let index = kit::markdown::link_index_of(cx);
-                let from = links.from.as_ref();
-                let note =
-                    crate::lookup::card::Destination::from_note(index.as_deref(), note, from);
+                let note = Destination::from_note(index.as_deref(), note, links.from.as_ref());
                 if note.object().is_some() {
                     let beside = MenuItem::new("Open beside");
-                    layer = layer.item(self.item(beside, move |_, window, cx| {
-                        kit::link::open_beside(&note, window, cx);
+                    layer = layer.item(self.item(beside, move |ed| {
+                        kit::link::open_beside(&note, ed.window, ed.cx);
                     }));
                 }
             }
             let follow = MenuItem::new("Follow link").key("Ctrl+Enter");
-            layer = layer.item(self.item(follow, move |state, window, cx| {
-                field::follow_link(to.clone(), &state.links.clone(), window, cx);
+            layer = layer.item(self.item(follow, move |ed| {
+                field::follow_link(to.clone(), &ed.s.links, ed.window, ed.cx);
             }));
         }
         let change = MenuItem::new("Change link").key("Ctrl+K");
-        let change = self.item(change, move |state, window, cx| {
-            state.change_link(at, window, cx);
+        let change = self.item(change, move |ed| {
+            ed.change_link(at);
         });
-        let remove = MenuItem::new("Remove link");
-        let remove = self.item(remove, move |state, window, cx| {
-            state.remove_link(at, window, cx);
-        });
+        let remove = self.item(MenuItem::new("Remove link"), move |ed| ed.remove_link(at));
         layer.item(change).item(remove)
     }
 
@@ -406,15 +375,13 @@ impl Menu<'_> {
             let item = MenuItem::keyed(format!("spell-{with}"), with.clone());
             let (range, word) = (mark.range.clone(), word.clone());
             let item = ruled(item, at == 0 && below);
-            layer = layer.item(self.item(item, move |state, window, cx| {
-                state.correct(&range, &word, &with, window, cx);
-            }));
+            layer = layer.item(self.item(item, move |ed| ed.correct(&range, &word, &with)));
             below = true;
         }
         let add = ruled(MenuItem::new("Add to campaign words"), below);
         let add = add.blocked(spelling::can_add(window, cx).err());
-        layer.item(self.item(add, move |_, window, cx| {
-            spelling::change(cx.entity_id(), Some(&word), window, cx);
+        layer.item(self.item(add, move |ed| {
+            spelling::change(ed.cx.entity_id(), Some(&word), ed.window, ed.cx);
         }))
     }
 

@@ -8,11 +8,12 @@ use super::keys::Key;
 use super::link_source::{
     Made, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
-use super::state::NoteState;
+use super::state::{Ed, NoteState, edit};
 use crate::gui::kit::picker::{Answer, Hosted, Pick};
 use crate::gui::links::{anchors, with_section};
+use crate::sessions::StoryTask;
 use crate::world::{BUILTINS, WorldDefinition};
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::{
@@ -37,9 +38,7 @@ pub(super) enum Stage {
         selected: Range<usize>,
         changing: bool,
     },
-    Types {
-        shown: Option<String>,
-    },
+    Types(Option<String>),
     Create {
         definition: &'static WorldDefinition,
         summary: String,
@@ -63,6 +62,15 @@ pub(super) struct Open {
     pub picker: Picker,
 }
 
+impl Open {
+    pub(super) fn card(&self) -> Option<&NpcCard> {
+        match &self.stage {
+            Stage::Npc(Ok(card)) => Some(card),
+            _ => None,
+        }
+    }
+}
+
 /// The open picker for its own controls: an act from a closed one does nothing.
 #[derive(Clone)]
 pub(super) struct Picker {
@@ -71,23 +79,16 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub(super) fn update(
-        &self,
-        window: &mut Window,
-        cx: &mut App,
-        act: impl FnOnce(&mut NoteState, &mut Window, &mut Context<NoteState>),
-    ) {
-        let _ = self.editor.update(cx, |state, cx| {
-            let mine = |state: &NoteState| {
-                let open = state.picker.open.as_ref();
-                open.is_some_and(|open| open.picker.focus == self.focus)
-            };
-            if mine(state) {
-                state.links_check(cx);
-                if mine(state) {
-                    act(state, window, cx);
-                    cx.notify();
-                }
+    pub(super) fn update(&self, window: &mut Window, cx: &mut App, act: impl FnOnce(&mut Ed)) {
+        let Some(editor) = self.editor.upgrade() else {
+            return;
+        };
+        edit(&editor, window, cx, |ed| {
+            ed.links_check();
+            let open = ed.picker.open.as_ref();
+            if open.is_some_and(|open| open.picker.focus == self.focus) {
+                act(ed);
+                ed.cx.notify();
             }
         });
     }
@@ -104,14 +105,10 @@ impl Picker {
     /// An event handler that acts on the open picker.
     pub(super) fn on<E: ?Sized>(
         &self,
-        act: impl Fn(&mut NoteState, &E, &mut Window, &mut Context<NoteState>) + 'static,
+        act: impl Fn(&mut Ed, &E) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
         let picker = self.clone();
-        move |event, window, cx| {
-            picker.update(window, cx, |state, window, cx| {
-                act(state, event, window, cx)
-            });
-        }
+        move |event, window, cx| picker.update(window, cx, |ed| act(ed, event))
     }
 }
 
@@ -133,18 +130,9 @@ impl Links {
         (selection.head == end && selection.range().is_empty()).then_some(end.get())
     }
 
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn list(&self) -> Option<Hosted<LinkView, Rows>> {
-        self.open.as_ref()?.list.clone()
-    }
-
     fn end(&mut self) -> bool {
         let open = self.open.take();
-        if let Some(Stage::Npc(Ok(card))) = open.as_ref().map(|open| &open.stage) {
+        if let Some(card) = open.as_ref().and_then(Open::card) {
             card.draft.borrow_mut().close();
         }
         open.is_some()
@@ -235,22 +223,58 @@ fn space_before_link(source: &str, at: usize) -> bool {
         && (after.is_empty() || after.starts_with(ends))
 }
 
+fn over(range: Range<usize>) -> InsertPlace {
+    let (before, then) = ("", "");
+    InsertPlace {
+        range,
+        before,
+        then,
+    }
+}
+
 impl NoteState {
-    pub(super) fn links_given(&mut self, links: NoteLinks, cx: &mut Context<Self>) {
-        if let Some(open) = &self.picker.open {
+    fn stamp_range(&self, range: &Range<usize>) -> Stamped<Range<NoteByte>> {
+        let model = &self.model;
+        model.stamp(model.byte(range.start)..model.byte(range.end))
+    }
+
+    fn links_range(&self) -> Option<Range<usize>> {
+        let range = self.model.read(&self.picker.open.as_ref()?.range)?;
+        Some(range.start.get()..range.end.get())
+    }
+
+    fn remember_link(&mut self, end: usize) {
+        self.picker.just_written = Some(self.model.stamp(self.model.byte(end)));
+    }
+
+    pub(super) fn change_npc(
+        &mut self,
+        change: impl FnOnce(&mut OpenCard<Generated>) -> Result<(), String>,
+    ) {
+        if let Some(open) = &mut self.picker.open
+            && let Stage::Npc(Ok(card)) = &open.stage
+        {
+            open.error = change(&mut card.draft.borrow_mut()).err();
+        }
+    }
+}
+
+impl Ed<'_, '_> {
+    pub(super) fn links_given(&mut self, links: NoteLinks) {
+        if let Some(open) = &self.s.picker.open {
             let links = links.clone();
-            open.view.update(cx, |view, _| view.links = links);
+            open.view.update(self.cx, |view, _| view.links = links);
         }
         self.picker.source = Some(links);
-        self.links_check(cx);
+        self.links_check();
     }
 
     /// Opens the picker after a typed `[[` or `/`.
-    pub(super) fn links_typed(&mut self, typed: Option<&str>, cx: &mut Context<Self>) {
+    pub(super) fn links_typed(&mut self, typed: Option<&str>) {
         let model = &self.model;
         let caret = model.selection().filter(|now| now.range().is_empty());
         let one = typed.is_some_and(|typed| typed.chars().count() == 1);
-        let Some(caret) = caret.filter(|_| one && !self.picker.is_open()) else {
+        let Some(caret) = caret.filter(|_| one && self.picker.open.is_none()) else {
             return;
         };
         let (caret, words) = (caret.head.get(), model.source());
@@ -267,72 +291,55 @@ impl NoteState {
             return;
         };
         if let Some(context) = model.link_context(start) {
-            self.links_open(stage, start..caret, context, cx);
+            self.links_open(stage, start..caret, context);
         }
     }
 
     /// Opens an unfinished name again at its task or its command.
-    pub(super) fn resume_name(
-        &mut self,
-        words: &str,
-        place: NamePlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.composing(window, cx) || self.model.source() != words {
+    pub(super) fn resume_name(&mut self, words: &str, place: NamePlace) -> bool {
+        if self.composing() || self.model.source() != words {
             return false;
         }
-        match place {
-            NamePlace::Storyline(task) => {
-                self.program(window, cx, |model| model.jump_to(task.range.start));
-                self.reveal_caret(cx);
-                self.story_title(words, task, cx)
+        let model = &self.model;
+        let (definition, task, summary, range, context) = match place {
+            NamePlace::Storyline(StoryTask { range, owner }) => {
+                let context = model.link_context(range.start);
+                let context = context.filter(|context| *context == LinkContext::Prose);
+                let summary = slice(words, range.clone()).to_owned();
+                (
+                    &WorldDefinition::STORYLINE,
+                    owner,
+                    summary,
+                    Some(range),
+                    context,
+                )
             }
             NamePlace::Command(definition, task) => {
                 let range = saved_command(words, definition, &task)
-                    .filter(|range| self.model.link_around(range.clone()).is_none());
-                let Some(range) = range else { return false };
-                let Some(context) = self.model.link_context_for(&range) else {
-                    return false;
-                };
-                self.program(window, cx, |model| model.jump_to(range.end));
-                self.reveal_caret(cx);
-                if !self.model.window().holds(range.start) {
-                    return false;
-                }
-                let stage = Stage::Create {
-                    definition,
-                    summary: String::new(),
-                    task,
-                };
-                self.links_open(stage, range, context, cx);
-                true
+                    .filter(|range| model.link_around(range.clone()).is_none());
+                let context = range.as_ref().and_then(|at| model.link_context_for(at));
+                (definition, task, String::new(), range, context)
             }
-        }
-    }
-
-    pub(super) fn story_title(
-        &mut self,
-        words: &str,
-        task: crate::sessions::StoryTask,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let crate::sessions::StoryTask { range, owner } = task;
-        let prose = Some(LinkContext::Prose);
-        if self.model.source() != words || self.model.link_context(range.start) != prose {
+        };
+        let Some((range, context)) = range.zip(context) else {
+            return false;
+        };
+        self.program(|model| model.jump_to(range.end));
+        self.reveal_caret();
+        if !self.model.window().holds(range.start) {
             return false;
         }
         let stage = Stage::Create {
-            definition: &WorldDefinition::STORYLINE,
-            summary: slice(words, range.clone()).to_owned(),
-            task: owner,
+            definition,
+            summary,
+            task,
         };
-        self.links_open(stage, range, LinkContext::Prose, cx);
+        self.links_open(stage, range, context);
         true
     }
 
     /// Opens the picker again for an unfinished `[[` or `/` before the caret.
-    fn resume_picker(&mut self, caret: usize, cx: &mut Context<Self>) -> Option<()> {
+    fn resume_picker(&mut self, caret: usize) -> Option<()> {
         let before = &self.model.source()[..caret];
         let link = before.rsplit('\n').next()?.rsplit_once("[[");
         let link = link.filter(|(_, typed)| link_words(typed).is_some());
@@ -358,31 +365,26 @@ impl NoteState {
             }
         };
         let context = self.model.link_context_for(&(start..caret))?;
-        self.links_open(stage, start..caret, context, cx);
+        self.links_open(stage, start..caret, context);
         Some(())
     }
 
-    pub(super) fn change_link(
-        &mut self,
-        at: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.composing(window, cx) {
+    pub(super) fn change_link(&mut self, at: usize) -> bool {
+        if self.composing() {
             return false;
         }
-        let found = self.dm(window, cx, |model, _, _| {
-            let (link, label) = model.link_around(at..at)?;
-            model.set_selection(model.caret(label.start));
+        let found = self.dm(|model| {
+            let (link, _) = model.link_around(at..at)?;
+            model.set_selection(model.caret(link.start));
             model.resume_cell();
             Some(link.start)
         });
         let Some(at) = found else { return false };
-        self.keyboard_to_note(window, cx);
-        self.choose_destination(at, cx).is_some()
+        self.keyboard_to_note();
+        self.choose_destination(at).is_some()
     }
 
-    fn choose_destination(&mut self, at: usize, cx: &mut Context<Self>) -> Option<()> {
+    fn choose_destination(&mut self, at: usize) -> Option<()> {
         let model = &self.model;
         let (range, label) = model.link_around(at..at)?;
         let (context, selected) = (model.link_context_for(&range)?, model.selection()?.range());
@@ -392,43 +394,45 @@ impl NoteState {
             shown,
             selected,
         };
-        self.start_selection(chosen, context, cx);
+        self.start_selection(chosen, context);
         Some(())
     }
 
-    pub(super) fn remove_link(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_link(&mut self, at: usize) {
         if let Some((link, label)) = self.model.link_around(at..at) {
             let words = slice(self.model.source(), label).to_owned();
-            self.write_exact(link, &words, LinkEdit::Insert, window, cx);
-            self.keyboard_to_note(window, cx);
+            self.write_exact(link, &words, LinkEdit::Insert);
+            self.keyboard_to_note();
         }
     }
 
     /// Ctrl+K. `at_caret`: a link can go at the caret, without words selected.
-    pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
+    pub(super) fn links_selection(&mut self, at_caret: bool) -> bool {
+        self.settle();
         let selection = self.model.selection();
         let empty = selection.is_none_or(|now| now.range().is_empty());
         if let Some(now) = selection.filter(|_| empty) {
             let caret = now.head.get();
             if self.model.link_around(caret..caret).is_some() {
-                return self.choose_destination(caret, cx).is_some();
+                return self.choose_destination(caret).is_some();
             }
-            if self.resume_picker(caret, cx).is_some() {
+            if self.resume_picker(caret).is_some() {
                 return true;
             }
         }
         if let Some((chosen, context)) = link_choice(&self.model, at_caret) {
-            self.start_selection(chosen, context, cx);
+            self.start_selection(chosen, context);
             return true;
         }
-        if !at_caret && !empty {
+        let refused = !at_caret && !empty;
+        if refused {
             self.picker.refused = Some(LINK_SELECTION.to_owned());
-            cx.notify();
+            self.cx.notify();
         }
-        !at_caret && !empty
+        refused
     }
 
-    fn start_selection(&mut self, chosen: Chosen, context: LinkContext, cx: &mut Context<Self>) {
+    fn start_selection(&mut self, chosen: Chosen, context: LinkContext) {
         let Some(links) = &self.picker.source else {
             return;
         };
@@ -436,75 +440,64 @@ impl NoteState {
         let written = destination(self.model.source(), start, from, links);
         let changing = written.is_some();
         let (words, heading) = written.unwrap_or_else(|| (chosen.shown.clone(), None));
-        self.picker
-            .refused
-            .take_if(|refused| refused == LINK_SELECTION);
         let stage = Stage::Selection {
             shown: chosen.shown,
             selected: chosen.selected,
             changing,
         };
-        self.links_open(stage, chosen.range, context, cx);
-        if let Some(open) = &mut self.picker.open {
+        self.links_open(stage, chosen.range, context);
+        if let Some(open) = &mut self.s.picker.open {
             open.heading = heading;
             if let Some(list) = &open.list {
-                list.set_words(&words, cx);
+                list.set_words(&words, self.cx);
             }
         }
     }
 
-    fn links_open(
-        &mut self,
-        stage: Stage,
-        range: Range<usize>,
-        context: LinkContext,
-        cx: &mut Context<Self>,
-    ) {
+    fn links_open(&mut self, stage: Stage, range: Range<usize>, context: LinkContext) {
         let Some(links) = self.picker.source.clone() else {
             return;
         };
         if matches!(stage, Stage::Command(_) | Stage::Npc(_)) {
             self.picker.hidden_npc = None;
         }
-        let model = &self.model;
-        let range = model.stamp(model.byte(range.start)..model.byte(range.end));
         let mode = match &stage {
-            Stage::Types { .. } => Mode::Types,
+            Stage::Types(_) => Mode::Types,
             Stage::Create { definition, .. } => Mode::Create(definition),
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Link | Stage::Selection { .. } | Stage::Npc(_) => Mode::Notes,
         };
         let selection = matches!(stage, Stage::Selection { .. });
-        let view = cx.new(|_| LinkView {
+        let view = LinkView {
             links: links.clone(),
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
             found: Cell::new((0, 0)),
-        });
+        };
+        let view = self.cx.new(|_| view);
         let picker = Picker {
-            editor: cx.weak_entity(),
-            focus: cx.focus_handle(),
+            editor: self.cx.weak_entity(),
+            focus: self.cx.focus_handle(),
         };
         let list = (!matches!(stage, Stage::Npc(_)))
-            .then(|| links_list(mode, view.clone(), picker.clone(), cx));
-        let mut restored = None;
-        if let (
-            Some(list),
-            Stage::Create {
-                definition, task, ..
-            },
-        ) = (&list, &stage)
-            && let Some(name) = links.entry_name(definition.kind(), task)
-        {
-            list.set_words(&name.words, cx);
-            restored = Some(name.place);
-        }
+            .then(|| links_list(mode, view.clone(), picker.clone(), self.cx));
         let old = self.picker.open.as_ref().map(|open| &open.stage);
         let repair = matches!(old, Some(Stage::Selection { changing: true, .. }));
-        let naming = matches!(stage, Stage::Create { .. } | Stage::Types { .. });
-        let place = naming.then(|| {
-            let place = restored.unwrap_or_else(|| links.proposed_place(repair, cx));
+        let mut naming = matches!(stage, Stage::Types(_)).then_some(None);
+        if let Stage::Create {
+            definition, task, ..
+        } = &stage
+        {
+            naming = Some(links.entry_name(definition.kind(), task));
+        }
+        let focus_field = naming.is_some() || selection;
+        let place = naming.map(|name| {
+            if let (Some(list), Some(name)) = (&list, &name) {
+                list.set_words(&name.words, self.cx);
+            }
+            let place = name.map(|name| name.place);
+            let place = place.unwrap_or_else(|| links.proposed_place(repair, self.cx));
             Rc::new(Cell::new(place))
         });
         self.picker.end();
@@ -512,47 +505,46 @@ impl NoteState {
             stage,
             place,
             heading: None,
-            range,
+            range: self.stamp_range(&range),
             context,
             view,
             list,
             error: None,
-            focus_field: naming || selection,
+            focus_field,
             picker,
         });
-        self.links_check(cx);
-        cx.notify();
+        self.links_check();
+        self.cx.notify();
     }
 
-    fn links_restage(&mut self, stage: Stage, range: Range<usize>, cx: &mut Context<Self>) {
+    fn links_restage(&mut self, stage: Stage, range: Range<usize>) {
         if let Some(open) = &self.picker.open {
             let (heading, context) = (open.heading.clone(), open.context);
-            self.links_open(stage, range, context, cx);
+            self.links_open(stage, range, context);
             if let Some(open) = &mut self.picker.open {
                 open.heading = heading;
             }
         }
     }
 
-    pub(super) fn links_close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn links_close(&mut self) {
         if self.picker.end() {
-            cx.notify();
+            self.cx.notify();
         }
     }
 
     /// Closes the picker when its words or its place are gone, else gives it the typed words.
-    pub(super) fn links_check(&mut self, cx: &mut Context<Self>) {
-        let model = &self.model;
-        if self.picker.just_written(model).is_none() {
-            self.picker.just_written = None;
+    pub(super) fn links_check(&mut self) {
+        let NoteState { model, picker, .. } = &mut *self.s;
+        if picker.just_written(model).is_none() {
+            picker.just_written = None;
         }
         let selected = model.selection().map(|now| now.range());
-        if selected.as_ref().is_none_or(Range::is_empty) {
-            self.picker
-                .refused
-                .take_if(|refused| refused == LINK_SELECTION);
+        if selected.as_ref().is_none_or(Range::is_empty) || picker.open.is_some() {
+            let refused = &mut picker.refused;
+            refused.take_if(|refused| refused == LINK_SELECTION);
         }
-        let Some((open, links)) = self.picker.open.as_mut().zip(self.picker.source.as_ref()) else {
+        let Some((open, links)) = picker.open.as_mut().zip(picker.source.as_ref()) else {
             return;
         };
         let kept = || model.read(&open.range).cloned();
@@ -580,17 +572,17 @@ impl NoteState {
             }
         });
         let (Some(range), Some(typed)) = (range, typed) else {
-            return self.links_close(cx);
+            return self.links_close();
         };
         open.range = model.stamp(range.clone());
         if let Stage::Link | Stage::Command(_) = open.stage
             && let Some(list) = &open.list
         {
-            if list.words(cx) != typed {
+            if list.words(self.cx) != typed {
                 open.error = None;
-                list.set_words(typed, cx);
+                list.set_words(typed, self.cx);
             }
-            open.view.update(cx, |view, _| {
+            open.view.update(self.cx, |view, _| {
                 if matches!(open.stage, Stage::Command(_)) {
                     view.subject = command_owner(&model.source()[..range.end.get()]);
                 } else if typed.starts_with('#') && view.local.is_none() {
@@ -600,20 +592,14 @@ impl NoteState {
         }
         if matches!(open.stage, Stage::Link | Stage::Selection { .. }) && !links.prepared() {
             let links = links.clone();
-            cx.defer(move |cx| links.prepare(cx));
+            self.cx.defer(move |cx| links.prepare(cx));
         }
     }
 
-    fn links_pick(
-        &mut self,
-        pick: Pick<LinkKey>,
-        words: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn links_pick(&mut self, pick: Pick<LinkKey>, words: &str) {
         let (range, links) = (self.links_range(), self.picker.source.clone());
-        let (Some(range), Some(links), Some(open)) = (range, links, &mut self.picker.open) else {
-            return self.links_close(cx);
+        let (Some(range), Some(links), Some(open)) = (range, links, &mut self.s.picker.open) else {
+            return self.links_close();
         };
         let query = links.link_text(words);
         let typed = match &open.stage {
@@ -624,18 +610,19 @@ impl NoteState {
             open.heading = query.heading.map(str::to_owned);
         }
         let context = open.context;
-        let alias = |key: &NoteKey| {
-            let at = links.place(key)?;
-            links.name_match(at, &query.name.to_lowercase())
+        let by_alias = |key: &NoteKey| {
+            let at = links.place(key);
+            at.and_then(|at| links.name_match(at, &query.name.to_lowercase())) == Some((0, true))
         };
         let shown = match (&open.stage, &pick) {
             (Stage::Selection { shown, .. }, _) if !shown.is_empty() => Some(shown.clone()),
+            (Stage::Types(shown), _) => shown.clone(),
             (Stage::Link, _) if words.contains('|') => {
                 let label = splat::content::links::Inside::of(words).label;
                 label.map(str::to_owned)
             }
             (Stage::Link, Pick::Row(LinkKey::Note(key) | LinkKey::Section(Some(key), _))) => {
-                (alias(key) == Some((0, true))).then(|| query.name.to_owned())
+                by_alias(key).then(|| query.name.to_owned())
             }
             _ => None,
         };
@@ -643,22 +630,20 @@ impl NoteState {
         match pick {
             Pick::Row(LinkKey::ChooseType) => {
                 let title = query.name.to_owned();
-                self.links_restage(Stage::Types { shown }, range, cx);
-                if let Some(open) = &self.picker.open {
-                    open.view.update(cx, |view, _| view.subject = title);
+                self.links_restage(Stage::Types(shown), range);
+                if let Some(open) = &self.s.picker.open {
+                    open.view.update(self.cx, |view, _| view.subject = title);
                 }
             }
             Pick::Row(LinkKey::Type(kind)) => {
-                if let Stage::Types { shown } = &open.stage {
-                    let made = Made::Entry {
-                        kind,
-                        name: open.view.read(cx).subject.trim().to_owned(),
-                        shown: shown.clone(),
-                        place,
-                        summary: String::new(),
-                    };
-                    self.links_make(made, window, cx);
-                }
+                let name = open.view.read(self.cx).subject.trim().to_owned();
+                self.links_make(Made::Entry {
+                    kind,
+                    name,
+                    shown,
+                    place,
+                    summary: String::new(),
+                });
             }
             Pick::Row(LinkKey::Note(key)) => {
                 let link = match open.heading.as_deref() {
@@ -671,16 +656,16 @@ impl NoteState {
                         link.map(|link| link.text().to_owned())
                     }
                 };
-                self.links_write(link, window, cx);
+                self.links_write(link);
             }
             Pick::Row(LinkKey::Section(Some(key), anchor)) => {
-                let link = links.section_link(&key, &anchor, shown.as_deref(), context);
-                self.links_write(link, window, cx);
+                self.links_write(links.section_link(&key, &anchor, shown.as_deref(), context));
             }
             Pick::Row(LinkKey::Section(None, anchor)) => {
                 let base = shown.map_or("[[]]".to_owned(), |label| format!("[[|{label}]]"));
-                self.links_write(with_section(&base, &anchor, context), window, cx);
+                self.links_write(with_section(&base, &anchor, context));
             }
+            Pick::Row(LinkKey::Command(command)) => self.run_command(command, range, &links),
             Pick::Create(name) => {
                 let made = match &open.stage {
                     Stage::Create {
@@ -690,7 +675,7 @@ impl NoteState {
                     } => Made::Entry {
                         kind: definition.kind(),
                         name,
-                        shown: None,
+                        shown,
                         place,
                         summary: summary.clone(),
                     },
@@ -699,100 +684,83 @@ impl NoteState {
                         shown,
                     },
                 };
-                self.links_make(made, window, cx);
-            }
-            Pick::Row(LinkKey::Command(command)) => {
-                self.run_command(command, range, &links, window, cx);
+                self.links_make(made);
             }
             Pick::Clear => {}
         }
     }
 
-    fn run_command(
-        &mut self,
-        command: Command,
-        range: Range<usize>,
-        links: &NoteLinks,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_command(&mut self, command: Command, range: Range<usize>, links: &NoteLinks) {
         match command {
             Command::Create(definition) => {
+                let task = command_owner(&self.model.source()[..range.end]);
+                let summary = String::new();
                 let stage = Stage::Create {
                     definition,
-                    summary: String::new(),
-                    task: command_owner(&self.model.source()[..range.end]),
+                    summary,
+                    task,
                 };
-                self.links_restage(stage, range, cx);
+                self.links_restage(stage, range);
             }
             Command::Link => {
-                if let Some((written, _)) = self.links_replace("[[", window, cx) {
-                    self.links_restage(Stage::Link, written.range, cx);
+                if let Some((written, _)) = self.links_replace("[[") {
+                    self.links_restage(Stage::Link, written.range);
                 }
             }
             Command::GenerateNpc => {
-                let Some((written, _)) = self.links_replace("", window, cx) else {
+                let Some((written, _)) = self.links_replace("") else {
                     return;
                 };
-                let card = links.held_npc().map_or_else(
-                    || {
-                        let tables = links.npc_tables()?;
-                        let card = NpcCard::new(splat_content_ui::npc_generator::roll(&tables)?);
-                        links.npc_action(NpcAction::Rolled(card.clone()));
-                        Ok(card)
-                    },
-                    Ok,
-                );
-                self.links_restage(Stage::Npc(card), written.range, cx);
+                let rolled = || {
+                    let npc = splat_content_ui::npc_generator::roll(&links.npc_tables()?)?;
+                    let card = NpcCard::new(npc);
+                    links.npc_action(NpcAction::Rolled(card.clone()));
+                    Ok(card)
+                };
+                let card = links.held_npc().map_or_else(rolled, Ok);
+                self.links_restage(Stage::Npc(card), written.range);
             }
             Command::Image => {
-                self.links_close(cx);
+                self.links_close();
                 if let Some(files) = crate::hermetic::pick_images() {
-                    let (before, then) = ("", "");
-                    let place = InsertPlace {
-                        range,
-                        before,
-                        then,
-                    };
                     let images = files.into_iter().map(NewImage::File).collect();
-                    self.attach_at(place, images, window, cx);
+                    self.attach_at(over(range), images);
                 }
-                self.keyboard_to_note(window, cx);
+                self.keyboard_to_note();
             }
             Command::Table(size) => {
-                let edit = self.dm(window, cx, |model, _, _| {
+                let edit = self.dm(|model| {
                     let typed = model.source().get(range.clone())?.strip_prefix('/')?;
                     let same = table_command(typed) == Some(command);
-                    size.ok()
-                        .filter(|_| same)
-                        .and_then(|size| model.create_table(range, size))
+                    let size = size.ok().filter(|_| same)?;
+                    model.create_table(range, size)
                 });
                 if self.edited(edit) {
-                    self.flush(window, cx);
-                    self.keyboard_to_note(window, cx);
+                    self.flush();
+                    self.keyboard_to_note();
                 }
-                self.links_close(cx);
+                self.links_close();
             }
         }
     }
 
-    fn links_error(&mut self, error: String, cx: &mut Context<Self>) {
+    fn links_error(&mut self, error: String) {
         if let Some(open) = &mut self.picker.open {
             open.error = Some(error);
         }
-        cx.notify();
+        self.cx.notify();
     }
 
     /// Writes the link first, then makes the note: a failed make takes the link out again.
-    fn links_make(&mut self, made: Made, window: &mut Window, cx: &mut Context<Self>) {
+    fn links_make(&mut self, made: Made) {
         let (Some(links), Some(open)) = (self.picker.source.clone(), self.picker.open.clone())
         else {
             return;
         };
         let Some(range) = self.links_range() else {
-            return self.links_close(cx);
+            return self.links_close();
         };
-        let planned = links.plan(made, open.context, cx).and_then(|mut new| {
+        let planned = links.plan(made, open.context, self.cx).and_then(|mut new| {
             if let Some(heading) = &open.heading {
                 new.link = with_section(&new.link, heading, open.context)?;
             }
@@ -800,14 +768,11 @@ impl NoteState {
         });
         let mut new = match planned {
             Ok(new) => new,
-            Err(error) => return self.links_error(error, cx),
+            Err(error) => return self.links_error(error),
         };
         let source = self.model.source();
-        let repairs = matches!(
-            open.stage,
-            Stage::Selection { changing: true, .. } | Stage::Types { .. }
-        );
-        if repairs
+        let changing = matches!(open.stage, Stage::Selection { changing: true, .. });
+        if (changing || matches!(open.stage, Stage::Types(_)))
             && let Made::Note { name, .. } | Made::Entry { name, .. } = &new.made
             && name.contains('/')
             && destination(source, range.start, self.links.from.as_ref(), &links)
@@ -821,21 +786,14 @@ impl NoteState {
         {
             new.link = format!("{summary} {}", new.link);
         }
-        let saved = match &open.stage {
-            Stage::Npc(Ok(card)) => Some(card.id),
-            _ => None,
-        };
-        if saved.is_some()
-            && open.context == LinkContext::Prose
-            && range.is_empty()
-            && space_before_link(source, range.start)
-        {
+        let prose = open.context == LinkContext::Prose && range.is_empty();
+        if open.card().is_some() && prose && space_before_link(source, range.start) {
             new.link.insert(0, ' ');
         }
-        let Some((written, before)) = self.links_replace(&new.link, window, cx) else {
+        let Some((written, before)) = self.links_replace(&new.link) else {
             return;
         };
-        match links.make(&new, cx) {
+        match links.make(&new, self.cx) {
             Ok(file) => {
                 if let Stage::Create {
                     definition, task, ..
@@ -843,82 +801,61 @@ impl NoteState {
                 {
                     links.set_entry_name(definition.kind(), task, "", None);
                 }
-                if let Some(id) = saved {
-                    links.npc_action(NpcAction::Saved(id));
+                if let Some(card) = open.card() {
+                    links.npc_action(NpcAction::Saved(card.id));
                 }
                 self.remember_link(written.range.end);
                 self.picker.add(file, open.heading, written);
-                self.links_close(cx);
+                self.links_close();
             }
             Err(error) => {
                 let (start, words) = (written.range.start, written.replaced);
-                let undo = LinkEdit::Cancel(before);
-                let back = self.write_exact(written.range, &words, undo, window, cx);
+                let back = self.write_exact(written.range, &words, LinkEdit::Cancel(before));
                 let range = start..start + words.len();
-                let model = &self.model;
-                if back.is_none() || model.source().get(range.clone()) != Some(words.as_str()) {
-                    return self.links_close(cx);
+                let source = self.model.source();
+                if back.is_none() || source.get(range.clone()) != Some(words.as_str()) {
+                    return self.links_close();
                 }
-                let range = model.stamp(model.byte(range.start)..model.byte(range.end));
+                let range = self.stamp_range(&range);
                 if let Some(open) = &mut self.picker.open {
                     open.range = range;
                     open.focus_field = true;
                 }
-                self.links_error(error, cx);
+                self.links_error(error);
             }
         }
     }
 
-    fn links_range(&self) -> Option<Range<usize>> {
-        let range = self.model.read(&self.picker.open.as_ref()?.range)?;
-        Some(range.start.get()..range.end.get())
-    }
-
-    fn links_write(
-        &mut self,
-        link: Result<String, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn links_write(&mut self, link: Result<String, String>) {
         match link {
             Ok(link) => {
-                if let Some((written, _)) = self.links_replace(&link, window, cx) {
+                if let Some((written, _)) = self.links_replace(&link) {
                     self.remember_link(written.range.end);
                 }
-                self.links_close(cx);
+                self.links_close();
             }
-            Err(why) => self.links_error(why, cx),
+            Err(why) => self.links_error(why),
         }
-    }
-
-    fn remember_link(&mut self, end: usize) {
-        self.picker.just_written = Some(self.model.stamp(self.model.byte(end)));
     }
 
     /// Writes over the picker's words. It also gives the selection before the write.
-    fn links_replace(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(Written, Selection)> {
-        self.dm(window, cx, |_, _, _| ());
+    fn links_replace(&mut self, text: &str) -> Option<(Written, Selection)> {
+        self.settle();
         let written = self.links_range().and_then(|range| {
             let (start, model) = (range.start, &self.model);
             let replaced = slice(model.source(), range.clone()).to_owned();
             let before = model.selection().unwrap_or_else(|| model.caret(start));
-            let base = self.write_exact(range, text, LinkEdit::Insert, window, cx)?;
             let written = Written {
-                base,
+                base: self.write_exact(range, text, LinkEdit::Insert)?,
                 range: start..start + text.len(),
                 link: text.to_owned(),
                 replaced,
             };
             Some((written, before))
         });
-        self.keyboard_to_note(window, cx);
+        self.keyboard_to_note();
         if written.is_none() {
-            self.links_close(cx);
+            self.links_close();
         }
         written
     }
@@ -928,70 +865,48 @@ impl NoteState {
         range: Range<usize>,
         text: &str,
         action: LinkEdit,
-        window: &mut Window,
-        cx: &mut Context<Self>,
     ) -> Option<BodyRevision> {
-        let edit = self.dm(window, cx, |model, _, _| model.pick(range, text, action))?;
+        let edit = self.dm(|model| model.pick(range, text, action))?;
         self.edited(Some(edit));
-        self.flush(window, cx).then_some(self.cache).flatten()
+        self.flush().then_some(self.cache).flatten()
     }
 
     /// Writes a link to a note over the selected words, or at the caret.
-    pub(super) fn insert_link(
-        &mut self,
-        key: &NoteKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.dm(window, cx, |_, _, _| ());
+    pub(super) fn insert_link(&mut self, key: &NoteKey) -> Result<(), String> {
+        self.settle();
         let model = &self.model;
-        let chosen = chosen(model);
-        let shown = chosen.as_ref().map(|chosen| chosen.shown.clone());
-        let place = if let Some(Chosen { range, .. }) = chosen {
-            let (before, then) = ("", "");
-            InsertPlace {
-                range,
-                before,
-                then,
-            }
+        let (mut place, mut shown) = (model.insert_place(), None);
+        if let Some(chosen) = chosen(model) {
+            place = over(chosen.range);
+            shown = Some(chosen.shown);
         } else if model.selection().is_some_and(|now| !now.range().is_empty()) {
             return Err(LINK_SELECTION.to_owned());
-        } else {
-            let mut place = model.insert_place();
-            let inline = place.before.is_empty() && place.then.is_empty();
-            if inline && space_before_link(model.source(), place.range.start) {
-                place.before = " ";
-            }
-            place
-        };
-        self.insert_with(place, window, cx, |links, context| {
+        } else if place.before.is_empty()
+            && place.then.is_empty()
+            && space_before_link(model.source(), place.range.start)
+        {
+            place.before = " ";
+        }
+        self.insert_with(place, |links, context| {
             links.link(key, shown.as_deref(), context)
         })
     }
 
     /// Writes the link to an entry that the DM dropped on the note.
-    pub(super) fn drop_entry(
-        &mut self,
-        entry: &crate::lookup::EntryFile,
-        place: InsertPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let written = self.insert_with(place, window, cx, |links, context| {
+    pub(super) fn drop_entry(&mut self, entry: &crate::lookup::EntryFile, place: InsertPlace) {
+        let written = self.insert_with(place, |links, context| {
             links.entry_link(entry, None, context)
         });
         if written.is_ok() {
-            self.keyboard_to_note(window, cx);
+            self.keyboard_to_note();
         }
         self.picker.refused = written.err();
-        cx.notify();
+        self.cx.notify();
     }
 
     fn insert_with(
         &mut self,
         place: InsertPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
         write: impl FnOnce(&NoteLinks, LinkContext) -> Result<NoteLink, String>,
     ) -> Result<(), String> {
         let links = self.picker.source.as_ref();
@@ -1002,7 +917,7 @@ impl NoteState {
         let link = write(links, context)?;
         let written = format!("{}{}{}", place.before, link.text(), place.then);
         let end = place.range.start + written.len();
-        self.write_exact(place.range, &written, LinkEdit::Insert, window, cx)
+        self.write_exact(place.range, &written, LinkEdit::Insert)
             .ok_or("The note changed as the link went in, so nothing was written.")?;
         if place.then.is_empty() {
             self.remember_link(end);
@@ -1010,35 +925,13 @@ impl NoteState {
         Ok(())
     }
 
-    pub(super) fn attach(
-        &mut self,
-        images: Vec<NewImage>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dm(window, cx, |_, _, _| ());
-        self.attach_at(self.model.insert_place(), images, window, cx);
-    }
-
-    pub(super) fn attach_at(
-        &mut self,
-        place: InsertPlace,
-        images: Vec<NewImage>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.picker.refused = self.attach_all(place, images, window, cx).err();
-        cx.notify();
+    pub(super) fn attach_at(&mut self, place: InsertPlace, images: Vec<NewImage>) {
+        self.picker.refused = self.attach_all(place, images).err();
+        self.cx.notify();
     }
 
     /// Saves the images and embeds them in one edit. `Err`: what was left out, and why.
-    fn attach_all(
-        &mut self,
-        place: InsertPlace,
-        images: Vec<NewImage>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    fn attach_all(&mut self, place: InsertPlace, images: Vec<NewImage>) -> Result<(), String> {
         let links = self.picker.source.clone();
         let links = links.ok_or("The campaign is still loading. Try again in a moment.")?;
         let file = self.file.clone();
@@ -1050,138 +943,107 @@ impl NoteState {
         let joiner = model.joiner(place.range.start);
         let mut replaced = model.source()[place.range.clone()].to_owned();
         let total = images.len();
-        let (mut attached, mut skipped) = (Vec::new(), Vec::new());
+        let (mut attached, mut refused) = (Vec::new(), String::new());
+        let mut written = place.before.to_owned();
         for image in images {
             let name = match &image {
                 NewImage::File(path) => path.file_name(),
                 NewImage::Pasted { .. } => None,
             };
             let name = name.map(|name| name.to_string_lossy().into_owned());
-            match links.attach(&file, image, cx) {
-                Ok(done) => attached.push(done),
-                Err(why) => skipped.push((name, why)),
+            match links.attach(&file, image, self.cx) {
+                Ok(done) => {
+                    // The first embed also owns the words before it.
+                    let start = if attached.is_empty() {
+                        0
+                    } else {
+                        written.len()
+                    };
+                    if start > 0 {
+                        written.push_str(&joiner);
+                    }
+                    written.push_str(&done.embed);
+                    attached.push((done.made, start..written.len()));
+                }
+                Err(why) if total == 1 => return Err(why),
+                Err(why) => {
+                    let name = name.filter(|name| !why.contains(name.as_str()));
+                    let name = name.map(|name| format!("“{name}” — "));
+                    refused += &format!(" {}{why}", name.unwrap_or_default());
+                }
             }
         }
-        let refused = left_out(attached.len(), total, skipped);
-        if attached.is_empty() {
-            return refused;
+        if !refused.is_empty() {
+            refused.insert_str(0, &format!("Added {} of {total} images.", attached.len()));
         }
-        let mut written = place.before.to_owned();
-        let mut starts = Vec::new();
-        for done in &attached {
-            starts.push(if starts.is_empty() { 0 } else { written.len() });
-            if starts.len() > 1 {
-                written.push_str(&joiner);
-            }
-            written.push_str(&done.embed);
-        }
-        written.push_str(place.then);
-        starts.push(written.len());
-        let at = place.range.start;
-        let base = self.write_exact(place.range, &written, LinkEdit::Insert, window, cx);
-        let Some(base) = base else {
-            let made = attached.into_iter().filter_map(|done| done.made);
-            let kept = made.filter_map(|made| Some((made.unmake)(cx).err()?.reason()));
-            let mut why = vec!["The note changed as the images went in, so no embed was added."];
-            let kept: Vec<_> = kept.collect();
-            why.extend(kept.iter().map(String::as_str));
-            return Err(why.join(" "));
-        };
-        for (done, span) in attached.into_iter().zip(starts.windows(2)) {
-            let replaced = std::mem::take(&mut replaced);
-            if let Some(file) = done.made {
+        if let Some((_, last)) = attached.last_mut() {
+            written.push_str(place.then);
+            last.end = written.len();
+            let at = place.range.start;
+            let base = self.write_exact(place.range, &written, LinkEdit::Insert);
+            let Some(base) = base else {
+                let mut why =
+                    "The note changed as the images went in, so no embed was added.".into();
+                for made in attached.into_iter().filter_map(|(made, _)| made) {
+                    if let Err(kept) = (made.unmake)(self.cx) {
+                        why = format!("{why} {}", kept.reason());
+                    }
+                }
+                return Err(why);
+            };
+            for (made, span) in attached {
                 let embed = Written {
                     base,
-                    range: at + span[0]..at + span[1],
-                    link: written[span[0]..span[1]].to_owned(),
-                    replaced,
+                    range: at + span.start..at + span.end,
+                    link: written[span].to_owned(),
+                    replaced: std::mem::take(&mut replaced),
                 };
-                self.picker.add(file, None, embed);
+                if let Some(file) = made {
+                    self.picker.add(file, None, embed);
+                }
             }
         }
-        refused
-    }
-
-    pub(super) fn save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.links_check(cx);
-        if let Some(Stage::Npc(Ok(card))) = self.picker.open.as_ref().map(|open| &open.stage) {
-            let npc = card.draft.borrow().current().clone();
-            self.links_make(Made::Npc(npc), window, cx);
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(refused)
         }
     }
 
-    pub(super) fn discard_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Stage::Npc(Ok(card))) = self.picker.open.as_ref().map(|open| &open.stage)
-            && let Some(links) = &self.picker.source
-        {
+    pub(super) fn save_npc(&mut self) {
+        self.links_check();
+        if let Some(card) = self.picker.open.as_ref().and_then(Open::card) {
+            let npc = card.draft.borrow().current().clone();
+            self.links_make(Made::Npc(npc));
+        }
+    }
+
+    pub(super) fn discard_npc(&mut self) {
+        let card = self.picker.open.as_ref().and_then(Open::card);
+        if let Some((card, links)) = card.zip(self.picker.source.as_ref()) {
             links.npc_action(NpcAction::Discard(card.id));
         }
-        self.links_dismiss(window, cx);
-    }
-
-    pub(super) fn change_npc(
-        &mut self,
-        change: impl FnOnce(&mut OpenCard<Generated>) -> Result<(), String>,
-    ) {
-        if let Some(open) = &mut self.picker.open
-            && let Stage::Npc(Ok(card)) = &open.stage
-        {
-            open.error = change(&mut card.draft.borrow_mut()).err();
-        }
+        self.links_dismiss();
     }
 
     /// Opens a held NPC at the caret.
-    pub(super) fn resume_npc(
-        &mut self,
-        card: NpcCard,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let place = self.dm(window, cx, |model, _, _| {
+    pub(super) fn resume_npc(&mut self, card: NpcCard) {
+        let place = self.dm(|model| {
             model.open();
             let at = model.selection()?.head.get();
             Some((at..at, model.link_context_for(&(at..at))?))
         });
-        self.keyboard_to_note(window, cx);
+        self.keyboard_to_note();
         if let Some((range, context)) = place {
-            self.links_open(Stage::Npc(Ok(card)), range, context, cx);
+            self.links_open(Stage::Npc(Ok(card)), range, context);
         }
-        cx.notify();
+        self.cx.notify();
     }
 
-    pub(super) fn links_dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.links_close(cx);
-        self.keyboard_to_note(window, cx);
+    pub(super) fn links_dismiss(&mut self) {
+        self.links_close();
+        self.keyboard_to_note();
     }
-}
-
-/// One sentence for each image that was not added.
-fn left_out(
-    added: usize,
-    total: usize,
-    skipped: Vec<(Option<String>, String)>,
-) -> Result<(), String> {
-    use crate::world::attach::SHOWN_FORMATS;
-    if total == 1 || skipped.is_empty() {
-        return skipped
-            .into_iter()
-            .next()
-            .map_or(Ok(()), |(_, why)| Err(why));
-    }
-    let mut words = format!("Added {added} of {total} images.");
-    for (name, why) in skipped {
-        let why = why.replace(", so nothing was added.", ".");
-        let why = match why.strip_prefix(SHOWN_FORMATS) {
-            Some(rest) if words.contains(SHOWN_FORMATS) => rest.trim_start(),
-            _ => &why,
-        };
-        words.push(' ');
-        if let Some(name) = name.filter(|name| !why.contains(name.as_str())) {
-            words.push_str(&format!("“{name}” — "));
-        }
-        words.push_str(why);
-    }
-    Err(words)
 }
 
 fn links_list(
@@ -1200,9 +1062,7 @@ fn links_list(
     let act = move |pick: Pick<LinkKey>, words: &str, window: &mut Window, cx: &mut App| {
         let (picker, words) = (picker.clone(), words.trim().to_owned());
         window.defer(cx, move |window, cx| {
-            picker.update(window, cx, |state, window, cx| {
-                state.links_pick(pick, &words, window, cx);
-            });
+            picker.update(window, cx, |ed| ed.links_pick(pick, &words));
         });
     };
     let types = act.clone();
@@ -1240,12 +1100,12 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
         return false;
     };
     let enter = stroke == "enter";
-    let Some(list) = open.list else {
-        let card = enter && matches!(open.stage, Stage::Npc(Ok(_)));
-        if card {
-            state.update(cx, |state, cx| state.save_npc(window, cx));
+    let Some(list) = &open.list else {
+        let saves = enter && open.card().is_some();
+        if saves {
+            edit(state, window, cx, |ed| ed.save_npc());
         }
-        return card;
+        return saves;
     };
     let stroke = gpui::Keystroke::parse(stroke).expect("a key");
     // Enter with rows and none chosen writes no new line into the typed words.
@@ -1255,7 +1115,7 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
 
 fn open_picker(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> Option<Open> {
     let open = state.read(cx).picker.open.clone()?;
-    let composing = state.update(cx, |state, cx| state.composing(window, cx));
+    let composing = edit(state, window, cx, |ed| ed.composing());
     (!composing).then_some(open)
 }
 
@@ -1266,15 +1126,6 @@ pub(super) fn tab_in(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let open = open_picker(state, window, cx);
-    let card = open.filter(|open| matches!(open.stage, Stage::Npc(Ok(_))));
-    card.is_some_and(|open| crate::gui::kit::menu::step_in(&open.picker.focus, forward, window, cx))
-}
-
-pub(super) fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> bool {
-    let open = open_picker(state, window, cx).is_some();
-    if open {
-        state.update(cx, |state, cx| state.links_close(cx));
-    }
-    open
+    let open = open_picker(state, window, cx).filter(|open| open.card().is_some());
+    open.is_some_and(|open| crate::gui::kit::menu::step_in(&open.picker.focus, forward, window, cx))
 }

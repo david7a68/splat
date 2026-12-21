@@ -5,8 +5,7 @@ use super::state::NoteState;
 use crate::gui::kit::{self, Button, Message, TextField, Tone, npc_card};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
 };
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::table::Size;
@@ -31,13 +30,11 @@ pub(super) fn layer(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let mut open = state.read(cx).picker.open.clone()?;
-    if open.focus_field {
-        state.update(cx, |state, _| {
-            if let Some(open) = &mut state.picker.open {
-                open.focus_field = false;
-            }
-        });
-    }
+    state.update(cx, |state, _| {
+        if let Some(open) = &mut state.picker.open {
+            open.focus_field = false;
+        }
+    });
     let editor = state.read(cx);
     let (model, viewport) = (&editor.model, editor.scroll.clone());
     let anchor = model.read(&open.range).and_then(|range| {
@@ -45,8 +42,8 @@ pub(super) fn layer(
         editor.input.read(cx).range_to_bounds(&(at..at))
     });
     let commands = matches!(open.stage, Stage::Command(_));
-    let naming = matches!(open.stage, Stage::Types { .. });
-    let card = matches!(open.stage, Stage::Npc(Ok(_)));
+    let naming = matches!(open.stage, Stage::Types(_));
+    let card = open.card().is_some();
     let creating = open.place.is_some();
     let picker = open.picker.clone();
     let mut column = kit::v_flex()
@@ -75,14 +72,12 @@ pub(super) fn layer(
         WIDTH
     };
     let padding = if commands { theme::FOCUS_WIDTH } else { S };
-    let escapes = picker.on(|state, (), window, cx| state.links_dismiss(window, cx));
-    let closes = picker.on(|state, (), _, cx| state.links_close(cx));
+    let escapes = picker.on(|ed, (): &()| ed.links_dismiss());
+    let closes = picker.on(|ed, (): &()| ed.links_close());
     let layer = kit::raised()
         .id(child(id, "links"))
         .when(card, |layer| {
-            layer.on_action(picker.on(|state, _: &crate::gui::Save, window, cx| {
-                state.save_npc(window, cx);
-            }))
+            layer.on_action(picker.on(|ed, _: &crate::gui::Save| ed.save_npc()))
         })
         .relative()
         .occlude()
@@ -147,17 +142,17 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     let mut fields = Vec::new();
     let (prompt, search) = match &open.stage {
         Stage::Create { definition, .. } => (definition.prompt, false),
-        Stage::Types { .. } => ("Find a type", true),
+        Stage::Types(_) => ("Find a type", true),
         Stage::Selection { changing: true, .. } => ("Choose existing", true),
         Stage::Selection { .. } => ("Find a note", true),
         _ => return fields,
     };
-    if matches!(open.stage, Stage::Types { .. }) {
+    if matches!(open.stage, Stage::Types(_)) {
         let name = TextField::new(child(id, "name"), view.read(cx).subject.clone());
-        let names = picker.on(|state, words: &str, _, cx| {
-            if let Some(open) = &mut state.picker.open {
+        let names = picker.on(|ed, words: &str| {
+            if let Some(open) = &mut ed.s.picker.open {
                 open.error = None;
-                open.view.update(cx, |view, cx| {
+                open.view.update(ed.cx, |view, cx| {
                     words.clone_into(&mut view.subject);
                     cx.notify();
                 });
@@ -168,8 +163,8 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     }
     if let Some(heading) = &open.heading {
         let clear = Button::quiet(child(id, "clear-heading"), format!("Clear #{heading}"));
-        let clear = clear.on_click(picker.on(|state, _, _, _| {
-            if let Some(open) = &mut state.picker.open {
+        let clear = clear.on_click(picker.on(|ed, _| {
+            if let Some(open) = &mut ed.picker.open {
                 open.heading = None;
                 open.error = None;
                 open.focus_field = true;
@@ -229,7 +224,7 @@ fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
             (Stage::Create { .. }, _) => return Vec::new(),
             _ if view.links.loading() => "Reading the campaign’s notes…".to_owned(),
             _ if empty => "Type a name, a heading or words from a note.".to_owned(),
-            (Stage::Types { .. }, _) => crate::design::no_matches("types"),
+            (Stage::Types(_), _) => crate::design::no_matches("types"),
             _ => crate::design::no_matches("notes"),
         };
         return vec![note(words).into_any_element()];
@@ -280,28 +275,28 @@ fn npc_fields(
     let destination =
         named.map_or_else(|| open.view.read(cx).links.npc_destination(&npc.name), Err);
     let reroll = |action: Reroll| {
-        picker.on(move |state, _: &ClickEvent, _, _| {
-            let tables = state.picker.source.as_ref().map(|links| links.npc_tables());
+        picker.on(move |ed, _: &ClickEvent| {
+            let tables = ed.picker.source.as_ref().map(|links| links.npc_tables());
             if let Some(tables) = tables {
-                state.change_npc(|draft| draft.reroll(action, tables?));
+                ed.change_npc(|draft| draft.reroll(action, tables?));
             }
         })
     };
-    let save = picker.on(|state, (), window, cx| state.save_npc(window, cx));
+    let save = picker.on(|ed, (): &()| ed.save_npc());
     let parts = npc_card::npc_parts(
         (child(id, "npc-name"), child(id, "npc-reroll")),
         npc,
         &destination,
-        picker.on(|state, words: &str, _, _| {
-            state.change_npc(|draft| {
+        picker.on(|ed, words: &str| {
+            ed.change_npc(|draft| {
                 draft.edit().rename(words);
                 Ok(())
             });
         }),
         Box::new(move |window, cx| save(&(), window, cx)),
         |at| {
-            Box::new(picker.on(move |state, words: &str, _, _| {
-                state.change_npc(|draft| {
+            Box::new(picker.on(move |ed, words: &str| {
+                ed.change_npc(|draft| {
                     draft.edit().edit_attribute(at, words);
                     Ok(())
                 });
@@ -313,16 +308,16 @@ fn npc_fields(
         ["npc-save", "npc-again", "npc-discard", "npc-undo-reroll"].map(|part| child(id, part)),
         &destination,
         shortcut,
-        picker.on(|state, _, window, cx| state.save_npc(window, cx)),
+        picker.on(|ed, _| ed.save_npc()),
         reroll(Reroll::All),
-        picker.on(|state, _, window, cx| state.discard_npc(window, cx)),
+        picker.on(|ed, _| ed.discard_npc()),
         draft.can_undo().then(|| {
-            picker.on(|state, _: &ClickEvent, window, cx| {
-                state.change_npc(|draft| {
+            picker.on(|ed, _: &ClickEvent| {
+                ed.change_npc(|draft| {
                     draft.undo();
                     Ok(())
                 });
-                state.keyboard_to_note(window, cx);
+                ed.keyboard_to_note();
             })
         }),
     );

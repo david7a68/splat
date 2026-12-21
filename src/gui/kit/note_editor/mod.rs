@@ -3,21 +3,20 @@
 use super::button::element_name;
 use super::field::{self, LinkPress, Links};
 use super::markdown::{Landing, Markdown, Previews, View, Visual};
-use super::{Chord, KeyRow, find, target};
+use super::{Chord, KeyRow, event_handler, find, target};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
 use crate::gui::theme::{RADIUS_CONTROL, TypeFace as _, XS, colors};
-use crate::lookup::NoteFile;
+use crate::lookup::{NoteFile, card::Destination};
 use gpui::{
-    Action, AnyElement, App, Context, Div, DragMoveEvent, ElementId, Entity, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, ScrollHandle,
-    SharedString, Styled, Window, div, prelude::*, px,
+    Action, AnyElement, App, Div, DragMoveEvent, ElementId, Entity, MouseButton, MouseDownEvent,
+    Pixels, ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::Textarea;
 use pointer::{Dropped, Press};
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{Managed, NoteModel};
-use state::{Frame, NoteState};
+use state::{Ed, Frame, NoteState, edit};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -90,18 +89,18 @@ enum Height {
     Rows(usize),
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum SearchBar {
-    External,
-    Inline,
-    Adaptive,
-}
-
 #[derive(IntoElement)]
 pub struct NoteEditor {
     id: ElementId,
     snapshot: Snapshot,
-    given: Given,
+    note_links: NoteLinks,
+    links: Links,
+    on_edit: Option<OnEdit>,
+    on_step: Option<OnStep>,
+    on_move: Option<OnMove>,
+    scroll: Option<ScrollHandle>,
+    managed: Option<Managed>,
+    file: Option<Rc<std::path::Path>>,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
     height: Height,
@@ -110,7 +109,8 @@ pub struct NoteEditor {
     rolls: Option<uuid::Uuid>,
     entry: Option<SharedString>,
     marked_by_caller: bool,
-    search_bar: SearchBar,
+    /// The editor's own search bar, and whether it stacks in a narrow note.
+    search_bar: Option<bool>,
     separate_results: bool,
     typed_here: bool,
     in_tile: bool,
@@ -119,34 +119,19 @@ pub struct NoteEditor {
     find: Option<find::FindHandle>,
 }
 
-/// What the caller gives the editor's state on each frame.
-#[derive(Clone)]
-struct Given {
-    links: Links,
-    on_edit: Option<OnEdit>,
-    on_step: Option<OnStep>,
-    on_move: Option<OnMove>,
-    scroll: Option<ScrollHandle>,
-    managed: Option<Managed>,
-    note_links: NoteLinks,
-    file: Option<Rc<std::path::Path>>,
-}
-
 impl NoteEditor {
-    pub fn new(id: impl Into<ElementId>, snapshot: Snapshot, links: NoteLinks) -> Self {
+    pub fn new(id: impl Into<ElementId>, snapshot: Snapshot, note_links: NoteLinks) -> Self {
         Self {
             id: id.into(),
             snapshot,
-            given: Given {
-                links: Links::default(),
-                on_edit: None,
-                on_step: None,
-                on_move: None,
-                scroll: None,
-                managed: None,
-                note_links: links,
-                file: None,
-            },
+            note_links,
+            links: Links::default(),
+            on_edit: None,
+            on_step: None,
+            on_move: None,
+            scroll: None,
+            managed: None,
+            file: None,
             handle: None,
             name: None,
             height: Height::Content,
@@ -155,7 +140,7 @@ impl NoteEditor {
             rolls: None,
             entry: None,
             marked_by_caller: false,
-            search_bar: SearchBar::Adaptive,
+            search_bar: Some(true),
             separate_results: false,
             typed_here: false,
             in_tile: false,
@@ -167,17 +152,20 @@ impl NoteEditor {
 
     properties! {
         name(text),
+        entry(text),
         typed_here(bool),
+        marked_by_caller,
+        /// The caller draws the results itself (`NoteHandle::result_lines`).
+        separate_results,
     }
+
+    event_handler!(
+        /// The DM moved the caret without an edit.
+        on_move()
+    );
 
     pub fn handle(mut self, handle: &NoteHandle) -> Self {
         self.handle = Some(handle.clone());
-        self
-    }
-
-    /// The caller draws the results itself (`NoteHandle::result_lines`).
-    pub(crate) fn separate_results(mut self) -> Self {
-        self.separate_results = true;
         self
     }
 
@@ -200,8 +188,8 @@ impl NoteEditor {
         self
     }
 
-    pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.given.links.on_note = Some(Rc::new(handler));
+    pub fn on_note_link(mut self, act: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.links.on_note = Some(Rc::new(act));
         self
     }
 
@@ -212,53 +200,47 @@ impl NoteEditor {
 
     pub(crate) fn on_embed(
         mut self,
-        handler: impl Fn(&NoteFile, &mut Window, &mut App) + 'static,
+        act: impl Fn(&NoteFile, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.visual.on_embed = Some(Rc::new(handler));
+        self.visual.on_embed = Some(Rc::new(act));
         self
     }
 
     pub(crate) fn on_destination(
         mut self,
-        handler: impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static,
+        act: impl Fn(&Destination, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.visual.on_destination = Some(Rc::new(handler));
+        self.visual.on_destination = Some(Rc::new(act));
         self
     }
 
     pub fn on_table(
         mut self,
-        handler: impl Fn(crate::roll_table::TableAct, &mut Window, &mut App) + 'static,
+        act: impl Fn(crate::roll_table::TableAct, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.given.links.on_table = Some(Rc::new(handler));
+        self.links.on_table = Some(Rc::new(act));
         self
     }
 
     pub fn on_edit(
         mut self,
-        handler: impl Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer> + 'static,
+        act: impl Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer> + 'static,
     ) -> Self {
-        self.given.on_edit = Some(Rc::new(handler));
+        self.on_edit = Some(Rc::new(act));
         self
     }
 
     /// Undo (`true`) and Redo of the draft.
     pub fn on_step(
         mut self,
-        handler: impl Fn(bool, &mut Window, &mut App) -> Option<Snapshot> + 'static,
+        act: impl Fn(bool, &mut Window, &mut App) -> Option<Snapshot> + 'static,
     ) -> Self {
-        self.given.on_step = Some(Rc::new(handler));
-        self
-    }
-
-    /// The DM moved the caret without an edit.
-    pub fn on_move(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.given.on_move = Some(Rc::new(handler));
+        self.on_step = Some(Rc::new(act));
         self
     }
 
     pub fn document(mut self, file: impl Into<Option<NoteFile>>) -> Self {
-        self.given.links.from = file.into();
+        self.links.from = file.into();
         self
     }
 
@@ -269,17 +251,12 @@ impl NoteEditor {
 
     /// The page's own column scrolls the note.
     pub fn scroll_in(mut self, scroll: &ScrollHandle) -> Self {
-        self.given.scroll = Some(scroll.clone());
+        self.scroll = Some(scroll.clone());
         self
     }
 
     pub fn lands(mut self, landing: &Landing) -> Self {
         self.landing = Some(landing.clone());
-        self
-    }
-
-    pub fn marked_by_caller(mut self) -> Self {
-        self.marked_by_caller = true;
         self
     }
 
@@ -296,33 +273,24 @@ impl NoteEditor {
     /// The caller draws the search bar.
     pub fn find(mut self, find: &find::FindHandle) -> Self {
         self.find = Some(find.clone());
-        self.search_bar = SearchBar::External;
+        self.search_bar = None;
         self
     }
 
     pub(crate) fn search_in(mut self, find: &find::FindHandle, stack_if_narrow: bool) -> Self {
         self.find = Some(find.clone());
-        self.search_bar = if stack_if_narrow {
-            SearchBar::Adaptive
-        } else {
-            SearchBar::Inline
-        };
-        self
-    }
-
-    pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
-        self.entry = Some(name.into());
+        self.search_bar = Some(stack_if_narrow);
         self
     }
 
     /// The note's file, where its images go.
     pub fn file(mut self, path: impl Into<Rc<std::path::Path>>) -> Self {
-        self.given.file = Some(path.into());
+        self.file = Some(path.into());
         self
     }
 
     pub fn managed(mut self, managed: Managed) -> Self {
-        self.given.managed = Some(managed);
+        self.managed = Some(managed);
         self
     }
 
@@ -369,32 +337,32 @@ impl NoteEditor {
             }))
             .children(rules)
             .child(field::caret_mark(field::area_caret(input.clone())))
-            .capture_any_mouse_down(on(state, |state, event: &MouseDownEvent, window, cx| {
+            .capture_any_mouse_down(on(state, |ed, event: &MouseDownEvent| {
                 if event.button == MouseButton::Left {
-                    state.pointer_down(Press::At, event, window, cx);
-                    claim_press(window, cx);
+                    ed.pointer_down(Press::At, event);
+                    claim_press(ed.window, ed.cx);
                 } else {
-                    state.dm(window, cx, |_, _, _| ());
+                    ed.settle();
                 }
             }));
         let area = field::follow_links_in(
             area,
             &input,
             &press,
-            self.given.links.clone(),
+            self.links.clone(),
             Rc::new(move |at, cx| {
                 let state = links.read(cx);
                 state.source_link(state.source_byte(at)?, cx)
             }),
             Some(Rc::new(move |byte, window, cx| {
-                repairs.update(cx, |state, cx| {
-                    if let Some(at) = state.source_byte(byte) {
-                        state.change_link(at, window, cx);
+                edit(&repairs, window, cx, |ed| {
+                    if let Some(at) = ed.source_byte(byte) {
+                        ed.change_link(at);
                     }
                 });
             })),
         );
-        let Some(fresh) = frame.fresh_line else {
+        let Some(fresh) = state.read(cx).model.fresh_line() else {
             return area.into_any_element();
         };
         let blank = Type::Prose.line_px();
@@ -417,44 +385,41 @@ impl NoteEditor {
         cx: &mut App,
     ) -> AnyElement {
         let editor = state.read(cx);
-        let (words, drawn) = (editor.words.clone(), frame.drawn);
-        let selection = editor.model.drawn_selection();
-        let Range { mut start, end } = frame.window;
+        let (model, words) = (&editor.model, editor.words.clone());
+        let drawn = model.stamp(());
+        let selection = model.drawn_selection();
+        let Range { mut start, end } = editor.window();
         let body = self.visual.previews.as_ref().map(|items| items.body_start);
         let mut shown = frame.hole.iter().chain(&selection);
         if let Some(body) = body.filter(|body| shown.all(|part| part.start >= *body)) {
             start = start.max(body);
         }
-        let view = if editor.is_source() {
+        let view = if model.is_source() {
             View::Literal
         } else {
             let mut visual = self.visual.clone().at(editor.read().revision);
             let edits = state.clone();
             visual.edit_embed = Some(Rc::new(move |range, window, cx| {
-                edits.update(cx, |state, cx| {
-                    state.input(window, cx, |state, window, cx| {
-                        state.edit_range(&drawn.map(|()| range), true, window, cx);
-                    });
+                edit(&edits, window, cx, |ed| {
+                    ed.edit_range(&drawn.map(|()| range), true)
                 });
             }));
             View::Formatted(visual)
         };
-        let fresh_first = frame
-            .fresh_line
-            .is_some_and(|line| line.at == start && start < end);
-        let seat = frame.hole.filter(|_| !fresh_first);
+        let fresh = model
+            .fresh_line()
+            .filter(|line| line.at == start && start < end);
+        let seat = frame.hole.filter(|_| fresh.is_none());
         let (repairs, presses, ticks) = (state.clone(), state.clone(), state.clone());
         let (replacing, editing) = (state.downgrade(), state.downgrade());
         let resume = self.resume_task.clone().map(|act| (act, words.clone()));
-        let links = &self.given.links;
+        let links = &self.links;
         let mut reader = Markdown::new(self.part("document"), words)
             .start(start)
             .end(end)
             .editor(view)
             .on_missing_link(move |at, window, cx| {
-                repairs.update(cx, |state, cx| {
-                    state.change_link(at, window, cx);
-                });
+                edit(&repairs, window, cx, |ed| ed.change_link(at));
             })
             .document(links.from.clone())
             .rolls_of(self.rolls)
@@ -464,17 +429,18 @@ impl NoteEditor {
             .replace(find::Replacer {
                 editor: state.entity_id(),
                 edit: Rc::new(move |at, window, cx| {
-                    let edit = |state: &mut NoteState, cx: &mut Context<NoteState>| {
-                        state.edit_match(&drawn, at, window, cx)
-                    };
-                    editing.update(cx, edit).unwrap_or(false)
+                    let editor = editing.upgrade();
+                    editor.is_some_and(|editor| {
+                        edit(&editor, window, cx, |ed| ed.edit_match(&drawn, at))
+                    })
                 }),
                 apply: Rc::new(move |query, ranges, with, window, cx| {
-                    let replace = |state: &mut NoteState, cx: &mut Context<NoteState>| {
-                        state.replace(&drawn, query, ranges, with, window, cx)
-                    };
-                    let replaced = replacing.update(cx, replace);
-                    replaced.unwrap_or(find::Replaced::Changed)
+                    let editor = replacing.upgrade();
+                    editor.map_or(find::Replaced::Changed, |editor| {
+                        edit(&editor, window, cx, |ed| {
+                            ed.replace(&drawn, query, ranges, with)
+                        })
+                    })
                 }),
             })
             .source_probe(&editor.probe)
@@ -483,11 +449,7 @@ impl NoteEditor {
             .heading_folds(frame.headings)
             .on_press_source(move |at, event, window, cx| {
                 let press = at.map_or(Press::Control, |_| Press::At);
-                presses.update(cx, |state, cx| {
-                    state.input(window, cx, |state, window, cx| {
-                        state.pointer_down(press, event, window, cx);
-                    });
-                });
+                edit(&presses, window, cx, |ed| ed.pointer_down(press, event));
             })
             .on_task_press(move |act, window, cx| {
                 let resumed = !act.done()
@@ -495,11 +457,7 @@ impl NoteEditor {
                         .as_ref()
                         .is_some_and(|(resume, words)| resume(words, act.at(), cx));
                 if !resumed {
-                    ticks.update(cx, |state, cx| {
-                        state.input(window, cx, |state, window, cx| {
-                            state.toggle_task(act.at(), window, cx);
-                        });
-                    });
+                    edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
                 }
             })
             .on_table_rc(links.on_table.clone())
@@ -514,7 +472,7 @@ impl NoteEditor {
         if let Some(entry) = self.entry.clone() {
             reader = reader.entry(entry);
         }
-        if let Some(managed) = self.given.managed {
+        if let Some(managed) = self.managed {
             reader = reader.managed(managed);
         }
         if !rules {
@@ -534,7 +492,7 @@ impl NoteEditor {
     }
 
     /// The search bar above the note.
-    fn with_search(&self, frame: Div, find: &find::FindHandle, width: Pixels) -> Div {
+    fn with_search(&self, frame: Div, find: &find::FindHandle, narrow: bool) -> Div {
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let frame = if fill {
             frame.flex_1().min_h_0()
@@ -548,7 +506,7 @@ impl NoteEditor {
         if !find.is_open() {
             return column;
         }
-        let narrow = self.search_bar == SearchBar::Adaptive && width < PANEL_MIN_WIDTH;
+
         let bar = super::FindBar::new(self.part("find"), find)
             .editable()
             .placeholder("Find in note")
@@ -568,16 +526,10 @@ impl NoteEditor {
 /// An event handler that runs as one event of the editor.
 fn on<E>(
     state: &Entity<NoteState>,
-    act: impl Fn(&mut NoteState, &E, &mut Window, &mut Context<NoteState>) + 'static,
+    act: impl Fn(&mut Ed, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
     let state = state.clone();
-    move |event, window, cx| {
-        state.update(cx, |state, cx| {
-            state.input(window, cx, |state, window, cx| {
-                act(state, event, window, cx)
-            });
-        });
-    }
+    move |event, window, cx| edit(&state, window, cx, |ed| act(ed, event))
 }
 
 /// Keeps a press from the text area and from the window's own text selection.
@@ -591,17 +543,14 @@ fn claim_press(window: &mut Window, cx: &mut App) {
 fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
     let state = state.clone();
     super::on_paint(move |bounds, window, cx| {
-        state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
+        state.update(cx, |s, cx| Ed { s, window, cx }.painted_frame(bounds));
         let (moves, ups) = (state.clone(), state.clone());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
             if phase.capture() && moves.read(cx).selecting() && !cx.has_active_drag() {
                 let held = event.pressed_button == Some(MouseButton::Left);
-                on(
-                    &moves,
-                    move |state, event: &gpui::MouseMoveEvent, window, cx| {
-                        state.pointer_moved(event.position, held, window, cx);
-                    },
-                )(event, window, cx);
+                edit(&moves, window, cx, |ed| {
+                    ed.pointer_moved(event.position, held)
+                });
             }
         });
         window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
@@ -609,19 +558,18 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
                 return;
             }
             let at = event.position;
-            let took = if !cx.has_active_drag() {
-                ups.update(cx, |state, cx| {
-                    state.input(window, cx, |state, window, cx| {
-                        state.pointer_up(at, window, cx)
-                    })
-                })
-            } else if ups.read(cx).drops_at(at) {
-                cx.stop_active_drag(window);
-                NoteState::drop_held(&ups, at, window, cx);
+            let drops = cx.has_active_drag();
+            if drops && !ups.read(cx).drops_at(at) {
+                return;
+            }
+            let took = edit(&ups, window, cx, |ed| {
+                if !drops {
+                    return ed.pointer_up(at);
+                }
+                ed.cx.stop_active_drag(ed.window);
+                ed.drop_held(at);
                 true
-            } else {
-                false
-            };
+            });
             if took {
                 cx.stop_propagation();
             }
@@ -681,22 +629,20 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), NoteModel::new(""), window, cx)
             }),
         };
-        let frame = state.update(cx, |state, cx| {
-            state.frame(&self.snapshot, self.given.clone(), window, cx)
-        });
+        let frame = state.update(cx, |s, cx| Ed { s, window, cx }.frame(&self));
         let editor = state.read(cx);
-        let own = editor.search.clone();
-        let find = self.find.clone().unwrap_or(own);
+        let find = self.find.clone().unwrap_or(editor.search.clone());
         let (scroll, focus) = (editor.scroll.clone(), editor.focus.clone());
-        let rules = !self.in_tile && editor.is_source();
+        let rules = !self.in_tile && editor.model.is_source();
         let empty = editor.words.is_empty() && frame.hole.is_none();
-        let (focused, at_rest) = (frame.focused, frame.hole.is_none());
-        let scrolls = self.height != Height::Content;
-        let in_page = self.given.scroll.is_some() && !scrolls;
+        let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
+        let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
+        let in_page = self.scroll.is_some() && !scrolls;
+        let line = Type::Prose.line_px();
         let menu = spelling::context_layer(&state, &frame.tables, window, cx);
         let press_end = || {
-            on(&state, |state, event: &MouseDownEvent, window, cx| {
-                state.pointer_down(Press::End, event, window, cx);
+            on(&state, |ed, event: &MouseDownEvent| {
+                ed.pointer_down(Press::End, event)
             })
         };
         let words = if empty {
@@ -708,21 +654,13 @@ impl RenderOnce for NoteEditor {
             let area = (!at_rest).then(|| self.area(&state, &frame, rules, cx));
             self.document_view(&state, frame, &find, area, rules, cx)
         };
-        let below = if in_page {
-            px(0.)
-        } else {
-            Type::Prose.line_px()
-        };
-        let below = div().flex_1().min_h(below);
-        let room = if scrolls || self.in_tile {
-            scroll.bounds().size.height
-        } else {
-            px(0.)
-        };
-        let column = super::v_flex()
-            .min_h(room)
+        let below = div().flex_1().min_h(if in_page { px(0.) } else { line });
+        let mut column = super::v_flex()
             .child(words)
             .child(below.on_mouse_down(MouseButton::Left, press_end()));
+        if scrolls || self.in_tile {
+            column = column.min_h(scroll.bounds().size.height);
+        }
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
@@ -759,16 +697,17 @@ impl RenderOnce for NoteEditor {
         } else {
             content.into_any_element()
         };
-        let results = (!self.separate_results)
-            .then(|| NoteHandle(state.clone()).result_lines(&self.id, window, cx))
-            .filter(|(made, spelled)| made.is_some() || spelled.is_some());
-        let mut results = results.map(|(made, spelled)| {
-            let made = made.map(|made| div().pt(S).child(made));
-            super::v_flex().w_full().children(made).children(spelled)
-        });
-        if self.height == Height::Fill
-            && let Some(lines) = results.take()
-        {
+        let mut results = None;
+        if !self.separate_results {
+            let lines = NoteHandle(state.clone()).result_lines(&self.id, window, cx);
+            if let (made, spelled) = lines
+                && (made.is_some() || spelled.is_some())
+            {
+                let made = made.map(|made| div().pt(S).child(made));
+                results = Some(super::v_flex().w_full().children(made).children(spelled));
+            }
+        }
+        if fill && let Some(lines) = results.take() {
             let lines = super::scroll_column(self.part("results"), lines).fit();
             let below = super::v_flex().max_h(gpui::relative(0.4)).min_h_0();
             column = super::v_flex()
@@ -779,29 +718,20 @@ impl RenderOnce for NoteEditor {
         }
         let editor = state.read(cx);
         let marked = focused || self.typed_here || editor.holds_drop();
-        let context = if editor.picker.is_open() {
+        let context = if editor.picker.open.is_some() {
             "NoteEditor LinkPicker"
         } else if editor.escape_armed {
             "NoteEditor NoteEscaped"
         } else {
             NOTE_EDITOR
         };
-        let line = Type::Prose.line_px();
         let frame = if in_page {
             page_frame(marked && !self.marked_by_caller)
         } else {
-            field::frame(marked, line, self.height == Height::Fill)
+            field::frame(marked, line, fill)
                 .px(frame_inset() - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         };
-        let frame = frame
-            .key_context(context)
-            .track_focus(&focus.tab_stop(at_rest))
-            .items_start()
-            .w_full()
-            .ty(Type::Prose)
-            .text_color(colors().text)
-            .child(column);
         let frame = match self.height {
             Height::Content => frame,
             Height::Fill => frame.h_full(),
@@ -811,20 +741,26 @@ impl RenderOnce for NoteEditor {
         let (search, replace) = (find.clone(), find.clone());
         let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
         let frame = frame
+            .key_context(context)
+            .track_focus(&focus.tab_stop(at_rest))
+            .items_start()
+            .w_full()
+            .ty(Type::Prose)
+            .text_color(colors().text)
+            .child(column)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 let free = !window.default_prevented();
                 if free && padding.read(cx).in_open_area(event.position, cx) {
-                    on(&padding, |state, event: &MouseDownEvent, window, cx| {
-                        state.pointer_down(Press::At, event, window, cx);
-                    })(event, window, cx);
+                    edit(&padding, window, cx, |ed| ed.pointer_down(Press::At, event));
                     claim_press(window, cx);
                 }
             })
             .capture_any_mouse_down(move |event, window, cx| {
-                let menu = |state: &mut NoteState, cx: &mut Context<NoteState>| {
-                    state.context_menu(Some(event.position), window, cx)
-                };
-                if event.button == MouseButton::Right && right.update(cx, menu) {
+                if event.button == MouseButton::Right
+                    && edit(&right, window, cx, |ed| {
+                        ed.context_menu(Some(event.position))
+                    })
+                {
                     claim_press(window, cx);
                     cx.stop_propagation();
                 }
@@ -836,20 +772,18 @@ impl RenderOnce for NoteEditor {
                 replace.in_editor(&editing, true, window, cx);
             });
         let short = matches!(self.height, Height::Rows(_));
-        let frame = keys::keys(frame, &state)
+        let mut frame = keys::keys(frame, &state)
             .children(link_layer::layer(&state, &self.id, short, window, cx));
-        let frame = match self.search_bar {
-            SearchBar::External => frame,
-            _ => self.with_search(frame, &find, scroll.bounds().size.width),
-        };
+        if let Some(stacks) = self.search_bar {
+            let narrow = scroll.bounds().size.width < PANEL_MIN_WIDTH;
+            frame = self.with_search(frame, &find, stacks && narrow);
+        }
         let frame = target(frame, self.name.clone().unwrap_or_default());
-        let frame = target(frame, element_name(&self.id));
+        let frame = target(frame, element_name(&self.id)).into_any_element();
+        let column = super::v_flex().w_full();
         match results {
-            None => frame.into_any_element(),
-            Some(lines) => {
-                let column = super::v_flex().w_full();
-                column.child(frame).child(lines).into_any_element()
-            }
+            None => frame,
+            Some(lines) => column.child(frame).child(lines).into_any_element(),
         }
     }
 }
@@ -876,114 +810,93 @@ pub enum NoteKeyAct {
     Typed,
 }
 
+use Chord::{Ctrl, CtrlAltArrows, CtrlShift, Plain, Shift};
+use NoteKeyAct as Act;
+
 const NOTE_EDITOR: &str = "NoteEditor";
 const LINK_PICKER: &str = "LinkPicker";
 
-const fn key(
-    action: NoteKeyAct,
-    chords: &'static [Chord],
-    words: &'static str,
-) -> KeyRow<NoteKeyAct> {
-    KeyRow {
-        action,
-        chords,
-        words,
-    }
-}
-
 const FOLD_KEYS: &[Chord] = &[
-    Chord::CtrlShift("["),
+    CtrlShift("["),
     #[cfg(target_os = "linux")]
-    Chord::Ctrl("{"),
+    Ctrl("{"),
 ];
 const OPEN_KEYS: &[Chord] = &[
-    Chord::CtrlShift("]"),
+    CtrlShift("]"),
     #[cfg(target_os = "linux")]
-    Chord::Ctrl("}"),
+    Ctrl("}"),
 ];
 
 pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
-    key(NoteKeyAct::Bold, &[Chord::Ctrl("b")], "Toggle bold"),
-    key(NoteKeyAct::Italic, &[Chord::Ctrl("i")], "Toggle italic"),
-    key(
-        NoteKeyAct::Link,
-        &[Chord::Ctrl("k")],
-        "Link selected words or change the link at the caret",
+    KeyRow::new(Act::Bold, &[Ctrl("b")], "Toggle bold"),
+    KeyRow::new(Act::Italic, &[Ctrl("i")], "Toggle italic"),
+    KeyRow::new(
+        Act::Link,
+        &[Ctrl("k")],
+        "Link words or change the link at the caret",
     ),
-    key(
-        NoteKeyAct::Follow,
-        &[Chord::Ctrl("enter")],
+    KeyRow::new(
+        Act::Follow,
+        &[Ctrl("enter")],
         "Follow the link at the caret",
     ),
-    key(
-        NoteKeyAct::Source,
-        &[Chord::Ctrl("e")],
-        "Switch between Source and Formatted throughout this editor",
+    KeyRow::new(
+        Act::Source,
+        &[Ctrl("e")],
+        "Switch between Source and Formatted",
     ),
-    key(
-        NoteKeyAct::Insert,
-        &[Chord::CtrlAltArrows],
-        "Insert a table row or column in that direction",
+    KeyRow::new(
+        Act::Insert,
+        &[CtrlAltArrows],
+        "Insert a table row or column there",
     ),
-    key(
-        NoteKeyAct::TableMenu,
-        &[Chord::Shift("f10")],
-        "Format a selection, edit a link label, check spelling or open the cell menu",
+    KeyRow::new(
+        Act::TableMenu,
+        &[Shift("f10")],
+        "Open the menu of the words or the cell",
     ),
-    key(
-        NoteKeyAct::Fold,
+    KeyRow::new(
+        Act::Fold,
         FOLD_KEYS,
         "Fold the section the caret is in under its heading",
     ),
-    key(
-        NoteKeyAct::Open,
+    KeyRow::new(
+        Act::Open,
         OPEN_KEYS,
         "Open the folded section of the heading at the caret",
     ),
-    key(
-        NoteKeyAct::Nest,
-        &[Chord::Plain("tab"), Chord::Ctrl("]")],
+    KeyRow::new(
+        Act::Nest,
+        &[Plain("tab"), Ctrl("]")],
         "Move a list item one level in",
     ),
-    key(
-        NoteKeyAct::Unnest,
-        &[Chord::Shift("tab"), Chord::Ctrl("[")],
+    KeyRow::new(
+        Act::Unnest,
+        &[Shift("tab"), Ctrl("[")],
         "Move a list item one level out",
     ),
-    key(
-        NoteKeyAct::Typed,
-        &[Chord::Plain("escape")],
-        "Clear the selection. Press Tab next to leave the note",
+    KeyRow::new(
+        Act::Typed,
+        &[Plain("escape")],
+        "End the selection. Tab then leaves the note",
     ),
-    key(
-        NoteKeyAct::Typed,
-        &[Chord::Plain("/")],
-        "Link a note, generate an NPC or insert an image or table",
+    KeyRow::new(
+        Act::Typed,
+        &[Plain("/")],
+        "Add a link, a new note, an NPC, an image or a table",
     ),
-    key(
-        NoteKeyAct::Typed,
-        &[Chord::Plain("[[")],
-        "Find a note to link",
-    ),
-    key(
-        NoteKeyAct::Typed,
-        &[Chord::CtrlShift("v")],
-        "Paste as plain text",
-    ),
-    key(
-        NoteKeyAct::Typed,
-        &[Chord::CtrlShift("z")],
-        "Redo the last edit",
-    ),
+    KeyRow::new(Act::Typed, &[Plain("[[")], "Find a note to link"),
+    KeyRow::new(Act::Typed, &[CtrlShift("v")], "Paste as plain text"),
+    KeyRow::new(Act::Typed, &[CtrlShift("z")], "Redo the last edit"),
 ];
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     let act = |key| {
         let action: Box<dyn Action> = match key {
-            NoteKeyAct::Source => Box::new(ToggleNoteSource),
-            NoteKeyAct::TableMenu => Box::new(TableMenu),
-            NoteKeyAct::Fold => Box::new(FoldSection),
-            NoteKeyAct::Open => Box::new(OpenSection),
+            Act::Source => Box::new(ToggleNoteSource),
+            Act::TableMenu => Box::new(TableMenu),
+            Act::Fold => Box::new(FoldSection),
+            Act::Open => Box::new(OpenSection),
             _ => return Vec::new(),
         };
         vec![(action, Some(NOTE_EDITOR))]

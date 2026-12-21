@@ -1,5 +1,6 @@
 //! What a page does to a note editor from outside, in bytes of the whole note.
-use super::state::{NoteState, Reveal, target};
+use super::link_source::NamePlace;
+use super::state::{Ed, NoteState, Reveal, edit, host, target};
 use super::{NoteHandle, NoteRead};
 use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
@@ -27,12 +28,9 @@ impl NoteHandle {
         Self(cx.new(|cx| NoteState::new(placeholder, model, window, cx)))
     }
 
-    /// Changes the model for the page: its edits go to the draft at the end of the event.
+    /// Changes the model for the page.
     fn program(&self, window: &mut Window, cx: &mut App, act: impl FnOnce(&mut NoteModel)) {
-        self.0.update(cx, |state, cx| {
-            state.program(window, cx, act);
-            state.defer_flush(window, cx);
-        });
+        host(&self.0, window, cx, |ed| ed.program(act));
     }
 
     pub fn read(&self, cx: &App) -> NoteRead {
@@ -78,18 +76,13 @@ impl NoteHandle {
         cx: &mut App,
     ) -> bool {
         self.focus(window, cx);
-        self.0.update(cx, |state, cx| {
-            if state.composing(window, cx) {
-                return false;
-            }
-            state.dm(window, cx, |_, _, _| ());
-            state.story_title(words, task, cx)
+        edit(&self.0, window, cx, |ed| {
+            ed.resume_name(words, NamePlace::Storyline(task))
         })
     }
 
     pub(crate) fn change_link(&self, at: usize, window: &mut Window, cx: &mut App) -> bool {
-        self.0
-            .update(cx, |state, cx| state.change_link(at, window, cx))
+        edit(&self.0, window, cx, |ed| ed.change_link(at))
     }
 
     pub(crate) fn insert_link(
@@ -98,18 +91,13 @@ impl NoteHandle {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
-        self.0
-            .update(cx, |state, cx| state.insert_link(key, window, cx))
+        edit(&self.0, window, cx, |ed| ed.insert_link(key))
     }
 
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus(window, cx);
-        self.0.update(cx, |state, cx| {
-            if state.composing(window, cx) {
-                return false;
-            }
-            state.dm(window, cx, |_, _, _| ());
-            state.links_selection(true, cx)
+        edit(&self.0, window, cx, |ed| {
+            !ed.composing() && ed.links_selection(true)
         })
     }
 
@@ -123,12 +111,11 @@ impl NoteHandle {
     }
 
     pub fn toggle_source(&self, window: &mut Window, cx: &mut App) {
-        self.0
-            .update(cx, |state, cx| state.toggle_source(window, cx));
+        host(&self.0, window, cx, |ed| ed.toggle_source());
     }
 
     pub fn is_source(&self, cx: &App) -> bool {
-        self.0.read(cx).is_source()
+        self.0.read(cx).model.is_source()
     }
 
     pub fn set_caret(&self, at: usize, window: &mut Window, cx: &mut App) {
@@ -136,8 +123,10 @@ impl NoteHandle {
     }
 
     pub(crate) fn jump_to(&self, at: usize, window: &mut Window, cx: &mut App) {
-        self.program(window, cx, |model| model.jump_to(at));
-        self.0.update(cx, |state, cx| state.reveal_caret(cx));
+        host(&self.0, window, cx, |ed| {
+            ed.program(|model| model.jump_to(at));
+            ed.reveal_caret();
+        });
     }
 
     /// Jumps to a passage, puts it at the top and marks it for a moment.
@@ -166,8 +155,10 @@ impl NoteHandle {
     }
 
     pub fn open_line(&self, line: FreshLine, window: &mut Window, cx: &mut App) {
-        self.program(window, cx, |model| model.open_line(line));
-        self.0.update(cx, |state, cx| state.reveal_caret(cx));
+        host(&self.0, window, cx, |ed| {
+            ed.program(|model| model.open_line(line));
+            ed.reveal_caret();
+        });
     }
 
     /// The edit that puts words at the caret, for the page to give to its draft.
@@ -178,11 +169,11 @@ impl NoteHandle {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Edit> {
-        self.0.update(cx, |state, cx| {
-            if state.read().revision? != revision {
+        host(&self.0, window, cx, |ed| {
+            if ed.read().revision? != revision {
                 return None;
             }
-            state.program(window, cx, |model| {
+            ed.program(|model| {
                 let selection = model.selection()?;
                 if !selection.range().is_empty() {
                     model.set_selection(model.caret(selection.head.get()));
@@ -209,7 +200,7 @@ impl NoteHandle {
     }
 
     pub fn follow(&self, now: &Snapshot, window: &mut Window, cx: &mut App) {
-        self.0.update(cx, |state, cx| state.follow(now, window, cx));
+        host(&self.0, window, cx, |ed| ed.follow(now));
     }
 
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<Bounds<Pixels>> {
@@ -240,13 +231,14 @@ impl NoteHandle {
     }
 
     pub fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
-        self.0.update(cx, |state, cx| state.composing(window, cx))
+        host(&self.0, window, cx, |ed| ed.composing())
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.program(window, cx, NoteModel::open);
-        self.0
-            .update(cx, |state, cx| state.keyboard_to_note(window, cx));
+        host(&self.0, window, cx, |ed| {
+            ed.program(NoteModel::open);
+            ed.keyboard_to_note();
+        });
     }
 
     pub fn input_handler(&self, cx: &App) -> gpui::ElementInputHandler<TextareaState> {
@@ -266,18 +258,11 @@ impl NoteHandle {
         let note = self.clone();
         window.defer(cx, move |window, cx| {
             use gpui::InputHandler as _;
-            let now = note.0.update(cx, |state, cx| {
-                state.dm(window, cx, |model, _, _| target(model))
-            });
-            if now != kept {
+            if edit(&note.0, window, cx, |ed| ed.dm(|model| target(model))) != kept {
                 return;
             }
             note.focus(window, cx);
-            let took = note.0.update(cx, |state, cx| {
-                state.input(window, cx, |state, window, cx| {
-                    state.paste(&mut item, window, cx)
-                })
-            });
+            let took = edit(&note.0, window, cx, |ed| ed.paste(&mut item));
             if !took && let Some(words) = item.and_then(|item| item.text()) {
                 let words = splat_content_ui::note_editor::normalise_line_endings(&words);
                 note.input_handler(cx)
@@ -298,12 +283,13 @@ impl NoteHandle {
     }
 
     pub(crate) fn link_rows(&self, cx: &mut App) -> Option<usize> {
-        let list = self.0.read(cx).picker.list()?;
+        let list = self.0.read(cx).picker.open.as_ref()?.list.clone()?;
         Some(list.count(cx))
     }
 
     pub(crate) fn link_press_active(&self, window: &mut Window, cx: &mut App) {
-        if let Some(list) = self.0.read(cx).picker.list() {
+        let open = self.0.read(cx).picker.open.clone();
+        if let Some(list) = open.and_then(|open| open.list) {
             let enter = gpui::Keystroke::parse("enter").expect("a key");
             list.key(&enter, window, cx);
         }

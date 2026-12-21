@@ -1,14 +1,14 @@
 //! The keys of a note. A key at the edge of the open block opens the next block before the text
 //! area acts on it. Up and Down keep their column over the whole note.
 use super::field;
-use super::state::{NoteState, Reveal, target};
-use super::{NoteHandle, NoteKeyAct, links};
+use super::state::{Ed, Goal, NoteState, edit};
+use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::{KeyReader, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong, paste_plain};
 use crate::gui::kit::{find, key_table, menu, rich_paste};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{
-    Action, App, ClipboardItem, Context, Div, Entity, InteractiveElement as _, Window, point, px,
+    Action, App, ClipboardItem, Div, Entity, InteractiveElement as _, Pixels, Window, point, px,
 };
 use gpui_component::input as library;
 use splat_content_ui::note_editor::history::Edit;
@@ -18,24 +18,12 @@ use splat_content_ui::note_editor::{
     BlockKind, CopiedNote, NoteByte, NoteModel, NotePaste, Selection, Stamped, Toward, slice,
 };
 use std::ops::Range;
-use std::rc::Rc;
-
-pub(super) const TABLE_CHANGED: &str = "The table changed. Choose the row or column again.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reach {
     Letter,
     Word,
     Line,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Whole {
-    All,
-    Start,
-    End,
-    SelectToStart,
-    SelectToEnd,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,7 +36,9 @@ pub(super) enum Key {
     LineStart,
     Vertical(Toward, bool),
     Step(bool),
-    Whole(Whole),
+    All,
+    /// To the note's start or end, with or without a selection.
+    Whole(Toward, bool),
     Page(Toward),
     Swallow,
     FollowLink,
@@ -61,89 +51,91 @@ pub(super) enum Key {
     Tab(bool),
 }
 
-impl NoteState {
+/// Where Up or Down goes: the byte, the column to keep, and the table cell to open there.
+type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
+
+impl Ed<'_, '_> {
     /// `true`: the text area does not act on the key too.
-    pub(super) fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.end_hold(window, cx);
+    pub(super) fn key(&mut self, key: Key) -> bool {
+        self.end_hold();
         self.last_click = None;
         self.hint = None;
         let escaped = std::mem::take(&mut self.escape_armed);
         let goal = self.goal.take();
         let key = match key {
-            Key::Markdown(MarkdownKey::Enter) if self.composing(window, cx) => Key::Native,
-            Key::Markdown(_) if self.composing(window, cx) => return true,
+            Key::Markdown(MarkdownKey::Enter) if self.composing() => Key::Native,
+            Key::Markdown(_) if self.composing() => return true,
             key => key,
         };
         let cell = self.model.active_cell();
         match key {
             Key::Menu => {
-                if self.context_menu(None, window, cx) {
+                if self.context_menu(None) {
                     return true;
                 }
                 let Some(cell) = cell else { return false };
-                let owner = (cx.entity_id(), self.model.revision());
-                menu::open_popup(table::menu_id(owner, cell), window, cx);
+                let owner = (self.cx.entity_id(), self.model.revision());
+                menu::open_popup(table::menu_id(owner, cell), self.window, self.cx);
                 true
             }
             Key::Table(how) => {
                 let Some(cell) = cell else { return false };
-                let drawn = self.model.stamp(());
-                self.table_action(drawn, cell, table::Action::Insert(how), window, cx);
+                self.table_action(self.model.stamp(()), cell, table::Action::Insert(how));
                 true
             }
             Key::FollowLink => {
-                self.follow_link_at_caret(window, cx);
+                self.follow_link_at_caret();
                 true
             }
             Key::Fold(fold) => {
-                self.dm(window, cx, |_, _, _| ());
-                self.fold_key(fold, window, cx);
+                self.settle();
+                self.fold_key(fold);
                 true
             }
             Key::Native => {
-                self.dm(window, cx, |model, _, _| model.cancel_style());
+                self.dm(NoteModel::cancel_style);
                 false
             }
-            Key::Edge(toward, reach, selected) => self.dm(window, cx, |model, _, _| {
-                edge(model, toward, reach, selected)
-            }),
+            Key::Edge(toward, reach, selected) => {
+                self.dm(|model| edge(model, toward, reach, selected))
+            }
             Key::LineStart => {
-                self.dm(window, cx, |model, _, _| model.widen_by_mark());
+                self.dm(NoteModel::widen_by_mark);
                 false
             }
-            Key::Vertical(toward, false) if cell.is_some() => self.dm(window, cx, |model, _, _| {
-                model.move_cell(Move::Vertical(toward))
-            }),
-            Key::Vertical(toward, shift) => self.vertical(toward, shift, goal, window, cx),
+            Key::Vertical(toward, false) if cell.is_some() => {
+                self.dm(|model| model.move_cell(Move::Vertical(toward)))
+            }
+            Key::Vertical(toward, shift) => self.vertical(toward, shift, goal),
             Key::Step(back) => {
-                self.dm(window, cx, |model, _, _| model.cancel_style());
+                self.dm(NoteModel::cancel_style);
                 let step = self.on_step.clone();
-                if let Some(now) = step.and_then(|step| step(back, window, cx)) {
+                if let Some(now) = step.and_then(|step| step(back, self.window, self.cx)) {
                     self.asked = Some(now.revision);
-                    self.follow(&now, window, cx);
+                    self.follow(&now);
                 }
                 true
             }
-            Key::Whole(to) => {
-                self.dm(window, cx, |model, _, _| {
-                    let len = model.source().len();
-                    let selection = model.selection();
-                    let anchor = selection.map_or(0, |selection| selection.anchor.get());
-                    let reversed = selection.is_some_and(Selection::reversed);
-                    let selection = match to {
-                        Whole::All => model.select(0..len, reversed),
-                        Whole::Start => return model.move_to_edge(Toward::Start),
-                        Whole::End => return model.move_to_edge(Toward::End),
-                        Whole::SelectToStart => model.select(0..anchor, true),
-                        Whole::SelectToEnd => model.select(anchor..len, false),
-                    };
-                    model.set_selection(selection);
+            Key::Whole(toward, false) => {
+                self.dm(|model| model.move_to_edge(toward));
+                self.reveal_caret();
+                true
+            }
+            Key::All | Key::Whole(..) => {
+                self.dm(|model| {
+                    let (now, len) = (model.selection(), model.source().len());
+                    let anchor = now.map_or(0, |now| now.anchor.get());
+                    model.set_selection(match key {
+                        Key::Whole(Toward::Start, _) => model.select(0..anchor, true),
+                        Key::Whole(..) => model.select(anchor..len, false),
+                        _ => model.select(0..len, now.is_some_and(Selection::reversed)),
+                    });
                 });
-                self.reveal_caret(cx);
+                self.reveal_caret();
                 true
             }
             Key::Page(toward) => {
-                self.dm(window, cx, |_, _, _| ());
+                self.settle();
                 let line = Type::Prose.line_px();
                 let step = (self.scroll.bounds().size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
@@ -153,12 +145,12 @@ impl NoteState {
                     at.y - step
                 };
                 self.scroll.set_offset(point(at.x, y.clamp(lowest, px(0.))));
-                cx.notify();
+                self.cx.notify();
                 true
             }
             Key::Swallow => true,
             Key::Copy => {
-                self.dm(window, cx, |_, _, _| ());
+                self.settle();
                 let hidden = self.drag_folds().into_iter().flat_map(|sections| {
                     let bodies = sections.iter().map(|(_, body)| body.clone());
                     bodies.collect::<Vec<_>>()
@@ -166,139 +158,112 @@ impl NoteState {
                 let Some((text, metadata)) = self.model.copy_with_metadata(hidden) else {
                     return false;
                 };
-                cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(text, metadata));
+                let item = ClipboardItem::new_string_with_metadata(text, metadata);
+                self.cx.write_to_clipboard(item);
                 true
             }
             Key::Cut => {
-                self.dm(window, cx, |_, _, _| ());
+                self.settle();
                 let Some(markdown) = self.model.cut_markdown() else {
                     return false;
                 };
-                cx.write_to_clipboard(ClipboardItem::new_string(markdown));
-                self.paste_words("", window, cx)
+                self.cx
+                    .write_to_clipboard(ClipboardItem::new_string(markdown));
+                self.paste_words("")
             }
-            Key::Paste => self.paste(&mut cx.read_from_clipboard(), window, cx),
+            Key::Paste => {
+                let mut item = self.cx.read_from_clipboard();
+                self.paste(&mut item)
+            }
             Key::PastePlain => {
-                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                let text = self.cx.read_from_clipboard().and_then(|item| item.text());
                 if let Some(text) = text
-                    && !self.offer_cell_paste(&text, window, cx)
+                    && !self.offer_cell_paste(&text)
                 {
-                    self.dm(window, cx, |_, _, _| ());
-                    paste_plain(&self.input, &text, window, cx);
+                    self.settle();
+                    paste_plain(&self.s.input, &text, self.window, self.cx);
                 }
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
-                self.dm(window, cx, |model, _, _| model.move_cell(Move::Enter))
+                self.dm(|model| model.move_cell(Move::Enter))
             }
-            Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
-            Key::Tab(_) if escaped || self.picker.is_open() => false,
-            Key::Tab(back) if cell.is_some() => {
-                self.dm(window, cx, |model, _, _| model.move_cell(Move::Tab(back)))
-            }
+            Key::Markdown(key) => self.markdown_key(key) || key != MarkdownKey::Enter,
+            Key::Tab(_) if escaped || self.picker.open.is_some() => false,
+            Key::Tab(back) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(back))),
             Key::Tab(back) => {
-                let key = if back {
-                    MarkdownKey::Unnest
-                } else {
-                    MarkdownKey::Nest
-                };
-                let item = self.dm(window, cx, |model, _, _| model.in_list_item());
-                if item {
-                    self.markdown_key(key, window, cx);
+                let item = self.dm(|model| model.in_list_item());
+                if item && back {
+                    self.markdown_key(MarkdownKey::Unnest);
+                } else if item {
+                    self.markdown_key(MarkdownKey::Nest);
                 }
                 item
             }
         }
     }
 
-    fn markdown_key(
-        &mut self,
-        key: MarkdownKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let reader = KeyReader::of(cx);
+    fn markdown_key(&mut self, key: MarkdownKey) -> bool {
+        let reader = KeyReader::of(self.cx);
         let (from, managed) = (self.links.from.clone(), self.managed);
         let before = self.model.pending_style();
-        let edit = self.dm(window, cx, |model, _, _| {
+        let edit = self.dm(|model| {
             model.markdown_key(key, |words, proposal| {
                 reader.accepts(words, proposal, from.as_ref(), managed)
             })
         });
         if matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
             if edit.is_none() && before == self.model.pending_style() {
-                self.say_at_caret(super::spelling::NO_STYLE, cx);
+                self.say_at_caret(super::spelling::NO_STYLE);
             }
-            cx.notify();
+            self.cx.notify();
         }
         self.edited(edit)
     }
 
     /// `false`: the text area pastes the words.
-    pub(super) fn paste(
-        &mut self,
-        clipboard: &mut Option<ClipboardItem>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn paste(&mut self, clipboard: &mut Option<ClipboardItem>) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         let copied = clipboard.as_ref().and_then(|item| item.metadata());
         if let Some(copied) = copied.and_then(|data| CopiedNote::read(text.as_deref(), data)) {
-            return match self.dm(window, cx, |model, _, _| copied.paste(model)) {
+            return match self.dm(|model| copied.paste(model)) {
                 NotePaste::Link(edit) => self.edited(Some(edit)),
-                NotePaste::Words(words) => {
-                    self.offer_cell_paste(words, window, cx) || self.paste_words(words, window, cx)
-                }
+                NotePaste::Words(words) => self.offer_cell_paste(words) || self.paste_words(words),
             };
         }
         if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
-            self.attach(images, window, cx);
+            self.settle();
+            self.attach_at(self.model.insert_place(), images);
             return true;
         }
-        if let Some(text) = text.as_deref() {
-            let reader = KeyReader::of(cx);
-            let (from, managed) = (self.links.from.clone(), self.managed);
-            let link = self.dm(window, cx, |model, _, _| {
-                model.paste_link(text, |words, proposal| {
-                    reader.accepts_link(words, proposal, from.as_ref(), managed)
-                })
-            });
-            if self.edited(link) {
-                return true;
-            }
+        let reader = KeyReader::of(self.cx);
+        let (from, managed) = (self.links.from.clone(), self.managed);
+        let link = self.dm(|model| {
+            model.paste_link(text.as_deref()?, |words, proposal| {
+                reader.accepts_link(words, proposal, from.as_ref(), managed)
+            })
+        });
+        if self.edited(link) {
+            return true;
         }
         if let Some(words) = rich_paste::markdown(clipboard.as_ref()) {
-            self.dm(window, cx, |_, _, _| ());
-            return self.offer_cell_paste(&words, window, cx)
-                || self.paste_words(&words, window, cx);
+            return self.offer_cell_paste(&words) || self.paste_words(&words);
         }
-        if text.is_some_and(|words| self.offer_cell_paste(&words, window, cx)) {
-            return true;
-        }
-        self.dm(window, cx, |_, _, _| ());
-        false
+        text.is_some_and(|words| self.offer_cell_paste(&words))
     }
 
-    pub(super) fn table_action(
-        &mut self,
-        drawn: Stamped<()>,
-        cell: Cell,
-        action: table::Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn table_action(&mut self, drawn: Stamped<()>, cell: Cell, action: table::Action) {
         use table::Action::{Delete, Fallback, Insert, Source};
         if matches!(action, Fallback) {
             if self.model.read(&drawn).is_some() && self.model.active_cell() == Some(cell) {
-                self.program(window, cx, NoteModel::table_source);
+                self.program(NoteModel::table_source);
             }
             return;
         }
-        let (mut stale, mut blocked) = (false, None);
-        let edit = self.dm(window, cx, |model, _, _| {
-            stale = model.read(&drawn).is_none();
-            match action {
-                _ if stale => None,
+        let mut blocked = None;
+        let edit = self.dm(|model| {
+            model.read(&drawn)?;
+            Some(match action {
                 Insert(how) => model.insert_cell(cell, how).or_else(|| {
                     blocked = how.blocked(cell, model.table_at(cell.table)?.rectangular());
                     None
@@ -311,36 +276,37 @@ impl NoteState {
                     model.table_source();
                     None
                 }
-            }
+            })
         });
         if let Some(reason) = blocked {
-            self.say_at_caret(reason, cx);
+            self.say_at_caret(reason);
         }
-        if stale {
-            self.picker.refused = Some(TABLE_CHANGED.to_owned());
+        let changed = edit.is_none();
+        self.edited(edit.flatten());
+        self.keyboard_to_note();
+        if !self.flush() || changed {
+            let refused = "The table changed. Choose the row or column again.";
+            self.picker.refused = Some(refused.to_owned());
         }
-        self.edited(edit);
-        self.keyboard_to_note(window, cx);
+        self.cx.notify();
     }
 
-    pub(super) fn toggle_task(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_task(&mut self, at: usize) {
         let at = self.model.stamp(self.model.byte(at));
-        let edit = self.dm(window, cx, |model, _, _| {
-            model.toggle_task(model.carry(&at)?)
-        });
+        let edit = self.dm(|model| model.toggle_task(model.carry(&at)?));
         self.edited(edit);
-        cx.defer_in(window, Self::keyboard_to_note);
+        self.keyboard_to_note_soon();
+    }
+
+    fn keyboard_to_note_soon(&mut self) {
+        self.cx.defer_in(self.window, |s, window, cx| {
+            Ed { s, window, cx }.keyboard_to_note();
+        });
     }
 
     /// Selects a range drawn in the note: an embed as source, a link's label as formatted words.
-    pub(super) fn edit_range(
-        &mut self,
-        range: &Stamped<Range<usize>>,
-        source: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let opened = self.dm(window, cx, |model, _, _| {
+    pub(super) fn edit_range(&mut self, range: &Stamped<Range<usize>>, source: bool) {
+        let opened = self.dm(|model| {
             let range = model.read(range)?.clone();
             if source && model.is_source() {
                 return None;
@@ -355,19 +321,13 @@ impl NoteState {
             Some(())
         });
         if opened.is_some() {
-            self.source_changed(window, cx);
-            cx.defer_in(window, Self::keyboard_to_note);
+            self.source_changed();
+            self.keyboard_to_note_soon();
         }
     }
 
-    pub(super) fn edit_match(
-        &mut self,
-        drawn: &Stamped<()>,
-        at: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let moved = self.dm(window, cx, |model, _, _| {
+    pub(super) fn edit_match(&mut self, drawn: &Stamped<()>, at: usize) -> bool {
+        let moved = self.dm(|model| {
             let found = model.read(drawn).is_some() && model.window().holds(at);
             if found {
                 model.jump_to(at);
@@ -375,8 +335,8 @@ impl NoteState {
             found
         });
         if moved {
-            self.keyboard_to_note(window, cx);
-            self.reveal_caret(cx);
+            self.keyboard_to_note();
+            self.reveal_caret();
         }
         moved
     }
@@ -387,10 +347,8 @@ impl NoteState {
         query: &find::Needle,
         ranges: &[Range<usize>],
         with: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
     ) -> find::Replaced {
-        let replaced = self.dm(window, cx, |model, _, _| {
+        let replaced = self.dm(|model| {
             model.read(drawn)?;
             Some(model.replace_matches(ranges, with, |words, range| {
                 query.matches(words, range.clone()).first() == Some(range)
@@ -402,8 +360,8 @@ impl NoteState {
         let (edit, count) = replaced.made.unzip();
         let after = edit.as_ref().and_then(Edit::after);
         self.edited(edit);
-        cx.notify();
-        if !self.flush(window, cx) {
+        self.cx.notify();
+        if !self.flush() {
             return find::Replaced::Changed;
         }
         find::Replaced::Done {
@@ -414,43 +372,33 @@ impl NoteState {
         }
     }
 
-    fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dm(window, cx, |_, _, _| ());
+    fn follow_link_at_caret(&mut self) {
+        self.settle();
         let written = self.picker.just_written(&self.model);
         let at = written.and_then(|end| end.checked_sub(1));
         let caret = self.model.selection().map(|now| now.head.get());
         let Some(at) = at.or(caret) else { return };
-        let Some(target) = self.source_link(at, cx) else {
+        let Some(target) = self.source_link(at, self.cx) else {
             return;
         };
-        if field::missing_link(&target, &self.links, cx) {
-            self.change_link(at, window, cx);
+        if field::missing_link(&target, &self.links, self.cx) {
+            self.change_link(at);
         } else {
-            field::follow_link(target, &self.links.clone(), window, cx);
+            field::follow_link(target, &self.s.links, self.window, self.cx);
         }
     }
 
-    fn vertical(
-        &mut self,
-        toward: Toward,
-        shift: bool,
-        goal: Option<super::state::Goal>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.dm(window, cx, |_, _, _| ());
+    fn vertical(&mut self, toward: Toward, shift: bool, goal: Option<Goal>) -> bool {
+        self.settle();
         let Some(selection) = self.model.selection() else {
             return false;
         };
         let now = self.model.stamp(Some(selection));
         let collapse = !shift && !selection.range().is_empty();
         let goal = goal.filter(|goal| goal.1 == now && !collapse);
-        let goal = goal.map(|goal| goal.0);
-        let to = self
-            .beside_row(toward, shift, goal, cx)
-            .unwrap_or_else(|| (hard_line(&self.model, toward), None, None));
-        let (head, x, cell) = to;
-        self.dm(window, cx, |model, _, _| {
+        let to = self.beside_row(toward, shift, goal.map(|goal| goal.0), self.cx);
+        let (head, x, cell) = to.unwrap_or_else(|| (hard_line(&self.model, toward), None, None));
+        self.dm(|model| {
             if let Some((cell, at)) = cell
                 && model.open_cell(cell, at)
             {
@@ -474,21 +422,17 @@ impl NoteState {
         self.goal = x.filter(|_| cell.is_none()).map(|x| (x, now));
         true
     }
+}
 
-    /// The byte one drawn row up or down, the column to keep, and the table cell to open there.
+impl NoteState {
     /// `None`: this block is not laid out yet.
-    #[allow(clippy::type_complexity)]
     fn beside_row(
         &self,
         toward: Toward,
         shift: bool,
-        goal: Option<gpui::Pixels>,
+        goal: Option<Pixels>,
         cx: &App,
-    ) -> Option<(
-        Option<NoteByte>,
-        Option<gpui::Pixels>,
-        Option<(Cell, usize)>,
-    )> {
+    ) -> Option<Beside> {
         let (model, input) = (&self.model, self.input.read(cx));
         let (seat, view) = (model.seat()?, model.display()?);
         let painted = *model.read(self.painted.as_ref()?)?;
@@ -497,10 +441,9 @@ impl NoteState {
         }
         let up = toward == Toward::Start;
         let head = view.selection.head.get();
-        let drawn = input
-            .prepaint_caret_geometry()
-            .filter(|_| painted.1 == model.selection());
+        let drawn = input.prepaint_caret_geometry();
         let caret = drawn
+            .filter(|_| painted.1 == model.selection())
             .map(|caret| caret.cursor_bounds())
             .or_else(|| input.range_to_bounds(&(head..head)))?;
         let (area, line) = (input.input_bounds(), input.line_height()?);
@@ -524,11 +467,13 @@ impl NoteState {
         };
         let edge = if up { area.top() } else { area.bottom() };
         let row = self.probe.row_beside(edge, !up, seat.range());
+        let away = |stop: &(usize, Pixels)| f32::from((stop.1 - x).abs());
         let stop = row.as_ref().and_then(|row| {
-            let stops = row.stops.iter();
-            stops
-                .filter(|(at, _)| model.byte(*at).get() == *at)
-                .min_by(|a, b| f32::from((a.1 - x).abs()).total_cmp(&(b.1 - x).abs().into()))
+            let stops = row
+                .stops
+                .iter()
+                .filter(|(at, _)| model.byte(*at).get() == *at);
+            stops.min_by(|a, b| away(a).total_cmp(&away(b)))
         });
         let table = !shift && beside.kind == BlockKind::Table;
         let cell = row.as_ref().zip(stop).filter(|_| table);
@@ -536,14 +481,12 @@ impl NoteState {
             let (cell, _) = self.probe.cell(point(*left, (row.top + row.bottom) / 2.))?;
             (cell.table == beside.text.start).then_some((cell, *at))
         });
-        let at = stop.map_or_else(
-            || match (&beside.mark, up) {
-                (_, true) => beside.text.end,
-                (Some(mark), false) => mark.end,
-                (None, false) => beside.text.start,
-            },
-            |stop| stop.0,
-        );
+        let start = beside
+            .mark
+            .as_ref()
+            .map_or(beside.text.start, |mark| mark.end);
+        let near = if up { beside.text.end } else { start };
+        let at = stop.map_or(near, |stop| stop.0);
         Some((Some(model.byte(at)), Some(x), cell))
     }
 }
@@ -608,12 +551,7 @@ fn on_key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: &mut App
     let editor = state.read(cx);
     let owns = editor.owns_keys(window, cx)
         || (key == Key::Menu && editor.probe.context_link(None, window).is_some());
-    let took = owns
-        && (links::key(state, key, window, cx)
-            || state.update(cx, |state, cx| {
-                state.input(window, cx, |state, window, cx| state.key(key, window, cx))
-            }));
-    if took {
+    if owns && (links::key(state, key, window, cx) || edit(state, window, cx, |ed| ed.key(key))) {
         cx.stop_propagation();
     }
 }
@@ -634,33 +572,38 @@ fn tab<A: Action>(frame: Div, state: &Entity<NoteState>, back: bool) -> Div {
     })
 }
 
+/// Escape closes the picker, else ends the selection. Tab then leaves the note.
 fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
     if !state.read(cx).owns_keys(window, cx) {
         return;
     }
-    if links::escape(state, window, cx) {
-        return cx.stop_propagation();
-    }
-    state.update(cx, |state, cx| {
-        if state.composing(window, cx) {
-            return state.dm(window, cx, |_, _, _| ());
+    let closed = edit(state, window, cx, |ed| {
+        if ed.composing() {
+            ed.settle();
+            return false;
         }
-        state.input(window, cx, |state, window, cx| {
-            state.key(Key::Native, window, cx);
-            state.dm(window, cx, |model, _, _| {
-                let selection = model.selection().filter(|now| !now.range().is_empty());
-                if let Some(selection) = selection {
-                    let cell = model.active_cell();
-                    model.set_selection(model.caret(selection.head.get()));
-                    if cell.is_some() {
-                        model.resume_cell();
-                    }
+        if ed.picker.open.is_some() {
+            ed.links_close();
+            return true;
+        }
+        ed.key(Key::Native);
+        ed.dm(|model| {
+            let selection = model.selection().filter(|now| !now.range().is_empty());
+            if let Some(selection) = selection {
+                let cell = model.active_cell();
+                model.set_selection(model.caret(selection.head.get()));
+                if cell.is_some() {
+                    model.resume_cell();
                 }
-            });
+            }
         });
-        state.escape_armed = true;
-        cx.notify();
+        ed.escape_armed = true;
+        ed.cx.notify();
+        false
     });
+    if closed {
+        cx.stop_propagation();
+    }
 }
 
 pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
@@ -671,11 +614,10 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let (escapes, selects, enters) = (state.clone(), state.clone(), state.clone());
     let frame = frame
         .capture_action(move |_: &super::ToggleNoteSource, window, cx| {
-            toggles.update(cx, |state, cx| {
-                let typing = state.owns_keys(window, cx);
-                if typing || !state.picker.is_open() {
-                    state.toggle_source(window, cx);
-                    state.keyboard_to_note(window, cx);
+            edit(&toggles, window, cx, |ed| {
+                if ed.owns_keys(ed.window, ed.cx) || !ed.picker.open.is_some() {
+                    ed.toggle_source();
+                    ed.keyboard_to_note();
                 }
             });
             cx.stop_propagation();
@@ -683,20 +625,14 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         .capture_key_down(move |event, window, cx| {
             let (key, held) = (&event.keystroke.key, &event.keystroke.modifiers);
             let found = key_table::find(super::KEYS, key, *held, held.secondary(cx));
-            if found == Some(NoteKeyAct::Insert)
-                && let Some(how) = table::insertion(key)
-            {
+            if let Some(how) = table::insertion(key).filter(|_| found == Some(NoteKeyAct::Insert)) {
                 on_key(&inserts, Key::Table(how), window, cx);
             }
         })
         .capture_action(move |_: &library::Escape, window, cx| escape(&escapes, window, cx))
         .capture_action(move |_: &crate::gui::ToggleLookup, window, cx| {
-            let took = selects.update(cx, |state, cx| {
-                state.owns_keys(window, cx)
-                    && (state.composing(window, cx) || {
-                        state.dm(window, cx, |_, _, _| ());
-                        state.links_selection(false, cx)
-                    })
+            let took = edit(&selects, window, cx, |ed| {
+                ed.owns_keys(ed.window, ed.cx) && (ed.composing() || ed.links_selection(false))
             });
             if took {
                 cx.stop_propagation();
@@ -748,11 +684,11 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::Outdent>(frame, state, Key::Markdown(MarkdownKey::Unnest));
     let frame = take::<library::Undo>(frame, state, Key::Step(true));
     let frame = take::<library::Redo>(frame, state, Key::Step(false));
-    let frame = take::<library::SelectAll>(frame, state, Key::Whole(Whole::All));
-    let frame = take::<library::MoveToStart>(frame, state, Key::Whole(Whole::Start));
-    let frame = take::<library::MoveToEnd>(frame, state, Key::Whole(Whole::End));
-    let frame = take::<library::SelectToStart>(frame, state, Key::Whole(Whole::SelectToStart));
-    let frame = take::<library::SelectToEnd>(frame, state, Key::Whole(Whole::SelectToEnd));
+    let frame = take::<library::SelectAll>(frame, state, Key::All);
+    let frame = take::<library::MoveToStart>(frame, state, Key::Whole(Start, false));
+    let frame = take::<library::MoveToEnd>(frame, state, Key::Whole(End, false));
+    let frame = take::<library::SelectToStart>(frame, state, Key::Whole(Start, true));
+    let frame = take::<library::SelectToEnd>(frame, state, Key::Whole(End, true));
     let frame = take::<library::MovePageUp>(frame, state, Key::Page(Start));
     let frame = take::<library::MovePageDown>(frame, state, Key::Page(End));
     let frame = take::<gpui_base::input::AddCursorAbove>(frame, state, Key::Swallow);

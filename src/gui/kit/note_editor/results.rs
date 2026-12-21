@@ -1,15 +1,12 @@
 //! The lines under a note: what its links added, with Undo, and an NPC that waits.
 use super::field;
-use super::link_source::{MadeFile, MadeKind, NoteLinks, NpcAction};
+use super::link_source::{MadeFile, MadeKind, NpcAction};
 use super::links::{Links, Written};
-use super::state::NoteState;
+use super::state::{Ed, NoteState, edit};
 use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
-use gpui::{
-    AnyElement, App, Context, ElementId, Entity, IntoElement as _, ParentElement as _, Styled as _,
-    Window,
-};
+use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
 use splat_content_ui::note_editor::history::{LinkEdit, Snapshot};
 
 pub(super) struct Added {
@@ -74,24 +71,22 @@ impl Links {
     }
 }
 
-impl NoteState {
-    fn unmake(&mut self, id: uuid::Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.dm(window, cx, |_, _, _| ());
+impl Ed<'_, '_> {
+    /// Removes an added file, then its link from the note.
+    fn unmake(&mut self, id: uuid::Uuid) {
+        self.settle();
+        self.cx.notify();
         let Some(at) = self.picker.added.iter().position(|added| added.id == id) else {
             return;
         };
-        let Some(links) = self.picker.source.clone() else {
-            return;
-        };
-        cx.notify();
         let mut added = self.picker.added.remove(at);
-        match self.remove_file(&added, &links, cx) {
+        match self.remove_file(&added) {
             Err(UnmakeError::Retry(why)) => added.said = Some(why),
             Err(UnmakeError::Ended(why)) => added.end(why),
             Ok(()) => {
-                let undo = LinkEdit::UndoFile;
-                let taken = added.written.take().and_then(|link| {
-                    self.write_exact(link.range, &link.replaced, undo, window, cx)
+                let link = added.written.take();
+                let taken = link.and_then(|link| {
+                    self.write_exact(link.range, &link.replaced, LinkEdit::UndoFile)
                 });
                 if taken.is_some() {
                     return;
@@ -102,12 +97,7 @@ impl NoteState {
         self.picker.added.insert(at, added);
     }
 
-    fn remove_file(
-        &self,
-        added: &Added,
-        links: &NoteLinks,
-        cx: &mut App,
-    ) -> Result<(), UnmakeError> {
+    fn remove_file(&mut self, added: &Added) -> Result<(), UnmakeError> {
         let model = &self.model;
         let written = added.written.as_ref().filter(|link| {
             self.cache == Some(link.base)
@@ -115,9 +105,11 @@ impl NoteState {
                 && model.can_pick(&link.range)
         });
         let changed = || UnmakeError::Ended(added.words_changed(true));
-        let link = written.ok_or_else(changed)?;
-        links.check_host(link.base, link.link.trim_start(), cx)?;
-        (added.file.unmake)(cx)
+        let (link, links) = written
+            .zip(self.picker.source.as_ref())
+            .ok_or_else(changed)?;
+        links.check_host(link.base, link.link.trim_start(), self.cx)?;
+        (added.file.unmake)(self.cx)
     }
 }
 
@@ -136,11 +128,9 @@ pub(super) fn made_lines(
         kit::Undo::new(&scope, None, button, act)
     };
     let hide = |held: uuid::Uuid| {
-        let hint = "Hide this reminder. Type / to show it again.";
-        close(state, child("npc-hide".into()), "Hide NPC reminder", {
-            move |state| state.picker.hidden_npc = Some(held)
-        })
-        .hint(hint)
+        let hides = move |state: &mut NoteState| state.picker.hidden_npc = Some(held);
+        let hide = close(state, child("npc-hide".into()), "Hide NPC reminder", hides);
+        hide.hint("Hide this reminder. Type / to show it again.")
     };
     let mut lines = Vec::new();
     let discarded = source.discarded_npc();
@@ -149,11 +139,11 @@ pub(super) fn made_lines(
         let name = name.unwrap_or("NPC");
         let undoes = state.clone();
         let act = move |window: &mut Window, cx: &mut App| {
-            undoes.update(cx, |state, cx| {
-                let links = state.picker.source.clone();
+            edit(&undoes, window, cx, |ed| {
+                let links = ed.picker.source.as_ref();
                 let card = links.and_then(|links| links.npc_action(NpcAction::UndoDiscard(held)));
                 if let Some(card) = card {
-                    state.resume_npc(card, window, cx);
+                    ed.resume_npc(card);
                 }
             });
         };
@@ -165,7 +155,7 @@ pub(super) fn made_lines(
                 .into_any_element(),
         );
     }
-    let held = source.held_npc().filter(|_| !picker.is_open());
+    let held = source.held_npc().filter(|_| !picker.open.is_some());
     if let Some(card) = held.filter(|card| picker.hidden_npc != Some(card.id)) {
         let (model, resumes, held) = (&editor.model, state.clone(), card.id);
         let caret = model
@@ -177,7 +167,7 @@ pub(super) fn made_lines(
             .key("/gen then Enter")
             .blocked(fits.is_none().then_some(blocked))
             .on_click(move |_, window, cx| {
-                resumes.update(cx, |state, cx| state.resume_npc(card.clone(), window, cx));
+                edit(&resumes, window, cx, |ed| ed.resume_npc(card.clone()));
             });
         let row = kit::h_flex().gap(S).child(resume).child(hide(held));
         lines.push(row.into_any_element());
@@ -191,13 +181,11 @@ pub(super) fn made_lines(
     }
     let addition = |added: &Added| {
         let (id, state, kind) = (added.id, state.clone(), &added.file.kind);
-        let tone = match &added.said {
-            Some(_) => Tone::Warning,
-            None => Tone::Success,
-        };
-        let words = added.said.clone();
-        let words = words.unwrap_or_else(|| kind.done(&added.file.name));
-        let mut message = Message::new(tone, words).small();
+        let mut message = match &added.said {
+            Some(why) => Message::new(Tone::Warning, why.clone()),
+            None => Message::new(Tone::Success, kind.done(&added.file.name)),
+        }
+        .small();
         let Some(written) = &added.written else {
             if let MadeKind::Image { path, .. } = kind
                 && let Some(url) = path.parent().and_then(crate::design::outcome::file_url)
@@ -225,7 +213,7 @@ pub(super) fn made_lines(
             message = message.action(check);
         }
         let act = move |window: &mut Window, cx: &mut App| {
-            state.update(cx, |state, cx| state.unmake(id, window, cx));
+            edit(&state, window, cx, |ed| ed.unmake(id));
         };
         let label = format!("Undo add “{}”", added.file.name);
         message.action(undo(format!("made-undo-{id}"), label, Box::new(act)))
