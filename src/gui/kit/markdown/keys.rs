@@ -97,8 +97,9 @@ fn accepts(words: &str, proposal: &Proposal) -> bool {
             }
         }
         Declared::Pair => {
-            before.retain(|shown| shown.char != '*');
-            after.retain(|shown| shown.char != '*');
+            let words = |shown: &Shown| shown.char != '*' || shown.kind == Some(TagEnd::Link);
+            before.retain(words);
+            after.retain(words);
         }
         Declared::Nest { .. } => {}
         _ => {
