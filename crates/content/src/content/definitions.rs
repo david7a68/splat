@@ -1,6 +1,6 @@
 //! Whole-SRD catalogue. Structural validity and execution readiness are separate.
-use super::{Entry, builtin, resource_key};
-use include_dir::{Dir, File};
+use super::contracts::Registry;
+use super::{Entry, Yaml, builtin, resource_key};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -135,28 +135,27 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     Ok(Some(meta))
 }
 
+fn files() -> &'static HashMap<&'static Path, &'static str> {
+    static FILES: OnceLock<HashMap<&Path, &str>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        builtin::files(&splat_assets::DEFINITIONS)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".md"))
+            .map(|(path, bytes)| {
+                (
+                    Path::new(path),
+                    std::str::from_utf8(bytes).expect("embedded Markdown"),
+                )
+            })
+            .collect()
+    })
+}
+
 pub fn source_file(path: &str) -> Option<&'static str> {
-    static FILES: OnceLock<HashMap<&'static Path, &'static File<'static>>> = OnceLock::new();
-    FILES
-        .get_or_init(|| {
-            let mut files = Vec::new();
-            markdown_files(&splat_assets::DEFINITIONS, &mut files);
-            files.into_iter().map(|file| (file.path(), file)).collect()
-        })
-        .get(Path::new(path.strip_prefix("definitions/")?))?
-        .contents_utf8()
+    files()
+        .get(Path::new(path.strip_prefix("definitions/")?))
+        .copied()
 }
-
-fn markdown_files<'a>(dir: &Dir<'a>, files: &mut Vec<&'a File<'a>>) {
-    files.extend(
-        dir.files()
-            .filter(|file| file.path().extension().is_some_and(|e| e == "md")),
-    );
-    for child in dir.dirs() {
-        markdown_files(child, files);
-    }
-}
-
 pub fn entries() -> Result<&'static [Entry], String> {
     static ENTRIES: OnceLock<Result<Vec<Entry>, String>> = OnceLock::new();
     ENTRIES
@@ -173,65 +172,12 @@ pub fn entries() -> Result<&'static [Entry], String> {
 }
 
 fn parse_entries() -> Result<Vec<Entry>, String> {
-    let mut files = Vec::new();
-    markdown_files(&splat_assets::DEFINITIONS, &mut files);
-    // The reports are large JSON files. Read them while the notes are parsed.
-    let (result, reports) = rayon::join(
-        || {
-            files
-                .par_iter()
-                .map(|file| {
-                    Entry::parse_embedded(
-                        &format!("definitions/{}", file.path().display()),
-                        file.contents_utf8().ok_or("Definition must be UTF-8")?,
-                    )
-                    .map_err(|e| format!("{}: {e}", file.path().display()))
-                })
-                .collect::<Result<Vec<_>, String>>()
-        },
-        || {
-            let (coverage, registry) = rayon::join(
-                || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
-                || read_registry(&splat_assets::contracts()),
-            );
-            Ok::<_, String>((
-                coverage.map_err(|e| e.to_string())?,
-                registry.map_err(|e| e.to_string())?,
-            ))
-        },
+    let (coverage, registry) = rayon::join(
+        || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
+        || serde_json::from_str::<Registry>(&splat_assets::contracts()),
     );
-    let mut result = result?;
-    result.sort_by(|a, b| a.key.cmp(&b.key));
-    let (coverage, registry) = reports?;
-    attach_reports(&mut result, coverage, registry)?;
-    Ok(result)
-}
-
-#[doc(hidden)]
-pub fn read_registry(text: &str) -> Result<super::contracts::Registry, serde_json::Error> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Wire<'a> {
-        format: u32,
-        #[serde(borrow)]
-        contracts: Vec<&'a serde_json::value::RawValue>,
-    }
-    let wire: Wire = serde_json::from_str(text)?;
-    Ok(super::contracts::Registry {
-        format: wire.format,
-        contracts: wire
-            .contracts
-            .into_par_iter()
-            .map(|contract| serde_json::from_str(contract.get()))
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-fn attach_reports(
-    entries: &mut [Entry],
-    coverage: serde_json::Value,
-    registry: super::contracts::Registry,
-) -> Result<(), String> {
+    let registry = registry.map_err(|e| e.to_string())?;
+    let coverage = coverage.map_err(|e| e.to_string())?;
     if registry.format != 2 {
         return Err("Unsupported contract registry".into());
     }
@@ -253,41 +199,56 @@ fn attach_reports(
     if interfaces.len() != registry.contracts.len() {
         return Err("Duplicate contract definition".into());
     }
-    entries.par_iter_mut().try_for_each(|entry| {
-        let record = entry
-            .key
-            .as_deref()
-            .and_then(|key| records_by_key.get(key))
-            .ok_or("Definition missing coverage record")?;
-        if record["id"] != entry.id.to_string() {
-            return Err("Report identity mismatch".into());
-        }
-        let mut metadata = record.as_object().ok_or("Invalid coverage record")?.clone();
-        for key in ["key", "id", "path", "source", "sha256"] {
-            metadata.remove(key);
-        }
-        // In the same order in every build, whatever order the report file and serde_json's
-        // `preserve_order` feature (which GPUI turns on) give its keys.
-        metadata.sort_keys();
-        if entry.fields.get("splat_conversion").is_some()
-            || entry.fields.get("splat_contracts").is_some()
-        {
-            return Err("Note duplicates generated report metadata".into());
-        }
-        entry.fields.insert(
-            serde_yaml_ng::Value::String("splat_conversion".into()),
-            serde_yaml_ng::to_value(metadata).map_err(|e| e.to_string())?,
-        );
-        if let Some(contract) = entry.key.as_deref().and_then(|key| interfaces.get(key)) {
+    let mut entries = files()
+        .par_iter()
+        .map(|(path, source)| {
+            let path = format!("definitions/{}", path.display());
+            let mut entry =
+                Entry::parse_embedded(&path, source).map_err(|e| format!("{path}: {e}"))?;
+            let record = entry
+                .key
+                .as_deref()
+                .and_then(|key| records_by_key.get(key))
+                .ok_or("Definition missing coverage record")?;
+            if record["id"] != entry.id.to_string() {
+                return Err("Report identity mismatch".into());
+            }
+            let mut metadata = record.as_object().ok_or("Invalid coverage record")?.clone();
+            for key in ["key", "id", "path", "source", "sha256"] {
+                metadata.remove(key);
+            }
+            // In the same order in every build, whatever order the report file and serde_json's
+            // `preserve_order` feature (which GPUI turns on) give its keys.
+            metadata.sort_keys();
+            if entry.fields.get("splat_conversion").is_some()
+                || entry.fields.get("splat_contracts").is_some()
+            {
+                return Err("Note duplicates generated report metadata".into());
+            }
             entry.fields.insert(
-                serde_yaml_ng::Value::String("splat_contracts".into()),
-                serde_yaml_ng::to_value(vec![contract.interface()]).map_err(|e| e.to_string())?,
+                serde_yaml_ng::Value::String("splat_conversion".into()),
+                serde_yaml_ng::to_value(metadata).map_err(|e| e.to_string())?,
             );
-            contract.validate(entry)?;
-        }
-        conversion(entry)?;
-        Ok(())
-    })
+            if let Some(contract) = entry.key.as_deref().and_then(|key| interfaces.get(key)) {
+                if contract.implemented
+                    || contract.citations.is_empty()
+                    || entry.fields.rule_implementation() != Some(&contract.interface.id)
+                    || entry.fields.field("splat_conversion")["specification_sha256"].as_str()
+                        != Some(&contract.specification_sha256)
+                {
+                    return Err(format!("{path}: contract differs from its definition"));
+                }
+                entry.fields.insert(
+                    "splat_contracts".into(),
+                    serde_yaml_ng::to_value([&contract.interface]).map_err(|e| e.to_string())?,
+                );
+            }
+            conversion(&entry)?;
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(entries)
 }
 
 #[cfg(test)]

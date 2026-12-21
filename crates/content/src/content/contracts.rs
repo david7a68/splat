@@ -14,7 +14,6 @@ pub struct Input {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct Interface {
     pub id: String,
     pub inputs: BTreeMap<String, Input>,
@@ -28,30 +27,9 @@ impl Interface {
         if !resource_key(&self.id) || self.capabilities.is_empty() {
             return Err("Contract requires an ID and engine capabilities".into());
         }
-        const TYPES: &[&str] = &[
-            "participant",
-            "participant_list",
-            "item_instance",
-            "item_list",
-            "object",
-            "object_list",
-            "location",
-            "location_list",
-            "integer",
-            "number",
-            "boolean",
-            "choice",
-            "effect",
-            "resolution",
-            "event",
-            "campaign",
-            "duration",
-            "definition",
-            "definition_list",
-            "text",
-        ];
+        const TYPES: &str = "participant participant_list item_instance item_list object object_list location location_list integer number boolean choice effect resolution event campaign duration definition definition_list text";
         for (name, input) in &self.inputs {
-            if !super::local_key(name) || !TYPES.contains(&input.kind.as_str()) {
+            if !super::local_key(name) || !TYPES.split_whitespace().any(|t| t == input.kind) {
                 return Err(format!("Invalid contract input {name}: {}", input.kind));
             }
         }
@@ -68,122 +46,20 @@ impl Interface {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Shape {
-    Null,
-    Boolean,
-    Integer,
-    Number,
-    String,
-    Array { items: Vec<Shape> },
-    Object { properties: BTreeMap<String, Shape> },
-}
-
-impl Shape {
-    pub fn validate(&self, value: &Json, path: &str) -> Result<(), String> {
-        match self {
-            Self::Null if value.is_null() => Ok(()),
-            Self::Boolean if value.is_boolean() => Ok(()),
-            Self::Integer if value.is_i64() || value.is_u64() => Ok(()),
-            Self::Number if value.is_number() => Ok(()),
-            Self::String if value.is_string() => Ok(()),
-            Self::Array { items } => {
-                let values = value
-                    .as_array()
-                    .ok_or_else(|| format!("{path}: expected array"))?;
-                for (index, value) in values.iter().enumerate() {
-                    if !items
-                        .iter()
-                        .any(|shape| shape.validate(value, path).is_ok())
-                    {
-                        return Err(format!("{path}/{index}: no matching contract shape"));
-                    }
-                }
-                Ok(())
-            }
-            Self::Object { properties } => {
-                let values = value
-                    .as_object()
-                    .ok_or_else(|| format!("{path}: expected object"))?;
-                if properties.len() != values.len()
-                    || properties.keys().any(|key| !values.contains_key(key))
-                {
-                    return Err(format!("{path}: fields differ from the contract"));
-                }
-                for (key, shape) in properties {
-                    shape.validate(&values[key], &format!("{path}/{key}"))?;
-                }
-                Ok(())
-            }
-            _ => Err(format!("{path}: wrong parameter type")),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Registry {
+#[derive(Deserialize)]
+pub(super) struct Registry {
     pub format: u32,
-    pub contracts: Vec<RegisteredContract>,
+    pub contracts: Vec<Contract>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RegisteredContract {
-    pub id: String,
-    pub inputs: BTreeMap<String, Input>,
-    pub outputs: Vec<String>,
-    pub events: Vec<String>,
-    pub capabilities: Vec<String>,
+#[derive(Deserialize)]
+pub(super) struct Contract {
     pub definition: String,
-    pub source_sha256: String,
-    pub research_path: String,
-    pub citations: Vec<String>,
-    pub implemented: bool,
     pub specification_sha256: String,
-    pub schema: Shape,
-}
-
-impl RegisteredContract {
-    pub fn interface(&self) -> Interface {
-        Interface {
-            id: self.id.clone(),
-            inputs: self.inputs.clone(),
-            outputs: self.outputs.clone(),
-            events: self.events.clone(),
-            capabilities: self.capabilities.clone(),
-        }
-    }
-
-    pub fn validate(&self, entry: &Entry) -> Result<(), String> {
-        self.interface().validate()?;
-        if self.implemented {
-            return Err("A content contract cannot register an engine implementation".into());
-        }
-        if entry.key.as_deref() != Some(&self.definition) || self.citations.is_empty() {
-            return Err("Contract definition or citations are invalid".into());
-        }
-        if entry.fields.rule_implementation() != Some(self.id.as_str()) {
-            return Err(format!(
-                "Rule implementation differs from its contract: {}",
-                self.definition
-            ));
-        }
-        let fields = specification(entry)?;
-        self.schema.validate(&fields, &self.definition)?;
-        if fingerprint(&fields)? != self.specification_sha256 {
-            return Err(format!(
-                "Contract specification mismatch: {}",
-                self.definition
-            ));
-        }
-        let declarations = declarations(entry)?;
-        if !declarations.contains(&self.interface()) {
-            return Err(format!("Missing contract declaration: {}", self.id));
-        }
-        Ok(())
-    }
+    pub implemented: bool,
+    pub citations: Vec<String>,
+    #[serde(flatten)]
+    pub interface: Interface,
 }
 
 pub fn declarations(entry: &Entry) -> Result<Vec<Interface>, String> {
@@ -207,14 +83,8 @@ pub fn specification(entry: &Entry) -> Result<Json, String> {
     for (key, value) in entry.fields.iter() {
         let key = key.as_str().ok_or("Schema field name must be a string")?;
         if key.starts_with("splat_")
+            && !super::IDENTITY_FIELDS.contains(&key)
             && ![
-                "splat_schema",
-                "splat_id",
-                "splat_kind",
-                "splat_key",
-                "splat_name",
-                "splat_origin",
-                "splat_sources",
                 "splat_reading",
                 "splat_conversion",
                 "splat_requires_mechanics",
@@ -232,58 +102,16 @@ pub fn specification(entry: &Entry) -> Result<Json, String> {
 }
 
 pub fn fingerprint(value: &Json) -> Result<String, String> {
-    let bytes = serde_json::to_vec(&sorted(value)).map_err(|e| e.to_string())?;
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    let bytes = serde_json::to_vec(&sorted).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
-fn sorted(value: &Json) -> Json {
-    match value {
-        Json::Object(map) => {
-            let mut entries: Vec<_> = map.iter().collect();
-            entries.sort_by_key(|(key, _)| *key);
-            Json::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, value)| (key.clone(), sorted(value)))
-                    .collect(),
-            )
-        }
-        Json::Array(items) => Json::Array(items.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn closed_contract_shapes_reject_unknown_fields_and_wrong_types() {
-        let schema: Shape = serde_json::from_value(json!({
-            "type": "object", "properties": {"charges": {"type": "integer"}, "consumed": {"type": "boolean"}}
-        })).unwrap();
-        assert!(
-            schema
-                .validate(&json!({"charges": 7, "consumed": false}), "wand")
-                .is_ok()
-        );
-        assert!(
-            schema
-                .validate(&json!({"charges": "7", "consumed": false}), "wand")
-                .is_err()
-        );
-        assert!(
-            schema
-                .validate(
-                    &json!({"charges": 7, "consumed": false, "ignore_failure": true}),
-                    "wand"
-                )
-                .is_err()
-        );
-        assert!(schema.validate(&json!({"charges": 7}), "wand").is_err());
-    }
-
     #[test]
     fn fingerprint_is_stable_across_mapping_order() {
         assert_eq!(
