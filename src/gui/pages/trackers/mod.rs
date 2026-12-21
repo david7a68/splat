@@ -524,7 +524,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let message = open
             .into_iter()
             .fold(warning(problem.clone()), kit::Message::action);
-        column = column.child(div().pt(XS).child(message));
+        column = column.child(div().pt(S).child(message));
     }
     column.into_any_element()
 }

@@ -222,7 +222,6 @@ impl Trackers {
         if let Some(related) = &shown.related {
             words = format!("{words} With it: {related}");
         }
-        self.deleted.changed(note);
         self.deleted.done(
             format!("{note} {}", shown.entries[0].id),
             words,
