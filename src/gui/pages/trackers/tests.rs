@@ -25,46 +25,49 @@ fn table(heading: &str, key: &str, dice: &str, rows: &[(&str, &str)]) -> String 
 
 /// The vault's Tournament note as the example writes it (with `Fight minute` asking for its
 /// amount), its tables, and the note in play, as the switch in Campaign → Rules and runs saves it.
+pub(crate) fn write_race(campaign: &crate::persistence::Campaign) {
+    let dir = &campaign.path;
+    let start = EXAMPLE.find("````markdown\n").unwrap() + "````markdown\n".len();
+    let end = start + EXAMPLE[start..].find("````").unwrap();
+    let id = splat::character::stable_id("Tournament.md");
+    let note = EXAMPLE[start..end]
+        .replace("<a new UUID>", &id.to_string())
+        .replace(
+            ">     - label: Fight minute\n>       add: 1",
+            ">     - label: Fight minute\n>       add: ask",
+        );
+    fs::write(dir.join("Tournament.md"), note).unwrap();
+    let rival = [
+        ("1", "Loses its way in the Kitchens."),
+        ("2–5", "Moves one room on."),
+        ("6", "Takes a seal and wounds a rival."),
+    ];
+    let wander = [
+        ("1-6", "Nothing comes."),
+        ("7-8", "Two Sand Wraiths at the next door."),
+    ];
+    let tables = [
+        table("Rival Track", "rival_track", "1d6", &rival),
+        table("Wandering, 0:00 to 0:39", "wander_early", "1d8", &wander),
+        table("Wandering, 0:40 to 1:19", "wander_middle", "1d8", &wander),
+        table("Wandering, 1:20 and later", "wander_late", "1d8", &wander),
+        table("Gifts", "gifts", "1d6", &[("1-6", "A healing potion.")]),
+    ];
+    fs::write(
+        dir.join("Undercroft Tables.md"),
+        format!("# Undercroft Tables\n\n{}", tables.concat()),
+    )
+    .unwrap();
+    let catalogue = crate::content_workspace::Catalogue::load(&[], Some(campaign)).unwrap();
+    let mut options = crate::encounter_settings::Options::load(campaign, &catalogue).unwrap();
+    options.rules.in_play.push(id);
+    let document = crate::content_workspace::CampaignDocument::load(campaign).unwrap();
+    options.save(campaign, &document.text).unwrap();
+}
+
 pub(crate) fn race_in_play(shell: &mut Shell) {
     shell.update_app(|app| {
-        let campaign = app.campaigns.active_campaign().expect("a campaign");
-        let dir = campaign.path.clone();
-        let start = EXAMPLE.find("````markdown\n").unwrap() + "````markdown\n".len();
-        let end = start + EXAMPLE[start..].find("````").unwrap();
-        let id = splat::character::stable_id("Tournament.md");
-        let note = EXAMPLE[start..end]
-            .replace("<a new UUID>", &id.to_string())
-            .replace(
-                ">     - label: Fight minute\n>       add: 1",
-                ">     - label: Fight minute\n>       add: ask",
-            );
-        fs::write(dir.join("Tournament.md"), note).unwrap();
-        let rival = [
-            ("1", "Loses its way in the Kitchens."),
-            ("2–5", "Moves one room on."),
-            ("6", "Takes a seal and wounds a rival."),
-        ];
-        let wander = [
-            ("1-6", "Nothing comes."),
-            ("7-8", "Two Sand Wraiths at the next door."),
-        ];
-        let tables = [
-            table("Rival Track", "rival_track", "1d6", &rival),
-            table("Wandering, 0:00 to 0:39", "wander_early", "1d8", &wander),
-            table("Wandering, 0:40 to 1:19", "wander_middle", "1d8", &wander),
-            table("Wandering, 1:20 and later", "wander_late", "1d8", &wander),
-            table("Gifts", "gifts", "1d6", &[("1-6", "A healing potion.")]),
-        ];
-        fs::write(
-            dir.join("Undercroft Tables.md"),
-            format!("# Undercroft Tables\n\n{}", tables.concat()),
-        )
-        .unwrap();
-        let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
-        let mut options = crate::encounter_settings::Options::load(&campaign, &catalogue).unwrap();
-        options.rules.in_play.push(id);
-        let document = crate::content_workspace::CampaignDocument::load(&campaign).unwrap();
-        options.save(&campaign, &document.text).unwrap();
+        write_race(&app.campaigns.active_campaign().expect("a campaign"));
         app.lookup.refresh();
         app.lookup.files_changed = true;
     });
@@ -506,7 +509,7 @@ fn tracker_panel_layout() {
         |shell| {
             let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
             let wrong = "In Tournament, set start to a whole number";
-            assert!(shell.shows_text("Gold") && shell.has_text(|words| words.contains(wrong)));
+            assert!(shell.has_text(|words| words.starts_with("Gold: ") && words.contains(wrong)));
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
             // The search: a line, a tracker, a day mark, nothing.

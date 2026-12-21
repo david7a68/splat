@@ -9738,7 +9738,11 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(
             (
                 race_clock(&mut shell),
-                shell.read_app(|app| app.trackers.acts.of("refused").is_some()),
+                shell.read_app(|app| app
+                    .trackers
+                    .acts
+                    .newest_first()
+                    .any(crate::design::Acts::is_refusal)),
                 shell.read_app(|app| app
                     .trackers
                     .asking
