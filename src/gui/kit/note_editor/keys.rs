@@ -104,9 +104,9 @@ impl NoteState {
                 self.dm(window, cx, |model, _, _| model.cancel_style());
                 false
             }
-            Key::Edge(toward, reach, selected) => {
-                self.dm(window, cx, |model, _, _| edge(model, toward, reach, selected))
-            }
+            Key::Edge(toward, reach, selected) => self.dm(window, cx, |model, _, _| {
+                edge(model, toward, reach, selected)
+            }),
             Key::LineStart => {
                 self.dm(window, cx, |model, _, _| model.widen_by_mark());
                 false
@@ -484,7 +484,11 @@ impl NoteState {
         shift: bool,
         goal: Option<gpui::Pixels>,
         cx: &App,
-    ) -> Option<(Option<NoteByte>, Option<gpui::Pixels>, Option<(Cell, usize)>)> {
+    ) -> Option<(
+        Option<NoteByte>,
+        Option<gpui::Pixels>,
+        Option<(Cell, usize)>,
+    )> {
         let (model, input) = (&self.model, self.input.read(cx));
         let (seat, view) = (model.seat()?, model.display()?);
         let painted = *model.read(self.painted.as_ref()?)?;
@@ -508,7 +512,10 @@ impl NoteState {
             let (mut at, line_end) = input.index_for_mouse_position(point(x, y));
             if line_end {
                 // The end of a wrapped row is the start of the next one.
-                at -= view.text[..at].chars().next_back().map_or(0, char::len_utf8);
+                at -= view.text[..at]
+                    .chars()
+                    .next_back()
+                    .map_or(0, char::len_utf8);
             }
             return Some((Some(seat.note(model.input_caret(at))), Some(x), None));
         }
@@ -552,7 +559,10 @@ fn hard_line(model: &NoteModel, toward: Toward) -> Option<NoteByte> {
     };
     let line = source[to..].split('\n').next()?;
     let column = source[start..head].chars().count();
-    let at = line.char_indices().nth(column).map_or(line.len(), |at| at.0);
+    let at = line
+        .char_indices()
+        .nth(column)
+        .map_or(line.len(), |at| at.0);
     Some(model.byte((to + at).max(model.line_words_start(to))))
 }
 

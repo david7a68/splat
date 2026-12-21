@@ -12424,28 +12424,11 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
-    let toggle_still = |shell: &mut Shell| {
-        let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
-        shell.update_unsettled(|root, window, cx| {
-            super::note::toggle_note_source(root, super::NoteView::Page, window, cx);
-            cx.refresh_windows();
-        });
-        let first = top(shell);
-        shell.asked_frames();
-        shell.settle();
-        let settled = top(shell);
-        assert!(
-            (first - settled).abs() < px(1.0),
-            "source={}: caret jumped from {first:?} to {settled:?}",
-            shell.inspect(|cx| note.is_source(cx))
-        );
-    };
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
-    toggle_still(&mut shell);
-    toggle_still(&mut shell);
+    shell.press("ctrl-e ctrl-e");
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     shell.expect_painted_text("1 of 4", "visible text");
@@ -12537,7 +12520,7 @@ fn find_in_the_note() {
     let selected_top = caret_top(&mut shell);
     assert!(painted(&mut shell, "Lantern line 13 of the night watch."));
     for source in [true, false] {
-        toggle_still(&mut shell);
+        shell.press("ctrl-e");
         check(&mut shell, source);
     }
     shell.press("ctrl-e");

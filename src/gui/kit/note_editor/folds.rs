@@ -13,10 +13,7 @@ use std::rc::Rc;
 pub(super) struct Kept {
     draft: Option<Revision>,
     snapshot: Option<Snapshot>,
-    hidden: Option<(
-        (Option<BodyRevision>, u64, Range<usize>),
-        HiddenSections,
-    )>,
+    hidden: Option<((Option<BodyRevision>, u64, Range<usize>), HiddenSections)>,
     /// What a drag selected over folded sections: a copy leaves these out.
     drag: Option<(Stamped<Selection>, HiddenSections)>,
 }

@@ -295,8 +295,8 @@ pub(super) fn context_layer(
                 },
             );
             let source = MenuItem::new("Edit table as source");
-            let source = source
-                .on_click(move |_, window, cx| act(cell, table::Action::Source, window, cx));
+            let source =
+                source.on_click(move |_, window, cx| act(cell, table::Action::Source, window, cx));
             let layer = layer.top(kit::secondary_text("A cell holds one line."));
             layer.item(paste).item(source)
         }
@@ -324,11 +324,14 @@ impl Menu<'_> {
         act: impl Fn(&mut NoteState, &mut Window, &mut Context<NoteState>) + 'static,
     ) -> MenuItem {
         let kept = self.popup.target;
-        item.on_click(super::on(self.state, move |state, _: &ClickEvent, window, cx| {
-            if target(&state.model) == kept {
-                act(state, window, cx);
-            }
-        }))
+        item.on_click(super::on(
+            self.state,
+            move |state, _: &ClickEvent, window, cx| {
+                if target(&state.model) == kept {
+                    act(state, window, cx);
+                }
+            },
+        ))
     }
 
     fn command(&self, item: MenuItem, action: impl Action) -> MenuItem {

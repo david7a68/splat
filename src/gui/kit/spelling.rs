@@ -1,20 +1,15 @@
-//! Spelling belongs to the window and the active campaign. Only the visible words
-//! reach the dictionary. The editor keeps the source and bounds of this paint's marks.
+//! The spelling of the words in view, with the campaign's own words and names.
 use super::layer;
 use crate::gui::theme::{HAIRLINE_WIDTH, XS, colors};
 use gpui::{App, Bounds, EntityId, Pixels, Window, point};
-use splat_content_ui::{
-    note_editor::table::Cell,
-    spelling::{self, File},
-};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    ops::Range,
-    path::PathBuf,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use splat_content_ui::note_editor::table::Cell;
+use splat_content_ui::spelling::{self, File};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -47,26 +42,23 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         };
     }
     if let (Some(file), Some(path)) = (&mut state.file, path) {
+        state.wake = Some(root.ctx.waker());
         if state.checked.is_none_or(|at| at.elapsed() >= EVERY) {
+            state.checked = Some(Instant::now());
             if file.follow(path) {
                 state.known.clear();
             }
-            state.checked = Some(Instant::now());
         }
-        state.wake = Some(root.ctx.waker());
     }
     let (linked, _, hand) = app.party.glance_revisions();
     let name = campaign.as_ref().map(|c| &c.name);
     if state.revisions != Some((linked, hand)) || state.campaign_name.as_ref() != name {
         state.campaign_name = name.cloned();
         state.local_names.clear();
-        for name in app
-            .party
-            .reader
-            .members
-            .iter()
-            .map(|m| &m.name)
-            .chain(app.party.by_hand.members().iter().map(|m| &m.facts.name))
+        let linked = app.party.reader.members.iter().map(|member| &member.name);
+        let by_hand = app.party.by_hand.members().iter();
+        for name in linked
+            .chain(by_hand.map(|member| &member.facts.name))
             .chain(name)
         {
             spelling::words(name, |_, word| {
@@ -76,10 +68,8 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         state.revisions = Some((linked, hand));
         state.known.clear();
     }
-    let index = app
-        .lookup
-        .index()
-        .filter(|i| i.campaign.as_ref().map(|c| &c.path) == path);
+    let index = app.lookup.index();
+    let index = index.filter(|index| index.campaign.as_ref().map(|c| &c.path) == path);
     let generation = index.as_ref().map(|i| i.generation());
     if state.index != generation {
         state.names = index.map(|i| i.spelling.clone()).unwrap_or_default();
@@ -88,44 +78,45 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
     }
 }
 
+/// Adds a word to the campaign's words. `None` takes back the word that this editor added.
 pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, cx: &mut App) {
     let state = &mut layer::of(window, cx).spelling;
-    if let Some(file) = &mut state.file {
-        if (word.is_none() && state.owner != Some(owner)) || word == file.added() {
-            return;
-        }
-        state.problem = file.change(word).map(|problem| (owner, problem));
-        if file.added() == word {
-            state.owner = word.map(|_| owner);
-        }
-        state.checked = None;
-        state.known.clear();
-        window.refresh();
+    let theirs = word.is_none() && state.owner != Some(owner);
+    let Some(file) = state
+        .file
+        .as_mut()
+        .filter(|file| !theirs && word != file.added())
+    else {
+        return;
+    };
+    state.problem = file.change(word).map(|problem| (owner, problem));
+    if file.added() == word {
+        state.owner = word.map(|_| owner);
     }
+    state.checked = None;
+    state.known.clear();
+    window.refresh();
 }
 
+/// The word that this editor added, and why its last change failed.
 pub(super) fn result<'a>(
     owner: EntityId,
     window: &Window,
     cx: &'a App,
 ) -> (Option<&'a str>, Option<&'a str>) {
-    let state = layer::get(window, cx).map(|layers| &layers.spelling);
-    (
-        state
-            .filter(|s| s.owner == Some(owner))
-            .and_then(|s| s.file.as_ref()?.added()),
-        state
-            .and_then(|s| s.problem.as_ref())
-            .filter(|(id, _)| *id == owner)
-            .map(|(_, problem)| problem.as_str()),
-    )
+    let Some(state) = layer::get(window, cx).map(|layers| &layers.spelling) else {
+        return (None, None);
+    };
+    let file = state.file.as_ref().filter(|_| state.owner == Some(owner));
+    let problem = state.problem.as_ref().filter(|problem| problem.0 == owner);
+    let problem = problem.map(|problem| problem.1.as_str());
+    (file.and_then(File::added), problem)
 }
 
 pub(super) fn can_add(window: &Window, cx: &App) -> Result<(), String> {
-    let file = layer::get(window, cx)
-        .and_then(|l| l.spelling.file.as_ref())
-        .ok_or("Open a campaign first.")?;
-    file.error().map_or(Ok(()), |error| Err(error.to_owned()))
+    let file = layer::get(window, cx).and_then(|layers| layers.spelling.file.as_ref());
+    let error = file.ok_or("Open a campaign first.")?.error();
+    error.map_or(Ok(()), |error| Err(error.to_owned()))
 }
 
 #[derive(Clone)]
@@ -155,11 +146,12 @@ impl Marks {
         }
         underline(bounds, window);
         if let Some(range) = range {
-            self.0.borrow_mut().push(Mark {
+            let mark = Mark {
                 range,
                 bounds,
                 cell,
-            });
+            };
+            self.0.borrow_mut().push(mark);
         }
     }
 }
@@ -169,8 +161,7 @@ pub(super) fn skipped(skip: &[Range<usize>], word: &Range<usize>) -> bool {
     skip.get(next).is_some_and(|part| part.start < word.end)
 }
 
-/// Include the parts of words across soft wraps at either edge of the viewport.
-/// A bounded lookaround also keeps a single long unbroken paste cheap.
+/// The wrong words in view. It looks a little past both edges for words that wrap there.
 pub(super) fn check(
     text: &str,
     visible: Range<usize>,
@@ -184,7 +175,6 @@ pub(super) fn check(
     let start = text.floor_char_boundary(visible.start.saturating_sub(68));
     let end = text.ceil_char_boundary((visible.end + 68).min(text.len()));
     let state = &mut layer::of(window, cx).spelling;
-    // Only a frame with visible note text needs a follow-up for outside edits.
     if let Some(wake) = state.wake.take() {
         wake.request_repaint_after(EVERY);
     }
@@ -194,19 +184,17 @@ pub(super) fn check(
         if range.end <= visible.start || range.start >= visible.end || skip(&range) {
             return;
         }
-        let ok = state.known.get(word).copied().unwrap_or_else(|| {
-            let ok = spelling::accepted(word, |key| {
+        if state.known.len() >= 8192 {
+            state.known.clear();
+        }
+        let ok = state.known.entry(word.to_owned()).or_insert_with(|| {
+            spelling::accepted(word, |key| {
                 state.names.contains(key)
                     || state.local_names.contains(key)
-                    || state.file.as_ref().is_some_and(|f| f.contains(key))
-            });
-            if state.known.len() >= 8192 {
-                state.known.clear();
-            }
-            state.known.insert(word.to_owned(), ok);
-            ok
+                    || state.file.as_ref().is_some_and(|file| file.contains(key))
+            })
         });
-        if !ok {
+        if !*ok {
             bad.push(range);
         }
     });
@@ -214,18 +202,11 @@ pub(super) fn check(
 }
 
 pub(super) fn underline(bounds: Bounds<Pixels>, window: &mut Window) {
-    window.paint_underline(
-        point(bounds.left(), bounds.bottom() - XS),
-        bounds.size.width,
-        &gpui::UnderlineStyle {
-            thickness: HAIRLINE_WIDTH,
-            color: Some(colors().result.error),
-            wavy: true,
-        },
-    );
-}
-
-#[cfg(test)]
-pub(super) fn checked(word: &str, window: &Window, cx: &App) -> bool {
-    layer::get(window, cx).is_some_and(|l| l.spelling.known.contains_key(word))
+    let origin = point(bounds.left(), bounds.bottom() - XS);
+    let style = gpui::UnderlineStyle {
+        thickness: HAIRLINE_WIDTH,
+        color: Some(colors().result.error),
+        wavy: true,
+    };
+    window.paint_underline(origin, bounds.size.width, &style);
 }

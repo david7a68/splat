@@ -49,7 +49,10 @@ pub(super) fn layer(
     let card = matches!(open.stage, Stage::Npc(Ok(_)));
     let creating = open.place.is_some();
     let picker = open.picker.clone();
-    let mut column = kit::v_flex().gap(XS).min_h_0().children(fields(&open, id, cx));
+    let mut column = kit::v_flex()
+        .gap(XS)
+        .min_h_0()
+        .children(fields(&open, id, cx));
     if let Some(list) = open.list.clone() {
         column = column.children(list.list(cx)).children(hints(&open, cx));
     }
@@ -271,11 +274,11 @@ fn npc_fields(
 ) -> [AnyElement; 2] {
     let (picker, draft) = (&open.picker, card.draft.borrow());
     let npc = draft.current();
-        let named = open.error.take_if(|why| crate::world::entry_name_error(why));
-    let destination = named.map_or_else(
-        || open.view.read(cx).links.npc_destination(&npc.name),
-        Err,
-    );
+    let named = open
+        .error
+        .take_if(|why| crate::world::entry_name_error(why));
+    let destination =
+        named.map_or_else(|| open.view.read(cx).links.npc_destination(&npc.name), Err);
     let reroll = |action: Reroll| {
         picker.on(move |state, _: &ClickEvent, _, _| {
             let tables = state.picker.source.as_ref().map(|links| links.npc_tables());

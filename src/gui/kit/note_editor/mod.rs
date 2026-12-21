@@ -536,8 +536,14 @@ impl NoteEditor {
     /// The search bar above the note.
     fn with_search(&self, frame: Div, find: &find::FindHandle, width: Pixels) -> Div {
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
-        let frame = if fill { frame.flex_1().min_h_0() } else { frame };
-        let column = super::v_flex().w_full().when(fill, |column| column.h_full());
+        let frame = if fill {
+            frame.flex_1().min_h_0()
+        } else {
+            frame
+        };
+        let column = super::v_flex()
+            .w_full()
+            .when(fill, |column| column.h_full());
         let column = column.child(frame);
         if !find.is_open() {
             return column;
@@ -590,9 +596,12 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
             if phase.capture() && moves.read(cx).selecting() && !cx.has_active_drag() {
                 let held = event.pressed_button == Some(MouseButton::Left);
-                on(&moves, move |state, event: &gpui::MouseMoveEvent, window, cx| {
-                    state.pointer_moved(event.position, held, window, cx);
-                })(event, window, cx);
+                on(
+                    &moves,
+                    move |state, event: &gpui::MouseMoveEvent, window, cx| {
+                        state.pointer_moved(event.position, held, window, cx);
+                    },
+                )(event, window, cx);
             }
         });
         window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
@@ -699,7 +708,11 @@ impl RenderOnce for NoteEditor {
             let area = (!at_rest).then(|| self.area(&state, &frame, rules, cx));
             self.document_view(&state, frame, &find, area, rules, cx)
         };
-        let below = if in_page { px(0.) } else { Type::Prose.line_px() };
+        let below = if in_page {
+            px(0.)
+        } else {
+            Type::Prose.line_px()
+        };
         let below = div().flex_1().min_h(below);
         let room = if scrolls || self.in_tile {
             scroll.bounds().size.height
@@ -721,11 +734,15 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .on_drag_move(move |event: &DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                 let what = Dropped::Files(event.drag(cx).clone());
-                files.update(cx, |state, cx| state.hold_drop(what, event.event.position, cx));
+                files.update(cx, |state, cx| {
+                    state.hold_drop(what, event.event.position, cx)
+                });
             })
             .on_drag_move(move |event: &DragMoveEvent<super::drag::Entry>, _, cx| {
                 let what = Dropped::Entry(event.drag(cx).clone());
-                entries.update(cx, |state, cx| state.hold_drop(what, event.event.position, cx));
+                entries.update(cx, |state, cx| {
+                    state.hold_drop(what, event.event.position, cx)
+                });
             })
             .child(super::on_paint(move |_, window, cx| {
                 passage.read(cx).paint_passage(window, cx);
@@ -888,20 +905,76 @@ const OPEN_KEYS: &[Chord] = &[
 pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     key(NoteKeyAct::Bold, &[Chord::Ctrl("b")], "Toggle bold"),
     key(NoteKeyAct::Italic, &[Chord::Ctrl("i")], "Toggle italic"),
-    key(NoteKeyAct::Link, &[Chord::Ctrl("k")], "Link selected words or change the link at the caret"),
-    key(NoteKeyAct::Follow, &[Chord::Ctrl("enter")], "Follow the link at the caret"),
-    key(NoteKeyAct::Source, &[Chord::Ctrl("e")], "Switch between Source and Formatted throughout this editor"),
-    key(NoteKeyAct::Insert, &[Chord::CtrlAltArrows], "Insert a table row or column in that direction"),
-    key(NoteKeyAct::TableMenu, &[Chord::Shift("f10")], "Format a selection, edit a link label, check spelling or open the cell menu"),
-    key(NoteKeyAct::Fold, FOLD_KEYS, "Fold the section the caret is in under its heading"),
-    key(NoteKeyAct::Open, OPEN_KEYS, "Open the folded section of the heading at the caret"),
-    key(NoteKeyAct::Nest, &[Chord::Plain("tab"), Chord::Ctrl("]")], "Move a list item one level in"),
-    key(NoteKeyAct::Unnest, &[Chord::Shift("tab"), Chord::Ctrl("[")], "Move a list item one level out"),
-    key(NoteKeyAct::Typed, &[Chord::Plain("escape")], "Clear the selection. Press Tab next to leave the note"),
-    key(NoteKeyAct::Typed, &[Chord::Plain("/")], "Link a note, generate an NPC or insert an image or table"),
-    key(NoteKeyAct::Typed, &[Chord::Plain("[[")], "Find a note to link"),
-    key(NoteKeyAct::Typed, &[Chord::CtrlShift("v")], "Paste as plain text"),
-    key(NoteKeyAct::Typed, &[Chord::CtrlShift("z")], "Redo the last edit"),
+    key(
+        NoteKeyAct::Link,
+        &[Chord::Ctrl("k")],
+        "Link selected words or change the link at the caret",
+    ),
+    key(
+        NoteKeyAct::Follow,
+        &[Chord::Ctrl("enter")],
+        "Follow the link at the caret",
+    ),
+    key(
+        NoteKeyAct::Source,
+        &[Chord::Ctrl("e")],
+        "Switch between Source and Formatted throughout this editor",
+    ),
+    key(
+        NoteKeyAct::Insert,
+        &[Chord::CtrlAltArrows],
+        "Insert a table row or column in that direction",
+    ),
+    key(
+        NoteKeyAct::TableMenu,
+        &[Chord::Shift("f10")],
+        "Format a selection, edit a link label, check spelling or open the cell menu",
+    ),
+    key(
+        NoteKeyAct::Fold,
+        FOLD_KEYS,
+        "Fold the section the caret is in under its heading",
+    ),
+    key(
+        NoteKeyAct::Open,
+        OPEN_KEYS,
+        "Open the folded section of the heading at the caret",
+    ),
+    key(
+        NoteKeyAct::Nest,
+        &[Chord::Plain("tab"), Chord::Ctrl("]")],
+        "Move a list item one level in",
+    ),
+    key(
+        NoteKeyAct::Unnest,
+        &[Chord::Shift("tab"), Chord::Ctrl("[")],
+        "Move a list item one level out",
+    ),
+    key(
+        NoteKeyAct::Typed,
+        &[Chord::Plain("escape")],
+        "Clear the selection. Press Tab next to leave the note",
+    ),
+    key(
+        NoteKeyAct::Typed,
+        &[Chord::Plain("/")],
+        "Link a note, generate an NPC or insert an image or table",
+    ),
+    key(
+        NoteKeyAct::Typed,
+        &[Chord::Plain("[[")],
+        "Find a note to link",
+    ),
+    key(
+        NoteKeyAct::Typed,
+        &[Chord::CtrlShift("v")],
+        "Paste as plain text",
+    ),
+    key(
+        NoteKeyAct::Typed,
+        &[Chord::CtrlShift("z")],
+        "Redo the last edit",
+    ),
 ];
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {

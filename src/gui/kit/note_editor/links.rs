@@ -489,7 +489,12 @@ impl NoteState {
         let list = (!matches!(stage, Stage::Npc(_)))
             .then(|| links_list(mode, view.clone(), picker.clone(), cx));
         let mut restored = None;
-        if let (Some(list), Stage::Create { definition, task, .. }) = (&list, &stage)
+        if let (
+            Some(list),
+            Stage::Create {
+                definition, task, ..
+            },
+        ) = (&list, &stage)
             && let Some(name) = links.entry_name(definition.kind(), task)
         {
             list.set_words(&name.words, cx);
@@ -556,7 +561,9 @@ impl NoteState {
                 let end = range.end.get();
                 selected == Some(end..end)
             }),
-            Stage::Selection { selected: at, .. } => kept().filter(|_| selected == Some(at.clone())),
+            Stage::Selection { selected: at, .. } => {
+                kept().filter(|_| selected == Some(at.clone()))
+            }
             Stage::Npc(Ok(card)) => {
                 kept().filter(|_| links.held_npc().is_some_and(|now| now.id == card.id))
             }
@@ -1156,7 +1163,10 @@ fn left_out(
 ) -> Result<(), String> {
     use crate::world::attach::SHOWN_FORMATS;
     if total == 1 || skipped.is_empty() {
-        return skipped.into_iter().next().map_or(Ok(()), |(_, why)| Err(why));
+        return skipped
+            .into_iter()
+            .next()
+            .map_or(Ok(()), |(_, why)| Err(why));
     }
     let mut words = format!("Added {added} of {total} images.");
     for (name, why) in skipped {
@@ -1258,9 +1268,7 @@ pub(super) fn tab_in(
 ) -> bool {
     let open = open_picker(state, window, cx);
     let card = open.filter(|open| matches!(open.stage, Stage::Npc(Ok(_))));
-    card.is_some_and(|open| {
-        crate::gui::kit::menu::step_in(&open.picker.focus, forward, window, cx)
-    })
+    card.is_some_and(|open| crate::gui::kit::menu::step_in(&open.picker.focus, forward, window, cx))
 }
 
 pub(super) fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> bool {

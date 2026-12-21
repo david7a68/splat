@@ -26,6 +26,10 @@ impl Added {
         self.written = None;
         self.said = Some(why);
     }
+
+    fn words_changed(&self, kept: bool) -> String {
+        self.file.kind.words_changed(&self.file.name, kept)
+    }
 }
 
 impl Written {
@@ -46,7 +50,7 @@ impl Links {
     pub(super) fn follow(&mut self, now: &Snapshot) {
         for added in &mut self.added {
             if added.written.as_mut().is_some_and(|link| !link.follow(now)) {
-                added.end(added.file.kind.words_changed(&added.file.name));
+                added.end(added.words_changed(true));
             }
         }
     }
@@ -86,14 +90,13 @@ impl NoteState {
             Err(UnmakeError::Ended(why)) => added.end(why),
             Ok(()) => {
                 let undo = LinkEdit::UndoFile;
-                let taken = added
-                    .written
-                    .take()
-                    .and_then(|link| self.write_exact(link.range, &link.replaced, undo, window, cx));
+                let taken = added.written.take().and_then(|link| {
+                    self.write_exact(link.range, &link.replaced, undo, window, cx)
+                });
                 if taken.is_some() {
                     return;
                 }
-                added.end(added.file.kind.words_stay(&added.file.name));
+                added.end(added.words_changed(false));
             }
         }
         self.picker.added.insert(at, added);
@@ -111,7 +114,7 @@ impl NoteState {
                 && model.source().get(link.range.clone()) == Some(link.link.as_str())
                 && model.can_pick(&link.range)
         });
-        let changed = || UnmakeError::Ended(added.file.kind.words_changed(&added.file.name));
+        let changed = || UnmakeError::Ended(added.words_changed(true));
         let link = written.ok_or_else(changed)?;
         links.check_host(link.base, link.link.trim_start(), cx)?;
         (added.file.unmake)(cx)
@@ -212,15 +215,13 @@ pub(super) fn made_lines(
             let (editor, end) = (state.clone(), written.range.end);
             let label = format!("Open to check #{section}");
             let check = Button::quiet(child(format!("check-section-{id}")), label);
-            let check = check
-                .density(Density::Read)
-                .on_click(move |_, window, cx| {
-                    let editor = editor.read(cx);
-                    let links = editor.links.clone();
-                    if let Some(target) = editor.source_link(end.saturating_sub(1), cx) {
-                        field::follow_link(target, &links, window, cx);
-                    }
-                });
+            let check = check.density(Density::Read).on_click(move |_, window, cx| {
+                let editor = editor.read(cx);
+                let links = editor.links.clone();
+                if let Some(target) = editor.source_link(end.saturating_sub(1), cx) {
+                    field::follow_link(target, &links, window, cx);
+                }
+            });
             message = message.action(check);
         }
         let act = move |window: &mut Window, cx: &mut App| {

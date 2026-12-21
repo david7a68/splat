@@ -13,7 +13,10 @@ thread_local! {
 }
 impl NoteHandle {
     /// A drag across a table selects whole rows, even when its cells can be edited.
-    pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, gpui::Pixels, gpui::Pixels, (usize, usize))> {
+    pub(crate) fn drawn_stops(
+        &self,
+        cx: &App,
+    ) -> Vec<(usize, gpui::Pixels, gpui::Pixels, (usize, usize))> {
         self.stops_for(super::super::markdown::RowStops::Selection, cx)
     }
 
@@ -51,7 +54,9 @@ impl NoteHandle {
         for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
             let Some(seat) = seat else { break };
             let block = block_of(at);
-            let local = model.shown(splat_content_ui::note_editor::SeatByte::new(at - seat.start().get()));
+            let local = model.shown(splat_content_ui::note_editor::SeatByte::new(
+                at - seat.start().get(),
+            ));
             if let Some(map) = model.projection()
                 && ![map.source(local, true), map.source(local, false)]
                     .contains(&(at - seat.start().get()))
@@ -61,7 +66,9 @@ impl NoteHandle {
             let first = display_row(
                 map,
                 &text,
-                model.shown(splat_content_ui::note_editor::SeatByte::new(block.saturating_sub(seat.start().get()))),
+                model.shown(splat_content_ui::note_editor::SeatByte::new(
+                    block.saturating_sub(seat.start().get()),
+                )),
             );
             if let Some(caret) = input.range_to_bounds(&(local..local)) {
                 let row = display_row(map, &text, local) - first
@@ -118,7 +125,12 @@ impl NoteHandle {
     pub(crate) fn drawn_carets(
         &self,
         cx: &App,
-    ) -> Vec<(gpui::Pixels, gpui::Pixels, Vec<(usize, usize, gpui::Pixels)>, bool)> {
+    ) -> Vec<(
+        gpui::Pixels,
+        gpui::Pixels,
+        Vec<(usize, usize, gpui::Pixels)>,
+        bool,
+    )> {
         self.0.read(cx).probe.carets()
     }
 
@@ -151,7 +163,6 @@ impl NoteHandle {
     pub(crate) fn frame_focus(&self, cx: &App) -> FocusHandle {
         self.0.read(cx).focus.clone()
     }
-
 }
 fn display_row(map: &library::DisplayMap, text: &str, at: usize) -> usize {
     let at = floor_boundary(text, at);
@@ -8803,10 +8814,6 @@ fn line_around(words: &str, at: usize) -> Range<usize> {
     start..end
 }
 
-
-
-
-
 /// Captures of holds, the button held: from the open block into the drawn blocks (the text area
 /// shows its part, the Reader the rest); in a note at rest (the Reader shows it all); from the
 /// open last line up across the figure and the table. `name` is the size's first capture.
@@ -9350,7 +9357,6 @@ fn a_drag_right_of_a_wrapped_row(shell: &mut Shell) {
     );
 }
 
-
 /// Each key during a hold from the open block ends the hold, and the release after it changes nothing.
 fn each_key_ends_an_open_hold(shell: &mut Shell) {
     let words = "At the ford.\n\nThe ferryman waits.";
@@ -9387,7 +9393,6 @@ fn each_key_ends_an_open_hold(shell: &mut Shell) {
         assert_eq!(pair.state(shell, Which::Note), after, "release after {key}");
     }
 }
-
 
 /// During a hold the text area shows exactly the clip of the selection, also after its caret blinks and it is notified.
 fn the_clip_survives_a_blink(shell: &mut Shell) {
@@ -9572,7 +9577,6 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
     eprintln!("{} mismatches in {total} gestures", bad.len());
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
-
 
 #[test]
 fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
@@ -11434,7 +11438,7 @@ fn spelling_in_drawn_words_and_source() {
                 let state = pair.note.0.read(cx);
                 state
                     .marks
-.clone()
+                    .clone()
                     .find(|mark| &state.read().words[mark.range.clone()] == word)
                     .unwrap_or_else(|| panic!("missing underline for {word}"))
                     .bounds

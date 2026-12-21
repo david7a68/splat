@@ -104,37 +104,38 @@ impl NoteState {
     ) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, usize::MAX));
         let focus = cx.focus_handle().tab_stop(true);
-        let subscriptions = [
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                match event {
-                    InputEvent::Change => this.input(window, cx, Self::text_area),
-                    InputEvent::Blur => this.input(window, cx, |this, window, cx| {
-                        this.left(this.model.holding(), window, cx);
-                    }),
-                    _ => {}
-                }
-            }),
-            cx.observe_in(&input, window, |this, _, window, cx| {
-                this.input(window, cx, Self::text_area);
-            }),
-            cx.on_focus(&focus, window, |this, window, cx| {
-                this.input(window, cx, |this, window, cx| {
-                    if this.model.seat().is_some() || !this.selecting() {
-                        this.open_with_keyboard(window, cx);
+        let subscriptions =
+            [
+                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::Change => this.input(window, cx, Self::text_area),
+                        InputEvent::Blur => this.input(window, cx, |this, window, cx| {
+                            this.left(this.model.holding(), window, cx);
+                        }),
+                        _ => {}
                     }
-                });
-            }),
-            cx.on_focus_out(&focus, window, |this, _, window, cx| {
-                this.escape_armed = false;
-                this.input(window, cx, |this, window, cx| this.left(true, window, cx));
-                this.links_close(cx);
-            }),
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
-                    this.input(window, cx, Self::cancel_pointer);
-                }
-            }),
-        ];
+                }),
+                cx.observe_in(&input, window, |this, _, window, cx| {
+                    this.input(window, cx, Self::text_area);
+                }),
+                cx.on_focus(&focus, window, |this, window, cx| {
+                    this.input(window, cx, |this, window, cx| {
+                        if this.model.seat().is_some() || !this.selecting() {
+                            this.open_with_keyboard(window, cx);
+                        }
+                    });
+                }),
+                cx.on_focus_out(&focus, window, |this, _, window, cx| {
+                    this.escape_armed = false;
+                    this.input(window, cx, |this, window, cx| this.left(true, window, cx));
+                    this.links_close(cx);
+                }),
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() {
+                        this.input(window, cx, Self::cancel_pointer);
+                    }
+                }),
+            ];
         Self {
             model,
             input,
@@ -419,7 +420,9 @@ impl NoteState {
                 *range = map.shown(range.start)..map.shown(range.end);
                 range.start < range.end
             };
-            style.decorations.retain_mut(|look| project(&mut look.range));
+            style
+                .decorations
+                .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             self.shown_links.retain_mut(|(range, _)| project(range));
             for rule in &mut style.rules {

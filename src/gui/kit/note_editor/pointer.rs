@@ -357,12 +357,7 @@ impl NoteState {
         }))
     }
 
-    pub(super) fn hold_drop(
-        &mut self,
-        what: Dropped,
-        at: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn hold_drop(&mut self, what: Dropped, at: Point<Pixels>, cx: &mut Context<Self>) {
         let was_over = self.holds_drop();
         self.held_drop = Some(HeldDrop { what, at });
         if was_over || self.holds_drop() {
@@ -389,8 +384,7 @@ impl NoteState {
         let mark = |origin| Bounds::new(origin, size(px(0.), line));
         let Some(hit) = self.pointed(position, cx) else {
             let window = model.window();
-            return (window.start() == window.end())
-                .then(|| (window.start(), mark(self.origin)));
+            return (window.start() == window.end()).then(|| (window.start(), mark(self.origin)));
         };
         if let Some((at, caret)) = self.probe.cell_caret(position) {
             return Some((model.byte(at), mark(caret)));
@@ -505,12 +499,8 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
             }),
             _ => head.get(),
         };
-        let (range, reversed) = TextareaState::extend_selection_range(
-            held.range(),
-            held.reversed(),
-            offset,
-            original,
-        );
+        let (range, reversed) =
+            TextareaState::extend_selection_range(held.range(), held.reversed(), offset, original);
         held = model.select(range, reversed);
     }
     model.hold(held.anchor, held.head);
