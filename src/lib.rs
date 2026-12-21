@@ -7,14 +7,7 @@ pub use design::outcome;
 pub use splat_character::{character, memo};
 pub use splat_execution::execution;
 
-pub mod content {
-    pub use splat_content::content::*;
-
-    pub mod definitions {
-        pub use splat_content::content::definitions::*;
-        pub use splat_execution::execution::catalogue::{CatalogueReport, verify};
-    }
-}
+pub use splat_content::content;
 
 extern crate self as splat;
 

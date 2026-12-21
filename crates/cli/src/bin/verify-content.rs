@@ -2,7 +2,6 @@
 use splat_content::content::{
     Diagnostic, builtin, read_directory, validate, validate_with_builtin,
 };
-use splat_execution::execution;
 use std::path::Path;
 
 fn main() {
@@ -13,21 +12,8 @@ fn main() {
     }
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: verify-content [--executable | --definitions [--require-converted] | --check-characters CACHE_DIRECTORY | [--with-builtin] DIRECTORY ...]\nNo arguments: verify embedded SRD completeness.\n--definitions: verify the full catalogue and report conversion/engine gaps.\n--require-converted: fail if semantic conversion remains incomplete.\n--executable: additionally compile the converted mechanics.\n--check-characters: compare cached D&D Beyond characters with the SRD rules; fail on a difference or a choice the rules do not allow. An unset choice is reported but is not a failure.\nDirectories: check marked notes together for structure and references. --with-builtin resolves shared SRD dependencies. Read-only; no simulation."
+            "Usage: verify-content [--check-characters CACHE_DIRECTORY | [--with-builtin] DIRECTORY ...]\nNo arguments: verify embedded SRD completeness.\n--check-characters: compare cached D&D Beyond characters with the SRD rules; fail on a difference or a choice the rules do not allow. An unset choice is reported but is not a failure.\nDirectories: check marked notes together for structure and references. --with-builtin resolves shared SRD dependencies. Read-only; no simulation."
         );
-        return;
-    }
-    if args == ["--definitions"] || args == ["--definitions", "--require-converted"] {
-        let report = execution::catalogue::verify();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).expect("Report is serializable")
-        );
-        if !report.structure.errors.is_empty()
-            || (args.len() == 2 && report.partial_definitions > 0)
-        {
-            std::process::exit(1);
-        }
         return;
     }
     if args.first().is_some_and(|arg| arg == "--check-characters") {
@@ -38,38 +24,7 @@ fn main() {
         check_characters(Path::new(directory));
         return;
     }
-    let report = if args == ["--executable"] {
-        let mut package = builtin::load();
-        match execution::builtin::entries() {
-            Ok(entries) => {
-                let count = entries.len();
-                let mut errors = Vec::new();
-                for entry in &entries {
-                    if let Err(message) = execution::model::compile(entry) {
-                        errors.push(Diagnostic {
-                            path: entry.path.clone(),
-                            message,
-                        });
-                    }
-                }
-                package.entries.extend(entries);
-                let mut report = validate(&package.entries);
-                report.errors.extend(package.report.errors);
-                let executable = count - errors.len();
-                report.errors.extend(errors);
-                report.executable_entries = executable;
-                report.limitations=vec!["Executable means supported by the bounded proof interpreter. Full creature lifecycle, ongoing effects, reactions, equipment transitions, and campaign selection are not yet implemented. Run execution-proof and cargo test for exercised outcomes.".into()];
-                report
-            }
-            Err(message) => {
-                package.report.errors.push(Diagnostic {
-                    path: "mechanics".into(),
-                    message,
-                });
-                package.report
-            }
-        }
-    } else if args.is_empty() {
+    let report = if args.is_empty() {
         builtin::load().report
     } else {
         let mut entries = Vec::new();

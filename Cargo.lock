@@ -6767,7 +6767,6 @@ dependencies = [
  "sha2 0.10.9",
  "splat-campaign",
  "splat-content",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6781,7 +6780,6 @@ dependencies = [
  "serde_yaml_ng",
  "splat-character",
  "splat-content",
- "splat-execution",
 ]
 
 [[package]]
@@ -6892,14 +6890,7 @@ dependencies = [
 name = "splat-execution"
 version = "0.1.0"
 dependencies = [
- "include_dir",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
- "splat-assets",
  "splat-content",
- "uuid",
 ]
 
 [[package]]

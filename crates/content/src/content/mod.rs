@@ -887,7 +887,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         Reference::Key(k) => keys.get(k).copied(),
     };
     validate_contents(entries, resolve, &mut report);
-    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero. Use verify-content --executable for the bounded execution profiles.".into());
+    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero.".into());
     report
 }
 

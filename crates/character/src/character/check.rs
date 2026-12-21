@@ -1264,7 +1264,7 @@ mod tests {
 
     #[test]
     fn a_warlock_compares_pact_slots_and_has_no_spell_slots() {
-        let pool = |level: i64, max: i64| crate::execution::model::Pool {
+        let pool = |level: i64, max: i64| splat_content::combat::Pool {
             name: "Pact".into(),
             max,
             initial: None,
