@@ -28,6 +28,19 @@ pub fn acts<'a, W: 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
+    guarded(id, scope, acts, cx, world, store, |_| true)
+}
+
+/// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
+pub fn guarded<'a, W: 'static>(
+    id: &'static str,
+    scope: &UndoScope,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+    allow: fn(&mut SplatRoot) -> bool,
+) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
@@ -44,7 +57,11 @@ pub fn acts<'a, W: 'static>(
                 .name(label.clone())
                 .hint(label.clone())
                 .density(Density::Read);
-            let press = super::on_act(cx, move |root| undo(world(root), store, order));
+            let press = super::on_act(cx, move |root| {
+                if allow(root) {
+                    undo(world(root), store, order);
+                }
+            });
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
         for (label, run) in act.offers.clone() {
