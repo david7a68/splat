@@ -10,10 +10,7 @@ use gpui::{
     KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
@@ -1507,15 +1504,20 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
+        let ids =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "choices")), cx, |_, _| {
+                RefCell::new(HashMap::new())
+            });
+        let mut ids = ids.read(cx).borrow_mut();
         let mut choices: Vec<MenuItem> = self
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                let mut hash = DefaultHasher::new();
-                key.hash(&mut hash);
-                let mut item = MenuItem::keyed(format!("choice-{}", hash.finish()), words)
+                let next = ids.len();
+                let id = ids.entry(key.clone()).or_insert(next);
+                let mut item = MenuItem::keyed(format!("choice-{id}"), words)
                     .checked(self.chosen.as_ref() == Some(&key));
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 item.one_line = self.one_line;
@@ -1534,6 +1536,7 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
                 })
             })
             .collect();
+        drop(ids);
         choices.extend(self.extra);
         if self.blocked.is_some() {
             for item in &mut choices {

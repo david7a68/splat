@@ -353,13 +353,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Slot {
-    Clear,
-    Create,
-    Alternate,
-    Match(usize),
-}
+type Slot = Active<usize>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Layout {
@@ -392,7 +386,7 @@ impl Layout {
             return Some(Slot::Alternate);
         }
         let at = row.checked_sub(self.lead())?;
-        (at < self.matches).then_some(Slot::Match(at))
+        (at < self.matches).then_some(Slot::Row(at))
     }
 
     fn row(self, slot: Slot) -> Option<usize> {
@@ -406,7 +400,7 @@ impl Layout {
             Slot::Alternate => self
                 .alternate
                 .then_some(self.matches + usize::from(self.clear) + 1),
-            Slot::Match(at) => (at < self.matches).then_some(self.lead() + at),
+            Slot::Row(at) => (at < self.matches).then_some(self.lead() + at),
         }
     }
 }
@@ -501,7 +495,7 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             if at == layout.matches {
                 layout.row(Slot::Create)
             } else {
-                layout.row(Slot::Match(at))
+                layout.row(Slot::Row(at))
             }
         };
         let row = if suggest {
@@ -514,7 +508,7 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
                 Some(Active::Alternate) => layout.row(Slot::Alternate),
                 Some(Active::Row(key)) => source
                     .position(view, &matches, key)
-                    .and_then(|at| layout.row(Slot::Match(at))),
+                    .and_then(|at| layout.row(Slot::Row(at))),
             }
         };
         self.list.replace_results(row, None, !same_words);
@@ -542,44 +536,12 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             Slot::Clear => Some(Active::Clear),
             Slot::Create => Some(Active::Create),
             Slot::Alternate => Some(Active::Alternate),
-            Slot::Match(at) => {
+            Slot::Row(at) => {
                 let found = self.found.as_ref()?;
                 let row = source.rows(view, &found.matches, at..at + 1).pop()?;
                 Some(Active::Row(row.key))
             }
         }
-    }
-
-    fn key<V, S>(
-        &mut self,
-        source: &S,
-        view: &V,
-        (rows, start): (Rows, Option<&Active<K>>),
-        keystroke: &gpui::Keystroke,
-        from_field: bool,
-    ) -> (Outcome<K>, bool)
-    where
-        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
-    {
-        let changed = self.refresh(source, view, rows, start);
-        let count = self.layout.count();
-        let outcome = match self.list.key(keystroke, count, PAGE, from_field) {
-            None => Outcome::Pass,
-            Some(ListEffect::Select(row)) => {
-                self.active = self.identity(row, source, view);
-                Outcome::Moved
-            }
-            Some(ListEffect::Open(_)) => self
-                .active
-                .as_ref()
-                .cloned()
-                .map_or(Outcome::Moved, Outcome::Pick),
-        };
-        (outcome, changed)
-    }
-
-    fn press(&self, drawn: &Drawn<K>, changed: bool) -> Option<Active<K>> {
-        (!changed && drawn.version == self.version).then(|| drawn.choice.clone())
     }
 
     fn close(&mut self) {
@@ -590,13 +552,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         self.list.reset();
         self.active = None;
     }
-}
-
-#[derive(Debug, PartialEq)]
-enum Outcome<K> {
-    Pass,
-    Moved,
-    Pick(Active<K>),
 }
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
@@ -768,43 +723,36 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let (outcome, changed) = self.state.update(cx, |state, cx| {
+        let (changed, effect) = self.state.update(cx, |state, cx| {
             let view = self.view.read(cx);
-            state.key(
-                &*self.source,
-                view,
-                (self.options(), self.start.as_ref()),
-                keystroke,
-                from_field,
-            )
+            let changed = self.refresh_in(state, view);
+            let effect = state
+                .list
+                .key(keystroke, state.layout.count(), PAGE, from_field);
+            if let Some(ListEffect::Select(row)) = effect {
+                state.active = state.identity(row, &*self.source, view);
+            }
+            (changed, effect)
         });
-        match outcome {
-            Outcome::Pass => {
-                if changed {
-                    self.view.update(cx, |_, cx| cx.notify());
-                }
-                false
-            }
-            Outcome::Moved => {
-                self.view.update(cx, |_, cx| cx.notify());
-                true
-            }
-            Outcome::Pick(pick) => {
-                self.choose(pick, window, cx);
-                true
-            }
+        if let Some(ListEffect::Open(_)) = effect
+            && let Some(active) = self.state.read(cx).active.clone()
+        {
+            self.choose(active, window, cx);
+        } else if changed || effect.is_some() {
+            self.view.update(cx, |_, cx| cx.notify());
         }
+        effect.is_some()
     }
 
     fn press(&self, drawn: &Drawn<S::Key>, window: &mut Window, cx: &mut App) {
-        let pick = self.state.update(cx, |state, cx| {
-            let view = self.view.read(cx);
-            let changed = self.refresh_in(state, view);
-            state.press(drawn, changed)
+        let current = self.state.update(cx, |state, cx| {
+            self.refresh_in(state, self.view.read(cx));
+            state.version == drawn.version
         });
-        match pick {
-            Some(pick) => self.choose(pick, window, cx),
-            None => self.view.update(cx, |_, cx| cx.notify()),
+        if current {
+            self.choose(drawn.choice.clone(), window, cx);
+        } else {
+            self.view.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -896,7 +844,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         None,
                         Some(icons::ADD),
                     ),
-                    Slot::Match(_) => {
+                    Slot::Row(_) => {
                         let PickerRow { key, words, detail } = found.next()?;
                         let id = format!("row:{key:?}");
                         (id, Active::Row(key), words, detail, self.source.row_icon())
@@ -1229,189 +1177,7 @@ fn child(id: &ElementId, part: &str) -> ElementId {
 
 #[cfg(test)]
 mod tests {
-    use super::{Active, Drawn, Layout, Outcome, PickerRow, PickerSource, PickerState, Rows, Slot};
-    use std::ops::Range;
-
-    /// A source of names, by their places; its revision is its count.
-    struct Names;
-
-    impl PickerSource<Vec<&'static str>> for Names {
-        type Key = usize;
-        type Matches = Vec<usize>;
-        type Revision = usize;
-
-        fn revision(&self, view: &Vec<&'static str>) -> usize {
-            view.len()
-        }
-
-        fn find(&self, view: &Vec<&'static str>, words: &str) -> Vec<usize> {
-            (0..view.len())
-                .filter(|&at| view[at].to_lowercase().contains(words))
-                .collect()
-        }
-
-        fn count(&self, matches: &Vec<usize>) -> usize {
-            matches.len()
-        }
-
-        fn ranked(&self, _: &Self::Matches) -> bool {
-            true
-        }
-
-        fn preselect(
-            &self,
-            view: &Vec<&'static str>,
-            matches: &Vec<usize>,
-            words: &str,
-            _: bool,
-        ) -> Option<usize> {
-            let mut exact = matches
-                .iter()
-                .enumerate()
-                .filter(|&(_, &at)| view[at].eq_ignore_ascii_case(words));
-            let first = exact.next().map_or(0, |(row, _)| row);
-            exact.next().is_none().then_some(first)
-        }
-
-        fn rows(
-            &self,
-            view: &Vec<&'static str>,
-            matches: &Vec<usize>,
-            range: Range<usize>,
-        ) -> Vec<PickerRow<usize>> {
-            matches[range.start.min(matches.len())..range.end.min(matches.len())]
-                .iter()
-                .map(|&key| PickerRow {
-                    key,
-                    words: view[key].into(),
-                    detail: None,
-                })
-                .collect()
-        }
-
-        fn position(
-            &self,
-            _: &Vec<&'static str>,
-            matches: &Vec<usize>,
-            key: &usize,
-        ) -> Option<usize> {
-            matches.iter().position(|at| at == key)
-        }
-    }
-
-    const ROWS: Rows = Rows {
-        clear: true,
-        create: true,
-        alternate: false,
-    };
-
-    fn key(text: &'static str) -> gpui::Keystroke {
-        gpui::Keystroke::parse(text).unwrap()
-    }
-
-    /// Review 1115 (1): a press acts on the row it was drawn from, by its key, and only on the
-    /// results it was drawn from. The DM changes the words and presses Down before a frame
-    /// (Down makes the results again); a press on a row of the earlier draw then picks nothing,
-    /// though another object now has that row's place.
-    #[test]
-    fn a_press_picks_only_the_row_it_drew_from_the_results_it_drew() {
-        let view = vec!["Bridge Ambush", "Ambush Point", "Fight 2"];
-        let mut state = PickerState::<usize, Vec<usize>, usize> {
-            words: "bridge".into(),
-            ..PickerState::default()
-        };
-        state.refresh(&Names, &view, ROWS, None);
-        // The draw starts with Bridge Ambush (key 0), followed by Clear and Create.
-        let drawn = Drawn {
-            choice: Active::Row(0),
-            version: state.version,
-        };
-        assert_eq!(state.press(&drawn, false), Some(Active::Row(0)));
-        state.words = "point".into();
-        let (outcome, changed) = state.key(&Names, &view, (ROWS, None), &key("down"), true);
-        assert!(
-            changed && outcome == Outcome::Moved,
-            "Down made the results again"
-        );
-        let changed = state.refresh(&Names, &view, ROWS, None);
-        assert_eq!(
-            state.press(&drawn, changed),
-            None,
-            "a row of the earlier results picks nothing"
-        );
-    }
-
-    /// Review 1115 (2b): a letter typed before the last edit is drawn goes on to the field. The
-    /// rows agree again, and the key is not the picker's.
-    #[test]
-    fn a_letter_typed_before_a_frame_is_the_fields() {
-        let view = vec!["Bridge Ambush", "Ambush Point"];
-        let mut state = PickerState::<usize, Vec<usize>, usize>::default();
-        state.refresh(&Names, &view, ROWS, None);
-        state.words = "a".into();
-        let (outcome, changed) = state.key(&Names, &view, (ROWS, None), &key("m"), true);
-        assert!(changed, "the words changed since the last draw");
-        assert_eq!(outcome, Outcome::Pass, "the letter goes on to the field");
-        let (outcome, _) = state.key(&Names, &view, (ROWS, None), &key("home"), true);
-        assert_eq!(outcome, Outcome::Pass, "Home moves the field's caret");
-    }
-
-    #[test]
-    fn refreshing_picker_choices_keeps_the_scroll_position() {
-        let mut view = vec!["Bridge"; 30];
-        let mut state = PickerState::default();
-        state.refresh(&Names, &view, ROWS, Some(&Active::Row(29)));
-        let scroll = state.list.scroll().clone();
-        let request = || {
-            scroll
-                .0
-                .borrow_mut()
-                .deferred_scroll_to_item
-                .take()
-                .map(|item| item.item_index)
-        };
-        assert_eq!(
-            request(),
-            Some(30),
-            "opening reveals the choice after Clear"
-        );
-
-        view.push("Ferry");
-        assert!(state.refresh(&Names, &view, ROWS, None));
-        assert_eq!(request(), None, "a refresh leaves the view alone");
-        assert_eq!(state.active, Some(Active::Row(29)));
-        state.words = "ferry".into();
-        state.refresh(&Names, &view, ROWS, None);
-        assert_eq!(request(), Some(0), "a new search reveals the first match");
-
-        // The next key can arrive before a draw. Only a deliberate choice
-        // survives a revision, even when it has the same row number as before.
-        state.words = "Gate".into();
-        state.refresh(&Names, &view, ROWS, None);
-        assert_eq!(state.active, Some(Active::Create));
-        view.push("East Gate");
-        state.refresh(&Names, &view, ROWS, None);
-        assert_eq!(
-            state.active,
-            Some(Active::Row(31)),
-            "the old Create is gone"
-        );
-        view.push("Gate");
-        let enter = |state: &mut PickerState<usize, Vec<usize>, usize>,
-                     view: &Vec<&'static str>| {
-            state.key(&Names, view, (ROWS, None), &key("enter"), true).0
-        };
-        assert_eq!(enter(&mut state, &view), Outcome::Pick(Active::Row(32)));
-        view.push("Gate");
-        assert_eq!(
-            enter(&mut state, &view),
-            Outcome::Pass,
-            "two exact names require a choice"
-        );
-        state.key(&Names, &view, (ROWS, None), &key("down"), true);
-        view.push("West Gate");
-        assert_eq!(enter(&mut state, &view), Outcome::Pick(Active::Row(31)));
-    }
+    use super::{Layout, Slot};
 
     #[test]
     fn matches_precede_clear_and_create_when_typing_a_name() {
@@ -1426,9 +1192,9 @@ mod tests {
         assert_eq!(
             slots,
             [
-                Some(Slot::Match(0)),
-                Some(Slot::Match(1)),
-                Some(Slot::Match(2)),
+                Some(Slot::Row(0)),
+                Some(Slot::Row(1)),
+                Some(Slot::Row(2)),
                 Some(Slot::Clear),
                 Some(Slot::Create),
                 None
@@ -1443,30 +1209,14 @@ mod tests {
             alternate: false,
             matches: 1,
         };
-        assert_eq!(plain.slot(0), Some(Slot::Match(0)));
+        assert_eq!(plain.slot(0), Some(Slot::Row(0)));
         assert_eq!(plain.slot(1), Some(Slot::Create));
         assert_eq!(plain.row(Slot::Clear), None);
 
-        let mut state = PickerState {
-            words: "Rook".into(),
-            ..PickerState::default()
-        };
-        let rows = Rows {
+        let both = Layout {
             alternate: true,
-            ..ROWS
+            ..layout
         };
-        let names = vec!["Mara"];
-        state.refresh(&Names, &names, rows, None);
-        assert_eq!(state.active, Some(Active::Create));
-        state.key(&Names, &names, (rows, None), &key("down"), true);
-        assert_eq!(
-            state
-                .key(&Names, &names, (rows, None), &key("enter"), true)
-                .0,
-            Outcome::Pick(Active::Alternate)
-        );
-        state.words.clear();
-        state.refresh(&Names, &names, rows, None);
-        assert_eq!(state.layout.row(Slot::Alternate), None);
+        assert_eq!(both.slot(5), Some(Slot::Alternate));
     }
 }

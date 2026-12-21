@@ -51,7 +51,7 @@ pub struct KeyList {
 struct Objects {
     active_id: Option<SharedString>,
     copied: Option<super::Copied<(SharedString, String)>>,
-    menu: Option<OpenRowMenu>,
+    menu: Option<Rc<OpenRowMenu>>,
     id: Option<ElementId>,
     field: Option<FocusHandle>,
     measured: Option<gpui::ListState>,
@@ -374,7 +374,7 @@ impl KeyList {
     ) -> AnyElement {
         let id = id.into();
         let name = name.into();
-        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
+        let keys = ElementId::from((id.clone(), "keys"));
         let list = div()
             .id(keys.clone())
             .key_context(WALKS)
@@ -809,18 +809,6 @@ impl<V> Clone for Keys<V> {
     }
 }
 
-enum Holder {
-    Frame,
-    FirstInRange,
-    Active(usize),
-    Top(usize),
-}
-
-enum Menus {
-    Asked,
-    Made(std::cell::RefCell<Option<(usize, AnyElement)>>),
-}
-
 fn menu_id(list: &ElementId, id: &str) -> ElementId {
     ElementId::NamedChild(
         std::sync::Arc::new(list.clone()),
@@ -1042,24 +1030,15 @@ impl<V: 'static> Keys<V> {
             return row;
         };
         let index = (rows.index)(view);
-        let is_object = |_: &mut V, at: usize| index.id(at).is_some();
-        if is_object(view, row) {
-            return row;
+        let is_object = |at: &usize| index.id(*at).is_some();
+        let forward = || (row..self.count).find(is_object);
+        let back = || (0..=row).rev().find(is_object);
+        if down {
+            forward().or_else(back)
+        } else {
+            back().or_else(forward)
         }
-        let ahead: Box<dyn Iterator<Item = usize>> = if down {
-            Box::new(row + 1..self.count)
-        } else {
-            Box::new((0..row).rev())
-        };
-        let behind: Box<dyn Iterator<Item = usize>> = if down {
-            Box::new((0..row).rev())
-        } else {
-            Box::new(row + 1..self.count)
-        };
-        ahead
-            .chain(behind)
-            .find(|&at| is_object(view, at))
-            .unwrap_or(row)
+        .unwrap_or(row)
     }
 
     fn command(
@@ -1079,7 +1058,7 @@ impl<V: 'static> Keys<V> {
         let Some(row) = (rows.index)(view).row_of(&id) else {
             return false;
         };
-        let mut commands = (rows.commands)(view, &id);
+        let commands = (rows.commands)(view, &id);
         if key == RowGesture::Menu {
             if commands.is_empty() {
                 return false;
@@ -1093,51 +1072,26 @@ impl<V: 'static> Keys<V> {
                 .into_iter()
                 .map(|command| command.into_item(&id, cx))
                 .collect();
-            list.objects.menu = Some(OpenRowMenu {
+            list.objects.menu = Some(Rc::new(OpenRowMenu {
                 object: id.clone(),
                 items,
-            });
+            }));
             super::menu::open_popup(menu_id(&list_id, &id), window, cx);
             return true;
         }
         let RowGesture::Command(key) = key else {
             return false;
         };
-        let Some(at) = commands.iter().position(|command| command.key == Some(key)) else {
+        let Some(command) = commands
+            .into_iter()
+            .find(|command| command.key == Some(key))
+        else {
             return false;
         };
-        let command = commands.swap_remove(at);
         if command.blocked.is_none() {
             (command.act)(view, window, cx);
         }
         true
-    }
-
-    fn menu(
-        &self,
-        view: &mut V,
-        list_id: &ElementId,
-        row: usize,
-        window: &Window,
-        cx: &mut Context<V>,
-    ) -> Option<AnyElement> {
-        let rows = self.rows.as_ref()?;
-        let object = (self.owner)(view).objects.menu.as_ref()?.object.clone();
-        let id = menu_id(list_id, &object);
-        if !super::menu::is_open(&id, window, cx) {
-            (self.owner)(view).objects.menu = None;
-            return None;
-        }
-        if (rows.index)(view).id(row).as_ref() != Some(&object) {
-            return None;
-        }
-        let open = (self.owner)(view).objects.menu.as_ref()?;
-        let menu = open
-            .items
-            .iter()
-            .cloned()
-            .fold(super::LayerMenu::new(id), super::LayerMenu::item);
-        Some(menu.on_row().into_any_element())
     }
 
     fn handler(
@@ -1262,13 +1216,12 @@ impl<V: 'static> Keys<V> {
         &self,
         list_id: &ElementId,
         view: &mut V,
-        holder: Holder,
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        menus: Menus,
         cx: &mut Context<V>,
     ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
         let keys = self.clone();
         let list_id = list_id.clone();
+        (self.owner)(view).objects.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
         let focus = (self.owner)(view).focus_handle(cx, true);
         let field = (self.owner)(view).objects.field.clone();
@@ -1280,12 +1233,10 @@ impl<V: 'static> Keys<V> {
             .map(|(id, _)| id.clone());
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
-        let measured_stop = std::cell::OnceCell::new();
+        let popup = (self.owner)(view).objects.menu.clone();
         move |range, window, cx| {
             let ring =
                 row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
-            let in_range = active.filter(|row| range.contains(row));
-            let mut range_stop = None;
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
@@ -1366,23 +1317,7 @@ impl<V: 'static> Keys<V> {
                         .group(GROUP)
                         .w_full()
                         .child(row);
-                    let stop = index.is_none() || object.is_some();
-                    let holds = match holder {
-                        Holder::Frame => false,
-                        Holder::FirstInRange => in_range.map_or_else(
-                            || stop && *range_stop.get_or_insert(at) == at,
-                            |row| row == at,
-                        ),
-                        Holder::Active(row) => row == at,
-                        Holder::Top(first) => {
-                            at >= first && stop && *measured_stop.get_or_init(|| at) == at
-                        }
-                    };
-                    if holds {
-                        frame = frame.track_focus(&focus);
-                    }
-                    if ring && active.map_or(holds, |row| row == at) {
-                        // The keyboard's row: the ring inside its edge, over its content.
+                    if ring && active == Some(at) {
                         frame = frame.child(super::target(
                             div()
                                 .absolute()
@@ -1415,23 +1350,20 @@ impl<V: 'static> Keys<V> {
                                 cx.stop_propagation();
                             }
                         });
-                    let menu = match &menus {
-                        Menus::Asked => entity
-                            .update(cx, |view, cx| keys.menu(view, &list_id, at, window, cx))
-                            .ok()
-                            .flatten(),
-                        Menus::Made(made) => {
-                            let mut made = made.borrow_mut();
-                            match made.take() {
-                                Some((row, menu)) if row == at => Some(menu),
-                                other => {
-                                    *made = other;
-                                    None
-                                }
-                            }
-                        }
-                    };
-                    frame.children(menu).into_any_element()
+                    let shown = popup
+                        .as_ref()
+                        .filter(|menu| menu.object == object)
+                        .and_then(|menu| {
+                            let id = menu_id(&list_id, &object);
+                            super::menu::is_open(&id, window, cx).then(|| {
+                                menu.items
+                                    .iter()
+                                    .cloned()
+                                    .fold(super::LayerMenu::new(id), super::LayerMenu::item)
+                                    .on_row()
+                            })
+                        });
+                    frame.children(shown).into_any_element()
                 })
                 .collect()
         }
@@ -1454,22 +1386,9 @@ impl<V: 'static> Keys<V> {
                     .height(row_height),
             )
         });
-        self.list_of(id, name, view, row_height, rows, cx)
-    }
-
-    pub fn list_of<R: IntoElement + 'static>(
-        &self,
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        view: &mut V,
-        row_height: Pixels,
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        cx: &mut Context<V>,
-    ) -> AnyElement {
         let id = id.into();
         self.follow(view);
-        (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, Holder::Frame, rows, Menus::Asked, cx);
+        let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
         let list = (self.owner)(view);
         let ring = list.active(self.count).is_none();
@@ -1492,8 +1411,7 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
-        (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, Holder::FirstInRange, rows, Menus::Asked, cx);
+        let rows = self.framed(&id, view, rows, cx);
         let handler = self.handler(false, cx);
         let name = name.into();
         let element = self.frame(view, &id, &name, handler).child(uniform_column(
@@ -1507,16 +1425,19 @@ impl<V: 'static> Keys<V> {
 
     fn frame(
         &self,
-        _view: &mut V,
+        view: &mut V,
         id: &ElementId,
         name: &SharedString,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Stateful<Div> {
+        let list = (self.owner)(view);
+        let focus = list.focus.as_ref().expect("framed list");
         div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
+            .id((id.clone(), "keys"))
+            .track_focus(focus)
+            .when(list.active(self.count).is_none(), |frame| {
+                frame.focus(|s| s.border_color(colors().focus))
+            })
             .role(if self.tree.is_some() {
                 gpui::Role::Tree
             } else {
@@ -1546,7 +1467,6 @@ impl<V: 'static> Keys<V> {
             "each keyboard row needs its element"
         );
         self.follow(view);
-        (self.owner)(view).objects.id = Some(id.clone());
         let rows = self.ready_rows(&id, view, 0, rows, window, cx);
         let handler = self.handler(false, cx);
         let element = self
@@ -1569,18 +1489,10 @@ impl<V: 'static> Keys<V> {
     ) -> Vec<AnyElement> {
         let end = start + rows.len();
         let built = std::cell::RefCell::new(rows);
-        let made = self.rows.as_ref().and_then(|rows| {
-            let index = (rows.index)(view);
-            let open = (self.owner)(view).objects.menu.as_ref()?;
-            let row = index.row_of(&open.object)?;
-            Some((row, self.menu(view, id, row, window, cx)?))
-        });
         let framed = self.framed(
             id,
             view,
-            Holder::FirstInRange,
             move |_, _, _| std::mem::take(&mut *built.borrow_mut()),
-            Menus::Made(std::cell::RefCell::new(made)),
             cx,
         );
         framed(start..end, window, cx)
@@ -1601,7 +1513,6 @@ impl<V: 'static> Keys<V> {
         self.follow(view);
         let id = ElementId::from(id);
         let list = (self.owner)(view);
-        list.objects.id = Some(id.clone());
         let active = list.active(self.count);
         let focus = list.focus_handle(cx, true);
         let strip = list.objects.strip.get_or_insert_with(Default::default);
@@ -1677,7 +1588,6 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         list.objects.measured = Some(state.clone());
         let columns = list.objects.columns.clone();
-        list.objects.id = Some(id.clone());
         self.follow(view);
         let list = (self.owner)(view);
         if let Some(row) = list.objects.reflow.take()
@@ -1685,18 +1595,12 @@ impl<V: 'static> Keys<V> {
         {
             list.reveal(row);
         }
-        // The list must still receive keys if the active row is offscreen.
-        let holder = list
-            .visible_active()
-            .map_or_else(|| Holder::Top(list.top_row(state)), Holder::Active);
         let rows = self.framed(
             &id,
             view,
-            holder,
             move |range: Range<usize>, window: &mut Window, cx: &mut App| {
                 range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
             },
-            Menus::Asked,
             cx,
         );
         let handler = self.handler(false, cx);
