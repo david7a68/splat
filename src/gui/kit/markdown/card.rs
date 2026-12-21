@@ -27,7 +27,6 @@ impl CardHits {
     }
 }
 
-/// The part of `words` that can show in a space.
 pub(super) fn prefix(words: &str, width: Pixels, height: Pixels) -> &str {
     let lines = (height / Type::Prose.line_px()).ceil() as usize;
     let columns = (width / XS).ceil() as usize;
@@ -44,7 +43,11 @@ pub(crate) fn card(
 ) -> AnyElement {
     let prefix = prefix(words, width, height);
     let mut rows = Vec::new();
-    for block in parse::prepare(prefix, &Inputs::reader(Source::Note)).blocks {
+    let inputs = Inputs {
+        source: Source::Note,
+        ..Inputs::default()
+    };
+    for block in parse::prepare(prefix, &inputs).blocks {
         match block {
             Block::Paragraph(p) if !p.words.text.is_empty() => {
                 let heading = p.size > Type::Prose.size_px();

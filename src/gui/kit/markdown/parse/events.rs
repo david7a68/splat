@@ -9,11 +9,8 @@ use std::ops::Range;
 
 type Read<'a> = (Event<'a>, Range<usize>);
 
-/// How the `[[link]]` being read is drawn.
 enum Wiki {
-    /// As written.
     Plain,
-    /// Its label, without a link.
     Label,
     Link,
     /// The index gave its words: its own events draw nothing.
@@ -28,7 +25,6 @@ struct Events<'a, 'i> {
     out: Vec<Read<'a>>,
 }
 
-/// The events to draw, and the source of the words that are link destinations.
 pub(super) fn events<'a>(
     note: &'a str,
     inputs: &Inputs<'_>,
@@ -63,25 +59,21 @@ pub(super) fn events<'a>(
             }
         }
         match event {
-            Event::Start(Tag::Link {
-                link_type: LinkType::WikiLink { has_pothole },
-                dest_url,
-                ..
-            }) => {
-                wiki = Some((
-                    range.clone(),
-                    read.wiki(range, &dest_url, false, has_pothole),
-                ))
-            }
-            Event::Start(Tag::Image {
-                link_type: LinkType::WikiLink { has_pothole },
-                dest_url,
-                ..
-            }) => {
-                wiki = Some((
-                    range.clone(),
-                    read.wiki(range, &dest_url, true, has_pothole),
-                ))
+            Event::Start(
+                ref tag @ (Tag::Link {
+                    link_type: LinkType::WikiLink { has_pothole },
+                    ref dest_url,
+                    ..
+                }
+                | Tag::Image {
+                    link_type: LinkType::WikiLink { has_pothole },
+                    ref dest_url,
+                    ..
+                }),
+            ) => {
+                let embed = matches!(tag, Tag::Image { .. });
+                let how = read.wiki(range.clone(), dest_url, embed, has_pothole);
+                wiki = Some((range, how));
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let url = read.destination(dest_url);
@@ -92,10 +84,8 @@ pub(super) fn events<'a>(
             }
             Event::Text(text) if bracket == Some(range.start) && text.starts_with(')') => {
                 bracket = None;
-                read.push(
-                    Event::Text(text[1..].to_owned().into()),
-                    range.start + 1..range.end,
-                );
+                let rest = Event::Text(text[1..].to_owned().into());
+                read.push(rest, range.start + 1..range.end);
             }
             event => read.push(event, range),
         }
@@ -105,14 +95,10 @@ pub(super) fn events<'a>(
 
 impl<'a> Events<'a, '_> {
     fn text(&mut self, range: Range<usize>) {
-        self.push(
-            Event::Text(CowStr::Borrowed(&self.note[range.clone()])),
-            range,
-        );
+        let (event, range) = self.piece(range);
+        self.push(event, range);
     }
 
-    /// Add an event without the parts of it in a comment. A line that keeps its place shows a
-    /// mark where the comment starts.
     fn push(&mut self, event: Event<'a>, range: Range<usize>) {
         let first = self
             .comments
@@ -151,10 +137,8 @@ impl<'a> Events<'a, '_> {
     }
 
     fn piece(&self, range: Range<usize>) -> Read<'a> {
-        (
-            Event::Text(CowStr::Borrowed(&self.note[range.clone()])),
-            range,
-        )
+        let words = CowStr::Borrowed(&self.note[range.clone()]);
+        (Event::Text(words), range)
     }
 
     fn link(&mut self, range: &Range<usize>, url: CowStr<'a>) {
@@ -173,19 +157,17 @@ impl<'a> Events<'a, '_> {
         };
         let note = relative_note(&url, index, self.inputs.from).map(CowStr::from);
         let url = note.unwrap_or(url);
-        let missing = match index.reader_destination(&url, self.inputs.from) {
-            Cow::Owned(missing) => Some(missing),
-            Cow::Borrowed(_) => None,
-        };
-        missing.map_or(url, CowStr::from)
+        match index.reader_destination(&url, self.inputs.from) {
+            Cow::Owned(missing) => missing.into(),
+            Cow::Borrowed(_) => url,
+        }
     }
 
-    /// Whether a link is a captioned figure's, `([image](url))`. Its brackets are not drawn.
     fn figure(&mut self, range: &Range<usize>, url: &str) -> bool {
         let figure = self.note[..range.start].ends_with('(')
             && self.note[range.end..].starts_with(')')
             && self.note[range.clone()].starts_with("[image](")
-            && (self.inputs.art)(url).is_some();
+            && self.inputs.art.is_some_and(|art| art(url).is_some());
         if figure
             && let Some((Event::Text(text), before)) = self.out.last_mut()
             && before.end == range.start
@@ -205,10 +187,8 @@ impl<'a> Events<'a, '_> {
                 if embed {
                     return Wiki::Label;
                 }
-                self.link(
-                    &range,
-                    format!("{NOTE_LINK}{}", WikiLink::target(target)).into(),
-                );
+                let url = format!("{NOTE_LINK}{}", WikiLink::target(target));
+                self.link(&range, url.into());
                 Wiki::Link
             }
             None => {
@@ -236,7 +216,6 @@ impl<'a> Events<'a, '_> {
     }
 }
 
-/// The note link a relative Markdown link (`Places/Gate%20House.md#Door`) stands for.
 pub(crate) fn relative_note(
     url: &str,
     index: &ContentIndex,
@@ -255,7 +234,6 @@ pub(super) fn commented(comments: &[Range<usize>], at: usize) -> bool {
         .is_some_and(|comment| comment.contains(&at))
 }
 
-/// The parts of `range` outside the comments.
 pub(super) fn outside(range: &Range<usize>, comments: &[Range<usize>]) -> Vec<Range<usize>> {
     let first = comments.partition_point(|comment| comment.end <= range.start);
     let touching = comments[first..]
@@ -272,7 +250,6 @@ pub(super) fn outside(range: &Range<usize>, comments: &[Range<usize>]) -> Vec<Ra
     parts
 }
 
-/// The headings of the note's own words that have words under them, by their first byte.
 pub(super) fn heading_folds(
     events: &[Read<'_>],
     note: &str,
@@ -281,7 +258,6 @@ pub(super) fn heading_folds(
     struct Open {
         level: HeadingLevel,
         range: Range<usize>,
-        /// The event after the heading.
         body: usize,
     }
     let mut folds = HashMap::new();

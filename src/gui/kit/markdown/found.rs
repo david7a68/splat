@@ -13,12 +13,10 @@ pub(super) struct Shown<'a> {
     pub blocks: &'a [Block],
     pub sources: &'a [Option<BlockSource>],
     pub source: &'a str,
-    /// The part the note editor has open.
     pub hole: Option<Range<usize>>,
     pub input: Option<&'a Input>,
 }
 
-/// The open block's text and layout. An open cell leaves its table drawn.
 pub(crate) struct Input {
     pub range: Range<usize>,
     pub cell: Option<Cell>,
@@ -73,13 +71,26 @@ impl Input {
 pub(crate) struct Match {
     pub block: usize,
     pub place: Place,
-    /// The source byte where its reveal goes.
     pub anchor: usize,
     /// The bytes a replace changes. None when the source does not hold the words as drawn.
     pub source: Option<Range<usize>>,
 }
 
 impl Match {
+    pub(in crate::gui::kit) fn new(
+        block: usize,
+        place: Place,
+        anchor: usize,
+        source: Option<Range<usize>>,
+    ) -> Self {
+        Self {
+            block,
+            place,
+            anchor,
+            source,
+        }
+    }
+
     /// Cells on one row share an anchor. This tells their matches apart.
     pub(crate) fn start(&self) -> usize {
         self.source
@@ -88,17 +99,11 @@ impl Match {
     }
 }
 
-/// Where a match is drawn in its block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// Bytes of a paragraph's shown words.
     Words(Range<usize>),
-    Cell {
-        row: usize,
-        position: usize,
-    },
+    Cell { row: usize, position: usize },
     Whole,
-    /// Bytes of the open block, which can hold marks between the words.
     Source(Range<usize>),
 }
 
@@ -126,7 +131,6 @@ fn searched(words: &Words, query: &Needle) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The source of `shown`, when it holds the shown words byte for byte.
 pub(super) fn exact_source(
     map: &Map,
     words: &str,
@@ -138,7 +142,6 @@ pub(super) fn exact_source(
 }
 
 impl Shown<'_> {
-    /// The matches in the open block, each with its extent and the bytes a replace changes.
     fn in_input(
         &self,
         range: &Range<usize>,
@@ -164,7 +167,6 @@ impl Shown<'_> {
     }
 }
 
-/// The matches in the words drawn for source bytes `within`, in block order.
 pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -> Vec<Match> {
     let mut found = Vec::new();
     let cell = shown.input.and_then(|input| input.cell);
@@ -178,12 +180,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
     let input_matches = |found: &mut Vec<Match>, block, hole: Range<usize>| {
         for (range, source) in shown.in_input(&hole, &within, query) {
             let anchor = range.start;
-            found.push(Match {
-                block,
-                place: Place::Source(range),
-                anchor,
-                source,
-            });
+            found.push(Match::new(block, Place::Source(range), anchor, source));
         }
     };
     for (at, block) in shown.blocks.iter().enumerate() {
@@ -207,13 +204,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                     let Some(anchor) = anchor else { continue };
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
-                    let place = Place::Words(bytes);
-                    found.push(Match {
-                        block: at,
-                        place,
-                        anchor,
-                        source,
-                    });
+                    found.push(Match::new(at, Place::Words(bytes), anchor, source));
                 }
                 continue;
             }
@@ -231,13 +222,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         });
                         if let Some(input) = shown.input.filter(|_| open) {
                             for (bytes, source) in shown.in_input(&input.range, &within, query) {
-                                let (place, anchor) = (place.clone(), bytes.start);
-                                found.push(Match {
-                                    block: at,
-                                    place,
-                                    anchor,
-                                    source,
-                                });
+                                found.push(Match::new(at, place.clone(), bytes.start, source));
                             }
                             continue;
                         }
@@ -246,12 +231,9 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         };
                         let text = &cell.words.text;
                         for bytes in query.matches(text, 0..text.len()) {
-                            found.push(Match {
-                                block: at,
-                                place: place.clone(),
-                                anchor: *start,
-                                source: exact_source(&cell.words.source, text, bytes, shown.source),
-                            });
+                            let source =
+                                exact_source(&cell.words.source, text, bytes, shown.source);
+                            found.push(Match::new(at, place.clone(), *start, source));
                         }
                     }
                 }
@@ -266,12 +248,8 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             _ => 0,
         };
         let whole = if inside(range.start) { whole } else { 0 };
-        found.extend((0..whole).map(|_| Match {
-            block: at,
-            place: Place::Whole,
-            anchor: range.start,
-            source: None,
-        }));
+        let whole = (0..whole).map(|_| Match::new(at, Place::Whole, range.start, None));
+        found.extend(whole);
     }
     if let Some(hole) = hole {
         input_matches(&mut found, shown.blocks.len(), hole);

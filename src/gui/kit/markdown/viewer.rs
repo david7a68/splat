@@ -17,9 +17,7 @@ use std::sync::Arc;
 pub(super) struct Viewing {
     pub path: PathBuf,
     name: String,
-    /// None when the image cannot be read.
     size: Option<Size<Pixels>>,
-    /// Takes the keyboard back when the view closes.
     pub opener: FocusHandle,
     lens: Rc<Cell<Lens>>,
     frame: FocusHandle,
@@ -60,9 +58,7 @@ impl Viewing {
 struct Lens {
     /// None fits the image to the window.
     scale: Option<f32>,
-    /// From the centre.
     pan: Point<Pixels>,
-    /// Where the pointer holds the image.
     hand: Option<Point<Pixels>>,
 }
 
@@ -76,7 +72,6 @@ enum Act {
 
 const MAX_ZOOM: f32 = 8.0;
 
-/// The scale that fits an image to a room. It never grows.
 fn fit(image: Size<Pixels>, room: Size<Pixels>) -> f32 {
     (room.width / image.width)
         .min(room.height / image.height)
@@ -84,7 +79,6 @@ fn fit(image: Size<Pixels>, room: Size<Pixels>) -> f32 {
 }
 
 impl Lens {
-    /// The scale and the pan, with the image against the edges of the room.
     fn position(self, image: Size<Pixels>, room: Size<Pixels>) -> (f32, Point<Pixels>) {
         let fit = fit(image, room);
         let scale = self.scale.unwrap_or(fit).clamp(fit, MAX_ZOOM);
@@ -200,16 +194,14 @@ pub(super) fn viewer(
             keys(act, window);
             cx.stop_propagation();
         });
-        let hold = |hand| {
+        let hold = {
             let lens = lens.clone();
-            move |at: Point<Pixels>| {
-                lens.set(Lens {
-                    hand: Some(at).filter(|_| hand),
-                    ..lens.get()
-                })
+            move |hand| {
+                let now = lens.get();
+                lens.set(Lens { hand, ..now });
             }
         };
-        let (down, held, up, wheel) = (hold(true), hold(true), hold(false), apply.clone());
+        let (down, held, up, wheel) = (hold.clone(), hold.clone(), hold, apply.clone());
         let picture = div()
             .absolute()
             .left((room.width - shown.width) / 2.0 + pan.x)
@@ -225,18 +217,18 @@ pub(super) fn viewer(
                 cx.stop_propagation();
             })
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                down(event.position);
+                down(Some(event.position));
                 cx.stop_propagation();
             })
             .on_mouse_move(move |event, window, _| {
                 let hand = lens.get().hand;
                 let dragged = event.pressed_button == Some(MouseButton::Left);
                 if let Some(from) = hand.filter(|_| dragged) {
-                    held(event.position);
+                    held(Some(event.position));
                     apply(Act::Pan(event.position - from), window);
                 }
             })
-            .on_mouse_up(MouseButton::Left, move |event, _, _| up(event.position))
+            .on_mouse_up(MouseButton::Left, move |_, _, _| up(None))
     } else {
         pane.child(kit::secondary_text("Cannot read image."))
     };
@@ -273,32 +265,16 @@ pub(super) fn viewer(
     deferred(over).with_priority(2)
 }
 
-/// An image that opens at full size.
 pub fn image_preview(id: ElementId, path: PathBuf, name: String, size: Pixels) -> impl IntoElement {
-    Preview {
-        id,
-        path,
-        name,
-        size,
-    }
+    Preview(id, path, name, size)
 }
 
 #[derive(IntoElement)]
-struct Preview {
-    id: ElementId,
-    path: PathBuf,
-    name: String,
-    size: Pixels,
-}
+struct Preview(ElementId, PathBuf, String, Pixels);
 
 impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            id,
-            path,
-            name,
-            size,
-        } = self;
+        let Self(id, path, name, size) = self;
         let focus = kit::focus::own_stop(&id, window, cx);
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing>);
         let preview = div()
@@ -312,21 +288,18 @@ impl RenderOnce for Preview {
             .child(picture(path.clone(), ObjectFit::ScaleDown));
         let open = kept.read(cx).clone();
         let open = open.filter(|open| open.path == path && open.has_focus(window, cx));
-        let view = match open {
-            Some(open) => {
-                let (kept, opener) = (kept.clone(), focus.clone());
-                let close: OnAct = Rc::new(move |window, cx| {
-                    kept.update(cx, |kept, _| *kept = None);
-                    window.focus(&opener, cx);
-                    window.refresh();
-                });
-                Some(viewer(id, &open, close, window, cx).into_any_element())
-            }
-            None => {
+        if open.is_none() {
+            kept.update(cx, |kept, _| *kept = None);
+        }
+        let view = open.map(|open| {
+            let (kept, opener) = (kept.clone(), focus.clone());
+            let close: OnAct = Rc::new(move |window, cx| {
                 kept.update(cx, |kept, _| *kept = None);
-                None
-            }
-        };
+                window.focus(&opener, cx);
+                window.refresh();
+            });
+            viewer(id, &open, close, window, cx).into_any_element()
+        });
         let preview = preview.children(view);
         let preview = kit::focus::tab_stop(preview, &focus, kit::focus::Ring::Border, window, cx);
         kit::target(preview, name.clone()).on_click(move |_, window, cx| {

@@ -20,7 +20,6 @@ use std::rc::Rc;
 /// What every row's height depends on besides the row.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct MeasureKey {
-    /// The document's width in the last frame.
     pub width: Option<Pixels>,
     pub mode: Mode,
     pub table_width: Option<Pixels>,
@@ -30,7 +29,6 @@ pub(super) struct MeasureKey {
     pub rem: Pixels,
 }
 
-/// The rows of folded sections, in order and apart.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Hidden(pub Rc<Vec<Range<usize>>>);
 
@@ -45,13 +43,11 @@ impl Hidden {
     }
 }
 
-/// The editor's open block, in place of the rows it covers.
 pub(super) struct HoleRow {
     pub covered: Range<usize>,
     pub element: AnyElement,
 }
 
-/// Where a jump lands: this far below the top of a row.
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
@@ -68,17 +64,14 @@ struct Shown {
 }
 
 struct Slot {
-    /// For the open block, the first row it covers.
     row: usize,
     hole: bool,
     top: Pixels,
 }
 
-/// Where the shown rows are, from the top of the document.
 pub(super) struct Layout {
     shown: Shown,
     slots: Vec<Slot>,
-    /// The slots to measure in the next frame.
     flow: Vec<usize>,
     /// The slots with a control that Tab reaches.
     stops: Vec<usize>,
@@ -90,29 +83,20 @@ impl Layout {
         self.slots.get(slot + 1).map_or(self.total, |next| next.top)
     }
 
-    /// The slot that shows a row.
     fn of_row(&self, row: usize) -> Option<usize> {
-        if self
-            .shown
-            .covered
-            .as_ref()
-            .is_some_and(|covered| covered.contains(&row))
-        {
-            return self.slots.iter().position(|slot| slot.hole);
+        let covered = self.shown.covered.as_ref();
+        if covered.is_some_and(|covered| covered.contains(&row)) {
+            return self.hole();
         }
-        let at = self
-            .slots
-            .partition_point(|slot| (slot.row, !slot.hole) < (row, true));
-        self.slots
-            .get(at)
-            .filter(|slot| slot.row == row)
-            .map(|_| at)
+        let before = |slot: &Slot| (slot.row, !slot.hole) < (row, true);
+        let at = self.slots.partition_point(before);
+        (self.slots.get(at)?.row == row).then_some(at)
     }
 
     fn hole(&self) -> Option<usize> {
         let row = self.shown.covered.as_ref()?.start;
         let at = self.slots.partition_point(|slot| slot.row < row);
-        self.slots.get(at).filter(|slot| slot.hole).map(|_| at)
+        self.slots.get(at)?.hole.then_some(at)
     }
 
     fn within(&self, band: Range<Pixels>) -> Range<usize> {
@@ -121,7 +105,6 @@ impl Layout {
         first.saturating_sub(1)..end
     }
 
-    /// The controls on each side of `slot`.
     fn stops_beside(&self, slot: usize) -> impl Iterator<Item = usize> {
         let before = self.stops.partition_point(|stop| *stop < slot);
         let after = self.stops.partition_point(|stop| *stop <= slot);
@@ -130,14 +113,14 @@ impl Layout {
     }
 }
 
-/// The heights of a document's rows, kept between frames.
+/// What a row's height depends on, and the height once it is measured.
+type Height = (u64, Option<Pixels>);
+
 #[derive(Default)]
 pub(super) struct Heights {
     key: Option<MeasureKey>,
-    /// What each row's height depends on, and the height once it is measured.
-    rows: Vec<(u64, Option<Pixels>)>,
+    rows: Vec<Height>,
     hole: Pixels,
-    /// The rows of the last frame with an image that has no size yet.
     loading: HashSet<usize>,
     layout: Option<Rc<Layout>>,
 }
@@ -147,14 +130,10 @@ impl Heights {
     pub fn carry(&mut self, keys: Vec<u64>) {
         let old = std::mem::take(&mut self.rows);
         self.rows = keys.into_iter().map(|key| (key, None)).collect();
-        let same =
-            |(new, old): &(&mut (u64, Option<Pixels>), &(u64, Option<Pixels>))| new.0 == old.0;
-        let keep = |(new, old): (&mut (u64, Option<Pixels>), &(u64, Option<Pixels>))| new.1 = old.1;
-        self.rows
-            .iter_mut()
-            .zip(&old)
-            .take_while(same)
-            .for_each(keep);
+        let same = |(new, old): &(&mut Height, &Height)| new.0 == old.0;
+        let keep = |(new, old): (&mut Height, &Height)| new.1 = old.1;
+        let starts = self.rows.iter_mut().zip(&old);
+        starts.take_while(same).for_each(keep);
         let ends = self.rows.iter_mut().rev().zip(old.iter().rev());
         ends.take_while(same).for_each(keep);
         self.loading.clear();
@@ -165,7 +144,6 @@ impl Heights {
         self.loading.insert(row);
     }
 
-    /// No row above `row` can still grow.
     fn settled_above(&self, row: usize) -> bool {
         self.loading.iter().all(|at| *at >= row)
     }
@@ -261,9 +239,7 @@ pub(super) struct PlacedRows {
     pub selection: Vec<Range<usize>>,
     pub marks: Option<Marks>,
     pub jump: Option<Jump>,
-    /// The block whose control had the keyboard in the last frame.
     pub focused: Option<usize>,
-    /// Keeps the true width for the next frame.
     pub on_width: OnWidth,
 }
 
@@ -271,9 +247,7 @@ pub(super) struct PlacedRows {
 #[derive(Clone)]
 pub(crate) struct PlacedReport {
     pub bounds: Bounds<Pixels>,
-    /// The part in view, in window coordinates.
     pub visible: Range<Pixels>,
-    /// Each row built: its index, its source start, and its top in the window.
     pub rows: Vec<(usize, Option<usize>, Pixels)>,
     /// With `CHECK_EVERY_ROW`, the document's height with each row laid out alone.
     pub fresh: Option<Pixels>,
@@ -339,10 +313,7 @@ impl PlacedRows {
         }
         built.extend(layout.stops.first());
         built.extend(layout.stops.last());
-        let focused = self
-            .focused
-            .map(|block| rows::row_of(&self.draw.rows, block));
-        let focused = focused.and_then(|row| layout.of_row(row));
+        let focused = self.focused.and_then(|at| self.slot_at(at, layout));
         let hole = layout.hole();
         for slot in focused.into_iter().chain(hole) {
             built.insert(slot);
@@ -354,24 +325,19 @@ impl PlacedRows {
         // The embed's own reader reveals a match inside it.
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
         built.extend(marks.and_then(|marks| self.slot_at(marks.inner?, layout)));
-        let excerpt = self
-            .jump
-            .as_ref()
-            .filter(|jump| matches!(jump.want, Target::Excerpt(_)));
-        built.extend(excerpt.and_then(|jump| layout.of_row(jump.row)));
+        if let Some(jump) = &self.jump
+            && matches!(jump.want, Target::Excerpt(_))
+        {
+            built.extend(layout.of_row(jump.row));
+        }
         built
     }
 
-    /// Scroll the current match a third of the way down the column, unless it is in view.
     fn reveal(&self, top: Pixels, layout: &Layout, window: &mut Window, cx: &App) {
-        let (doc, marks) = (
-            &self.draw.doc,
-            self.marks.as_ref().filter(|marks| marks.reveal),
-        );
-        let Some((find, marks)) = doc.find.as_ref().zip(marks) else {
-            return;
-        };
-        let Some(found) = marks.current.and_then(|at| marks.found.get(at)) else {
+        let doc = &self.draw.doc;
+        let marks = self.marks.as_ref().filter(|marks| marks.reveal);
+        let found = marks.and_then(|marks| marks.found.get(marks.current?));
+        let Some((find, found)) = doc.find.as_ref().zip(found) else {
             return;
         };
         let at = found.anchor;
@@ -396,7 +362,6 @@ impl PlacedRows {
         refresh_next_frame(window);
     }
 
-    /// Land the jump once every height above it is known.
     fn land(&self, top: Pixels, layout: &Layout, above: bool, window: &mut Window, cx: &mut App) {
         let Some((jump, landing)) = self.jump.as_ref().zip(self.draw.doc.landing.as_ref()) else {
             return;
@@ -414,8 +379,16 @@ impl PlacedRows {
     }
 }
 
+fn space(height: Pixels, window: &mut Window, cx: &mut App) -> LayoutId {
+    let mut style = Style {
+        flex_shrink: 0.0,
+        ..Style::default()
+    };
+    style.size.height = height.into();
+    window.request_layout(style, [], cx)
+}
+
 impl Element for PlacedRows {
-    /// The slots in the flow.
     type RequestLayoutState = (Rc<Layout>, Vec<(usize, LayoutId, AnyElement)>);
     type PrepaintState = Vec<AnyElement>;
 
@@ -455,37 +428,19 @@ impl Element for PlacedRows {
         };
         let (mut children, mut flow) = (Vec::new(), Vec::new());
         let mut at = px(0.0);
-        let mut space = |height: Pixels, window: &mut Window, cx: &mut App| {
-            let mut style = Style {
-                flex_shrink: 0.0,
-                ..Style::default()
-            };
-            style.size.height = height.into();
-            children.push(window.request_layout(style, [], cx));
-        };
-        let mut laid = Vec::new();
         for slot in layout.flow.iter().copied() {
             let Slot { row, hole, top } = layout.slots[slot];
-            let element = match self.hole.take_if(|_| hole) {
+            let mut element = match self.hole.take_if(|_| hole) {
                 Some(hole) => hole.element,
                 None => self.row(&self.draw.rows[row], window, cx),
             };
-            laid.push((slot, top - at, element));
+            children.push(space(top - at, window, cx));
+            let id = element.request_layout(window, cx);
+            children.push(id);
+            flow.push((slot, id, element));
             at = layout.end(slot);
         }
-        for (slot, above, mut element) in laid {
-            space(above, window, cx);
-            let id = element.request_layout(window, cx);
-            flow.push((slot, id, element));
-        }
-        space(layout.total - at, window, cx);
-        // Each element of the flow stands after the space above it.
-        let mut ids = flow.iter().map(|(_, id, _)| *id);
-        let children: Vec<_> = children
-            .into_iter()
-            .flat_map(|space| [Some(space), ids.next()])
-            .flatten()
-            .collect();
+        children.push(space(layout.total - at, window, cx));
         let mut style = Style {
             display: Display::Flex,
             flex_direction: FlexDirection::Column,
@@ -507,10 +462,8 @@ impl Element for PlacedRows {
         let (width, top) = (bounds.size.width, bounds.top());
         (self.on_width)(width, window, cx);
         // The heights are for the width of the last frame.
-        let complete = self
-            .key
-            .width
-            .is_some_and(|kept| (kept - width).abs() <= px(0.5));
+        let kept = self.key.width;
+        let complete = kept.is_some_and(|kept| (kept - width).abs() <= px(0.5));
         let mut flowed = HashMap::new();
         let layout = {
             let mut heights = self.heights.borrow_mut();
@@ -545,9 +498,8 @@ impl Element for PlacedRows {
         self.report(bounds, &visible, (&layout, &built), window, cx);
         for slot in built {
             let place = &layout.slots[slot];
-            placement
-                .built
-                .push(top + place.top..top + layout.end(slot));
+            let bounds_y = top + place.top..top + layout.end(slot);
+            placement.built.push(bounds_y);
             if let Some(mut element) = flowed.remove(&slot) {
                 element.prepaint(window, cx);
                 elements.push(element);

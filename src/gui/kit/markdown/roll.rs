@@ -13,7 +13,6 @@ use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
 pub(crate) const YOUR_ROLL: &str = "Your roll";
-/// The harness's names for a result line and for a table.
 pub(crate) const ROLL_RESULT: &str = "Table roll result";
 pub(crate) const TABLE: &str = "Markdown table";
 pub(crate) const ADD_TO_ROLL_TABLES: &str = "Add to roll tables";
@@ -24,7 +23,6 @@ fn warning(words: &str) -> AnyElement {
 }
 
 impl Draw {
-    /// A table's columns, kept for the width they were laid out at.
     pub(super) fn laid_table(
         &self,
         at: usize,
@@ -113,7 +111,7 @@ impl Draw {
                 block.max_w(measure.max(laid.width))
             })
             .child(kit::target(div().child(rows), TABLE))
-            .children(rolls.map(|rolls| self.roll_control(at, table, rolls, result, window, cx)))
+            .children(rolls.map(|rolls| self.roll_control(table, rolls, result, window, cx)))
             .children(
                 table
                     .roll()
@@ -126,7 +124,6 @@ impl Draw {
 
     fn roll_control(
         &self,
-        at: usize,
         table: &parse::Table,
         (rolls, control, key): (&parse::Rolls, Control, TableKey),
         result: Option<RollResult>,
@@ -150,7 +147,7 @@ impl Draw {
             .as_ref()
             .map(|ctx| roll_table::typed_in(ctx, key))
             .unwrap_or_default();
-        let focus = self.focus(at, control, window, cx);
+        let focus = self.focus(control, &marker.key, window, cx);
         let button = {
             let ask = ask.clone();
             Button::secondary(part("roll"), format!("Roll {}", marker.dice))
@@ -166,7 +163,7 @@ impl Draw {
                     field.trailing(kit::secondary_text("Enter"))
                 })
                 // The row with the keyboard stays built.
-                .on_focused(move |_, cx| kept.update(cx, |kept, _| kept.focused = Some(at)))
+                .on_focused(move |_, cx| kept.update(cx, |kept, _| kept.focused = Some(control)))
                 .placeholder(YOUR_ROLL)
                 .name(format!("{YOUR_ROLL} for {label}"))
                 .width(XXL * 3.0)

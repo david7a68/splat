@@ -30,7 +30,6 @@ struct Jump {
     state: State,
 }
 
-/// What the pane's readers reported in this frame.
 #[derive(Default)]
 struct Frame {
     scheduled: bool,
@@ -56,7 +55,6 @@ impl Pending {
     }
 }
 
-/// What a pane gives its readers: they land its jump.
 #[derive(Clone, Default)]
 pub struct Landing(Rc<RefCell<Pending>>);
 
@@ -87,7 +85,6 @@ impl Landing {
         !self.0.borrow().frame.unsettled
     }
 
-    /// A reader of `document` was drawn. `complete`: its heights are for its width.
     pub(crate) fn painted(
         &self,
         document: Option<Uuid>,
@@ -115,7 +112,6 @@ impl Landing {
         self.schedule(window, cx);
     }
 
-    /// A reader drew the place at `top`. `settled`: nothing above it can still grow.
     pub(super) fn found(
         &self,
         document: Option<Uuid>,
@@ -181,7 +177,6 @@ impl Landing {
     }
 }
 
-/// A jump to bytes of one read-only note, which stay marked for 2 seconds.
 #[derive(Clone)]
 pub(crate) struct Excerpt(Landing);
 
@@ -208,7 +203,6 @@ impl Excerpt {
     }
 }
 
-/// A pane's jump. `S` names what the pane shows a reader of.
 pub struct PaneJump<S> {
     shown: Option<(S, String)>,
     landing: Landing,
@@ -226,7 +220,6 @@ impl<S> Default for PaneJump<S> {
 }
 
 impl<S: PartialEq> PaneJump<S> {
-    /// Jump to `heading` of `document`, which the pane shows as `shown`, or end the jump.
     pub fn ask(
         &mut self,
         shown: S,
@@ -255,7 +248,6 @@ impl<S: PartialEq> PaneJump<S> {
         }
     }
 
-    /// The note does not have the heading.
     pub fn missed(&self) -> bool {
         self.missed
     }

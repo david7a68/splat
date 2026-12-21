@@ -8,7 +8,6 @@ pub(super) struct Row {
     pub blocks: Range<usize>,
     /// Its source, in whole lines. The rows' starts never go down.
     pub source: Range<usize>,
-    /// How many block quotes hold it.
     pub quotes: usize,
 }
 
@@ -43,12 +42,10 @@ pub(super) fn rows(blocks: &[Block], sources: &[Option<BlockSource>]) -> Vec<Row
     rows
 }
 
-/// The first row whose source starts at or after byte `at`.
 pub(super) fn first_from(rows: &[Row], at: usize) -> usize {
     rows.partition_point(|row| row.source.start < at)
 }
 
-/// The row at a source byte, clamped to the rows this view draws.
 pub(super) fn containing(rows: &[Row], drawn: Range<usize>, at: usize) -> Option<usize> {
     let row = rows.partition_point(|row| row.source.start <= at);
     (!drawn.is_empty()).then(|| row.saturating_sub(1).clamp(drawn.start, drawn.end - 1))
@@ -60,7 +57,6 @@ pub(super) fn in_range(rows: &[Row], range: &Range<usize>) -> Range<usize> {
     first..first_from(rows, range.end.max(range.start + 1)).max(first)
 }
 
-/// The row that block `at` is in.
 pub(super) fn row_of(rows: &[Row], at: usize) -> usize {
     rows.partition_point(|row| row.blocks.end <= at)
 }

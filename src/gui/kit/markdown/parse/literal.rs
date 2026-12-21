@@ -91,12 +91,10 @@ pub(super) fn blocks(
             task: task.map(|(done, _)| done),
             task_source: task.map(|(_, at)| at),
             words_at,
-            depth: 0,
-            after: gpui::Pixels::ZERO,
             size: ty.size_px(),
             section_rule: rules.binary_search(&span.end).is_ok(),
-            code_block: false,
             fold,
+            ..Paragraph::default()
         };
         out.push(Block::Paragraph(Box::new(paragraph)), Some(source));
     }

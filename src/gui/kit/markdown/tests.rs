@@ -45,7 +45,8 @@ pub(crate) fn written_starts(
 ) -> (Vec<(usize, bool)>, Vec<usize>) {
     let inputs = parse::Inputs {
         managed,
-        ..parse::Inputs::reader(parse::Source::Visual)
+        source: parse::Source::Visual,
+        ..parse::Inputs::default()
     };
     let prepared = parse::prepare(source, &inputs);
     let blocks = prepared.blocks.iter().zip(&prepared.source);

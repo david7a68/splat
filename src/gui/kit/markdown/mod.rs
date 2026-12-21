@@ -61,7 +61,7 @@ use splat_content_ui::note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::ops::Range;
+use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -76,7 +76,6 @@ type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destina
 pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 
-/// The harness's name for a link or a fold control that shows the focus ring.
 pub(crate) const FOCUSED: &str = "Focus: ";
 pub(crate) const SECTION_RULE_GAP: Pixels = px(3.0);
 
@@ -97,7 +96,6 @@ impl TaskAct {
     }
 }
 
-/// Where a reader finds its link index and art, and leaves a pressed link.
 pub struct Host(pub StateContext);
 
 impl gpui::Global for Host {}
@@ -118,13 +116,31 @@ fn link_index(ctx: &StateContext) -> Option<Arc<ContentIndex>> {
 pub struct Markdown {
     id: ElementId,
     source: SharedString,
+    with: Options,
+}
+
+impl Deref for Markdown {
+    type Target = Options;
+
+    fn deref(&self) -> &Options {
+        &self.with
+    }
+}
+
+impl DerefMut for Markdown {
+    fn deref_mut(&mut self) -> &mut Options {
+        &mut self.with
+    }
+}
+
+#[derive(Default)]
+pub struct Options {
     mode: Mode,
-    /// A Skills row: a link's target covers its whole entry.
     entries: bool,
     sections: Option<parse::Sections>,
     measure: Option<Pixels>,
     wide_tables: bool,
-    heading_rules: bool,
+    unruled: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -163,7 +179,9 @@ pub struct Markdown {
     ctx: Option<StateContext>,
 }
 
+#[derive(Default)]
 pub(super) enum View {
+    #[default]
     Reader,
     Note,
     Literal,
@@ -171,6 +189,15 @@ pub(super) enum View {
 }
 
 impl View {
+    fn source(&self) -> parse::Source {
+        match self {
+            Self::Reader => parse::Source::Tracked,
+            Self::Note => parse::Source::Note,
+            Self::Literal => parse::Source::Literal,
+            Self::Formatted(_) => parse::Source::Visual,
+        }
+    }
+
     fn is_reader(&self) -> bool {
         matches!(self, Self::Reader | Self::Note)
     }
@@ -220,12 +247,10 @@ impl SourceProbe {
         Some((at, point))
     }
 
-    /// The source byte a press at `position` gives.
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         self.ask(|presses| presses.source_at_point(position))
     }
 
-    /// Whether the next frame puts the rows where the last one did.
     pub fn settled(&self) -> bool {
         self.ask(|presses| Some(presses.settled())) != Some(false)
     }
@@ -241,7 +266,6 @@ impl SourceProbe {
         self.ask(|presses| presses.point_at_source(at))
     }
 
-    /// The drawn row next to `edge`, outside the open block's bytes `skip`.
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
         self.ask(|presses| presses.row_beside(edge, down, skip))
     }
@@ -257,7 +281,6 @@ impl SourceProbe {
     }
 }
 
-/// One visual line: its caret stops, each a source byte and its x, from left to right.
 #[derive(Clone, Debug)]
 pub struct DrawnRow {
     pub top: Pixels,
@@ -274,45 +297,10 @@ impl Markdown {
         Self {
             id: id.into(),
             source: source.into(),
-            mode: Mode::Reader,
-            entries: false,
-            sections: None,
-            measure: Some(READER_MEASURE),
-            wide_tables: false,
-            heading_rules: true,
-            file: None,
-            rolls: None,
-            on_link: None,
-            on_target: None,
-            on_note: None,
-            on_own_note: None,
-            on_named: None,
-            destinations: None,
-            on_press_source: None,
-            on_missing_link: None,
-            on_task_press: None,
-            on_table: None,
-            heading_folds: None,
-            table_editor: None,
-            spelling: None,
-            hole: None,
-            selection: Vec::new(),
-            start: 0,
-            end: None,
-            view: View::Reader,
-            probe: None,
-            column: None,
-            landing: None,
-            entry: None,
-            roll_source: None,
-            managed: None,
-            find: None,
-            find_input: None,
-            replace: None,
-            chain: Vec::new(),
-            kept_in: None,
-            given: None,
-            ctx: None,
+            with: Options {
+                measure: Some(READER_MEASURE),
+                ..Options::default()
+            },
         }
     }
 
@@ -326,7 +314,6 @@ impl Markdown {
         self
     }
 
-    /// Small prose at any width, for a side panel.
     pub fn compact(mut self) -> Self {
         self.mode = Mode::Compact;
         self
@@ -337,7 +324,6 @@ impl Markdown {
         self
     }
 
-    /// Dense rows of a field and its value.
     pub fn fields(mut self) -> Self {
         self.mode = Mode::Dense;
         self
@@ -348,7 +334,6 @@ impl Markdown {
         self.fields()
     }
 
-    /// The words of a list row, on one block with no space after it.
     pub fn row_words(mut self, muted: bool) -> Self {
         self.mode = Mode::Row { muted };
         self.full_width()
@@ -371,11 +356,10 @@ impl Markdown {
     }
 
     pub(super) fn unruled_headings(mut self) -> Self {
-        self.heading_rules = false;
+        self.unruled = true;
         self
     }
 
-    /// The file the words are from: links resolve from it.
     pub fn document(mut self, file: impl Into<Option<NoteFile>>) -> Self {
         self.file = file.into();
         self
@@ -385,53 +369,25 @@ impl Markdown {
         self.file.as_ref().map(NoteFile::id)
     }
 
-    /// The note that owns the roll tables, when it is not the `document`.
     pub fn rolls_of(mut self, id: impl Into<Option<Uuid>>) -> Self {
         self.rolls = id.into();
         self
     }
 
-    event_handler!(
-        /// Takes note, web and Lookup links as words; a dice link still rolls.
-        on_link(&str)
-    );
-    event_handler!(
-        /// Takes note links as the place they resolved to.
-        on_note(&Destination)
-    );
-    event_handler!(
-        /// Takes note links as written between the brackets.
-        on_own_note(&str)
-    );
-    event_handler!(
-        /// Takes a bold name that matches an entry.
-        on_named(&str)
-    );
-    event_handler!(
-        /// Takes every link.
-        on_target(&LinkTarget)
-    );
-    event_handler!(
-        /// A left press: the nearest source byte, or `None` on a control.
-        on_press_source(Option<usize>, &MouseDownEvent)
-    );
+    event_handler!(on_link(&str));
+    event_handler!(on_note(&Destination));
+    event_handler!(on_own_note(&str));
+    event_handler!(on_named(&str));
+    event_handler!(on_target(&LinkTarget));
+    event_handler!(on_press_source(Option<usize>, &MouseDownEvent));
     event_handler!(on_task_press(TaskAct));
-    event_handler!(
-        /// Repair the link at this source byte.
-        on_missing_link(usize)
-    );
-
-    /// `Add to roll tables` and `Add to Log`.
-    pub fn on_table(self, handler: impl Fn(TableAct, &mut Window, &mut App) + 'static) -> Self {
-        self.on_table_rc(Some(Rc::new(handler)))
-    }
+    event_handler!(on_missing_link(usize));
 
     pub(crate) fn on_table_rc(mut self, handler: Option<OnTable>) -> Self {
         self.on_table = handler;
         self
     }
 
-    /// Where the host's own rule sends note links and bold names.
     pub fn destinations(
         mut self,
         resolve: impl Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination> + 'static,
@@ -472,7 +428,6 @@ impl Markdown {
         self
     }
 
-    /// A note as the formatted editor shows it.
     pub(crate) fn read_note(mut self) -> Self {
         self.view = View::Note;
         self.unruled_headings()
@@ -490,13 +445,11 @@ impl Markdown {
         self
     }
 
-    /// Blocks the caller manages, each drawn as one muted line.
     pub fn managed(mut self, managed: Managed) -> Self {
         self.managed = Some(managed);
         self
     }
 
-    /// The words are sections under H2 headings (`push_section`).
     pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
         self.sections = Some(parse::Sections { look, at_top });
         self
@@ -507,7 +460,6 @@ impl Markdown {
         self
     }
 
-    /// The name a dice link shows with its roll.
     pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
         self.entry = Some(name.into());
         self
@@ -518,7 +470,6 @@ impl Markdown {
         self
     }
 
-    /// The scroll column around the document; its links become Tab stops.
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.column = Some(handle.clone());
         self
@@ -552,13 +503,11 @@ impl Markdown {
     }
 }
 
-/// The heading sections that fold, and what a press on a fold control does.
 #[derive(Clone)]
 pub(crate) struct HeadingFolds {
     pub owner: FoldOwner,
     pub hidden: HiddenSections,
     pub on_press: OnHeadingFold,
-    /// Open the folds that hold these bytes.
     pub on_open: OnOpenFolds,
 }
 
@@ -599,7 +548,6 @@ impl HeadingFolds {
     }
 }
 
-/// Each hidden section: its heading line's start and its body, in order and apart.
 pub(crate) type HiddenSections = Rc<Revised<Vec<(usize, Range<usize>)>>>;
 
 pub(crate) fn hidden_sections(
@@ -612,7 +560,6 @@ pub(crate) fn hidden_sections(
     Rc::new(Revised::new(ranges.collect()))
 }
 
-/// What the blocks were made from.
 #[derive(PartialEq)]
 struct Key {
     words: SharedString,
@@ -631,7 +578,6 @@ struct Key {
     all_open: bool,
 }
 
-/// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
     key: Option<Key>,
@@ -644,12 +590,12 @@ struct Prepared {
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
     /// The table with the open cell keeps its columns while the DM types.
     editing: Option<(Pixels, Rc<table::Laid>)>,
-    focus: HashMap<Control, FocusHandle>,
-    /// The block whose control has the keyboard.
-    focused: Option<usize>,
+    focus: HashMap<(Control, u64), FocusHandle>,
+    focused: Option<Control>,
+    /// A pressed task box, and the words it was drawn for. It acts when they are drawn again.
+    ticked: Option<(SharedString, TaskAct)>,
     viewing: Option<viewer::Viewing>,
     copied_roll: Option<super::Copied<(Control, String)>>,
-    /// The callouts the DM holds another way than written.
     flipped: HashSet<parse::FoldKey>,
     found: Option<KeptFound>,
     embedded: HashMap<ElementId, Entity<Prepared>>,
@@ -661,15 +607,12 @@ struct KeptFound {
     within: Range<usize>,
     hole: Option<Range<usize>>,
     found: Found,
-    /// The matches up to each embed, with the embed's block and byte; the last has none.
     parts: Rc<Vec<(Found, Option<(usize, usize)>)>>,
 }
 
-/// The matches of one stretch, in the order Find steps through them.
 struct FoundPart {
     id: ElementId,
     found: Found,
-    /// The byte of the embed that holds them.
     embed: Option<usize>,
 }
 
@@ -700,21 +643,20 @@ impl Markdown {
         if !prose {
             self.on_press_source = None;
         }
-        let (source, previews) = match &self.view {
-            View::Formatted(visual) => {
+        let source = self.view.source();
+        let previews = match &self.view {
+            View::Formatted(Visual {
+                previews: Some(items),
+                ..
+            }) => {
                 let open = self.hole.as_ref().map(|hole| hole.range.start);
-                let previews = visual.previews.clone();
-                (
-                    parse::Source::Visual,
-                    previews.map(|items| items.with_input(open, self.source.len())),
-                )
+                Some(items.clone().with_input(open, self.source.len()))
             }
-            View::Literal => (parse::Source::Literal, None),
-            View::Note => (parse::Source::Note, None),
-            View::Reader => (parse::Source::Tracked, None),
+            _ => None,
         };
         let embeds = prose && !source.source_view() && self.file.is_some();
-        self.chain.extend(self.note());
+        let note = self.note();
+        self.chain.extend(note);
         kept.update(cx, |kept, _| {
             if kept.key.as_ref().is_some_and(|key| key.file != self.file) {
                 kept.flipped.clear();
@@ -745,11 +687,11 @@ impl Markdown {
                 mode: self.mode,
                 index: index.as_deref(),
                 from: self.file.as_ref(),
-                art: &art,
+                art: Some(&art),
                 managed: self.managed,
                 sections: self.sections,
                 source,
-                flipped: &|fold| key.flipped.contains(&fold),
+                flipped: Some(&|fold| key.flipped.contains(&fold)),
                 all_open: key.all_open,
                 fold_headings: key.fold_headings,
                 embeds: embeds.then_some(self.chain.as_slice()),
@@ -759,11 +701,8 @@ impl Markdown {
         let selectable =
             self.view.is_reader() && !matches!(self.mode, Mode::Row { .. } | Mode::Card);
         kept.update(cx, |kept, _| {
-            kept.heights.borrow_mut().carry(height_keys(
-                &prepared.rows,
-                &prepared.blocks,
-                &prepared.source,
-            ));
+            let heights = height_keys(&prepared.rows, &prepared.blocks, &prepared.source);
+            kept.heights.borrow_mut().carry(heights);
             kept.copy = selectable.then(|| {
                 let (blocks, rows) = (&prepared.blocks, &prepared.rows);
                 Rc::new(select::Document::new(blocks, rows, self.source.clone()))
@@ -772,13 +711,20 @@ impl Markdown {
             kept.source = Rc::new(prepared.source);
             kept.rows = Rc::new(prepared.rows);
             kept.tables.clear();
-            kept.focused = None;
+            if let Some(old) = &kept.key
+                && old.words != key.words
+            {
+                let moved = |at: usize| moved(old.words.as_bytes(), key.words.as_bytes(), at);
+                let focus = std::mem::take(&mut kept.focus).into_iter();
+                let focus = focus.filter_map(|((at, same), f)| Some(((moved(at)?, same), f)));
+                kept.focus = focus.collect();
+                kept.focused = kept.focused.and_then(moved);
+            }
             kept.key = Some(key);
         });
         kept
     }
 
-    /// The document's matches, and the parts Find counts: its own and its embeds'.
     fn find_parts(
         &self,
         kept: &Entity<Prepared>,
@@ -866,7 +812,6 @@ impl Markdown {
         Some((found, parts))
     }
 
-    /// The reader of an embed's words. It takes the host's acts on places, not on written words.
     fn embed_reader(
         &self,
         kept: &Entity<Prepared>,
@@ -903,7 +848,6 @@ impl Markdown {
         Some(words.when(self.mode == Mode::Tile, Markdown::in_tile))
     }
 
-    /// The rows inside folded sections.
     fn hidden_rows(&self, rows: &[Row]) -> placed::Hidden {
         let hidden = self
             .heading_folds
@@ -916,7 +860,6 @@ impl Markdown {
         placed::Hidden(Rc::new(ranges.collect()))
     }
 
-    /// The row and the inset where a jump lands.
     fn jump_target(
         &self,
         (rows, blocks): (&[Row], &[Block]),
@@ -959,7 +902,6 @@ impl Markdown {
     }
 }
 
-/// What each row's height depends on, besides the width and the type.
 fn height_keys(
     rows: &[Row],
     blocks: &[Block],
@@ -970,17 +912,13 @@ fn height_keys(
         (row.quotes, row.blocks.end == blocks.len()).hash(&mut key);
         for at in row.blocks.clone() {
             std::mem::discriminant(&blocks[at]).hash(&mut key);
-            sources[at]
-                .as_ref()
-                .map(|source| source.lines.len())
-                .hash(&mut key);
+            let lines = sources[at].as_ref().map(|source| source.lines.len());
+            lines.hash(&mut key);
             match &blocks[at] {
-                Block::Gap(gap) => f32::from(*gap).to_bits().hash(&mut key),
+                Block::Gap(gap) => gap.hash(&mut key),
                 Block::Paragraph(p) => {
                     (&p.words.text, p.depth, p.fold.is_some()).hash(&mut key);
-                    [p.after, p.size, p.words.line]
-                        .map(|size| f32::from(size).to_bits())
-                        .hash(&mut key);
+                    (p.after, p.size, p.words.line).hash(&mut key);
                 }
                 Block::Section { title, first, .. } => (title, first).hash(&mut key),
                 Block::Figures(figures, _) => {
@@ -1005,6 +943,25 @@ fn height_keys(
     rows.iter().map(key).collect()
 }
 
+/// Where byte `at` is after a change. None in the change, or where the change can be on either
+/// side of it: a key must not act on another control.
+fn moved(old: &[u8], new: &[u8], at: usize) -> Option<usize> {
+    let same = |(a, b): &(&u8, &u8)| a == b;
+    let before = old.iter().zip(new).take_while(same).count();
+    let after = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(same)
+        .count();
+    let least = old.len().min(new.len());
+    if at < before.min(least - after) {
+        return Some(at);
+    }
+    let from_end = old.len() - at;
+    (from_end <= after.min(least - before)).then(|| new.len() - from_end)
+}
+
 fn child(id: &ElementId, name: String) -> ElementId {
     ElementId::NamedChild(Arc::new(id.clone()), name.into())
 }
@@ -1012,14 +969,18 @@ fn child(id: &ElementId, name: String) -> ElementId {
 impl RenderOnce for Markdown {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let kept = self.prepare(window, cx);
+        if let Some((words, act)) = kept.update(cx, |kept, _| kept.ticked.take())
+            && let Some(on_task_press) = self.on_task_press.clone()
+            && words == self.source
+        {
+            window.defer(cx, move |window, cx| on_task_press(act, window, cx));
+        }
         let parts = self.find_parts(&kept, window, cx);
-        let (blocks, rows, source, width) = {
-            let kept = kept.read(cx);
-            let (blocks, rows) = (kept.blocks.clone(), kept.rows.clone());
-            (blocks, rows, kept.source.clone(), kept.width)
-        };
+        let now = kept.read(cx);
+        let (blocks, rows, width) = (now.blocks.clone(), now.rows.clone(), now.width);
+        let source = now.source.clone();
         let mut marks = None;
-        if let (Some(find), Some((found, parts))) = (&self.find, parts) {
+        if let (Some(find), Some((found, parts))) = (self.find.clone(), parts) {
             let given = self.given.take().unwrap_or_else(|| {
                 let reports = parts.iter().map(|part| {
                     let replace = self.replace.clone().filter(|_| part.embed.is_none());
@@ -1036,30 +997,26 @@ impl RenderOnce for Markdown {
             };
             let mut from = 0;
             for part in &parts {
+                let mine = part.embed.is_none();
                 if let Some(given) = given.get(&part.id)
                     && let Some(at) = given.current
                 {
-                    own.reveal = given.reveal;
-                    own.inner = part.embed;
-                    own.current = part.embed.is_none().then_some(from + at);
+                    (own.reveal, own.inner) = (given.reveal, part.embed);
+                    own.current = mine.then_some(from + at);
                 }
-                from += if part.embed.is_none() {
-                    part.found.len()
-                } else {
-                    0
-                };
+                from += if mine { part.found.len() } else { 0 };
             }
             self.given = Some(given);
             marks = Some(own);
         }
         // Find opens the fold that holds its match, for as long as the match is current.
+        let drawn = self.start..self.end.unwrap_or(self.source.len());
         if let (Some(folds), Some(marks)) = (&mut self.heading_folds, &marks)
             && let Some(at) = marks
                 .inner
                 .or(marks.current.map(|at| marks.found[at].anchor))
             && folds.hides(at)
         {
-            let drawn = self.start..self.end.unwrap_or(self.source.len());
             folds.hidden = folds
                 .owner
                 .read(|owner| hidden_sections(owner, &drawn, Some(at)));
@@ -1079,14 +1036,12 @@ impl RenderOnce for Markdown {
 
         // An end at the source's end keeps the empty last line.
         let end_at = self.end.filter(|end| *end < self.source.len());
-        let first = if self.start == 0 {
-            0
-        } else {
-            rows::first_from(&rows, self.start)
+        let row_from = |at: usize| match at {
+            0 => 0,
+            at => rows::first_from(&rows, at),
         };
-        let end = end_at
-            .map_or(rows.len(), |end| rows::first_from(&rows, end))
-            .max(first);
+        let first = row_from(self.start);
+        let end = end_at.map_or(rows.len(), row_from).max(first);
         let (start, hole) = (self.start, self.hole.take());
         let hole = hole.filter(|Hole { range, .. }| {
             let above = range.end < start || (!range.is_empty() && range.end <= start);
@@ -1100,21 +1055,16 @@ impl RenderOnce for Markdown {
             (folds.on_open)(vec![rows[jump.row].source.start], window, cx);
             jump.opening = true;
         }
-        let (on_press_source, selection) = (
-            self.on_press_source.clone(),
-            std::mem::take(&mut self.selection),
-        );
+        let on_press_source = self.on_press_source.clone();
+        let selection = std::mem::take(&mut self.selection);
         let draw = Rc::new(Draw {
-            reveal_cell: marks
-                .as_ref()
-                .filter(|marks| marks.reveal)
-                .and_then(|marks| {
-                    let hit = marks.found.get(marks.current?)?;
-                    match hit.place {
-                        found::Place::Cell { row, position } => Some((hit.block, row, position)),
-                        _ => None,
-                    }
-                }),
+            reveal_cell: marks.as_ref().and_then(|marks| {
+                let hit = marks.found.get(marks.current.filter(|_| marks.reveal)?)?;
+                match hit.place {
+                    found::Place::Cell { row, position } => Some((hit.block, row, position)),
+                    _ => None,
+                }
+            }),
             spacing: match self.mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } | Mode::Tile => px(0.0),
@@ -1137,17 +1087,27 @@ impl RenderOnce for Markdown {
             doc: self,
         });
         let doc = &draw.doc;
+        let art = doc.ctx.as_ref().and_then(crate::art::generation);
         let hole_range = hole.as_ref().map(|hole| hole.range.clone());
         let hole = hole.map(|hole| draw.hole(hole, first..end, window, cx));
-        let viewing = kept.read(cx).viewing.clone().filter(|viewing| {
-            let shows = |(at, block): (usize, &Block)| {
-                let covered = hole_range.as_ref().zip(draw.source[at].as_ref());
-                matches!(block, Block::Figures(figures, _)
-                    if figures.iter().any(|figure| figure.path == viewing.path))
-                    && !covered.is_some_and(|(hole, block)| in_hole(hole, block.range.start))
-            };
-            viewing.has_focus(window, cx) && blocks.iter().enumerate().any(shows)
-        });
+        let figure = |viewing: &viewer::Viewing| {
+            blocks
+                .iter()
+                .zip(draw.source.iter())
+                .find_map(|(block, source)| {
+                    let start = source.as_ref()?.range.start;
+                    let covered = hole_range.as_ref().is_some_and(|hole| in_hole(hole, start));
+                    let Block::Figures(figures, _) = block else {
+                        return None;
+                    };
+                    let figure = figures.iter().find(|figure| figure.path == viewing.path)?;
+                    (!covered).then_some(figure.control)
+                })
+        };
+        let viewing = kept.read(cx).viewing.clone();
+        let viewing = viewing.filter(|viewing| viewing.has_focus(window, cx));
+        let opener = viewing.as_ref().and_then(figure);
+        let viewing = viewing.filter(|_| opener.is_some());
         let width_kept = kept.clone();
         let placed = placed::PlacedRows {
             id: draw.part("rows"),
@@ -1161,14 +1121,14 @@ impl RenderOnce for Markdown {
                 mode: doc.mode,
                 table_width,
                 prose_measure: draw.prose_measure,
-                art: doc.ctx.as_ref().and_then(crate::art::generation),
+                art,
                 scale: window.scale_factor(),
                 rem: window.rem_size(),
             },
             selection,
             marks,
             jump,
-            focused: kept.update(cx, |kept, _| kept.focused.take()),
+            focused: kept.update(cx, |kept, _| kept.focused.take()).or(opener),
             on_width: Rc::new(move |width, window, cx| {
                 let old = width_kept.read(cx).width;
                 if old.is_none_or(|old| (old - width).abs() > px(0.5)) {
@@ -1222,7 +1182,6 @@ impl RenderOnce for Markdown {
     }
 }
 
-/// Where a jump to `heading` lands in a reader that draws the heading itself.
 pub fn jump_here(
     landing: Landing,
     document: Option<Uuid>,
@@ -1240,7 +1199,6 @@ pub fn jump_here(
     .h(px(0.0))
 }
 
-/// Add a section to the words of a document of sections. An overview has no heading.
 pub fn push_section(words: &mut String, title: &str, body: &str) {
     if !words.is_empty() {
         words.push_str("\n\n");
@@ -1271,7 +1229,6 @@ pub(crate) fn section_fold_name(words: &str) -> String {
     short_name("Section", line.trim_start_matches('#'))
 }
 
-/// `state: words`, cut after a whole word.
 fn short_name(state: &str, words: &str) -> String {
     const LONGEST: usize = 48;
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -4,11 +4,13 @@ use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, source};
 use crate::gui::kit::{self, layer, spelling, undo_key};
+use crate::gui::theme::MIN_TARGET;
 use crate::lookup::NoteFile;
 use gpui::{
-    App, Bounds, ClipboardItem, Element, ElementId, EntityId, FocusHandle, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window,
+    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
+    FocusHandle, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    SharedString, Styled, StyledText, TextLayout, Window, div, point, px, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -34,10 +36,8 @@ impl Line {
     }
 }
 
-/// The words of a document in reading order, or one label.
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Document {
-    /// The first line of each block, and the end of the last.
     starts: Vec<usize>,
     lines: Vec<Line>,
     source: SharedString,
@@ -106,7 +106,6 @@ struct Place {
     byte: usize,
 }
 
-/// Words drawn in this frame.
 struct Hit {
     start: Place,
     layout: TextLayout,
@@ -141,7 +140,6 @@ impl Reader {
     }
 }
 
-/// What the words drawn next belong to.
 #[derive(Clone, Copy)]
 enum Scope {
     Entry(usize),
@@ -159,7 +157,6 @@ pub(crate) struct State {
     readers: Vec<Reader>,
     stack: Vec<Scope>,
     gesture: Gesture,
-    /// Each field, and the number of readers drawn before it.
     fields: Vec<(Bounds<Pixels>, usize)>,
 }
 
@@ -178,7 +175,6 @@ enum Gesture {
     Pressed(Press),
     Dragging(Press, Option<Place>),
     Selected(Press, Place),
-    /// Its release does nothing.
     Cancelled,
 }
 
@@ -196,23 +192,24 @@ impl Press {
         readers.iter().find(|reader| reader.owner == self.owner)
     }
 
+    fn head(&self, readers: &[Reader], at: Point<Pixels>) -> Option<Place> {
+        Some(self.reader(readers)?.near(at)?.at(at))
+    }
+
     /// Whether the press still stands on the words this frame drew. A link index or an image
     /// can change the drawn words of the same source: a click stands, a selection does not.
-    fn refresh(&mut self, readers: &[Reader], clicked: bool) -> bool {
-        let Some(reader) = self.reader(readers) else {
-            return false;
-        };
+    fn refresh(mut self, readers: &[Reader], clicked: bool) -> Option<Self> {
+        let reader = self.reader(readers)?;
         if self.parts != reader.parts {
             let sources = |parts: &[Part]| -> Vec<_> {
                 parts.iter().map(|part| part.doc.source.clone()).collect()
             };
             if !clicked || sources(&self.parts) != sources(&reader.parts) {
-                return false;
+                return None;
             }
-            self.anchor = None;
-            self.parts.clone_from(&reader.parts);
+            (self.anchor, self.parts) = (None, reader.parts.clone());
         }
-        true
+        Some(self)
     }
 
     fn range(&self, head: Place) -> Option<Range<Place>> {
@@ -264,7 +261,6 @@ impl State {
             .find(|reader| reader.bounds.contains(&at))
     }
 
-    /// The reader of an entry that is open, or a new one.
     fn reader(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
         match self.stack.last() {
             Some(Scope::Entry(reader)) => *reader,
@@ -290,7 +286,9 @@ impl State {
     fn step(&mut self, event: Event) -> bool {
         use Gesture::*;
         let mut stop = false;
-        self.gesture = match (std::mem::take(&mut self.gesture), event) {
+        let gesture = std::mem::take(&mut self.gesture);
+        let readers = &self.readers;
+        self.gesture = match (gesture, event) {
             (_, Event::Down(origin)) => self.reader_at(origin).map_or(Idle, |reader| {
                 let hit = reader.near(origin).filter(|hit| hit.seen.contains(&origin));
                 Pressed(Press {
@@ -302,37 +300,24 @@ impl State {
             }),
             (Pressed(_) | Dragging(..) | Cancelled, Event::Cancel) => Cancelled,
             (_, Event::Cancel) => Idle,
-            (Pressed(mut press), Event::Frame) => match press.refresh(&self.readers, true) {
-                true => Pressed(press),
-                false => Cancelled,
-            },
-            (Dragging(mut press, head), Event::Frame) => {
-                match press.refresh(&self.readers, false) {
-                    true => Dragging(press, head),
-                    false => Cancelled,
-                }
+            (Pressed(press), Event::Frame) => {
+                press.refresh(readers, true).map_or(Cancelled, Pressed)
             }
-            (Selected(mut press, head), Event::Frame) => {
-                match press.refresh(&self.readers, false) {
-                    true => Selected(press, head),
-                    false => Idle,
-                }
-            }
+            (Dragging(press, head), Event::Frame) => press
+                .refresh(readers, false)
+                .map_or(Cancelled, |press| Dragging(press, head)),
+            (Selected(press, head), Event::Frame) => press
+                .refresh(readers, false)
+                .map_or(Idle, |press| Selected(press, head)),
             (Pressed(press), Event::Move(at)) if draw::still(press.origin, at) => Pressed(press),
             (Pressed(press), Event::Up(at)) if draw::still(press.origin, at) => Idle,
             (Pressed(press) | Dragging(press, _), Event::Move(at)) => {
-                let head = press
-                    .reader(&self.readers)
-                    .and_then(|reader| reader.near(at));
-                let head = head.map(|hit| hit.at(at));
+                let head = press.head(readers, at);
                 Dragging(press, head)
             }
             (Pressed(press) | Dragging(press, _), Event::Up(at)) => {
                 stop = true;
-                let head = press
-                    .reader(&self.readers)
-                    .and_then(|reader| reader.near(at));
-                match (press.anchor, head.map(|hit| hit.at(at))) {
+                match (press.anchor, press.head(readers, at)) {
                     (Some(anchor), Some(head)) if anchor != head => Selected(press, head),
                     _ => Idle,
                 }
@@ -362,7 +347,6 @@ pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
     state.fields.clear();
 }
 
-/// The place of a field, which owns its drag.
 pub(crate) fn field() -> impl IntoElement {
     kit::on_paint(|bounds, window, cx| {
         let state = state(window, cx);
@@ -374,7 +358,6 @@ pub(crate) fn field() -> impl IntoElement {
     })
 }
 
-/// Start an entry of its own.
 pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl IntoElement {
     let owner = (id.into(), file, None);
     kit::on_paint(move |bounds, window, cx| {
@@ -384,7 +367,6 @@ pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl In
     })
 }
 
-/// Go on with the entry around it, or start one.
 pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
@@ -393,7 +375,6 @@ pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
     })
 }
 
-/// The words of an editor, which are not a reader's.
 pub(crate) fn editor() -> impl IntoElement {
     kit::on_paint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
 }
@@ -431,7 +412,6 @@ pub(crate) fn end() -> impl IntoElement {
     })
 }
 
-/// The plain labels drawn next are the lines of `block`.
 pub(super) fn labels(block: usize) -> impl IntoElement {
     kit::on_paint(move |_, window, cx| {
         if let Some(Scope::Markdown { next, .. }) = state(window, cx).stack.last_mut() {
@@ -440,43 +420,41 @@ pub(super) fn labels(block: usize) -> impl IntoElement {
     })
 }
 
-/// A text element whose words the DM can select in a reader.
+/// Words the DM can select in a reader, with a target over each line of their links.
 pub(crate) struct Label {
-    pub(super) words: SharedString,
-    pub(super) text: StyledText,
+    words: SharedString,
+    text: StyledText,
     /// Its block and line in the document.
     position: Option<(usize, usize)>,
     /// Check its spelling, except in these bytes.
-    spelling: Option<Vec<Range<usize>>>,
+    pub(super) spelling: Option<Vec<Range<usize>>>,
+    pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
+    pub(super) links: Vec<(Range<usize>, PlaceLink)>,
 }
+
+pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
 pub(crate) fn label(words: impl Into<SharedString>) -> Label {
     let words = words.into();
-    let text = StyledText::new(words.clone());
-    Label {
-        words,
-        text,
-        position: None,
-        spelling: None,
-    }
-}
-
-pub(super) fn cell(
-    words: SharedString,
-    text: StyledText,
-    block: usize,
-    index: usize,
-    spelling: Option<Vec<Range<usize>>>,
-) -> Label {
-    Label {
-        words,
-        text,
-        position: Some((block, index)),
-        spelling,
-    }
+    Label::new(words.clone(), StyledText::new(words), None)
 }
 
 impl Label {
+    pub(super) fn new(
+        words: SharedString,
+        text: StyledText,
+        position: Option<(usize, usize)>,
+    ) -> Self {
+        Self {
+            words,
+            text,
+            position,
+            spelling: None,
+            source: None,
+            links: Vec::new(),
+        }
+    }
+
     fn record(&self, window: &Window, cx: &mut App) {
         let layout = self.text.layout();
         let state = state(window, cx);
@@ -524,17 +502,10 @@ impl Label {
         };
         let seen = seen(layout.bounds(), window);
         if !seen.is_empty() {
-            let (start, layout) = (
-                Place {
-                    part,
-                    line,
-                    byte: 0,
-                },
-                layout.clone(),
-            );
+            let byte = 0;
             state.readers[reader].hits.push(Hit {
-                start,
-                layout,
+                start: Place { part, line, byte },
+                layout: layout.clone(),
                 words,
                 seen,
             });
@@ -542,9 +513,25 @@ impl Label {
     }
 }
 
+/// A box at least as wide as a target, but not over half the way to its neighbours on the line.
+fn widened(boxes: &[(usize, Bounds<Pixels>)], at: usize) -> Bounds<Pixels> {
+    let own = boxes[at].1;
+    let beside = |at: Option<usize>| {
+        let other = at.and_then(|at| boxes.get(at)).map(|(_, other)| other);
+        other.filter(|other| other.top() == own.top())
+    };
+    let left = beside(at.checked_sub(1)).map_or(own.left(), |b| (own.left() - b.right()) / 2.0);
+    let right = beside(Some(at + 1)).map_or(Pixels::MAX, |b| (b.left() - own.right()) / 2.0);
+    let more = (MIN_TARGET - own.size.width).max(px(0.0));
+    let before = (more - right.min(more / 2.0)).min(left);
+    let after = (more - before).min(right);
+    let origin = own.origin - point(before, px(0.0));
+    Bounds::new(origin, own.size + size(before + after, px(0.0)))
+}
+
 impl Element for Label {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -572,9 +559,33 @@ impl Element for Label {
         layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<AnyElement> {
         self.text
             .prepaint(id, inspector, bounds, layout, window, cx);
+        let layout = self.text.layout();
+        if let Some((recorder, range, map)) = self.source.take() {
+            recorder.words(layout.clone(), self.words.clone(), map, range);
+        }
+        if self.links.is_empty() {
+            return None;
+        }
+        let lines = Drawn::of(layout);
+        let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
+            let boxes = lines.iter().filter_map(|line| line.part(range));
+            boxes
+                .map(|part| (at, part - bounds.origin))
+                .collect::<Vec<_>>()
+        };
+        let boxes: Vec<_> = self.links.iter().enumerate().flat_map(of_link).collect();
+        let targets = self.links.iter().enumerate().flat_map(|(at, (_, place))| {
+            let own = (0..boxes.len()).filter(|n| boxes[*n].0 == at);
+            place(own.map(|n| widened(&boxes, n)).collect())
+        });
+        let targets = div().size_full().children(targets.collect::<Vec<_>>());
+        let mut targets = targets.into_any_element();
+        let room = bounds.size.map(AvailableSpace::Definite);
+        targets.prepaint_as_root(bounds.origin, room, window, cx);
+        Some(targets)
     }
 
     fn paint(
@@ -583,7 +594,7 @@ impl Element for Label {
         inspector: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         layout: &mut (),
-        prepaint: &mut (),
+        targets: &mut Option<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -595,20 +606,14 @@ impl Element for Label {
         }
         if let Some(skip) = &self.spelling {
             let skip = |word: &Range<usize>| spelling::skipped(skip, word);
-            source::misspelled(
-                text,
-                &self.words,
-                bounds,
-                skip,
-                window,
-                cx,
-                |_, bounds, window| {
-                    spelling::underline(bounds, window);
-                },
-            );
+            let draw = |_, bounds, window: &mut Window| spelling::underline(bounds, window);
+            source::misspelled(text, &self.words, bounds, skip, window, cx, draw);
         }
         self.text
-            .paint(id, inspector, bounds, layout, prepaint, window, cx);
+            .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        if let Some(targets) = targets {
+            targets.paint(window, cx);
+        }
     }
 }
 

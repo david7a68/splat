@@ -21,10 +21,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// The text shown in place of a folded comment.
 pub(super) const COMMENT_MARK: &str = "\u{22ef}";
 
-/// A control of a document, by the source byte it starts at.
 pub(crate) type Control = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +33,6 @@ pub(crate) struct Look {
     pub struck: bool,
     pub fill: Option<Hsla>,
     pub slant: bool,
-    /// Set in the icon font.
     pub icon: bool,
 }
 
@@ -56,7 +53,6 @@ impl Look {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Words {
     pub text: String,
-    /// The look of each stretch, in order.
     pub looks: Vec<(Range<usize>, Look)>,
     pub(super) source: Rc<Map>,
     pub line: Pixels,
@@ -72,7 +68,6 @@ impl Words {
         }
     }
 
-    /// Add words drawn for `source`. `exact`: they are those bytes.
     fn push(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>, exact: bool) {
         self.style(text, look, line);
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
@@ -90,13 +85,11 @@ impl Words {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Link {
-    /// Its bytes in the words.
     pub range: Range<usize>,
     pub target: LinkTarget,
     pub control: Control,
 }
 
-/// Words and their links: a table's cell, or a paragraph's own.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
     pub words: Words,
@@ -109,20 +102,15 @@ pub(crate) struct Figure {
     pub control: Control,
 }
 
-/// A list item's words, a heading, a code block or prose.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Paragraph {
     pub words: Words,
     pub links: Vec<Link>,
-    /// The mark in its own column: a bullet, a number, a task's box.
     pub lead: Option<Words>,
-    /// Whether a task is done.
     pub task: Option<bool>,
-    /// The `[` of a task's box.
     pub task_source: Option<Control>,
     /// Where the words of a list item start, when the note editor can open them.
     pub words_at: Option<usize>,
-    /// How many lists it is in.
     pub depth: usize,
     pub after: Pixels,
     pub size: Pixels,
@@ -136,18 +124,15 @@ pub(crate) struct FoldMark {
     pub control: Control,
     pub key: FoldOf,
     pub open: bool,
-    /// The end of what it folds.
     end: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FoldOf {
     Callout(FoldKey),
-    /// By the start of the heading's line.
     Heading(usize),
 }
 
-/// A foldable callout: its place among the note's foldable callouts, and its first line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FoldKey {
     at: usize,
@@ -157,13 +142,9 @@ pub(crate) struct FoldKey {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub rows: Vec<Vec<Cell>>,
-    /// The cells of its longest row.
     pub columns: usize,
-    /// An inventory: its item, quantity, equipment and attunement.
     pub compact: bool,
-    /// How it rolls, or the warning drawn in place of the Roll button.
     pub rolls: Option<Result<Rolls, String>>,
-    /// Its marker is read from its rows. `Add to roll tables` can write one.
     pub implied: bool,
     pub control: Option<Control>,
 }
@@ -199,7 +180,6 @@ impl Table {
 #[derive(Clone, Debug)]
 pub(crate) enum Block {
     Gap(Pixels),
-    /// Source lines with no ink.
     Blank,
     Hidden {
         comment: bool,
@@ -210,7 +190,6 @@ pub(crate) enum Block {
     },
     /// A typed jump to these words lands at the next block.
     Heading(String),
-    /// A jump to this block id lands at the next block.
     Anchor(String),
     Section {
         title: String,
@@ -218,13 +197,11 @@ pub(crate) enum Block {
         first: bool,
         fold: Option<FoldMark>,
     },
-    /// Images, before the words that are their caption.
     Figures(Vec<Figure>, String),
     Paragraph(Box<Paragraph>),
     QuoteStart,
     QuoteEnd,
     Table(Box<Table>),
-    /// A `Field`/`Value` table.
     Fields(Vec<Vec<String>>),
     Embed(Box<Embed>),
 }
@@ -232,7 +209,6 @@ pub(crate) enum Block {
 #[derive(Clone, Debug)]
 pub(crate) struct Embed {
     pub control: Control,
-    /// The reference the DM can edit.
     pub edit: Option<Range<usize>>,
     pub shown: Embedded,
 }
@@ -248,7 +224,6 @@ pub(crate) enum Embedded {
     Summary(SharedString),
     Note {
         file: crate::lookup::NoteFile,
-        /// The note's own name; the caption also names its heading.
         label: SharedString,
         caption: SharedString,
         words: SharedString,
@@ -278,25 +253,21 @@ impl Embedded {
 pub(crate) enum Mode {
     #[default]
     Reader,
-    /// DM screen prose: the note editor's type and spacing at every width.
     Tile,
     Compact,
-    /// Compact prose with no links, rolls or folds.
     Card,
-    /// Compact field rows.
     Dense,
-    /// The words of a list row; `muted` when it is done.
     Row {
         muted: bool,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Source {
+    #[default]
     Tracked,
     /// A read-only note keeps the line breaks within a paragraph.
     Note,
-    /// The editor shows the Markdown itself.
     Literal,
     /// The editor's formatted view. Every source line keeps its line.
     Visual,
@@ -312,21 +283,17 @@ impl Source {
     }
 }
 
-/// What the preparation reads besides the Markdown.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Inputs<'a> {
     pub mode: Mode,
     pub index: Option<&'a crate::lookup::ContentIndex>,
-    /// The file of the words, for its links.
     pub from: Option<&'a crate::lookup::NoteFile>,
     pub source: Source,
-    /// The local copy of an image a link names.
-    pub art: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// The blocks the caller manages.
+    pub art: Option<&'a dyn Fn(&str) -> Option<PathBuf>>,
     pub managed: Option<Managed>,
     pub sections: Option<Sections>,
     /// Whether the DM holds a callout another way than written.
-    pub flipped: &'a dyn Fn(FoldKey) -> bool,
+    pub flipped: Option<&'a dyn Fn(FoldKey) -> bool>,
     pub all_open: bool,
     pub fold_headings: bool,
     /// The notes around this document's embeds and this one, or none when embeds are links.
@@ -335,20 +302,13 @@ pub(crate) struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
-    pub(super) fn reader(source: Source) -> Self {
-        Self {
-            mode: Mode::Reader,
-            index: None,
-            from: None,
-            source,
-            art: &|_| None,
-            managed: None,
-            sections: None,
-            flipped: &|_| false,
-            all_open: false,
-            fold_headings: false,
-            embeds: None,
-            previews: None,
+    fn prose(&self) -> Type {
+        match self.mode {
+            Mode::Compact if self.source.written() => Type::Prose,
+            Mode::Dense => Type::Stat,
+            Mode::Row { .. } => Type::Body,
+            Mode::Compact | Mode::Card => Type::ProseCompact,
+            Mode::Reader | Mode::Tile => Type::Prose,
         }
     }
 }
@@ -356,15 +316,12 @@ impl Inputs<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sections {
     pub look: SectionLook,
-    /// A first heading takes no room above it.
     pub at_top: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionLook {
-    /// A plain note's title.
     Note,
-    /// An entry's title over a rule.
     Entry,
 }
 
@@ -390,15 +347,10 @@ pub(super) struct PreparedBlocks {
 /// The paragraph being read.
 #[derive(Default)]
 struct Pending {
-    body: Cell,
+    to: Paragraph,
     figures: Vec<Figure>,
-    lead: Option<Words>,
-    task: Option<bool>,
-    task_source: Option<Control>,
-    fold: Option<FoldMark>,
     span: Option<Range<usize>>,
     heading: Option<HeadingLevel>,
-    code: bool,
     /// Its last words are plain: they can hold a block id.
     plain: bool,
 }
@@ -406,22 +358,17 @@ struct Pending {
 struct OpenTable {
     rows: Vec<Vec<Cell>>,
     starts: Vec<usize>,
-    /// The columns of its header.
     head: usize,
 }
 
+#[derive(Default)]
 struct Reader<'a> {
     note: &'a str,
     inputs: Inputs<'a>,
     lines: Lines,
     comments: Vec<Range<usize>>,
-    /// Words that are link destinations: no spelling there.
     destinations: Vec<Range<usize>>,
     folds: HashMap<usize, FoldMark>,
-    prose: Type,
-    line: Pixels,
-    text_color: Hsla,
-    link_color: Hsla,
     out: Blocks,
     next: Pending,
     lists: Vec<Option<u64>>,
@@ -430,14 +377,12 @@ struct Reader<'a> {
     emphasis: usize,
     strike: usize,
     link: Option<(usize, LinkTarget, Control)>,
-    /// Inside a link whose image shows in place.
     in_figure: bool,
     /// Bold words that can name an entry: their first shown byte and their source.
     strong_link: Option<(usize, usize)>,
     table: Option<OpenTable>,
     inventory: bool,
     rolls: Option<Result<Marker, String>>,
-    /// The words of a section's heading.
     section: Option<String>,
     callouts: usize,
     /// The end of a callout's first line, which is drawn as its title.
@@ -447,18 +392,6 @@ struct Reader<'a> {
 }
 
 pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
-    let c = colors();
-    let row = match inputs.mode {
-        Mode::Row { muted } => Some(muted),
-        _ => None,
-    };
-    let prose = match inputs.mode {
-        Mode::Compact if inputs.source.written() => Type::Prose,
-        Mode::Dense => Type::Stat,
-        Mode::Row { .. } => Type::Body,
-        Mode::Compact | Mode::Card => Type::ProseCompact,
-        Mode::Reader | Mode::Tile => Type::Prose,
-    };
     let comments = splat_content_ui::note_editor::comments::comments(note);
     let (events, destinations) = events::events(note, inputs, &comments);
     let folds = match inputs.fold_headings {
@@ -472,27 +405,7 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         comments,
         destinations,
         folds,
-        prose,
-        line: if row.is_some() { XL } else { prose.line_px() },
-        text_color: if row == Some(true) { c.muted } else { c.text },
-        link_color: if row == Some(true) { c.muted } else { c.accent },
-        out: Blocks::default(),
-        next: Pending::default(),
-        lists: Vec::new(),
-        quotes: 0,
-        strong: 0,
-        emphasis: 0,
-        strike: 0,
-        link: None,
-        in_figure: false,
-        strong_link: None,
-        table: None,
-        inventory: false,
-        rolls: None,
-        section: None,
-        callouts: 0,
-        callout_line: None,
-        skip_to: 0,
+        ..Reader::default()
     };
     for (event, range) in events {
         reader.event(event, range);
@@ -547,18 +460,44 @@ impl Reader<'_> {
         self.inputs.source.written()
     }
 
+    fn done_row(&self) -> bool {
+        self.inputs.mode == Mode::Row { muted: true }
+    }
+
+    fn line(&self) -> Pixels {
+        match self.in_row() {
+            true => XL,
+            false => self.inputs.prose().line_px(),
+        }
+    }
+
+    fn link_color(&self) -> Hsla {
+        match self.done_row() {
+            true => colors().muted,
+            false => colors().accent,
+        }
+    }
+
+    fn plain(&self, role: Type) -> Look {
+        let c = colors();
+        Look::plain(role, if self.done_row() { c.muted } else { c.text })
+    }
+
+    fn muted(&self) -> Look {
+        Look::plain(self.inputs.prose(), colors().muted)
+    }
+
     fn push(&mut self, block: Block, at: Option<Range<usize>>) {
         let source = at.map(|at| self.lines.whole(at));
         self.out.push(block, source);
     }
 
-    /// The words the next event adds to.
-    fn sink(&mut self) -> &mut Cell {
-        let cell = self
-            .table
-            .as_mut()
-            .and_then(|table| table.rows.last_mut()?.last_mut());
-        cell.unwrap_or(&mut self.next.body)
+    fn sink(&mut self) -> (&mut Words, &mut Vec<Link>) {
+        let table = self.table.as_mut();
+        match table.and_then(|table| table.rows.last_mut()?.last_mut()) {
+            Some(cell) => (&mut cell.words, &mut cell.links),
+            None => (&mut self.next.to.words, &mut self.next.to.links),
+        }
     }
 
     fn add(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>) {
@@ -570,7 +509,7 @@ impl Reader<'_> {
             .destinations
             .get(next)
             .is_some_and(|url| url.start < source.end);
-        let words = &mut self.sink().words;
+        let words = self.sink().0;
         if skip {
             Rc::make_mut(&mut words.source).skip(text.len());
         }
@@ -584,8 +523,8 @@ impl Reader<'_> {
         let linked = self.link.is_some() && !missing;
         let color = match linked {
             _ if missing => colors().muted,
-            true => self.link_color,
-            false => self.text_color,
+            true => self.link_color(),
+            false => self.plain(Type::Stat).color,
         };
         let marked = Look {
             underline: linked,
@@ -600,111 +539,85 @@ impl Reader<'_> {
         }
         let heading = self.next.heading;
         if code && !dense && heading.is_none() {
-            let look = Look::plain(Type::Mono, self.text_color);
-            return (
-                Look {
-                    fill: Some(colors().hover),
-                    ..look
-                },
-                Type::Mono.line_px(),
-            );
+            let mut look = self.plain(Type::Mono);
+            look.fill = Some(colors().hover);
+            return (look, Type::Mono.line_px());
         }
         let prose = !dense && !in_row;
         let italic = emphasis || (self.quotes > 0 && prose);
         let role = match heading {
-            _ if self.next.code => Type::Mono,
+            _ if self.next.to.code_block => Type::Mono,
             Some(level) => heading_type(level, dense),
             None if strong && dense => Type::StatLabel,
             None if strong && in_row => Type::Strong,
             None if strong => Type::ProseStrong,
             None if italic && prose => Type::ProseItalic,
-            None => self.prose,
+            None => self.inputs.prose(),
         };
-        let own_line = heading.is_some() || self.next.code;
+        let own_line = heading.is_some() || self.next.to.code_block;
         let slant = italic && !own_line;
-        let line = if own_line { role.line_px() } else { self.line };
-        (
-            Look {
-                role,
-                slant,
-                ..marked
-            },
-            line,
-        )
+        let line = if own_line {
+            role.line_px()
+        } else {
+            self.line()
+        };
+        let look = Look {
+            role,
+            slant,
+            ..marked
+        };
+        (look, line)
     }
 
-    /// End the paragraph being read. True when it has something to draw.
     fn flush(&mut self) -> bool {
-        let next = std::mem::take(&mut self.next);
         let Pending {
-            body: Cell {
-                mut words,
-                mut links,
-            },
-            mut lead,
+            mut to,
+            figures,
             span,
-            ..
-        } = next;
+            heading,
+            plain,
+        } = std::mem::take(&mut self.next);
         let (written, dense) = (self.written(), self.dense());
-        if !next.figures.is_empty() {
-            self.push(
-                Block::Figures(next.figures, words.text.clone()),
-                span.clone(),
-            );
+        if !figures.is_empty() {
+            let caption = to.words.text.clone();
+            self.push(Block::Figures(figures, caption), span.clone());
         }
-        if words.text.is_empty() && lead.is_none() && !(written && span.is_some()) {
+        if to.words.text.is_empty() && to.lead.is_none() && !(written && span.is_some()) {
             return false;
         }
-        let role = next.heading.map(|level| heading_type(level, dense));
-        let line = if written {
-            Some(role.unwrap_or(Type::Prose).line_px())
-        } else {
-            // A line with a link is a full target tall.
-            (!links.is_empty()).then(|| words.line.max(XL))
+        let role = heading.map(|level| heading_type(level, dense));
+        // A line with a link is a full target tall.
+        let line = match written {
+            true => Some(role.unwrap_or(Type::Prose).line_px()),
+            false => (!to.links.is_empty()).then(|| to.words.line.max(XL)),
         };
         if let Some(line) = line {
-            words.line = line;
-            if let Some(lead) = &mut lead {
-                lead.line = line;
-            }
+            to.words.line = line;
+            to.lead.iter_mut().for_each(|lead| lead.line = line);
         }
+        let words = &mut to.words;
         let last = words.looks.last().map_or(0, |(range, _)| range.start);
-        if next.plain
+        if plain
             && let Some(caret) = block_id_start(&words.text)
             && caret >= last
         {
             let id = words.text[caret + 1..].trim_end().to_owned();
-            self.push(Block::Anchor(id), span.clone());
             let len = words.text[..caret].trim_end().len();
             words.truncate(len);
-            links
-                .iter_mut()
-                .for_each(|link| link.range.end = link.range.end.min(len));
+            let cut = |link: &mut Link| link.range.end = link.range.end.min(len);
+            to.links.iter_mut().for_each(cut);
+            self.push(Block::Anchor(id), span.clone());
         }
-        let paragraph = Paragraph {
-            words,
-            links,
-            lead,
-            task: next.task,
-            task_source: next.task_source,
-            words_at: None,
-            depth: if self.in_row() { 0 } else { self.lists.len() },
-            after: S,
-            size: if next.code {
-                Type::Mono
-            } else {
-                role.unwrap_or(self.prose)
-            }
-            .size_px(),
-            section_rule: written && next.heading.is_some_and(|level| section_rule(level, dense)),
-            code_block: next.code && !dense && self.inputs.source == Source::Visual,
-            fold: next.fold,
-        };
-        self.push(Block::Paragraph(Box::new(paragraph)), span);
+        let role = role.unwrap_or(self.inputs.prose());
+        to.size = if to.code_block { Type::Mono } else { role }.size_px();
+        to.depth = if self.in_row() { 0 } else { self.lists.len() };
+        to.after = S;
+        to.section_rule = written && heading.is_some_and(|level| section_rule(level, dense));
+        to.code_block &= !dense && self.inputs.source == Source::Visual;
+        self.push(Block::Paragraph(Box::new(to)), span);
         true
     }
 
-    /// The space after a list's words, when they are the last block.
     fn gap_after_listed(&mut self, gap: Pixels) {
         if let Some(Block::Paragraph(paragraph)) = self.out.blocks.last_mut()
             && paragraph.depth > 0
@@ -713,7 +626,6 @@ impl Reader<'_> {
         }
     }
 
-    /// One block for all of `range`, whose events draw nothing.
     fn whole(&mut self, block: Block, range: Range<usize>) {
         self.flush();
         self.skip_to = range.end;
@@ -744,12 +656,8 @@ impl Reader<'_> {
             if range.start >= line_end || matches!(event, Event::End(_)) {
                 self.callout_line = None;
                 if breaks {
-                    return self.add(
-                        "\n",
-                        Look::plain(self.prose, self.text_color),
-                        self.line,
-                        range,
-                    );
+                    let look = self.plain(self.inputs.prose());
+                    return self.add("\n", look, self.line(), range);
                 }
             }
         }
@@ -810,7 +718,7 @@ impl Reader<'_> {
             Event::Code(text) => {
                 self.strong_link = None;
                 let (look, line) = self.look(true);
-                let words = &mut self.sink().words;
+                let words = self.sink().0;
                 words.style(&text, look, line);
                 Rc::make_mut(&mut words.source).code(&text, note, range);
             }
@@ -825,23 +733,24 @@ impl Reader<'_> {
                 if self.written() && self.table.is_none() && text.starts_with("<!--") =>
             {
                 let look = Look::plain(Type::Small, colors().muted);
-                self.add(COMMENT_MARK, look, self.line, range.start..range.start);
+                self.add(COMMENT_MARK, look, self.line(), range.start..range.start);
                 let mut start = range.start;
                 for (at, _) in note[range.clone()].match_indices('\n') {
                     let end = range.start + at + 1;
-                    self.add("\n", look, self.line, start..end);
+                    self.add("\n", look, self.line(), start..end);
                     start = end;
                 }
             }
             Event::SoftBreak | Event::HardBreak if self.table.is_none() => {
                 let soft = event == Event::SoftBreak && self.inputs.source == Source::Tracked;
-                let text = if soft && !self.next.code { " " } else { "\n" };
-                let (look, line) = match self.next.code {
-                    true => (
-                        Look::plain(Type::Mono, self.text_color),
-                        Type::Mono.line_px(),
-                    ),
-                    false => (Look::plain(self.prose, self.text_color), self.line),
+                let text = if soft && !self.next.to.code_block {
+                    " "
+                } else {
+                    "\n"
+                };
+                let (look, line) = match self.next.to.code_block {
+                    true => (self.plain(Type::Mono), Type::Mono.line_px()),
+                    false => (self.plain(self.inputs.prose()), self.line()),
                 };
                 self.add(text, look, line, range);
             }
@@ -863,14 +772,14 @@ impl Reader<'_> {
         "  ".repeat(depth)
     }
 
-    /// The box stands in place of a bullet, and after a number.
     fn task(&mut self, done: bool, range: Range<usize>) {
         use icons::phosphor::{CHECK_SQUARE, SQUARE};
         let (indent, in_row) = (self.row_indent(), self.in_row());
+        let (look, line) = (self.muted(), self.line());
         let numbered = matches!(self.lists.last(), Some(Some(_)));
         let mark = match in_row {
-            true => &mut self.next.body.words,
-            false => self.next.lead.get_or_insert_default(),
+            true => &mut self.next.to.words,
+            false => self.next.to.lead.get_or_insert_default(),
         };
         let before = if numbered {
             std::mem::take(&mut mark.text)
@@ -878,15 +787,14 @@ impl Reader<'_> {
             indent
         };
         *mark = Words::default();
-        let look = Look::plain(self.prose, colors().muted);
         let icon = if done { CHECK_SQUARE } else { SQUARE };
         for (text, icon) in [(before.as_str(), false), (icon, true), (" ", false)] {
             let at = range.start..range.start;
-            mark.push(text, Look { icon, ..look }, self.line, at, false);
+            mark.push(text, Look { icon, ..look }, line, at, false);
         }
         let at = self.note[range.clone()].find('[');
-        self.next.task_source = at.map(|at| range.start + at);
-        self.next.task = Some(done);
+        self.next.to.task_source = at.map(|at| range.start + at);
+        self.next.to.task = Some(done);
     }
 
     fn start(
@@ -944,7 +852,7 @@ impl Reader<'_> {
                         && !self.in_figure
                         && self.next.heading.is_none()
                         && self.table.is_none();
-                    let at = self.next.body.words.text.len();
+                    let at = self.next.to.words.text.len();
                     self.strong_link = own.then_some((at, range.start));
                 }
             }
@@ -953,12 +861,12 @@ impl Reader<'_> {
             Tag::Heading { level, .. } => self.start_heading(level, range),
             Tag::CodeBlock(kind) => {
                 self.flush();
-                self.next.code = true;
+                self.next.to.code_block = true;
                 if self.written() && matches!(kind, CodeBlockKind::Fenced(_)) {
                     let end = note[range.clone()].find('\n');
                     let end = end.map_or(range.end, |at| range.start + at + 1);
-                    let look = Look::plain(Type::Mono, self.text_color);
-                    self.add("\n", look, self.line, range.start..end);
+                    let look = self.plain(Type::Mono);
+                    self.add("\n", look, self.line(), range.start..end);
                 }
                 self.next.span = Some(range);
             }
@@ -975,6 +883,7 @@ impl Reader<'_> {
                     self.gap_after_listed(XS);
                 }
                 let at = range.start..range.start;
+                let (look, line) = (self.muted(), self.line());
                 self.next.span = Some(at.clone());
                 let mut mark = self.row_indent();
                 match self.lists.last_mut() {
@@ -985,16 +894,10 @@ impl Reader<'_> {
                     _ => mark.push_str("• "),
                 }
                 let words = match self.in_row() {
-                    true => &mut self.next.body.words,
-                    false => self.next.lead.insert(Words::default()),
+                    true => &mut self.next.to.words,
+                    false => self.next.to.lead.insert(Words::default()),
                 };
-                words.push(
-                    &mark,
-                    Look::plain(self.prose, colors().muted),
-                    self.line,
-                    at,
-                    false,
-                );
+                words.push(&mark, look, line, at, false);
             }
             Tag::Table(alignments) => {
                 self.flush();
@@ -1042,9 +945,9 @@ impl Reader<'_> {
             TagEnd::Link => {
                 self.in_figure = false;
                 if let Some((start, target, control)) = self.link.take() {
-                    let cell = self.sink();
-                    let range = start..cell.words.text.len();
-                    cell.links.push(Link {
+                    let (words, links) = self.sink();
+                    let range = start..words.text.len();
+                    links.push(Link {
                         range,
                         target,
                         control,
@@ -1060,9 +963,9 @@ impl Reader<'_> {
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
             TagEnd::Heading(level) => {
-                let words = self.next.body.words.text.clone();
+                let words = self.next.to.words.text.clone();
                 self.push(Block::Heading(words), Some(range.clone()));
-                self.next.fold = self.folds.remove(&range.start);
+                self.next.to.fold = self.folds.remove(&range.start);
                 self.flush();
                 if !self.written() && section_rule(level, self.dense()) {
                     self.push(Block::Rule { heading: true }, Some(range.clone()));
@@ -1070,7 +973,7 @@ impl Reader<'_> {
                 }
             }
             TagEnd::CodeBlock => {
-                let text = &self.next.body.words.text;
+                let text = &self.next.to.words.text;
                 let mut len = text.trim_end_matches('\n').len();
                 if self.written() {
                     // It takes the lines its source takes, with its fences.
@@ -1081,11 +984,11 @@ impl Reader<'_> {
                         .nth(lines - 1)
                         .map_or(text.len(), |(at, _)| at);
                     let rest = "\n".repeat((lines - 1).saturating_sub(breaks));
-                    let look = Look::plain(Type::Mono, self.text_color);
-                    self.add(&rest, look, self.line, range.end..range.end);
+                    let look = self.plain(Type::Mono);
+                    self.add(&rest, look, self.line(), range.end..range.end);
                     len += rest.len();
                 }
-                self.next.body.words.truncate(len);
+                self.next.to.words.truncate(len);
                 self.flush();
             }
             TagEnd::BlockQuote(_) => {
@@ -1120,7 +1023,6 @@ impl Reader<'_> {
         }
     }
 
-    /// What a paragraph that is only an embed of a note shows. Another embed is a link.
     fn embedded(&self, range: &Range<usize>) -> Option<Embedded> {
         let (chain, index) = self.inputs.embeds.zip(self.inputs.index)?;
         if !self.lists.is_empty() || self.quotes > 0 || commented(&self.comments, range.start) {
@@ -1146,8 +1048,11 @@ impl Reader<'_> {
         let relative = || LinkTarget::relative(url).filter(|_| loading);
         let mut target = LinkTarget::from_destination(url).or_else(relative);
         if self.table.is_none() {
-            let local =
-                (self.inputs.art)(url).or_else(|| Some(url.strip_prefix(FILE_LINK)?.into()));
+            let local = self
+                .inputs
+                .art
+                .and_then(|art| art(url))
+                .or_else(|| Some(url.strip_prefix(FILE_LINK)?.into()));
             if let Some(path) = local {
                 self.next.figures.push(Figure {
                     path,
@@ -1158,28 +1063,29 @@ impl Reader<'_> {
             }
             if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
                 target = Some(LinkTarget::Missing(name.to_owned()));
-                let look = Look::plain(self.prose, colors().result.warning);
-                let first = self.in_row() && self.next.body.words.text.is_empty();
+                let look = Look::plain(self.inputs.prose(), colors().result.warning);
+                let line = self.line();
+                let first = self.in_row() && self.next.to.words.text.is_empty();
                 let words = match first {
-                    true => self.next.lead.insert(Words::default()),
-                    false => &mut self.next.body.words,
+                    true => self.next.to.lead.insert(Words::default()),
+                    false => &mut self.next.to.words,
                 };
                 let at = range.start..range.start;
                 let icon = Look { icon: true, ..look };
-                words.push(icons::WARN, icon, self.line, at.clone(), false);
-                words.push(" ", look, self.line, at, false);
+                words.push(icons::WARN, icon, line, at.clone(), false);
+                words.push(" ", look, line, at, false);
             }
         }
-        let start = self.sink().words.text.len();
+        let start = self.sink().0.text.len();
         self.link = target.map(|target| (start, target, range.start));
     }
 
-    /// Bold words that name an entry link to it.
     fn bold_name(&mut self, range: Range<usize>) {
         let Some((start, control)) = self.strong_link.take() else {
             return;
         };
-        let words = &mut self.next.body.words;
+        let color = self.link_color();
+        let words = &mut self.next.to.words;
         let name = words.text[start..].trim().to_owned();
         let caption = words.text[..start].trim().is_empty()
             && self.note[range.end..].trim_start().starts_with('|');
@@ -1196,12 +1102,12 @@ impl Reader<'_> {
                 .iter_mut()
                 .filter(|(range, _)| range.start >= start)
             {
-                look.color = self.link_color;
+                look.color = color;
                 look.underline = true;
             }
             let range = start..words.text.len();
             let target = LinkTarget::Lookup(name);
-            self.next.body.links.push(Link {
+            self.next.to.links.push(Link {
                 range,
                 target,
                 control,
@@ -1260,7 +1166,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The callout a quote is, and its key when it folds.
     fn callout(&mut self, range: &Range<usize>) -> Option<(callout::Callout, Option<FoldKey>)> {
         let quote = &self.note[range.clone()];
         let found = callout::callout(quote)?;
@@ -1298,9 +1203,10 @@ impl Reader<'_> {
         let folds = self.inputs.mode != Mode::Card && !self.inputs.source.source_view();
         if let Some(key) = key.filter(|_| folds) {
             let written = found.fold != callout::Fold::Folded;
-            let open = written != (self.inputs.flipped)(key) || self.inputs.all_open;
+            let open = written != self.inputs.flipped.is_some_and(|flipped| flipped(key))
+                || self.inputs.all_open;
             let (control, key) = (marker.start, FoldOf::Callout(key));
-            self.next.fold = Some(FoldMark {
+            self.next.to.fold = Some(FoldMark {
                 control,
                 key,
                 open,
@@ -1326,7 +1232,6 @@ impl Reader<'_> {
         self.quotes = self.quotes.saturating_sub(1);
     }
 
-    /// The title in strong words, after the kind when the title says something else.
     fn callout_title(&mut self, found: &callout::Callout, start: usize, marker: Range<usize>) {
         let title = found.title.clone().unwrap_or(0..0);
         let pieces = outside(&(start + title.start..start + title.end), &self.comments);
@@ -1337,14 +1242,14 @@ impl Reader<'_> {
         let kind = found.kind_words(&self.note[start..]);
         let strong = Look::plain(Type::ProseStrong, colors().text);
         if words.trim().is_empty() {
-            return self.add(&kind, strong, self.line, marker);
+            return self.add(&kind, strong, self.line(), marker);
         }
         if !kind.eq_ignore_ascii_case(words.trim()) {
-            let muted = Look::plain(self.prose, colors().muted);
-            self.add(&format!("{kind} \u{b7} "), muted, self.line, marker);
+            let muted = self.muted();
+            self.add(&format!("{kind} \u{b7} "), muted, self.line(), marker);
         }
         for piece in pieces {
-            self.add(&self.note[piece.clone()], strong, self.line, piece);
+            self.add(&self.note[piece.clone()], strong, self.line(), piece);
         }
     }
 
@@ -1500,7 +1405,6 @@ fn fill_source_lines(
     out
 }
 
-/// Put the page's previews in place of the blocks they cover.
 fn with_previews(prepared: Blocks, note: &str, previews: Option<&super::Previews>) -> Blocks {
     use super::PreviewContent;
     let Some(previews) = previews else {
@@ -1571,7 +1475,6 @@ pub(crate) fn heading_type(level: HeadingLevel, dense: bool) -> Type {
     }
 }
 
-/// A field's value: a list of words joined, a yes or no in words.
 pub(super) fn display_field_value(value: &str) -> String {
     if let Ok(words) = serde_json::from_str::<Vec<String>>(value) {
         return words.join(", ");

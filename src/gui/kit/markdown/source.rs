@@ -20,11 +20,9 @@ struct Stretch {
     exact: bool,
 }
 
-/// The source of drawn words, in drawing order.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Map {
     stretches: Vec<Stretch>,
-    /// Inline code and words that are themselves link destinations.
     pub skip_spelling: Vec<Range<usize>>,
     len: usize,
 }
@@ -32,10 +30,8 @@ pub(super) struct Map {
 impl Map {
     /// Marks in the words that the note does not hold, such as an icon.
     pub fn additions(&self) -> impl Iterator<Item = Range<usize>> {
-        let added = self
-            .stretches
-            .iter()
-            .filter(|s| !s.exact && s.source.is_empty());
+        let all = self.stretches.iter();
+        let added = all.filter(|s| !s.exact && s.source.is_empty());
         added.map(|s| s.shown.clone())
     }
 
@@ -77,16 +73,11 @@ impl Map {
         })
     }
 
-    /// The first shown byte at source byte `at`.
     fn shown(&self, at: usize) -> Option<usize> {
         let holds = |s: &&Stretch| s.source.start <= at && at <= s.source.end;
         let stretch = self.stretches.iter().find(holds)?;
-        let offset = if stretch.exact {
-            at - stretch.source.start
-        } else {
-            0
-        };
-        Some(stretch.shown.start + offset)
+        let offset = at - stretch.source.start;
+        Some(stretch.shown.start + if stretch.exact { offset } else { 0 })
     }
 
     /// The shown bytes whose source is in `range`. A mark drawn as something else counts whole.
@@ -150,7 +141,6 @@ impl Map {
     }
 }
 
-/// The parts of `raw` that hold the code `shown`, and between them the line breaks.
 fn code_lines(shown: &str, raw: &str) -> Option<Vec<(Range<usize>, bool)>> {
     let ticks = raw.len() - raw.trim_start_matches('`').len();
     let mut body = ticks..raw.len().checked_sub(ticks)?;
@@ -165,11 +155,7 @@ fn code_lines(shown: &str, raw: &str) -> Option<Vec<(Range<usize>, bool)>> {
         let marks = words.len() - words.trim_start_matches([' ', '\t', '>']).len();
         let (skip, after) = (0..=if n > 0 { marks } else { 0 }).find_map(|skip| {
             let after = rest.strip_prefix(&words[skip..])?;
-            let after = if broken {
-                after.strip_prefix(' ')?
-            } else {
-                after
-            };
+            let after = after.strip_prefix(if broken { " " } else { "" })?;
             (broken || after.is_empty()).then_some((skip, after))
         })?;
         parts.push((at + skip..at + words.len(), true));
@@ -183,6 +169,7 @@ fn code_lines(shown: &str, raw: &str) -> Option<Vec<(Range<usize>, bool)>> {
 }
 
 /// The starts of the source lines. An empty last line counts.
+#[derive(Default)]
 pub(super) struct Lines {
     starts: Vec<usize>,
     end: usize,
@@ -218,35 +205,27 @@ impl Lines {
         }
     }
 
-    /// The whole lines that `range` touches.
     pub fn whole(&self, range: Range<usize>) -> BlockSource {
         let last = self.line(range.start.max(range.end.saturating_sub(1)));
         self.block(self.line(range.start)..last + 1)
     }
 }
 
-/// A block's source, in whole lines.
 #[derive(Clone, Debug)]
 pub(super) struct BlockSource {
     pub range: Range<usize>,
-    /// The start of each of its lines.
     pub lines: Vec<usize>,
-    /// The start of each row of a table.
     pub rows: Vec<usize>,
 }
 
-/// What a left press on the document is on.
 pub(super) enum Pressed {
     Words(usize),
     Control,
-    /// A field that keeps its own pointer.
     Field,
 }
 
-/// How a drawn row with no words shows a selection.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Look {
-    /// The part of a table's row that its header and first column leave in view.
     Table(Bounds<Pixels>),
     Whole,
     /// It has no ink: a cell of one space at its start stands for its line break.
@@ -254,7 +233,6 @@ pub(super) enum Look {
 }
 
 enum Kind {
-    /// One drawn row and its own source bytes.
     Row(Range<usize>, Look),
     /// A list item's mark. With `stop`, the caret can stand at it.
     Mark {
@@ -270,11 +248,8 @@ struct Hit {
     kind: Kind,
 }
 
-/// A table's cell the DM can edit.
 pub(super) struct Editable {
-    /// The start of its row's line.
     pub line: usize,
-    /// The part a press can reach.
     pub visible: Bounds<Pixels>,
     pub bounds: Bounds<Pixels>,
     pub start: usize,
@@ -284,7 +259,6 @@ pub(super) struct Editable {
     pub map: Rc<Map>,
 }
 
-/// Where the frame put the rows it built, in window coordinates.
 pub(super) struct Placement {
     pub top: Pixels,
     pub bottom: Pixels,
@@ -293,12 +267,10 @@ pub(super) struct Placement {
     pub settled: bool,
 }
 
-/// What one frame drew, in drawing order. Only the rows near the view are in it.
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
     links: RefCell<Vec<(Bounds<Pixels>, usize, FocusHandle)>>,
-    /// The cells of tables: block, row and column.
     cells: RefCell<Vec<((usize, usize, usize), Bounds<Pixels>)>>,
     editable: RefCell<Vec<Editable>>,
     control: cell::Cell<bool>,
@@ -306,7 +278,6 @@ pub(super) struct Presses {
     placement: RefCell<Option<Placement>>,
 }
 
-/// Records what one block draws.
 #[derive(Clone)]
 pub(super) struct Recorder {
     pub presses: Rc<Presses>,
@@ -333,7 +304,6 @@ impl Recorder {
         self.presses.cells.borrow_mut().push((place, bounds));
     }
 
-    /// A block with no words of its own: one row for each of its `lines`, or one for all.
     pub fn lines(&self, bounds: Bounds<Pixels>, range: Range<usize>, lines: &[usize], look: Look) {
         let height = bounds.size.height / lines.len().max(1) as f32;
         for (n, start) in lines.iter().enumerate() {
@@ -391,7 +361,6 @@ impl Presses {
         self.links.borrow_mut().push((bounds, at, focus));
     }
 
-    /// The link at `point`, or else the one with the keyboard.
     pub fn context_link(
         &self,
         point: Option<Point<Pixels>>,
@@ -418,7 +387,6 @@ impl Presses {
         Some((hit.cell, at, caret.unwrap_or(hit.layout.bounds().origin)))
     }
 
-    /// The top for an excerpt that starts at `at`. A table's row stays below the fixed header.
     pub fn excerpt_top(&self, at: usize) -> Option<Pixels> {
         let hits = self.hits.borrow();
         let row = hits
@@ -431,7 +399,6 @@ impl Presses {
         Some((row.bounds.top() - header.size.height).max(header.top()))
     }
 
-    /// The top left of the caret at source byte `at`.
     pub fn point_at_source(&self, at: usize) -> Option<Point<Pixels>> {
         let hits = self.hits.borrow();
         let point = |hit: &Hit| match &hit.kind {
@@ -460,17 +427,14 @@ impl Presses {
     }
 
     pub fn settled(&self) -> bool {
-        self.placement
-            .borrow()
-            .as_ref()
-            .is_none_or(|placement| placement.settled)
+        let placement = self.placement.borrow();
+        placement.as_ref().is_none_or(|placement| placement.settled)
     }
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         let placement = self.placement.borrow();
-        placement
-            .as_ref()
-            .map(|placement| (placement.top, placement.bottom))
+        let placement = placement.as_ref()?;
+        Some((placement.top, placement.bottom))
     }
 
     fn rows(&self, hit: &Hit) -> Vec<DrawnRow> {
@@ -482,12 +446,8 @@ impl Presses {
                 return word_rows(layout, text, map, &hit.range).collect();
             }
             Kind::Row(row, _) => {
-                for cell in self
-                    .editable
-                    .borrow()
-                    .iter()
-                    .filter(|cell| cell.line == row.start)
-                {
+                let cells = self.editable.borrow();
+                for cell in cells.iter().filter(|cell| cell.line == row.start) {
                     if cell.words.is_empty() {
                         stops.push((cell.start, cell.bounds.left() + XS));
                     } else {
@@ -529,12 +489,9 @@ impl Presses {
     }
 
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
-        let past = |row: &DrawnRow| {
-            f32::from(if down {
-                row.top - edge
-            } else {
-                edge - row.bottom
-            })
+        let past = |row: &DrawnRow| match down {
+            true => f32::from(row.top - edge),
+            false => f32::from(edge - row.bottom),
         };
         let open = |hit: &Hit| {
             !skip.is_empty() && skip.start <= hit.range.start && hit.range.end <= skip.end
@@ -552,23 +509,15 @@ impl Presses {
             row.stops.extend(other.stops);
             row
         })?;
-        let left = |stop: &(usize, Pixels)| (f32::from(stop.1), stop.0);
-        row.stops.sort_by(|a, b| {
-            let ((ax, a), (bx, b)) = (left(a), left(b));
-            ax.total_cmp(&bx).then(a.cmp(&b))
-        });
+        row.stops.sort_by_key(|stop| (stop.1, stop.0));
         row.stops.dedup_by_key(|stop| stop.0);
         Some(row)
     }
 
     pub fn source_at(&self, position: Point<Pixels>) -> Pressed {
         let control = self.control.replace(false);
-        if self
-            .ignored
-            .borrow()
-            .iter()
-            .any(|bounds| bounds.contains(&position))
-        {
+        let ignored = self.ignored.borrow();
+        if ignored.iter().any(|bounds| bounds.contains(&position)) {
             return Pressed::Field;
         }
         if control {
@@ -578,7 +527,6 @@ impl Presses {
         at.map_or(Pressed::Control, Pressed::Words)
     }
 
-    /// The source byte of the drawn words nearest `position`; none in a row that is not built.
     pub fn source_at_point(&self, position: Point<Pixels>) -> Option<usize> {
         if let Some(placement) = self.placement.borrow().as_ref() {
             let y = position.y.clamp(placement.top, placement.bottom - px(0.5));
@@ -609,7 +557,6 @@ impl Presses {
         above.map(|hit| hit.range.end).or(first).or(Some(0))
     }
 
-    /// The boxes that show source bytes `range` selected, on the rows this frame built.
     pub fn tint(&self, source: &str, range: &Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
         let space = kit::measure::width(window, Type::Prose, " ").max(px(3.0));
         let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
@@ -618,12 +565,10 @@ impl Presses {
             (source.as_bytes().get(last) == Some(&b'\n')).then_some(last)
         };
         let mut boxes = Vec::new();
-        for hit in self
-            .hits
-            .borrow()
-            .iter()
-            .filter(|hit| meets(hit.range.clone()))
-        {
+        let hits = self.hits.borrow();
+        #[cfg(test)]
+        kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
+        for hit in hits.iter().filter(|hit| meets(hit.range.clone())) {
             match &hit.kind {
                 Kind::Words(layout, _, map) => {
                     let span = map.shown_span(range);
@@ -665,7 +610,6 @@ impl Presses {
         boxes
     }
 
-    /// The boxes of the matches in view. `found` is in block order.
     pub fn tint_found(
         &self,
         found: &[Match],
@@ -676,20 +620,14 @@ impl Presses {
             found.partition_point(|found| found.block < block)
                 ..found.partition_point(|found| found.block <= block)
         };
-        for hit in self
-            .hits
-            .borrow()
-            .iter()
-            .filter(|hit| hit.bounds.intersects(&clip))
-        {
+        let hits = self.hits.borrow();
+        for hit in hits.iter().filter(|hit| hit.bounds.intersects(&clip)) {
             for at in of_block(hit.block) {
                 match (&found[at].place, &hit.kind) {
                     (Place::Words(shown), Kind::Words(layout, ..)) => {
-                        let lines = Line::of(layout);
-                        lines
-                            .iter()
-                            .filter_map(|line| line.part(shown))
-                            .for_each(|b| each(at, b));
+                        let lines = Line::of(layout).into_iter();
+                        let parts = lines.filter_map(|line| line.part(shown));
+                        parts.for_each(|part| each(at, part));
                     }
                     (Place::Whole, Kind::Row(..)) => each(at, hit.bounds),
                     _ => {}
@@ -697,10 +635,8 @@ impl Presses {
             }
         }
         for ((block, row, position), bounds) in self.cells.borrow().iter() {
-            let place = Place::Cell {
-                row: *row,
-                position: *position,
-            };
+            let (row, position) = (*row, *position);
+            let place = Place::Cell { row, position };
             for at in of_block(*block).filter(|at| found[*at].place == place) {
                 each(at, *bounds);
             }
@@ -730,37 +666,23 @@ impl Presses {
                         .get(at)
                         .is_some_and(|(_, look)| look.icon || look.role == Type::Mono)
             };
-            misspelled(
-                layout,
-                text,
-                hit.bounds,
-                skip,
-                window,
-                cx,
-                |word, bounds, window| {
-                    marks.draw(bounds, exact_source(map, text, word, note), None, window);
-                },
-            );
+            let draw = |word, bounds, window: &mut Window| {
+                marks.draw(bounds, exact_source(map, text, word, note), None, window);
+            };
+            misspelled(layout, text, hit.bounds, skip, window, cx, draw);
         }
         for hit in self.editable.borrow().iter() {
             let skip = |word: &Range<usize>| spelling::skipped(&hit.map.skip_spelling, word);
-            misspelled(
-                &hit.layout,
-                &hit.words,
-                hit.visible,
-                skip,
-                window,
-                cx,
-                |word, b, window| {
-                    let source = exact_source(&hit.map, &hit.words, word, note);
-                    marks.draw(b, source, Some(hit.cell), window);
-                },
-            );
+            let (layout, text) = (&hit.layout, &hit.words);
+            let draw = |word, bounds, window: &mut Window| {
+                let source = exact_source(&hit.map, text, word, note);
+                marks.draw(bounds, source, Some(hit.cell), window);
+            };
+            misspelled(layout, text, hit.visible, skip, window, cx, draw);
         }
     }
 }
 
-/// Give each part of a misspelled word in view to `draw`.
 pub(super) fn misspelled(
     layout: &TextLayout,
     text: &str,
@@ -789,7 +711,6 @@ pub(super) fn misspelled(
     }
 }
 
-/// `element` as a control: a left press on it gives no source byte.
 pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Presses>>) -> E {
     let Some(presses) = presses.cloned() else {
         return element;

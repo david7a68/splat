@@ -5,7 +5,6 @@ use crate::markdown_view::{self, NOTE_LINK};
 use crate::rolls::{self, RollSource};
 use gpui::{App, Window};
 
-/// The name a roll of this document shows.
 fn roll_source(doc: &Markdown) -> RollSource {
     if let Some((source, _)) = &doc.roll_source {
         return source.clone();
@@ -23,7 +22,6 @@ fn roll_source(doc: &Markdown) -> RollSource {
     }
 }
 
-/// A d20 link's advantage, disadvantage and other ways to roll.
 pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {
     let LinkTarget::Roll(link @ splat::content::dice_text::RollLink::D20 { .. }) = target else {
         return None;
@@ -94,7 +92,6 @@ pub(super) fn follow(
     }
 }
 
-/// The hover words of a link with no card.
 pub(super) fn hint(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Url(url) => Some(url.clone()),
@@ -113,7 +110,6 @@ pub(super) fn destination(doc: &Markdown, target: &LinkTarget) -> Option<Destina
     }
 }
 
-/// The link's words, and the note it opens when that has another name.
 pub(super) fn accessible_name(doc: &Markdown, words: &str, target: &LinkTarget) -> String {
     let opens = |note: &str| {
         let index = link_index(doc.ctx.as_ref()?)?;

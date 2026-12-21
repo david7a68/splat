@@ -23,7 +23,6 @@ impl Markdown {
 impl TileProse {
     const MEASURE: Pixels = crate::gui::theme::LIST_MEASURE;
 
-    /// The start of the words, with no links, controls or selection.
     pub(crate) fn preview(words: &str, width: Pixels, height: Pixels) -> AnyElement {
         use crate::world::lines::{Kind, lines};
         let prefix = super::card::prefix(words, width, height);
@@ -71,7 +70,6 @@ impl TileProse {
         Self(self.0.on_task_press(act))
     }
 
-    /// A window on a note or session draft.
     pub(crate) fn section(
         self,
         body: Range<usize>,

@@ -20,7 +20,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use crate::matching::Needle;
-/// Ctrl+F and Ctrl+H. The text fields of gpui-base pass them on.
 pub use gpui_component::input::{Replace as FindReplace, Search as Find};
 
 gpui::actions!(
@@ -35,7 +34,6 @@ gpui::actions!(
     ]
 );
 
-/// The key context of an open bar.
 pub const BAR: &str = "FindBar";
 const REPLACE: &str = "FindReplaceField";
 
@@ -104,7 +102,6 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     all
 }
 
-/// The window's Escape leaves an open bar alone.
 pub fn bar_has_keyboard(window: &Window) -> bool {
     let contexts = window.context_stack();
     contexts.iter().any(|context| context.contains(BAR))
@@ -120,7 +117,6 @@ pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize
 pub(super) type Query = Rc<Revised<Needle>>;
 pub(super) type Found = Rc<Revised<Vec<Match>>>;
 
-/// Replaces those of the source ranges that still match, as one Undo step.
 pub type Replace = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
 pub type EditAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 
@@ -128,7 +124,6 @@ pub type EditAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 pub struct Replacer {
     pub editor: EntityId,
     pub apply: Replace,
-    /// Gives the keyboard to the editor at a source byte.
     pub edit: EditAt,
 }
 
@@ -136,24 +131,19 @@ pub struct Replacer {
 pub enum Replaced {
     Done {
         count: usize,
-        /// Skipped to protect the table's cells.
         kept_cells: usize,
-        /// Skipped in link targets.
         kept_links: usize,
-        /// Where the caret is now.
         after: Option<usize>,
     },
     /// The words changed since the matches were drawn.
     Changed,
 }
 
-/// What the last replace did.
 #[derive(Clone, Copy, Default)]
 struct Told {
     done: usize,
     cells: usize,
     links: usize,
-    /// Every match given to the replace.
     asked: usize,
     read_only: usize,
     changed: bool,
@@ -224,25 +214,19 @@ struct State {
     words: String,
     options: FindOptions,
     query: Option<Query>,
-    /// The words to replace with, while the bar shows them.
     with: Option<String>,
     told: Option<Told>,
-    /// Counted over the documents in draw order.
     current: Option<usize>,
     held: Option<Held>,
-    /// The current match still has to come into view.
     reveal: bool,
-    /// The field takes the keyboard in the next frame.
     take_keyboard: bool,
     back: Option<FocusHandle>,
     from_editor: bool,
     reader: Option<FocusHandle>,
     source: Option<(Revision, Found)>,
-    /// The documents of the last frame, and those of this frame so far.
     shown: Vec<Part>,
     drawing: Vec<Part>,
     scheduled: bool,
-    /// The last press in the window was in the text.
     pressed: bool,
 }
 
@@ -260,7 +244,6 @@ impl State {
         })
     }
 
-    /// The count of the first match that `test` takes, in the parts that `part` takes.
     fn place(&self, part: impl Fn(&Part) -> bool, test: impl Fn(&Match) -> bool) -> Option<usize> {
         let mut before = 0;
         self.shown.iter().find_map(|shown| {
@@ -271,7 +254,6 @@ impl State {
         })
     }
 
-    /// Where the match to hold is now.
     fn held_at(&self, held: &Held) -> Option<usize> {
         match held {
             Held::Match(id, at) => {
@@ -350,7 +332,6 @@ pub(super) struct Marks {
     pub found: Found,
     pub current: Option<usize>,
     pub reveal: bool,
-    /// The match is in the embed that starts at this source byte.
     pub inner: Option<usize>,
 }
 
@@ -375,7 +356,6 @@ impl FindHandle {
             .clone()
     }
 
-    /// Give the keyboard to the text, so that Ctrl+F searches it.
     pub fn focus_reader(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.reader_focus(cx), cx);
     }
@@ -401,7 +381,6 @@ impl FindHandle {
         window.refresh();
     }
 
-    /// Close the bar and give the keyboard back.
     pub fn close(&self, window: &mut Window, cx: &mut App) {
         if !self.is_open() {
             return;
@@ -414,23 +393,18 @@ impl FindHandle {
         window.refresh();
     }
 
-    /// Close the bar where another control takes the keyboard.
     pub fn leave(&self) {
         let mut state = self.state();
         (state.open, state.query, state.source) = (false, None, None);
         state.shown.clear();
     }
 
-    /// The host's handler of Ctrl+F.
     pub fn on_find(&self) -> impl Fn(&Find, &mut Window, &mut App) + 'static {
-        let handle = self.clone();
-        move |_, window, cx| handle.key(false, window, cx)
+        on(self, |handle, window, cx| handle.key(false, window, cx))
     }
 
-    /// The host's handler of Ctrl+H.
     pub fn on_replace(&self) -> impl Fn(&FindReplace, &mut Window, &mut App) + 'static {
-        let handle = self.clone();
-        move |_, window, cx| handle.key(true, window, cx)
+        on(self, |handle, window, cx| handle.key(true, window, cx))
     }
 
     fn key(&self, replace: bool, window: &mut Window, cx: &mut App) {
@@ -460,7 +434,6 @@ impl FindHandle {
         }
     }
 
-    /// The source byte to edit a match at. A whole row or a cell has only a place to scroll to.
     fn edit_target(&self) -> Option<(EditAt, usize)> {
         let state = self.state();
         let (part, found) = state.at_current()?;
@@ -478,7 +451,6 @@ impl FindHandle {
         }
     }
 
-    /// The words for a replace. After the last match, it counts again.
     fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
         let state = self.state();
         if matches!(state.held, Some(Held::Selected(..))) {
@@ -494,48 +466,27 @@ impl FindHandle {
         Some(words)
     }
 
-    /// Replace the current match, and go to the next.
-    pub fn replace_one(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn replace(&self, all: bool, window: &mut Window, cx: &mut App) {
         let Some((query, with)) = self.replacement(window) else {
             return;
         };
-        let current = self
-            .state()
-            .at_current()
-            .map(|(p, f)| (p.clone(), f.clone()));
-        let Some((part, found)) = current else { return };
-        let mut told = Told::default();
-        let mut caret = None;
-        match &part.replace {
-            Some(replace) => {
-                told.asked = 1;
-                if let Some(range) = found.source.as_ref() {
-                    let range = std::slice::from_ref(range);
-                    caret = told.record((replace.apply)(&query, range, &with, window, cx));
-                }
-            }
-            None => told.read_only = 1,
-        }
-        let end = found.source.as_ref().map_or(found.anchor + 1, |r| r.end);
-        let mut state = self.state();
-        state.held = Some(match told.changed {
-            true => Held::Match(part.id, found),
-            false => Held::After(part.id, caret.unwrap_or(end)),
-        });
-        (state.told, state.reveal) = (Some(told), true);
-        window.refresh();
-    }
-
-    /// Replace each match that an editor holds, as one Undo step for each note.
-    pub fn replace_all(&self, window: &mut Window, cx: &mut App) {
-        let Some((query, with)) = self.replacement(window) else {
-            return;
+        let current = {
+            let state = self.state();
+            let current = state.at_current();
+            current.map(|(part, found)| (part.clone(), found.clone()))
         };
-        let shown = self.state().shown.clone();
+        let parts = match (all, &current) {
+            (true, _) => self.state().shown.clone(),
+            (false, Some((part, found))) => vec![Part {
+                found: Rc::new(Revised::new(vec![found.clone()])),
+                ..part.clone()
+            }],
+            (false, None) => return,
+        };
         let mut told = Told::default();
         // An embed splits a note into parts with one editor.
         let mut notes: Vec<(Replacer, Vec<Range<usize>>)> = Vec::new();
-        for part in shown {
+        for part in parts {
             let Some(replace) = part.replace else {
                 told.read_only += part.found.len();
                 continue;
@@ -547,17 +498,24 @@ impl FindHandle {
                 _ => notes.push((replace, ranges.collect())),
             }
         }
+        let mut caret = None;
         for (replace, ranges) in notes {
             if !ranges.is_empty() {
-                told.record((replace.apply)(&query, &ranges, &with, window, cx));
+                caret = told.record((replace.apply)(&query, &ranges, &with, window, cx));
             }
         }
         let mut state = self.state();
-        (state.told, state.held, state.reveal) = (Some(told), None, true);
+        state.held = current.filter(|_| !all).map(|(part, found)| {
+            let end = found.source.as_ref().map_or(found.anchor + 1, |r| r.end);
+            match told.changed {
+                true => Held::Match(part.id, found),
+                false => Held::After(part.id, caret.unwrap_or(end)),
+            }
+        });
+        (state.told, state.reveal) = (Some(told), true);
         window.refresh();
     }
 
-    /// Open at an occurrence of a word that a search result showed.
     pub(crate) fn excerpt(&self, word: &str, occurrence: usize, window: &mut Window, cx: &mut App) {
         let options = FindOptions::default();
         self.at(word.to_owned(), options, occurrence, window, cx);
@@ -592,14 +550,12 @@ impl FindHandle {
         })
     }
 
-    /// The source byte of the current match in a reader of one document.
     pub(crate) fn current_source(&self) -> Option<usize> {
         let state = self.state();
         let (_, found) = state.at_current()?;
         Some(found.start())
     }
 
-    /// Bring the next or the previous match into view.
     pub fn go(&self, forward: bool, window: &mut Window) {
         let mut state = self.state();
         state.told = None;
@@ -632,7 +588,6 @@ impl FindHandle {
         Some(words.into())
     }
 
-    /// Count the words of a source editor. It selects the current match.
     pub fn search_editor(
         &self,
         id: &ElementId,
@@ -646,14 +601,9 @@ impl FindHandle {
         let kept = self.state().source.clone();
         let found = kept.filter(|(seen, _)| *seen == revision);
         let found = found.map(|(_, found)| found).unwrap_or_else(|| {
-            let found = query.matches(text, 0..text.len()).into_iter();
-            let found = found.map(|range| Match {
-                block: 0,
-                anchor: range.start,
-                place: Place::Words(range.clone()),
-                source: Some(range),
-            });
-            Rc::new(Revised::new(found.collect()))
+            found_in(&query, text, |range| {
+                (Place::Words(range.clone()), Some(range))
+            })
         });
         self.state().source = Some((revision, found.clone()));
         let marks = self.report(id, found, None, window, cx);
@@ -664,7 +614,6 @@ impl FindHandle {
         }
     }
 
-    /// A document drew these matches in this frame.
     pub(super) fn report(
         &self,
         id: &ElementId,
@@ -703,7 +652,6 @@ impl FindHandle {
         self.state().reveal = false;
     }
 
-    /// Count the matches after this frame.
     fn schedule(&self, window: &mut Window, cx: &mut App) {
         if std::mem::replace(&mut self.state().scheduled, true) {
             return;
@@ -716,7 +664,6 @@ impl FindHandle {
         });
     }
 
-    /// Put it in the element that holds the text and its bar.
     pub fn region(&self) -> impl IntoElement {
         register(Target::Text(self.clone()))
     }
@@ -728,7 +675,19 @@ impl FindHandle {
     }
 }
 
-/// Marks a control's whole row when Find has its words.
+fn found_in(
+    query: &Needle,
+    text: &str,
+    place: impl Fn(Range<usize>) -> (Place, Option<Range<usize>>),
+) -> Found {
+    let found = query.matches(text, 0..text.len()).into_iter().map(|range| {
+        let anchor = range.start;
+        let (place, source) = place(range);
+        Match::new(0, place, anchor, source)
+    });
+    Rc::new(Revised::new(found.collect()))
+}
+
 #[derive(IntoElement)]
 struct RowMark {
     id: ElementId,
@@ -745,14 +704,7 @@ impl RenderOnce for RowMark {
         let found = match found {
             Some((_, found)) => Found::clone(found),
             None => {
-                let found = self.query.matches(&key.1, 0..key.1.len()).into_iter();
-                let found = found.map(|hit| Match {
-                    block: 0,
-                    place: Place::Whole,
-                    anchor: hit.start,
-                    source: None,
-                });
-                let found: Found = Rc::new(Revised::new(found.collect()));
+                let found = found_in(&self.query, &key.1, |_| (Place::Whole, None));
                 kept.update(cx, |kept, _| *kept = Some((key, found.clone())));
                 found
             }
@@ -774,7 +726,6 @@ impl RenderOnce for RowMark {
     }
 }
 
-/// The mark of a control, which must be `relative`.
 pub(crate) fn row_mark(
     find: Option<&FindHandle>,
     id: &ElementId,
@@ -790,7 +741,6 @@ pub(crate) fn row_mark(
     Some(mark.into_any_element())
 }
 
-/// The bar over the text of a handle. Closed, it draws nothing.
 #[derive(IntoElement)]
 pub struct FindBar {
     id: ElementId,
@@ -823,13 +773,11 @@ impl FindBar {
         self
     }
 
-    /// Each field on its own line, for a narrow pane.
     pub fn stacked(mut self, stacked: bool) -> Self {
         self.stacked = stacked;
         self
     }
 
-    /// The bar takes the place of a row that has its own gap below.
     pub fn in_header(mut self) -> Self {
         self.gap_below = px(0.0);
         self
@@ -875,6 +823,14 @@ impl FindBar {
     }
 }
 
+fn on<E>(
+    handle: &FindHandle,
+    act: impl Fn(&FindHandle, &mut Window, &mut App) + 'static,
+) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+    let handle = handle.clone();
+    move |_, window, cx| act(&handle, window, cx)
+}
+
 impl RenderOnce for FindBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = &self.handle;
@@ -895,18 +851,6 @@ impl RenderOnce for FindBar {
             || state.shown.iter().any(|part| part.replace.is_some());
         let options = self.options(state.options, editable);
         drop(state);
-
-        let act = |act: fn(&FindHandle, &mut Window, &mut App)| {
-            let handle = handle.clone();
-            move |window: &mut Window, cx: &mut App| act(&handle, window, cx)
-        };
-        let next = act(|handle, window, _| handle.go(true, window));
-        let previous = act(|handle, window, _| handle.go(false, window));
-        let close = act(|handle, window, cx| handle.close(window, cx));
-        let one = act(|handle, window, cx| handle.replace_one(window, cx));
-        let all = act(|handle, window, cx| handle.replace_all(window, cx));
-        let edit = act(|handle, window, cx| handle.edit_match(window, cx));
-        let expand = act(|handle, window, cx| handle.show(true, false, window, cx));
 
         let find = handle.clone();
         let field = TextField::new(self.child("field"), words)
@@ -934,7 +878,9 @@ impl RenderOnce for FindBar {
         let expand = (editable && with.is_none()).then(|| {
             Button::quiet(self.child("show-replace"), "Replace")
                 .hint("Show Replace (Ctrl+H)")
-                .on_click(move |_, window, cx| expand(window, cx))
+                .on_click(on(handle, |find, window, cx| {
+                    find.show(true, false, window, cx);
+                }))
         });
         let replace = with.filter(|_| editable).map(|with| {
             let find = handle.clone();
@@ -948,39 +894,43 @@ impl RenderOnce for FindBar {
                         window.refresh();
                     }
                 });
-            let (one, all) = (one.clone(), all.clone());
             let buttons = [
                 Button::quiet(self.child("replace"), "Replace")
                     .hint("Replace this match (Enter in the field)")
-                    .on_click(move |_, window, cx| one(window, cx)),
+                    .on_click(on(handle, |f, window, cx| f.replace(false, window, cx))),
                 Button::quiet(self.child("replace-all"), "Replace all")
                     .hint("Replace every editable match (Ctrl+Alt+Enter)")
-                    .on_click(move |_, window, cx| all(window, cx)),
+                    .on_click(on(handle, |f, window, cx| f.replace(true, window, cx))),
             ];
             (div().key_context(REPLACE).child(field), buttons)
         });
         let button = |id, icon, name: &'static str, key: &str| {
             IconButton::new(self.child(id), icon, name).hint(format!("{name} ({key})"))
         };
-        let step = (previous.clone(), next.clone(), close.clone());
         let navigation = [
             button("previous", icons::UP, "Previous match", "Shift+Enter")
-                .on_click(move |_, window, cx| step.0(window, cx)),
+                .on_click(on(handle, |f, window, _| f.go(false, window))),
             button("next", icons::DOWN, "Next match", "Enter")
-                .on_click(move |_, window, cx| step.1(window, cx)),
+                .on_click(on(handle, |f, window, _| f.go(true, window))),
             button("close", icons::CLOSE, "Close find", "Escape")
-                .on_click(move |_, window, cx| step.2(window, cx)),
+                .on_click(on(handle, FindHandle::close)),
         ];
         let bar = super::v_flex()
             .key_context(BAR)
             .on_action(handle.on_find())
             .on_action(handle.on_replace())
-            .on_action(move |_: &NextMatch, window, cx| next(window, cx))
-            .on_action(move |_: &PreviousMatch, window, cx| previous(window, cx))
-            .on_action(move |_: &EditMatch, window, cx| edit(window, cx))
-            .on_action(move |_: &CloseFind, window, cx| close(window, cx))
-            .on_action(move |_: &ReplaceMatch, window, cx| one(window, cx))
-            .on_action(move |_: &ReplaceAll, window, cx| all(window, cx))
+            .on_action(on::<NextMatch>(handle, |f, window, _| f.go(true, window)))
+            .on_action(on::<PreviousMatch>(handle, |f, window, _| {
+                f.go(false, window)
+            }))
+            .on_action(on::<EditMatch>(handle, FindHandle::edit_match))
+            .on_action(on::<CloseFind>(handle, FindHandle::close))
+            .on_action(on::<ReplaceMatch>(handle, |f, window, cx| {
+                f.replace(false, window, cx)
+            }))
+            .on_action(on::<ReplaceAll>(handle, |f, window, cx| {
+                f.replace(true, window, cx)
+            }))
             .w_full()
             .when(self.editable, |bar| bar.max_w(LIST_MEASURE));
         if self.stacked {
@@ -1022,19 +972,16 @@ impl RenderOnce for FindBar {
     }
 }
 
-/// Where Ctrl+F goes when nothing on the keyboard's path took it.
 #[derive(Clone)]
 pub(super) enum Target {
     Search(Entity<InputState>),
     Text(FindHandle),
 }
 
-/// What a window drew in its last frame.
 #[derive(Default)]
 struct Drawn {
     targets: Vec<(Target, Bounds<Pixels>)>,
     page: Option<Bounds<Pixels>>,
-    /// The first target of the top raised layer.
     layer: Option<usize>,
 }
 
@@ -1043,7 +990,6 @@ struct Targets(HashMap<AnyWindowHandle, Drawn>);
 
 impl gpui::Global for Targets {}
 
-/// The window closed.
 pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
     let targets = &mut cx.default_global::<Targets>().0;
     targets.retain(|handle, _| handle.window_id() != id);
@@ -1067,7 +1013,6 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     *drawn(window, cx) = Drawn::default();
 }
 
-/// The first child of a raised layer. Ctrl+F goes to nothing under the top one.
 pub fn layer_start() -> impl IntoElement {
     let start = gpui::canvas(|_, _, _| {}, |_, _, window, cx| layer_painted(window, cx));
     start.absolute().size_0()
@@ -1083,7 +1028,6 @@ pub(super) fn layer_drawn(window: &Window, cx: &mut App) -> bool {
     drawn(window, cx).layer.is_some()
 }
 
-/// Put it in the `relative` element of the target.
 pub(super) fn register(target: Target) -> impl IntoElement {
     super::on_paint(move |bounds, window, cx| {
         if let Target::Text(handle) = &target {
@@ -1098,14 +1042,10 @@ pub(super) fn register(target: Target) -> impl IntoElement {
     })
 }
 
-/// The page's place. A target outside it is in the side panel.
 pub fn page_region() -> impl IntoElement {
     super::on_paint(|bounds, window, cx| drawn(window, cx).page = Some(bounds))
 }
 
-/// The window's Ctrl+F in the top layer, or in the page or the side panel that has the keyboard.
-/// It takes the search field in use, the text last pressed, the first search field, or the
-/// first text. While a layer is drawn, the key goes nowhere else.
 pub fn fallback(
     page: &FocusHandle,
     side: Option<&FocusHandle>,

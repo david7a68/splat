@@ -12263,7 +12263,7 @@ fn find_in_the_note() {
         1,
         "Enter replaces the current match"
     );
-    shell.expect_painted_text("Replaced 1", "visible text");
+    shell.expect_painted_text("Replaced 1.", "visible text");
     shell.capture("session-find__03-replace__960x1080");
     shell.press("ctrl-alt-enter");
     let all = note_words(&mut shell);
@@ -12271,7 +12271,7 @@ fn find_in_the_note() {
         !all.to_lowercase().contains("lantern") && all.contains("Lamp line 7 "),
         "Replace all replaces every match: {all}"
     );
-    shell.expect_painted_text("Replaced 39", "visible text");
+    shell.expect_painted_text("Replaced 39.", "visible text");
     shell.press("ctrl-alt-enter");
     shell.expect_painted_text(
         "No matches",
@@ -12292,15 +12292,15 @@ fn find_in_the_note() {
     shell.replace_in("Replace with", "Lanterns");
     let twice = find.clone();
     shell.in_window(move |window, cx| {
-        twice.replace_one(window, cx);
-        twice.replace_one(window, cx);
+        twice.replace(false, window, cx);
+        twice.replace(false, window, cx);
     });
     let replaced = note_words(&mut shell);
     assert!(
         replaced.matches("Lanterns").count() == 1 && !replaced.contains("Lanternss"),
         "the second Enter replaces nothing: {replaced}"
     );
-    shell.expect_painted_text("Not replaced: the note changed", "visible text");
+    shell.expect_painted_text("Replaced 0. The note changed.", "visible text");
     shell.press("escape ctrl-z");
     shell.expect_note(&original, "one Ctrl+Z takes it back");
     let at = original.find("Lantern line 3 ").expect("line 3");
@@ -12312,14 +12312,14 @@ fn find_in_the_note() {
     // The letter's effects end before the next key, as two events do; no frame comes between.
     shell.in_window(move |window, cx| {
         typing.commit("Q", window, cx);
-        window.defer(cx, move |window, cx| all.replace_all(window, cx));
+        window.defer(cx, move |window, cx| all.replace(true, window, cx));
     });
     let typed = note_words(&mut shell);
     assert!(
         typed.contains("QLantern line 3 ") && !typed.contains("Lanterns"),
         "Replace all after a typed letter replaces nothing: {typed}"
     );
-    shell.expect_painted_text("Not replaced: the note changed", "visible text");
+    shell.expect_painted_text("Replaced 0. The note changed.", "visible text");
     shell.press("escape ctrl-z");
     shell.expect_note(&original, "one Ctrl+Z takes the letter back");
     // Find uses the open paragraph's visible words, even across a bold mark.
@@ -12347,7 +12347,7 @@ fn find_in_the_note() {
     );
     shell.replace_in("Replace with", "surround");
     shell.press("enter");
-    assert!(painted(&mut shell, "Not replaced: it crosses formatting"));
+    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
     assert_eq!(note_words(&mut shell), original);
     shell.press("escape");
     // A preview splits the host's matches into two parts. Replace all changes
@@ -12396,7 +12396,7 @@ fn find_in_the_note() {
     shell.press("enter");
     assert!(painted(
         &mut shell,
-        "Link target skipped. Edit it in Source."
+        "Replaced 0. Skipped 1 link target. Edit in Source."
     ));
     assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
@@ -12412,7 +12412,7 @@ fn find_in_the_note() {
     shell.expect_painted_text("3 of 4", "visible text");
     shell.replace_in("Replace with", "sunrise");
     shell.press("enter");
-    assert!(painted(&mut shell, "This match is read only."));
+    assert!(painted(&mut shell, "Replaced 0. 1 read only."));
     assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
     assert_eq!(note_words(&mut shell), host("sunrise"));
@@ -12517,10 +12517,10 @@ fn find_in_the_note() {
     shell.press("enter");
     let after_last_deletion = note_words(&mut shell);
     assert_eq!(after_last_deletion, first_two.replacen("circle", "", 1));
-    assert!(painted(&mut shell, "Replaced 1"));
+    assert!(painted(&mut shell, "Replaced 1."));
     shell.press("enter");
     assert!(
-        painted(&mut shell, "No matches") && !painted(&mut shell, "Replaced 1"),
+        painted(&mut shell, "No matches") && !painted(&mut shell, "Replaced 1."),
         "Enter after the final match must clear its result"
     );
     assert_eq!(note_words(&mut shell), after_last_deletion);
@@ -12718,7 +12718,7 @@ fn find_in_the_note() {
     // Enter in the find field, then in Replace with.
     shell.in_window(move |window, cx| {
         theirs_find.go(true, window);
-        theirs_find.replace_one(window, cx);
+        theirs_find.replace(false, window, cx);
     });
     shell.expect_note(&theirs, "another session's words stay as they are");
 
@@ -12800,7 +12800,7 @@ fn find_in_the_note() {
     shell.press("tab");
     shell.type_text("chain");
     shell.press("enter");
-    assert!(painted(&mut shell, "Not replaced: it crosses formatting"));
+    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
     let find = shell.expect_unclipped("Find");
     let result = shell.expect_unclipped("Find count");
     assert!(find.right() < result.left());

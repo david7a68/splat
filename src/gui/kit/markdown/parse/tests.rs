@@ -3,12 +3,19 @@ use crate::lookup::ContentIndex;
 use crate::markdown_view::LinkTarget::{Lookup, Missing, Note, Relative, Url};
 use crate::world::Go;
 
+fn of(source: Source) -> Inputs<'static> {
+    Inputs {
+        source,
+        ..Inputs::default()
+    }
+}
+
 fn read(note: &str, inputs: Inputs<'_>) -> PreparedBlocks {
     prepare(note, &inputs)
 }
 
 fn reader(note: &str) -> Vec<Block> {
-    read(note, Inputs::reader(Source::Tracked)).blocks
+    read(note, Inputs::default()).blocks
 }
 
 /// The blocks in words: `<label>` is a link, `[mark]` a list's mark.
@@ -240,7 +247,8 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
             words,
             Inputs {
                 mode,
-                ..Inputs::reader(source)
+                source,
+                ..Inputs::default()
             },
         );
         assert_eq!(shown(&read.blocks), expected, "{words}");
@@ -261,9 +269,10 @@ fn callouts_fold_by_their_own_place() {
     let folds = |flipped: usize, all_open, source| {
         let flipped = |key: FoldKey| key.at == flipped;
         let inputs = Inputs {
-            flipped: &flipped,
+            flipped: Some(&flipped),
             all_open,
-            ..Inputs::reader(source)
+            source,
+            ..Inputs::default()
         };
         let blocks = read(note, inputs).blocks;
         let marks = paragraphs(&blocks).filter_map(|p| p.fold.clone());
@@ -286,7 +295,7 @@ fn callouts_fold_by_their_own_place() {
     );
     assert_eq!(folds(9, false, Source::Visual), folds(9, false, read));
     // A closed callout covers the lines of its words: no blank row stands for them.
-    let visual = super::prepare(note, &Inputs::reader(Source::Visual));
+    let visual = super::prepare(note, &of(Source::Visual));
     assert_eq!(
         shown(&visual.blocks),
         [
@@ -327,8 +336,9 @@ fn the_drawn_words_keep_their_source_bytes() {
     ] {
         let inputs = Inputs {
             index: Some(&index),
-            art: &art,
-            ..Inputs::reader(source)
+            art: Some(&art),
+            source,
+            ..Inputs::default()
         };
         let read = read(note, inputs);
         let cells: Vec<_> = read
@@ -415,7 +425,7 @@ fn the_drawn_words_keep_their_source_bytes() {
     }
     // Code over a line break keeps its bytes.
     let text = "On `long\nriverwalk`.";
-    let read = read(text, Inputs::reader(Source::Visual));
+    let read = read(text, of(Source::Visual));
     let words = &paragraphs(&read.blocks).next().unwrap().words;
     let at = words.text.find("riverwalk").unwrap() + 3;
     assert_eq!(
@@ -432,7 +442,7 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
             note,
             Inputs {
                 index,
-                ..Inputs::reader(Source::Tracked)
+                ..Inputs::default()
             },
         )
         .blocks
@@ -465,12 +475,12 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         (
             "**[it](splat-note:Docket)**",
             &format!("{} <it>", icons::WARN),
-            vec![Note("Docket".into())],
+            vec![Missing("Docket".into())],
         ),
         (
             "[**it**](splat-note:Docket)",
             &format!("{} <it>", icons::WARN),
-            vec![Note("Docket".into())],
+            vec![Missing("Docket".into())],
         ),
         (
             "**Fireball** reads [**the rules**](https://a.example).",
@@ -520,7 +530,7 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     // A written link works while the campaign loads.
     for source in [Source::Note, Source::Visual] {
         let note = "Visit [[Verori|the rookery]] by [the ford](./Ferry%20Landing.md).";
-        let waiting = read(note, Inputs::reader(source)).blocks;
+        let waiting = read(note, of(source)).blocks;
         assert_eq!(shown(&waiting), ["Visit <the rookery> by <the ford>."]);
         let ford = Relative("./Ferry%20Landing.md".into());
         assert_eq!(links(&waiting), [Note("Verori".into()), ford]);
@@ -592,8 +602,8 @@ fn words_keep_their_marks_and_figures_their_captions() {
         let read = read(
             note,
             Inputs {
-                art: &art,
-                ..Inputs::reader(Source::Tracked)
+                art: Some(&art),
+                ..Inputs::default()
             },
         );
         assert_eq!(shown(&read.blocks), expected);
@@ -681,7 +691,8 @@ fn a_paragraph_that_is_only_an_embed_draws_the_note() {
                 index: Some(&index),
                 from: from.as_ref(),
                 embeds: chain,
-                ..Inputs::reader(source)
+                source,
+                ..Inputs::default()
             },
         );
         let shown = shown(&read.blocks).join(" / ");

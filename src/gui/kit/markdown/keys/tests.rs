@@ -10,7 +10,7 @@ fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     let start = marked.find(['‸', '«']).unwrap();
     let end = marked.find('»').map_or(start, |end| end - '«'.len_utf8());
     let proposal = markdown_key(key, &words, start..end, false)?;
-    if !accepts(&words, &proposal) {
+    if !KeyReader.accepts(&words, &proposal, None, None) {
         return None;
     }
     let mut after = applied(&words, &proposal.edit);
@@ -85,7 +85,9 @@ fn a_pasted_address_becomes_one_link() {
         let start = words.find(selected).unwrap();
         let range = start..start + selected.len();
         let proposal = link_over(words, range, false, "https://example.com/gåte")?;
-        accepts_link(words, &proposal).then(|| applied(words, &proposal.edit))
+        KeyReader
+            .accepts_link(words, &proposal, None, None)
+            .then(|| applied(words, &proposal.edit))
     };
     let words = "Café 🐉 by the gate. See [Gate](https://example.com/old). A ] in [words.";
     assert_eq!(

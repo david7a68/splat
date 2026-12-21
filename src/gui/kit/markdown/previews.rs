@@ -27,9 +27,7 @@ pub(crate) enum PreviewContent {
 #[derive(Clone)]
 pub(crate) struct Previews {
     revision: BodyRevision,
-    /// In source order and apart.
     items: Revised<Arc<[Preview]>>,
-    /// The start of the open block.
     input: Option<usize>,
     /// The words before it are in the page's own header.
     pub(crate) body_start: usize,
@@ -64,7 +62,6 @@ impl Previews {
         self
     }
 
-    /// The empty section that the open block is in. Its heading shows.
     fn open_section(&self) -> Option<usize> {
         let at = self.input?;
         let next = self.items.partition_point(|item| item.range.end <= at);
