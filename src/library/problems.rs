@@ -1,5 +1,4 @@
-//! Library problems are owned by files. An edit replaces only that file's contribution.
-//! The menu keeps a snapshot so that a press from an earlier revision cannot open a moved row.
+//! Library problems are owned by files.
 use super::*;
 use std::{
     collections::BTreeSet,
@@ -62,8 +61,6 @@ impl IssueLinks {
     }
 }
 
-/// A page starts at a specific diagnostic, even if one file has more than a page of them.
-/// The two maps can seek straight to the right file without walking previous pages.
 #[derive(Clone, Copy)]
 enum Start {
     Fault(usize, usize),
@@ -97,8 +94,6 @@ impl IssuePages {
         }
     }
 
-    /// The menu's file, visible correction and full detail, in order. Keep one
-    /// lookahead cursor and only the page starts visited in this open menu.
     pub fn rows<'a>(
         &mut self,
         links: &'a IssueLinks,
@@ -124,7 +119,6 @@ impl IssuePages {
         };
         if let Start::Fault(first, offset) = start {
             for (&slot, faults) in lines.0.range(first..) {
-                // Slot zero holds faults outside the notes.
                 let link = slot.checked_sub(1).map(|at| IssueLink {
                     rows: links.made,
                     note: NoteAt {
@@ -178,8 +172,6 @@ impl IssueRows {
 }
 
 impl Loaded {
-    /// On a body edit only the changed file needs a link scan. A patch of Lookup that
-    /// preserves its link targets keeps this generation, even across several edits.
     pub fn issue_rows(&self, index: Option<&Arc<crate::lookup::ContentIndex>>) -> Arc<IssueRows> {
         let generation = index.map(|i| i.link_generation());
         let mut cache = self
@@ -214,8 +206,6 @@ impl Loaded {
             (rows.files.clone(), rows.links.rows.clone())
         } else {
             if index.is_some() {
-                // Lookup may arrive after the list. Only sources of actual
-                // links can add to the file problems already counted below.
                 dirty.extend(self.users().body_links.values().flatten().copied());
             }
             (
@@ -277,8 +267,6 @@ impl Loaded {
         rows
     }
 
-    /// Checks all the loaded content as one, so that a reference can resolve to built-in
-    /// content or to another package. The check of one package alone cannot see those.
     pub fn refresh_diagnostics(&mut self) {
         self.broken_links = Default::default();
         self.subtitles.take();
@@ -286,8 +274,6 @@ impl Loaded {
         self.problem_files.clear();
         self.diagnostics = Default::default();
         let shared = self.shared_paths();
-        // The check names a problem by entry path only. An entry whose path another owner shares
-        // is checked under a tag that names its note, so its problems stay with its own file.
         let tagged: std::collections::HashMap<usize, Entry> = self
             .notes
             .iter()
@@ -304,14 +290,12 @@ impl Loaded {
             .iter()
             .enumerate()
             .filter_map(|(at, n)| tagged.get(&at).or(n.entry.as_ref()))
-            // The SRD pages have no notes in the Library, but entries can refer to them.
             .chain(content::builtin::entries())
             .collect();
         #[cfg(test)]
         VALIDATED.set(VALIDATED.get() + self.notes.len());
         let report = content::validate_all(&entries);
         let checks = report.errors.into_iter().chain(report.warnings);
-        // Slot zero holds errors outside the list. Each note owns slot at + 1.
         let mut outside: Vec<_> = self
             .load_errors
             .iter()
@@ -323,7 +307,6 @@ impl Loaded {
             .collect();
         let mut problems = std::collections::HashMap::<usize, Vec<Diagnostic>>::new();
         for check in checks {
-            // A path no other note shares has one note: the path index names it.
             let at = match check.path.strip_prefix(SHARED_PATH_TAG) {
                 Some(at) => at.parse::<usize>().ok(),
                 None => self
@@ -353,7 +336,6 @@ impl Loaded {
         for at in 0..self.notes.len() {
             self.set_problems(at, problems.remove(&at).unwrap_or_default());
         }
-        // Every file of a duplicate identity or key counts, as both rows are marked.
         let maps = self.duplicate_index();
         self.duplicate_files = maps
             .ids
@@ -371,9 +353,6 @@ impl Loaded {
         self.problems_ready = true;
     }
 
-    /// A body or stat edit does not change what validation of another file sees. Identity
-    /// and path changes may affect duplicates and labels. Item definitions can affect the
-    /// quantities, contents and resource limits in another inventory.
     pub(super) fn can_follow_problems(&self, old: &Note, at: usize) -> bool {
         let note = &self.notes[at];
         let (Some(a), Some(b)) = (&old.entry, &note.entry) else {
@@ -402,7 +381,6 @@ impl Loaded {
             && (a.name == b.name || a.fields.conversion_heading().parent.is_none())
     }
 
-    /// The same last definition wins as in validate_all. The SRD pages come after the list.
     fn definition(&self, reference: &content::Reference) -> Option<&Entry> {
         static PAGES: OnceLock<DuplicateIndex> = OnceLock::new();
         let pages = PAGES.get_or_init(|| {

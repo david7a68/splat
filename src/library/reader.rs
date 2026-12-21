@@ -1,5 +1,5 @@
 //! A common reading layout for all non-creature entries.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use super::presentation::{self};
 use crate::design::reader as style;
 use splat::content::Entry;
@@ -22,7 +22,6 @@ const LABELS: &[&str] = &[
     "Feat",
 ];
 
-/// Promote only explicit source labels. Everything else remains in the prose.
 pub fn source_facts(source: &str) -> (Vec<(String, String)>, String) {
     let mut facts: Vec<(String, String)> = Vec::new();
     let mut prose = Vec::new();
@@ -94,8 +93,6 @@ pub fn display_value(value: &serde_yaml_ng::Value) -> String {
     }
 }
 
-/// An item's summary, as the reader shows it under its title: its identity line, its facts, and
-/// its other plain details (each a label and its value).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemSummary {
     pub identity: String,
@@ -103,7 +100,6 @@ pub struct ItemSummary {
     pub details: Vec<(String, String)>,
 }
 
-/// The summary of an item entry; `printed` is the identity line its source prints.
 pub fn item_summary_parts(entry: &Entry, printed: Option<&str>) -> Option<ItemSummary> {
     let item = entry
         .fields
@@ -189,8 +185,6 @@ pub fn item_summary_parts(entry: &Entry, printed: Option<&str>) -> Option<ItemSu
     })
 }
 
-/// A value with nothing to read. Sheet copies often have these, and they must not show
-/// as a label with no text after it.
 pub fn blank(value: &serde_yaml_ng::Value) -> bool {
     match value {
         serde_yaml_ng::Value::Null => true,
@@ -201,17 +195,12 @@ pub fn blank(value: &serde_yaml_ng::Value) -> bool {
     }
 }
 
-/// Search keeps concentration with duration so a search for it finds only spells
-/// that require it. The full display gives it an explicit Yes or No.
 pub fn spell_facts(spell: &serde_yaml_ng::Value) -> Vec<(String, String)> {
     casting_rows(splat::content::spell::casting_rows(spell), false)
 }
 
-/// The words and casting facts shared by a spell's reader, hover card and combat panel.
-/// Prepare once per revision, leaving the original spelling intact for roll parsing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SpellDisplay {
-    /// The description gives the base rules when the creature casts at a different level.
     pub printed_level: Option<u32>,
     pub facts: Vec<(String, String)>,
     pub description: std::sync::Arc<str>,
@@ -226,7 +215,6 @@ impl SpellDisplay {
         )
     }
 
-    /// A linked sheet supplies its own description, even when the spell is also in the Library.
     pub fn from_casting(casting: &serde_yaml_ng::Value, description: std::sync::Arc<str>) -> Self {
         Self {
             printed_level: None,
@@ -278,8 +266,6 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
     facts
 }
 
-/// Library and Lookup index and quote the facts the reader shows. The
-/// description no longer needs to repeat them for a material search to work.
 pub(crate) fn spell_search(entry: &Entry) -> String {
     let Some(casting) = entry
         .fields
@@ -290,15 +276,12 @@ pub(crate) fn spell_search(entry: &Entry) -> String {
     };
     let mut words = match super::spell_kind(casting) {
         Some((_, kind)) => kind,
-        None => {
-            // A mistyped level must not hide a readable school, or vice versa.
-            casting_rows(splat::content::spell::casting_rows(casting), true)
-                .into_iter()
-                .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
-                .map(|(label, value)| format!("{label}: {value}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        None => casting_rows(splat::content::spell::casting_rows(casting), true)
+            .into_iter()
+            .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
     };
     for (label, value) in spell_facts(casting) {
         words.push_str(&format!("\n{label}: {value}"));
@@ -307,7 +290,6 @@ pub(crate) fn spell_search(entry: &Entry) -> String {
     crate::note_editor::comments::without_comments(&words).into_owned()
 }
 
-/// Encounter facts and completion mode.
 pub fn preparation_parts(entry: &Entry) -> (Vec<Vec<(String, String)>>, Option<String>) {
     let mut groups = Vec::new();
     let mut completion = None;
@@ -332,8 +314,6 @@ pub fn preparation_parts(entry: &Entry) -> (Vec<Vec<(String, String)>>, Option<S
     (groups, completion)
 }
 
-/// Generated item source tables contain JSON. Hide it only if it exactly
-/// matches the item fields displayed above; unmatched source always stays.
 pub fn represented_item_source(entry: &Entry, source: &str) -> bool {
     let Some((caption, json)) = source.trim().split_once("\n\n") else {
         return false;
@@ -375,7 +355,6 @@ mod tests {
         let facts = spell_facts(&spell);
         assert_eq!(facts[0].1, "Action or Ritual");
         assert_eq!(facts[3].1, "Concentration, up to 1 minute");
-        // A spell with a class list shows it, after the facts a DM casts by.
         spell["classes"] = serde_yaml_ng::from_str("[wizard, sorcerer]").unwrap();
         let facts = spell_facts(&spell);
         assert_eq!(
@@ -397,8 +376,6 @@ mod tests {
         assert!(!prose.contains("Casting Time:"));
     }
 
-    /// An encounter's Participants figure counts what each Roster row brings
-    /// (`row_count::brings`): a row's Count, and one for a party row whatever its Count says.
     #[test]
     fn an_encounter_counts_the_creatures_its_rows_bring() {
         let text = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\

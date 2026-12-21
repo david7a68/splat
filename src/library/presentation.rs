@@ -1,5 +1,5 @@
 //! Library navigation and reading order, independent of note storage.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use crate::design;
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
 use splat::content::Entry;
@@ -53,7 +53,6 @@ impl Section {
         }
     }
 
-    /// The kind whose facts this section filters by, or None for a section with no filter.
     pub fn filtered(self) -> Option<splat::content::creature_filter::Filtered> {
         use splat::content::creature_filter::Filtered;
         match self {
@@ -94,8 +93,6 @@ impl Section {
     }
 }
 
-/// The one table of kind words and the package line live with the content, so every crate that
-/// names a kind (the Library, the package change review) reads the same words.
 pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
 
 pub(crate) fn category(entry: &Entry) -> &str {
@@ -115,7 +112,6 @@ pub fn book_case(value: &str) -> String {
         .join(" ")
 }
 
-/// A list's second line. Everyday words and existing facts only: never schema terms.
 pub fn subtitle(entry: &Entry) -> String {
     if entry.kind == "package" {
         return "Package".into();
@@ -142,7 +138,6 @@ pub fn subtitle(entry: &Entry) -> String {
         category.push_str(&fact);
     }
     let parent = entry.fields.conversion_heading().parent;
-    // Only a real parent. A file's name is not a word for a reader.
     let line = match parent {
         Some(parent) if !parent.eq_ignore_ascii_case(&entry.name) => {
             format!("{category} · {parent}")
@@ -160,8 +155,6 @@ pub fn subtitle(entry: &Entry) -> String {
     }
 }
 
-/// The campaign's main source needs no suffix. Other packages and campaign-owned
-/// entries supply their display word, using the same rule in Library and Lookup.
 pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
     match source {
         Some(source) => format!("{line} · {source}"),
@@ -169,7 +162,6 @@ pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
     }
 }
 
-/// Offer a precise first-H1 repair, preserving every other byte.
 pub fn heading_fix(text: &str, entry: &Entry) -> Option<(String, String)> {
     let range = splat_content::markdown_events::offset_events(
         &entry.body,
@@ -197,7 +189,6 @@ pub fn heading_fix(text: &str, entry: &Entry) -> Option<(String, String)> {
     Some((old.to_owned(), after))
 }
 
-/// The one fact a DM scans for: CR, spell level, or item rarity. Nothing is invented.
 pub fn challenge_text(entry: &Entry) -> Option<&str> {
     entry
         .fields
@@ -224,8 +215,6 @@ fn list_fact(entry: &Entry) -> Option<String> {
     Some(book_case(rarity))
 }
 
-/// The casting facts repeat the reader's level and school, or just the list's
-/// level when a campaign spell has no school.
 pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
     if entry.kind != "spell" {
         return None;
@@ -238,7 +227,6 @@ pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
         .or_else(|| list_fact(entry))
 }
 
-/// Class scope already owns the feature's class and required level.
 pub fn class_level(entry: &Entry) -> Option<String> {
     let scope = entry
         .fields
@@ -257,7 +245,6 @@ pub struct ReadingSection<'a> {
     pub body: &'a str,
 }
 
-/// Bold the named parts of a printed rule, such as each effect of a spell.
 pub fn printed_prose(text: &str) -> String {
     text.split("\n\n")
         .map(crate::design::reader::run_in_markdown)
@@ -265,7 +252,6 @@ pub fn printed_prose(text: &str) -> String {
         .join("\n\n")
 }
 
-/// Preserve authored Markdown. Only the printed SRD needs reflow.
 pub fn spell_markdown(description: &str, builtin: bool) -> String {
     if builtin {
         printed_prose(&overview_markdown(description))
@@ -274,8 +260,6 @@ pub fn spell_markdown(description: &str, builtin: bool) -> String {
     }
 }
 
-/// The embedded SRD preserves printed column wraps for provenance. Reflow only
-/// its reading view; authored Markdown and the stored source are never rewritten.
 pub fn hidden_provenance_line(line: &str) -> bool {
     let line = line.trim().trim_end_matches('\\');
     line.starts_with("<!-- SRD page ")
@@ -304,7 +288,6 @@ pub fn overview_markdown(source: &str) -> String {
             index += 1;
             continue;
         }
-        // A Markdown table is already structured. Its rows stay lines.
         if line.starts_with('|') {
             if !output.is_empty() && !output.ends_with('\n') {
                 output.push_str("\n\n");
@@ -337,8 +320,6 @@ pub fn overview_markdown(source: &str) -> String {
             row = false;
             continue;
         }
-        // The imported text has lost cell boundaries. Recognize known headers
-        // rather than guessing that title-case prose starts a printed table.
         let table_heading = source_table_header(line)
             || (source_heading(line) && next.is_some_and(source_table_header));
         row = source_table_row(line) || (row && line.starts_with(char::is_lowercase));
@@ -348,7 +329,6 @@ pub fn overview_markdown(source: &str) -> String {
             || (finished && design::reader::run_in_title(line).is_some());
         let stat = table_heading || source_stat_line(line);
         if spell_list_line(line) && !output.ends_with('\n') {
-            // Its own line, but the same paragraph, whose spells the reader links.
             output.push_str("  \n");
         } else if (block || stat) && !output.ends_with('\n') {
             output.push_str("\n\n");
@@ -373,8 +353,6 @@ pub fn overview_markdown(source: &str) -> String {
     output
 }
 
-/// Whether the text so far ends a sentence, so the next line may start a new block. A
-/// wrapped sentence that happens to bring a capital to a line start must not.
 fn previous_finished(output: &str) -> bool {
     output.ends_with('\n')
         || output
@@ -384,7 +362,6 @@ fn previous_finished(output: &str) -> bool {
             .is_none_or(|c| ".!?:)\u{201d}\"".contains(c))
 }
 
-/// `At Will: Fear`, `1/Day Each: Speak with Dead`: a stat block's list of spells.
 fn spell_list_line(line: &str) -> bool {
     line.split_once(':').is_some_and(|(label, _)| {
         label == "At Will"
@@ -394,8 +371,6 @@ fn spell_list_line(line: &str) -> bool {
     })
 }
 
-/// A title on its own line with prose after it, such as a subclass's motto. A title-case
-/// line followed by another is more likely the header of a printed table.
 fn standalone_heading(line: &str, next: Option<&str>) -> bool {
     const STAT_LABELS: [&str; 8] = [
         "Skills",
@@ -421,7 +396,6 @@ fn standalone_heading(line: &str, next: Option<&str>) -> bool {
         })
 }
 
-/// One cell of a printed table: a number, a modifier, dice, a fraction, or a dash.
 fn number_cell(cell: &str) -> bool {
     let cell = cell.trim_start_matches(['+', '−', '-', '–']);
     cell.is_empty()
@@ -432,13 +406,11 @@ fn number_cell(cell: &str) -> bool {
                 .all(|c| c.is_ascii_digit() || "d/,.%".contains(c)))
 }
 
-/// `2 +2 2`: a row of numbers only.
 fn numbers_row(line: &str) -> Option<usize> {
     let cells: Vec<&str> = line.split_whitespace().collect();
     (cells.len() >= 2 && cells.iter().all(|cell| number_cell(cell))).then_some(cells.len())
 }
 
-/// `Daylight 1`: a short name, then one number.
 fn labelled_row(line: &str) -> Option<(&str, &str)> {
     let (label, value) = line.rsplit_once(' ')?;
     (line.len() <= 48
@@ -452,8 +424,6 @@ fn labelled_row(line: &str) -> Option<(&str, &str)> {
     .then_some((label, value))
 }
 
-/// Title-case lines above the rows, up to three: the table's wrapped header. Their cell
-/// boundaries are gone, so they are kept as printed.
 fn table_caption<'a>(lines: &'a [&'a str]) -> (Vec<&'a str>, usize) {
     let caption: Vec<&str> = lines
         .iter()
@@ -473,9 +443,6 @@ fn table_caption<'a>(lines: &'a [&'a str]) -> (Vec<&'a str>, usize) {
     (caption, used)
 }
 
-/// A printed table whose cell boundaries were lost, from these lines' start. Three rows
-/// or more, or nothing: fewer could as well be sentences. Returns Markdown and the lines
-/// it used.
 fn printed_table(lines: &[&str]) -> Option<(String, usize)> {
     if let Some(columns) = lines.first().copied().and_then(dc_table_columns) {
         let rows: Vec<&str> = lines[1..]
@@ -511,8 +478,6 @@ fn printed_table(lines: &[&str]) -> Option<(String, usize)> {
     let rows: Vec<(&str, &str)> = body.iter().map_while(|row| labelled_row(row)).collect();
     if rows.len() >= 3 {
         let words: Vec<&str> = caption.iter().flat_map(|l| l.split_whitespace()).collect();
-        // Two columns, so the last word names the numbers unless it is only a wrapped
-        // second line, in which case that line does.
         let table = if caption.is_empty() {
             markdown_table(&["", ""], rows.iter().map(|(l, v)| vec![*l, *v]))
         } else {
@@ -564,7 +529,6 @@ fn source_heading(line: &str) -> bool {
         })
 }
 
-/// A printed header of difficulty columns, such as `Foraging DC Navigation DC Search DC`.
 fn dc_table_columns(line: &str) -> Option<Vec<String>> {
     let names = line.strip_suffix(" DC")?;
     let columns: Vec<String> = names
@@ -659,8 +623,6 @@ fn printed_word_break(before: &str, after: &str) -> bool {
     joins_across_break(left, right, words)
 }
 
-/// Words the source prints whole. A word that follows a line ending in a hyphen is half
-/// of a broken word, so it does not count.
 fn attested_words(source: &str) -> std::collections::HashSet<String> {
     let mut words = std::collections::HashSet::new();
     let mut broken = false;
@@ -679,8 +641,6 @@ fn attested_words(source: &str) -> std::collections::HashSet<String> {
     words
 }
 
-/// Whether a hyphen at a line break is a printer's, and not part of the word. A compound
-/// the source prints, or two real words, keeps its hyphen. Otherwise the hyphen goes.
 fn joins_across_break(left: &str, right: &str, words: &std::collections::HashSet<String>) -> bool {
     if left.is_empty() || right.is_empty() || right.starts_with(char::is_uppercase) {
         return false;
@@ -693,7 +653,6 @@ fn joins_across_break(left: &str, right: &str, words: &std::collections::HashSet
         && (!words.contains(&left) || !words.contains(&right))
 }
 
-/// The reader and Lookup both leave the stat block and printed record out of the prose.
 pub fn reading_body<'a>(entry: Option<&Entry>, body: &'a str) -> std::borrow::Cow<'a, str> {
     match entry {
         Some(entry) if super::creature::has_stats(entry) => {
@@ -706,8 +665,6 @@ pub fn reading_body<'a>(entry: Option<&Entry>, body: &'a str) -> std::borrow::Co
     }
 }
 
-/// Sections in the entry reader and in a Lookup result. Leave out empty stat sections and
-/// the sheet's placeholder for personal notes.
 pub fn entry_sections<'a>(
     entry: Option<&Entry>,
     body: &'a str,
@@ -727,8 +684,6 @@ pub fn entry_sections<'a>(
         .collect()
 }
 
-/// Split at real Markdown headings; headings in fenced examples remain content.
-/// Keep custom prose and tables; omit reserved storage and empty reading sections.
 pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>> {
     let body = body.trim_start();
     let body = body.strip_prefix(&format!("# {name}\n")).unwrap_or(body);
@@ -777,7 +732,6 @@ pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>
     sections
 }
 
-/// A heading is useful only when the reader can show something below it.
 pub fn visible_reading_section(section: &ReadingSection<'_>) -> bool {
     section.title != "Splat data"
         && Parser::new_ext(section.body, pulldown_cmark::Options::ENABLE_TABLES).any(|event| {
@@ -794,7 +748,6 @@ mod reading_tests {
     use super::*;
     use crate::design;
 
-    /// The printed prose of every built-in note that the reader shows.
     fn printed_body(text: &str) -> Option<&str> {
         if text
             .lines()
@@ -814,7 +767,6 @@ mod reading_tests {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    // Whole printed pages are provenance, in two columns. They are not read.
                     if path.file_name().is_some_and(|n| n != "pages") {
                         walk(&path, out);
                     }
@@ -850,7 +802,6 @@ mod reading_tests {
             .collect()
     }
 
-    /// Reflowing is only allowed to move line breaks. Every word stays, in order.
     #[test]
     fn across_the_corpus_reflow_keeps_every_word_in_order() {
         let mut lost = Vec::new();
@@ -875,8 +826,6 @@ mod reading_tests {
         );
     }
 
-    /// A named action with a qualifier starts its own paragraph, however it was wrapped.
-    /// The pattern is written out here, apart from the code it checks.
     #[test]
     fn across_the_corpus_named_actions_start_their_own_paragraph() {
         let qualified = |text: &str| {
@@ -924,7 +873,6 @@ mod reading_tests {
         );
     }
 
-    /// A printed row of numbers is never swallowed by a sentence.
     #[test]
     fn across_the_corpus_number_rows_stay_rows() {
         let mut merged = Vec::new();
@@ -956,13 +904,11 @@ mod reading_tests {
         );
     }
 
-    /// Bold is for a title. A whole opening sentence is not one.
     #[test]
     fn across_the_corpus_only_titles_turn_bold() {
         let mut wrong = Vec::new();
         for (name, source) in corpus() {
             for paragraph in overview_markdown(&source).split("\n\n") {
-                // A break inside the markers would print them as stars.
                 let bold = design::reader::run_in_markdown(paragraph);
                 if bold.starts_with("**\n") || bold.starts_with("** ") {
                     wrong.push(format!("{name}: {bold}"));
@@ -1014,7 +960,6 @@ mod reading_tests {
             reading.contains("attacks):\n\nAt Will: Acid Arrow"),
             "{reading}"
         );
-        // The last spell on a list has no full stop, and the next list still starts a line.
         assert!(reading.contains("Fear  \n1/Day Each:"), "{reading}");
     }
 

@@ -1,11 +1,4 @@
-//! The Library page and the copy dialog (state: `src/library.rs`, `src/library/`,
-//! `src/copy_dialog.rs`, `src/library_page/`).
-//!
-//! The page reads `crate::library::Library` through its model (`library::model`): the header, the
-//! sections and entries columns, the reader (Read, Edit Markdown, a changed file), the New entry and
-//! Manage packages forms and the unregister confirmation. Every act calls a model method. The
-//! footer of each pane draws the model's typed lines (`design::outcome::plain`), and a press goes
-//! back to `Library::press_with_roster`.
+//! The Library page and the copy dialog (state
 mod copy;
 mod footer;
 mod forms;
@@ -24,50 +17,29 @@ use gpui::{
 };
 use std::sync::Arc;
 
-/// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
 pub struct State {
-    /// A creature just added from this page, belonging to this open draft only.
     added: Option<Addition>,
-    /// Only the creature's own reader shows the run's most recent add.
     fight_addition: Option<reader::FightAddition>,
-    /// The entry list's keys (`kit::KeyList`): its scroll, which a link's reveal and a trail
-    /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
-    /// and the row shows whole).
     pub(super) keys: kit::KeyList,
-    /// The About row and the sections column's keys (`list::sections_list`).
     pub(super) sections: kit::KeyList,
-    /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
     reader_places: Vec<(
         Option<uuid::Uuid>,
         crate::library::FileId,
         gpui::ScrollHandle,
     )>,
-    /// The reader's typed jump to a heading, for the file it shows (two files can claim one id):
-    /// it ends as `kit::markdown::jump` says, or when the reader no longer shows that file
-    /// (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
-    /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
-    /// Enter can hand the next Find to this entry while typing still edits the search.
     find_after_open: Option<crate::library::model::Reading>,
-    /// The entry list's keys as it last drew (`list::entry_keys`): a list key heard on the page
-    /// area goes to them (`list_key`).
     pub(super) entry_keys: Option<kit::Keys<SplatRoot>>,
-    /// The list query the keys were last drawn for: a new one starts with no active row.
     pub(super) entry_query: Option<crate::library::ListQuery>,
-    /// The entry list's row count, as the list drew it.
     pub(crate) list_rows: usize,
-    /// A folder field's suggestions (`forms::folder_combo`): the field whose menu is open, and
-    /// the folders read when it opened, kept while it stays open, for one root and kind.
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
-    /// The Markdown editor's state, by the file it edits, so the page can place its caret.
     pub(super) editor: Option<(String, kit::EditorHandle)>,
 }
 
 impl State {
-    /// Keep the last 32 files, as in Lookup. One package can serve several campaigns.
     fn show_file(&mut self, campaign: Option<uuid::Uuid>, file: &crate::library::FileId) {
         let places = &mut self.reader_places;
         let place = match places
@@ -88,7 +60,6 @@ impl State {
     }
 }
 
-/// GPUI's bindings of the list's keys (`gui::keys::bind`).
 pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         kit::ListCommand::ROWS,
@@ -97,7 +68,6 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     )
 }
 
-/// Ctrl+N respects both the draft lock and the destination check.
 pub(super) fn new_item(root: &mut SplatRoot) {
     let app = &mut root.app;
     if app.library.loaded() && app.library.new_entry_blocked(&app.campaigns).is_none() {
@@ -105,10 +75,7 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     }
 }
 
-/// The Library's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
-    // Heard on the page area, and handed to the entry list (`list_key`); while the list has
-    // the keyboard it takes them itself, as every list does.
     let mut list = kit::key_table::Section::in_mode(
         "In the Library list",
         "nothing else on the page has the keyboard",
@@ -123,16 +90,12 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![list]
 }
 
-/// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
-/// none on another page, or while a form or Edit Markdown is in the reader's place.
 pub(crate) fn reading(root: &SplatRoot) -> Option<crate::library::model::Reading> {
     (root.app.page == Page::Library)
         .then(|| root.app.library.reading())
         .flatten()
 }
 
-/// Once per frame, before anything draws: what the Library asked of the app (`Splat::show`'s
-/// Library arm after `library.show`), handled after the page draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Library {
         root.pages.library.added = None;
@@ -160,27 +123,20 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     app.lookup.files_written(changes.lookup);
 }
 
-/// The link index the reader and the list read (`requests::LINK_INDEX`), as the frame logic
-/// leaves it.
 pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<crate::lookup::ContentIndex>> {
     root.ctx.get(crate::requests::LINK_INDEX)
 }
 
-/// The page's width: the window less the rail, the page's padding and a side panel.
 pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f32 {
     f32::from(root.page_width(window, cx))
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-// Keep the width the editor has on its own beside Lookup in the smallest
-// window. Only a visible list needs a splitter gutter beside the editor.
 const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
     - crate::design::RAIL_WIDTH
     - crate::design::PANEL_MIN_WIDTH
     - crate::design::M * 2.;
 
-/// Keep the two readers side by side. Give the Library room for its
-/// sections when Lookup can keep at least its minimum width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui::Pixels> {
     (root.app.page == Page::Library).then(|| {
         let available = room - theme::M * 2. - px(SECTIONS_WIDTH);
@@ -219,7 +175,6 @@ fn add_to_draft(
     }
 }
 
-/// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -296,8 +251,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// The Library's keys, on the shell's page area (`pages::keys`): they hear a key while the page
-/// area, a list row or a field of the page holds the keyboard.
 pub(crate) fn page_keys(
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
@@ -321,8 +274,6 @@ pub(crate) fn page_keys(
         .on_action(cx.listener(dismiss))
 }
 
-/// A list key heard on the page (`command`), when the list takes keys now: it goes to the entry
-/// list's keys as the key it is bound to (`kit::ListCommand::ROWS`).
 fn list_key(
     root: &mut SplatRoot,
     command: kit::ListCommand,
@@ -347,9 +298,6 @@ fn list_key(
     }
 }
 
-/// Whether a list key heard on the page goes to the entry list now: the page area holds the
-/// keyboard (the list itself takes its keys first, `kit::Keys`) and nothing modal is open. Else
-/// the key goes on to the control that holds it.
 fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     let ours = window.focused(cx).is_none() || root.focus.is_focused(window);
     if ours && !root.modal_open(window, cx) {
@@ -360,7 +308,6 @@ fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> 
     }
 }
 
-/// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open draft.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     let focused = forms::owns_save(root);
     let app = &mut root.app;
@@ -375,7 +322,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     }
 }
 
-/// Escape on the page: a form takes it (it closes); else the root's Escape.
 fn dismiss(
     root: &mut SplatRoot,
     _: &crate::gui::Dismiss,
@@ -404,7 +350,6 @@ fn dismiss(
     cx.notify();
 }
 
-/// Everything under the header: the load, its fault, the empty campaign scope, or the columns.
 fn body(
     root: &mut SplatRoot,
     index: &Option<Arc<crate::lookup::ContentIndex>>,
@@ -426,7 +371,6 @@ fn body(
             .into_any_element();
     }
     if !library.loaded() {
-        // Nothing loaded: there is no pane, so a failed load says so here.
         return match library.load_fault() {
             Some((tone, words)) => kit::Message::new(tone, words).into_any_element(),
             None => div().into_any_element(),
@@ -438,14 +382,11 @@ fn body(
     let compact = width < SECTIONS_WIDTH || root.app.library.disk_changed();
     let lane = theme::SCROLL_BAR_WIDTH;
     let sections_width = f32::from(px(166.0) + lane + kit::ListDetail::LIST_GUTTER);
-    // The list takes a share of the room the sections column leaves (`entries_column`).
     let rest = if compact {
         width
     } else {
         width - sections_width
     };
-    // A narrow comparison still needs a usable entry beside the two lists.
-    // Do not write these temporary limits back to the DM's saved splitters.
     let list_min = 220.;
     let gutter = f32::from(kit::ListDetail::DETAIL_GUTTER);
     let reader_min = if root.side_width(window, cx).is_some() {
@@ -469,7 +410,6 @@ fn body(
     };
     let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
     let list = {
-        // The list and the editor can share only the room outside the gutter.
         let app = &mut root.app;
         app.library
             .list_view(&app.campaigns, index.as_deref(), compact, rest - gutter)
@@ -510,12 +450,9 @@ fn body(
     };
     let room = columns.detail_width(px(width), cx);
     let reader = reader::pane(root, index, f32::from(room), window, cx);
-    // The splitter group always has the full page width. Constrain only the
-    // reader so opening a wide table cannot resize the other two columns.
     columns.detail(reader).into_any_element()
 }
 
-/// The copy dialog (`copy_dialog::CopyDialog`), while `root.app.copy_dialog` is open.
 pub(crate) fn render_copy_dialog(
     root: &mut SplatRoot,
     window: &mut Window,

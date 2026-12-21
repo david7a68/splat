@@ -1,5 +1,5 @@
 //! A reading view of creature values, with the original rules prose retained.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use super::presentation;
 use crate::design::{
     self,
@@ -32,7 +32,6 @@ pub fn stat(entry: &Entry, key: &str) -> Option<i64> {
     entry.fields.stat(key)
 }
 
-/// Printed vital lines are prose. Only splat_stats supplies fight values.
 fn body_vital(line: &str) -> Option<(&'static str, &'static str, i64)> {
     let plain = line.trim().replace('*', "");
     for (prefix, key, label) in [
@@ -55,8 +54,6 @@ fn body_vital(line: &str) -> Option<(&'static str, &'static str, i64)> {
     None
 }
 
-/// Each printed vital line that disagrees with the stat block: its stat key, the DM's word for it
-/// (`Hit Points`), the printed value and the warning.
 pub fn vital_checks(
     entry: &Entry,
 ) -> Vec<(
@@ -78,8 +75,6 @@ pub fn vital_checks(
                     key,
                     label,
                     printed,
-                    // The consequence stays: the fight uses the stat block's value. A longer
-                    // warning wraps in Edit Markdown's message space and scrolls there.
                     crate::sentence!(
                         "{} line says {}; stat block says {}. The fight uses {}.",
                         label,
@@ -145,12 +140,10 @@ pub fn supports(entry: &Entry, sections: &[presentation::ReadingSection<'_>]) ->
             .any(|section| section.title == "Source text")
 }
 
-/// A creature with stats, from the book or written by hand, has a stat block at its head.
 pub fn has_stats(entry: &Entry) -> bool {
     entry.kind == "creature" && entry.fields.contains_key("splat_stats")
 }
 
-/// A styled creature's visible rules, without the stat rows or generated data blocks.
 pub fn section_prose<'a>(
     entry: &Entry,
     section: &presentation::ReadingSection<'a>,
@@ -164,7 +157,6 @@ pub fn section_prose<'a>(
     }
 }
 
-/// Remove only source rows represented by the styled values. Unknown prose stays.
 pub fn rules_prose(entry: &Entry, source: &str) -> String {
     let identity = size(entry)
         .zip(field(entry, "type"))
@@ -230,7 +222,6 @@ pub fn rules_prose(entry: &Entry, source: &str) -> String {
     presentation::overview_markdown(&source)
 }
 
-/// Keep authored prose around data blocks, without their generated headings.
 pub fn authored_prose(body: &str) -> String {
     let mut depth = 0usize;
     let mut data = false;
@@ -247,8 +238,6 @@ pub fn authored_prose(body: &str) -> String {
                     } else if !matches!(tag, Tag::Paragraph)
                         || !block_anchor(body[range.clone()].trim())
                     {
-                        // From its line's start: the indentation before a list's marker is
-                        // its items' column, which its later items share.
                         let line = body[..range.start].rfind('\n').map_or(0, |at| at + 1);
                         output.push_str(&body[line..range.end]);
                         output.push_str("\n\n");
@@ -280,7 +269,6 @@ pub(super) fn feature<'a>(entry: &'a Entry, key: &str) -> Option<&'a serde_yaml_
         })
 }
 
-/// A creature lists its spells directly or inside its spellcasting profile.
 pub fn spell_references(entry: &Entry) -> Vec<Reference> {
     let Some(casting) = feature(entry, "spellcasting") else {
         return Vec::new();
@@ -289,7 +277,6 @@ pub fn spell_references(entry: &Entry) -> Vec<Reference> {
     spell_rows([casting.get("spells"), casting.get("options"), profile])
 }
 
-/// Keep a sequence's spell choices local to the action that names them.
 pub(super) fn sequence_references(entry: &Entry, title: &str) -> Vec<Reference> {
     let name = title.split(" (").next().unwrap_or(title);
     let Some(action) = feature(entry, &name.to_lowercase().replace(' ', "_"))
@@ -322,14 +309,11 @@ fn spell_rows<const N: usize>(rows: [Option<&serde_yaml_ng::Value>; N]) -> Vec<R
         .collect()
 }
 
-/// The widths of an attribute row's cells: label, score, modifier, then the save.
 pub const ABILITY_CELLS: [f32; 3] = [30.0, 24.0, 26.0];
 pub const SAVE_CELL: f32 = 56.0;
 
-/// An attribute row is as tall as a pointer target, as its numbers roll.
 pub const ABILITY_ROW: f32 = 24.0;
 
-/// The Skills row's Markdown, each bonus a dice link; `None` when no skill is read from `text`.
 pub fn skills_markdown(text: &str) -> Option<String> {
     let mut markdown = String::new();
     let mut at = 0;
@@ -338,8 +322,6 @@ pub fn skills_markdown(text: &str) -> Option<String> {
         return None;
     }
     for (range, name, bonus) in skills {
-        // A skill and its bonus wrap as one unit: the blanks inside `Sleight of Hand +5` do not
-        // break, so the bonus never starts a line without its name.
         let between = &text[at..range.start];
         let skill = between.trim_start_matches(|c: char| c == ',' || c == ';' || c.is_whitespace());
         markdown.push_str(&between[..between.len() - skill.len()]);
@@ -351,7 +333,6 @@ pub fn skills_markdown(text: &str) -> Option<String> {
     Some(markdown)
 }
 
-/// Armor class, hit points and initiative, under capital labels. Only what the entry has.
 pub fn vital_rows(entry: &Entry) -> Vec<(&'static str, String)> {
     let hp = field(entry, "hit_points_text")
         .filter(|text| {

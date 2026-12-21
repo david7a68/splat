@@ -1,5 +1,4 @@
-//! The copy dialog (`copy_dialog::CopyDialog`): where a copy of an entry goes, its name and
-//! folder, what it also copies, then its result with the next steps.
+//! The copy dialog (`copy_dialog::CopyDialog`)
 use crate::copy_dialog::{Approval, CopyDialog};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, XS, colors};
@@ -21,8 +20,6 @@ pub(super) fn render(
     };
     dialog.draft = draft;
     let blocked = dialog.prepare(&destinations, &root.ctx);
-    // The Folder combo keeps its suggestions in the page's state, so it is built before the
-    // dialog is borrowed for the rest.
     let folder = folder_combo(root, &destinations, window, cx);
     let campaigns = &root.app.campaigns;
     let Some(dialog) = root.app.copy_dialog.as_mut() else {
@@ -124,7 +121,6 @@ pub(super) fn render(
                 ),
             );
         }
-        // The result's refresh, after the dialog draws.
         follow(root);
         return frame.present(window, cx);
     }
@@ -147,7 +143,6 @@ pub(super) fn render(
             }
         })),
     ));
-    // The dialog opens with the copy's name selected, so typing replaces it.
     let focus_name = dialog.take_focus_name();
     let approval = dialog.approval();
     let enter = approval.clone();
@@ -237,7 +232,6 @@ pub(super) fn render(
         let ctx = root.ctx.clone();
         root.app.follow_copy_dialog(&ctx, false);
     }));
-    // Changing advice follows the fields so the caret stays put while the DM types.
     if let Some(words) = crate::copy_dialog::same_name_warning(dialog) {
         frame = frame.child(kit::help(words));
     }
@@ -358,7 +352,6 @@ pub(super) fn render(
     frame.action(cancel).action(commit).present(window, cx)
 }
 
-/// Enter in the name and the button both require the current, reviewed plan.
 fn create(root: &mut SplatRoot, approval: &Approval) {
     if let Some(dialog) = &mut root.app.copy_dialog {
         dialog.create(approval, &root.app.campaigns);
@@ -366,14 +359,11 @@ fn create(root: &mut SplatRoot, approval: &Approval) {
     follow(root);
 }
 
-/// What the dialog asked of the app (a refresh after a copy) after it draws.
 fn follow(root: &mut SplatRoot) {
     let ctx = root.ctx.clone();
     root.app.follow_copy_dialog(&ctx, true);
 }
 
-/// The copy's Folder (`forms::folder_combo` over the chosen destination's folders), when a
-/// destination is chosen.
 fn folder_combo(
     root: &mut SplatRoot,
     destinations: &[crate::copy_dialog::Destination],

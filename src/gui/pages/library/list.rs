@@ -1,5 +1,4 @@
-//! The Library's list: the scope drop-down, the sections column, the search and the entry rows
-//! (a virtual list: only the rows in view draw), and the empty campaign scope.
+//! The Library's list
 use super::{footer, forms};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, L, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
@@ -14,8 +13,6 @@ use std::sync::Arc;
 
 pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
-/// The scope drop-down (`Library::scope_menu`): what the catalogue shows. Choosing here never
-/// changes the active campaign.
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     use crate::library::{Scope, scope_name};
     let (choices, chosen, group) = root.app.library.scope_choices(&root.app.campaigns);
@@ -37,8 +34,6 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
     }))
 }
 
-/// The header already shows the total for a group with only one row. All kinds keeps
-/// the page total in its accessible name.
 fn section_row(id: ElementId, row: &SectionRow, show_count: bool) -> kit::Row {
     let c = colors();
     let name = if row.section == Section::All {
@@ -72,11 +67,8 @@ fn section_row(id: ElementId, row: &SectionRow, show_count: bool) -> kit::Row {
         })
 }
 
-/// The package's About row.
 fn about_row(label: String, selected: bool, unsaved: bool) -> kit::Row {
     let c = colors();
-    // The mark has the fault's tone (`about_label`): an unreadable manifest is an error, a
-    // deleted one or another problem a warning, as on an entry row.
     let (mark, words) = [
         (icons::ERROR, c.result.error),
         (icons::WARN, c.result.warning),
@@ -105,7 +97,6 @@ fn about_row(label: String, selected: bool, unsaved: bool) -> kit::Row {
         )
 }
 
-/// The two pickers stay available when Lookup folds the full index.
 fn browse_controls(
     root: &SplatRoot,
     list: &ListView,
@@ -118,7 +109,6 @@ fn browse_controls(
         };
         (*section, words.to_owned())
     });
-    // Stack the filters before a section name breaks mid-word beside Lookup.
     let filter = || div().flex_1().min_w(px(136.0));
     kit::flex_row()
         .flex_wrap()
@@ -144,7 +134,6 @@ fn browse_controls(
         })
 }
 
-/// The sections column of a wide page.
 pub(super) fn sections_column(
     root: &mut SplatRoot,
     list: &ListView,
@@ -165,7 +154,6 @@ pub(super) fn sections_column(
         .into_any_element()
 }
 
-/// What a row of the sections list opens.
 #[derive(Clone, Copy)]
 enum SectionStop {
     About(crate::library::NoteAt),
@@ -175,9 +163,6 @@ enum SectionStop {
     ),
 }
 
-/// The package's About row, then (`groups`: a wide page) the sections by group, as one key list
-/// (`kit::Keys`): Up and Down move over the rows (a group's heading is no stop), Enter opens
-/// the row as a press does. A section has no command of its own, so its row opens no menu.
 fn sections_list(
     root: &mut SplatRoot,
     list: &ListView,
@@ -185,7 +170,6 @@ fn sections_list(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // The rows' ids and what each opens: a few dozen sections (exempt from the scale rules).
     let mut stops: Vec<Option<(SharedString, SectionStop)>> = Vec::new();
     let mut open = None;
     if let Some((note, _, selected)) = &list.about {
@@ -271,7 +255,6 @@ fn sections_list(
     keys.column("library-sections-keys", name, root, rows, window, cx)
 }
 
-/// A row's second line: a leading warning mark in its tone, then the words.
 fn subtitle(words: &str) -> impl IntoElement {
     kit::list::detail(words, |rest, color| {
         let (head, folder) = folder_last(rest);
@@ -289,9 +272,6 @@ fn subtitle(words: &str) -> impl IntoElement {
     })
 }
 
-/// A row's second line split before the folder that ends it (`Same entry in two files · … ·
-/// ashen-marches-copy/`): the folder tells two files apart, so the words before it shorten and
-/// the folder stays whole (round 25 FF5). No folder: the whole line.
 pub(super) fn folder_last(words: &str) -> (&str, Option<&str>) {
     match words.rfind(" · ") {
         Some(at) if words.ends_with('/') => (&words[..at], Some(&words[at..])),
@@ -299,7 +279,6 @@ pub(super) fn folder_last(words: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The entries column: a compact page's drop-downs, the search, the heading and the rows.
 pub(super) fn entries_column(
     root: &mut SplatRoot,
     list: &ListView,
@@ -327,7 +306,6 @@ pub(super) fn entries_column(
         },
     )
     .on_enter(kit::on_window_act(cx, |root, _, cx| {
-        // When no row has the keyboard, Enter accepts the list's preview.
         if let Some(entry) = super::reading(root) {
             root.app.library.use_reader();
             root.pages.library.find_after_open = Some(entry);
@@ -356,7 +334,6 @@ pub(super) fn entries_column(
     if compact && list.about.is_some() {
         column = column.child(sections_list(root, list, false, window, cx));
     }
-    // Anchor the filter menu at the start of the list, independent of the result count.
     let mut heading = kit::wrapping_row().gap_x(S).gap_y(XS).pt(XS);
     if let Some((facts, entries)) = list.filter_bar {
         let library = &root.app.library;
@@ -465,9 +442,6 @@ pub(super) fn entries_column(
         });
     }
     let handle = root.pages.library.keys.scroll().clone();
-    // The list's place in the window, for its view and by the file at its top; then the page's
-    // own move.
-    // Back or Forward: the place the trail kept with the entry comes back first.
     if let Some(place) = root.app.library.take_restore_list() {
         root.pages.lists.restore(place);
     }
@@ -481,7 +455,6 @@ pub(super) fn entries_column(
     root.app.library.set_list_place(place);
     match (list.list_move, list.selected_row) {
         (Some(ListMove::Reveal), Some(row)) => handle.scroll_to_item(row, ScrollStrategy::Center),
-        // Back or Forward: the list at its kept place, and the open row in view.
         (Some(ListMove::Restore), Some(row)) => {
             handle.scroll_to_item(row, ScrollStrategy::Nearest);
         }
@@ -498,8 +471,6 @@ pub(super) fn entries_column(
             let entry = root.app.library.entry_row(row, index.as_deref())?;
             let id = entry.id;
             let name: SharedString = entry.name.clone().into();
-            // A drag of the row carries its entry (`kit::drag::Entry`: folder, file, id): into a
-            // note as its link, into an encounter as a creature.
             let drag = entry
                 .entry
                 .clone()
@@ -534,7 +505,6 @@ pub(super) fn entries_column(
         .into_any_element()
 }
 
-/// The Library list's rows by their notes, as the key list reads them (`Library::list_rows`).
 struct EntryIds(Option<crate::library::model::ListRows>);
 
 impl kit::RowIds for EntryIds {
@@ -547,13 +517,7 @@ impl kit::RowIds for EntryIds {
     }
 }
 
-/// The entry list's keys (`kit::Keys`): Up, Down, Page Up, Page Down, Home and End move the
-/// active row, Enter or Space opens it as a press does (a draft keeps it: it opens beside, in
-/// Lookup). A row copies its `[[link]]` on Ctrl+C and opens in Lookup on Ctrl+click or a middle
-/// click; its menu (Shift+F10, right-click) lists both (`entry_commands`).
 fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
-    // A new list (other words, scope, section or filter) starts with no active row, as a
-    // search starts at its first result; a change to the notes keeps it on its note.
     let query = root.app.library.list_query().cloned();
     let library = &mut root.pages.library;
     if library.entry_query != query {
@@ -587,8 +551,6 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// What an entry's row does from its keys and its menu: the one list of its commands, so a new
-/// command is one more item here.
 fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some((row, _)) = root.app.library.listed_note(id) else {
         return Vec::new();
@@ -617,9 +579,6 @@ fn entry_links(root: &SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some((_, Some(file))) = root.app.library.listed_note(id) else {
         return Vec::new();
     };
-    // The row's own file in the link index, by the one resolver a drag of the row uses: two
-    // files can hold one id (a sync conflict's copy, two packages), and each row acts on its
-    // own. A file the index does not hold, or no link can name alone, has no Copy link.
     let Some(index) = super::link_index(root) else {
         return Vec::new();
     };
@@ -658,8 +617,6 @@ fn entry_links(root: &SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     ]
 }
 
-/// The campaign scope with no entries of its own: the scope drop-down, then a pane with
-/// the open form or the empty state, and the page's footer.
 pub(super) fn empty_scope(
     root: &mut SplatRoot,
     _width: f32,

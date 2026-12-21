@@ -1,6 +1,4 @@
-//! The Library's header (`show`'s title line): the title and its count, `New entry`, the
-//! package controls and the issues count with its menu; then the line a page with no campaign
-//! shows under it.
+//! The Library's header (`show`'s title line)
 use crate::gui::theme::{Density, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::IssuePages;
@@ -10,7 +8,6 @@ use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
-    /// Tests only: the issues menu's rows made by a render, on this thread.
     pub(super) static ISSUE_ROWS_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -66,7 +63,6 @@ pub(super) fn render(
         } else {
             (icons::WARN, c.result.warning)
         };
-        // The menu's rows are made only in a frame where it is open.
         let entity = cx.entity();
         let menu = move |window: &mut Window, cx: &mut gpui::App| {
             let pages =
@@ -76,7 +72,6 @@ pub(super) fn render(
             });
             #[cfg(test)]
             ISSUE_ROWS_DRAWN.with(|made| made.set(made.get() + rows.len()));
-            // Only the popover scrolls, so Tab and Page Down can reveal wrapped faults.
             let mut content = kit::v_flex().gap(XS).max_w(READER_MEASURE);
             if let Some(lock) = &issues.open_lock {
                 content = content.child(kit::secondary_text(lock.clone()));
@@ -84,8 +79,6 @@ pub(super) fn render(
             let number = pages.read(cx).number();
             let more = pages.read(cx).has_next();
             if number > 1 || more {
-                // A different path can change both the height and the width of
-                // this popover. Keep the page turns above the rows at a fixed edge.
                 content = content.w(READER_MEASURE).max_w_full().child(
                     kit::Pager::new(
                         "library-issues",

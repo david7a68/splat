@@ -1,7 +1,4 @@
-//! The Library's reader pane (`Library::editor` and `editor_pane`): a form in its place, the empty
-//! reader, or the open entry: its toolbar, its owner and file line, its save row, then Read (the
-//! title, the body's notices, the body) or Edit Markdown (the editor), or a changed file's
-//! choices and comparison; the pane's footer under it all.
+//! The Library's reader pane (`Library::editor` and `editor_pane`)
 use super::{footer, forms};
 use crate::design::results::Kept as _;
 use crate::gui::kit::WithTooltip as _;
@@ -18,11 +15,8 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The measure for a read-only source or a lone draft after its file is deleted.
 const SOURCE_MEASURE: gpui::Pixels = px(crate::library::EDITOR_MAX_WIDTH);
 
-/// Two columns of prose and their scroll bar. Comparisons and wide tables
-/// can use the full reader without changing the list or its splitter.
 pub(super) fn measure() -> gpui::Pixels {
     LibraryWidth::pair()
 }
@@ -36,7 +30,6 @@ pub(super) fn pane(
 ) -> AnyElement {
     let footer = kit::messages::Footer::new("library-footer", window, cx);
     if let Some(body) = forms::active(root, window, cx) {
-        // A form has no reader: the page's results sit in the pane's message footer.
         let lines = root
             .app
             .library
@@ -54,7 +47,6 @@ pub(super) fn pane(
     let subtitle = root.app.library.open_subtitle();
     let view = {
         let app = &mut root.app;
-        // The modal owns the available Undo for its copy until it closes.
         let dialog = app
             .copy_dialog
             .as_ref()
@@ -82,7 +74,6 @@ pub(super) fn pane(
     entry(root, view, width, footer, index, window, cx)
 }
 
-/// No entry open: the empty reader, with the page's results in its footer.
 fn empty_reader(
     root: &mut SplatRoot,
     footer: kit::messages::Footer,
@@ -130,8 +121,6 @@ fn current(root: &SplatRoot, owner: &ToolbarOwner) -> bool {
         && root.app.library.toolbar_owner().as_ref() == Some(owner)
 }
 
-/// Keep a press with the campaign, fight and file that offered it. In particular, a
-/// stale Add must never start another fight after the previous one closes.
 #[derive(Clone, PartialEq, Eq)]
 struct FightCommand {
     owner: ToolbarOwner,
@@ -165,7 +154,6 @@ fn fight_command(root: &SplatRoot, view: &ReaderView, draft: bool) -> Option<Fig
     };
     let index = app.lookup.index()?;
     let at = index.position(entry.id)?;
-    // Two copies can have the same id. Only a campaign's actual choice can join.
     if index.entry_file(at).as_ref() != Some(&file) {
         return None;
     }
@@ -306,8 +294,6 @@ impl FightCommand {
     }
 }
 
-/// A reference to the run's own result. Both the result and its Undo need
-/// the newest step, even when another action lands between paint and press.
 pub(super) struct FightAddition {
     owner: ToolbarOwner,
     step: crate::encounter_run::StepOwner,
@@ -352,7 +338,6 @@ pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::res
     }
 }
 
-/// Reserve the measured width for the current entry’s reading and source modes.
 fn toolbar_mode(
     view: &ReaderView,
     owner: ToolbarOwner,
@@ -374,8 +359,6 @@ fn toolbar_mode(
     (mode, reserved)
 }
 
-/// Keep the mode and as many leading actions as fit. Measure the actual
-/// column, including any change to a splitter or the panel beside it.
 fn toolbar(
     root: &mut SplatRoot,
     view: &ReaderView,
@@ -409,7 +392,6 @@ fn toolbar(
                 crate::gui::kit::refresh_next_frame(window);
             }
         }));
-    // With Lookup beside a narrow list even the mode may need the menu.
     let extras = !bar.actions.is_empty() || draft.is_some() || fight.is_some() || pin.is_some();
     if room < reserved || (extras && room < reserved + reserve) {
         mode.in_menu(window, cx);
@@ -472,7 +454,6 @@ fn toolbar(
             (button, used)
         })
         .collect::<Vec<_>>();
-    // Reserve More even on a wide reader. Delete is always last, apart from frequent actions.
     if !items.is_empty()
         || used > room
         || bar
@@ -515,7 +496,6 @@ fn toolbar(
     line.into_any_element()
 }
 
-/// The owner and file line: the owner's status, then the path and its links.
 fn file_line(view: &ReaderView, width: f32, window: &Window) -> AnyElement {
     let c = colors();
     let line = &view.file_line;
@@ -586,7 +566,6 @@ fn file_line(view: &ReaderView, width: f32, window: &Window) -> AnyElement {
     row.into_any_element()
 }
 
-/// The save row: the draft's word, Discard and the reason at the left, Save at the right.
 fn save_row(
     view: &mut ReaderView,
     owns_key: bool,
@@ -635,7 +614,6 @@ fn save_row(
             let app = &mut root.app;
             app.library.save(&app.campaigns);
         }));
-    // Leave the room for the correction while Save is blocked by a parse error.
     let save = if repairing {
         save
     } else {
@@ -680,7 +658,6 @@ fn save_row(
     )
 }
 
-/// A notice in the body with its repair.
 fn notice(
     at: usize,
     notice: &crate::library::model::BodyNotice,
@@ -717,7 +694,6 @@ fn notice(
         .into_any_element()
 }
 
-/// The system's own words under `Technical details`.
 fn technical_details(words: String) -> impl IntoElement {
     let c = colors();
     kit::v_flex()
@@ -726,7 +702,6 @@ fn technical_details(words: String) -> impl IntoElement {
         .child(kit::text(Type::Small, c.faint, words))
 }
 
-/// The open entry.
 fn entry(
     root: &mut SplatRoot,
     mut view: ReaderView,
@@ -793,8 +768,6 @@ fn entry(
     let (body, span) = if let Some(disk) = &view.disk {
         (disk_body(&view, disk, cx), LibraryWidth::Full)
     } else if view.toolbar.source {
-        // One editor state per file, kept by the page, so a repair or a new creature can put
-        // the caret where `editor_pane` puts it.
         let key = format!("{:?}-{}", view.key.0, view.key.1);
         let (handle, returning) = match &root.pages.library.editor {
             Some((kept, handle)) if *kept == key => (handle.clone(), true),
@@ -832,7 +805,6 @@ fn entry(
             .name("Markdown editor")
             .mono()
             .fill()
-            // A built-in entry's source reads and copies, but takes no typing.
             .read_only(!editable)
             .follow_links(view.entry().map(crate::lookup::NoteFile::of))
             .on_note_link(follow_note(index, cx))
@@ -894,8 +866,6 @@ fn entry(
     )
     .header(head)
     .children(choices)
-    // The footer can restore a removed entry. Pressing Undo must not first pick
-    // the automatic preview and expire that entry's draft.
     .child(
         div()
             .w_full()
@@ -929,8 +899,6 @@ fn entry(
     pane = pane
         .find_in_header(&root.pages.library.find)
         .messages(footer);
-    // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
-    // Keep the scroll bar next to the last column, unless a wide table needs the room.
     let reader = kit::layer::scroll_room(pane.note_column(), px(0.));
     kit::tabs::scope(reader, "library-mode")
         .when_some(span.limit(), |reader, limit| reader.max_w(limit))
@@ -939,11 +907,6 @@ fn entry(
         .into_any_element()
 }
 
-/// Read: the title with the entry's picture, the body's notices, then the entry as the reader
-/// shows it: a stat block, a spell's
-/// or an item's facts, class features, related entries and the closed end sections. Its related,
-/// feature and spell links open their entries here; a note link in its words opens its entry, or
-/// offers its choices.
 fn read_body(
     root: &mut SplatRoot,
     view: &ReaderView,
@@ -975,7 +938,6 @@ fn read_body(
         },
     );
     let follow = follow_note(index, cx);
-    // The text is kept by the draft's parse, one for each revision of the draft's words.
     let parsed = view.parsed.clone();
     let name = view.name.clone();
     let source = Source {
@@ -990,13 +952,11 @@ fn read_body(
         move || {
             let entry = parsed.as_ref().as_ref().ok();
             let body = entry.map_or("", |entry| entry.body.as_ref());
-            // The draft's parse read the reading once; the title above reads the same.
             EntryText::read(&name, entry, parsed.reading.clone(), body, source)
         },
         Rc::new(NoLinks),
     )
     .library()
-    // The Library draws no value block above the entry.
     .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_own_note(follow)
@@ -1032,11 +992,6 @@ fn read_body(
     (body, span)
 }
 
-/// A note link pressed in the entry (its reader, or Ctrl+click in its source): the Library opens
-/// the note it names, at its heading.
-/// Where a link in the Library's reader goes, for its card: a note link by the Library's own
-/// rule (`LibraryModel::note_destination`, which its press follows), a bold name by the link
-/// index's, as Lookup opens it.
 fn library_destination(
     index: &Option<Arc<ContentIndex>>,
     cx: &mut Context<SplatRoot>,
@@ -1051,7 +1006,6 @@ fn library_destination(
         let index = index.as_ref()?;
         match target {
             crate::markdown_view::LinkTarget::Note(note) => {
-                // The reader draws after the root's render: the root is free to read.
                 let root = root.upgrade()?;
                 Some(root.read(cx).app.library.note_destination(note, index))
             }
@@ -1073,8 +1027,6 @@ fn follow_note(
         };
         root.app.library.dismiss_links();
         let to = root.app.library.note_destination(note, index);
-        // A link to the file on screen (a heading of this note) jumps in it: the link resolver
-        // finds it in the file the link is in, not in a sync copy with its id.
         if let Destination::Object { id, heading, .. } = &to
             && root.app.library.in_open_file(&to)
             && let Some(reading) = root.app.library.reading()
@@ -1107,16 +1059,13 @@ fn follow_note(
     })
 }
 
-/// The reader that opened the file owns the jump, including Lookup beside an edit.
 fn land_link(root: &mut SplatRoot, id: uuid::Uuid, heading: Option<String>) {
     if root.app.library.peek_id() == Some(id) {
-        // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
         let column = root.pages.lookup.jump.scroll(id);
         root.pages.lookup.jump.asked.ask(id, id, heading, &column);
     } else if let Some(reading) = root.app.library.reading()
         && reading.id() == id
     {
-        // A heading belongs to the destination's column, even before its first frame.
         root.pages
             .library
             .show_file(root.app.campaigns.active_id(), reading.file());
@@ -1125,8 +1074,6 @@ fn land_link(root: &mut SplatRoot, id: uuid::Uuid, heading: Option<String>) {
     }
 }
 
-/// A changed file: its warning with the two choices, then the comparison (or the draft alone
-/// when the file has gone, or the system's words when it cannot be read).
 fn disk_body(
     view: &ReaderView,
     disk: &crate::library::model::DiskView,

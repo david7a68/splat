@@ -1,5 +1,4 @@
-//! A checkpoint shares the ordered choices and only the edits made since the
-//! last bulk operation. Restoring a tick cancels every removal of that id.
+//! A checkpoint shares the ordered choices and only the edits made since the last bulk operation.
 use super::{Catalogue, EntryRef, PackageSelection, Selection};
 use petgraph::{algo::kosaraju_scc, graphmap::DiGraphMap};
 use std::{collections::HashMap, sync::Arc};
@@ -142,15 +141,12 @@ impl WorkingChoices {
 use super::{Closure, Edges};
 use std::collections::{BTreeSet, HashSet};
 
-/// The iterative traversal supports long chains. A singleton is a cycle only with a self-link.
 pub(super) fn cycles(graph: &DiGraphMap<Uuid, ()>) -> impl Iterator<Item = Vec<Uuid>> + '_ {
     kosaraju_scc(graph)
         .into_iter()
         .filter(|group| group.len() > 1 || graph.contains_edge(group[0], group[0]))
 }
 
-/// A cycle lives as one unit while a direct choice or an outside edge supports it.
-/// Internal edges are reasons, but cannot keep the unit alive.
 #[derive(Default)]
 pub struct Dependencies {
     edges: HashMap<Uuid, Edges>,
@@ -215,7 +211,6 @@ impl Dependencies {
             .count();
     }
 
-    /// Return the changed entries with their previous direct and required states.
     pub fn tick(
         &mut self,
         catalogue: &Catalogue,

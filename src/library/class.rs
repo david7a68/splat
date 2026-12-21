@@ -1,5 +1,5 @@
-//! Class reading layout. Keep source wording and raw definitions available.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+//! Class reading layout.
+#![warn(deprecated)]
 use super::{presentation, view::Links};
 use splat::content::{Entry, Reference};
 
@@ -15,28 +15,19 @@ pub fn supports(entry: &Entry) -> bool {
     category(entry) == Some("class")
 }
 
-/// A class or a subclass grants features.
 pub fn lists_features(entry: &Entry) -> bool {
     matches!(category(entry), Some("class" | "subclass"))
 }
 
-/// A class's imported core traits, read from its source text (`core_traits`): the facts, the
-/// starting equipment's instruction and options, and the source after them (a heading and its
-/// Markdown).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoreTraits {
     pub facts: Vec<(String, String)>,
-    /// `Starting equipment`: its words that are not an option, then its options.
     pub equipment: Option<Equipment>,
-    /// The source after the traits: its heading and its Markdown.
     pub rest: Option<(String, String)>,
 }
 
-/// A class's starting equipment: its words that are not an option, then its options.
 pub type Equipment = (Vec<String>, Vec<(String, String)>);
 
-/// Only recognize the imported core-traits block. Authored text and any trailing
-/// source material stay in the ordinary Markdown reader.
 pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
     const LABELS: &[&str] = &[
         "Primary Ability",
@@ -48,7 +39,6 @@ pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
         "Armor Training",
         "Starting Equipment",
     ];
-    // The traits are a two-column table: a label and its value. Later tables stay tables.
     let flatten = |line: &str| {
         line.strip_prefix('|').map_or_else(
             || line.to_owned(),
@@ -106,8 +96,6 @@ pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
     for (label, value) in rows {
         let value = presentation::overview_markdown(&value).trim().to_owned();
         if label == "Starting Equipment" {
-            // Preserve the choice instruction and each option, including classes
-            // with three alternatives. Do not split on punctuation inside items.
             let value = value
                 .replace("(A)", "\n\n(A)")
                 .replace("; or (B)", "\n\n(B)")
@@ -127,7 +115,6 @@ pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
             }
             traits.equipment = Some((words, options));
         } else {
-            // Short enough to share the row with the value, as a spell's labels do.
             let label = match label {
                 "Primary Ability" => "Primary ability",
                 "Hit Point Die" => "Hit point die",
@@ -142,8 +129,6 @@ pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
         }
     }
     if !remainder.is_empty() {
-        // The table's own title (`**Wizard Features**`) is its heading. Only a table with no
-        // title gets the generic one, so one block never has two headings.
         let (first, rest) = remainder.split_once('\n').unwrap_or((&remainder, ""));
         let title = first
             .trim()
@@ -161,7 +146,6 @@ pub fn core_traits(source: &str, name: &str) -> Option<CoreTraits> {
     Some(traits)
 }
 
-/// A class's or subclass's feature: its level, its name, and the entry it opens.
 pub struct Feature {
     pub level: Option<u32>,
     pub name: String,
@@ -170,7 +154,6 @@ pub struct Feature {
 
 pub fn features(entry: &Entry, links: &dyn Links) -> Vec<Feature> {
     let mut features = Vec::new();
-    // Some classes list their members, and others grant their features. Both are the list.
     let members = entry
         .fields
         .get("splat_rule_group")
@@ -225,7 +208,6 @@ pub fn features(entry: &Entry, links: &dyn Links) -> Vec<Feature> {
     features
 }
 
-/// What else a class has, by the keys the definitions use: its progression and spell list.
 pub fn related(entry: &Entry, links: &dyn Links) -> Vec<(usize, String)> {
     let class = entry
         .fields

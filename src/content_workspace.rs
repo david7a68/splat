@@ -20,9 +20,7 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Return a useful YAML repair message and the physical line to mark.
 pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>) {
-    // Repair rows and editors ask on every frame, and a parse of a long note takes about 1 ms.
     static PROBLEMS: splat::memo::Memo<(Option<String>, Option<usize>)> =
         splat::memo::Memo::new(64);
     PROBLEMS.get_or(&[path.as_bytes(), text.as_bytes()], || {
@@ -87,7 +85,6 @@ fn find_repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>
     }
     (Some(problem), None)
 }
-/// The id a file names, also when another property cannot be read (`content::file_id`).
 pub fn note_id(text: &str) -> Option<Uuid> {
     content::file_id(text).named()
 }
@@ -103,8 +100,6 @@ fn note_property(text: &str, property: &str) -> Option<String> {
 }
 
 pub const DELETED_MANIFEST: &str = "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup.";
-/// One tone for a package manifest fault, in Campaign and in Library: a manifest that is on disk
-/// but invalid is an error; a deleted one is a warning, because its entries stay available.
 pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     if on_disk {
         crate::design::Tone::Error
@@ -113,7 +108,6 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     }
 }
 
-/// Follow a manifest moved by hand. A missing manifest always gets the standard path.
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
     if let Some(entry) = folder.entries.iter().find(|entry| entry.kind == "package") {
         return entry.path.clone();
@@ -135,9 +129,6 @@ pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> Str
     "Package.md".into()
 }
 
-/// Plain prose belongs to the DM, even when its file has a manifest name. Front matter starts
-/// the file, as the content reader requires; a `---` divider or heading underline later in the
-/// prose does not make the file a manifest.
 fn plain_package_readme(text: &str) -> bool {
     let text = text.trim_start_matches('\u{feff}');
     !text.trim().is_empty()
@@ -148,14 +139,11 @@ fn plain_package_readme(text: &str) -> bool {
             .any(|line| line.trim_start().starts_with("splat_"))
 }
 
-/// Whether this path holds a manifest candidate, rather than a plain README.
 pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     let full = module.path.join(path);
     full.exists() && !fs::read_to_string(full).is_ok_and(|text| plain_package_readme(&text))
 }
 
-/// The active campaign and registration list for this frame. All file
-/// results in a Library footer use the same snapshot.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ResultScope {
     active: Option<Uuid>,
@@ -179,8 +167,6 @@ impl ResultScope {
     }
 }
 
-/// One folder registration, shared by a repair and its Undo. Either the
-/// folder or its registered ID can change independently.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub struct RepairKey {
     pub owner: OwnerKey,
@@ -203,8 +189,6 @@ impl RepairKey {
     }
 }
 
-/// The file named by a duplicate warning. Keep the ID the file claimed, even when
-/// Lookup gives its row a temporary ID so it can list both copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DuplicateCopy {
     key: RepairKey,
@@ -266,7 +250,6 @@ impl DuplicateCopy {
         )
     }
 
-    /// Check the copy before the World writer is allowed to flush a draft.
     pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
         if self.key.owner != OwnerKey::Campaign(campaign.id) || self.key.root != campaign.path {
             return Err(self.changed());
@@ -285,7 +268,6 @@ impl DuplicateCopy {
             .ok_or_else(|| self.changed())
     }
 
-    /// Patch only the expected entry. Library also keeps the old entry for Undo.
     pub fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
         let entry = self.entry(text)?;
         let after = separate_text(text, &entry, id)?;
@@ -298,7 +280,6 @@ pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, Str
     separate_text(text, &Entry::parse(path, text)?, id)
 }
 
-/// A copied note gets its file's name in the same write as its new identity.
 fn separate_text(text: &str, entry: &Entry, id: Uuid) -> Result<String, String> {
     let name = Path::new(&entry.path)
         .file_stem()
@@ -331,8 +312,6 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
     after
 }
 
-/// Keep the bytes that supplied the identity. A later read can name a
-/// different note at this path. The conditional batch detects that replacement.
 fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String> {
     folder
         .text(&entry.path)
@@ -340,14 +319,11 @@ fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String
         .ok_or_else(|| format!("{} has no readable text.", entry.path))
 }
 
-/// All writes for a copied package, with one guarded Undo.
 pub struct PackageCopy {
     pub module: Module,
     edits: ContentEdits,
 }
 impl PackageCopy {
-    /// The Library cannot rewrite file identities without also checking the
-    /// destination and registering the copy, or rolling that rewrite back.
     pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
         campaigns.check_package(root, None)?;
         let copy = Self::write_owner(root, name, "package")?;
@@ -502,11 +478,9 @@ impl PackageCopy {
     }
 }
 
-/// Why a kept result's Undo is blocked: a file it wrote changed after the write.
 pub const UNDO_ENDED_REASON: crate::design::outcome::Sentence =
     splat::sentence!("A file changed on disk after this change. Undo is no longer available.");
 
-/// A workflow fixture checks the bytes of a previous action.
 #[cfg(any(test, feature = "test-support"))]
 pub fn holds(root: &Path, path: &str, text: &str) -> bool {
     note_path(root, path)
@@ -515,10 +489,8 @@ pub fn holds(root: &Path, path: &str, text: &str) -> bool {
         .is_some_and(|bytes| bytes == text.as_bytes())
 }
 
-/// Root, relative path, previous words and replacement words.
 pub type FileEdit = (PathBuf, String, String, String);
 
-/// Names stay relative to the content root for links and messages.
 pub struct ContentEdits {
     files: Vec<(PathBuf, String)>,
     act: FileAct<String, String>,
@@ -556,7 +528,6 @@ impl ContentEdits {
     }
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
-        // A combined Undo builds a new batch, so check the original receipt here.
         if self.act.superseded() {
             return Err(UNDO_ENDED_REASON.as_str().to_owned());
         }
@@ -596,7 +567,6 @@ impl ContentEdits {
         let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
         let mut files = Vec::new();
         for (copy, before, entry, id) in entries {
-            // A self-reference takes priority over another copy with the same name.
             let after = redirects.apply(&separate_text(before, &entry, id)?)?;
             files.push((
                 folder.root.clone(),
@@ -729,9 +699,6 @@ impl ManifestWrite {
     pub fn path(&self) -> &str {
         &self.path
     }
-    /// One verb for the result and its `Undo write <file>`, whether the file was missing or
-    /// replaced (round 24 FF5). Round 27 FC5: it also says what the file holds now, and, when it
-    /// replaced a file, that Undo puts the DM's old text back, so the DM can decide on Undo.
     pub fn message(&self) -> String {
         format!(
             "{} was written again. It now has the package’s name and ID in the current format.{}",
@@ -743,13 +710,10 @@ impl ManifestWrite {
             }
         )
     }
-    /// Whether the write replaced a file that was there. Tests only: the result says
-    /// `written again` either way.
     #[cfg(any(test, feature = "test-support"))]
     pub fn replaced(&self) -> bool {
         self.write.replaced().is_some()
     }
-    /// Keep the result unless a read proves that its file changed.
     pub fn on_disk(&self) -> bool {
         !self.path_changed() && self.write.act().file_state().changed_file().is_none()
     }
@@ -769,7 +733,6 @@ impl ManifestWrite {
     }
 }
 
-/// Fixtures can set up a campaign without a live selection editor.
 #[cfg(any(test, feature = "test-support"))]
 pub fn use_in_campaign(
     campaign: &Campaign,
@@ -787,8 +750,6 @@ pub struct PackageChoice {
 }
 
 impl Campaigns {
-    /// The only campaign another page may write choices for is the active one,
-    /// while no selection draft holds its file.
     pub fn choice_campaign(&self, owner: Uuid) -> Result<Campaign, String> {
         let campaign = self
             .active_campaign()
@@ -798,8 +759,6 @@ impl Campaigns {
         Ok(campaign)
     }
 
-    /// A campaign copied to another folder can still have the same ID and choices.
-    /// Its copy never owns results of writes to the original folder.
     pub fn original_campaign(&self, owner: Uuid, root: &Path) -> Result<(), &'static str> {
         let campaign = self
             .active_campaign()
@@ -830,8 +789,6 @@ impl Campaigns {
         })
     }
 
-    /// Keep the actual selections on each side of this write. Reading the file
-    /// again for Undo could capture a later edit from another program.
     pub fn choose_whole_package(
         &self,
         owner: Uuid,
@@ -859,7 +816,6 @@ impl Campaigns {
     }
 }
 
-/// Add new work without replacing other choices. `None` includes future entries.
 fn add_choice(
     document: &mut CampaignDocument,
     package: Uuid,
@@ -907,9 +863,6 @@ pub fn builtin_manifest() -> Entry {
         .clone()
 }
 
-/// Where an import can route definitions for the campaign in this folder. A campaign that cannot
-/// be read has no enabled packages, so its definitions go to the campaign package, and the check
-/// offers their move once it can read the campaign again.
 pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destinations {
     let document = CampaignDocument::discover(root)
         .ok()
@@ -921,8 +874,6 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
     if modules.is_empty() {
         return campaign_package::Destinations::new(document.campaign.id, Vec::new());
     }
-    // A partial selection also enables what its entries require. A sheet's own references do not
-    // count, or a note the DM deselected would stay selected by the sheet that uses it.
     let partial = document
         .selections
         .iter()
@@ -1065,7 +1016,6 @@ pub enum Selection {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackageSelection {
-    /// Last known display name, retained if the package is removed or moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub package: EntryRef,
@@ -1073,7 +1023,6 @@ pub struct PackageSelection {
 }
 
 impl PackageSelection {
-    /// Select every entry in a package, keeping its last known name if supplied.
     pub fn all(name: Option<String>, id: Uuid) -> Self {
         Self {
             name,
@@ -1090,8 +1039,6 @@ impl PackageSelection {
             .unwrap_or("A package that is no longer on this computer")
     }
 
-    /// What can open this selection's entries (`UseTarget::of_entry`), with their ids: None
-    /// when the catalogue does not have the package (moved or gone).
     pub fn targets(&self, catalogue: &Catalogue) -> Option<Arc<[UseTarget]>> {
         let module = catalogue
             .modules
@@ -1111,7 +1058,6 @@ impl PackageSelection {
         };
         let mut targets: Vec<UseTarget> = Vec::new();
         for entry in entries {
-            // The campaign's copies of this entry: the load's index (`Catalogue::copies`).
             let copied: Vec<&Entry> = catalogue
                 .copies
                 .get(&entry.id)
@@ -1120,9 +1066,6 @@ impl PackageSelection {
                 .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
                 .collect();
             targets.extend(UseTarget::of_entry(entry).into_iter().filter(|target| {
-                // A name that a campaign copy also has opens the copy
-                // (`links::campaign_copies_first`),
-                // as a reader follows it: such a link is no use of this entry.
                 let UseTarget::Name(name) = target else {
                     return true;
                 };
@@ -1144,12 +1087,6 @@ impl PackageSelection {
         Some(targets.into())
     }
 
-    /// The campaign's notes and files that use this selection's entries: through a reference
-    /// field, a visible link or an embed, as a reader follows it (`Folder::users`). The one
-    /// answer for the Remove question, its result, the unavailable package's message and the
-    /// package list. It reads `files`' index for the entries' targets only, never every note.
-    /// `known` is what could open the package's entries when it was last seen: the answer for
-    /// a package the catalogue does not have. With neither, the answer says it is partial.
     pub fn campaign_users(
         &self,
         catalogue: &Catalogue,
@@ -1160,7 +1097,6 @@ impl PackageSelection {
         let (targets, partial): (std::borrow::Cow<[UseTarget]>, bool) = match (&found, known) {
             (Some(targets), _) => (std::borrow::Cow::Borrowed(&**targets), false),
             (None, Some(known)) => (std::borrow::Cow::Borrowed(known), false),
-            // The selection names its entries by id or key; a link by name is not known.
             (None, None) => (
                 match &self.selection {
                     Selection::Selected { entries } => entries
@@ -1180,7 +1116,6 @@ impl PackageSelection {
                 unknown: Vec::new(),
             };
         };
-        // An entry of the package is not its own user.
         let own: BTreeSet<Uuid> = targets
             .iter()
             .filter_map(|target| match target {
@@ -1214,9 +1149,7 @@ impl PackageSelection {
             }
         }
         let mut notes: Vec<_> = listed.into_iter().map(|(note, _)| note).collect();
-        // By name, as the words list them.
         notes.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        // A note whose requirements cannot be read may use these entries too: by its file.
         let mut unknown: Vec<String> = files
             .users(&UseTarget::Anything)
             .filter(|path| named(path).is_some())
@@ -1248,7 +1181,6 @@ pub struct ModuleIndex {
     pub id: Uuid,
     pub name: String,
     pub entries: Vec<Uuid>,
-    /// The campaign package. It serves one campaign, so nothing can select it.
     pub private: bool,
 }
 #[derive(Clone)]
@@ -1258,7 +1190,6 @@ pub struct IndexedEntry {
     pub private: bool,
 }
 
-/// The original file of an entry copied into a fight.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RunSource {
     path: String,
@@ -1279,10 +1210,8 @@ impl RunSource {
 #[derive(Default)]
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 pub struct Catalogue {
-    /// A new build, including a change to any folder, module or campaign input.
     built: crate::design::memo::Revised<()>,
     pub modules: Vec<ModuleIndex>,
-    /// Current manifest names, qualified by folder only when names repeat.
     package_labels: HashMap<Uuid, String>,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
     keys: BTreeMap<String, Uuid>,
@@ -1290,48 +1219,26 @@ pub struct Catalogue {
     pub errors: Vec<String>,
     pub manifest_problems: BTreeMap<Uuid, String>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
-    /// Each file of a campaign entry whose id two files claim (a sync conflict's copy), of
-    /// every kind: kept apart from `entries`, which holds no entry of that id. The one keeper
-    /// of such files: each reader takes its kinds (`claimed`), so a list of encounters, groups
-    /// or world notes names both files in place of an entry that would vanish or of one copy.
     claimed: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
     files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
     namespaces: BTreeSet<String>,
     neighbours: BTreeMap<String, String>,
-    /// The campaign's notes that fail a check, as far as they were read (`Folder::broken`): what
-    /// they require stays chosen, as for a valid note (#973). Never an entry of the catalogue.
     broken: Vec<Entry>,
-    /// The campaign's first file of which nothing is known (`Folder::unknown`): it may need any
-    /// package, so Save selections is locked while it stands. `CampaignDocument::save` asks the
-    /// files again at the write.
     pub unknown_note: Option<String>,
-    /// The campaign folder's reading this catalogue was built from: what its files use
-    /// (`Folder::users`).
     pub campaign_files: Option<Arc<content::Folder>>,
-    /// The load's one index of every entry by path, file name, key, id, name and alias: each
-    /// readable link or requirement is a lookup (#1087).
     links: content::formats::Readable,
-    /// The campaign's own copies, by the entry each was copied from (`links::copy_origin`):
-    /// made once at the load, so a package's use targets read no other entry (#1172).
     copies: BTreeMap<Uuid, Vec<Uuid>>,
 }
 
-/// The campaign's notes that use a package's entries (`PackageSelection::campaign_users`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PackageUsers {
-    /// Each note or file, by name: with its id when it is an entry.
     pub notes: Vec<(Option<Uuid>, String)>,
-    /// Splat cannot see all of the package's entries (it cannot find the package and never
-    /// saw it), so other notes may use them too.
     pub partial: bool,
-    /// The files whose requirements Splat cannot read (`UseTarget::Anything`), by path: each
-    /// may use the entries.
     pub unknown: Vec<String>,
 }
 
 impl PackageUsers {
-    /// No note uses the entries, as far as Splat can know.
     pub fn none(&self) -> bool {
         self.notes.is_empty() && !self.partial && self.unknown.is_empty()
     }
@@ -1342,13 +1249,9 @@ pub struct UnreadableNote {
     pub path: PathBuf,
     pub word: String,
     key: Option<String>,
-    /// Two files claim this identity. That fault is a warning; a file that cannot be read is an
-    /// error.
     pub duplicate: bool,
 }
 
-/// A file that differs from its shared key's filename is the copy. Otherwise
-/// prefer the newer file. Atomic saves can replace a file's birth time.
 pub fn duplicate_repair_path(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     paths.into_iter().max_by_key(|path| {
         let copied = fs::read_to_string(path)
@@ -1371,8 +1274,6 @@ pub fn duplicate_repair_path(paths: impl IntoIterator<Item = PathBuf>) -> Option
         (copied, created, path.as_os_str().len())
     })
 }
-/// Names, by namespace, of the packages in folders beside the registered ones. A reference
-/// holds only a namespace, so this is what lets a missing package appear under its own name.
 fn neighbouring_packages(modules: &[Module]) -> BTreeMap<String, String> {
     let parents: BTreeSet<_> = modules.iter().filter_map(|m| m.path.parent()).collect();
     parents
@@ -1388,7 +1289,6 @@ fn neighbouring_packages(modules: &[Module]) -> BTreeMap<String, String> {
         })
         .collect()
 }
-/// A short list of the entries that need something, for an issue that names many of them.
 fn needed_by(names: &BTreeSet<String>) -> String {
     let shown: Vec<_> = names.iter().take(3).map(String::as_str).collect();
     match names.len().saturating_sub(shown.len()) {
@@ -1396,25 +1296,18 @@ fn needed_by(names: &BTreeSet<String>) -> String {
         more => format!("{} and {more} more", shown.join(", ")),
     }
 }
-/// A missing reference keeps its repair owners and raw value separate from the message.
 #[derive(Default)]
 pub struct MissingDependency {
     pub reference: String,
-    /// The same reference, typed, so a repair finds the row that holds it.
     pub target: Option<Reference>,
     pub owners: BTreeSet<Uuid>,
     pub message: String,
     names: BTreeSet<String>,
     creature: bool,
-    /// The note line of the row that links the missing member in its first owner, as the
-    /// reader reads that row (`row_linking`).
     line: Option<u32>,
-    /// The owner, when one entry needs it: its name heads the fault (M0044).
     owner: Option<String>,
 }
 
-/// A missing dependency as a typed fault's parts (M0044): with one owner, its name and the
-/// line of the missing link in it, then what it needs and why that cannot be had.
 pub struct MissingFault<'a> {
     pub place: Option<(&'a str, Option<u32>)>,
     pub cause: String,
@@ -1435,8 +1328,6 @@ impl MissingDependency {
         }
     }
 
-    /// The fault's parts: `Lost Patrol · line 13: Needs a creature that is not in this
-    /// campaign’s packages.`, or with several owners the whole sentence and no place.
     pub fn fault(&self) -> MissingFault<'_> {
         let Some(owner) = &self.owner else {
             return MissingFault {
@@ -1454,8 +1345,6 @@ impl MissingDependency {
         }
     }
 
-    /// FJ6: the raw reference for Technical details, with a label that says what it is
-    /// (`Missing creature id: c5d429dd-…`), so the DM knows what to search for.
     pub fn technical(&self) -> String {
         let what = if self.creature { "creature" } else { "entry" };
         let kind = match &self.target {
@@ -1467,7 +1356,6 @@ impl MissingDependency {
     }
 }
 
-/// Read retained link text or a member's display name without exposing its reference.
 fn missing_reference_context(
     value: &Value,
     reference: &Reference,
@@ -1528,8 +1416,6 @@ fn missing_reference_context(
 }
 
 impl Catalogue {
-    /// What the campaign's notes use, indexed the first time a page asks.
-    /// Each file of a campaign entry of one of `kinds` whose id two files claim (`claimed`).
     pub fn claimed<'a>(
         &'a self,
         kinds: &'a [&'a str],
@@ -1539,12 +1425,10 @@ impl Catalogue {
             .filter(move |claimed| kinds.contains(&claimed.entry.kind.as_str()))
     }
 
-    /// The world notes and creatures whose id two files claim: World and Lookup list each file.
     pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
         self.claimed(&["world", "creature"])
     }
 
-    /// Run copies keep enough provenance to distinguish a removed package from a deleted file.
     pub fn run_entry(&self, id: Uuid) -> Entry {
         let entry = self.entries[&id].entry.clone();
         match self.run_source(id) {
@@ -1561,7 +1445,6 @@ impl Catalogue {
         })
     }
 
-    /// `text` is the file's text as its folder was read, when known.
     fn insert_file(
         &mut self,
         entry: Entry,
@@ -1572,8 +1455,6 @@ impl Catalogue {
     ) -> Result<(), String> {
         let path = note_path(root, &entry.path)?;
         if self.entries.contains_key(&entry.id) || self.duplicate_ids.contains(&entry.id) {
-            // A manifest-only hand repair must not remove the registered original.
-            // Library loads both files and offers a named repair for each one.
             if let Some(original) = self.entries.get(&entry.id)
                 && original.owner != owner
                 && let Some((first, _)) = self.files.get(&entry.id)
@@ -1713,7 +1594,6 @@ impl Catalogue {
         );
         Ok(())
     }
-    /// The display name shared by package choices and readers. A run stores the plain name.
     pub fn package_label(&self, id: Uuid) -> String {
         self.package_labels
             .get(&id)
@@ -1721,7 +1601,6 @@ impl Catalogue {
             .unwrap_or_else(|| self.package_name(id))
     }
 
-    /// The name of the package with this ID.
     pub fn package_name(&self, id: Uuid) -> String {
         self.modules
             .iter()
@@ -1740,11 +1619,9 @@ impl Catalogue {
         };
         Some((*id, self.entries.get(id)?))
     }
-    /// The file to open for repair. Built-in entries have no file on disk.
     pub fn file_path_of(&self, id: Uuid) -> Option<&Path> {
         self.files.get(&id).map(|(path, _)| path.as_path())
     }
-    /// An entry's file as it was read, to copy from.
     pub fn text_of(&self, id: Uuid) -> Option<String> {
         self.files
             .get(&id)
@@ -1778,13 +1655,9 @@ impl Catalogue {
                     .find(|note| note.key.as_deref() == Some(key))
             })
     }
-    /// The package that an unresolved entry reference points into, when no such package is
-    /// loaded: the creature's file may still exist, but its package is not in the campaign
-    /// (issue #530).
     pub fn missing_package_of(&self, reference: &EntryRef) -> Option<String> {
         self.missing_package(&reference.reference().ok()?)
     }
-    /// The package an unresolved reference points into, when no such package is loaded.
     fn missing_package(&self, reference: &Reference) -> Option<String> {
         let Reference::Key(key) = reference else {
             return None;
@@ -1801,8 +1674,6 @@ impl Catalogue {
         self.built.revision()
     }
 
-    /// Every page builds this catalogue from the same folders, often at the same time.
-    /// The last one built is reused while its inputs are unchanged.
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
         let folders = modules
             .iter()
@@ -1812,8 +1683,6 @@ impl Catalogue {
         Self::from_folders(modules, campaign, folders)
     }
 
-    /// The Library already has a reading of each folder. Resolve its selections
-    /// against those same notes, including any errors from that read.
     pub fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
@@ -1826,9 +1695,6 @@ impl Catalogue {
             BTreeMap<String, String>,
             Folders,
         );
-        // The app keeps two catalogues, one with the campaign and one without.
-        // Parallel tests run many apps. Spread their folders over a bounded set of
-        // locks so unrelated campaigns can load together and reuse their own work.
         const LANES: usize = if cfg!(any(test, feature = "test-support")) {
             16
         } else {
@@ -1844,7 +1710,6 @@ impl Catalogue {
                     _ => false,
                 })
         }
-        // Hash only to choose a lock. Every hit still checks all the inputs below.
         let lane = if LANES == 1 {
             0
         } else {
@@ -1872,7 +1737,6 @@ impl Catalogue {
             neighbours.clone(),
             &folders,
         )?);
-        // Which duplicate a repair names depends on file times, not texts. Build it again.
         if !catalogue.duplicate_ids.is_empty() {
             return Ok(catalogue);
         }
@@ -1887,8 +1751,6 @@ impl Catalogue {
         Ok(catalogue)
     }
 
-    // The immutable bundled package is identical in every test window. Only
-    // the empty catalogue with that package can be shared across campaigns.
     fn with_builtin() -> Result<Self, String> {
         let mut result = Self {
             namespaces: BTreeSet::from(["dnd2024".to_owned()]),
@@ -1911,7 +1773,6 @@ impl Catalogue {
         Ok(result)
     }
 
-    /// `folders` are the modules' folders as read, then the campaign's.
     fn build(
         modules: &[Module],
         campaign: Option<&Campaign>,
@@ -1976,8 +1837,6 @@ impl Catalogue {
                         ". Entries are still available."
                     }
                 ));
-                // The registration keeps ownership while the on-disk manifest is repaired.
-                // The repair action can write these registered details again.
                 let namespace = entries
                     .iter()
                     .filter_map(|entry| entry.key.as_deref())
@@ -2042,7 +1901,6 @@ impl Catalogue {
                 private: false,
             });
         }
-        // Include unavailable registrations in the same naming pass as loaded packages.
         let names: HashMap<_, _> = result
             .modules
             .iter()
@@ -2090,7 +1948,6 @@ impl Catalogue {
                         return Err(format!("Duplicate owner namespace: {ns}"));
                     }
                 }
-                // The campaign package is private to this campaign, like its other notes.
                 let package = manifest
                     .as_ref()
                     .filter(|_| campaign_package::in_folder(&entry.path))
@@ -2114,7 +1971,6 @@ impl Catalogue {
                 });
             }
         }
-        // One index for the load: each link is a lookup, not a read of every entry (#1087).
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
         for indexed in result.entries.values_mut() {
             let source = result
@@ -2127,7 +1983,6 @@ impl Catalogue {
                     PackageLine, package_line, package_section_lines, package_task,
                 };
                 for line in package_section_lines(source) {
-                    // The reader already flagged malformed tasks. Resolve names even on disabled ones.
                     if let PackageLine::Item(item) = package_line(&line.value)
                         && let Ok((_, name, "")) = package_task(item)
                         && readable.resolve(name, |e| e.kind == "package").is_err()
@@ -2139,7 +1994,6 @@ impl Catalogue {
                     }
                 }
             }
-            // A mutable read expands all the packed fields. Leave resolved entries shared.
             if !indexed
                 .entry
                 .fields
@@ -2188,12 +2042,9 @@ impl Catalogue {
         result.copies = copies;
         Ok(result)
     }
-    /// The load's one index of every entry, for readable links and requirements.
     pub fn links(&self) -> &content::formats::Readable {
         &self.links
     }
-    /// A whole-package task names the package, without any individual
-    /// entries for the note use index to find.
     pub fn package_selection_path(&self, package: Uuid) -> Option<&str> {
         let manifest = self
             .campaign_files
@@ -2262,8 +2113,6 @@ impl Catalogue {
             }
         }
         let mut queue: VecDeque<_> = result.direct.iter().copied().collect();
-        // A broken note keeps what it requires chosen, by its name and file. Its own faults are
-        // its repair's to say; a note whose requirements cannot be read blocks Save instead.
         for entry in &self.broken {
             let content::Requirements::Known(references) = content::required_references(entry)
             else {
@@ -2281,7 +2130,6 @@ impl Catalogue {
                 .filter(|(_, e)| e.private && e.owner == campaign)
                 .map(|(id, _)| *id),
         );
-        // Only the campaign's own entries can be queued twice, as both roots and dependencies.
         let mut visited_private = HashSet::new();
         let mut groups = DiGraphMap::new();
         result.selection_errors = result.errors.len();
@@ -2397,7 +2245,6 @@ impl Catalogue {
             if let [only] = issue.owners.iter().collect::<Vec<_>>()[..] {
                 issue.owner = Some(self.entries[only].entry.name.clone());
             } else {
-                // The line is only one owner's.
                 issue.line = None;
             }
             issue.reference = reference;
@@ -2442,15 +2289,11 @@ pub struct Closure {
     pub missing_dependencies: Vec<MissingDependency>,
     pub direct: BTreeSet<Uuid>,
     pub required: BTreeMap<Uuid, BTreeSet<String>>,
-    /// Sources by identity, even when a direct choice also includes the target.
-    /// A broken file can require an entry without being openable in Lookup.
     pub users: BTreeMap<Uuid, BTreeSet<Uuid>>,
     pub errors: Vec<String>,
 }
 
 impl Closure {
-    // The direct entries start the queue. Add each other dependency at its first
-    // mention, but keep every reason it was needed.
     fn require(
         &mut self,
         id: Uuid,
@@ -2559,17 +2402,11 @@ pub struct CampaignDocument {
     pub baseline: Option<String>,
     pub text: String,
     pub selections: Vec<PackageSelection>,
-    // A choice made by name cannot gain an id that another task already has.
     keep_by_name: BTreeMap<Uuid, String>,
-    // A named task can start matching an already chosen id after a folder change.
-    // The explicit choice alone grants access. Keep its companion until deselection.
     companions: BTreeMap<String, Uuid>,
-    // Keep these tasks on disk, out of the choices that can enable a module or enter a draft.
     unresolved: Vec<PackageSelection>,
 }
 
-/// A whole-package choice includes future notes without a campaign write. Check the
-/// file that supplied that choice before creating such a note, even when it is a copy.
 #[derive(Default)]
 pub struct WholePackages {
     ids: HashSet<Uuid>,
@@ -2589,8 +2426,6 @@ impl WholePackages {
         self.ids.contains(package)
     }
 
-    /// The form and the writer use the same rule. A whole package never
-    /// needs a campaign write, even when the previous destination was unticked.
     pub fn blocked(
         &self,
         owner: OwnerKey,
@@ -2603,8 +2438,6 @@ impl WholePackages {
         }
     }
 
-    /// Check before writing any note. A campaign write can still fail afterwards,
-    /// so return that failure with the saved note, never as a failed creation.
     pub fn create<T>(
         &self,
         owner: OwnerKey,
@@ -2685,8 +2518,6 @@ impl CampaignDocument {
         let text = if document.campaign == *campaign {
             document.text
         } else {
-            // The DM may be correcting the registration after moving the folder.
-            // Only the metadata in the manifest must still match the original.
             if let Some(previous) = previous
                 && !document.campaign.same_metadata(previous)
             {
@@ -2720,7 +2551,6 @@ impl CampaignDocument {
         )
     }
 
-    /// Only a new campaign or an explicit repair may start with defaults.
     pub fn new(campaign: &Campaign) -> Result<Self, String> {
         let text = note_text(
             &campaign.name,
@@ -2809,7 +2639,6 @@ impl CampaignDocument {
             unresolved: Vec::new(),
         })
     }
-    /// Every entry includes future notes only when the package itself was selected.
     pub fn whole_packages(self, catalogue: &Catalogue) -> WholePackages {
         let ids = self
             .selections
@@ -2879,8 +2708,6 @@ impl CampaignDocument {
             .collect();
     }
 
-    /// The file's words with `selections` as its package choices, as `save` writes them. Nothing
-    /// is written.
     pub fn text_with(&self, selections: &[PackageSelection]) -> Result<String, String> {
         self.package_edit(selections).map(|(text, _)| text)
     }
@@ -2909,9 +2736,7 @@ impl CampaignDocument {
             }
             preserved.push(named);
         }
-        // Match the original named tasks before a newly chosen namesake can claim one.
         let choices = preserved.iter().copied().chain(selections);
-        // Callers without a catalogue still have their named tasks in selections.
         let names = choices
             .clone()
             .filter_map(|s| s.package.link.as_deref())
@@ -2960,22 +2785,15 @@ impl CampaignDocument {
         )
     }
 
-    /// The one write of the package choices (Save selections and Remove). A write that drops a
-    /// choice the file holds waits while a file of the campaign may require anything
-    /// (`Folder::may_require_anything`: of unknown content, or with requirements Splat cannot
-    /// read): that file may need what is dropped. It asks the files now, whatever the page last
-    /// read. A write that only adds goes through.
     pub fn save(&mut self) -> Result<(), String> {
         self.save_wrote().map(|_| ())
     }
 
-    /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
     fn save_wrote(&mut self) -> Result<Wrote, String> {
         let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
             old.retain(|s| !self.unresolved.contains(s));
             narrows(&old, &self.selections)
         });
-        // The files as they are now: an outside edit since the page loaded counts.
         if narrows
             && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
         {
@@ -3013,12 +2831,10 @@ impl CampaignDocument {
     }
 }
 
-/// Why the package choices cannot drop anything now: a file of unknown content.
 pub fn save_lock_words(path: &str) -> String {
     format!("Fix {path} first.")
 }
 
-/// The package choices a campaign manifest's text holds.
 fn selections_in(path: &str, text: &str) -> Result<Vec<PackageSelection>, String> {
     selections_of(&Entry::parse(path, text)?)
 }
@@ -3031,7 +2847,6 @@ fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
     }
 }
 
-/// Whether `new` leaves out a package or an entry that `old` chooses.
 fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
     old.iter().any(
         |old| match new.iter().find(|new| new.package == old.package) {
@@ -3058,7 +2873,6 @@ fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
     )
 }
 
-/// Recheck destination ownership before a reviewed copy is written.
 pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
     let folder = content::read_folder(root)?;
     let (kind, file) = if private {
@@ -3066,8 +2880,6 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     } else {
         ("package", "Package.md")
     };
-    // A broken neighbour cannot prevent creating a new file. A broken owner
-    // or a second claim to the owner's identity cannot authorize that write.
     let owner = |entry: &Entry| {
         entry.id == id
             || (matches!(entry.kind.as_str(), "campaign" | "package")
@@ -3096,17 +2908,9 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     Ok(())
 }
 
-/// A fresh copy of the note `source_text` (whose entry is `entry`) named `name`, and its new id:
-/// the ONE list of what a copy does not keep. It gets a new id and no key (a key names one
-/// entry), its own name, its source as its origin, its first heading renamed, its references to
-/// its own id or key pointed at itself, and `\n` line endings; an encounter's `Keep in Ready when
-/// played` is not copied. Copy to campaign and an encounter's Duplicate both make a copy through
-/// it.
 pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
     let new_id = crate::hermetic::new_uuid();
     let normalized = splat_content::normalise_line_endings(source_text);
-    // A were-creature's curse makes more of this creature, and the copy's makes more of the
-    // copy. Prose that only names the original keeps its words.
     let normalized = if let Some((generated, tail)) =
         normalized.rsplit_once("\n<!-- splat-generated-sha256:")
         && let Some((_, notes)) = tail.split_once(" -->\n")
@@ -3116,7 +2920,6 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
         normalized
     };
     let source_text = if entry.kind == "world" {
-        // A World note can name itself in a flat field or a named relationship.
         redirect_reference(&normalized, entry, new_id)?
     } else {
         own_references_to(&normalized, entry, new_id)
@@ -3130,8 +2933,6 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
             ("splat_origin", Some(entry.id.to_string().into())),
         ],
     )?;
-    // An encounter's own setting: the copy starts as any new encounter does. The setup is
-    // written where the note keeps it (`patch_model`: its table and its data block).
     if let Some(mut setup) = Entry::parse(&entry.path, &text)?
         .fields
         .get("splat_encounter")
@@ -3143,7 +2944,6 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
     {
         text = content::formats::patch_model(&text, &[("splat_encounter", Some(setup))])?;
     }
-    // Rename only the first matching H1. Keep all other prose and citations.
     let body_start = text.find("\n---").map(|at| at + "\n---".len()).unwrap_or(0);
     let mut offset = body_start;
     for line in text[body_start..].split_inclusive('\n') {
@@ -3159,7 +2959,6 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
     Ok((new_id, text))
 }
 
-/// A note's text, with each line that refers to the note itself now referring to another id.
 fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
     let own_id = entry.id.to_string();
     let quoted = |value: &str| {
@@ -3193,13 +2992,10 @@ fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
         .collect()
 }
 
-/// Reconnect structured references without changing the note's prose or other fields.
 pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<String, String> {
     Redirects::new([(old, new_id)]).apply(text)
 }
 
-/// A folder has one redirect per source, in the order the DM chose.
-/// Index them once, then visit each file's fields and links once.
 #[derive(Default)]
 struct Redirects {
     readable: content::formats::Readable,
@@ -3266,8 +3062,6 @@ impl Redirects {
                     map.insert("id".into(), new_id.to_string().into());
                 }
                 if let Some(Value::Mapping(related)) = map.get_mut("related") {
-                    // Preserve the order of untouched labels, then append redirected
-                    // labels in source order (id before key for the same entry).
                     let mut moves: Vec<_> = related
                         .keys()
                         .filter_map(|target| {
@@ -3315,7 +3109,6 @@ impl Redirects {
                 self.redirect_single(value);
             }
         }
-        // Lists store strings, not the reference mappings used by single links.
         for &field in content::formats::WORLD_LISTS {
             if let Some(values) = world.get_mut(field).and_then(Value::as_sequence_mut) {
                 for value in values {
@@ -3349,7 +3142,6 @@ impl Redirects {
                 continue;
             }
             let mut updated = value.clone();
-            // Readable references are model leaves, never prose substitutions.
             if key.as_str() == Some("splat_requires") {
                 if let Some(values) = updated.as_sequence_mut() {
                     for value in values {
@@ -3394,7 +3186,6 @@ pub struct CopyPlan {
     pub shared: Vec<SharedCopy>,
 }
 
-/// A file in the reviewed batch. Only the whole plan can validate and save it.
 #[derive(Serialize, Deserialize)]
 pub struct SharedCopy {
     pub relative: String,
@@ -3403,9 +3194,7 @@ pub struct SharedCopy {
 
 #[derive(Clone, Copy)]
 enum CopyMode {
-    /// A caller that can only show and save one note.
     Single(Option<Uuid>),
-    /// The dialog can offer a review of all required copies.
     Review(Option<Uuid>),
 }
 
@@ -3483,7 +3272,6 @@ impl CopyPlan {
         while let Some(entry) = queue.pop_front() {
             for reference in Self::requirements(entry, catalogue)? {
                 let id = catalogue.resolve(&reference)?;
-                // Keep every edge, even one that closes a cycle or joins two branches.
                 if matches!(mode, CopyMode::Review(_)) {
                     required_by.entry(id).or_default().push(entry.id);
                 }
@@ -3527,7 +3315,6 @@ impl CopyPlan {
             source_text: source.text.clone(),
         };
         if sharing {
-            // Copy the private entries and every intermediate that needs one.
             let mut copying: BTreeSet<_> = seen
                 .into_iter()
                 .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private))
@@ -3546,7 +3333,6 @@ impl CopyPlan {
         Ok(plan)
     }
 
-    /// Assign all new identities before redirecting links, including cycles.
     fn prepare_sharing(
         &mut self,
         source: &Entry,
@@ -3611,7 +3397,6 @@ impl CopyPlan {
         folder: &str,
     ) -> Result<(Uuid, SharedCopy), String> {
         let (id, mut text) = fresh_copy(source_text, entry, name.trim())?;
-        // Preserve the full original body and source citations; append attribution for bundled material.
         if entry
             .key
             .as_ref()
@@ -3670,7 +3455,6 @@ impl CopyPlan {
         self.save_together(None)
     }
 
-    /// Copy all dependencies and redirect the referring note in the same guarded batch.
     pub fn save_linked(&self, source: &Entry, path: &str, before: &str) -> Result<Made, String> {
         let copy = Entry::parse(&self.relative, &self.text)?;
         let after = redirect_reference(before, source, copy.id)?;
@@ -3758,8 +3542,6 @@ mod tests {
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert!(catalogue.entries.contains_key(&wolf_id));
         assert!(catalogue.manifest_problems[&module.id].contains("another identity"));
-        // M0043: a note changed on disk is a new reading of its folder, so the catalogue is
-        // built again and never handed back from the last build of the same folders.
         let renamed = patch_fields(&wolf, &[("splat_name", Some("Dire Wolf".into()))]).unwrap();
         fs::write(temp.path().join("Wolf.md"), &renamed).unwrap();
         let again = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
@@ -4149,7 +3931,6 @@ mod tests {
             note_id(&format!("---\nsplat_id: [\n---\nsplat_id: {id}")),
             None
         );
-        // An id without hyphens, in upper case, beside a broken property.
         let simple = id.simple().to_string().to_uppercase();
         assert_eq!(
             note_id(&format!("---\nsplat_id: {simple}\nsplat_name: [\n---\n")),
@@ -4278,8 +4059,6 @@ mod tests {
             fs::read_to_string(dir.path().join("Rook.md")).unwrap(),
             source
         );
-        // #1087: the load reads each requirement by one lookup in its one index, so the
-        // entries it visits grow by a constant for each note, not by the count of notes.
         let visits = |notes: usize| {
             let dir = tempfile::tempdir().unwrap();
             let campaign = super::tests::campaign(dir.path());
@@ -4288,7 +4067,6 @@ mod tests {
             let beacon_id = note_id(&beacon).unwrap();
             fs::write(dir.path().join("Rules/Beacon.md"), beacon).unwrap();
             for n in 0..notes {
-                // One text, as Obsidian writes a text property.
                 let text = note_text(&format!("Rook {n}"), "rule", None).replacen(
                     "---\n",
                     "---\nsplat_requires: '[[Rules/Beacon]]'\n",
@@ -4513,7 +4291,6 @@ mod tests {
         let mut old = entry("Captain Varra", "creature");
         old.path = "Docks/Captain.md".into();
         let original = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: rule\nsplat_name: Ash Exposure\nsplat_rule: {{}}\nsplat_reading:\n  title: Ash Exposure\n  summary: Keep these words.\n  related:\n    {}: Read Captain Varra\n", Uuid::new_v4(), old.id), "\nCaptain Varra keeps her name here.\n").expect("schema-2 fixture");
-        // A property that a person typed keeps its quotes; the writer would drop them.
         let original = original.replacen("---\n\n", "custom: 'keep the quotes'\n---\n\n", 1);
         let new_id = Uuid::new_v4();
         let changed = redirect_reference(&original, &old, new_id).unwrap();
@@ -4522,8 +4299,6 @@ mod tests {
         assert!(changed.contains("custom: 'keep the quotes'"));
         assert!(changed.contains("Captain Varra keeps her name here.\n"));
 
-        // Both notes have the same name. The path and the bare name must
-        // still point to different notes after a single batch redirect.
         let mut other = old.clone();
         other.id = Uuid::new_v4();
         other.path = "Harbour/Watch.md".into();
@@ -4543,8 +4318,6 @@ mod tests {
                 .unwrap(),
             "copy-link-order: preserve the first name match and each explicit path"
         );
-        // All the World reference shapes follow the copy. An unrelated free-text
-        // property and the custom relationship's label are the DM's words.
         let text = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: Captain Varra\nsplat_allies: ['[[Harbour/Watch]]', Stranger]\nsplat_relationships: ['Advised by [[Docks/Captain|the captain]]']\nsplat_category: Captain Varra\n---\n",
             Uuid::new_v4()
@@ -4869,8 +4642,6 @@ mod tests {
                 .unwrap()
                 .ends_with("External note")
         );
-        // A hand edit can end at the checkbox or leave out the space before the name.
-        // Keep the valid choice and report each bad line once, including a disabled unknown name.
         let edited = saved.replacen(
             "## Packages",
             "## Packages\n\n- [x]\n* [X]é\n+ [ ] Missing package\n\n~~~\n- [x] Example\n~~~",
@@ -5114,7 +4885,6 @@ mod tests {
     fn a_built_in_that_names_itself_copies_and_the_copy_names_the_copy() {
         let catalogue = Catalogue::load(&[], None).unwrap();
         let temp = tempfile::tempdir().unwrap();
-        // The entries a were-creature's curse, or a spell's own effect, makes refer to themselves.
         for key in [
             "creatures/werewolf",
             "creatures/wererat",
@@ -5323,8 +5093,6 @@ mod tests {
                     |name| format!("Lost Patrol needs {name}, which was deleted.")
                 )]
             );
-            // M0044: the typed fault's parts: the one owner heads the words (no row in its
-            // notes links the member here, so no line), then what it needs and why.
             let fault = closure.missing_dependencies[0].fault();
             assert_eq!(fault.place, Some(("Lost Patrol", None)));
             assert_eq!(
@@ -5334,7 +5102,6 @@ mod tests {
                     |name| format!("Needs {name}, which was deleted.")
                 )
             );
-            // iter-24-B FJ6: Technical details labels the raw id with what it is.
             assert_eq!(
                 closure
                     .missing_dependencies
@@ -5382,8 +5149,6 @@ mod tests {
             issues(),
             ["Package not found: Player's Handbook (2024)", lost]
         );
-        // Issue #530: one reference into the package that is not loaded names that package (a
-        // refused Start says so, never "deleted"); a reference into a loaded package names none.
         let catalogue = Catalogue::load(&modules, None).unwrap();
         let reference = |key: &str| EntryRef {
             id: None,
@@ -5400,7 +5165,6 @@ mod tests {
             catalogue.missing_package_of(&reference("book:spells/lost")),
             None
         );
-        // With nothing beside the package to name it, the namespace still identifies it.
         fs::remove_dir_all(neighbour).unwrap();
         assert_eq!(issues(), ["Package not found: phb", lost]);
     }
@@ -5582,8 +5346,6 @@ mod tests {
             selection.unavailable_message(),
             "Splat cannot find Ashen Marches."
         );
-        // A package Splat never saw: the entries the selection names by id count, once each,
-        // and the answer says it cannot know the rest.
         let users = selection.campaign_users(&catalogue, Some(&files), None);
         assert_eq!((users.notes.len(), users.partial), (3, true));
         assert!(
@@ -5624,10 +5386,6 @@ mod tests {
             fs::remove_file(campaign.join(path)).unwrap();
         }
 
-        // #1117: every link a reader follows uses a package's entry, as a reference field does:
-        // by name, by path, an embed, and the links Lookup inserts, by key and by id; in a plain
-        // note too. A link the reader hides, or to another name, does not; the entry is not its
-        // own user.
         let mut linked = Catalogue::default();
         let wolf_text = patch_fields(
             &note_text("Cinder Wolf", "creature", None),
@@ -5654,9 +5412,6 @@ mod tests {
             ("Ridge", format!("[[{wolf_id}|Cinder Wolf]] howls.")),
             ("Shrine", "A nest of [[Cinder Wolves]].".to_owned()),
             ("Vault", "%% [[Cinder Wolf]] %%".to_owned()),
-            // Relative Markdown links, as Lookup's reader follows them (`RelativePath`): from
-            // the note's folder, else from the root. A web link, a picture and a path that
-            // leaves the campaign do not count.
             (
                 "Places/Keep",
                 "[The wolf](../creatures/Cinder%20Wolf.md#Bite) waits.".to_owned(),
@@ -5705,7 +5460,6 @@ mod tests {
             ),
             "every link a reader follows counts; a hidden link and another name do not"
         );
-        // One outside edit: the next reading reads that file only, and the answer follows it.
         write(
             "Shrine.md",
             &format!(
@@ -5718,9 +5472,6 @@ mod tests {
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert!(names(&users).contains(&"Shrine".to_owned()), "{users:?}");
         assert!(users.unknown.is_empty(), "{users:?}");
-        // #1085: a note whose `splat_requires` Splat cannot read may require anything: the
-        // answer names its file and is never "nothing". One text reads as a list of one, here
-        // the entry's key (#1086).
         let requiring = |name: &str, value: &str| {
             let text = note_text(name, "world", None).replacen(
                 "---\n",
@@ -5735,8 +5486,6 @@ mod tests {
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert!(names(&users).contains(&"Toll".to_owned()), "{users:?}");
         assert_eq!(users.unknown, ["Ledger.md"], "{users:?}");
-        // The package is gone: what it held when it was last seen answers, else the words say
-        // the answer is partial; never that nothing uses it.
         let known = whole.targets(&linked).unwrap();
         let gone = Catalogue::default();
         assert_eq!(
@@ -5748,14 +5497,11 @@ mod tests {
     }
 }
 
-/// The campaign where a Library action was taken. A copied folder can have
-/// the same campaign ID without owning the original folder's Undo.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum EntryScope {
     #[default]
     Library,
     Campaign(Uuid, PathBuf),
-    /// This write also changed the campaign's package choices.
     Choice(Uuid, PathBuf),
 }
 
@@ -5772,16 +5518,13 @@ impl EntryScope {
     }
 }
 
-/// The notes made by a create or copy, with any choice written to the campaign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     act: FileAct<Option<String>, String>,
-    /// The notes' destination. A choice can belong to a different folder.
     root: PathBuf,
     scope: EntryScope,
 }
 
-/// A confirmed change ends the ticket. A refusal lets the DM retry.
 #[derive(Debug)]
 pub enum MadeRefusal {
     Changed(String),
@@ -5840,7 +5583,6 @@ impl Made {
             .map(Path::to_path_buf)
     }
 
-    /// A choice is one campaign file, either on its own or joined after the notes.
     fn destinations(&self) -> impl Iterator<Item = (&Path, &str)> {
         let files = self.act.files();
         files.iter().enumerate().map(|(at, file)| {
@@ -5848,7 +5590,6 @@ impl Made {
                 EntryScope::Choice(_, campaign) if at + 1 == files.len() => campaign,
                 _ => &self.root,
             };
-            // An empty relative path fails the same guard as any other invalid destination.
             let relative = file
                 .path
                 .strip_prefix(root)
@@ -5872,14 +5613,11 @@ impl Made {
         &self.scope
     }
 
-    /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
-    /// bytes back, while each file holds what it wrote.
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), MadeRefusal> {
         use MadeRefusal::{Changed, Retry};
         if !self.belongs_to(campaigns) {
             return Err(Retry("The campaign changed. Nothing was undone.".into()));
         }
-        // Validate every destination before even the first byte comparison.
         for (root, relative) in self.destinations() {
             crate::library::checked_note_path(root, relative, || {
                 format!(
@@ -5892,7 +5630,6 @@ impl Made {
         if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice().map_err(Retry)?;
         }
-        // The guarded Undo distinguishes a changed file from a write we can retry.
         let mut changed = false;
         self.act
             .undo_with(|_, reason| {
@@ -5909,7 +5646,6 @@ impl Made {
     }
 }
 
-/// A campaign choice belongs to the folder where it was written.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
     campaign: (Uuid, PathBuf),

@@ -1,4 +1,4 @@
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+#![allow(deprecated)]
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
@@ -13,8 +13,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Only the inputs survive. The dependency check and copy plan must use the
-/// current catalogue and compare the source against the original bytes.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Checkpoint<'a, T = CopyDraft> {
     #[serde(flatten)]
@@ -84,8 +82,6 @@ impl CopyDraft {
 }
 
 impl CopyDrafts {
-    /// Resolve the original input again on resume. Even after a move the
-    /// form stays readable and save checks the original source bytes.
     pub fn paused(&self, campaigns: &Campaigns) -> Vec<(SourceFile, String)> {
         use crate::design::results::Kept;
         let destinations = CopyDialog::destinations(campaigns);
@@ -124,7 +120,6 @@ impl CopyDrafts {
         Some(self.open(source, None, campaigns, ctx))
     }
 
-    /// A new plan must still check the original source bytes, including after Escape.
     pub fn open(
         &mut self,
         source: CopySource,
@@ -197,7 +192,6 @@ impl CopyDrafts {
             dialog.saved().is_none()
                 && (dialog.changed() || self.discarded.get(&dialog.file()).is_none())
         });
-        // The immutable source has one revision for the life of the dialog.
         if let Some(dialog) = current {
             let inputs = dialog.with_source(dialog.source.revision());
             self.checkpoint
@@ -285,11 +279,9 @@ impl CopyDrafts {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Destination walks started on background threads by the dialog.
     pub static INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Editing a field changes the plan, never the outcome of loading the catalogue.
 enum Loading<T> {
     Checking(mpsc::Receiver<Result<T, String>>),
     Ready(T),
@@ -338,7 +330,6 @@ impl Dependencies {
     }
 }
 
-/// Only a reviewed plan can write notes. A failed campaign choice is already a saved copy.
 enum Stage {
     Planning,
     Blocked(String),
@@ -346,8 +337,6 @@ enum Stage {
     Saved(Box<SavedCopy>),
 }
 
-/// What the Copy button and Enter offered in one frame. The campaign choice
-/// can change independently of the files, without rebuilding the plan.
 #[derive(Clone)]
 pub struct Approval {
     review: Arc<Revised<Review>>,
@@ -360,7 +349,6 @@ impl Approval {
     }
 }
 
-/// A plan and the words that describe it. Parse each linked note once per plan.
 pub struct Review {
     pub plan: CopyPlan,
     pub shared_names: Vec<String>,
@@ -369,7 +357,6 @@ pub struct Review {
 }
 
 impl Review {
-    /// Only an expanded review needs to share the output text with GPUI.
     pub fn files(&self) -> &[(String, Arc<str>)] {
         self.preview.get_or_init(|| {
             let plan = &self.plan;
@@ -440,13 +427,10 @@ pub struct CopyDialog {
     inspected: Option<(OwnerKey, PathBuf, Loading<()>)>,
     pub review_files: bool,
     pub refresh: Option<PathBuf>,
-    /// The open encounter draft, if a copied creature could join it now.
     pub draft: Option<String>,
     pub edit_copy: Option<splat::content::Entry>,
     focus_name: bool,
     not_used: bool,
-    /// The saved notes and choice, with their name and destination: the Library keeps it as its result
-    /// with Undo (`Library::copy_made`), taken as the dialog follows.
     pub made: Option<(Made, String, String)>,
 }
 impl CopyDialog {
@@ -503,7 +487,6 @@ impl CopyDialog {
 
     pub fn new(source: CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
         let dependencies = Dependencies::load(&source, campaigns, ctx);
-        // Prefer the active campaign unless the entry is already there.
         let destination = campaigns
             .active_campaign()
             .filter(|active| source.campaign.as_ref().map(|c| c.id) != Some(active.id))
@@ -535,7 +518,6 @@ impl CopyDialog {
         }
     }
 
-    /// The menu distinguishes equal names. The writer uses the registered name.
     pub fn destinations(campaigns: &Campaigns) -> Vec<Destination> {
         campaigns
             .labeled_packages()
@@ -564,7 +546,6 @@ impl CopyDialog {
             .find(|d| Some(d.key()) == self.destination)
     }
 
-    /// Cache refusals too. A quiet frame must not re-read a whole destination.
     pub fn prepare(
         &mut self,
         destinations: &[Destination],
@@ -696,8 +677,6 @@ impl CopyDialog {
         let folder = std::path::Path::new(&plan.relative)
             .parent()
             .filter(|p| !p.as_os_str().is_empty());
-        // A folder label already distinguishes two campaigns or two packages. Include the
-        // kind as well if a campaign and package share the same label.
         let mut place = if destinations.iter().any(|other| {
             other.is_campaign() != destination.is_campaign() && other.label == destination.label
         }) {
@@ -727,7 +706,6 @@ impl CopyDialog {
         self.stage = Stage::Saved(Box::new(saved));
     }
 
-    /// The notes stand. Retry only the campaign write, for those exact files and owners.
     pub fn retry_choice(&mut self, campaigns: &Campaigns) {
         let destinations = Self::destinations(campaigns);
         let destination = self.selected(&destinations);
@@ -778,7 +756,6 @@ impl CopyDialog {
     }
 }
 
-/// A campaign or a package that can receive a copy. The label is for display only.
 pub struct Destination {
     id: Uuid,
     campaign: bool,
@@ -821,7 +798,6 @@ impl Destination {
     }
 }
 
-/// The dialog as data, for the GPUI dialog (`gui::pages::library::copy`).
 impl CopyDialog {
     pub fn source_name(&self) -> &str {
         &self.source.entry.name
@@ -883,7 +859,6 @@ impl CopyDialog {
         &self.folder
     }
 
-    /// The `Adds the copy to this campaign’s package choices` box: ticked.
     pub fn used(&self) -> bool {
         !self.not_used
     }
@@ -905,12 +880,10 @@ impl CopyDialog {
         }
     }
 
-    /// Whether the name field asks for the keyboard, once.
     pub fn take_focus_name(&mut self) -> bool {
         std::mem::take(&mut self.focus_name)
     }
 
-    /// A new destination, name or folder: the plan is made again.
     pub fn set_destination(&mut self, destination: Option<(bool, Uuid)>) {
         if !matches!(self.stage, Stage::Saved(_)) && self.destination != destination {
             self.inspected = None;
@@ -939,7 +912,6 @@ impl CopyDialog {
         }
     }
 
-    /// Keep the source and select the name again. A new destination is an explicit choice.
     pub fn copy_another(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
         self.destination = None;
         self.stage = Stage::Planning;
@@ -988,8 +960,6 @@ impl CopyDialog {
     }
 }
 
-/// A campaign's own copy stands for its original. Other same-name matches are a choice
-/// (`content::links::campaign_copies_first`).
 pub fn same_name_warning(dialog: &CopyDialog) -> Option<String> {
     let (campaign, _) = dialog.destination?;
     let source = dialog.source.entry.name.trim().to_lowercase();

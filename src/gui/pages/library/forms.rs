@@ -1,5 +1,4 @@
-//! The Library's forms, in the reader's place: New entry (`Library::new_entry`) and Manage
-//! packages (`Library::package_form`); and the unregister confirmation (`unregister_dialog`).
+//! The Library's forms, in the reader's place
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
@@ -9,7 +8,6 @@ use gpui::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `Choose for this campaign`, its help, then `L`.
 fn use_box(
     id: &'static str,
     checked: bool,
@@ -23,7 +21,6 @@ fn use_box(
         .child(kit::help(help))
 }
 
-/// Keep the two actions together after the fields, with room for a reason or preview.
 fn package_actions(
     cancel: Option<kit::Button>,
     commit: kit::Button,
@@ -32,7 +29,6 @@ fn package_actions(
     kit::button::form_with_hint(cancel, words.map(kit::secondary_text), commit).pt(XS)
 }
 
-/// The same forms are available when the campaign has no entries yet.
 pub(super) fn active(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -43,8 +39,6 @@ pub(super) fn active(
         (_, true) => new_entry(root, window, cx),
         _ => return None,
     };
-    // The scroll view clips at the left edge. Keep the padding of a quiet
-    // action in the gutter and its words aligned with the fields above it.
     Some(div().pl(S).child(form).into_any_element())
 }
 
@@ -54,7 +48,6 @@ pub(super) fn owns_save(root: &SplatRoot) -> bool {
         .in_form(super::super::save::Single::NewEntry)
 }
 
-/// The New entry form.
 fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let view = {
         let app = &mut root.app;
@@ -169,7 +162,6 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
 pub(super) const FOLDER_HELP: &str =
     "Choose a folder or type a new one. Splat creates it with the entry.";
 
-/// The New entry folder field (`folder_combo` over the destination's folders and the kind's).
 fn folder_field(
     root: &mut SplatRoot,
     value: &str,
@@ -193,13 +185,6 @@ fn folder_field(
     )
 }
 
-/// A folder field: an editable combo whose words are the folder (empty: `Main folder`, its
-/// placeholder), with its chevron inside the frame. The chevron's menu offers `Main folder`, then
-/// the folders already there whose names hold the words. `read` gives the folders (with the root
-/// and kind they were read for) unless the kept ones are for the same root and kind; they are read
-/// when the menu opens and kept only while it stays open, so a folder made meanwhile shows at the
-/// next open. One field's menu is open at a time, and the kept folders are that field's
-/// (`State::folders`).
 pub(super) fn folder_combo(
     root: &mut SplatRoot,
     id: &'static str,
@@ -282,8 +267,6 @@ pub(super) fn folder_combo(
     suggestions.in_field(field).into_any_element()
 }
 
-/// Manage packages: add a package folder (or register a copy), make a new package, and the
-/// registered packages with their menus.
 fn package_form(
     root: &mut SplatRoot,
     _window: &mut Window,
@@ -300,7 +283,6 @@ fn package_form(
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::heading(kit::Heading::Panel("Manage packages"), true))
-        // Where the DM first meets the word: what a package is.
         .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         .child(kit::group_heading("Add a package folder", 0, false))
         .child(kit::secondary_text("Package folder"))
@@ -422,10 +404,8 @@ fn package_form(
                 ),
             );
         }
-        form = form
-            .child(kit::gap(S))
-            // The id is for a bug report, not the DM's choice: it starts closed.
-            .child(
+        form =
+            form.child(kit::gap(S)).child(
                 kit::QuietSection::new("library-copy-technical", "Technical details")
                     .child(kit::text(Type::Small, c.faint, copy.id.clone())),
             );
@@ -557,7 +537,6 @@ fn package_form(
         .into_any_element()
 }
 
-/// Unregister <package>?: what leaves, who uses it, where the files stay.
 pub(super) fn unregister_dialog(
     root: &mut SplatRoot,
     window: &gpui::Window,

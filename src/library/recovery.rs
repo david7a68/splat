@@ -1,5 +1,4 @@
-//! Local edits retain the file they started from. Loading the Library can take
-//! several frames. Until it completes, the on-disk draft is the only copy.
+//! Local edits retain the file they started from.
 use super::*;
 use serde::{Deserialize, Serialize};
 use splat_content::recovery::{Drafts, Kind};
@@ -21,7 +20,6 @@ pub struct Source<T = String> {
     words: T,
 }
 
-/// A menu holds the owner and path, never a copy of the Markdown.
 #[derive(Clone)]
 pub struct WaitingSource {
     slot: usize,
@@ -115,8 +113,6 @@ impl Library {
         })
     }
 
-    /// The incoming campaign must start with its own forms, even when it has
-    /// never had a draft. The outgoing one was checkpointed before switching.
     pub fn release_forms(&mut self) {
         self.form = Form::Closed;
         self.package = Packages::default();
@@ -137,8 +133,6 @@ impl Library {
             (self.form, &self.new_entry, &self.package)
         });
 
-        // The active campaign can change before the next Library frame loads
-        // its catalogue. Never attach a recovered note to the previous one.
         if self.loaded.is_none()
             || self.pending.is_some()
             || self
@@ -148,8 +142,6 @@ impl Library {
         {
             return;
         }
-        // One source editor, but more than one draft can be waiting. A package
-        // that is no longer registered must not prevent recovery in the others.
         let sources = drafts.sources();
         let claim = sources
             .iter()
@@ -233,14 +225,11 @@ impl Library {
         if !owner.editable() {
             return None;
         }
-        // A crash between Save and clearing the local file needs no recovery.
         if current.is_some_and(|note| {
             note.fault.is_none() && !note.manifest_gone && note.text.as_str() == source.words
         }) {
             return Some(());
         }
-        // Reuse the editor's normal outside-change decision, including for
-        // unreadable or missing files. A second restart sees the same baseline.
         let change = match current {
             Some(Note {
                 fault: Some(fault), ..

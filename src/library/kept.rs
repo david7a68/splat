@@ -1,21 +1,5 @@
-//! The Library's kept results (M-L0.4a, ruling M14): one mark store and the data it marks.
-//!
-//! Each kept result (an Undo of a write, a discarded draft, a notice that stays) has its data
-//! here and its mark in one [`design::Results`] store. The store gives the result its footer
-//! order when its act is done, and its ticket in a typed footer (PR 4b). The data and the mark
-//! change together: the fields are private to this module, so a writer can only `set` a result
-//! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
-//! without its mark, and no mark outlives its data.
-//!
-//! Separations keep their own tickets and data together in Results.
-//! Folder repairs have one result per owner and root. Copies, creations, deletions and
-//! discarded drafts have a result per file. For other kinds a new act
-//! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
-//! several per file, each owned by the file it linked and the path it copied. Made and deleted
-//! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
-//! another file leaves it. The mark store spans campaigns. The reader checks the scope of each
-//! separation. See `KeptMark::ENDS` and `forget_changed_undos`.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+//! The Library's kept results (M-L0.4a, ruling M14)
+#![warn(deprecated)]
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, Loaded, Note, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite, RepairKey, ResultScope};
 use crate::design::{
@@ -28,7 +12,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// Which kept result a mark is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum KeptKind {
     ScopeNotice,
@@ -43,9 +26,7 @@ pub(super) enum KeptKind {
     Heading,
     Vital,
     Copy,
-    /// A new entry, a copy or a choice for the campaign, with its Undo (`MadeResult`).
     Made,
-    /// A campaign entry that Delete entry took away, with its Undo (`DeletedEntry`).
     Deleted,
 }
 
@@ -82,50 +63,36 @@ impl KeptOwner {
 
 result_scope!(KeptOwner, ());
 
-/// A kept result's mark: its owner, for its footer order (and its ticket in a typed footer).
 pub(super) struct KeptMark(KeptOwner);
 
 impl Kept for KeptMark {
     type Owner = KeptOwner;
-    // Its data was taken or replaced (`take_*`, a newer `set_*`): the mark goes with it.
-    // A reload keeps the mark; the kind's own check takes the data (`forget_changed_undos`).
-    // Its press is its Undo (a scope notice has none and is never pressed).
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> KeptOwner {
         self.0.clone()
     }
 }
 
-/// A heading fix: its file, the draft before and the draft the fix wrote.
 pub(super) type HeadingFix = (FileId, String, crate::design::memo::Revised<String>);
-/// A stat fix: its file, the draft before, the draft the fix wrote and its result's words.
 pub(super) type StatFix = (
     FileId,
     String,
     crate::design::memo::Revised<String>,
     Sentence,
 );
-/// Keep the saved version too. A refresh can arrive while the catalogue is loading.
 struct DiscardedDraft {
     root: Option<PathBuf>,
     saved: splat::content::SharedText,
     words: String,
 }
-/// Why the scope widened: the entry it shows, by name, and the scope it widened to. The notice
-/// stands while the list keeps that scope and has no query (M-L0.4b).
 pub(super) type ScopeWidened = (String, Scope);
 
-/// What Create entry, Create copy or Choose for this campaign made, its result's words, its Undo
-/// step and the campaign it was made in (it shows there). One per file it made (`Made::file`).
 pub(super) struct MadeResult {
     pub made: crate::content_workspace::Made,
     pub words: Sentence,
     pub step: crate::design::outcome::UndoStep,
 }
 
-/// A file Delete entry took away: its path, the exact bytes it held, its result's words, the
-/// entry's name, the campaign that owned it (it shows there) and its file in the Library (Undo
-/// opens it again). Its Undo puts the bytes back while no file has taken the path. One per path.
 pub(super) type DeletedEntry = (
     PathBuf,
     splat_campaign::file_batch::FileAct,
@@ -169,7 +136,6 @@ pub(super) enum FileRow {
 type FileIndex = FooterIndex<(ResultScope, bool, Option<PathBuf>), Vec<(Position, FileRow)>>;
 type Copies = HashMap<(PathBuf, String), Vec<(Position, usize)>>;
 
-/// The Library's kept results, behind the one boundary that changes data and mark together.
 #[derive(Default)]
 pub(super) struct LibraryKept {
     marks: design::Results<KeptOwner, KeptMark>,
@@ -198,8 +164,6 @@ pub(super) struct LibraryKept {
     copies: Vec<DependencyUndo>,
 }
 
-/// For each one-result kind: its read, its `set` (data and mark in one call: the newest order)
-/// and its `take` (data out, mark ended).
 macro_rules! slot {
     ($($kind:ident: $field:ident: $ty:ty $(, $arg:ident => $act:expr)? => $get:ident, $set:ident, $take:ident;)*) => {$(
         pub(super) fn $get(&self) -> Option<&$ty> {
@@ -225,9 +189,6 @@ macro_rules! slot {
     )*};
 }
 
-/// For each kind with one result per key: its list, its `set` (a result on the same key
-/// replaces the older one, with its mark), its `take` (data out, mark ended), its
-/// place by ticket.
 macro_rules! keyed {
     ($($field:ident: $ty:ty, $key:ident, $arg:ident => $act:expr; $all:ident, $set:ident, $take:ident, $at:ident;)*) => {$(
         pub(super) fn $all(&self) -> &[$ty] {
@@ -239,7 +200,6 @@ macro_rules! keyed {
             self.files_changed(&FileEvent::written($act));
             let owner = $key(&value);
             self.$field.retain(|old| $key(old) != owner);
-            // `record` ends the older mark of the same owner.
             self.marks.record(KeptMark(owner));
             self.$field.push(value);
         }
@@ -250,7 +210,6 @@ macro_rules! keyed {
             value
         }
 
-        /// The place of the result `ticket` names, while it stands.
         pub(super) fn $at(&self, ticket: &Ticket) -> Option<usize> {
             let owner = self.marks.get_by(ticket)?.value().0.clone();
             self.$field
@@ -322,14 +281,12 @@ impl LibraryKept {
         self.take_discarded(file)
     }
 
-    /// A removed file has one paired draft. Ending it leaves other files' drafts intact.
     pub(super) fn end_removed(&mut self) {
         if let Some(removed) = self.take_removed() {
             self.take_discarded(Loaded::file_key(&removed.note));
         }
     }
 
-    /// End only the results whose files changed. An unreadable file proves no change.
     pub(super) fn refresh_discards(&mut self, folder: Option<&Path>) {
         let removed = self.removed().map(|gone| Loaded::file_key(&gone.note));
         let before = self.discarded.len();
@@ -360,10 +317,6 @@ impl LibraryKept {
             .record(splat_content_ui::file_act::Separation::new((), note, undo));
     }
 
-    /// The open campaign, as the app gives it each frame: Remove's record keeps the first one it
-    /// sees (its `used` flag and catalogue are that campaign's). At a switch to another, Remove's
-    /// Undo ends with the draft it keeps. The one change of a kept payload in place: no caller
-    /// gets a mutable payload, so none can swap one result's data under another's mark.
     pub(super) fn note_removed_campaign(&mut self, campaign: Option<Uuid>) {
         let Some(gone) = self.removed.as_mut() else {
             return;
@@ -373,7 +326,6 @@ impl LibraryKept {
         }
     }
 
-    /// End the affected results before recording the new one.
     pub(super) fn files_changed(&mut self, event: &FileEvent<'_>) {
         let reload = matches!(event, FileEvent::Reload);
         if reload {
@@ -395,7 +347,6 @@ impl LibraryKept {
         self.link_edits
             .disk_changed(|result| result.edits.check(event));
 
-        // A folder can disappear all at once. Remove all affected marks in one pass.
         let mut ended = std::collections::HashSet::new();
         self.identities.retain(|repair| {
             if (reload && repair.edits.paths_changed()) || event.ends(repair.edits.act()) {
@@ -434,37 +385,28 @@ impl LibraryKept {
         }
     }
 
-    /// The copies, oldest first.
     pub(super) fn copies(&self) -> &[DependencyUndo] {
         &self.copies
     }
 
-    /// A new copy, the newest result: its own mark.
     pub(super) fn push_copy(&mut self, undo: DependencyUndo) {
         self.files_changed(&FileEvent::written(undo.made.act()));
         self.marks.record(KeptMark(KeptOwner::copy(&undo)));
         self.copies.push(undo);
     }
 
-    /// The copy at `at` leaves (its Undo worked), with its mark.
     pub(super) fn remove_copy(&mut self, at: usize) -> DependencyUndo {
         let undo = self.copies.remove(at);
         self.marks.owner_changed(&KeptOwner::copy(&undo));
         undo
     }
 
-    /// The kind of the result `ticket` names, while that result stands: a press on its line acts
-    /// on it, in the frame of the press. A result replaced (a newer act of its kind) or ended
-    /// since its line was drawn has another order, or none: `None`, and nothing is done.
     pub(super) fn kind_by(&self, ticket: &Ticket) -> Option<KeptKind> {
         self.marks
             .get_by(ticket)
             .map(|shown| shown.value().0.kind())
     }
 
-    /// The typed footer line of the one-result kind `kind`, made by `make` from its data (with
-    /// the order its act issued, and its ticket), or `None` when it has no mark or `make` none.
-    /// `make` runs only when it has one.
     pub(super) fn outcome<'f, A>(
         &self,
         frame: &'f PaneFrame,
@@ -496,8 +438,6 @@ impl LibraryKept {
         Some(shown.outcome(frame, |_| outcome))
     }
 
-    /// Join marks and payloads once. Walking the marks last keeps all kinds
-    /// in ticket order, even when the page changes campaign or opens a modal.
     pub(super) fn file_lines<'f, A>(
         &self,
         frame: &'f PaneFrame,
@@ -585,7 +525,6 @@ impl LibraryKept {
             .collect()
     }
 
-    /// The place in `copies` of the copy `ticket` names, while it stands.
     pub(super) fn copy_at(&self, ticket: &Ticket) -> Option<usize> {
         let owner = self.marks.get_by(ticket)?.value().0.clone();
         self.copies
@@ -593,7 +532,6 @@ impl LibraryKept {
             .position(|undo| KeptOwner::copy(undo) == owner)
     }
 
-    /// The ticket of the result of `kind`, for the tests of a press by ticket.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn ticket_of(&self, kind: KeptKind) -> Option<Ticket> {
         self.marks
@@ -602,7 +540,6 @@ impl LibraryKept {
             .map(|shown| shown.ticket_for_caller_test())
     }
 
-    /// The ticket of one copy's result, for the tests of a press by ticket.
     #[cfg(test)]
     pub(super) fn copy_ticket_for_test(&self, undo: &DependencyUndo) -> Option<Ticket> {
         self.marks
@@ -610,7 +547,6 @@ impl LibraryKept {
             .map(|shown| shown.ticket_for_caller_test())
     }
 
-    /// The order each mark's act issued, newest first, for the tests of the footer order.
     #[cfg(test)]
     pub(super) fn kinds_newest_first(&self) -> Vec<KeptKind> {
         self.marks
@@ -619,7 +555,6 @@ impl LibraryKept {
             .collect()
     }
 
-    /// The order the mark of `kind` holds, for the tests of `set` and replacement.
     #[cfg(test)]
     pub(super) fn order_of(&self, kind: KeptKind) -> Option<design::ResultOrder> {
         self.marks
@@ -628,7 +563,6 @@ impl LibraryKept {
             .map(|shown| shown.order_for_caller_test())
     }
 
-    /// How many marks the store holds, for the tests that no mark outlives its data.
     #[cfg(feature = "test-support")]
     pub(super) fn marks(&self) -> usize {
         self.marks.newest_first(&()).count() + self.separations.newest_first(&()).count()
