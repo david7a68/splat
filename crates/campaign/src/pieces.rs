@@ -1,17 +1,9 @@
-//! A text that holds many items, as pieces: the words before the first item, then each item and
-//! the words after it.
-//!
-//! An edit gives one item a new piece, and a removal hides an item where it was. No piece is
-//! changed in place, so an Undo only keeps the old piece and puts it back. Because an item is
-//! found by its id and not by its offset, one item's Undo works after later edits of the others.
 use std::{collections::HashMap, sync::Arc};
 
-/// What the text holds many of.
 pub trait Item {
     fn id(&self) -> &str;
 }
 
-/// One item, and the words that spell it in the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece<T> {
     pub item: T,
@@ -24,7 +16,6 @@ impl<T: Item> Item for Piece<T> {
     }
 }
 
-/// The text between two items, with the items removed from there.
 #[derive(Clone, Debug)]
 struct Gap<T> {
     words: String,
@@ -34,19 +25,14 @@ struct Gap<T> {
 #[derive(Clone, Debug)]
 struct Hidden<T> {
     piece: Piece<T>,
-    /// The words after it, which stay in the text.
     after: String,
     line: Line,
 }
 
-/// The blank line that comes back with a hidden item.
 #[derive(Clone, Copy, Debug)]
 enum Line {
     None,
-    /// It took one from the words before it, so its neighbours keep one between them.
     Before,
-    /// It was kept through a new read: the words around it are the file's, and the line that
-    /// parts it from the next item comes only when it does.
     After,
 }
 
@@ -58,7 +44,6 @@ impl<T> Gap<T> {
         }
     }
 
-    /// The words at the end of the gap, where an item that comes next joins it.
     fn before_end(&mut self) -> &mut String {
         match self.hidden.last_mut() {
             Some(last) => &mut last.after,
@@ -75,7 +60,6 @@ impl<T> Gap<T> {
 #[derive(Clone, Debug)]
 pub struct Pieces<T> {
     items: Vec<Piece<T>>,
-    /// The words before the first item, then those after each: always one more than the items.
     gaps: Vec<Gap<T>>,
 }
 
@@ -87,7 +71,6 @@ impl<T: Item + Clone> Pieces<T> {
         }
     }
 
-    /// The next item of a text being read, with the words after it.
     pub fn push(&mut self, piece: Piece<T>, after: impl Into<String>) {
         self.items.push(piece);
         self.gaps.push(Gap::new(after));
@@ -97,7 +80,6 @@ impl<T: Item + Clone> Pieces<T> {
         &self.items
     }
 
-    /// The whole text. `write` spells one item.
     pub fn text(&self, mut write: impl FnMut(&mut String, usize, &Piece<T>)) -> String {
         let mut text = self.gaps[0].text();
         for (at, piece) in self.items.iter().enumerate() {
@@ -107,18 +89,15 @@ impl<T: Item + Clone> Pieces<T> {
         text
     }
 
-    /// Give the item at `at` another piece: an edit, or an Undo that puts the old one back.
     pub fn set(&mut self, at: usize, piece: Piece<T>) {
         self.items[at] = piece;
     }
 
-    /// A new item, with a blank line between it and its neighbour.
     pub fn insert(&mut self, at: usize, piece: Piece<T>) {
         self.items.insert(at, piece);
         self.gaps.insert(at.max(1), Gap::new("\n"));
     }
 
-    /// Take back an item that `insert` added, with its blank line.
     pub fn take_back(&mut self, at: usize) {
         self.items.remove(at);
         let mut after = self.gaps.remove(at + 1);
@@ -133,13 +112,11 @@ impl<T: Item + Clone> Pieces<T> {
         gap.hidden.extend(after.hidden);
     }
 
-    /// Move an item. The words between the items stay where they are.
     pub fn place(&mut self, from: usize, to: usize) {
         let piece = self.items.remove(from);
         self.items.insert(to, piece);
     }
 
-    /// Remove an item from the text, and keep its place for `show`.
     pub fn hide(&mut self, at: usize) {
         let piece = self.items.remove(at);
         let after = self.gaps.remove(at + 1);
@@ -160,7 +137,6 @@ impl<T: Item + Clone> Pieces<T> {
         gap.hidden.extend(after.hidden);
     }
 
-    /// Put a hidden item back where it was: its place among the items.
     pub fn show(&mut self, id: &str) -> Option<usize> {
         let (at, hidden) = self.gaps.iter().enumerate().find_map(|(at, gap)| {
             let hidden = gap.hidden.iter().position(|h| h.piece.item.id() == id)?;
@@ -184,8 +160,6 @@ impl<T: Item + Clone> Pieces<T> {
         Some(at)
     }
 
-    /// This text was read in place of `old`. The items hidden in `old` keep their places. Where
-    /// the words around one changed, it comes after them, and those words stay as they are.
     pub fn keep_hidden(&mut self, old: Self) {
         let places: HashMap<String, usize> = self
             .items

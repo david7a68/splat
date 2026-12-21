@@ -1,12 +1,3 @@
-//! The Timeline page: the whole
-//! campaign in story order, apart from any one session. Its header with the count and the clock,
-//! the file's problems, the Add strip, the filters, the list of events in a virtual list, and the
-//! open event's form beside it (or in its place at a narrow width), with the list's results in
-//! its message footer.
-//!
-//! The state is the page's (`root.app.timeline_page`, `TimelinePage`) and the book's
-//! (`root.app.timeline`); this view calls the same methods (`row_words`, `list_messages`,
-//! `footer_act`, `apply_detail`, `checks::block`, …).
 pub(crate) mod checks;
 pub(crate) mod detail;
 pub(crate) mod list;
@@ -30,61 +21,38 @@ use gpui::{
     ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
 
-/// Two columns from this width of the page; below it the open event takes the list's place.
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
 
-/// This area's GPUI-only state, kept in `root.pages.timeline`.
 #[derive(Default)]
 pub struct State {
-    /// The page was shown in the last poll: coming back reopens it (`TimelinePage::reopen`).
     shown: bool,
-    /// The open form and its row show one receipt for the same event in the same file.
     copied: Option<kit::Copied<timeline::OfEvent>>,
-    /// The list's keys and its virtual scroll (`kit::KeyList`).
     pub(crate) list: crate::gui::kit::KeyList,
-    /// The first complete row supplies any session label above the viewport.
     first_whole: std::rc::Rc<std::cell::Cell<usize>>,
-    /// The list's rows by their events, kept for the list's view (`list::index`).
     pub(crate) index: crate::gui::kit::KeptIndex,
-    /// Event editors shared with the session plan.
     notes: notes::State,
-    /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
-    /// Ctrl+N puts the keyboard on the first Add action without writing an event.
     focus_add: bool,
-    /// The menu takes Escape from a field when the list is out of view.
     menu_focus: Option<gpui::FocusHandle>,
-    /// A jump to checks is useful only when their table is outside the form viewport.
     checks_visible: std::rc::Rc<std::cell::Cell<bool>>,
-    /// The pinned heading takes over when the Title input is clipped.
     title_visible: std::rc::Rc<std::cell::Cell<bool>>,
-    /// Height of the form above and below the note editor, without its editable lines.
     form_room: std::rc::Rc<std::cell::Cell<Pixels>>,
-    /// A one-place move stopped at a hidden row. No change has been made.
     hidden_move: Option<HiddenMove>,
-    /// The previous list and its filters, for keeping the same neighbourhood on a filter change.
     last_list: Option<(
         timeline::page::Filters,
         std::sync::Arc<timeline::page::ListView>,
     )>,
-    /// The open event's column and its title line, as the last frame laid them out: their
-    /// heights, for whether the title line scrolls with the form (`detail::render`).
     pub(crate) detail_room: std::rc::Rc<std::cell::Cell<(Pixels, Pixels)>>,
-    /// The disk conflict's comparison, made again only when the book or the file changes.
     comparison: Option<Comparison>,
-    // A press belongs to a single comparison, including across a page close and reopen.
     comparison_sequence: u64,
 }
 
-/// The message ends when the filters or the events that hid the neighbour change.
 struct HiddenMove {
     id: String,
     revision: crate::design::memo::Revision,
     filters: timeline::page::Filters,
 }
 
-/// The draft beside the file, and what it was made from: the book's revision and the file's
-/// stamp (its length and modified time).
 struct Comparison {
     revision: crate::design::memo::Revision,
     stamp: Option<(u64, std::time::SystemTime)>,
@@ -108,8 +76,6 @@ enum Repair {
 }
 
 impl Comparison {
-    /// A write or reload retires the comparison, even if a refused write
-    /// leaves the same length and modification time on disk.
     fn resolve(mut self, choice: Repair, book: &mut timeline::Book) -> Option<Self> {
         if self.revision != book.revision() || !book.conflict() {
             return None;
@@ -176,14 +142,12 @@ fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Splat
     }
 }
 
-/// Keep what this frame measured. A change draws one more frame with it.
 fn keep_measured<T: Copy + PartialEq>(kept: &std::cell::Cell<T>, now: T, window: &mut Window) {
     if kept.replace(now) != now {
         window.refresh();
     }
 }
 
-/// The pinned header takes over for controls that are no longer fully in view.
 fn watch_visibility(visible: std::rc::Rc<std::cell::Cell<bool>>) -> impl IntoElement {
     kit::on_prepaint(move |bounds, window, _| {
         let shown =
@@ -214,7 +178,6 @@ pub(super) fn copy_done(kind: Kind) -> &'static str {
     }
 }
 
-/// A Lookup result can outlive a Timeline edit. Resolve its link and day at the press.
 pub(super) fn copy_event(
     root: &mut SplatRoot,
     owner: &timeline::OfEvent,
@@ -263,13 +226,11 @@ pub(super) fn copied(root: &SplatRoot, id: &str) -> bool {
         .is_some_and(|event| event.id == id && event.file == root.app.timeline.file())
 }
 
-/// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): save the Timeline now.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     crate::timeline::checks::settle_length(&mut root.app.timeline, None);
     root.app.timeline.save();
 }
 
-/// Once per frame, before anything draws: what the app gives the page before it draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let on_page = root.app.page == Page::Timeline;
     let came_back = on_page && !root.pages.timeline.shown;
@@ -284,8 +245,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
-    // Routing can reveal an event before Timeline's first draw in this campaign.
-    // Retire the old selection and list together, even while another page is open.
     if root.app.timeline_page.follow_campaign(campaign) {
         root.pages.timeline.list.reset();
         root.pages.timeline.last_list = None;
@@ -304,8 +263,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         .set_saved_runs(encounters.saved_runs_revision(), || encounters.saved_runs());
     app.timeline_page.dated = app.sessions.current_dated();
     app.timeline_page.tables = app.lookup.index().map(|index| index.loot_sources());
-    // Row 123: what a check result can offer to its session's plan, copied once for each read
-    // of the campaign's encounters.
     let revision = app.encounters.plan_revision();
     if app.timeline_page.plan_names.revision != revision {
         app.timeline_page
@@ -315,7 +272,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     app.timeline_page.modal = modal;
 }
 
-/// The open event's column beside the list (`design::side_panel_width`).
 fn detail_width(page: Pixels) -> Pixels {
     if page >= LIST_MEASURE + S + detail::SIDE_NOTES + L + HAIRLINE_WIDTH {
         (page - LIST_MEASURE - S).min(PANEL_MAX_WIDTH + LIST_MEASURE)
@@ -324,10 +280,6 @@ fn detail_width(page: Pixels) -> Pixels {
     }
 }
 
-/// The open event's column (`Column::panel("timeline_detail_panel", …)`): its natural width the
-/// page's share, with room for a separate editor on wide displays. The DM drags its
-/// edge; the width is kept with the other columns' (`kit::edge`), here and after a restart, and
-/// Home on its splitter gives the natural width back.
 fn detail_column(page: Pixels) -> kit::EdgeColumn {
     kit::EdgeColumn::new(
         kit::edge::TIMELINE,
@@ -337,13 +289,11 @@ fn detail_column(page: Pixels) -> kit::EdgeColumn {
     )
 }
 
-/// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // The Add strip sits above the panes, beside Lookup.
     kit::layer::scroll_room(page(root, window, cx), px(0.)).into_any_element()
 }
 
@@ -355,8 +305,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     {
         let app = &mut root.app;
         let page = &mut app.timeline_page;
-        // A filter by a session with no note (deleted, or gone in a sync) shows every session:
-        // the filter and its control read this one value, so they never disagree.
         if page
             .list_filters()
             .session
@@ -367,7 +315,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         {
             page.edit_filters(|filters| filters.session = None);
         }
-        // A pending reveal is its event's: a changed selection drops it before any draw.
         if page
             .reveal_detail
             .as_ref()
@@ -375,7 +322,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         {
             page.reveal_detail = None;
         }
-        // The pickers' sessions and events, made again only where what they list changed.
         let sessions = &app.sessions;
         app.timeline_page.follow_choices(
             sessions.notes_revision(),
@@ -398,12 +344,10 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .into_iter()
             .collect(),
     );
-    // The kinds' tabs head the page (`kit::tabs::scope`).
     let mut page = kit::tabs::scope_with(div(), "Timeline", "timeline-filter")
         .flex()
         .flex_col()
         .size_full()
-        // A field can use Escape first, for example to clear a search.
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
             let ctrl = key.modifiers.secondary(cx);
@@ -420,7 +364,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             }
         }))
         .child(header);
-    // The buttons and the two columns must use the same read of the file.
     let compared = (root.app.timeline.conflict() && root.app.timeline.unreadable().is_none())
         .then(|| comparison(root));
     if let Some(problem) = problems(root, cx) {
@@ -505,7 +448,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .density(Density::Read)
             .on_click(cx.listener(|root, _, window, cx| close_details(root, window, cx)));
         let form = detail::render(root, id, page_width, window, cx);
-        // Narrow, the open event's pane holds the list's footer: one scope.
         let scope = detail_scope();
         let (list, mut footer) = footers(root, Some(id), page_width, window, cx);
         footer.extend(notes::footer(root, id, window, cx));
@@ -515,7 +457,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(pane("timeline-detail-pane", &scope, form, None, footer))
             .into_any_element();
     }
-    // Wider rows have a separate column for the first line of the note.
     let measure =
         (page_width - S - detail_width(page_width)).clamp(LIST_MEASURE, LIST_MEASURE * 2.);
     let content = page_width.min(measure + S + detail_width(page_width));
@@ -540,8 +481,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(div().flex_1().min_h_0().max_w(measure).child(list))
             .into_any_element();
     };
-    // The two columns share the list's measure and the detail's natural width. Dragging
-    // the detail wider takes room from the list.
     let form = detail::render(root, &id, form_width, window, cx);
     event_footer.extend(notes::footer(root, &id, window, cx));
     let detail = kit::v_flex()
@@ -567,22 +506,18 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     .into_any_element()
 }
 
-/// The scope of the page's notices above the panes: they have no Undo, and no surface.
 fn notices_scope() -> kit::UndoScope {
     kit::UndoScope::new("timeline-notices")
 }
 
-/// The Undo scope of the event list (`kit::undo_key`).
 fn list_scope() -> kit::UndoScope {
     kit::UndoScope::new("timeline-list")
 }
 
-/// The Undo scope of the open event's column (`kit::undo_key`).
 pub(super) fn detail_scope() -> kit::UndoScope {
     kit::UndoScope::new("timeline-detail")
 }
 
-/// A column with its body and its message footer under it, the surface of `scope`.
 fn pane(
     id: &'static str,
     scope: &kit::UndoScope,
@@ -607,8 +542,6 @@ fn pane(
         .children(kit::panes::message_footer(id, footer))
 }
 
-/// Put results in the same keyboard scope as the controls that produced them.
-/// A deletion stays with the list, even if another event is open.
 fn footers(
     root: &mut SplatRoot,
     open: Option<&str>,
@@ -711,8 +644,6 @@ fn footers(
         older,
         handle(),
     ));
-    // A field owns Ctrl+Z until the mouse goes down on Undo. Reserve
-    // the key's width so the button cannot wrap away before mouse up.
     let event = kit::messages::panel_lines(
         detail,
         &detail_scope(),
@@ -724,9 +655,6 @@ fn footers(
     (main, event)
 }
 
-/// What stops the timeline from saving (`timeline::page::problems`): a file that cannot be read
-/// (`Try again`, and for a gone file `Save this timeline there again`), or a file that
-/// changed under the draft (keep the file or confirm replacing the compared version).
 fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let book = &root.app.timeline;
     let comparison = root.pages.timeline.comparison.as_ref();
@@ -812,7 +740,6 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
     )
 }
 
-/// `Timeline.md` cannot be read: the book's words.
 struct Unread(String);
 
 impl crate::design::outcome::Fault for Unread {
@@ -824,7 +751,6 @@ impl crate::design::outcome::Fault for Unread {
     }
 }
 
-/// `Timeline.md` changed on disk under the DM's unsaved edit.
 struct Changed(bool);
 
 impl crate::design::outcome::Fault for Changed {
@@ -842,9 +768,6 @@ impl crate::design::outcome::Fault for Changed {
     }
 }
 
-/// The draft and the file side by side while the file changed under the draft
-/// (`design::draft_comparison_styled`): aligned line by line, each difference marked, in the
-/// source's monospace. The file is read again only when the book or the file's stamp changes.
 fn comparison(root: &mut SplatRoot) -> AnyElement {
     let book = &root.app.timeline;
     let revision = book.revision();
@@ -888,13 +811,11 @@ fn comparison(root: &mut SplatRoot) -> AnyElement {
     }
 }
 
-/// A new event needs a kind. The first button is always visible.
 pub(super) fn new_item(root: &mut SplatRoot) {
     let book = &root.app.timeline;
     root.pages.timeline.focus_add = !book.conflict() && book.unreadable().is_none();
 }
 
-/// Add an event of `kind` to the session new events go to, and open it.
 fn add_kind(root: &mut SplatRoot, kind: Kind) {
     let current = root.app.sessions.timeline_destination();
     let id = root.app.timeline.add(kind, current);
@@ -908,7 +829,6 @@ const RECORD_FIGHT: &str = "Record fight";
 const FIGHT_HELP: &str = "Saves an event. Plan fights in Session.";
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
-/// Where the next manual entry goes. This belongs to Add even when the detail replaces the list.
 fn destination(
     root: &mut SplatRoot,
     back: Option<String>,
@@ -969,8 +889,6 @@ fn destination(
         .into_any_element()
 }
 
-/// The first entry can precede the clock. Keep every kind available without
-/// showing the populated list's whole strip in the empty state.
 fn add_controls(
     root: &mut SplatRoot,
     empty: bool,
@@ -1051,8 +969,6 @@ fn add_controls(
                 .child(destination(root, back, cx)),
         );
     }
-    // On the list, Day and Long rest stay on the line. Use any remaining
-    // room before sharing `More actions for adding events`.
     let buttons = ADD_KINDS.map(|kind| {
         let button = kit::Button::quiet(id(kind), label(kind))
             .icon(icons::ADD)
@@ -1107,8 +1023,6 @@ fn add_controls(
             .1
             .width(window)
             + XS;
-        // Keep a prefix of the priority order. Otherwise a shorter button (Fight)
-        // can appear when the window shrinks and disappear again as it grows.
         if !fits && !matches!(kind, Kind::Day | Kind::LongRest) && width > remaining {
             break;
         }
@@ -1150,7 +1064,6 @@ fn add_controls(
         .child(strip)
 }
 
-/// Keep the two list filters together when they wrap below the kinds.
 fn filters(
     root: &mut SplatRoot,
     page_width: Pixels,
@@ -1181,7 +1094,6 @@ fn filters(
         .name("Search the timeline")
         .width(search_width)
         .on_change(cx.listener(|root, words: &str, _, cx| {
-            // A filter or a search changes the list, not the open event.
             root.app
                 .timeline_page
                 .edit_filters(|filters| filters.search = words.to_owned());

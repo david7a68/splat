@@ -1,5 +1,3 @@
-//! One open event's note editor, shared by Timeline and the session plan.
-//! The book saves the words. Keep closed editors only while they have results.
 use crate::design::memo::Revision;
 use crate::design::text_draft::DraftId;
 use crate::gui::{SplatRoot, kit, links};
@@ -14,7 +12,6 @@ use std::collections::HashMap;
 pub(super) struct State {
     open: Option<(OfEvent, Draft)>,
     kept: HashMap<OfEvent, Draft>,
-    /// The room the open event had above its results in the last layout.
     room: Option<Pixels>,
 }
 
@@ -43,8 +40,6 @@ impl Draft {
     }
 }
 
-/// An event may have changed in the book since the last frame, or on disk since the last
-/// poll. The link is only safe to take back if the editor, its draft and the event agree.
 pub(crate) fn check_host(
     root: &SplatRoot,
     id: &str,
@@ -76,7 +71,6 @@ pub(crate) fn check_host(
     Ok(())
 }
 
-/// Follow a reload before handling a key. A late callback cannot write into another event.
 fn change<T>(
     root: &WeakEntity<SplatRoot>,
     owner: DraftId,
@@ -142,7 +136,6 @@ pub(crate) fn field(
         });
         (owner, draft)
     });
-    // Start the other view at rest unless the editor itself owns an Undo or message.
     if draft.view != key {
         if !draft.handle.has_results(window, cx) {
             draft.handle = kit::NoteHandle::new("", window, cx);
@@ -197,8 +190,6 @@ pub(crate) fn field(
         editor = editor.file(path);
     }
     let field = kit::field("Notes", None, None, editor);
-    // A new result or an expanded list of earlier additions can cover the
-    // editor. Scroll the form once so the DM can see the link and its Undo.
     if show || (less_room && handle.has_results(window, cx)) {
         field.child(kit::reveal::reveal(kit::reveal::Align::Least))
     } else {
@@ -206,7 +197,6 @@ pub(crate) fn field(
     }
 }
 
-/// The event's own editor supplies the footer, including results created on the plan.
 pub(super) fn footer(
     root: &SplatRoot,
     id: &str,

@@ -1,8 +1,3 @@
-//! What the Timeline's pickers offer: the sessions (Session of this event, Show one session,
-//! Session for new events) and the events (Place after). Each is a [`ChoiceList`], made once
-//! for each change of what it lists (`TimelinePage::follow_choices`), never at a frame or a
-//! key. A word edit changes only that event's entry (`set_words`). A search
-//! reads the list's name index, and a picker asks for the rows in view only.
 use super::{Book, Event, Kind};
 pub use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found};
 #[cfg(any(test, feature = "test-support"))]
@@ -12,11 +7,9 @@ use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many event labels the lists made: a test counts the work, not the time.
     pub static LABELS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The session filter can also select events without a session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Session {
     Named(Uuid),
@@ -36,9 +29,6 @@ impl Session {
     }
 }
 
-/// The sessions, for the Timeline's session pickers: each listed note's id, label and file,
-/// its path from the session folder whole (`North/Arrival.md`), so two of one label in two
-/// folders show two details.
 pub fn sessions<'a>(
     notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>,
 ) -> ChoiceList<Session> {
@@ -56,7 +46,6 @@ pub fn sessions<'a>(
     })))
 }
 
-/// The events for Place after, in story order. Each day comes from the book's clock.
 pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String> {
     ChoiceList::new(
         book.events()
@@ -66,7 +55,6 @@ pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String>
     )
 }
 
-/// Event `event`'s words in Place after: its label, its day and its session's short label.
 pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> String {
     #[cfg(any(test, feature = "test-support"))]
     LABELS_MADE.with(|count| count.set(count.get() + 1));
@@ -92,8 +80,6 @@ mod tests {
 
     #[test]
     fn two_sessions_of_one_label_show_their_paths() {
-        // Two sessions of one number and title in two folders show their paths from the
-        // session folder, not one file name twice.
         let (north, south) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let sessions = sessions([
             (

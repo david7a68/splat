@@ -1,12 +1,3 @@
-//! A journey's encounter checks in the open event's form: `Encounter checks` over the table menu and its dice words, the result of the last
-//! act with its Undo, one line for each check (`Roll`, a typed roll, or its result with its plan
-//! offers and `Clear`), `Roll all`, and the results that are no longer on a line. The rows come
-//! from `checks::block`.
-//!
-//! Two places draw the block (`Host`): the
-//! Timeline's open event, whose presses go through `TimelinePage::apply_detail`, and an open
-//! Travel row of the session plan, whose presses go through the plan's `travel_act`. Each keeps
-//! its own typed rolls and fault. Both read the same result from the book.
 use super::detail::apply;
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -18,13 +9,9 @@ use gpui::{
     prelude::*, px,
 };
 
-/// Where the block is drawn: whose typed rolls and fault it shows, and where its
-/// presses go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Host {
-    /// The Timeline's open event (`TimelinePage::apply_detail`).
     Timeline,
-    /// An open Travel row of the session plan (`Sessions::travel_act`).
     Plan,
 }
 
@@ -36,7 +23,6 @@ fn part(host: Host, id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("{place}-checks-{id}-{name}").into())
 }
 
-/// The block's typed rolls and its last fault.
 fn state(root: &mut SplatRoot, host: Host) -> &mut logic::State {
     match host {
         Host::Timeline => &mut root.app.timeline_page.checks,
@@ -44,7 +30,6 @@ fn state(root: &mut SplatRoot, host: Host) -> &mut logic::State {
     }
 }
 
-/// Do a checks act on the journey `id`.
 fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act, cx: &mut Context<SplatRoot>) {
     match host {
         Host::Timeline => {
@@ -61,7 +46,6 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act, cx: &mut Context<Sp
     }
 }
 
-/// The first step is in World, even when a journey is open in Session.
 pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
     let book = &root.app.timeline;
     let event = &book.events()[book.position(id)?];
@@ -83,8 +67,6 @@ pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
     ))
 }
 
-/// The same ticketed message under the table on either page. When the DM
-/// turns checks off, their Undo stays where the table was.
 pub(crate) fn result_message(
     root: &SplatRoot,
     host: Host,
@@ -109,7 +91,6 @@ pub(crate) fn result_message(
     let action = kit::Undo::new(scope, order, button, press).blocked(locked);
     Some(
         div()
-            // A wrapped Undo hangs its icon to the left of the message text.
             .pl(XS)
             .py(XS)
             .child(message.action(action))
@@ -117,8 +98,6 @@ pub(crate) fn result_message(
     )
 }
 
-/// The block of the journey `id` on the Timeline, at `index` in the book, with `length` as the
-/// DM typed it.
 pub(crate) fn render(
     root: &mut SplatRoot,
     id: &str,
@@ -146,15 +125,11 @@ pub(crate) fn render(
     )
 }
 
-/// The tables a journey can roll on, and what a result's names are to the journey's plan.
 pub(crate) type Sources<'a> = (
     &'a [crate::roll_table::Table],
     &'a dyn Fn(&str) -> Option<bool>,
 );
 
-/// The block of the journey `id` in `host`: at `index` in the book, with its length as the DM
-/// typed it and its start on the clock, the tables it can roll on and what a result's names
-/// are to the journey's plan.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_in(
     root: &mut SplatRoot,
@@ -178,7 +153,6 @@ pub(crate) fn render_in(
         return div().into_any_element();
     };
     state(root, host).follow(OnTable::of(&event));
-    // Only this journey may take its menu jump or a roll's request to show its result.
     let reveal = match host {
         Host::Timeline => {
             let page = &mut root.app.timeline_page;
@@ -198,11 +172,8 @@ pub(crate) fn render_in(
     };
     let (word, dice) = logic::table_words(&view);
     let block = logic::block(&view);
-    // The block is its own Undo scope: Ctrl+Z with the keyboard in it presses its result's Undo.
     let scope = kit::UndoScope::new(part(host, id, "block"));
-    // The table trigger starts the line in either host's scroll view.
     let mut column = scope.column().pb(L).gap(XS);
-    // The label, then the table menu and the dice words.
     let trigger = kit::Button::quiet(part(host, id, "table-button"), word).density(Density::Read);
     let trigger = trigger.icon_after(icons::DOWN).fit();
     let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
@@ -265,7 +236,6 @@ pub(crate) fn render_in(
     if !logic::shown(&event) {
         return column.children(result).into_any_element();
     }
-    // The label column: as wide as the widest name, and `S`.
     let names = block
         .rows
         .iter()
@@ -301,8 +271,6 @@ pub(crate) fn render_in(
         let line = line(root, label, *check, Some(*at), cx);
         let align = (reveal == Some(DetailReveal::Result(*at)) || check.is_some_and(saved))
             .then_some(kit::reveal::Align::Least);
-        // When Undo immediately follows the rolled day, reveal the two together.
-        // Ctrl+Z otherwise has to scroll the unseen button into view before it acts.
         let line = if align.is_some()
             && block.rows.last().is_some_and(|last| last.2 == *at)
             && block.waiting.len() <= 1
@@ -381,7 +349,6 @@ pub(crate) fn render_in(
     column.children(result).into_any_element()
 }
 
-/// One line: its name, then its result, or `Roll` and a field for a player's own roll.
 #[allow(clippy::too_many_arguments)]
 fn check_line(
     root: &mut SplatRoot,
@@ -451,8 +418,6 @@ fn check_line(
     }
 }
 
-/// A result: its words, an offer for each encounter or group it links (or `In the plan`), and
-/// `Clear` at the line's end.
 fn result(
     root: &SplatRoot,
     host: Host,

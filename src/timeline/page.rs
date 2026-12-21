@@ -1,5 +1,4 @@
-//! The Timeline page: the whole campaign in story order, apart from any one session.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+#![allow(deprecated)]
 use super::{Book, Event, EventDisplay, Kind, checks, clock_words};
 use crate::design::{
     self, Status, colors, icons,
@@ -21,7 +20,6 @@ pub enum Filter {
     Events,
 }
 
-/// The filter tabs, in their order, with their words.
 pub const FILTERS: [(Filter, &str); 6] = [
     (Filter::All, "All"),
     (Filter::Days, "Days"),
@@ -44,12 +42,6 @@ impl Filter {
     }
 }
 
-/// What the list and the header show, worked out from the events, the file's bytes and the
-/// filters: the days the file wrote with another number, each event's day, the rows that pass
-/// the filters, each road fight's day on its journey (round 27 FE10), and the clock now. The
-/// book's part (`BookView`) is made once per change of the book's shape; the rows once per
-/// change of it or of the filters, and a word edit of one event re-tests that event alone
-/// (`TimelinePage::view`).
 #[derive(Clone)]
 pub struct ListView {
     pub flagged: std::sync::Arc<std::collections::HashMap<String, u64>>,
@@ -58,10 +50,6 @@ pub struct ListView {
     pub now: Option<u64>,
 }
 
-/// What the list reads from the book alone, made once per change of its shape
-/// (`Book::shape_revision`): each event's day, the days written with another number, the road
-/// fights' days, and the clock now. A word edit changes only a journey's fights' road days
-/// (`WordEdit::road`), which follow by those fights alone (`follow_road`).
 pub struct BookView {
     flagged: std::sync::Arc<std::collections::HashMap<String, u64>>,
     days: std::sync::Arc<Vec<u64>>,
@@ -69,8 +57,6 @@ pub struct BookView {
     now: Option<u64>,
 }
 
-/// The book's part of the list as `TimelinePage::view` keeps it: by the book's shape, and the
-/// book's revision it was brought up to.
 pub struct KeptBook {
     shape: design::memo::Revision,
     seen: design::memo::Revision,
@@ -89,7 +75,6 @@ impl BookView {
         }
     }
 
-    /// The journey at `journey` has a new title: its fights' road days name it.
     fn follow_road(&mut self, book: &Book, journey: usize) {
         let (events, shape) = (book.events(), book.shape());
         for &fight in shape.fights_in(&events[journey].id) {
@@ -107,18 +92,14 @@ impl BookView {
     }
 }
 
-/// Timeline search updates the indexed rows whose lower-case fields changed.
 pub struct EventWords {
-    /// The book's revision the kept texts were last compared at.
     seen: design::memo::Revision,
-    /// Each event's searched texts, in lower case, as they are now.
     texts: Vec<[Box<str>; 7]>,
     words: splat_content::matching::LiteralIndex,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times this thread made the events' word index.
     static WORDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -145,9 +126,6 @@ impl EventWords {
         }
     }
 
-    /// Bring the words up to the book: compare the events with word edits since the last
-    /// compare (`Book::word_edits_since`), or every event after any other change, and make the
-    /// index again only when it must.
     fn follow(kept: &mut Option<Self>, book: &Book, days: &[u64]) {
         let words = match kept {
             Some(words) if words.texts.len() == book.events().len() => words,
@@ -183,7 +161,6 @@ impl EventWords {
     }
 }
 
-/// The tab, search and session are one value for matching, history and scroll position.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Filters {
     pub kind: Filter,
@@ -193,25 +170,18 @@ pub struct Filters {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times this thread worked out a list view: the test counts the work itself.
     static VIEWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many rows a word edit's list change copied (`ListView::follow`).
     pub static ROWS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The list view as `TimelinePage::view` keeps it.
 pub struct KeptView {
     shape: design::memo::Revision,
     filters: design::memo::Revision,
-    /// The book's revision the rows were brought up to.
     seen: design::memo::Revision,
     view: std::sync::Arc<ListView>,
-    /// Only rows brought into view. A word edit removes just its own passage.
     passages: std::collections::HashMap<usize, Option<(DetailReveal, String)>>,
 }
 
-/// A session label belongs to a run of consecutive rows in this filtered view.
-/// A fight played in more than one session always carries its own explanation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionGroup {
     First,
@@ -247,10 +217,6 @@ impl ListView {
         }
     }
 
-    /// The event at `at` had a word edit: only its own row can come or go, and only while a
-    /// search reads its words. One test of that event. When its row stays as it was, the view
-    /// stays the same value (the keyboard's row index keeps it, `kit::KeptIndex`); only a row
-    /// that comes or goes copies the rows once.
     fn follow(
         view: &mut std::sync::Arc<Self>,
         book: &Book,
@@ -290,8 +256,6 @@ impl ListView {
         #[cfg(any(test, feature = "test-support"))]
         VIEWS_MADE.with(|made| made.set(made.get() + 1));
         let words = search.trim().to_lowercase();
-        // With words, only the events they can match; with none, every event the filters let
-        // through, which is the list.
         let candidates = match event_words {
             Some(event_words) if !words.is_empty() => event_words.words.holding_phrase(&words),
             _ => (0..book.events().len()).collect(),
@@ -317,7 +281,6 @@ impl ListView {
     }
 }
 
-/// An event's texts that a search reads.
 fn searched_texts(event: &Event, day: u64) -> [std::borrow::Cow<'_, str>; 7] {
     [
         event.label(day).into(),
@@ -340,7 +303,6 @@ fn searched_texts(event: &Event, day: u64) -> [std::borrow::Cow<'_, str>; 7] {
     ]
 }
 
-/// Does this event pass the filters?
 fn matches(
     filter: Filter,
     search: &str,
@@ -373,12 +335,9 @@ fn matches(
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Events tested against the filters on this thread: a search tests only those its words
-    /// can match.
     static EVENTS_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The same indexed plan targets as Sessions, and the runs that connect events to them.
 #[derive(Default)]
 pub struct PlanNames {
     pub revision: Option<Uuid>,
@@ -402,15 +361,12 @@ impl PlanNames {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times the plan's names were copied from the encounters (row 123, point 4).
     pub static PLAN_NAMES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times a plan line's result was checked against its note's words.
     pub static PLAN_LINE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub use super::{SessionLink, choices::Session};
 
-/// One destination for the next draw of the open event.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailReveal {
     Length,
@@ -420,8 +376,6 @@ pub enum DetailReveal {
     SavedCheck(usize),
 }
 
-/// The order of the sections in Lookup also maps an exact reader position
-/// back to its field. Check indices include results outside a shortened trip.
 fn passages(event: &Event) -> impl Iterator<Item = (DetailReveal, &str)> {
     std::iter::once((DetailReveal::Notes(0), event.notes.as_str())).chain(
         event
@@ -474,74 +428,40 @@ pub(crate) fn written_text(
 
 #[derive(Default)]
 pub struct TimelinePage {
-    /// The filters, with a revision.
     filters: design::memo::Revised<Filters>,
-    /// The list view, by the book's shape and the filters' revision (`ListView`), and the
-    /// book's revision it was brought up to.
     pub view: Option<KeptView>,
-    /// The book's part of the list view, by the book's shape (`KeptBook`).
     pub book_view: Option<KeptBook>,
-    /// The events' words for Search, made when Search first has words (`EventWords`).
     pub event_words: Option<EventWords>,
     pub selected: Option<String>,
-    /// A visible event stays in its old search until the selection or filters change.
     held: Option<String>,
-    /// Filters relaxed by the most recent Add or event link.
     previous_filters: Option<Filters>,
     pub removals: design::results::FooterIndex<std::path::PathBuf>,
     pub focus_title: bool,
-    /// A modal is open over the app (the app's one test, `modal_open`): Ctrl+S waits for it.
     pub modal: bool,
-    /// The open event's form opens at its top in the next draw: another event, a link, the page
-    /// opened again. Never a filter or a search, which change only the list.
     pub reset_detail: bool,
     pub scroll_to: Option<usize>,
-    /// The footer line of the book's newest Add result (`Book::results.acts`, owned by its
-    /// event), kept as data across frames (ruling L9): made again only when the store, the book
-    /// or the saved-run facts changed.
     pub added_view: design::results::Retained<super::OfEvent, ListAct, AddedInputs>,
-    /// The list opens where the story is now, at its end.
     pub opened: bool,
-    /// One column: the detail hides the list, so the open event's results end its form.
     pub narrow: bool,
-    /// The DM followed an open fight's status back to the run.
     pub wants_back_to_run: bool,
-    /// Filters and the selection belong to one campaign.
     campaign: Option<Uuid>,
-    /// The DM asked to open this session's page.
     pub open_session: Option<Uuid>,
-    /// The session new events go to looks like an old one, in words.
     pub dated: Option<String>,
-    /// The DM is playing that session after all.
     pub play_current: bool,
-    /// The last Where suggestions, by the content snapshot and the words in the field.
     pub place_help: Option<(u64, String, PlaceHelp)>,
-    /// The DM asked to read this location.
     pub open_place: Option<Uuid>,
-    /// The campaign's marked tables, for a journey's encounter checks.
     pub tables: Option<std::sync::Arc<splat_campaign::loot::Sources>>,
-    /// Row 123: the campaign's fights and groups by name, for a check result's plan offer.
     pub plan_names: PlanNames,
-    /// Show a search match or a check on the next draw of this event.
     pub reveal_detail: Option<(String, DetailReveal)>,
-    /// What the DM typed in a journey's checks. The book owns the result.
     pub checks: checks::State,
-    /// The sessions the session pickers offer, for the listing they were made from
-    /// (`Sessions::notes_revision`): `follow_choices`.
     pub session_choices: super::choices::ChoiceList<Session>,
     pub session_choices_of: Option<u64>,
-    /// The events Place after offers, for the book's revision and the sessions' listing.
     pub event_choices: super::choices::ChoiceList<String>,
     pub event_choices_of: Option<(design::memo::Revision, u64)>,
-    /// Why Place after refused to move an event, and that event: its owner. It ends at the
-    /// event's next Place after or when another event opens (`place_refused`).
     pub place_refused: Option<(String, &'static str)>,
 }
 
 impl TimelinePage {
-    /// Make the pickers' lists again where what they list changed: the sessions when the
-    /// listing moved, the events when the book or the listing moved. Once per change, never
-    /// per frame.
     pub fn follow_choices<'a>(
         &mut self,
         listing: u64,
@@ -556,8 +476,6 @@ impl TimelinePage {
         if self.event_choices_of == Some(of) {
             return;
         }
-        // A word edit keeps the clock and the order. Anything else, including a change
-        // of duration, can change the day of every event after it.
         if let Some((seen, old_listing)) = self.event_choices_of
             && listing == old_listing
             && let Some(edits) = book.word_edits_since(seen)
@@ -579,10 +497,8 @@ impl TimelinePage {
     }
 }
 
-/// The same order as the Kind picker.
 pub const ADD_KINDS: [Kind; 6] = Kind::ALL;
 
-/// What the DM chose in the Timeline list's message footer, done after the footer is drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListAct {
     UndoLinks,
@@ -592,7 +508,6 @@ pub enum ListAct {
     UndoRemove,
     OpenMention(Uuid),
     UndoAdd,
-    /// `Undo move` of a Place after (`Book::undo_placed`).
     UndoPlace,
     UndoPlanLine,
     File(FileAct),
@@ -610,19 +525,12 @@ impl RestRulingAction {
     }
 }
 
-/// The inputs of the Add result's words besides its store: the book's revision (the event's
-/// label, its day, its rest ruling) and the saved-run facts' (which fights keep their HP).
 type AddedInputs = (design::memo::Revision, design::memo::Revision);
 
-/// A fault of the Timeline: a save that failed, a removal that notes still link to, a flag of
-/// the file, or a second timeline file (in the footer). The kind gives the tone.
 enum FileFault {
-    /// Notes still link to the removed event: the DM checks them.
     Linked(Sentence),
     NotSaved(Sentence),
-    /// A line of the file that Splat read its own way (`Line 9: “Day 5” is day 1 in order. …`).
     Flag(Sentence),
-    /// Another timeline file in the Timeline's folder.
     Copy,
 }
 
@@ -643,8 +551,6 @@ impl Fault for FileFault {
     }
 }
 
-/// Words made elsewhere as text: a file's flag, an error of the system, a result's words that
-/// the Timeline builds from the events. The one place this file takes them as a sentence.
 #[allow(
     clippy::disallowed_methods,
     reason = "words of a file, of the system or of the events, as text (design::results::STAGED)"
@@ -653,7 +559,6 @@ pub fn as_sentence(words: &str) -> Sentence {
     Sentence::outside(words).unwrap_or(crate::sentence!("Something changed."))
 }
 
-/// Both pages use the same ruling words, icon and colour.
 pub fn long_rest_status(restores: bool) -> Status<'static> {
     Status {
         icon: if restores {
@@ -674,9 +579,6 @@ pub fn long_rest_status(restores: bool) -> Status<'static> {
     }
 }
 
-/// The ruling's result in a pane's typed footer, while its rest is the one open: a finished
-/// change, so it has the success tone in both directions. It says the ruling now in force, and
-/// what it does to the next fight. Both pages draw it from the book's store.
 pub fn ruling_line<'f, A: 'static>(
     frame: &'f PaneFrame,
     messages: &mut Messages<'f, A>,
@@ -699,7 +601,6 @@ pub fn ruling_line<'f, A: 'static>(
     }));
 }
 
-/// The removal notice: which event went, then how many notes still link to it.
 fn timeline_removal_words(removal: &super::EventAct, mentions: usize) -> String {
     let mut words = super::removed_event_words(removal);
     if mentions > 0 {
@@ -712,7 +613,6 @@ fn timeline_removal_words(removal: &super::EventAct, mentions: usize) -> String 
     words
 }
 
-/// The plan and Timeline show the same deleted event and the same affected notes.
 pub fn removal_line<'f, A: 'static>(
     frame: &'f PaneFrame,
     shown: design::results::Shown<'_, super::EventAct>,
@@ -734,12 +634,8 @@ pub fn removal_line<'f, A: 'static>(
     })
 }
 
-/// What a live party rest does to the next fight.
 pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
 
-/// The result of every Add: the event, then the session it went to when the DM added it inside
-/// one (`Session 1`). A rest that restores HP then says what that does to the next fight, and
-/// which saved fights keep their HP.
 pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<String>>) -> String {
     let to = session.map_or_else(String::new, |session| format!(" to {session}"));
     let mut words = format!("Added “{label}”{to}.");
@@ -752,23 +648,16 @@ pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<St
     words
 }
 
-/// A Timeline flag's words. The file line below the warning holds the path, so the words name
-/// only the line.
 fn flag_words(flag: &splat::content::layout::Flag) -> String {
     flag.message.clone()
 }
 
-/// What the DM chose in a file notice in a pane's footer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileAct {
     UndoReload,
     SaveAgain,
 }
 
-/// The reload result's Undo: `Undo reload Timeline.md`, the file by the name the app gives it
-/// everywhere (`Splat cannot read Timeline.md`), as World's repair form names an unreadable note
-/// (`Undo reload Broken.md`, `Undo discard of Broken.md`); a readable note's Undo names the note
-/// (a session note, a World note: M0438). A book with no file gives `Undo reload` (M0548).
 fn reload_step(book: &Book) -> UndoStep {
     named_step(
         Verb::Reload,
@@ -779,8 +668,6 @@ fn reload_step(book: &Book) -> UndoStep {
     )
 }
 
-/// An Undo that names its object, the one place that falls back to the bare verb when there is
-/// none (a book with no file, an added event no longer in the book).
 fn named_step(verb: Verb, object: Option<String>) -> UndoStep {
     match object.filter(|object| !object.trim().is_empty()) {
         Some(object) => UndoStep::of(verb, object),
@@ -788,11 +675,6 @@ fn named_step(verb: Verb, object: Option<String>) -> UndoStep {
     }
 }
 
-/// The file's notices that block nothing, in a pane's typed footer: the reload result with its
-/// Undo (from the book's store), then the failed save with `Try to save again`, the flags and a
-/// second timeline file. They arrive from outside edits and autosave, so every pane that shows
-/// the Timeline's events (the Timeline page, a session's plan) puts them in its footer. `wrap`
-/// gives the pane's own press for each file act.
 pub fn file_messages<'f, A: 'static>(
     frame: &'f PaneFrame,
     messages: &mut Messages<'f, A>,
@@ -821,10 +703,6 @@ pub fn file_messages<'f, A: 'static>(
             )),
         );
     }
-    // The flags, one warning each, with the file's line (its path, `Edit in Obsidian` and `Show
-    // file`) under the last; then a second timeline file with its own line. They are footer
-    // messages, so they stay in view over long content and move no row (PR 340's rule), in the
-    // footer's height-limited region, which scrolls when they fill it.
     let folder = book.path().and_then(std::path::Path::parent);
     for (at, flag) in book.flags.iter().enumerate() {
         let fault = FaultMessage::new(&FileFault::Flag(as_sentence(&flag_words(flag))));
@@ -849,7 +727,6 @@ pub fn file_messages<'f, A: 'static>(
     }
 }
 
-/// Do what the DM chose in a footer's file notice; an Undo acts on the entry its ticket names.
 pub fn file_act(book: &mut Book, act: FileAct, ticket: Option<design::results::Ticket>) {
     match act {
         FileAct::UndoReload => {
@@ -862,7 +739,6 @@ pub fn file_act(book: &mut Book, act: FileAct, ticket: Option<design::results::T
 }
 
 impl TimelinePage {
-    /// Called before routing links and supplying the active campaign's run and plan.
     pub fn follow_campaign(&mut self, campaign: Uuid) -> bool {
         let changed = self.campaign.is_some_and(|old| old != campaign);
         if changed {
@@ -872,7 +748,6 @@ impl TimelinePage {
         changed
     }
 
-    /// The list preview and the open action use the same match, once per visible row.
     pub fn hit(&mut self, index: usize, event: &Event) -> Option<(DetailReveal, &str)> {
         let search = self.filters.search.trim();
         if search.is_empty() {
@@ -924,13 +799,10 @@ impl TimelinePage {
         self.reveal_detail = target.map(|target| (id.to_owned(), target));
     }
 
-    /// The active filters are read-only. The list and its scroll key use this same value.
     pub fn list_filters(&self) -> &Filters {
         &self.filters
     }
 
-    /// A deliberate edit ends the restore offer, even when the DM chose the
-    /// same value. Only a reveal can create a new offer.
     pub fn edit_filters(&mut self, edit: impl FnOnce(&mut Filters)) {
         let _ = self.change_filters(edit);
         self.previous_filters = None;
@@ -948,8 +820,6 @@ impl TimelinePage {
         true
     }
 
-    /// A new list revision releases the row held for editing. This happens
-    /// at the change, so the view and the scroll key always use the same filters.
     fn change_filters(&mut self, edit: impl FnOnce(&mut Filters)) -> Option<Filters> {
         let revision = self.filters.revision();
         let before = (*self.filters).clone();
@@ -964,7 +834,6 @@ impl TimelinePage {
         Some(before)
     }
 
-    /// Opening a link and adding an event relax only filters that hide the destination.
     fn expose(&mut self, id: &str, book: &Book) {
         self.scroll_to = book.position(id);
         if let Some(at) = self.scroll_to {
@@ -1001,8 +870,6 @@ impl TimelinePage {
         self.select(Some(id.to_owned()));
     }
 
-    /// The saved runs and the revision of their facts, from the campaign's encounters. The runs
-    /// are listed (`runs`) only when the revision moved: a quiet frame copies none (issue #1041).
     pub fn set_saved_runs(
         &mut self,
         revision: design::memo::Revision,
@@ -1014,7 +881,6 @@ impl TimelinePage {
         }
     }
 
-    /// Open `selected`. An Add result stays: it belongs to its event, not to the selection.
     pub fn select(&mut self, selected: Option<String>) {
         if selected != self.selected {
             self.reset_detail = true;
@@ -1023,8 +889,6 @@ impl TimelinePage {
         self.selected = selected;
     }
 
-    /// Why Place after last refused to move event `id`, while it is the event's last Place
-    /// after (`apply_detail`) and the event stays open.
     pub fn place_refused(&self, id: &str) -> Option<&'static str> {
         self.place_refused
             .as_ref()
@@ -1032,11 +896,8 @@ impl TimelinePage {
             .map(|(_, reason)| *reason)
     }
 
-    /// The list view for this frame: worked out again only when the book or the filters
-    /// changed. Each frame needs only the filters' revision.
     pub fn view(&mut self, book: &Book) -> std::sync::Arc<ListView> {
         let (shape, filters) = (book.shape_revision(), self.filters.revision());
-        // The book's part: a new journey title changes its fights' road days only.
         if let Some(kept) = &mut self.book_view
             && kept.shape == shape
             && kept.seen != book.revision()
@@ -1080,8 +941,6 @@ impl TimelinePage {
             }
         }
         let held = held.filter(|_| !released);
-        // Word edits since the rows were made: only those events' rows can change, and only
-        // while a search reads their words.
         if let Some(kept) = &mut self.view
             && kept.shape == shape
             && kept.filters == filters
@@ -1148,7 +1007,6 @@ impl TimelinePage {
         view
     }
 
-    /// The road day of the fight `id` (`Day 2 · Travel`), as of the last `view`.
     pub fn road(&self, id: &str) -> Option<&str> {
         self.book_view
             .as_ref()
@@ -1157,14 +1015,11 @@ impl TimelinePage {
     }
 
     pub fn reopen(&mut self) {
-        // Lookup can request a passage before the first frame back on Timeline.
         self.reveal_detail.take_if(|(_, target)| {
             !matches!(target, DetailReveal::Notes(_) | DetailReveal::SavedCheck(_))
         });
     }
 
-    /// A row's words: its title, its second line with each status part's span and tint, the
-    /// flag of a day heading written out of order, and its accessible name.
     pub fn row_words(
         &self,
         book: &Book,
@@ -1185,14 +1040,12 @@ impl TimelinePage {
             },
             &summary,
         );
-        // Round 27 FE10: a fight on the road says its day of the journey, as its plan row does.
         if let Some(on_road) = on_road {
             if !detail.is_empty() {
                 detail.push_str(" · ");
             }
             detail.push_str(on_road);
         }
-        // A row keeps its date when its neighbours scroll out of view.
         if event.kind != Kind::Day && day > 0 {
             detail = if detail.is_empty() {
                 format!("Day {day}")
@@ -1200,7 +1053,6 @@ impl TimelinePage {
                 format!("Day {day} · {detail}")
             };
         }
-        // The ruling is a status, in its own colour, as on the plan row and in the detail.
         let mut ruling = None;
         if event.kind == Kind::LongRest {
             if !detail.is_empty() {
@@ -1211,7 +1063,6 @@ impl TimelinePage {
             ruling = Some((detail.len(), RowTint::Ruling(counts)));
             detail.push_str(&format!("{} {}", status.icon, status.word));
         }
-        // Round 26 FG4, FD7: a length the clock cannot count is a warning part, in its colour.
         let mut spans = Vec::new();
         let warning = event.time_warning();
         if let Some(warning) = &warning
@@ -1222,7 +1073,6 @@ impl TimelinePage {
         if let Some((start, tint)) = ruling {
             spans.push((start..detail.len(), tint));
         }
-        // A day heading written out of order keeps its Day icon and says what it was written as.
         let flag = written_as.map(|day| format!("Written as Day {day}"));
         let mut name = if detail.is_empty() {
             title.clone()
@@ -1247,7 +1097,6 @@ impl TimelinePage {
         }
     }
 
-    /// The same words on two events have the same answer while the index stands.
     pub fn place_help_of(
         &mut self,
         place: &str,
@@ -1285,13 +1134,10 @@ impl TimelinePage {
         hint
     }
 
-    /// The header's words after `Timeline`: the count of events (and how many show while a filter
-    /// or a search hides some) and the clock, once a day sets it.
     pub fn header_context(&mut self, book: &Book) -> String {
         if book.events().is_empty() {
             return String::new();
         }
-        // The clock shows once a day sets it; before that, there is nothing to name.
         let view = self.view(book);
         let now = view
             .now
@@ -1315,30 +1161,23 @@ impl TimelinePage {
         )
     }
 
-    /// Whether a filter, a search or a session hides some events.
     pub fn filtered(&self) -> bool {
         self.filters.kind != Filter::All
             || !self.filters.search.trim().is_empty()
             || self.filters.session.is_some()
     }
 
-    /// `Show all events`: the filters, the search and the session filter clear.
     pub fn show_all(&mut self) {
         self.edit_filters(|filters| *filters = Filters::default());
     }
 
-    /// An event the DM just added (with the buttons or `Start with day 1`): it opens, its Title
-    /// takes the keyboard, and its result keeps its Undo until the next act on it.
     pub fn record_added(&mut self, id: String, book: &mut Book) {
         self.expose(&id, book);
         self.select(Some(id.clone()));
         self.focus_title = true;
-        // The Timeline page finds its add by its event (`added_shown`), not by a ticket.
         let _ticket = book.record_added(&id);
     }
 
-    /// What the DM chose in the list's message footer, done after the footer is drawn: an Undo
-    /// acts on the entry its ticket names.
     pub fn footer_act(
         &mut self,
         press: design::outcome::Press<ListAct>,
@@ -1390,7 +1229,6 @@ impl TimelinePage {
                 }
             }
             ListAct::UndoPlanLine => {
-                // Row 123: a refused Undo stays on its entry, which both readers show.
                 if let Some(ticket) = press.ticket {
                     notes.undo_plan_line(ticket);
                 }
@@ -1399,7 +1237,6 @@ impl TimelinePage {
         }
     }
 
-    /// The Timeline page's footer messages for this frame (`list_pane`), `width` wide.
     pub fn list_messages<'f>(
         &mut self,
         frame: &'f PaneFrame,
@@ -1410,8 +1247,6 @@ impl TimelinePage {
         offer: Option<&crate::sessions::page::LinkOffer<()>>,
     ) -> Messages<'f, ListAct> {
         let mut messages = Messages::new();
-        // Row 123: the plan line's result, or its refused Undo's answer, from the one store the
-        // Session plan reads too.
         for line in notes.plan_line_lines(
             frame,
             if open.is_some() { event } else { frame },
@@ -1457,8 +1292,6 @@ impl TimelinePage {
                 ListAct::OpenMention,
             ));
         }
-        // Each kept Place after (`Placed`): the book ends one at the next act on its event or a
-        // change of the order. Its Undo names the event, as the plan's moves do.
         for shown in book.placed_shown() {
             messages.kept(shown.outcome(frame, |placed| {
                 Said::new(crate::sentence!("Moved “{}”.", placed.label()))
@@ -1469,9 +1302,6 @@ impl TimelinePage {
                     .into()
             }));
         }
-        // The newest Add result (the book ends one at the next act on its event, or when the
-        // file changes it): its kept line, made again only when the store, the book or the
-        // saved-run facts changed.
         let inputs = (
             book.revision(),
             self.plan_names
@@ -1514,7 +1344,6 @@ impl TimelinePage {
                     let words =
                         added_message(label.as_deref().unwrap_or(""), to.as_deref(), restores);
                     let words = as_sentence(&words);
-                    // The Undo names the added event, as its words do.
                     Said::new(words)
                         .undo(named_step(Verb::Add, label).pressed_as(ListAct::UndoAdd))
                         .into()
@@ -1528,7 +1357,6 @@ impl TimelinePage {
         messages
     }
 
-    /// One press can change the event in exactly one way.
     pub fn apply_detail(
         &mut self,
         book: &mut Book,
@@ -1545,8 +1373,6 @@ impl TimelinePage {
                 let sources = self.tables.clone();
                 let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
                 self.checks.clear_problem();
-                // Row 123: `Plan “<name>”` writes the plan of the journey's session, by the plan's
-                // own act; its result and Undo are in the list's footer.
                 if let checks::Act::Plan(chosen) = &act {
                     if let Err(words) =
                         notes.plan_from_timeline(book, &id, chosen, &self.plan_names)
@@ -1591,7 +1417,6 @@ impl TimelinePage {
                     notes.mentioning(&id).to_vec(),
                     self.selected.as_deref() == Some(&id),
                 );
-                // A row's Delete can remove another event than the open one, which stays open.
                 if self.selected.as_deref() == Some(id.as_str()) {
                     self.select(None);
                 }
@@ -1600,7 +1425,6 @@ impl TimelinePage {
     }
 }
 
-/// A single object action. Field edits go through `Book::replace_text`.
 pub enum DetailAct {
     Remove,
     Place(super::Place),
@@ -1608,7 +1432,6 @@ pub enum DetailAct {
     Ruling(RestRulingAction),
 }
 
-/// Short cause in the form. The file notice carries the explanation and its actions.
 pub fn saving_blocked(book: &Book) -> Option<&'static str> {
     if book.unreadable().is_some() {
         Some("Splat cannot read Timeline.md.")
@@ -1619,8 +1442,6 @@ pub fn saving_blocked(book: &Book) -> Option<&'static str> {
     }
 }
 
-/// The open event's save state's four words, in the room of the widest: Saved, Saving…,
-/// Unsaved and Saving blocked.
 pub fn saving_states() -> [Status<'static>; 4] {
     use crate::design::save_row::SaveWord;
     let c = colors();
@@ -1648,7 +1469,6 @@ pub fn saving_states() -> [Status<'static>; 4] {
     ]
 }
 
-/// Which of `saving_states` the event `id` is in now.
 pub fn saving_now(book: &Book, id: &str) -> usize {
     let unsaved = book.event_unsaved(id);
     if book.length.pending(id) {
@@ -1662,60 +1482,42 @@ pub fn saving_now(book: &Book, id: &str) -> usize {
     }
 }
 
-/// What the typed place of an event could be (`TimelinePage::place_help_of`).
 #[derive(Clone)]
 pub enum PlaceHelp {
     None,
-    /// The one location it names, by its first name: a link reads it.
     Exact(Uuid, String),
-    /// Up to five names that contain it: a link puts one in the field.
     Close(Vec<String>),
 }
 
-/// A grouped row keeps its session in its accessible name.
 #[derive(Clone, Copy)]
 pub enum SessionLabel<'a> {
     Shown(&'a str),
     Grouped(&'a str),
 }
 
-/// A row's words (`TimelinePage::row_words`).
 pub struct RowWords {
     pub title: String,
-    /// The second line; empty when the row has none.
     pub detail: String,
-    /// Byte ranges of `detail` with their own tint, in order.
     pub spans: Vec<(std::ops::Range<usize>, RowTint)>,
-    /// `Written as Day 5`, after a day heading written out of order.
     pub flag: Option<String>,
-    /// The row's accessible name: its title and its second line.
     pub name: String,
-    /// The run of this fight is open: its result is a link back to the run.
     pub open: bool,
-    /// The played fight's result and last round (the open run's link words).
     pub summary: String,
-    /// The length cannot be counted: the row's hover says how to write it.
     pub warning: bool,
 }
 
-/// A status part's tint on a row's second line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowTint {
-    /// A length the clock cannot count.
     Warning,
-    /// A long rest's ruling: everyone at full, or not.
     Ruling(bool),
 }
 
 impl RowTint {}
 
-/// The session's number alone. The row's own title is the event's.
 pub fn short_session(label: &str) -> &str {
     label.split(':').next().unwrap_or(label)
 }
 
-/// The kind's word before the open event's title, after its icon: none for a day or an untitled
-/// event, whose label already says its kind, so the header says the kind once.
 pub fn header_kind(event: &Event) -> &'static str {
     if event.kind == Kind::Day || event.own_title().is_none() {
         ""
@@ -1772,7 +1574,6 @@ mod tests {
             fight,
             0
         ));
-        // Only the filtered predecessor matters, including when it is off screen.
         let mut page = TimelinePage::default();
         book.events_mut().extend([
             Event::new("day".into(), Kind::Day, first),
@@ -1831,8 +1632,6 @@ mod tests {
         );
         event.title = "Rest at the mill".into();
         assert!(header_kind(&event).contains("Long rest"));
-        // Round 28 FL8, FN3, FH7: the plan gives a new event its kind as its title. The header,
-        // the label and the row's second line then say the kind once.
         for (kind, word) in [(Kind::Travel, "Travel"), (Kind::Day, "Day")] {
             let mut book = Book::default();
             book.add(kind, None);
@@ -1873,7 +1672,6 @@ mod tests {
             removed_words(&book, 0),
             "Deleted “Bridge Ambush” (Round 2)."
         );
-        // The notes that still link to it stay last.
         assert_eq!(
             removed_words(&book, 2),
             "Deleted “Bridge Ambush” (Round 2). 2 session notes still link to it."
@@ -1882,7 +1680,6 @@ mod tests {
             removed_words(&book, 1),
             "Deleted “Bridge Ambush” (Round 2). 1 session note still links to it."
         );
-        // The result's words come from the removed event's own session.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.remove(&other);
         assert_eq!(
@@ -1891,7 +1688,6 @@ mod tests {
         );
     }
 
-    /// The list footer's lines, as the page shows them under the list.
     fn footer(
         page: &mut TimelinePage,
         book: &Book,
@@ -1903,7 +1699,6 @@ mod tests {
             .into_plain()
     }
 
-    /// The Undo of the footer line whose Undo has this label, pressed.
     fn press_undo(
         page: &mut TimelinePage,
         book: &mut Book,
@@ -1919,11 +1714,6 @@ mod tests {
         page.footer_act(press, book, notes, None);
     }
 
-    /// The Add result belongs to its event, in the book (`Book::results.acts`): no clock, no
-    /// selection and no change of another event ends it. The next act on the event (an edit in
-    /// Splat), a change of the event in the file, or its loss ends it; Undo checks the event in
-    /// the file at the press and refuses, with why, when it changed there. Unchanged frames
-    /// build the kept line no more.
     #[test]
     fn the_add_result_stays_until_the_next_act_not_a_clock() {
         let dir = tempfile::tempdir().unwrap();
@@ -1960,7 +1750,6 @@ mod tests {
             "the add says so, with its Undo"
         );
         let start = crate::design::results::projection_work();
-        // No timer ends it: an Undo stays until the next act on its object.
         for at in [129.0, 130.0, 10_000.0] {
             crate::frame_clock::set(at);
             assert_eq!(
@@ -1979,14 +1768,12 @@ mod tests {
             quiet.looked, start.looked,
             "no scan of event actions on an unchanged frame"
         );
-        // Another event opened leaves it: it is A's, not the selection's.
         page.select(Some(b.clone()));
         assert_eq!(
             shows(&mut page, &book, &mut notes),
             (true, true),
             "another selection keeps A's result"
         );
-        // A change of the file: B's leaves A's result; A's own ends it.
         let edit_on_disk = |id: &str, notes: &str| {
             let mut other = Book::default();
             other.open(Some(dir.path()));
@@ -2009,8 +1796,6 @@ mod tests {
             (false, false),
             "an edit of A in the file ends A's result"
         );
-        // An edit of A in the file that Splat has not read yet: the Undo looks at the file at
-        // the press, refuses with why, and A keeps the new words.
         let a2 = add(&mut page, &mut book, 200.0);
         book.save();
         edit_on_disk(&a2, "Written in Obsidian.");
@@ -2038,7 +1823,6 @@ mod tests {
                 .any(|event| event.id == a2 && event.notes == "Written in Obsidian."),
             "A keeps the words written outside"
         );
-        // The next act on A in Splat (its title) ends its result; its removal puts its own.
         let a3 = add(&mut page, &mut book, 300.0);
         book.event_mut(&a3).expect("A").title = "Ferry".into();
         book.touch();
@@ -2054,7 +1838,6 @@ mod tests {
             result.is_some_and(|result| !result.value().is_added()),
             "a removal of A ends its add result"
         );
-        // An Undo that finds A as the add left it removes A, and only A.
         let a5 = add(&mut page, &mut book, 500.0);
         press_undo(
             &mut page,
@@ -2070,8 +1853,6 @@ mod tests {
                 .any(|event| event.id == b && event.notes == "Paid in silver."),
             "the unrelated event B stays, with its change"
         );
-        // M0548: the reload result's Undo names its file as the app does everywhere, with its
-        // extension.
         book.reload_keeping_undo();
         assert!(
             footer(&mut page, &book, &mut notes, None)
@@ -2084,7 +1865,6 @@ mod tests {
         );
     }
 
-    /// A closed long rest's row says the ruling in force, either way, after its label.
     #[test]
     fn iter3_c_closed_long_rest_rows_show_both_rulings() {
         for restores in [false, true] {
@@ -2121,7 +1901,6 @@ mod tests {
         }
     }
 
-    /// A row gives its day in its accessible name.
     #[test]
     fn a_dated_row_names_its_day() {
         let event = Event::new("t-rest".into(), Kind::ShortRest, None);
@@ -2130,8 +1909,6 @@ mod tests {
         assert_eq!(words.name, "Short rest · Day 1");
     }
 
-    /// iter-23-S FL1: each direction of a rest's ruling says the ruling now in force in the list's
-    /// footer, while its rest is open, and its Undo puts the ruling back.
     #[test]
     fn iter1_c_rest_ruling_actions_name_the_change_and_keep_undo() {
         let mut book = Book::default();
@@ -2176,8 +1953,6 @@ mod tests {
         assert!(!book.events()[0].restores, "Undo puts the ruling back");
     }
 
-    /// Review of PR 334: the list view is worked out once for an unchanged book and filters (the
-    /// count is inside `ListView::make`); a change of the filters works it out again, once.
     #[test]
     fn a_long_list_works_out_its_view_once() {
         let mut book = Book::default();
@@ -2272,9 +2047,6 @@ mod tests {
         );
     }
 
-    /// #979: a search tests only the events its words can match. Books of 300 and of 30,000
-    /// events (the design size) that differ only in events the words do not match test the same
-    /// events and list the same rows; with no words, the filters list every event.
     #[test]
     fn a_search_tests_only_the_events_its_words_can_match() {
         let mut tested = Vec::new();
@@ -2311,9 +2083,6 @@ mod tests {
                 size + 2,
                 "no words: every event"
             );
-            // Review R3: the DM types in an event's title beside the list. With Search empty,
-            // nothing is indexed; with words, the edited event is found by its new words and
-            // the index is not made again.
             let made = || WORDS_MADE.get();
             page.event_words = None;
             for letters in ["L", "La", "Lan"] {
@@ -2366,9 +2135,6 @@ mod tests {
         }
     }
 
-    /// Review of PR 340: a removal that notes link to keeps its warning when the DM opens
-    /// another campaign's Timeline, works there, and comes back. B shows no Undo of A's removal
-    /// (review of PR 720), and B's file is not touched by A's Undo.
     #[test]
     fn a_removal_keeps_its_linked_note_warning_over_a_campaign_switch() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -2408,7 +2174,6 @@ mod tests {
             page.footer_act(line.press_choice(at).unwrap(), &mut book, &mut notes, None);
             assert_eq!(page.open_session.take(), Some(target));
         }
-        // Campaign B: its own Timeline, and a day added there.
         book.open(Some(b.path()));
         book.add(Kind::Day, None);
         book.save();
@@ -2422,7 +2187,6 @@ mod tests {
             "campaign B shows no Undo of A's removal"
         );
         let b_bytes = std::fs::read(b.path().join(super::super::FILE)).unwrap();
-        // Back to A: the removal and its warning are still A's.
         book.open(Some(a.path()));
         assert!(
             warned(&mut page, &book, &mut notes),

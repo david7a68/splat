@@ -1,8 +1,3 @@
-//! The Timeline's list of events: one row for each event that
-//! passes the filters, in story order, in a virtual list, so a long timeline costs a frame no more
-//! than a short one. Each row has the spine and the kind's icon, the title (a day's in capitals),
-//! and its second line in `Small` with each status part in its own colour; an open fight's result
-//! is a link back to its run.
 use crate::gui::kit::list_place::Scroller as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -16,19 +11,14 @@ use gpui::{
     prelude::*, px,
 };
 
-/// A row's height, and the gap under it.
 const ROW: gpui::Pixels = px(44.0);
 const ROW_GAP: gpui::Pixels = px(6.0);
-/// The row's icon column: the spine sits at its centre, `SPINE` from the row's left.
 const ICON_COLUMN: gpui::Pixels = px(16.0);
 
-/// A short ledger ends at its last row, so its messages stay with the ledger.
 pub(super) fn height(rows: usize) -> Option<gpui::Pixels> {
     (rows != 0).then_some(kit::KeyList::height_for_rows(ROW + ROW_GAP, rows))
 }
 
-/// Keep the session in the page header when its first row has scrolled away.
-/// Never change a row's own words just because it moved through the viewport.
 pub(super) fn top_session(root: &mut SplatRoot) -> Option<String> {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let row = root.pages.timeline.first_whole.get();
@@ -39,14 +29,12 @@ pub(super) fn top_session(root: &mut SplatRoot) -> Option<String> {
         .map(|label| format!("At top · {}", short_session(&label)))
 }
 
-/// The open event's row in `view`, when the filters show it.
 pub(super) fn open_row(app: &crate::Splat, view: &ListView) -> Option<usize> {
     let open = app.timeline_page.selected.as_deref()?;
     let at = app.timeline.position(open)?;
     view.rows.binary_search(&at).ok()
 }
 
-/// Search and the list start from the same visible row.
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let list = &root.pages.timeline.list;
@@ -72,7 +60,6 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     .rows(index, commands)
 }
 
-/// The list, or `No events match` when the filters hide every event.
 pub(crate) fn render(
     root: &mut SplatRoot,
     width: gpui::Pixels,
@@ -93,8 +80,6 @@ pub(crate) fn render(
             .copied();
         state.list.reset();
         let selected = open_row(&root.app, &view).map(|row| view.rows[row]);
-        // A matching open event leads. Otherwise return to this view's saved
-        // row and offset. Only a new view needs the nearest event.
         if root.app.timeline_page.scroll_to.is_none()
             && (selected.is_some() || root.pages.lists.place(&key).is_none())
         {
@@ -115,7 +100,6 @@ pub(crate) fn render(
     }
     state.last_list = Some((filters, view.clone()));
     if view.rows.is_empty() {
-        // An unreadable file has its own message, and no filter caused it.
         if root.app.timeline.unreadable().is_some() {
             return div().into_any_element();
         }
@@ -134,7 +118,6 @@ pub(crate) fn render(
         )
         .into_any_element();
     }
-    // The list's place in the window, by the event at its top; then the page's own move.
     {
         let events = root.app.timeline.events();
         root.pages.lists.keep(
@@ -147,8 +130,6 @@ pub(crate) fn render(
             },
         );
     }
-    // Reveal the event itself. Its neighbour can already be visible when a new
-    // event lies just below the list. Keep one preceding row for context.
     if let Some(target) = root.app.timeline_page.scroll_to.take()
         && let Ok(row) = view.rows.binary_search(&target)
     {
@@ -208,7 +189,6 @@ pub(crate) fn render(
                     );
                     let selected =
                         root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());
-                    // The one answer the event's title and save word read too (issue #1155).
                     let unsaved = root.app.timeline.event_unsaved(&event.id);
                     Some(row_element(
                         event.id.clone(),
@@ -249,7 +229,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// Keep a note hit in view even if the list has no room for ordinary previews.
 fn preview(notes: &str, hit: Option<&str>, wide: bool) -> Option<String> {
     let line = match hit {
         Some(passage) => passage,
@@ -270,15 +249,12 @@ fn preview(notes: &str, hit: Option<&str>, wide: bool) -> Option<String> {
     Some(crate::sessions::plain_links(line))
 }
 
-/// The id of the event on row `row` of the list.
 fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let index = *view.rows.get(row)?;
     Some(root.app.timeline.events().get(index)?.id.clone())
 }
 
-/// The list's rows by their events, for the list as the filters show it now: built again only
-/// when that view is built again (a change to the timeline or its filters).
 fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let events = root.app.timeline.events();
@@ -294,8 +270,6 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     })
 }
 
-/// A row menu keeps the event it showed when it opened. The detail menu follows
-/// the open event even when filters hide it. Only a visible row leaves a gap.
 pub(super) fn delete_event(
     root: &mut SplatRoot,
     owner: &crate::timeline::OfEvent,
@@ -335,8 +309,6 @@ pub(super) fn delete_event(
     super::focus_list(root, window, cx);
 }
 
-/// What event `id` offers from its row's keys and its menu: the open event's Copy link and
-/// Remove, for any row. Nothing when the event is gone or the filters hide it.
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let book = &root.app.timeline;
@@ -412,7 +384,6 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     ]
 }
 
-/// The second line's words from byte `from`, muted, with each status part in its own colour.
 fn second_line(words: &RowWords, from: usize) -> StyledText {
     let c = colors();
     let detail = words.detail.replace(['\n', '\r'], " ");
@@ -455,8 +426,6 @@ fn second_line(words: &RowWords, from: usize) -> StyledText {
     .with_runs(runs)
 }
 
-/// One row: the spine and its kind's icon, the title (and a day heading's flag), the second
-/// line; a press opens the event.
 #[allow(clippy::too_many_arguments)]
 fn row_element(
     id: String,
@@ -514,7 +483,6 @@ fn row_element(
     let mut text = kit::v_flex().flex_1().min_w_0().child(first);
     if !words.detail.is_empty() {
         if words.open && !words.summary.is_empty() {
-            // The open fight's result is a link back to its run; the words around it stay.
             let (before, _) = words.detail.split_once(&words.summary).unwrap_or(("", ""));
             let from = before.len() + words.summary.len();
             text = text.child(
@@ -571,7 +539,6 @@ fn row_element(
                 .child(kit::text::one_line(Type::Small, c.muted, line))
         }));
     let row = div().h(ROW + ROW_GAP).pb(ROW_GAP).child(row);
-    // A length the clock cannot count says why on hover, and how to write one.
     if words.warning {
         row.id(ElementId::Name(format!("timeline-row-hover-{id}").into()))
             .tooltip(kit::tooltip::tip(

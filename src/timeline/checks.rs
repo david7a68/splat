@@ -1,6 +1,3 @@
-//! A journey's encounter checks: one roll on a marked table for each day or watch of a Travel
-//! event, kept in that event's lines of `Timeline.md` by its offset from the journey's start.
-//! The plan's Travel row and Timeline's detail column draw the same block from here.
 use super::{Book, Check, DAY, Event, HOUR, Kind, clock_words, covers, read_duration};
 use crate::design;
 use crate::design::outcome::Sentence;
@@ -8,23 +5,15 @@ use crate::roll_table::{Per, Table};
 use splat::execution::dice::Random;
 use std::collections::BTreeMap;
 
-/// A journey with more checks than this lists none: it is too long to roll here.
 const MOST_CHECKS: usize = 31;
-/// The most `Plan “…”` offers under one result.
 pub const MOST_OFFERS: usize = 3;
 
-/// What the DM asked for in a journey's checks. One press in a frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    /// `Roll for encounters`: the block, on the table that the earlier choices name.
     Start,
-    /// A table from the menu, or `No checks`.
     Choose(Option<String>),
-    /// A roll belongs to the journey and table shown when the DM made it.
     Roll(OnTable, Roll),
-    /// `Clear` on a result: its label and its words.
     Clear(String, String),
-    /// `Plan “<name>”` on a result that links an encounter or a group.
     Plan(Planned),
 }
 
@@ -45,9 +34,7 @@ impl OnTable {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Roll {
-    /// A single offset, with a player's own roll when entered.
     One(u64, Option<i64>),
-    /// Keep all open rows for the schedule check, but roll only empty fields.
     All(Batch),
 }
 
@@ -66,8 +53,6 @@ impl Roll {
     }
 }
 
-/// What `Plan “<name>”` acted on: the name, and the check the DM clicked it on, by its label
-/// and words as read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub name: String,
@@ -75,25 +60,19 @@ pub struct Planned {
 }
 
 impl Planned {
-    /// The plan line's message.
     pub fn words(&self) -> String {
         plan_line_words(&self.name)
     }
 
-    /// Whether this is the check the DM clicked.
     pub fn on(&self, check: &Check) -> bool {
         self.check.0 == check.label && self.check.1 == check.words
     }
 }
 
-/// The message of `Plan “<name>”`.
 fn plan_line_words(name: &str) -> String {
     format!("“{name}” is in the plan.")
 }
 
-/// The mark that `Plan “<name>”` leaves at the end of its plan line, which no reader shows: the
-/// journey, and the check as read (its offset, and the sum of its words). Starting the fight
-/// reads it, so the fight is played at that check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoadMark {
     journey: String,
@@ -103,14 +82,10 @@ pub struct RoadMark {
 
 const ROAD_MARK: &str = "<!-- splat:check ";
 
-/// Why a fight planned from a check is not played at it, in the words of the run's notice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OffRoad {
-    /// The check, or its journey, changed or went since the plan line; or the mark is not read.
     Changed,
-    /// The journey is another session's: the line was carried over or copied.
     OtherSession,
-    /// The note or `Timeline.md` cannot be read now.
     NotRead,
 }
 
@@ -128,16 +103,11 @@ impl OffRoad {
     }
 }
 
-/// A plan line read for its mark: the line's own words, with the mark taken out and the text
-/// before and after it kept byte for byte, and its mark, if it has one. Half a comment is no
-/// mark and stays in the words; a whole one whose terms cannot be read is taken out of the
-/// words and is no mark either: an ordinary line, an ordinary fight, and no notice.
 pub struct MarkedLine {
     pub words: String,
     pub mark: Option<RoadMark>,
 }
 
-/// The one reader of a plan line's mark.
 pub fn marked(line: &str) -> MarkedLine {
     let whole = line
         .split_once(ROAD_MARK)
@@ -166,7 +136,6 @@ pub fn marked(line: &str) -> MarkedLine {
     }
 }
 
-/// A note's words as readers show them: each line's words without its mark, byte for byte.
 pub fn without_marks(text: &str) -> String {
     text.split_inclusive('\n')
         .map(|line| marked(line).words)
@@ -174,7 +143,6 @@ pub fn without_marks(text: &str) -> String {
 }
 
 impl RoadMark {
-    /// The mark for a check of this journey, when its offset can be read.
     pub fn new(journey: &str, check: &Check) -> Option<Self> {
         Some(Self {
             journey: journey.to_owned(),
@@ -183,7 +151,6 @@ impl RoadMark {
         })
     }
 
-    /// The comment that ends the plan line.
     pub fn comment(&self) -> String {
         format!(
             "{ROAD_MARK}journey={} at={} sum={} -->",
@@ -191,9 +158,6 @@ impl RoadMark {
         )
     }
 
-    /// Where the fight is played: in this session's journey at the check, while the journey
-    /// still covers the check and the check is as the plan line read it. Else why not: the
-    /// fight goes after the session's last event, as any fight does.
     pub fn place(
         &self,
         events: &[Event],
@@ -218,8 +182,6 @@ impl RoadMark {
             .ok_or(OffRoad::Changed)
     }
 
-    /// The day the fight is played on, for its plan row: `Day 2 · Road to the ford`, counted
-    /// as the check's name is. `starts` is the clock of `events`.
     pub fn day_words(
         &self,
         events: &[Event],
@@ -237,29 +199,19 @@ impl RoadMark {
     }
 }
 
-/// The sum of a check's words, so a mark tells a check rolled again or edited from the one the
-/// DM planned from: 64 bits of SHA-256, short enough that the mark stays one line in the note
-/// and long enough that two different words do not meet by chance. Two rolls with the same
-/// words are the same check.
 fn words_sum(words: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(words.as_bytes()))[..16].to_owned()
 }
 
-/// Whether this journey shows its checks: the DM chose `Roll for encounters` on it.
 pub fn shown(event: &Event) -> bool {
     event.kind == Kind::Travel && (event.checks_table.is_some() || !event.checks.is_empty())
 }
 
-/// Whether a row's menu offers `Roll for encounters`: a journey with no checks yet, in a
-/// campaign that has a marked table.
 pub fn offered(event: &Event, tables: &[Table]) -> bool {
     event.kind == Kind::Travel && !shown(event) && !tables.is_empty()
 }
 
-/// The table a journey's checks start on. One table: that one. Several: the table of the
-/// journey with checks that is latest on the Timeline, while that table is there. Else no
-/// table, and the DM chooses. Never a key's name or a file's order.
 pub fn first_table(events: &[Event], id: &str, tables: &[Table]) -> String {
     if let [table] = tables {
         return table.key.clone();
@@ -274,7 +226,6 @@ pub fn first_table(events: &[Event], id: &str, tables: &[Table]) -> String {
         .unwrap_or_default()
 }
 
-/// The chosen table, when the campaign still has it.
 pub fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
     let key = event
         .checks_table
@@ -283,14 +234,10 @@ pub fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
     tables.iter().find(|table| table.key == key)
 }
 
-/// The length in minutes, when the clock can read it. Zero is a length.
 fn minutes(length: &str) -> Option<u64> {
     read_duration(length.trim())
 }
 
-/// The offsets of a journey's checks, in hours: one at each whole interval from the start, and
-/// none at the end, so a length of zero has none. An empty length, or one the clock cannot read,
-/// has one. Too many is a count.
 pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
     let Some(minutes) = minutes(length) else {
         return Ok(vec![0]);
@@ -302,8 +249,6 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
     Ok((0..count).map(|at| at * every).collect())
 }
 
-/// A check's name, read from the clock: `Day 3` for a day, `Day 3, 08:00` for a watch or for
-/// hours. A journey before the first day counts its own days from one.
 pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
     let minute = start.unwrap_or(0) + at * HOUR;
     match per {
@@ -312,23 +257,18 @@ pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
     }
 }
 
-/// The Undo of `Encounter checks added to this journey.`
 const UNDO_CHECKS: design::outcome::UndoStep = design::outcome::UndoStep::words("Undo checks");
 
-/// The event owns this result in the book. Both pages read that one entry and
-/// send back its ticket, so an old button cannot undo a newer roll.
 pub struct Done {
     words: Sentence,
     undo: design::outcome::UndoStep,
 }
 
-/// The fields a checks action writes.
 struct Checks {
     table: Option<String>,
     rolls: Vec<Check>,
 }
 
-/// The whole label is the button's name. The block shows its short form.
 pub fn result_line(
     book: &Book,
     id: &str,
@@ -346,8 +286,6 @@ pub fn result_line(
     Some((line, done.undo.short()))
 }
 
-/// Change one journey's checks and record the inverse before saving. Every
-/// change must return a result with Undo. No change keeps the previous result.
 pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<bool, String> {
     use design::outcome::{UndoStep, Verb};
     let index = book
@@ -357,7 +295,6 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     if event.kind != Kind::Travel {
         return Err("This event is no longer a journey.".into());
     }
-    // Stage the whole change. A failed roll cannot leave a half-written batch.
     let mut next = Checks {
         table: event.checks_table.clone(),
         rolls: event.checks.clone(),
@@ -365,7 +302,6 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
     let mut add = |table: &Table, at: u64, typed: Option<i64>| -> Result<(), String> {
         let (value, row) = table.roll(typed)?.draw(&mut random)?;
-        // The words as the table has them, links and all, so the result can still name them.
         let row = table.linked_words(value).map_or(row, str::to_owned);
         let place = next
             .rolls
@@ -424,7 +360,6 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
                 }
             }
             let rolled = design::count(roll.offsets().len(), "travel check", "travel checks");
-            // The Undo names what its result names (M9): `Undo roll 3 travel checks`.
             (
                 crate::sentence!("{} rolled.", rolled.clone()),
                 UndoStep::of(Verb::Roll, rolled),
@@ -455,23 +390,15 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     Ok(true)
 }
 
-/// What one open block needs from its page.
 pub struct View<'a> {
     pub event: &'a Event,
-    /// The clock's minute at the journey's start, when a day sets it.
     pub start: Option<u64>,
-    /// The length as the DM typed it, saved or not.
     pub length: &'a str,
     pub tables: &'a [Table],
-    /// For a name that a result links: nothing when it is not an encounter or a group, else
-    /// whether the plan has a row still to come for it.
     pub planned: &'a dyn Fn(&str) -> Option<bool>,
-    /// Round 29 G142: the check just rolled, by its offset: its row (the result and its offer
-    /// lines) scrolls least into view, once.
     pub reveal: Option<u64>,
 }
 
-/// What the DM typed in one block: a roll for each line, and the last line's fault.
 #[derive(Default)]
 pub struct State {
     owner: OnTable,
@@ -481,7 +408,6 @@ pub struct State {
 }
 
 impl State {
-    /// A number typed for one table must never roll on another.
     pub fn follow(&mut self, owner: OnTable) {
         if self.owner != owner {
             *self = Self {
@@ -491,7 +417,6 @@ impl State {
         }
     }
 
-    /// An act that could not happen says why on its line.
     pub fn failed(&mut self, act: &Act, error: String) {
         let at = match act {
             Act::Roll(_, Roll::One(at, _)) => Some(*at),
@@ -504,13 +429,10 @@ impl State {
         self.problem = None;
     }
 
-    /// The roll typed for the line at `at`, so far.
     pub fn typed(&self, at: u64) -> &str {
         self.typed.get(&at).map_or("", String::as_str)
     }
 
-    /// Make the same choice for the label and the press. A typed value, even
-    /// one that needs correction, reserves its row for the DM.
     pub fn batch(&self, waiting: &[u64]) -> Option<Roll> {
         if waiting.len() < 2 {
             return None;
@@ -528,7 +450,6 @@ impl State {
         })
     }
 
-    /// The DM typed in the line at `at`.
     pub fn set_typed(&mut self, owner: &OnTable, at: u64, words: &str) {
         if *owner != self.owner {
             return;
@@ -539,8 +460,6 @@ impl State {
         words.clone_into(self.typed.entry(at).or_default());
     }
 
-    /// Enter in the line at `at`: its typed roll, when it is a whole number; else its line says
-    /// why. Only accepting the roll clears these words.
     pub fn enter(&mut self, owner: &OnTable, at: u64) -> Option<Act> {
         if *owner != self.owner {
             return None;
@@ -571,7 +490,6 @@ impl State {
         self.select_error.take_if(|line| *line == at).is_some()
     }
 
-    /// The fault of the last act: on the line at its offset, or (`None`) on the block.
     pub fn problem(&self) -> Option<(Option<u64>, &str)> {
         self.problem
             .as_ref()
@@ -579,9 +497,6 @@ impl State {
     }
 }
 
-/// A journey's checks block as rows, before any drawing: each line (its name, its result or
-/// none, its offset), the results that are no longer on a line (with their names), why a roll is
-/// blocked, how many checks a journey too long to roll has, and the lines that wait for a roll.
 pub struct Block<'a> {
     pub table: Option<&'a Table>,
     pub rows: Vec<(String, Option<&'a Check>, u64)>,
@@ -591,7 +506,6 @@ pub struct Block<'a> {
     pub waiting: Vec<u64>,
 }
 
-/// Both drawing and acting use the same open slots, including a pending length.
 fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
     schedule
         .iter()
@@ -600,7 +514,6 @@ fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
         .collect()
 }
 
-/// The block's rows (`Block`), worked out from the journey as the DM sees it.
 pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let table = chosen(view.event, view.tables);
     let per = table.map_or(Per::Day, |table| table.per.clone());
@@ -626,7 +539,6 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
             Err(_) => super::check_fits(at, every, length),
         })
     };
-    // Each result on its line, or a line to roll, in the journey's order.
     let mut rows: Vec<(String, Option<&Check>, u64)> = Vec::new();
     for at in listed {
         let results: Vec<&Check> = view
@@ -675,7 +587,6 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     }
 }
 
-/// A repeated heading needs its file. A repeated heading in one file also needs its key.
 pub fn table_labels(tables: &[Table]) -> Vec<String> {
     let mut names = std::collections::HashMap::new();
     let mut files = std::collections::HashMap::new();
@@ -698,8 +609,6 @@ pub fn table_labels(tables: &[Table]) -> Vec<String> {
         .collect()
 }
 
-/// The table menu's word: the chosen table's name, `Table not found`, or `Choose a table`; and
-/// the dice words after it (`1d20 each day`) once a table is chosen.
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     let table = chosen(view.event, view.tables);
     let word = match (table, view.event.checks_table.as_deref()) {
@@ -719,8 +628,6 @@ pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     )
 }
 
-/// The names a result links that the plan can take (an encounter or a group), at most
-/// `MOST_OFFERS`, each with whether the plan has a row still to come for it.
 pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
     let mut names = crate::sessions::linked_names(&check.words);
     names.retain(|name| (view.planned)(name).is_some());
@@ -734,15 +641,12 @@ pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The span of the journey on the clock, for the line under **How long**.
 pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     let start = start?;
     let end = start + minutes(length).filter(|minutes| *minutes > 0)?;
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
 }
 
-/// **How long** of one journey while the DM types in it, with the length the journey had when
-/// the typing began. It lives in memory only: a close starts the field fresh.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LengthDraft(Option<Typed>);
 
@@ -754,12 +658,10 @@ struct Typed {
 }
 
 impl LengthDraft {
-    /// The field of `id` holds typed words that its event has not taken.
     pub fn pending(&self, id: &str) -> bool {
         self.0.as_ref().is_some_and(|typed| typed.id == id)
     }
 
-    /// The words in view for this event: the typed ones while it has a draft.
     pub fn words(&self, event: &Event) -> String {
         match &self.0 {
             Some(typed) if typed.id == event.id => typed.words.clone(),
@@ -767,8 +669,6 @@ impl LengthDraft {
         }
     }
 
-    /// Words typed in **How long** of `event` while it has focus. Another journey's typing is
-    /// settled first (`settle_length`).
     pub fn type_words(&mut self, event: &Event, words: &str) {
         match &mut self.0 {
             Some(typed) if typed.id == event.id => words.clone_into(&mut typed.words),
@@ -783,9 +683,6 @@ impl LengthDraft {
     }
 }
 
-/// Enter in **How long** of the journey `id`, or focus gone elsewhere: the event takes the typed
-/// length, as the field does when it loses focus. A length typed over a newer one from the file
-/// waits for the DM's choice, as for any edit made on both sides.
 pub fn commit_length(book: &mut Book, id: &str) {
     if !book.length.pending(id) {
         return;
@@ -807,11 +704,6 @@ pub fn commit_length(book: &mut Book, id: &str) {
     }
 }
 
-/// A length typed for a journey whose held field is no longer in view: its event takes it, as
-/// the field would have when it lost focus. `open` is the place in the list of the event whose
-/// form is in view, as the page resolved it; a page that goes out of view settles with none.
-/// Only a journey that shows its checks holds a typed length, so a draft for an event without
-/// them settles too. A frame that keeps the draft reads that one event, never the list.
 pub fn settle_length(book: &mut Book, open: Option<usize>) {
     let held = open
         .and_then(|at| book.events().get(at))
@@ -830,9 +722,6 @@ mod tests {
     use super::*;
     use crate::roll_table::RollRow;
 
-    /// F9, W5-D1: the plan line's mark names the journey and the check as read. It places the
-    /// fight only while that journey of this session still covers that check, unchanged; else
-    /// it says why. The one reader keeps the line's words before and after the mark.
     #[test]
     fn w5_d1_a_road_mark_places_the_fight_only_at_the_check_it_read() {
         let session = Some(uuid::Uuid::from_u128(1));
@@ -850,11 +739,9 @@ mod tests {
             (read.words.as_str(), read.mark),
             ("- [[Wolf Pack]] ", Some(mark.clone()))
         );
-        // Review of PR 284, finding 1: the DM's words after the mark are the line's words.
         let read = marked(&format!("{line} Bring silver weapons."));
         assert_eq!(read.words, "- [[Wolf Pack]]  Bring silver weapons.");
         assert_eq!(read.mark, Some(mark.clone()));
-        // Half a mark is no mark: the line's words as they are.
         let half = "- [[Wolf Pack]] <!-- splat:check journey=t-road at=24";
         assert_eq!(
             (marked(half).words.as_str(), marked(half).mark),
@@ -880,17 +767,12 @@ mod tests {
                 .as_deref(),
             Some("Day 2 · Travel")
         );
-        // Rolled again, or edited in Obsidian: other words. Finding 4: these two words share
-        // the first eight digits of their sum.
         let mut changed = road.clone();
         changed.checks[0].words = "16 · [[Wolf Pack]] wait near mile 92050.".into();
-        // Cleared.
         let mut cleared = road.clone();
         cleared.checks.clear();
-        // Shortened, so the check is outside the journey now.
         let mut short = road.clone();
         short.duration = "1 day".into();
-        // Finding 4: a check at offset zero of a journey made zero long.
         let mut zero = road.clone();
         zero.duration = "0 hours".into();
         zero.checks = vec![Check::new(0, "16 · [[Wolf Pack]] wait.".into())];
@@ -903,7 +785,6 @@ mod tests {
             "the one check of a journey of no known length"
         );
         assert!(zero_mark.place(&events(&unknown), session).is_ok());
-        // Another session's journey: a fight carried over is played tonight.
         let mut other = road.clone();
         other.set_own_session(Some(uuid::Uuid::from_u128(2)));
         for (case, mark, road, why) in [
@@ -974,7 +855,6 @@ mod tests {
         for length in ["", "a while"] {
             assert_eq!(offsets(length, 24), Ok(vec![0]), "{length}");
         }
-        // Shorter than one interval: the check at its start. Zero: none, as none is at the end.
         assert_eq!(offsets("1 hour", 24), Ok(vec![0]));
         assert_eq!(offsets("0 days", 24), Ok(vec![]));
         assert_eq!(offsets("10 days", 1), Err(240));
@@ -1001,13 +881,10 @@ mod tests {
         book.length.type_words(&journey, "2 days");
         assert!(book.length.pending(&id));
         assert_eq!(book.length.words(&journey), "2 days");
-        // Meanwhile the file gives the journey another length.
         book.events_mut()[0].duration = "3 days".into();
         commit_length(&mut book, &id);
         assert_eq!(book.length, LengthDraft::default());
         assert!(book.conflict() && book.events()[0].duration == "2 days");
-        // With its form open, a journey that shows its checks holds the typed length. One whose
-        // checks went (an edit in Obsidian) holds none: its field changes the event as typed.
         let mut typed = LengthDraft::default();
         typed.type_words(&book.events()[0], "4 days");
         book.events_mut()[0].checks_table = Some("road".into());
@@ -1020,8 +897,6 @@ mod tests {
         assert_eq!(book.events()[0].duration, "4 days");
     }
 
-    /// V4, V22: the table menu says the chosen table's name, and the dice words after it say the
-    /// dice and the interval (the GPUI form draws them after `·` or on a line of their own).
     #[test]
     fn t11_9_the_table_menu_and_its_dice_words() {
         let tables = [table("road", "On the road", Per::Day)];
@@ -1073,14 +948,11 @@ mod tests {
             journey("c", Some("")),
             journey("this", None),
         ];
-        // One marked table: that one, whatever came before.
         assert_eq!(first_table(&earlier, "this", &alone), "road");
-        // Several: the latest journey on the Timeline with a chosen table.
         assert_eq!(first_table(&earlier, "this", &both), "road");
         let mut moved = earlier.clone();
         moved.swap(0, 1);
         assert_eq!(first_table(&moved, "this", &both), "sea");
-        // Several and no earlier choice, or an earlier choice whose table is gone: none.
         assert_eq!(first_table(&earlier[2..], "this", &both), "");
         assert_eq!(
             first_table(&earlier, "this", &[sea, table("x", "X", Per::Day)]),
@@ -1139,7 +1011,6 @@ mod tests {
         assert_eq!(ticket(&book), rolled, "the roll still has its Undo");
         let saved = std::fs::read_to_string(dir.path().join(super::super::FILE)).unwrap();
         assert!(saved.contains("  - Check at 24h: \""), "{saved}");
-        // A typed roll that no row has says so, and changes nothing.
         let typed = apply(&mut book, &id, &third(25), &tables);
         assert_eq!(typed, Err("1d20 rolled 25, and no row has it.".to_owned()));
         assert!(apply(&mut book, &id, &third(16), &tables).unwrap());
@@ -1148,7 +1019,6 @@ mod tests {
             book.events()[0].checks[2].words,
             "16 · [[Wolf Pack]] pick up the trail."
         );
-        // An unrelated act B on another journey, then Undo of A: only A's step goes.
         apply(&mut book, &other, &Act::Start, &tables).unwrap();
         let roll = Act::Roll(road.clone(), Roll::One(0, None));
         assert!(apply(&mut book, &other, &roll, &tables).is_err());
@@ -1157,8 +1027,6 @@ mod tests {
         book.undo(&entered);
         assert_eq!(book.events()[0].checks.len(), 2);
         assert_eq!(book.events()[1].checks_table.as_deref(), Some("road"));
-        // A shorter journey deletes no result, also through the file; the result past its end
-        // is no longer one of its lines. `No checks` waits until the results are cleared.
         book.events_mut()[0].duration = "1 day".into();
         book.touch();
         book.save();

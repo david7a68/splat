@@ -1,8 +1,3 @@
-//! The campaign's timeline: every encounter, rest, travel interval, day and major event,
-//! in story order. It stands apart from session notes. A note refers to an event by its
-//! stable ID, and the same link works in Obsidian, because each event is a block in
-//! `Timeline.md`. Each event has one comment for its machine fields.
-
 #[path = "timeline/checks.rs"]
 pub mod checks;
 
@@ -17,7 +12,6 @@ use crate::design::{
 };
 use crate::stamp::Stamp;
 use crate::state_context::StateContext;
-/// The count of rows walked (`walks::rows_walked`), for a reader of the events outside the book.
 pub use crate::walks::walked;
 use formats::Story;
 use splat_campaign::pieces::Piece;
@@ -33,22 +27,18 @@ use std::{
 };
 use uuid::Uuid;
 
-/// A session, as the timeline knows it.
 #[derive(Clone, Debug)]
 pub struct SessionLink {
     pub id: Uuid,
     pub label: String,
-    /// The events its note links to.
     pub mentions: Vec<String>,
 }
 
-/// Saved, unfinished fights past Setup keep their HP after a long rest.
 pub fn fights_that_keep_hp(
     events: &[Event],
     session: Option<Uuid>,
     saved_runs: &crate::saved_runs::SavedRuns,
 ) -> Vec<String> {
-    // Each event's run is looked up, not searched for (issue #1041).
     events
         .iter()
         .filter(|event| {
@@ -60,17 +50,11 @@ pub fn fights_that_keep_hp(
         .collect()
 }
 
-/// The Timeline file of one campaign: the owner of the Timeline's kept results that both pages
-/// show (the Timeline page and a session's plan). The book is not replaced by a reload, and keeps
-/// its stores over a campaign switch (`Book::open`), so a result outlives both pages and shows
-/// again when its campaign does.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TimelineFile(pub PathBuf);
 
 crate::design::results::result_scope!(TimelineFile, 0: Path);
 
-/// The DM took the file's version. The draft it replaced comes back with Undo, and then waits
-/// for the DM's choice again.
 pub struct Reloaded {
     file: TimelineFile,
     draft: Story,
@@ -78,7 +62,6 @@ pub struct Reloaded {
 }
 
 impl Reloaded {
-    /// How many events the reload replaced.
     pub fn count(&self) -> usize {
         self.events.len()
     }
@@ -90,8 +73,6 @@ impl undo::Act for Reloaded {
     fn object(&self) -> TimelineFile {
         self.file.clone()
     }
-    /// A file that changed since the reload refuses: the DM sees the new file first. Another
-    /// campaign's reload stands: the open book is not its file.
     fn stands(&self, book: &Book) -> Result<(), Refusal> {
         if book.path() != Some(self.file.0.as_path()) {
             return Ok(());
@@ -107,14 +88,12 @@ impl undo::Act for Reloaded {
             .then_some(())
             .ok_or(refusal)
     }
-    /// The draft comes back, and the DM chooses again. It never authorizes a write.
     fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
         book.hold(self.draft.clone(), self.events.clone());
         Ok(())
     }
 }
 
-/// One event of one book's file: the owner of that event's last act (`EventAct`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OfEvent {
     pub file: TimelineFile,
@@ -123,21 +102,13 @@ pub struct OfEvent {
 
 crate::design::results::result_scope!(OfEvent, file.0: Path);
 
-/// The DM's last act on one event, with its Undo: one slot for each event, in one store
-/// (`BookResults::acts`), so a new act on the event replaces the older one. Every act has the
-/// same inverse (`ItemAct`): the event's piece from before it. So the act stands while its
-/// event is as it left it, and another event's act, a selection, a page change and a clock
-/// leave it.
 pub struct EventAct {
     owner: OfEvent,
-    /// The event's piece as the act left it (a removal has the event that went), and its Undo.
     item: ItemAct<Piece<Event>>,
-    /// Its label then (`Day 2 · Long rest`).
     label: String,
     what: Act,
 }
 
-/// A field with its own text history. Only these fields can be replaced by typing.
 #[derive(Clone, Copy, Debug)]
 pub enum EventText {
     Title,
@@ -157,8 +128,6 @@ impl EventText {
     }
 }
 
-/// The two choices in the form. Each carries both the value the DM saw and
-/// the one picked. A press from an older view never overwrites newer data.
 #[derive(Clone, Copy)]
 pub enum EventChoice {
     Kind {
@@ -193,28 +162,20 @@ impl EventChoice {
     }
 }
 
-/// What the act was, for its words.
 enum Act {
     Choice(EventChoice),
     Ruling,
     Checks(checks::Done),
-    /// Move it here gave the fight to another session.
     RunMoved,
-    /// `<event> added.`, on Timeline or in a plan.
     Added,
     Removed(Removal),
-    /// One event moved. The saved order guards both places until Undo (`How::Place`).
     Placed,
 }
 
-/// What the notice of a removal says besides the event.
 #[derive(Clone)]
 pub struct Removal {
-    /// This removal's own identity: a new removal, even of the same event, has another.
     pub action: u64,
-    /// The notes that still link to the event.
     pub mentions: Vec<(Uuid, String)>,
-    /// The event was open, and its Undo opens it again.
     pub reopen: bool,
 }
 
@@ -223,12 +184,10 @@ impl EventAct {
         &self.owner.id
     }
 
-    /// The event as the act left it.
     pub fn event(&self) -> &Event {
         &self.item.after.item
     }
 
-    /// Its label as the act left it.
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -269,7 +228,6 @@ impl EventAct {
         }
     }
 
-    /// Why its Undo did not act.
     fn refusal(&self) -> Refusal {
         let name = Name::new(&*self.label).unwrap_or(Name::fallback(Fallback::ThisEvent));
         let file = || Name::new(FILE).expect("a file name");
@@ -312,8 +270,6 @@ impl undo::Act for EventAct {
     fn object(&self) -> OfEvent {
         self.owner.clone()
     }
-    /// Is the story still as the act left it? Another file's acts stand. A removed event did
-    /// not come back another way, and nothing else records its run.
     fn stands(&self, book: &Book) -> Result<(), Refusal> {
         let other_file = self.owner.file.0.as_path() != book.path().unwrap_or(Path::new(""));
         let run_free = || {
@@ -326,7 +282,6 @@ impl undo::Act for EventAct {
             .then_some(())
             .ok_or_else(|| self.refusal())
     }
-    /// The piece goes back, and the shape is made again for the press's check of the others.
     fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
         self.item.put_back(book);
         book.revision.advance();
@@ -334,7 +289,6 @@ impl undo::Act for EventAct {
     }
 }
 
-/// The events as one list for an act's Undo: the story's pieces, and the events beside them.
 impl Items<Piece<Event>> for Book {
     fn items(&self) -> &[Piece<Event>] {
         self.story.pieces()
@@ -364,9 +318,6 @@ impl Items<Piece<Event>> for Book {
     }
 }
 
-/// Only the words of the event changed from `before` to `after`: its title, place, notes or
-/// result. Nothing the book's shape is made from (`Shape`) moved. What each reader of the words
-/// reads is told by `WordEdit`.
 fn words_only(before: &Event, after: &Event) -> bool {
     let mut with_old_words = after.clone();
     with_old_words.title.clone_from(&before.title);
@@ -376,22 +327,13 @@ fn words_only(before: &Event, after: &Event) -> bool {
     with_old_words == *before
 }
 
-/// A word edit of one event (`Book::edit_event`), with the readers whose input it changed, so
-/// each reader follows only what it reads (`Book::word_edits_since`). A search reads every word
-/// edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordEdit {
-    /// The event's place in the story order.
     pub at: usize,
-    /// A journey's title, which its fights' road days name (`road_day`): only that journey's
-    /// fights' road days change.
     pub road: bool,
-    /// What the party's carry reads of the event changed (`CarryInput`).
     pub carry: bool,
 }
 
-/// One pass over the current file's actions per revision. A frame only looks
-/// up the open event, the newest add and the move (normally at most one).
 #[derive(Default)]
 struct ActIndex {
     events: HashMap<String, Position>,
@@ -400,22 +342,16 @@ struct ActIndex {
     sessions: HashMap<Option<Uuid>, OfEvent>,
 }
 
-/// The Timeline's kept results, owned by the book's file. They outlive a campaign switch.
 #[derive(Default)]
 pub struct BookResults {
-    /// Each event's last act, one for each event (`EventAct`).
     pub acts: Undos<EventAct>,
-    /// Ending the newest Add must not promote an older one to newest.
     latest_add: HashMap<TimelineFile, String>,
     pub reloaded: Undos<Reloaded>,
-    /// The story of each campaign that is not open, with the places of its removed events.
     stories: HashMap<TimelineFile, Story>,
 }
 
-/// Each removal action gets a number unique in this run of the app, across reloaded books.
 static REMOVAL_ACTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// The removal notice on the plan and on Timeline: which event went, by its result or facts.
 pub fn removed_event_words(removed: &EventAct) -> String {
     let event = removed.event();
     let detail = if event.run.is_some() {
@@ -429,8 +365,6 @@ pub fn removed_event_words(removed: &EventAct) -> String {
     }
 }
 
-/// A linked fight's status comes from play, then from a unique save. The
-/// Timeline's readable result is history and is never parsed as a command or state.
 #[derive(Clone, Copy)]
 pub enum FightStatus<'a> {
     Live(&'a RunFact),
@@ -462,7 +396,6 @@ impl FightStatus<'_> {
 
 #[cfg(test)]
 thread_local! {
-    /// Files and bytes opened by this thread's Timeline disk checks.
     static DISK_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
@@ -476,8 +409,6 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Take this before the read. Until the file time tick has passed, the same stamp could
-/// stand for a second write of the same length.
 fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
     let stamp = Stamp::of(&fs::metadata(path).ok()?);
     stamp.settled(now).then_some(stamp)
@@ -504,21 +435,15 @@ pub trait EventDisplay {
 }
 
 impl EventDisplay for Event {
-    /// Round 26 FG4, FD7: a length the clock cannot count is a warning with its icon, in the
-    /// row's detail. Rows paint these words in the warning colour, and say `TIME_REPAIR` on
-    /// hover; the event form says it below How long.
     fn time_warning(&self) -> Option<String> {
         self.time_not_read()
             .then(|| format!("{} {TIME_NOT_COUNTED}", icons::WARN))
     }
 
-    /// The second line of a row: what is known, with the session if one is given.
     fn summary(&self, session: Option<&str>) -> String {
         self.summary_with_result(session, &self.result)
     }
 
-    /// The row's facts without its warning, for words that name the event elsewhere: a
-    /// removal's result and the list of what is written. Its state belongs to its rows.
     fn facts(&self) -> String {
         event_parts(self, None, &self.result, false)
     }
@@ -528,16 +453,12 @@ impl EventDisplay for Event {
     }
 }
 
-/// A plan row's facts of the event itself, before its state: its kind when it has a title of its
-/// own, its length, its place, and a length the clock cannot count (`warning`). The plan puts
-/// the day before them and the state after them, the same places on every kind's row.
 pub fn plan_facts(event: &Event, warning: bool) -> String {
     event_parts(event, None, "", warning)
 }
 
 fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool) -> String {
     let mut parts = Vec::new();
-    // An untitled event already shows its kind as its name.
     if event.kind != Kind::Day && event.own_title().is_some() {
         parts.push(event.kind.word().to_owned());
     }
@@ -553,17 +474,13 @@ fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool
     parts.join(" · ")
 }
 
-/// A length the clock cannot count says so in these words, after the warning icon.
 pub const TIME_NOT_COUNTED: &str = "Not counted in the day’s time";
 
-/// How long's help in the plan's open journey.
 pub const LENGTH_HELP: &str =
     "A number and a unit move the clock, such as 4 hours, 1 day or half a day.";
 
-/// How to write a length the clock counts. The event form's help and the rows' hover say it.
 pub const TIME_REPAIR: &str = "Write a number and a unit, such as 4 hours, 1 day or half a day.";
 
-/// Where Place after puts an event: first, or straight after another (its id).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     Start,
@@ -575,104 +492,57 @@ fn new_id() -> String {
     format!("t-{}", &id[id.len() - 10..])
 }
 
-/// A standalone event for tests that build a whole timeline before laying it out.
 #[cfg(any(test, feature = "test-support"))]
 pub fn fixture_event() -> Event {
     Event::new(new_id(), Kind::Event, None)
 }
 
-/// A campaign's events, kept in step with its file. Edits save shortly after they stop.
-///
-/// The file is in one of four states, and each has one way on:
-///
-/// - read, with no edit (`Edits::Saved`): a change of the file is read;
-/// - edited (`Edits::Waiting`): the save replaces the file while it holds what Splat read;
-/// - conflict (`Edits::Conflict`): the file changed under the edit, and the DM chooses a version;
-/// - blocked (`FileRead`): it cannot be read or it went, and nothing is written over it.
-///
-/// Both states are private, and each moves only here.
-///
-/// ```compile_fail,E0615
-/// let mut book = splat_session_records::timeline::Book::default();
-/// book.gone = true; // <- gone, and nothing says why
-/// ```
-///
-/// ```compile_fail,E0615
-/// let mut book = splat_session_records::timeline::Book::default();
-/// book.conflict = true; // <- a conflict over no edit
-/// ```
 #[derive(Default)]
 pub struct Book {
-    /// The Timeline's kept results: each event's last act, and a reload.
     pub results: BookResults,
-    // A folder switch makes a fresh Book. Within it the store revision
-    // invalidates all the views together, including those of the plan.
     act_index: std::cell::RefCell<Memo<Revision, ActIndex>>,
     path: Option<PathBuf>,
-    /// The events, to read and to change. `touch` makes the story say the same.
     events: Vec<Event>,
-    /// The file's text as pieces, with the DM's words around and inside the events.
     story: Story,
-    /// The bytes of the last read or write: what a save may replace.
     baseline: Option<Vec<u8>>,
     pub flags: Vec<splat::content::layout::Flag>,
-    /// Each day whose heading has another number than its place, with that number.
     pub days_written: HashMap<String, u64>,
     read: FileRead,
     edits: Edits,
-    /// The open run's update, while nothing but it waits for a write. Splat makes it again on
-    /// a file that changed, so it never asks the DM.
     run: Option<RunUpdate>,
     pub error: Option<SaveError>,
-    /// The latest update received from the open fight, including before its first save.
     pub open_fight: Option<RunFact>,
-    /// Another timeline file in the Timeline's folder: the page warns, with its file line.
     pub duplicate: Option<PathBuf>,
-    /// Each settled note beside the Timeline, and whether it holds a second Timeline.
     copies: HashMap<PathBuf, (Stamp, bool)>,
     last_check: Option<f64>,
-    /// Only the idle check trusts this stamp. An act reads the Timeline's bytes.
     checked: Option<Stamp>,
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, String>,
-    /// Each session's note name, for links in the file's body.
     pub session_links: BTreeMap<Uuid, String>,
-    /// The length being typed in a journey's **How long**, on whichever page.
     pub length: checks::LengthDraft,
-    /// The draft of an edit that the file refused, and the revision it was last kept at.
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
     draft: Option<Draft>,
     revision: BookRevision,
-    /// The picker reads the shape and titles. Only a title edit invalidates it among word edits.
     names: Memo<Revision, Arc<EventNames>>,
 }
 
-/// What an open run said last (`Book::record_change`).
 #[derive(Clone)]
 struct RunUpdate {
     fact: RunFact,
     session: Option<Uuid>,
     played: bool,
-    /// The journey and check that a fight entering now is played at.
     road: Option<Within>,
 }
 
-/// An edit that could not be saved, for the next start: the whole text, its events as the DM
-/// left them (a save refuses words the text cannot hold, so the text can lack them), and the
-/// file it was written against. While the file is still that one, the save goes on; else the
-/// DM chooses.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Draft {
     text: String,
     events: Vec<Event>,
     base: Option<String>,
-    /// It waited for the DM (a conflict, or a file that went), and it waits again.
     waits: bool,
 }
 
-/// The short cause beside an event and the full explanation beside the file's retry.
-/// Keep them together so a read or retry clears both at once.
 #[derive(Debug)]
 pub struct SaveError {
     pub cause: &'static str,
@@ -688,8 +558,6 @@ impl From<String> for SaveError {
     }
 }
 
-/// The two versions shown to the DM. Entering confirmation moves this snapshot
-/// out of the comparison. A cancel or a write consumes that confirmation.
 pub struct Compared {
     revision: crate::design::memo::Revision,
     draft: std::sync::Arc<str>,
@@ -697,7 +565,6 @@ pub struct Compared {
 }
 
 impl Compared {
-    /// Share both sources with the comparison widget across frames.
     pub fn texts(&self) -> (&std::sync::Arc<str>, &std::sync::Arc<str>) {
         (&self.draft, &self.disk)
     }
@@ -707,7 +574,6 @@ impl Compared {
     }
 }
 
-/// Only a successful comparison can enter the destructive prompt.
 pub struct PendingOverwrite(Compared);
 
 impl PendingOverwrite {
@@ -720,20 +586,15 @@ impl PendingOverwrite {
     }
 }
 
-/// The Timeline's save state. A conflict is always an edit that is not saved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Edits {
-    /// The events are as the file holds them.
     #[default]
     Saved,
-    /// A write waits for the DM's pause, or after a failed one for the DM's retry.
     Waiting(SaveDeadline<Duration>),
-    /// The file changed on disk under the edits. Saving stops until the DM chooses.
     Conflict,
 }
 
 impl Edits {
-    /// The DM or a run changed the events. A conflict stays until the DM chooses.
     fn edited(self) -> Self {
         let previous = match self {
             Self::Conflict => return self,
@@ -745,44 +606,32 @@ impl Edits {
     }
 }
 
-/// What the last read found of the file. A file that does not read always says why.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum FileRead {
-    /// Read as a timeline, or not there yet (no file was ever read).
     #[default]
     Read,
     Unreadable(String),
-    /// A read failed under the DM's edit. The edit waits until the file reads as it was.
     Unchecked(String),
-    /// It was here, and it is gone. Its events stay in memory until the DM chooses.
     Gone(String),
 }
 
-/// The link picker searches this index. Readers hold it weakly so old indexes can be freed.
 pub struct EventNames {
     names: splat_content::matching::NameList,
-    /// Each event's id, name (`Event::label`), day and link (`reference`), in story order.
     events: Vec<EventName>,
     by_id: std::collections::HashMap<String, usize>,
-    /// A fresh number for each new index.
     serial: u64,
 }
 
-/// One event as the link picker shows and links it.
 pub struct EventName {
     pub id: String,
     pub name: String,
     pub day: u64,
-    /// `[[Timeline#^id|name]]`, the one form a link to an event has (`reference`).
     pub link: String,
-    /// The Timeline file marks the event with its `^id`, so Obsidian follows the link to it. A
-    /// Day is a heading with its id in a `%% splat id=… %%` comment: only Splat follows it.
     pub block: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many events' name indexes this thread made (`EventNames::new`).
     pub static EVENT_NAMES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -816,13 +665,10 @@ impl EventNames {
         }
     }
 
-    /// Changes whenever event names, links or order can have changed.
     pub fn serial(&self) -> u64 {
         self.serial
     }
 
-    /// Rank the matching names before limiting them. Within a tier, give the
-    /// latest in story order first. Return places for `event` and the full count.
     pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
         let words = words.trim().to_lowercase();
         if words.is_empty() {
@@ -844,19 +690,15 @@ impl EventNames {
         (found.into_iter().map(|(_, at)| at.0).collect(), all)
     }
 
-    /// The event at place `at`.
     pub fn event(&self, at: usize) -> Option<&EventName> {
         self.events.get(at)
     }
 
-    /// The place of the event `id`.
     pub fn place(&self, id: &str) -> Option<usize> {
         self.by_id.get(id).copied()
     }
 }
 
-/// The events and where each run's are: what a reader of them looks a run's events up in. A walk
-/// of them is counted (`walks::rows_walked`).
 #[derive(Clone, Copy)]
 pub struct RunEvents<'a> {
     events: &'a [Event],
@@ -864,7 +706,6 @@ pub struct RunEvents<'a> {
 }
 
 impl<'a> RunEvents<'a> {
-    /// The events that record the run `run`, in the events' order, with their positions.
     pub fn of_run(&self, run: Uuid) -> impl DoubleEndedIterator<Item = (usize, &'a Event)> + 'a {
         let events = self.events;
         let of_run = self.shape.runs.get(&run).map_or(&[][..], Vec::as_slice);
@@ -875,24 +716,15 @@ impl<'a> RunEvents<'a> {
     }
 }
 
-/// [`Book`]'s revisions (issue #1152). `any` advances at each change. `shape` advances with each
-/// but a word edit of one event (`Book::edit`), so what is made from the events' order, kinds,
-/// lengths, runs and sessions (`Shape`) stays through typing.
 #[derive(Clone, Debug)]
 struct BookRevision {
     any: Revised<u64>,
     shape: Revised<u64>,
-    /// What `shape` names, made at its first read after it advanced.
     made: OnceLock<Arc<Shape>>,
-    /// The word edits since `shape` advanced, oldest first: the `any` revision each left, and
-    /// the place of its event. At most `WORD_EDITS_KEPT`; `from` is the revision before the
-    /// first kept one.
     words: VecDeque<(Revision, WordEdit)>,
     from: Revision,
 }
 
-/// The most word edits a book keeps for its readers (`Book::word_edits_since`). A reader
-/// that fell further behind makes what it keeps again.
 const WORD_EDITS_KEPT: usize = 64;
 
 impl Default for BookRevision {
@@ -915,7 +747,6 @@ impl BookRevision {
         Changed::Yes
     }
 
-    /// Any change but a word edit: the shape is made again at its next read.
     fn advance(&mut self) {
         self.any.revise(Self::next);
         self.shape.revise(Self::next);
@@ -924,7 +755,6 @@ impl BookRevision {
         self.from = self.any.revision();
     }
 
-    /// A word edit of one event: the shape stays.
     fn advance_words(&mut self, edit: WordEdit) {
         self.any.revise(Self::next);
         self.words.push_back((self.any.revision(), edit));
@@ -935,8 +765,6 @@ impl BookRevision {
         }
     }
 
-    /// The word edits after `seen`, oldest first; none when `seen` is older than the last
-    /// change of the shape or than the kept edits.
     fn words_since(&self, seen: Revision) -> Option<Vec<WordEdit>> {
         let after = if seen == self.from {
             0
@@ -960,7 +788,6 @@ impl BookRevision {
     }
 }
 
-/// One recording suggestion. Its source, key and initial event fields travel together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordedMarker {
     session: Uuid,
@@ -982,8 +809,6 @@ impl RecordedMarker {
     }
 }
 
-/// What the book's events give as a whole, made with one walk of them once per change of the
-/// book's shape (`Book::shape`), never per frame or per typed letter.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Shape {
     starts: Vec<Option<u64>>,
@@ -992,9 +817,7 @@ pub struct Shape {
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
     runs: HashMap<Uuid, Vec<usize>>,
-    /// The first event added from each recording suggestion, in story order.
     markers: HashMap<String, usize>,
-    /// The fights played in each journey, by the journey's id (`Within`).
     fights_in: HashMap<String, Vec<usize>>,
 }
 
@@ -1027,27 +850,22 @@ impl Shape {
         shape
     }
 
-    /// The places of the fights played in the journey `journey` (its id), in story order.
     pub fn fights_in(&self, journey: &str) -> &[usize] {
         self.fights_in.get(journey).map_or(&[], Vec::as_slice)
     }
 
-    /// Each event's start on the clock (`clock`).
     pub fn starts(&self) -> &[Option<u64>] {
         &self.starts
     }
 
-    /// Each event's day (`day_numbers`).
     pub fn days(&self) -> &[u64] {
         &self.days
     }
 
-    /// The clock after every event (`clock_now`).
     pub fn now(&self) -> Option<u64> {
         self.now
     }
 
-    /// The places of the events `Event::is_in(session)` holds, in story order.
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
         self.sessions.get(&session).map_or(&[], Vec::as_slice)
     }
@@ -1058,12 +876,10 @@ impl Book {
         self.path.as_deref()
     }
 
-    /// The book's file: the owner of its kept results.
     pub fn file(&self) -> TimelineFile {
         TimelineFile(self.path.clone().unwrap_or_default())
     }
 
-    /// The owner of an event's results in either view.
     pub fn of_event(&self, id: &str) -> OfEvent {
         OfEvent {
             file: self.file(),
@@ -1076,7 +892,6 @@ impl Book {
         if self.path == path {
             return;
         }
-        // An edit in its pause before saving goes with the file it belongs to.
         self.save();
         if self.unsaved() {
             self.error.get_or_insert_with(|| {
@@ -1086,8 +901,6 @@ impl Book {
             });
             return;
         }
-        // Each result is scoped by its file, so another campaign shows none, and coming back
-        // shows them again.
         let (file, story) = (self.file(), std::mem::take(&mut self.story));
         self.results.stories.insert(file, story);
         *self = Self {
@@ -1104,8 +917,6 @@ impl Book {
         self.read_now();
     }
 
-    /// A failed press on a stale copy link refreshes only the list of copies.
-    /// In particular, never reload the DM's own unsaved events here.
     pub fn missing_copy(&mut self, path: &Path) -> bool {
         if self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false)) {
             self.check_copies(SystemTime::now());
@@ -1124,7 +935,6 @@ impl Book {
             self.copies.clear();
             return;
         };
-        // Keep only notes still in the folder. A failed read is tried again next time.
         let previous = std::mem::take(&mut self.copies);
         self.copies.reserve(previous.len());
         for file in files.flatten() {
@@ -1154,7 +964,6 @@ impl Book {
         }
     }
 
-    /// Retry a failed read. A draft stays: the file that came back is then a conflict.
     pub fn retry_read(&mut self) {
         if self.unreadable().is_none() {
         } else if self.unsaved() {
@@ -1178,7 +987,6 @@ impl Book {
         }
     }
 
-    /// The file as it is now, and whether it is still what Splat last read or wrote.
     fn look(&self, path: &Path) -> (io::Result<Vec<u8>>, bool) {
         let read = read_file(path);
         let same = match &read {
@@ -1188,11 +996,8 @@ impl Book {
         (read, same)
     }
 
-    /// Follow the file: take in a change of it, or stop before the DM's edit when it changed
-    /// under one. False when the events are not the file's with only the DM's own edits since.
     fn follow(&mut self, poll: Option<SystemTime>) -> bool {
         if let Some(path) = self.path.clone() {
-            // Taken before the read, so it can only describe bytes at least that new.
             let stamp = poll.and_then(|now| settled_stamp(&path, now));
             if stamp.is_none() || stamp != self.checked {
                 match self.look(&path) {
@@ -1202,12 +1007,10 @@ impl Book {
                             self.read = FileRead::Read;
                         }
                     }
-                    // Only the fight's own update waits: it is made again on the new events.
                     (read, false) if !self.unsaved() || self.run.is_some() => {
                         self.load(read, stamp);
                     }
                     (Err(error), false) if error.kind() == io::ErrorKind::NotFound => self.went(),
-                    // The edit waits, unchanged, until the file can be read.
                     (Err(error), false) => {
                         self.read = FileRead::Unchecked(FileFault::read(FILE, &error).message());
                     }
@@ -1221,7 +1024,6 @@ impl Book {
         !self.conflict() && self.unreadable().is_none()
     }
 
-    /// The file is gone. Its events stay, and there is no other version to choose from.
     fn went(&mut self) {
         self.baseline = None;
         if self.conflict() {
@@ -1232,9 +1034,7 @@ impl Book {
         ));
     }
 
-    /// Take the file's version in place of the book's.
     fn load(&mut self, read: io::Result<Vec<u8>>, stamp: Option<Stamp>) {
-        // Another version of the file ends the Undo of the last reload.
         self.results.reloaded.end(&self.file());
         self.edits = Edits::Saved;
         self.error = None;
@@ -1279,7 +1079,6 @@ impl Book {
             .map(|(event, day)| (event.id.clone(), reference_label(event, day)))
             .collect();
         self.end_acts_that_changed();
-        // What waited for a file that reads: a draft, then the fight's update on top of it.
         if let Some(draft) = self.draft.take() {
             self.resume(draft);
         }
@@ -1288,8 +1087,6 @@ impl Book {
         }
     }
 
-    /// Note an edit. It saves after a short pause, or at the next `save`. One walk of the
-    /// events, once per change: a word edit of one event goes through `edit`, which walks none.
     pub fn touch(&mut self) {
         self.revision.advance();
         self.story.spell(&self.events, &self.session_links);
@@ -1300,8 +1097,6 @@ impl Book {
         }
     }
 
-    /// What every edit notes: the book waits for its pause to save, and the results an edit
-    /// ends go. A refused Undo's answer ends as at any act; its result stays while it holds.
     fn noted_edit(&mut self) {
         let file = self.file();
         undo::answered(self, Self::acts, |act| act.owner.file == file);
@@ -1310,7 +1105,6 @@ impl Book {
         self.edits = self.edits.edited();
     }
 
-    /// A title, a change of kind or a new day number can change a link's words.
     fn follow_link_title(&mut self, at: usize, day: u64) {
         let event = &self.events[at];
         let label = reference_label(event, day);
@@ -1324,12 +1118,10 @@ impl Book {
         }
     }
 
-    /// The events' acts, for the one Undo path (`design::results::undo`).
     fn acts(&mut self) -> &mut Undos<EventAct> {
         &mut self.results.acts
     }
 
-    /// An event's last act ends at any change that its Undo cannot put back (`EventAct::stands`).
     fn end_acts_that_changed(&mut self) {
         undo::changed(self, Self::acts);
     }
@@ -1342,7 +1134,6 @@ impl Book {
             .clone()
     }
 
-    /// The DM's act on the event at `at`: change it, and keep the act with its Undo.
     fn act(&mut self, at: usize, what: Act, change: impl FnOnce(&mut Event)) -> Ticket {
         let before = self.current_piece(at);
         change(&mut self.events[at]);
@@ -1350,7 +1141,6 @@ impl Book {
         self.record(at, How::Edit(before), what)
     }
 
-    /// Keep an act on the event at `at`, as it is now, in place of its older one.
     fn record(&mut self, at: usize, how: How<Piece<Event>>, what: Act) -> Ticket {
         let after = self.current_piece(at);
         let label = after.item.label(self.shape().days[at]);
@@ -1367,27 +1157,20 @@ impl Book {
         })
     }
 
-    /// Keep the add of `id`, as the event is now, with its Undo. Its ticket, for a page that
-    /// holds the Undo of an add it made.
     pub fn record_added(&mut self, id: &str) -> Option<Ticket> {
         let at = self.position(id)?;
         Some(self.record(at, How::Add, Act::Added))
     }
 
-    /// The version of the events' acts: a page that holds an act's ticket reads it again only
-    /// when this changed, so an unchanged frame visits no act.
     pub fn acts_revision(&self) -> Revision {
         self.results.acts.revision()
     }
 
-    /// The act that `ticket` names, for a footer of the open campaign.
     pub fn act_view(&self, ticket: &Ticket) -> Option<Shown<'_, EventAct>> {
         let shown = self.results.acts.get_by(ticket)?;
         (shown.value().owner.file == self.file()).then_some(shown)
     }
 
-    /// The add that `ticket` names, while it stands (no newer act on that event and no change
-    /// of it): `Some` with the refusal of its last Undo, if any.
     pub fn added_by(&self, ticket: &Ticket) -> Option<Option<Refusal>> {
         let shown = self.results.acts.get_by(ticket)?;
         shown.value().is_added().then(|| shown.refusal().cloned())
@@ -1420,13 +1203,11 @@ impl Book {
         read(index)
     }
 
-    /// The event's last act. Its removal is not here: the event has no row.
     pub fn event_act(&self, id: &str) -> Option<Shown<'_, EventAct>> {
         let position = self.with_act_index(|index| index.events.get(id).copied())?;
         self.results.acts.at_position(position)
     }
 
-    /// The result of an earlier Add is available with its event, or in Older results.
     pub fn latest_add(&self, id: &str) -> bool {
         self.results
             .latest_add
@@ -1462,7 +1243,6 @@ impl Book {
         FightStatus::History(&event.result)
     }
 
-    /// The session that owns the event, independent of later sessions of play.
     pub fn run_session(&self, run: Uuid) -> Option<Uuid> {
         self.events[self.run_position(run)?].own_session()
     }
@@ -1471,7 +1251,6 @@ impl Book {
         self.run_events().of_run(run).next().map(|(at, _)| at)
     }
 
-    /// A copy takes the original fight's place until it has its own event.
     pub fn knows_run(&self, fact: &RunFact) -> bool {
         self.run_position(fact.id).is_some()
             || fact
@@ -1479,19 +1258,13 @@ impl Book {
                 .is_some_and(|id| self.run_position(id).is_some())
     }
 
-    /// Move it here changes the fight's sessions. The session's footer borrows the result.
     pub fn move_run_to_session(&mut self, run: Uuid, session: Uuid) -> Option<Ticket> {
         let at = self.run_position(run)?;
         Some(self.act(at, Act::RunMoved, |event| event.move_run_to(session)))
     }
 
-    /// Undo the act that `ticket` names: the one inverse of every act. First the book follows
-    /// the file, and the act waits for the answer. Then the event gets its old piece back, while
-    /// the story is as the act left it; else the result stays and says why, on every page that
-    /// holds the ticket. The event's id, when it worked.
     pub fn undo(&mut self, ticket: &Ticket) -> Option<String> {
         let file = self.file();
-        // An Undo needs the file as it is: one that went or does not parse refuses it too.
         let read = |book: &mut Self, act: &EventAct| {
             let read = book.read_if_changed() && book.unreadable().is_none();
             book.story.spell(&book.events, &book.session_links);
@@ -1502,27 +1275,22 @@ impl Book {
         };
         self.touch();
         self.story.undone(&act.owner.id);
-        // A journey's checks are saved at once, and so is their Undo.
         if matches!(act.what, Act::Checks(_)) {
             self.save();
         }
         Some(act.owner.id)
     }
 
-    /// The whole file as the book has it.
     fn text(&self) -> String {
         self.story.text(self.shape().days())
     }
 
-    /// The last read or written file, by its content: a draft is of one version.
     fn base(&self) -> Option<String> {
         use sha2::{Digest, Sha256};
         let bytes = self.baseline.as_ref()?;
         Some(format!("{:x}", Sha256::digest(bytes)))
     }
 
-    /// A draft from before a close. While the file is the one it was written against, its save
-    /// goes on.
     fn resume(&mut self, draft: Draft) {
         if self.baseline.as_deref() == Some(draft.text.as_bytes()) {
             return;
@@ -1533,12 +1301,10 @@ impl Book {
         if goes_on {
             self.edits = Edits::Saved.edited();
         } else if self.baseline.is_none() {
-            // A file that went waits for Save again: Splat starts none by itself.
             self.went();
         }
     }
 
-    /// Put a draft over the file's version. The DM chooses between them.
     fn hold(&mut self, draft: Story, events: Vec<Event>) {
         let file = std::mem::replace(&mut self.story, draft);
         self.story.compare(&file);
@@ -1549,12 +1315,10 @@ impl Book {
         self.edits = Edits::Conflict;
     }
 
-    /// Keep an edit that the file refuses through a close or a crash.
     pub fn recover(&mut self, drafts: &mut recovery::Drafts) {
         if self.path.is_none() {
             return;
         }
-        // A campaign has one Timeline. Its session folder can move while Splat is closed.
         let (claim, left) =
             drafts.claim::<Draft>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
         let mut resumed = false;
@@ -1563,7 +1327,6 @@ impl Book {
                 self.draft = Some(left);
             } else {
                 self.resume(left);
-                // Its words stay drafted until they are written, or the DM edits them.
                 (self.drafted, resumed) = (Some(self.revision()), true);
             }
         }
@@ -1572,7 +1335,6 @@ impl Book {
         if self.draft.is_some() || (self.unsaved() && drafted) {
             claim.unchanged(drafts);
         } else if self.unsaved() && (self.not_saved() || self.gone() || claim.is_open(drafts)) {
-            // A draft that exists follows the DM's edits until they are written.
             self.story.spell(&self.events, &self.session_links);
             claim.update(
                 drafts,
@@ -1599,7 +1361,6 @@ impl Book {
         })
     }
 
-    /// Autosave, the DM's retry and the overwrite report a refused write the same way.
     fn write(&mut self, expected: Option<Vec<u8>>, text: String) {
         if let Err(mut error) = self.try_write(expected, text) {
             error.message.insert_str(0, "The timeline was not saved. ");
@@ -1607,7 +1368,6 @@ impl Book {
         }
     }
 
-    /// Replace the file while it holds `expected`.
     fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), SaveError> {
         use splat_campaign::file_batch::{Written, write};
         let path = self.path.clone().ok_or("No campaign is open.".to_owned())?;
@@ -1638,7 +1398,6 @@ impl Book {
                 });
             }
             outcome => {
-                // The path holds other words now: a choice, not a retry.
                 self.edits = Edits::Conflict;
                 let words = "Timeline.md changed again on disk. Compare it before saving.";
                 return Err(match outcome {
@@ -1661,7 +1420,6 @@ impl Book {
         Ok(())
     }
 
-    /// A conflict needs a choice. A failed write waits for the DM's retry.
     fn deadline(&self) -> Option<Duration> {
         match self.edits {
             Edits::Waiting(timer) if self.error.is_none() => Some(timer.due),
@@ -1669,8 +1427,6 @@ impl Book {
         }
     }
 
-    /// Make now the save the autosave timer would make, without its wait: a
-    /// test's capture shows what the DM sees once the timer has run.
     pub fn save_pending(&mut self) {
         if self.deadline().is_some() {
             self.save();
@@ -1678,14 +1434,12 @@ impl Book {
     }
 
     pub fn save(&mut self) {
-        // The file is read first, so an update of the fight alone goes on top of its new words.
         if self.unsaved() && self.path.is_some() && self.follow(None) && self.unsaved() {
             self.story.spell(&self.events, &self.session_links);
             self.write(self.baseline.clone(), self.text());
         }
     }
 
-    /// `Try to save again`, after a failed write.
     pub fn retry_save(&mut self) {
         self.error = None;
         if self.gone() {
@@ -1695,14 +1449,11 @@ impl Book {
         }
     }
 
-    /// An edit typed against an older version of an event meets a newer one from the file:
-    /// saving waits for the DM's choice, as for any edit made on both sides.
     pub fn edited_over_disk(&mut self) {
         self.touch();
         self.edits = Edits::Conflict;
     }
 
-    /// An earlier comparison cannot authorize a later draft or another campaign.
     pub fn overwrite(&mut self, PendingOverwrite(shown): PendingOverwrite) {
         if self.conflict() && self.revision() == shown.revision {
             let expected = shown.disk.as_bytes().to_vec();
@@ -1710,39 +1461,31 @@ impl Book {
         }
     }
 
-    /// The file went, and the DM keeps these events: they go where it was.
     pub fn save_again(&mut self) {
         if !self.gone() {
             return;
         }
-        // A draft that waited for a file that reads is what the DM keeps.
         if let Some(draft) = self.draft.take() {
             let story = formats::read(&draft.text, Some(&self.session_links)).story;
             (self.story, self.events) = (story, draft.events);
             self.revision.advance();
         }
-        // It waits until it is written: a failed one stays gone, for the DM's retry.
         self.edits = Edits::Saved.edited();
         if let Some(run) = self.run.take() {
             self.apply_run(&run);
         }
         self.story.spell(&self.events, &self.session_links);
-        // Only while the file is still missing: one that came back is the DM's to compare.
         self.write(None, self.text());
     }
 
-    /// An edit is waiting for its pause before it saves.
     pub fn unsaved(&self) -> bool {
         self.edits != Edits::Saved
     }
 
-    /// The file changed on disk under the edits: saving stops until the DM chooses. A conflict
-    /// is always an edit not saved (`unsaved`, `not_saved`).
     pub fn conflict(&self) -> bool {
         self.edits == Edits::Conflict
     }
 
-    /// The version of the events and the file's bytes: what a `Memo` keys them by.
     pub fn revision(&self) -> Revision {
         self.revision.any.revision()
     }
@@ -1751,27 +1494,18 @@ impl Book {
         *self.revision.any
     }
 
-    /// The revision of the book's shape: it moves with `revision`, except at a word edit of
-    /// one event (`edit_event`). What is made from the events' order, kinds, lengths, runs and
-    /// sessions keys by it.
     pub fn shape_revision(&self) -> crate::design::memo::Revision {
         self.revision.shape.revision()
     }
 
-    /// The word edits after `seen` (a `revision`), oldest first, each with the readers it
-    /// changed (`WordEdit`): then nothing else changed since. None when anything else changed,
-    /// or `seen` is too old: then a reader makes what it keeps again.
     pub fn word_edits_since(&self, seen: crate::design::memo::Revision) -> Option<Vec<WordEdit>> {
         self.revision.words_since(seen)
     }
 
-    /// The events' days, starts, places and sessions (`Shape`): made at the first read after
-    /// the shape changed, then read in O(1).
     pub fn shape(&self) -> Arc<Shape> {
         self.revision.shape(&self.events).clone()
     }
 
-    /// The place of the event `id`, by a look-up.
     pub fn position(&self, id: &str) -> Option<usize> {
         self.shape()
             .at
@@ -1780,8 +1514,6 @@ impl Book {
             .filter(|&at| self.events.get(at).is_some_and(|event| event.id == id))
     }
 
-    /// An input owns its history, but a late change is valid only for the
-    /// same file, event and words. The duration draft is shared by both views.
     pub fn replace_text(
         &mut self,
         owner: &OfEvent,
@@ -1800,7 +1532,6 @@ impl Book {
             if self.length.words(event) != before {
                 return false;
             }
-            // The field the DM left is settled before another takes the draft.
             checks::settle_length(self, Some(at));
             self.length.type_words(&self.events[at], after);
             return true;
@@ -1824,11 +1555,6 @@ impl Book {
         }
     }
 
-    /// Change the event `id` with `edit`, as one field of its form: the one path of a form's
-    /// edit. A change of its words alone (title, place, notes, result) is a word edit: the
-    /// book's shape stays, and only this event's own records follow . Any other
-    /// change touches the book. The event's Place after result ends: an edit is the next act
-    /// on it. False when the event is gone.
     #[cfg(any(test, feature = "test-support"))]
     pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
         self.edit(id, edit)
@@ -1844,7 +1570,6 @@ impl Book {
         if *after == before {
             return true;
         }
-        // An edit is the next act on the event: its last act ends.
         self.results.acts.end(&self.of_event(id));
         if !words_only(&before, after) {
             self.touch();
@@ -1866,19 +1591,16 @@ impl Book {
         true
     }
 
-    /// The events, in their order.
     pub fn events(&self) -> &[Event] {
         &self.events
     }
 
-    /// The events, for a test to change before `touch`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn events_mut(&mut self) -> &mut Vec<Event> {
         self.revision.advance();
         &mut self.events
     }
 
-    /// The events with each run's looked up (issue #1048).
     pub fn run_events(&self) -> RunEvents<'_> {
         RunEvents {
             events: &self.events,
@@ -1886,13 +1608,10 @@ impl Book {
         }
     }
 
-    /// The events' name index when it is made for the events now; `None` else. O(1): a draw
-    /// reads it, and only the link picker's search makes it (`event_names`).
     pub fn event_names_made(&self) -> Option<std::sync::Arc<EventNames>> {
         self.names.get(self.shape_revision()).cloned()
     }
 
-    /// A new index only after a change to the shape or a title (`edit_event`).
     pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
         let revision = self.shape_revision();
         let events = &self.events;
@@ -1901,14 +1620,10 @@ impl Book {
             .clone()
     }
 
-    /// The event `id` has words or a place that wait for the save: the one answer for its
-    /// list row's mark, its title's mark and its save word (issue #1155).
     pub fn event_unsaved(&self, id: &str) -> bool {
         self.length.pending(id) || self.unsaved() && self.story.unsaved(id)
     }
 
-    /// Read the replacement before giving up the draft. If the file is missing or
-    /// damaged, the comparison keeps showing the fault and the draft stays open.
     pub fn reload_keeping_undo(&mut self) {
         let Some(Ok(bytes)) = self.path.as_deref().map(read_file) else {
             return;
@@ -1931,7 +1646,6 @@ impl Book {
         Some(shown.value().count())
     }
 
-    /// The Undo of the last reload (`Reloaded`).
     pub fn undo_reload(&mut self, ticket: Ticket) {
         let file = self.file();
         let reloaded: undo::Store<Reloaded> = |book| &mut book.results.reloaded;
@@ -1958,8 +1672,6 @@ impl Book {
         })
     }
 
-    /// The rail's short words for `attention_status`, as the notes have `Notes changed`: the
-    /// rail's column holds them whole; the whole words are its hover.
     pub fn rail_word(&self) -> &'static str {
         if self.conflict() {
             "Timeline changed"
@@ -1968,7 +1680,6 @@ impl Book {
         }
     }
 
-    /// A conflict waits for a choice, even when a failed write found it.
     pub fn retry_message(&self) -> Option<&str> {
         self.error
             .as_ref()
@@ -1976,7 +1687,6 @@ impl Book {
             .map(|error| error.message.as_str())
     }
 
-    /// Why this event is not in `Timeline.md`, in the words the Timeline page shows, or none.
     pub fn event_not_saved(&self, id: &str) -> Option<String> {
         if !self.not_saved() || !self.event_unsaved(id) {
             return None;
@@ -1988,7 +1698,6 @@ impl Book {
         )
     }
 
-    /// Why the file cannot be read, or that it went: the book then saves nothing by itself.
     pub fn unreadable(&self) -> Option<&str> {
         match &self.read {
             FileRead::Read => None,
@@ -1996,7 +1705,6 @@ impl Book {
         }
     }
 
-    /// The file was here, and it is gone (`unreadable` says so).
     pub fn gone(&self) -> bool {
         matches!(self.read, FileRead::Gone(_))
     }
@@ -2029,17 +1737,12 @@ impl Book {
     }
 
     fn poll_files(&mut self, now: SystemTime) {
-        // A dirty or conflicted book still follows the folder's other timeline file.
         self.check_copies(now);
         if !self.unsaved() {
             self.follow(Some(now));
         }
     }
 
-    /// An act that needs the newest events checks the bytes, even if the stamp is unchanged.
-    /// False: the file changed under an edit, or could not be read under one, so the events
-    /// may lack what it holds. A file that reads but does not parse is read: `unreadable` says
-    /// why, as the act's own answer.
     pub fn read_if_changed(&mut self) -> bool {
         self.check_copies(SystemTime::now());
         self.follow(None);
@@ -2047,8 +1750,6 @@ impl Book {
         !self.conflict() && !(missed && self.unsaved())
     }
 
-    /// Does the file still hold what Splat last read or wrote? Another file's Undo asks this
-    /// before it removes a file that an event names.
     pub fn file_unchanged(&self) -> Result<bool, String> {
         let Some(path) = self.path() else {
             return Ok(true);
@@ -2061,8 +1762,6 @@ impl Book {
         }
     }
 
-    /// Where a new event of this session goes: after the session's last event, or at the end. A
-    /// rest found in an old recording belongs with its session, not after what happened since.
     fn session_end(&self, session: Option<Uuid>) -> usize {
         session
             .and_then(|session| {
@@ -2073,7 +1772,6 @@ impl Book {
             .map_or(self.events.len(), |index| index + 1)
     }
 
-    /// The events as `Timeline.md` holds them on disk now, when it can be read.
     pub fn on_disk(&self) -> Option<Vec<Event>> {
         let text = fs::read_to_string(self.path.as_ref()?).ok()?;
         Some(
@@ -2083,8 +1781,6 @@ impl Book {
         )
     }
 
-    /// A run's fight that was placed in a journey goes after its session's last event, as any
-    /// fight does, and is saved: its check changed in the merge of the save that placed it.
     pub fn leave_journey(&mut self, run: Uuid) {
         let Some(from) = self.run_position(run) else {
             return;
@@ -2098,7 +1794,6 @@ impl Book {
         self.save();
     }
 
-    /// Start the clock before existing entries without moving any of them.
     pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
         if self.events.is_empty() || self.shape().now().is_some() {
             return None;
@@ -2113,7 +1808,6 @@ impl Book {
         )
     }
 
-    /// Insert the rest at the fight in story order, in the session shown before the press.
     pub fn rest_after_fight(&mut self, owner: &OfEvent, session: Option<Uuid>) -> Option<String> {
         let at = self
             .position(&owner.id)
@@ -2129,8 +1823,6 @@ impl Book {
         id
     }
 
-    /// A live party rest always counts for starting HP. Recorded events use `add`
-    /// and affect starting HP only if the DM chooses to count them.
     pub fn add_long_rest(&mut self, session: Uuid) -> String {
         let mut event = Event::new(new_id(), Kind::LongRest, Some(session));
         event.restores = true;
@@ -2149,8 +1841,6 @@ impl Book {
         {
             return;
         }
-        // Counting a historical rest sets starting HP for its session. It never
-        // becomes a live rest. An existing ruling keeps its place across toggles.
         let order = match event.starting_hp_order() {
             0 if restores => self.next_order(),
             _ => event.hp_order,
@@ -2175,9 +1865,6 @@ impl Book {
             .filter(|shown| shown.value().checks().is_some())
     }
 
-    /// Put event `id` where `place` says: first, or straight after another. The list is the
-    /// story's order. Refused with its reason, and nothing moves, when either event is gone (a
-    /// sync removed it) or the event would go after itself.
     pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
         let Some(index) = self.position(id) else {
             return Err("This event is no longer in the timeline. Nothing moved.");
@@ -2191,7 +1878,6 @@ impl Book {
                 let Some(before) = self.position(after) else {
                     return Err("That event is no longer in the timeline. Nothing moved.");
                 };
-                // Its place once the moved event is out of the list, then one on.
                 if before < index { before + 1 } else { before }
             }
         };
@@ -2211,8 +1897,6 @@ impl Book {
         self.story.place(from, to);
     }
 
-    /// The Place after results of this book's file, newest first, to show. A move ends every
-    /// older one, as it changes the order they left.
     pub fn placed_shown(&self) -> impl Iterator<Item = Shown<'_, EventAct>> {
         let moves = self.with_act_index(|index| index.moves.clone());
         moves
@@ -2220,12 +1904,10 @@ impl Book {
             .filter_map(|position| self.results.acts.at_position(position))
     }
 
-    /// One press and one step of undo, not a dialog.
     pub fn remove(&mut self, id: &str) {
         self.remove_linked(id, Vec::new(), false);
     }
 
-    /// `mentions`: the notes that link to the event, for its notice.
     pub fn remove_linked(&mut self, id: &str, mentions: Vec<(Uuid, String)>, reopen: bool) {
         let Some(at) = self.position(id) else {
             return;
@@ -2251,7 +1933,6 @@ impl Book {
         });
     }
 
-    /// The removals of this book's file, newest first.
     pub fn removals(&self) -> impl Iterator<Item = &EventAct> {
         self.results
             .acts
@@ -2265,7 +1946,6 @@ impl Book {
         self.removals().next().map(EventAct::label)
     }
 
-    /// What a run says now. `played` means it changed while open, and it was not only opened.
     #[cfg(any(test, feature = "test-support"))]
     pub fn record_run(&mut self, fact: &RunFact, session: Option<Uuid>, played: bool) {
         self.record_update(RunUpdate {
@@ -2276,9 +1956,6 @@ impl Book {
         });
     }
 
-    /// Every run sits on the timeline without a step from the DM. The DM's words stay, and so
-    /// does the DM's undo, because a new round is not an edit. While the DM has no edit that
-    /// waits, the update is kept, to be made again on a file that changed or could not be read.
     fn record_update(&mut self, update: RunUpdate) {
         let alone = !self.unsaved() || self.run.is_some();
         if self.unreadable().is_none() {
@@ -2289,7 +1966,6 @@ impl Book {
         }
     }
 
-    /// The order for what is played or ruled on next.
     pub fn next_order(&self) -> u64 {
         next_order(
             self.events
@@ -2298,9 +1974,6 @@ impl Book {
         )
     }
 
-    /// The open run's facts changed, from `before`. A run that was already over when it opened
-    /// is being read. It adds nothing to the story, whichever session is now current. `road`:
-    /// the journey and the check where a fight that enters now is played.
     pub fn record_change(
         &mut self,
         before: Option<&RunFact>,
@@ -2308,8 +1981,6 @@ impl Book {
         session: Option<Uuid>,
         road: Option<&Within>,
     ) {
-        // A loot roll or Undo in History is a step, but it cannot move the
-        // old fight to today's session or add it to today's party history.
         let history = matches!(fact.state, RunState::Ended(_))
             && before
                 .is_none_or(|old| old.id == fact.id && matches!(old.state, RunState::Ended(_)));
@@ -2339,9 +2010,6 @@ impl Book {
             self.touch();
             Some(at)
         });
-        // Undo may remove only the automatic row Begin combat creates. Keep the
-        // comparison here so any new editable field is protected by default.
-        // The result, order and journey position come from play itself.
         let automatic = |id, result, order, within| {
             let mut event = Event::new(id, Kind::Encounter, session);
             event.title = fact.name.clone();
@@ -2353,7 +2021,6 @@ impl Book {
         };
         let result = match &fact.state {
             RunState::Setup => {
-                // Undo of Begin combat. An event the DM wrote on stays, without a result.
                 if let Some(index) = index {
                     let event = &self.events[index];
                     if *event
@@ -2387,7 +2054,6 @@ impl Book {
                     self.events[index].result = result;
                     self.touch();
                 }
-                // Opening a fight to read it is not playing it.
                 if *played {
                     let next = self.next_order();
                     if self.events[index].record_play(session, next) {
@@ -2411,8 +2077,6 @@ impl Book {
         }
     }
 
-    /// A fight begun from a journey's check goes after that journey and the fights in it at
-    /// the same or an earlier check. None when the journey is gone.
     fn journey_place(&self, within: &Within) -> Option<usize> {
         let after = self.position(&within.journey)? + 1;
         let earlier = self.events[after..].iter().take_while(|other| {
@@ -2424,12 +2088,10 @@ impl Book {
         Some(after + earlier.count())
     }
 
-    /// The event added from this suggestion, even after an edit or a move.
     pub fn suggested_event(&self, source: &RecordedMarker) -> Option<&Event> {
         self.events.get(*self.shape().markers.get(&source.key)?)
     }
 
-    /// A transcript suggestion becomes a normal Timeline add. Both views use this one ticket.
     pub fn add_marker(&mut self, source: &RecordedMarker) -> Option<Ticket> {
         if self.suggested_event(source).is_some() {
             return None;
@@ -2449,8 +2111,6 @@ impl Book {
         Some(self.record(at, How::Add, Act::Added))
     }
 
-    /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
-    /// list, its pickers' events) keeps the old words. A change to save is `touch`'s.
     pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
         self.revision.advance();
         self.events.iter_mut().find(|event| event.id == id)
@@ -2471,8 +2131,6 @@ mod tests {
     )]
     use super::*;
 
-    /// Both Plan and Timeline use edit_event. Read the file while more keys
-    /// are arriving, before any blur, forced save or capture can flush it.
     #[test]
     fn event_notes_save_during_typing_and_after_a_pause() {
         let dir = tempfile::tempdir().unwrap();
@@ -2514,9 +2172,6 @@ mod tests {
         );
     }
 
-    /// An outside change under an edit always asks. The draft survives a crash and a moved
-    /// folder, and Overwrite needs a comparison of the draft as it is now. Words the file
-    /// cannot hold survive a restart whole.
     #[test]
     fn a_conflict_draft_survives_a_restart_and_overwrite_needs_a_fresh_comparison() {
         let dir = tempfile::tempdir().unwrap();
@@ -2594,7 +2249,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         let draft = book.conflict_comparison().unwrap().draft;
         drafts.restart();
-        // The campaign moved its session folder before the DM reopened it.
         let moved = tempfile::tempdir().unwrap();
         fs::rename(&path, moved.path().join(FILE)).unwrap();
         let path = moved.path().join(FILE);
@@ -2609,7 +2263,6 @@ mod tests {
         book.overwrite(shown.ask_to_overwrite());
         assert!(!book.unsaved());
         assert_eq!(fs::read_to_string(&path).unwrap(), draft.as_ref());
-        // A crash after Overwrite but before local cleanup does not restore a stale edit.
         drafts.restart();
         let mut again = self::book(moved.path());
         again.recover(&mut drafts);
@@ -2617,7 +2270,6 @@ mod tests {
         assert!(drafts.is_empty());
     }
 
-    /// A fight's own update never asks: it is made again on the file as it is now.
     #[test]
     fn a_run_update_is_made_again_on_a_file_that_changed() {
         let dir = tempfile::tempdir().unwrap();
@@ -2760,7 +2412,6 @@ mod tests {
         assert!(book.unreadable().is_none());
         assert_eq!(book.events.len(), 2);
         assert_eq!(book.events[1].run, Some(fact(RunState::Running).id));
-        // A waiting round and an outside edit of another event both keep Undo.
         let rest = book.add(Kind::LongRest, None);
         book.save();
         book.remove(&rest);
@@ -2813,7 +2464,6 @@ mod tests {
             events,
             ..Default::default()
         };
-        // Past even a two-second file time tick, so the first read can be kept.
         let now = std::time::SystemTime::now() + Duration::from_secs(5);
         let reads = || DISK_READS.with(|reads| reads.replace((0, 0)));
         reads();
@@ -2855,9 +2505,6 @@ mod tests {
         book.poll(&StateContext::new());
         assert!(book.duplicate.as_deref() == Some(copy.as_path()));
         assert!(copy.exists());
-        // M4 review: the copy is renamed outside, then removed, while the book is dirty (an
-        // edit waits): the warning follows it, then ends, so its file line never opens an old
-        // path.
         book.add(Kind::Travel, None);
         assert!(book.unsaved());
         let renamed = dir.path().join("Timeline (old).md");
@@ -2983,7 +2630,6 @@ mod tests {
             "rolling loot in History adds no fight"
         );
 
-        // A run that ends while open is the story.
         let running = fact(RunState::Running);
         book.record_change(None, &running, None, None);
         assert_eq!(book.events.len(), 1);
@@ -2993,7 +2639,6 @@ mod tests {
         book.record_change(Some(&ended), &loot, today, None);
         assert_eq!(book.events[0], event, "the fight stays in its own session");
 
-        // Keep both, on a run that ended: the copy has a new ID, and it is the story too.
         let copy = RunFact {
             id: Uuid::new_v4(),
             ..ended.clone()
@@ -3001,7 +2646,6 @@ mod tests {
         book.record_change(Some(&ended), &copy, None, None);
         assert_eq!(book.events.len(), 2);
 
-        // Opened again, it keeps its event up to date.
         book.record_change(None, &ended, None, None);
         assert_eq!(book.events.len(), 2);
     }
@@ -3025,7 +2669,6 @@ mod tests {
         );
         assert!(text.contains(&format!("- Long rest ^{rest}")), "{text}");
         assert!(text.contains("3 days"), "{text}");
-        // The catalogue scan treats any `splat_` frontmatter line as an entry.
         assert!(!text.lines().any(|line| line.starts_with("splat_")));
         assert_eq!(book(dir.path()).events, first.events);
     }
@@ -3250,8 +2893,6 @@ mod tests {
                         "one journey with the same duration: {context}"
                     );
 
-                    // Day 1 starts at minute zero. The next Day always starts at a
-                    // strictly later midnight, even when the journey ends at midnight.
                     let midnight = (total / 1440 + 1) * 1440;
                     events.push(event(Kind::Day, ""));
                     events.push(travel(1));
@@ -3274,12 +2915,10 @@ mod tests {
             let events: Vec<_> = list.iter().map(|(k, d)| event(*k, d)).collect();
             (day_numbers(&events), clock_now(&events))
         };
-        // A journey moves the clock, so adding a day after it counts another.
         assert_eq!(
             days(&[(Day, ""), (Travel, "1 day"), (Day, "")]),
             (vec![1, 1, 3], Some(2880))
         );
-        // Forgotten or short durations cannot make the count drift.
         assert_eq!(days(&[(Day, ""), (LongRest, ""), (Day, "")]).0, [1, 1, 2]);
         assert_eq!(
             days(&[(Day, ""), (Travel, "30 hours"), (Day, "")]).0,
@@ -3289,7 +2928,6 @@ mod tests {
         assert_eq!(days(&[(Day, ""), (LongRest, "2 hours")]).1, Some(120));
         assert_eq!(days(&[(Day, ""), (Encounter, "")]).1, Some(0));
         assert_eq!(clock_words(1500), "Day 2, 01:00");
-        // AD1: minutes show, so a ten-minute event ends at a different time from its start.
         assert_eq!(clock_words(0), "Day 1, 00:00");
         assert_eq!(clock_words(10), "Day 1, 00:10");
         assert_eq!(clock_words(DAY - 1), "Day 1, 23:59");
@@ -3299,7 +2937,6 @@ mod tests {
     #[test]
     fn a_length_the_clock_cannot_read_says_so() {
         assert!(event(Kind::Travel, "a few hours").time_not_read());
-        // Round 26 FG4, FD7: the part is a warning with its icon, not a muted fact.
         assert_eq!(
             event(Kind::Travel, "a few hours").summary(Some("Session 8")),
             format!(
@@ -3310,7 +2947,6 @@ mod tests {
         assert!(!event(Kind::Travel, "half a day").time_not_read());
         assert_eq!(event(Kind::Travel, "half a day").time_warning(), None);
         assert!(!event(Kind::Travel, "3 days").time_not_read());
-        // A day has no length, so words there are no warning.
         assert_eq!(event(Kind::Day, "a few hours").time_warning(), None);
         assert!(!event(Kind::Travel, "").time_not_read());
         assert_eq!(
@@ -3375,7 +3011,6 @@ mod tests {
         book.save();
         assert!(book.conflict());
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
-        // A later edit keeps the choice: saving still waits for it.
         book.touch();
         assert!(book.conflict(), "an edit ends the conflict");
         let revision = book.revision();
@@ -3431,8 +3066,6 @@ mod tests {
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
         assert_eq!(book.events[1].id, rest);
         assert_eq!(book.dropped(), None);
-        // Undo brings back the choice, never permission for the timer or Ctrl+S to
-        // replace the file that caused the conflict.
         let path = dir.path().join(FILE);
         book.save_pending();
         book.save();
@@ -3443,13 +3076,11 @@ mod tests {
         );
         assert!(book.conflict());
 
-        // An outside-only addition already there at reload belongs to both sides.
         let mut other = self::book(dir.path());
         let road = other.add(Kind::Travel, None);
         other.save();
         let with_road = fs::read(&path).unwrap();
         book.reload_keeping_undo();
-        // Undo puts back the draft as it was: the outside addition is the file's, to compare.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
         assert_eq!(book.events[0].title, "Our edit");
         assert_eq!(book.events[1].id, rest);
@@ -3464,7 +3095,6 @@ mod tests {
         assert_eq!(recovered.events, book.events);
         assert_eq!(fs::read(&path).unwrap(), with_road);
 
-        // An invalid file is no replacement for a draft.
         fs::write(&path, "not a timeline").unwrap();
         book.reload_keeping_undo();
         assert!(book.conflict() && book.dropped().is_none());
@@ -3472,7 +3102,6 @@ mod tests {
         fs::write(&path, &with_road).unwrap();
         book.reload_keeping_undo();
         assert_eq!(book.dropped(), Some(2));
-        // A change after the reload stops Undo even before the next poll.
         other.edit_event(&road, |event| event.place = "East gate".into());
         other.save();
         let synced = fs::read(&path).unwrap();
@@ -3543,7 +3172,6 @@ mod tests {
         assert_eq!(book.events[0].own_session(), Some(session));
         assert_eq!(book.events[0].result, "Round 3");
 
-        // An untouched row leaves with Begin combat.
         book.record_run(&fact(RunState::Setup), Some(session), true);
         assert!(book.events.is_empty());
         book.record_run(&fact(RunState::Running), Some(session), true);
@@ -3587,9 +3215,6 @@ mod tests {
         assert_eq!(book.events[0].result, "");
     }
 
-    /// F9, W5-D1: a fight begun from a journey's day-two check is played at that check, inside
-    /// the journey, and the journey keeps its length and checks. Its one write is the fight's
-    /// event in `Timeline.md`; the run's `Undo: begin combat` takes it back to the byte.
     #[test]
     fn w5_d1_a_fight_from_a_check_is_played_at_it_and_undo_restores_the_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -3610,7 +3235,6 @@ mod tests {
         }
         book.save();
         let journey_before = book.event_mut(&journey).unwrap().clone();
-        // An edit on disk a moment before: the rest gets a place in Obsidian.
         let text = fs::read_to_string(&path).unwrap().replace(
             &format!("- Short rest ^{rest}\n"),
             &format!("- Short rest ^{rest}\n  - Place: The ford\n"),
@@ -3619,7 +3243,6 @@ mod tests {
         book.read_if_changed();
         let before = fs::read_to_string(&path).unwrap();
 
-        // Act A: combat begins, from the check at 24 hours.
         let road = Within {
             journey: journey.clone(),
             at: 24,
@@ -3643,7 +3266,6 @@ mod tests {
         assert_eq!(day_numbers(&book.events)[2], 2);
         assert_eq!(book.events[1], journey_before, "the journey is as it was");
 
-        // A failed save keeps the fight in memory and says so; the next save writes it.
         use std::os::unix::fs::PermissionsExt;
         let open = fs::metadata(dir.path()).unwrap().permissions();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
@@ -3665,12 +3287,10 @@ mod tests {
             written.contains("- Place: The ford"),
             "the outside edit stays"
         );
-        // After a restart the file gives the same day.
         let again = self::book(dir.path());
         assert_eq!(again.events, book.events);
         assert_eq!(clock(&again.events)[2], Some(DAY));
 
-        // Act B, unrelated: the DM names the rest. Then Undo of A takes only A's event.
         book.event_mut(&rest).unwrap().title = "Breather".into();
         book.touch();
         book.save();
@@ -3684,9 +3304,6 @@ mod tests {
         assert_eq!(book.events[1], journey_before);
     }
 
-    /// Review round 2, finding 5: the road fight's Undo gives back the file's words, with LF or
-    /// CRLF and with or without a final line break, after a restart, an act B and an outside
-    /// edit. A save writes LF and a final line break.
     #[test]
     fn pr284_r2_undo_matrix() {
         let mut failures = Vec::new();
@@ -3717,7 +3334,6 @@ mod tests {
                 b.record_change(Some(&fact(RunState::Setup)), &run, session, Some(&within));
                 b.save();
                 assert!(b.error.is_none() && b.events.iter().any(|e| e.run == Some(run.id)));
-                // Restart; act B names the journey; an outside edit gives it a place.
                 b = book(dir.path());
                 b.event_mut(&road).unwrap().title = "Northern road".into();
                 b.touch();
@@ -3751,9 +3367,6 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
-    /// Review of PR 284, finding 2: Begin decides from the file on disk, and a change that lands
-    /// after that read meets the check again after the save's merge. Either way the fight is an
-    /// ordinary one, never at the old day.
     #[test]
     fn pr284_review_stale_check_at_begin() {
         let dir = tempfile::tempdir().unwrap();
@@ -3778,8 +3391,6 @@ mod tests {
             Err(checks::OffRoad::Changed),
             "the file on disk has another check"
         );
-        // The change lands after Begin read the file: the save makes the fight again on the new
-        // file, and the check there sends the fight after the session's last event.
         let within = mark.place(&b.events, session).unwrap();
         let running = fact(RunState::Running);
         b.record_change(
@@ -3805,8 +3416,6 @@ mod tests {
         assert!(text.contains("17 · Nothing happens.") && !text.contains("journey="));
     }
 
-    /// Review finding 3: the place inside a journey holds only for a fight; an event whose kind
-    /// changed is an ordinary event in the sequence.
     #[test]
     fn pr284_review_changed_kind_uses_ordinary_clock() {
         let mut road = event(Kind::Travel, "2 days");
@@ -3820,8 +3429,6 @@ mod tests {
         assert_eq!(clock(&events)[2], Some(3 * DAY));
     }
 
-    /// Review finding 3: the clock after a journey is the later of its end and each fight's
-    /// end inside it, so a fight never ends after `Now`.
     #[test]
     fn pr284_review_duration_beyond_journey() {
         let mut road = event(Kind::Travel, "2 days");
@@ -3842,8 +3449,6 @@ mod tests {
         assert_eq!(clock_now(&events), Some(2 * DAY), "the journey ends later");
     }
 
-    /// Review finding 5: the road fight's Undo gives back a valid file with no blank line
-    /// between events to the byte, as it does a file with blank lines (the test above).
     #[test]
     fn pr284_review_compact_file_exact_undo() {
         let dir = tempfile::tempdir().unwrap();
@@ -3871,8 +3476,6 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), before);
     }
 
-    /// Review finding 5: an ordinary add and its Undo write the bytes that `main` writes. The
-    /// removal leaves the line break that the add brought; only a road fight takes its own.
     #[test]
     fn pr284_review_plain_add_undo_bytes() {
         let dir = tempfile::tempdir().unwrap();
@@ -3903,8 +3506,6 @@ mod tests {
         assert_eq!(press_footer_undo(&mut b, TestUndo::Remove), Some(first));
     }
 
-    /// A fight inside a journey that the DM later shortened, or moved before it, follows the
-    /// event before it, as any fight does: never a day the journey no longer covers.
     #[test]
     fn w5_d1_a_fight_outside_its_journey_now_follows_the_event_before_it() {
         let mut travel = event(Kind::Travel, "1 day");
@@ -3931,7 +3532,6 @@ mod tests {
         book.save();
         book.reload();
         assert_eq!(book.shape().of_session(first), &[0]);
-        // Opened under the later session, and closed again: nothing was played.
         book.record_run(&run, later, false);
         assert!(book.events[0].sessions().eq([first]));
         assert_eq!(party_state(&book.events, later), PartyState::default());
@@ -3941,7 +3541,6 @@ mod tests {
         book.save();
         book.reload();
         assert_eq!(book.shape().of_session(later), &[0]);
-        // Opening the fight in a third session leaves the first two alone.
         let third = Some(Uuid::new_v4());
         let sessions = [first, later, third];
         let check = |book: &Book, expected: [bool; 3]| {
@@ -3954,7 +3553,6 @@ mod tests {
         };
         book.record_change(None, &run, third, None);
         check(&book, [true, true, false]);
-        // Play one more round. Each session should still show the same fight once.
         let mut next = run.clone();
         next.steps += 1;
         next.round += 1;
@@ -3989,13 +3587,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(order(&book), vec![bridge.id, shrine.id]);
-        // Opened and not played: the order stays.
         book.record_run(&bridge, session, false);
         assert_eq!(order(&book), vec![bridge.id, shrine.id]);
         bridge.steps += 1;
         book.record_run(&bridge, session, true);
         assert_eq!(order(&book), vec![shrine.id, bridge.id]);
-        // A rest marked after that wipes both, wherever it sits in the list.
         let rest = book.add(Kind::LongRest, session);
         let next = book.next_order();
         let event = book.event_mut(&rest).unwrap();
@@ -4064,15 +3660,12 @@ mod tests {
         };
         book.record_run(&next, None, true);
         assert_eq!(book.events[0].result, "Round 4");
-        // iter-23-S FK2: the round is the session's state now, so another session's edit after
-        // it still keeps the Undo.
         book.add(Kind::Travel, Some(Uuid::from_u128(1)));
         assert_eq!(book.removed(), Some("Long rest"));
         assert_eq!(
             crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove),
             Some(rest.clone())
         );
-        // Setup and a new fight in either session leave the deletion alone.
         book.remove(&rest);
         let started = RunFact {
             id: Uuid::from_u128(8),
@@ -4109,8 +3702,6 @@ mod tests {
         assert!(book.events.iter().any(|event| event.run == Some(begun.id)));
         assert_eq!(book.removed(), Some("Long rest"));
         assert!(!book.events.iter().any(|event| event.id == rest));
-        // A removed fight whose run comes back in another session: its Undo would give the run
-        // a second event, so it ends.
         let fight = book
             .events
             .iter()
@@ -4151,12 +3742,9 @@ mod tests {
         book.save_again();
         assert!(book.unreadable().is_none());
         assert!(fs::read_to_string(&path).unwrap().contains(&rest));
-        // What the run said while the file was gone is recorded, and is in the file.
         assert_eq!(book.events[1].result, "Round 3");
         assert!(fs::read_to_string(&path).unwrap().contains("Round 3"));
         assert!(!book.not_saved());
-        // The file goes again, and comes back from outside Splat. The next look finds it,
-        // and what the run said meanwhile is recorded.
         let valid = fs::read(&path).unwrap();
         fs::remove_file(&path).unwrap();
         book.reload();
@@ -4170,15 +3758,12 @@ mod tests {
         book.poll(&StateContext::new());
         assert!(book.gone(), "nothing to find yet");
         fs::write(&path, valid).unwrap();
-        // A file that went is looked for once each pause between looks, not on each frame.
         book.poll(&StateContext::new());
         assert!(book.gone(), "the next look is after the pause");
         book.last_check = None;
         book.poll(&StateContext::new());
         assert!(book.unreadable().is_none());
         assert_eq!(book.events[1].result, "Round 4");
-        // The file goes again, with no edit waiting, and the folder refuses the restore. The
-        // restore waits for the DM's retry, and says so.
         book.save();
         assert!(!book.unsaved(), "{:?}", book.error);
         fs::rename(&path, dir.path().join("Moved again.md")).unwrap();
@@ -4202,8 +3787,6 @@ mod tests {
         assert!(!path.exists(), "recovery waits for an explicit retry");
         assert!(book.not_saved());
         assert_eq!(book.events, expected);
-        // An unreadable file, moved with the session folder and then removed. Save again
-        // must restore both events before the open fight reports its new round.
         let broken = tempfile::tempdir().unwrap();
         let moved = tempfile::tempdir().unwrap();
         let moved_file = moved.path().join(FILE);
@@ -4226,7 +3809,6 @@ mod tests {
         assert_eq!(restored.events[0].id, rest);
         assert_eq!(restored.events[1].id, expected[1].id);
         assert_eq!(restored.events[1].result, "Round 5");
-        // The DM's retry writes the events where the file was.
         book.retry_save();
         let error = &book.error;
         assert!(
@@ -4272,7 +3854,6 @@ mod tests {
         book.remove(&rest);
         book.add(Kind::Travel, one);
         assert_eq!(press_footer_undo(&mut book, TestUndo::Remove), Some(rest));
-        // Before the next poll, a sync that put the same event back must stop Undo.
         let dir = tempfile::tempdir().unwrap();
         let mut saved = self::book(dir.path());
         let road = saved.add(Kind::Travel, one);
@@ -4336,8 +3917,6 @@ mod tests {
             "both rows return in order"
         );
 
-        // Of five rows, delete the middle one and then both its neighbours.
-        // Restoring any one of them must leave room for either of the others.
         saved.add(Kind::Travel, two);
         saved.add(Kind::Travel, two);
         saved.save();
@@ -4365,7 +3944,6 @@ mod tests {
             );
         }
 
-        // A second removal before the first Undo reaches disk must still own the original.
         let text =
             "---\ntimeline_version: 3\n---\n\n- Encounter: **Bridge** ^t-a\n  - Restores: maybe\n";
         fs::write(&path, text).unwrap();
@@ -4381,7 +3959,6 @@ mod tests {
         saved.save();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
 
-        // A new round of a different fight leaves the deletion alone, even in this session.
         let mut book = Book::default();
         book.add(Kind::Travel, one);
         book.record_change(None, &fact(RunState::Running), one, None);
@@ -4447,7 +4024,6 @@ mod tests {
             (Kind::Travel, "To Emberfall", "3 days")
         );
         assert_eq!(event.notes, "Near 00:10:00 in the recording.");
-        // A rename does not bring the offer back, and another event does not answer for it.
         book.edit_event(&id, |event| event.title = "The road".into());
         assert!(book.act_view(&ticket).is_none());
         assert!(book.undo(&ticket).is_none(), "a late press keeps the edit");
@@ -4542,13 +4118,10 @@ mod tests {
         assert_eq!(party_state(&book.events, session), before);
         book.remove(&id);
         assert_eq!(party_state(&book.events, session), before);
-        // A live party rest restores. Removing it takes the ruling back.
         let added = book.add_long_rest(played);
         assert!(party_state(&book.events, session).rested);
         book.remove(&added);
         assert_eq!(party_state(&book.events, session), before);
-        // Recording history has no effect on play. The explicit ruling follows
-        // the fight, and its Undo also restores the previous starting HP order.
         let recorded = book.add(Kind::LongRest, session);
         let last = last_play(&book.events);
         assert!(last.is_some());
@@ -4610,7 +4183,6 @@ mod tests {
         assert!(book.event_mut(&id).unwrap().restores && book.event_mut(&other).unwrap().restores);
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Ruling);
         assert!(!book.event_mut(&other).unwrap().restores);
-        // Recording markers remain proposals, without an automatic HP ruling.
         let marker = book.add(Kind::LongRest, session);
         assert!(!book.event_mut(&marker).unwrap().restores);
     }
@@ -4630,10 +4202,8 @@ mod tests {
         assert_eq!(party_state(&events, session), PartyState::default());
         events.push(event(Kind::Encounter, Some(first), false));
         assert_eq!(party_state(&events, session).fights.len(), 1);
-        // A rest that restored nobody changes nothing.
         events.push(event(Kind::LongRest, None, false));
         assert_eq!(party_state(&events, session).fights.len(), 1);
-        // A marked rest wipes out the fights before it, and later fights count from it.
         events.push(event(Kind::LongRest, None, true));
         let rested = party_state(&events, session);
         assert!(rested.rested && rested.fights.is_empty());
@@ -4642,12 +4212,10 @@ mod tests {
         let state = party_state(&events, session);
         assert!(state.rested);
         assert_eq!(state.fights[0].0, second);
-        // A fight that went on under a later session counts there too.
         let later = Some(Uuid::new_v4());
         assert_eq!(party_state(&events, later), PartyState::default());
         events.last_mut().unwrap().record_play(later, 1);
         assert_eq!(party_state(&events, later).fights[0].0, second);
-        // Another session's fight, or none, has nothing to say about this one.
         assert_eq!(party_state(&events, None), PartyState::default());
         assert_eq!(
             party_state(&events, Some(Uuid::new_v4())),
@@ -4678,14 +4246,12 @@ mod tests {
         assert_eq!(book.events[1].id, third);
         book.place_with_undo(&second, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, second);
-        // Later in the list: straight after it.
         book.place_with_undo(&second, &Place::After(third.clone()))
             .unwrap();
         let order = |book: &Book| -> Vec<String> {
             book.events.iter().map(|event| event.id.clone()).collect()
         };
         assert_eq!(order(&book), [first.clone(), third.clone(), second.clone()]);
-        // After what is gone, or after itself, it is refused with its reason, and nothing moves.
         let changes = book.changes();
         assert_eq!(
             book.place_with_undo(&second, &Place::After("gone".to_owned())),
@@ -4702,8 +4268,6 @@ mod tests {
             changes,
             "a refused move changes nothing to save"
         );
-        // Review of PR 1184: an event has one slot for its last act. An add, then Place after
-        // on it before any edit: the move replaces the add, and no Undo add stays beside it.
         let added = book.add(Kind::Event, None);
         book.record_added(&added);
         book.place_with_undo(&added, &Place::Start).unwrap();
@@ -4711,8 +4275,6 @@ mod tests {
             book.added_shown().is_none() && book.placed_shown().count() == 1,
             "one act for the event: its move"
         );
-        // An edit of the moved event, by the book's one edit path (the Timeline's form and
-        // the Session plan both use it), or by any other path that touches the book, ends it.
         book.edit_event(&added, |event| event.notes = "Moved here.".into());
         assert_eq!(
             book.placed_shown().count(),
@@ -4729,8 +4291,6 @@ mod tests {
             "an edit through a touch ends it too"
         );
 
-        // A file in the DM's words. A move, its save, an unrelated edit of another event, then
-        // Undo and a save: the file is the first file byte for byte, but for that edit.
         let text = "---\ntimeline_version: 3\n---\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Notes: Hold the bridge.\n\n- Event: **Ferry** ^t-ferry\n\n- Event: **Mill** ^t-mill\n";
         let edit_b = |book: &mut Book| {
             book.edit_event("t-ferry", |event| {
@@ -4844,8 +4404,6 @@ mod tests {
             expected,
             "Undo gives back the first file's bytes, and B's edit stays"
         );
-        // A move, its save, and a sync that adds an event before the next poll: Undo reads the
-        // file first, by the poll's path, and refuses with its reason; nothing moves.
         book.place_with_undo("t-fight", &Place::After("t-mill".into()))
             .unwrap();
         book.save();

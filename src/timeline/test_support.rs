@@ -1,19 +1,13 @@
-//! Timeline Undo fixtures for its book and page tests.
 use super::Book;
 
-/// Which of the book's kept results a test presses Undo on.
 #[derive(Clone, Copy)]
 pub enum TestUndo {
     Remove,
     Reload,
     Ruling,
-    /// A Place after's `Undo move`.
     Placed,
 }
 
-/// Press that result's Undo in a footer made from the book's store, as the pages make it: the
-/// line comes from the store's view and the press acts by its ticket. Returns what `Book::undo`
-/// returns (the event put back), else `None`. With no such result, no Undo shows: `None`.
 pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
     use crate::design::outcome::{Messages, PaneFrame, Said, UndoStep, Verb};
     let frame = PaneFrame::new();
@@ -26,7 +20,6 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         TestUndo::Ruling => UndoStep::of(Verb::Change, "ruling"),
         TestUndo::Placed => UndoStep::of(Verb::Move, "event"),
     };
-    // Each store keeps its own kind of result: the same line from each.
     macro_rules! line {
         ($shown:expr) => {
             $shown.map(|shown| {

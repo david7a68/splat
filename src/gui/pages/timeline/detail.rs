@@ -1,5 +1,3 @@
-//! The header keeps the event type, save status and actions visible.
-//! Title scrolls with the fields. The session and place links stay with their fields.
 use super::{checks, notes};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
@@ -15,12 +13,10 @@ use gpui::{
     prelude::*, px,
 };
 
-/// An element id of a part of the form of the event `id`.
 fn part(id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("timeline-event-{id}-{name}").into())
 }
 
-/// Apply what the form did (`TimelinePage::apply_detail`), then draw again.
 pub(crate) fn apply(
     root: &mut SplatRoot,
     id: &str,
@@ -33,15 +29,12 @@ pub(crate) fn apply(
     cx.notify();
 }
 
-/// A single-line edit on Timeline or in a session plan. Notes have their own editor.
 pub(crate) enum EventLine {
     Title(String),
     Place(String),
     Duration(String),
 }
 
-/// The same field owns typing, a suggestion and Undo. The owner includes the file so
-/// opening a copy of a campaign cannot give an event the other copy's text history.
 pub(crate) fn event_field(
     owner: crate::timeline::OfEvent,
     line: EventLine,
@@ -57,7 +50,6 @@ pub(crate) fn event_field(
     let key = ElementId::NamedChild(file.into(), format!("{}-{name}", owner.id).into());
     let mut input = kit::TextField::new(key, words).name(name);
     if matches!(field, EventText::Duration) {
-        // Only a journey with checks can have a pending length.
         let commit = || {
             let owner = owner.clone();
             kit::on_act(cx, move |root| {
@@ -74,12 +66,10 @@ pub(crate) fn event_field(
     })
 }
 
-/// At this width Notes has a full reading column beside the rest of the form.
 pub(super) const SIDE_NOTES: gpui::Pixels = px(crate::design::tokens::FORM_WIDTH
     + crate::design::tokens::READER_MEASURE
     + 3. * crate::design::tokens::L);
 
-/// The form of the open event `id`.
 pub(crate) fn render(
     root: &mut SplatRoot,
     id: &str,
@@ -224,15 +214,10 @@ pub(crate) fn render(
         .child(form)
         .when(side.is_none(), |form| {
             form.child(kit::on_prepaint(move |bounds, window, _| {
-                // Subtract just the flexible lines. This includes the measured heights of
-                // wrapped pickers, help, checks, mentions, and the editor's own frame.
                 let fixed = bounds.size.height - Type::Prose.line_px() * rows as f32;
                 super::keep_measured(&measured, fixed, window);
             }))
         });
-    // Review of #817 (P3): the title line stays above the form only while it leaves the form at
-    // least one control row; below that it scrolls with the form, so the form always has room.
-    // Its height and the column's are the last frame's.
     let room = root.pages.timeline.detail_room.clone();
     let (header_height, column_height) = room.get();
     let scrolls =
@@ -274,7 +259,6 @@ pub(crate) fn render(
 
 const OPEN_SESSION: &str = "Open this session";
 
-/// Only a listed session has a link. A missing note keeps its own assignment and placeholder.
 fn session_field(
     root: &SplatRoot,
     id: &str,
@@ -346,7 +330,6 @@ fn session_field(
     field
 }
 
-/// Two equal columns. A long value wraps within its own field.
 fn pair(first: gpui::Div, second: gpui::Div) -> gpui::Div {
     kit::flex_row()
         .gap(M)
@@ -354,8 +337,6 @@ fn pair(first: gpui::Div, second: gpui::Div) -> gpui::Div {
         .child(second.flex_1().min_w_0())
 }
 
-/// The same starting HP choice on the session plan and the Timeline. An event
-/// outside a session cannot supply a fight's HP, even if it once had a ruling.
 pub(crate) fn rest_ruling(
     id: ElementId,
     restores: bool,
@@ -383,7 +364,6 @@ pub(crate) fn rest_ruling(
     row
 }
 
-/// Where, and the locations it could be.
 fn place_field(
     owner: crate::timeline::OfEvent,
     value: &str,
@@ -414,7 +394,6 @@ fn place_field(
     div().child(input.suggestion_field("Where", names, help.map(IntoElement::into_any_element)))
 }
 
-/// The form under the title line, which scrolls.
 fn form(
     root: &mut SplatRoot,
     id: &str,
@@ -464,7 +443,6 @@ fn form(
         .place_help_of(&event.place, root.app.lookup.index().as_deref());
     let where_field = place_field(book.of_event(id), &event.place, hint, cx);
     let mut form = kit::v_flex().w_full().max_w(FORM_WIDTH);
-    // Kind.
     let day_start = starts
         .filter(|_| event.kind == Kind::Day)
         .map(|start| SharedString::from(format!("Starts: {}", clock_words(start))));
@@ -519,7 +497,6 @@ fn form(
             })),
         )
     };
-    // settle_length keeps a draft only for a journey with checks.
     let length = book.length.words(event);
     let with_checks = crate::timeline::checks::shown(event)
         || root
@@ -558,7 +535,6 @@ fn form(
     } else {
         form = form.child(kind);
     }
-    // Starts and Ends; a length the clock cannot count takes Ends' place with its warning.
     if let Some(start) = starts.filter(|_| event.kind != Kind::Day) {
         let mut line = kit::flex_row()
             .flex_wrap()
@@ -610,7 +586,6 @@ fn form(
         }
         form = form.child(clock);
     }
-    // The rest ruling: the status now in force and the action that changes it.
     if event.kind == Kind::LongRest {
         let restores = event.restores;
         let owner = id.to_owned();
@@ -625,7 +600,6 @@ fn form(
             }),
         )));
     }
-    // Place after: the event before this one, in a picker of every other event.
     let before = index
         .checked_sub(1)
         .map(|before| book.events()[before].id.clone());
@@ -669,8 +643,6 @@ fn form(
             kit::Answer::Took
         }),
     );
-    // On short windows, keep the note and the rest ruling
-    // together above the controls for arranging the event.
     let mut notes = Some(notes);
     if side.is_none() && window.viewport_size().height <= px(700.) {
         form = form.children(notes.take());
@@ -698,7 +670,6 @@ fn form(
         form = form.children(notes);
         None
     };
-    // Checks are offered on the form before the DM chooses a table.
     if with_checks {
         form = form.child(checks::render(root, id, index, &length, starts, window, cx));
     } else {
@@ -714,7 +685,6 @@ fn form(
     }
     let book = &root.app.timeline;
     let event = &book.events()[index];
-    // The session notes that mention it.
     let mentions = root.app.sessions.mentioning(id);
     if !mentions.is_empty() {
         let mut links = kit::v_flex().items_start();

@@ -1,5 +1,3 @@
-//! `splat check`: report every note, timeline and saved run in a folder that Splat cannot
-//! read, and every flag on the ones it can.
 use crate::content::{self, Entry};
 use std::{
     fs,
@@ -74,8 +72,6 @@ fn runs(root: &Path) -> Result<Vec<PathBuf>, String> {
         })
         .collect())
 }
-/// Collect a run file's errors, and the flags its saved entry copies hold. A saved flag has only
-/// its sentence, which names its line in the entry's note, so it is given with its entry only.
 fn check_run_entries(
     value: &serde_json::Value,
     problems: &mut Vec<String>,
@@ -192,7 +188,6 @@ pub fn check(root: &Path) -> Result<(Vec<String>, usize), String> {
     Ok((problems, count))
 }
 
-/// The line a message names, such as "line 7", or else the first line.
 fn diagnostic_line(message: &str) -> usize {
     message
         .split("line ")
