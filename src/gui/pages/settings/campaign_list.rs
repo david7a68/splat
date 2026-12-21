@@ -76,12 +76,11 @@ pub(super) fn list(
         .filter_map(|(remote, label)| Some((remote.id.parse::<u64>().ok()?, label)))
         .collect();
     let unwritable = campaigns.list_lock(blocked);
-    let mut column = kit::v_flex().w_full().pl(S).child(
-        kit::h_flex()
-            .min_h(Density::Read.control())
-            .child(kit::group_heading("Campaigns", all.len(), true)),
-    );
-    column = column.children(blocked_reason(blocked));
+    let mut column = kit::v_flex()
+        .w_full()
+        .pl(S)
+        .child(kit::group_heading("Campaigns", all.len(), true))
+        .children(blocked_reason(blocked));
     let active = campaigns.active_id();
     let editing = campaigns.editing();
     for (campaign, label) in &all {
@@ -105,103 +104,85 @@ pub(super) fn list(
         if let Some(error) = root.app.campaigns.manifest_error(campaign.id) {
             block = block.child(kit::text(Type::Small, c.result.error, error.to_owned()));
         }
-        let link = campaign
-            .dndbeyond_campaign_id
-            .as_deref()
-            .and_then(|id| remote_labels.get(&id.parse::<u64>().ok()?))
-            .or(campaign.dndbeyond_campaign_name.as_ref())
-            .map(|name| format!("Linked to {name}"))
-            .or(campaign
-                .dndbeyond_campaign_id
-                .as_deref()
-                .map(|id| format!("Linked to campaign {id}")))
-            .unwrap_or_else(|| "Not linked".to_owned());
         let campaign_id = campaign.id;
-        let icon = if campaign.dndbeyond_campaign_id.is_some() {
-            icons::LINK
-        } else {
-            icons::SYNC_OFF
+        let (icon, link) = match &campaign.dndbeyond_campaign_id {
+            None => (icons::SYNC_OFF, "Not linked".into()),
+            Some(id) => {
+                let name = id
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|id| remote_labels.get(&id))
+                    .or(campaign.dndbeyond_campaign_name.as_ref());
+                (
+                    icons::LINK,
+                    name.map_or_else(
+                        || format!("Linked to campaign {id}"),
+                        |name| format!("Linked to {name}"),
+                    ),
+                )
+            }
         };
-        let status = kit::h_flex().h(Density::Read.control()).gap(S).child(
-            kit::h_flex()
-                .id(id("campaign-link", campaign_id))
-                .flex_1()
-                .min_w_0()
-                .gap(XS)
-                .child(kit::icon(icon, Type::Small, c.muted))
-                .child(kit::text::one_line(Type::Small, c.muted, link.clone()).min_w_0())
-                .with_tooltip(link),
-        );
+        let link_label = kit::text::one_line(Type::Small, c.muted, link.clone()).min_w_0();
+        let linked = kit::h_flex()
+            .id(id("campaign-link", campaign_id))
+            .flex_1()
+            .min_w_0()
+            .gap(XS)
+            .child(kit::icon(icon, Type::Small, c.muted))
+            .child(link_label)
+            .with_tooltip(link);
+        let mut status = kit::h_flex()
+            .h(Density::Read.control())
+            .gap(S)
+            .child(linked);
+        let button = |key: &str, text: &'static str| {
+            Button::quiet(id(key, campaign_id), text)
+                .density(Density::Read)
+                .blocked(unwritable)
+        };
         let mut actions = kit::h_flex().gap(XS).flex_none();
         if !is_active {
-            actions = actions.child(
-                Button::quiet(id("campaign-open", campaign_id), "Open")
-                    .density(Density::Read)
-                    .name(format!("Open {label}"))
-                    .blocked(unwritable)
-                    .on_click(kit::clicked(cx, move |root| {
-                        if root.can_leave_campaign() {
-                            root.app.campaigns.open_campaign(campaign_id);
-                        }
-                    })),
-            );
+            let open = button("campaign-open", "Open").name(format!("Open {label}"));
+            actions = actions.child(open.on_click(kit::clicked(cx, move |r| {
+                open_campaign(r, campaign_id);
+            })));
         }
         if editing != Some(campaign_id) {
             let edited = campaign.clone();
-            actions = actions.child(
-                Button::quiet(
-                    id("campaign-edit", campaign_id),
-                    root.app.campaigns.details_action(campaign_id),
-                )
-                .opens_form()
-                .density(Density::Read)
-                .blocked(unwritable)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaigns.start_edit(&edited, true);
-                })),
-            );
+            let edit = button(
+                "campaign-edit",
+                root.app.campaigns.details_action(campaign_id),
+            )
+            .opens_form();
+            actions = actions.child(edit.on_click(kit::clicked(cx, move |r| {
+                r.app.campaigns.start_edit(&edited, true)
+            })));
         }
         let more =
             kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(unwritable);
-        let menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
-        let (status, menu) = match super::archives::notice(root, campaign_id) {
-            Some((words, age)) => (
-                status
-                    .child(kit::status(&Status::new(
-                        icons::phosphor::FOLDER,
-                        words,
-                        c.muted,
-                    )))
-                    .child(
-                        Button::quiet(id("campaign-archives", campaign_id), "Clean up…")
-                            .name(format!("Clean up archives in {label}"))
-                            .density(Density::Read)
-                            .blocked(unwritable)
-                            .on_click(kit::clicked(cx, move |root| {
-                                super::archives::open(root, campaign_id, Some(age));
-                            })),
-                    ),
-                menu,
-            ),
-            None => (
-                status,
-                menu.item(MenuItem::new("Clean up archives…").on_click(kit::clicked(
-                    cx,
-                    move |root| {
-                        super::archives::open(root, campaign_id, None);
-                    },
-                ))),
-            ),
-        };
+        let mut menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
+        let notice = super::archives::notice(root, campaign_id);
+        let age = notice.as_ref().map(|(_, a)| *a);
+        let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
+        if let Some((words, _)) = notice {
+            let count = Status::new(icons::phosphor::FOLDER, words, c.muted);
+            let button = button("campaign-archives", "Clean up…")
+                .name(format!("Clean up archives in {label}"))
+                .on_click(clean);
+            status = status.child(kit::status(&count)).child(button);
+        } else {
+            menu = menu.item(MenuItem::new("Clean up archives…").on_click(clean));
+        }
+        let remove = kit::clicked(cx, move |r| {
+            if list_lock(r).is_none() && r.can_leave_campaign() {
+                r.app.campaigns.remove_from_splat(campaign_id);
+            }
+        });
         actions = actions.child(
             menu.item(
                 MenuItem::new("Remove from Splat")
                     .removal()
-                    .on_click(kit::clicked(cx, move |root| {
-                        if list_lock(root).is_none() && root.can_leave_campaign() {
-                            root.app.campaigns.remove_from_splat(campaign_id);
-                        }
-                    })),
+                    .on_click(remove),
             ),
         );
         column = column
@@ -290,15 +271,8 @@ pub(crate) fn campaign_form(
     let c = &root.app.campaigns;
     let (name, path) = c.form_words();
     let editing = c.editing();
-    let field_id = |prefix: &str| {
-        ElementId::Name(
-            format!(
-                "{prefix}-{}",
-                editing.map_or_else(|| "add".into(), |id| id.to_string())
-            )
-            .into(),
-        )
-    };
+    let owner = editing.map_or_else(|| "add".into(), |id| id.to_string());
+    let field_id = |prefix: &str| ElementId::Name(format!("{prefix}-{owner}").into());
     let mut title = TextField::new(field_id("campaign_name"), name.to_owned())
         .name("Campaign name")
         .focus(focus)
@@ -536,6 +510,16 @@ pub(crate) fn form_error_inline(
     Some(message.into_any_element())
 }
 
+fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
+    if root.app.campaigns.active_id() != Some(id)
+        && list_lock(root).is_none()
+        && root.can_leave_campaign()
+    {
+        root.app.campaigns.open_campaign(id);
+    }
+    root.app.campaigns.active_id() == Some(id)
+}
+
 fn import(
     root: &mut SplatRoot,
     session: Session,
@@ -552,32 +536,24 @@ fn import(
     if !open {
         return section.into_any_element();
     }
-    {
-        let SplatRoot { app, ctx, .. } = root;
-        if app.dndbeyond.wants_first_list() {
-            app.dndbeyond.refresh_list(session.clone(), ctx);
-        }
+    let ddb = &mut root.app.dndbeyond;
+    if ddb.wants_first_list() {
+        ddb.refresh_list(session.clone(), &root.ctx);
     }
-    let refreshing = root.app.dndbeyond.refreshing();
-    let refresh_session = session.clone();
-    section = section.child(
-        kit::flex_row().child(
-            Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
-                .density(Density::Read)
-                .blocked(refreshing.then_some("Already refreshing."))
-                .on_click(kit::clicked(cx, move |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.dndbeyond.refresh_list(refresh_session.clone(), ctx);
-                })),
-        ),
-    );
-    if refreshing {
-        section = section.child(
-            kit::h_flex()
-                .gap(S)
-                .child(kit::icon(icons::BUSY, Type::Small, c.connection.busy))
-                .child(kit::secondary_text("Reading your D&D Beyond campaigns…")),
-        );
+    let refresh = kit::clicked(cx, move |r| {
+        r.app.dndbeyond.refresh_list(session.clone(), &r.ctx)
+    });
+    let button = Button::secondary("ddb-refresh", "Refresh from D&D Beyond")
+        .density(Density::Read)
+        .blocked(ddb.refreshing().then_some("Already refreshing."))
+        .on_click(refresh);
+    section = section.child(kit::flex_row().child(button));
+    if ddb.refreshing() {
+        section = section.child(kit::status(&Status::new(
+            icons::BUSY,
+            "Reading your D&D Beyond campaigns…",
+            c.connection.busy,
+        )));
     }
     let remotes: Vec<_> = root
         .app
@@ -614,80 +590,67 @@ fn import(
         if let Some((owner, label)) = added {
             let owner = *owner;
             let current = root.app.campaigns.active_id() == Some(owner);
+            let (title, name) = if current {
+                ("Link and folder", format!("Link and folder for {label}"))
+            } else {
+                ("Open", format!("Open {label} from D&D Beyond"))
+            };
+            let open = cx.listener(move |r, _, _, cx| {
+                if r.app.campaigns.linked_campaign(&remote_id).map(|c| c.id) == Some(owner)
+                    && open_campaign(r, owner)
+                {
+                    r.app.set_campaign_tab(crate::CampaignTab::Link);
+                    r.show_page(crate::Page::Campaign, cx);
+                }
+                cx.notify();
+            });
+            let button = Button::quiet(("ddb-open", at), title)
+                .name(name)
+                .hint(format!("Open “{label}” in Link and folder"))
+                .blocked(unwritable.filter(|_| !current))
+                .on_click(open);
+            let linked = kit::text::one_line(Type::Small, c.text, label.clone()).min_w_0();
             row = row.child(
                 kit::h_flex()
                     .min_w_0()
                     .gap(XS)
                     .child(kit::icon(icons::LINK, Type::Small, c.muted))
-                    .child(kit::text::one_line(Type::Small, c.text, label.clone()).min_w_0())
-                    .child(
-                        Button::quiet(
-                            ("ddb-open", at),
-                            if current { "Link and folder" } else { "Open" },
-                        )
-                        .name(if current {
-                            format!("Link and folder for {label}")
-                        } else {
-                            format!("Open {label} from D&D Beyond")
-                        })
-                        .hint(format!("Open “{label}” in Link and folder"))
-                        .blocked(unwritable.filter(|_| !current))
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            if root.app.campaigns.linked_campaign(&remote_id).map(|c| c.id)
-                                != Some(owner)
-                            {
-                                return;
-                            }
-                            if root.app.campaigns.active_id() != Some(owner)
-                                && list_lock(root).is_none()
-                                && root.can_leave_campaign()
-                            {
-                                root.app.campaigns.open_campaign(owner);
-                            }
-                            if root.app.campaigns.active_id() == Some(owner) {
-                                root.app.set_campaign_tab(crate::CampaignTab::Link);
-                                root.show_page(crate::Page::Campaign, cx);
-                            }
-                            cx.notify();
-                        })),
-                    ),
+                    .child(linked)
+                    .child(button),
             );
         } else if !importing {
             if let Some(local) = &unlinked {
                 let remote = remote_id.clone();
-                row = row.child(
-                    Button::quiet(("ddb-link", at), format!("Link to {local}"))
-                        .name(format!("Link {name} to {local}"))
-                        .blocked(unwritable)
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            let unlinked_now = root
-                                .app
-                                .campaigns
-                                .active_campaign()
-                                .is_some_and(|open| open.dndbeyond_campaign_id.is_none());
-                            if list_lock(root).is_none() && unlinked_now {
-                                let SplatRoot { app, .. } = root;
-                                app.dndbeyond
-                                    .choose_link(&mut app.campaigns, Some(remote.clone()));
-                                app.set_campaign_tab(crate::CampaignTab::Link);
-                                root.show_page(crate::Page::Campaign, cx);
-                            }
-                            cx.notify();
-                        })),
-                );
+                let link = cx.listener(move |r, _, _, cx| {
+                    if list_lock(r).is_none()
+                        && r.app
+                            .campaigns
+                            .active_campaign()
+                            .is_some_and(|c| c.dndbeyond_campaign_id.is_none())
+                    {
+                        r.app
+                            .dndbeyond
+                            .choose_link(&mut r.app.campaigns, Some(remote.clone()));
+                        r.app.set_campaign_tab(crate::CampaignTab::Link);
+                        r.show_page(crate::Page::Campaign, cx);
+                    }
+                    cx.notify();
+                });
+                let button = Button::quiet(("ddb-link", at), format!("Link to {local}"))
+                    .name(format!("Link {name} to {local}"))
+                    .blocked(unwritable);
+                row = row.child(button.on_click(link));
             }
-            let remote = remote_id.clone();
-            row = row.child(
-                Button::quiet(("ddb-add", at), "Add…")
-                    .name(format!("Add {name} from D&D Beyond"))
-                    .blocked(unwritable)
-                    .on_click(kit::clicked(cx, move |root| {
-                        if list_lock(root).is_none() {
-                            root.app.campaigns.begin_import(&remote, &remote_name);
-                            root.pages.settings.reveal = Some(super::Reveal::Import);
-                        }
-                    })),
-            );
+            let add = kit::clicked(cx, move |r| {
+                if list_lock(r).is_none() {
+                    r.app.campaigns.begin_import(&remote_id, &remote_name);
+                    r.pages.settings.reveal = Some(super::Reveal::Import);
+                }
+            });
+            let button = Button::quiet(("ddb-add", at), "Add…")
+                .name(format!("Add {name} from D&D Beyond"))
+                .blocked(unwritable);
+            row = row.child(button.on_click(add));
         }
         section = section.child(row);
         if importing {

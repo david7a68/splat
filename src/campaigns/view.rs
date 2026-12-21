@@ -1,4 +1,4 @@
-use super::{AddAction, Campaigns, Folder, FormOwner, Removal, folder_preview};
+use super::{AddAction, Campaigns, Folder, FormOwner, folder_preview};
 use crate::persistence::Campaign;
 use uuid::Uuid;
 
@@ -53,6 +53,7 @@ impl Campaigns {
         self.owner = FormOwner::Details(campaign.id);
         self.focus_name = focus;
         let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
+        self.fields.suggested = false;
         self.fields.name = name.unwrap_or_else(|| campaign.name.clone());
         self.fields.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
     }
@@ -72,32 +73,19 @@ impl Campaigns {
         });
         let baseline = |campaigns: &Self| campaigns.store.as_ref()?.baseline().map(<[u8]>::to_vec);
         let before = baseline(self);
-        match self.persist(data) {
-            Ok(()) => {
-                if let (Some(before), Some(written)) = (before, baseline(self)) {
-                    if opened.flatten().is_some() {
-                        self.opened_after_removal = Some(id);
-                    }
-                    let removal = Removal {
-                        campaign,
-                        at,
-                        opened,
-                        before,
-                        written,
-                    };
-                    self.acts.done(
-                        id,
-                        format!("Removed “{label}”. Folder kept."),
-                        format!("Undo remove {label}"),
-                        move |page| {
-                            let data = page.register_again(&removal)?;
-                            page.saved(data);
-                            Ok(())
-                        },
-                    );
-                }
+        if let Err(e) = self.persist(data) {
+            return self.list_result(Some(e));
+        }
+        if let (Some(before), Some(written)) = (before, baseline(self)) {
+            if opened.flatten().is_some() {
+                self.opened_after_removal = Some(id);
             }
-            Err(error) => self.list_result(Some(error)),
+            self.acts.done(
+                id,
+                format!("Removed “{label}”. Folder kept."),
+                format!("Undo remove {label}"),
+                move |page| page.register_again(&campaign, at, opened, &before, &written),
+            );
         }
     }
 
@@ -187,30 +175,30 @@ impl Campaigns {
 
     pub fn discard_details(&mut self) {
         self.form_error = None;
-        if let Some(saved) = self
-            .data
-            .campaigns
-            .iter()
-            .find(|c| Some(c.id) == self.editing())
-        {
-            let id = saved.id;
-            let (name, path) = (self.fields.name.clone(), self.fields.path.clone());
-            self.details.done(
-                id,
-                "Discarded the campaign details draft.",
-                "Undo discard of Campaign details",
-                move |page| {
-                    if page.editing() != Some(id) {
-                        return Err("Open the campaign details first.".into());
-                    }
-                    page.fields.name.clone_from(&name);
-                    page.fields.path.clone_from(&path);
-                    Ok(())
-                },
-            );
-            self.fields.name = saved.name.clone();
-            self.fields.path = saved.path.to_string_lossy().into_owned();
-        }
+        let Some(id) = self.editing() else {
+            return;
+        };
+        let Some(saved) = self.all().iter().find(|c| c.id == id) else {
+            return;
+        };
+        let clean = super::Fields {
+            name: saved.name.clone(),
+            path: saved.path.to_string_lossy().into_owned(),
+            suggested: false,
+        };
+        let draft = std::mem::replace(&mut self.fields, clean);
+        self.details.done(
+            id,
+            "Discarded the campaign details draft.",
+            "Undo discard of Campaign details",
+            move |page| {
+                if page.editing() != Some(id) {
+                    return Err("Open the campaign details first.".into());
+                }
+                page.fields = draft.clone();
+                Ok(())
+            },
+        );
     }
 
     fn form_edited(&mut self) {

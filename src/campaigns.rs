@@ -1,7 +1,7 @@
 use crate::{
     content_workspace::CampaignDocument,
     design::{self, memo::Revised},
-    persistence::{Campaign, FolderKind, Store, UserData},
+    persistence::{Campaign, FolderKind, Module, Store, UserData},
 };
 use std::{
     collections::HashMap,
@@ -9,13 +9,6 @@ use std::{
     sync::mpsc,
 };
 use uuid::Uuid;
-struct Removal {
-    campaign: Campaign,
-    at: usize,
-    opened: Option<Option<Uuid>>,
-    before: Vec<u8>,
-    written: Vec<u8>,
-}
 #[derive(Clone, Default)]
 struct Fields {
     name: String,
@@ -40,9 +33,9 @@ enum Folder {
 impl Folder {
     fn campaign(&self) -> Option<&Campaign> {
         match self {
-            Self::New | Self::Unchecked | Self::Checking(_) | Self::Failed(_) => None,
             Self::Open(campaign) => Some(campaign),
             Self::Copy(campaign) => Some(campaign),
+            _ => None,
         }
     }
 }
@@ -122,7 +115,7 @@ pub fn folder_labels<'a>(
         )
 }
 
-fn index_modules(modules: &[crate::persistence::Module]) -> Revised<HashMap<Uuid, usize>> {
+fn index_modules(modules: &[Module]) -> Revised<HashMap<Uuid, usize>> {
     Revised::new(
         modules
             .iter()
@@ -135,7 +128,7 @@ pub(crate) const NO_CAMPAIGN_COPY: &str = "Campaign.md is missing, and Splat has
 
 impl Default for Campaigns {
     fn default() -> Self {
-        let mut result = Self::from_data(None, UserData::default(), false);
+        let mut result = Self::new(None);
         match Store::user() {
             Ok(store) => {
                 result.store = Some(store);
@@ -148,7 +141,7 @@ impl Default for Campaigns {
 }
 
 impl Campaigns {
-    pub fn labeled_packages(&self) -> impl Iterator<Item = (&crate::persistence::Module, String)> {
+    pub fn labeled_packages(&self) -> impl Iterator<Item = (&Module, String)> {
         let packages = self.modules();
         packages.iter().zip(folder_labels(
             packages.iter().map(|m| (m.name.as_str(), m.path.as_path())),
@@ -164,7 +157,8 @@ impl Campaigns {
         ))
     }
 
-    fn from_data(store: Option<Store>, data: UserData, writable: bool) -> Self {
+    fn new(store: Option<Store>) -> Self {
+        let data = UserData::default();
         Self {
             store,
             module_positions: index_modules(&data.modules),
@@ -175,7 +169,7 @@ impl Campaigns {
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
             selection_draft: Default::default(),
-            writable,
+            writable: false,
             owner: FormOwner::Local,
             held_details: Default::default(),
             focus_name: false,
@@ -358,23 +352,21 @@ impl Campaigns {
         }
     }
 
-    fn check_folder(&mut self, path: &Path) -> Result<Option<Campaign>, String> {
-        let found = match discover_folder(path) {
-            Ok(found) => found,
-            Err(error) => {
-                if self.editing().is_none() {
-                    self.folder_checked(Err(error.clone()));
-                }
-                return Err(error);
+    fn checked_folder(&mut self) -> Result<(PathBuf, Option<Campaign>), String> {
+        let path = PathBuf::from(self.fields.path.trim())
+            .canonicalize()
+            .map_err(|_| "Choose an existing campaign folder.")?;
+        let found = discover_folder(&path).inspect_err(|e| {
+            if self.editing().is_none() {
+                self.folder = Folder::Failed(e.clone());
             }
-        };
+        })?;
         if self.editing().is_none() && found.as_ref() != self.folder.campaign() {
-            self.end_copy_offer();
             self.folder_checked(Ok(found));
             self.fields.suggested = false;
             return Err("This campaign changed. Check the folder and name again.".into());
         }
-        Ok(found)
+        Ok((path, found))
     }
 
     pub(crate) fn pause_import(&mut self) {
@@ -396,32 +388,28 @@ impl Campaigns {
         if adding && self.folder.campaign().is_none() {
             make_folder(self.fields.path.trim(), &self.data)?;
         }
-        let path = PathBuf::from(self.fields.path.trim())
-            .canonicalize()
-            .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = self.check_folder(&path)?;
-        if self.editing().is_some() && found.is_none() {
-            return Err("Choose the folder containing this campaign’s manifest.".into());
-        }
+        let (path, found) = self.checked_folder()?;
         let linking = found
             .as_ref()
             .filter(|_| self.open_link().is_some())
             .cloned();
-        let mut campaign = found.unwrap_or_else(|| {
-            Campaign::local(
-                self.editing().unwrap_or_else(Uuid::new_v4),
-                self.fields.name.trim(),
-                path,
-            )
-        });
-        if let Some(id) = self.editing() {
-            if campaign.id != id {
+        let name = self.fields.name.trim();
+        let mut campaign = match (self.editing(), found) {
+            (Some(_), None) => {
+                return Err("Choose the folder containing this campaign’s manifest.".into());
+            }
+            (Some(id), Some(c)) if id != c.id => {
                 return Err("This folder belongs to another campaign.".into());
             }
-            if self.details_edits().is_some_and(|(name, _)| name.is_some()) {
-                campaign.name = self.fields.name.trim().into();
+            (Some(_), Some(mut c)) => {
+                if self.details_edits().is_some_and(|(n, _)| n.is_some()) {
+                    c.name = name.into();
+                }
+                c
             }
-        }
+            (None, Some(c)) => c,
+            (None, None) => Campaign::local(Uuid::new_v4(), name, path),
+        };
         if self.conflicting_link(&campaign) {
             return Err(OTHER_LINK.into());
         }
@@ -493,17 +481,12 @@ impl Campaigns {
         if self.fields.name.trim().is_empty() {
             return Err("Check the copied folder and name first.".into());
         }
-        let path = PathBuf::from(self.fields.path.trim())
-            .canonicalize()
-            .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = self
-            .check_folder(&path)?
-            .ok_or("Choose a copied campaign folder first.")?;
+        let (path, found) = self.checked_folder()?;
+        let found = found.ok_or("Choose a copied campaign folder first.")?;
         if !self
-            .data
-            .campaigns
+            .all()
             .iter()
-            .any(|known| known.id == found.id && known.path != found.path)
+            .any(|c| c.id == found.id && c.path != path)
         {
             return Err("This folder is not a copy of a campaign in Splat.".into());
         }
@@ -562,7 +545,7 @@ impl Campaigns {
             .join(name))
     }
 
-    pub fn modules(&self) -> &[crate::persistence::Module] {
+    pub fn modules(&self) -> &[Module] {
         &self.data.modules
     }
 
@@ -623,15 +606,15 @@ impl Campaigns {
         self.data.active_campaign_id.filter(|_| self.writable)
     }
 
-    pub fn registered_module(&self, id: Uuid) -> Option<&crate::persistence::Module> {
+    pub fn registered_module(&self, id: Uuid) -> Option<&Module> {
         self.data.modules.get(*self.module_positions.get(&id)?)
     }
 
-    pub fn unregistered_modules(&self) -> &[crate::persistence::Module] {
+    pub fn unregistered_modules(&self) -> &[Module] {
         &self.data.unregistered_modules
     }
 
-    pub fn unregistered_module(&self, id: Uuid) -> Option<&crate::persistence::Module> {
+    pub fn unregistered_module(&self, id: Uuid) -> Option<&Module> {
         self.data
             .unregistered_modules
             .iter()
@@ -657,7 +640,7 @@ impl Campaigns {
             .map_or(Ok(()), |reason| Err(reason.to_owned()))
     }
 
-    pub fn register_module(&mut self, module: crate::persistence::Module) -> Result<(), String> {
+    pub fn register_module(&mut self, module: Module) -> Result<(), String> {
         if let Some(registered) = self
             .data
             .modules
@@ -673,7 +656,7 @@ impl Campaigns {
         self.restore_module(module, None)
     }
 
-    fn module_namespace(module: &crate::persistence::Module) -> Option<String> {
+    fn module_namespace(module: &Module) -> Option<String> {
         splat::content::read_directory(&module.path)
             .ok()?
             .0
@@ -703,8 +686,8 @@ impl Campaigns {
 
     pub fn restore_module(
         &mut self,
-        module: crate::persistence::Module,
-        expected: Option<&crate::persistence::Module>,
+        module: Module,
+        expected: Option<&Module>,
     ) -> Result<(), String> {
         if self.registered_module(module.id) != expected {
             return Err("The package registration changed. Check its folder again.".into());
@@ -729,7 +712,7 @@ impl Campaigns {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn at(path: PathBuf) -> Self {
-        let mut campaigns = Self::from_data(Some(Store::at(path)), UserData::default(), false);
+        let mut campaigns = Self::new(Some(Store::at(path)));
         campaigns.reload_from_disk();
         campaigns
     }
@@ -743,7 +726,7 @@ impl Campaigns {
         self.persist(data).unwrap();
     }
 
-    pub fn unregister_module(&mut self, module: &crate::persistence::Module) -> Result<(), String> {
+    pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
         if self.registered_module(id) != Some(module) {
             return Err("The package registration changed. Check its folder again.".into());
@@ -1128,13 +1111,18 @@ impl Campaigns {
         });
     }
 
-    fn register_again(&mut self, removal: &Removal) -> Result<UserData, String> {
-        let campaign = &removal.campaign;
+    fn register_again(
+        &mut self,
+        campaign: &Campaign,
+        at: usize,
+        opened: Option<Option<Uuid>>,
+        before: &[u8],
+        written: &[u8],
+    ) -> Result<(), String> {
         if self
-            .data
-            .campaigns
+            .all()
             .iter()
-            .any(|known| known.id == campaign.id || known.path == campaign.path)
+            .any(|c| c.id == campaign.id || c.path == campaign.path)
         {
             return Err(format!("{} is in Splat again.", campaign.name));
         }
@@ -1149,21 +1137,19 @@ impl Campaigns {
         self.require_writable()?;
         let mut data = self.data.clone();
         data.campaigns
-            .insert(removal.at.min(data.campaigns.len()), restored.campaign);
-        if removal
-            .opened
-            .is_some_and(|opened| opened == data.active_campaign_id)
-        {
+            .insert(at.min(data.campaigns.len()), restored.campaign);
+        if opened.is_some_and(|opened| opened == data.active_campaign_id) {
             data.active_campaign_id = Some(campaign.id);
         }
         let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
-        if store.baseline() == Some(removal.written.as_slice()) {
+        if store.baseline() == Some(written) {
             data.validate()?;
-            store.put_back(&removal.written, &removal.before)?;
+            store.put_back(written, before)?;
         } else {
             store.save_with(&data, Vec::new())?;
         }
-        Ok(data)
+        self.saved(data);
+        Ok(())
     }
 
     fn undo_copy_files(
@@ -1432,7 +1418,7 @@ mod tests {
         campaigns.fields.path = folder.to_string_lossy().into_owned();
         campaigns.save_form().unwrap();
         let campaign = campaigns.active_campaign().unwrap();
-        let package = crate::persistence::Module {
+        let package = Module {
             id: Uuid::new_v4(),
             name: "Ashen Marches".into(),
             path: temp.path().join("old-folder"),
