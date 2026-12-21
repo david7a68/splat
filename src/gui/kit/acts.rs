@@ -1,12 +1,3 @@
-//! The results of acts in a pane's footer (`design::Acts`) and a draft's save bar
-//! (`design::Save`).
-//!
-//! ```ignore
-//! let shown = root.app.timeline.acts.newest_first();
-//! kit::Pane::form("timeline", &scope).messages(kit::acts(
-//!     "timeline-acts", &scope, shown, cx, |root| &mut root.app.timeline, |book| &mut book.acts,
-//! ))
-//! ```
 use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, Tone};
@@ -103,8 +94,6 @@ pub fn guarded<'a, W: 'static>(
     shown
 }
 
-/// A draft's state word and Discard at the left, its Save at the right, and why Save waits
-/// under them while the draft has changes. The parts' ids are `{id}-save` and `{id}-discard`.
 #[derive(IntoElement)]
 #[must_use = "place it with the fields it saves"]
 pub struct SaveBar {
@@ -139,36 +128,10 @@ impl SaveBar {
         }
     }
 
-    /// Whether Ctrl+S is this form's: one form on screen at a time.
-    pub fn key(mut self, owns: bool) -> Self {
-        self.key = owns;
-        self
-    }
-
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    pub fn on_discard(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_discard = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    /// Close a form that has nothing to discard.
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_cancel = Some(std::rc::Rc::new(handler));
-        self
-    }
+    properties! { key(bool), }
+    event_handler!(on_save(&gpui::ClickEvent));
+    event_handler!(on_discard(&gpui::ClickEvent));
+    event_handler!(on_cancel(&gpui::ClickEvent));
 }
 
 impl RenderOnce for SaveBar {

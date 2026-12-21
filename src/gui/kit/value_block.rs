@@ -1,38 +1,15 @@
-//! One value of a settings pane, as one block (ruling R24): its
-//! heading row, its field, its save row, then its own messages `S` below the save row. The order
-//! is the type's: each slot is a method of the stage before it, so a block cannot put its save row
-//! above its field, or its warning anywhere but under its save row.
-//!
-//! ```ignore
-//! kit::ValueBlock::new(kit::HeadingRow::new("Session folder").action(edit), first)
-//!     .field(folder_field)
-//!     .save_row(save_row)
-//!     .messages(vec![message])
-//! ```
-//!
-//! The heading row has one form for every block: the group heading, an optional note on the same
-//! line (a status, a muted line, or a spinner with a word), and an optional quiet action at the
-//! row's right edge. The row is one `Density::Read` control high whatever it holds.
 use super::{Button, Message, Status, status};
 use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeExt, XS, colors};
-use gpui::{
-    AnyElement, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, div, prelude::*,
-};
-use std::marker::PhantomData;
+use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
-/// What a heading row says beside its heading, on the same line.
 pub enum HeadingNote {
-    /// A state with its icon and colour (`Connected`).
     Status(Status),
-    /// A muted line (`Not connected · showing the name saved on this computer`).
     Muted(SharedString),
-    /// Work that runs now: the spinner and its word (`Refreshing…`).
     Busy(SharedString),
 }
 
-/// The one form of a block's heading row: the heading, its note, its action at the right.
 #[must_use = "give it to `ValueBlock::new`"]
 pub struct HeadingRow {
     title: SharedString,
@@ -49,12 +26,8 @@ impl HeadingRow {
         }
     }
 
-    pub fn note(mut self, note: HeadingNote) -> Self {
-        self.note = Some(note);
-        self
-    }
+    properties! { note(HeadingNote), }
 
-    /// A quiet action at the row's right edge (`Edit details`), at `Density::Read`.
     pub fn action(mut self, action: Button) -> Self {
         self.action = Some(action.density(Density::Read));
         self
@@ -85,26 +58,10 @@ impl HeadingRow {
     }
 }
 
-/// Typestate of a [`ValueBlock`]: its heading row is drawn; its field follows.
-pub struct AfterHeading;
-/// Typestate of a [`ValueBlock`]: its field is drawn; a save row may follow.
-pub struct AfterField;
-/// Typestate of a [`ValueBlock`]: its save row is drawn; its own messages may follow.
-pub struct AfterSave;
+pub struct ValueBlock(Div);
 
-/// One value's block, at most `FORM_WIDTH` wide: see the module's text.
-#[must_use = "draw its field"]
-pub struct ValueBlock<Stage> {
-    block: Div,
-    stage: PhantomData<Stage>,
-}
-
-impl ValueBlock<AfterHeading> {
-    /// The block's heading row, with its own space above it (`L`, none when it is the `first`
-    /// thing in its column) and `XS` under it.
+impl ValueBlock {
     pub fn new(row: HeadingRow, first: bool) -> Self {
-        // The heading's words, not its row, start `L` below the item before: the row centres
-        // them, so its top comes up by their inset in the row.
         let inset = (Density::Read.control() - Type::Group.line_px()) / 2.0;
         let block = v_flex()
             .w_full()
@@ -112,61 +69,24 @@ impl ValueBlock<AfterHeading> {
             .when(!first, |block| block.pt(L - inset))
             .child(row.row())
             .child(super::gap(XS));
-        Self {
-            block,
-            stage: PhantomData,
-        }
+        Self(block)
     }
 
-    /// The value's field and what belongs to it (its help, its current value).
-    pub fn field(self, field: impl IntoElement) -> ValueBlock<AfterField> {
-        self.next(field)
-    }
-}
-
-impl ValueBlock<AfterField> {
-    /// The value's save row, under its field.
-    pub fn save_row(self, row: impl IntoElement) -> ValueBlock<AfterSave> {
-        self.next(row)
+    pub fn field(self, field: impl IntoElement) -> Self {
+        Self(self.0.child(field))
     }
 
-    /// A block with no save row (its value saves elsewhere, or is read only).
-    pub fn end(self) -> Block {
-        Block(self.block)
-    }
-}
-
-impl ValueBlock<AfterSave> {
-    /// The save row's own messages (its fault, the warning before its act, its kept result),
-    /// `S` below the save row; nothing, not even the gap, when there is none.
-    pub fn messages(self, messages: Vec<Message>) -> Block {
-        if messages.is_empty() {
-            return Block(self.block);
-        }
-        Block(self.block.child(v_flex().pt(S).gap(S).children(messages)))
+    pub fn save_row(self, row: impl IntoElement) -> Self {
+        self.field(row)
     }
 
-    /// A save row with no messages of its own.
-    pub fn end(self) -> Block {
-        Block(self.block)
+    pub fn messages(self, messages: Vec<Message>) -> Div {
+        self.0.when(!messages.is_empty(), |block| {
+            block.child(v_flex().pt(S).gap(S).children(messages))
+        })
     }
-}
 
-impl<Stage> ValueBlock<Stage> {
-    fn next<Next>(self, slot: impl IntoElement) -> ValueBlock<Next> {
-        ValueBlock {
-            block: self.block.child(slot),
-            stage: PhantomData,
-        }
-    }
-}
-
-/// A finished value block, to put in a column.
-#[derive(IntoElement)]
-pub struct Block(Div);
-
-impl RenderOnce for Block {
-    fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+    pub fn end(self) -> Div {
         self.0
     }
 }

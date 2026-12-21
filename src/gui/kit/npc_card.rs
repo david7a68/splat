@@ -1,6 +1,3 @@
-//! A generated NPC on a card that holds it (World's, Lookup's, a note editor's `/` card): its
-//! parts, each with its own Reroll (`npc_parts`), and the card's `Undo reroll`
-//! (`undo_reroll_button`). One part, so the three cards draw them alike.
 use crate::gui::{icons, kit, theme};
 use gpui::{
     AnyElement, ElementId, IntoElement, ParentElement, Styled, Window, div,
@@ -8,17 +5,12 @@ use gpui::{
 };
 use std::sync::Arc;
 
-/// Every field on a generated card saves on Enter.
 pub(crate) type OnEnter = Box<dyn Fn(&mut Window, &mut gpui::App) + 'static>;
 
-/// `Undo reroll` on a card that holds a generated NPC (World's, Lookup's, a session note's
-/// `/` menu), while its `npc_generator::OpenCard` holds the NPC from before: it brings that
-/// NPC back. The next roll or change of the card, and its close, take it away.
 fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(id, UNDO_REROLL).density(theme::Density::Read)
 }
 
-/// The words of `undo_reroll_button`.
 pub(crate) const UNDO_REROLL: &str = "Undo reroll";
 
 fn name_problem(path: &Result<String, String>) -> Option<&str> {
@@ -28,7 +20,6 @@ fn name_problem(path: &Result<String, String>) -> Option<&str> {
         .filter(|why| crate::world::entry_name_error(why))
 }
 
-/// Keep the destination by Save and name problems with the field.
 fn destination(path: &Result<String, String>) -> AnyElement {
     use super::WithTooltip as _;
     use gpui::InteractiveElement as _;
@@ -45,8 +36,6 @@ fn destination(path: &Result<String, String>) -> AnyElement {
         .into_any_element()
 }
 
-/// The path and actions stay together. The names action always follows them,
-/// including when Lookup pins this block under the scrolling fields.
 pub(crate) fn controls(
     path: &Result<String, String>,
     actions: gpui::Div,
@@ -66,7 +55,6 @@ pub(crate) fn controls(
         }))
 }
 
-/// Show the exact sources and faults held with this roll, also after Undo.
 pub(crate) fn sources(
     (link_id, problem_id): (&'static str, &'static str),
     sources: &[String],
@@ -115,8 +103,6 @@ pub(crate) fn sources(
     rows
 }
 
-/// The hosts own the draft and its actions. Keep the controls and their order here so
-/// that showing Undo never moves Discard sideways.
 pub(crate) fn actions(
     [save_id, again_id, discard_id, undo_id]: [ElementId; 4],
     path: &Result<String, String>,
@@ -146,7 +132,6 @@ pub(crate) fn actions(
     )
 }
 
-/// The held draft has the same order above each reader.
 pub(crate) fn held_row(name: &str, show: kit::Link) -> AnyElement {
     let c = theme::colors();
     let row = kit::wrapping_row()
@@ -163,10 +148,6 @@ pub(crate) fn held_row(name: &str, show: kit::Link) -> AnyElement {
     kit::target(row, format!("{}: {name}", crate::world::UNSAVED_NPC)).into_any_element()
 }
 
-/// A generated NPC's parts, as each card that holds one draws them (World's, Lookup's, a session
-/// note's `/` menu): its name in a field the DM can change, then each attribute; each part with
-/// its own `Reroll`, which rolls that part again and keeps the others (`npc_generator::Reroll`).
-/// `ids` are the name field's id and the rerolls' id stem.
 pub(crate) fn npc_parts(
     (name_id, reroll_id): (ElementId, ElementId),
     npc: &splat_content_ui::npc_generator::Generated,
@@ -192,8 +173,6 @@ pub(crate) fn npc_parts(
     };
     let enter: super::OnAct = on_enter.into();
     let save = enter.clone();
-    // The field comes first in Tab order. Put the reroll beside the caption so the
-    // full width below is available for reading, even on a narrow card.
     let row = |part: Part, field: AnyElement, action: kit::Button| {
         super::v_flex()
             .max_w(theme::FORM_WIDTH)
