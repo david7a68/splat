@@ -108,7 +108,7 @@ pub(super) fn unique(
     let mut found = parts.iter().filter(|part| matches(part));
     let first = found.next()?;
     if let Some(second) = found.next() {
-        panic!("Ambiguous match. {first:?} and {second:?}");
+        panic!("Ambiguous match. Candidates: {first:?} and {second:?}");
     }
     Some(first)
 }

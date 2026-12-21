@@ -421,15 +421,19 @@ pub enum TreeKey {
     Right,
 }
 
+use Chord::{Alt, Ctrl, Plain, Shift};
+use RowAction::*;
+use RowGesture::Command;
+
 pub const TREE_KEYS: &[KeyRow<TreeKey>] = &[
     KeyRow::new(
         TreeKey::Left,
-        &[Chord::Plain("left")],
+        &[Plain("left")],
         "Collapse or move to the parent",
     ),
     KeyRow::new(
         TreeKey::Right,
-        &[Chord::Plain("right")],
+        &[Plain("right")],
         "Expand or move to the first child",
     ),
 ];
@@ -454,77 +458,57 @@ pub enum RowAction {
 }
 
 pub(crate) const ALTERNATE_KEY: KeyRow<RowGesture> = KeyRow::new(
-    RowGesture::Command(RowAction::Alternate),
-    &[Chord::Ctrl("enter")],
+    Command(Alternate),
+    &[Ctrl("enter")],
     "Use the alternate action",
 );
 
 pub const ROW_KEYS: &[KeyRow<RowGesture>] = &[
-    KeyRow {
-        action: RowGesture::Move,
-        chords: &[
-            Chord::Plain("up"),
-            Chord::Plain("down"),
-            Chord::Plain("pageup"),
-            Chord::Plain("pagedown"),
-            Chord::Plain("home"),
-            Chord::Plain("end"),
-        ],
-        words: "Move in the list",
-    },
-    KeyRow {
-        action: RowGesture::Open,
-        chords: &[Chord::Plain("enter"), Chord::Plain("space")],
-        words: "Open the row",
-    },
-    KeyRow {
-        action: RowGesture::Menu,
-        chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
-        words: "Show available actions and shortcuts, if any",
-    },
-    ALTERNATE_KEY,
-    KeyRow {
-        action: RowGesture::Command(RowAction::CopyLink),
-        chords: &[Chord::Ctrl("c")],
-        words: "Copy a link to it",
-    },
     KeyRow::new(
-        RowGesture::Command(RowAction::Rename),
-        &[Chord::Plain("f2")],
-        "Rename",
+        RowGesture::Move,
+        &[
+            Plain("up"),
+            Plain("down"),
+            Plain("pageup"),
+            Plain("pagedown"),
+            Plain("home"),
+            Plain("end"),
+        ],
+        "Move in the list",
     ),
+    KeyRow::new(
+        RowGesture::Open,
+        &[Plain("enter"), Plain("space")],
+        "Open the row",
+    ),
+    KeyRow::new(
+        RowGesture::Menu,
+        &[Shift("f10"), Plain("menu")],
+        "Show available actions and shortcuts, if any",
+    ),
+    ALTERNATE_KEY,
+    KeyRow::new(Command(CopyLink), &[Ctrl("c")], "Copy a link to it"),
+    KeyRow::new(Command(Rename), &[Plain("f2")], "Rename"),
     ORDER_KEYS[0],
     ORDER_KEYS[1],
-    KeyRow {
-        action: RowGesture::Command(RowAction::Delete),
-        chords: &[Chord::Plain("delete")],
-        words: "Remove or delete it",
-    },
-    KeyRow {
-        action: RowGesture::Command(RowAction::Beside),
-        chords: &[Chord::Click(Held::Ctrl)],
-        words: "Open it beside, in Lookup (or a middle click)",
-    },
+    KeyRow::new(Command(Delete), &[Plain("delete")], "Remove or delete it"),
+    KeyRow::new(
+        Command(Beside),
+        &[Chord::Click(Held::Ctrl)],
+        "Open it beside, in Lookup (or a middle click)",
+    ),
 ];
 
 pub const ORDER_KEYS: &[KeyRow<RowGesture>] = &[
-    KeyRow::new(
-        RowGesture::Command(RowAction::Earlier),
-        &[Chord::Alt("up")],
-        "Move up",
-    ),
-    KeyRow::new(
-        RowGesture::Command(RowAction::Later),
-        &[Chord::Alt("down")],
-        "Move down",
-    ),
+    KeyRow::new(Command(Earlier), &[Alt("up")], "Move up"),
+    KeyRow::new(Command(Later), &[Alt("down")], "Move down"),
 ];
 
 pub fn move_up(event: &KeyDownEvent, cx: &App) -> Option<bool> {
     let stroke = &event.keystroke;
     let ctrl = stroke.modifiers.secondary(cx);
     super::key_table::find(ORDER_KEYS, &stroke.key, stroke.modifiers, ctrl)
-        .map(|action| action == RowGesture::Command(RowAction::Earlier))
+        .map(|action| action == Command(Earlier))
 }
 
 pub fn move_blocked(up: bool, at_edge: bool) -> Option<&'static str> {
@@ -790,10 +774,7 @@ impl<V> Clone for Keys<V> {
 }
 
 fn menu_id(list: &ElementId, id: &str) -> ElementId {
-    ElementId::NamedChild(
-        std::sync::Arc::new(list.clone()),
-        SharedString::from(format!("menu:{id}")),
-    )
+    (list.clone(), format!("menu:{id}")).into()
 }
 
 impl<V: 'static> Keys<V> {
@@ -1126,27 +1107,21 @@ impl<V: 'static> Keys<V> {
         let ctrl = keystroke.modifiers.secondary(cx);
         let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
             .filter(|key| !matches!(key, RowGesture::Move | RowGesture::Open))
-            .filter(|key| {
-                !from_field
-                    || matches!(
-                        key,
-                        RowGesture::Menu | RowGesture::Command(RowAction::Alternate)
-                    )
-            });
+            .filter(|key| !from_field || matches!(key, RowGesture::Menu | Command(Alternate)));
         if let Some(key) = found {
             return self.command(view, key, None, window, cx);
         }
         let Some(command) = ListCommand::from_key(keystroke, from_field) else {
             return false;
         };
-        let cursor = match (self.active(view), &self.rows, &self.start) {
+        let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
+        let cursor = match ((self.owner)(view).active(count), &self.rows, &self.start) {
             (None, Some(rows), Some(id)) if command.is_step() => (rows.index)(view)
                 .row_of(id)
                 .filter(|&at| at < self.count)
                 .map_or(super::ListCursor::Inactive, super::ListCursor::EnterAt),
             (active, _, _) => active.into(),
         };
-        let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
         match command.navigate(cursor, count, self.page, (self.owner)(view).wrap_arrows) {
             None => return false,
             Some(ListEffect::Select(row)) => {
@@ -1180,146 +1155,138 @@ impl<V: 'static> Keys<V> {
         div().child(field.list_keys(self.handler(true, cx)))
     }
 
-    fn framed<R: IntoElement + 'static>(
+    fn decorate(
         &self,
         list_id: &ElementId,
         view: &mut V,
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         cx: &mut Context<V>,
-    ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
+    ) -> impl Fn(usize, AnyElement, &mut Window, &mut App) -> AnyElement + 'static {
         let keys = self.clone();
         let list_id = list_id.clone();
         (self.owner)(view).objects.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
         let focus = (self.owner)(view).focus_handle(cx, true);
         let field = (self.owner)(view).objects.field.clone();
-        let copied = (self.owner)(view)
-            .objects
-            .copied
-            .as_ref()
-            .and_then(super::Copied::owner)
-            .map(|(id, _)| id.clone());
+        let copied = (self.owner)(view).copied_row().map(str::to_owned);
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
+        move |at, row, window, cx| {
+            let selected = active == Some(at);
+            let ring = selected && row_has_keyboard(&focus, field.as_ref(), window);
+            visit();
+            let c = colors();
+            let object = index.as_ref().and_then(|index| index.id(at));
+            let receipt = copied.is_some() && copied.as_deref() == object.as_deref();
+            let gesture = |object: &SharedString, key: RowGesture| {
+                let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
+                move |window: &mut Window, cx: &mut App| {
+                    let _ = entity.update(cx, |view, cx| {
+                        if keys.command(view, key, Some(object.clone()), window, cx) {
+                            cx.notify();
+                        }
+                    });
+                }
+            };
+            const GROUP: &str = "list-actions";
+            let slot = keys.rows.as_ref().and_then(|rows| rows.trigger.as_ref());
+            let row = if let (Some(id), Some((show, slot))) = (&object, slot)
+                && show(id)
+            {
+                let menu = gesture(id, RowGesture::Menu);
+                let mid = menu_id(&list_id, id);
+                let expanded = super::menu::is_open(&mid, window, cx);
+                let button = (mid.clone(), "actions");
+                let trigger = if selected {
+                    super::IconButton::more(button, "the selected row")
+                } else {
+                    super::IconButton::overflow(button, "More row actions")
+                };
+                let trigger = trigger
+                    .listed(keys.listed())
+                    .row_menu(&mid, window, cx)
+                    .on_click(move |_, window, cx| {
+                        menu(window, cx);
+                        cx.stop_propagation();
+                    });
+                let menu = super::h_flex()
+                    .flex_none()
+                    .when(receipt, |slot| {
+                        slot.pl(crate::gui::theme::XS)
+                            .child(super::secondary_text("Copied"))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(trigger)
+                            .when(!selected && !expanded, |slot| {
+                                slot.invisible().group_hover(GROUP, |slot| slot.visible())
+                            }),
+                    );
+                super::list::WithMenu(slot.clone(), row, menu).into_any_element()
+            } else if receipt {
+                super::h_flex()
+                    .gap(crate::gui::theme::XS)
+                    .child(div().flex_1().min_w_0().child(row))
+                    .child(super::secondary_text("Copied").flex_none())
+                    .into_any_element()
+            } else {
+                row
+            };
+            let mut frame = div()
+                .id((list_id.clone(), format!("row-{at}")))
+                .relative()
+                .group(GROUP)
+                .w_full()
+                .child(row);
+            if ring {
+                frame = frame.child(super::target(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(RADIUS_CONTROL)
+                        .border(FOCUS_WIDTH)
+                        .border_color(c.focus),
+                    "Keyboard row",
+                ));
+            }
+            let Some(object) = object else {
+                return frame.into_any_element();
+            };
+            let menu = gesture(&object, RowGesture::Menu);
+            let beside = gesture(&object, Command(Beside));
+            let held = beside.clone();
+            frame = frame
+                .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                    menu(window, cx);
+                })
+                .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
+                    beside(window, cx);
+                })
+                // Ctrl+click is the row's beside, before the row's own press hears it.
+                .capture_any_mouse_down(move |event, window, cx| {
+                    if event.button == gpui::MouseButton::Left && event.modifiers.secondary(cx) {
+                        held(window, cx);
+                        cx.stop_propagation();
+                    }
+                });
+            let shown = super::menu::row_menu(|| menu_id(&list_id, &object), window, cx);
+            frame.children(shown).into_any_element()
+        }
+    }
+
+    fn framed<R: IntoElement + 'static>(
+        &self,
+        id: &ElementId,
+        view: &mut V,
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        cx: &mut Context<V>,
+    ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
+        let decorate = self.decorate(id, view, cx);
         move |range, window, cx| {
-            let ring =
-                row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
-                .map(|(at, row)| {
-                    visit();
-                    let c = colors();
-                    let object = index.as_ref().and_then(|index| index.id(at));
-                    let receipt = copied.is_some() && copied == object;
-                    let gesture = |object: &SharedString, key: RowGesture| {
-                        let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
-                        move |window: &mut Window, cx: &mut App| {
-                            let _ = entity.update(cx, |view, cx| {
-                                if keys.command(view, key, Some(object.clone()), window, cx) {
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    };
-                    const GROUP: &str = "list-actions";
-                    let toggle = object
-                        .as_ref()
-                        .and_then(|id| {
-                            let (show, slot) = keys.rows.as_ref()?.trigger.as_ref()?;
-                            show(id).then_some((id, slot))
-                        })
-                        .map(|(id, slot)| {
-                            let menu = gesture(id, RowGesture::Menu);
-                            let menu_id = menu_id(&list_id, id);
-                            let expanded = super::menu::is_open(&menu_id, window, cx);
-                            let button = ElementId::NamedChild(
-                                std::sync::Arc::new(menu_id.clone()),
-                                "actions".into(),
-                            );
-                            let button = if active == Some(at) {
-                                super::IconButton::more(button, "the selected row")
-                            } else {
-                                super::IconButton::overflow(button, "More row actions")
-                            }
-                            .listed(keys.listed())
-                            .row_menu(&menu_id, window, cx)
-                            .on_click(move |_, window, cx| {
-                                menu(window, cx);
-                                cx.stop_propagation();
-                            });
-                            let button = div()
-                                .flex_none()
-                                .child(button)
-                                .when(active != Some(at) && !expanded, |slot| {
-                                    slot.invisible().group_hover(GROUP, |slot| slot.visible())
-                                });
-                            (slot, button)
-                        });
-                    let row = row.into_any_element();
-                    let row = match toggle {
-                        Some((slot, button)) => {
-                            let menu = super::h_flex()
-                                .flex_none()
-                                .when(receipt, |slot| {
-                                    slot.pl(crate::gui::theme::XS)
-                                        .child(super::secondary_text("Copied"))
-                                })
-                                .child(button);
-                            slot.attach(row, menu)
-                        }
-                        None if receipt => super::h_flex()
-                            .gap(crate::gui::theme::XS)
-                            .child(div().flex_1().min_w_0().child(row))
-                            .child(super::secondary_text("Copied").flex_none())
-                            .into_any_element(),
-                        None => row,
-                    };
-                    let mut frame = div()
-                        .id(ElementId::NamedChild(
-                            std::sync::Arc::new(list_id.clone()),
-                            SharedString::from(format!("row-{at}")),
-                        ))
-                        .relative()
-                        .group(GROUP)
-                        .w_full()
-                        .child(row);
-                    if ring && active == Some(at) {
-                        frame = frame.child(super::target(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(RADIUS_CONTROL)
-                                .border(FOCUS_WIDTH)
-                                .border_color(c.focus),
-                            "Keyboard row",
-                        ));
-                    }
-                    let Some(object) = object else {
-                        return frame.into_any_element();
-                    };
-                    let menu = gesture(&object, RowGesture::Menu);
-                    let beside = gesture(&object, RowGesture::Command(RowAction::Beside));
-                    let held = gesture(&object, RowGesture::Command(RowAction::Beside));
-                    frame = frame
-                        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                            menu(window, cx);
-                        })
-                        .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
-                            beside(window, cx);
-                        })
-                        // Ctrl+click is the row's beside, before the row's own press hears it.
-                        .capture_any_mouse_down(move |event, window, cx| {
-                            if event.button == gpui::MouseButton::Left
-                                && event.modifiers.secondary(cx)
-                            {
-                                held(window, cx);
-                                cx.stop_propagation();
-                            }
-                        });
-                    let shown = super::menu::row_menu(|| menu_id(&list_id, &object), window, cx);
-                    frame.children(shown).into_any_element()
-                })
+                .map(|(at, row)| decorate(at, row.into_any_element(), window, cx))
                 .collect()
         }
     }
@@ -1416,13 +1383,13 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         let name = name.into();
-        debug_assert_eq!(
-            rows.len(),
-            self.count,
-            "each keyboard row needs its element"
-        );
         self.follow(view);
-        let rows = self.ready_rows(&id, view, 0, rows, window, cx);
+        let decorate = self.decorate(&id, view, cx);
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| decorate(at, row, window, cx))
+            .collect::<Vec<_>>();
         let handler = self.handler(false, cx);
         let element = self
             .frame(view, &id, &name, handler)
@@ -1431,26 +1398,6 @@ impl<V: 'static> Keys<V> {
             .flex_col()
             .children(rows);
         super::target(element, name).into_any_element()
-    }
-
-    fn ready_rows(
-        &self,
-        id: &ElementId,
-        view: &mut V,
-        start: usize,
-        rows: Vec<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<V>,
-    ) -> Vec<AnyElement> {
-        let end = start + rows.len();
-        let built = std::cell::RefCell::new(rows);
-        let framed = self.framed(
-            id,
-            view,
-            move |_, _, _| std::mem::take(&mut *built.borrow_mut()),
-            cx,
-        );
-        framed(start..end, window, cx)
     }
 
     pub fn strip(
@@ -1488,9 +1435,16 @@ impl<V: 'static> Keys<V> {
         let scroll = scroll.clone();
         let start = (left / width).floor() as usize;
         let end = (((left + room) / width).ceil() as usize).min(self.count);
-        // The spacers represent all the objects outside the viewport.
-        let rows = (start..end).map(|at| row(view, at, window, cx)).collect();
-        let rows = self.ready_rows(&id, view, start, rows, window, cx);
+        let decorate = self.decorate(&id, view, cx);
+        let rows = (start..end)
+            .map(|at| {
+                let row = row(view, at, window, cx);
+                div()
+                    .flex_none()
+                    .w(width)
+                    .child(decorate(at, row, window, cx))
+            })
+            .collect::<Vec<_>>();
         let (before, after) = super::scroll::takes_asks(&scroll, gpui::Axis::Horizontal);
         let handler = self.handler(false, cx);
         let element = self
@@ -1514,10 +1468,7 @@ impl<V: 'static> Keys<V> {
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
                     .child(div().flex_none().w(width * start as f32))
-                    .children(
-                        rows.into_iter()
-                            .map(|row| div().flex_none().w(width).child(row)),
-                    )
+                    .children(rows)
                     .child(div().flex_none().w(width * (self.count - end) as f32)),
             )
             .child(after)
@@ -1550,14 +1501,7 @@ impl<V: 'static> Keys<V> {
         {
             list.reveal(row);
         }
-        let rows = self.framed(
-            &id,
-            view,
-            move |range: Range<usize>, window: &mut Window, cx: &mut App| {
-                range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
-            },
-            cx,
-        );
+        let decorate = self.decorate(&id, view, cx);
         let handler = self.handler(false, cx);
         let element =
             self.frame(view, &id, &name, handler)
@@ -1565,8 +1509,10 @@ impl<V: 'static> Keys<V> {
                     id,
                     state,
                     move |at, window, cx| {
-                        let mut cell =
-                            |i| rows(i..i + 1, window, cx).pop().expect("one measured row");
+                        let mut cell = |i| {
+                            let row = row(i, window, cx);
+                            decorate(i, row, window, cx)
+                        };
                         let Some(line) = columns.as_ref().and_then(|plan| plan.lines.get(at))
                         else {
                             return cell(at);

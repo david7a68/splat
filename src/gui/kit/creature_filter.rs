@@ -21,17 +21,19 @@ type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 
 const MENU_WIDTH: gpui::Pixels = px(280.0);
 
-type Open = gpui::Entity<Vec<Facet>>;
+pub(super) type Open = Vec<Facet>;
 
-fn toggle(id: &Open, facet: Facet, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
-    id.update(cx, |opened, cx| {
-        if let Some(index) = opened.iter().position(|f| *f == facet) {
-            opened.remove(index);
-            window.focus(focus, cx);
-        } else {
-            opened.push(facet);
-        }
-    });
+fn toggle(id: &ElementId, facet: Facet, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let opened = super::layer::of(window, cx)
+        .filters
+        .entry(id.clone())
+        .or_default();
+    if let Some(index) = opened.iter().position(|f| *f == facet) {
+        opened.remove(index);
+        window.focus(focus, cx);
+    } else {
+        opened.push(facet);
+    }
     window.refresh();
 }
 
@@ -143,14 +145,18 @@ impl RenderOnce for FilterBar {
         // Keep the trigger inside the bar so its frame clears the splitter.
         .selected(count > 0)
         .name(format!("Filter {}", self.entries));
-        let opened = window.use_keyed_state((self.id.clone(), "facets"), cx, |_, _| Vec::new());
+        let trigger = if self.beside.is_some() {
+            trigger.reserve_label(format!("Filter (99) {}", icons::DOWN))
+        } else {
+            trigger
+        };
         let menu = self.choices.as_ref().map(|choices| {
             menu(
                 self.id.clone(),
                 filter,
                 (choices, self.facts, self.entries),
                 &self.on_change,
-                (opened, search_actions),
+                search_actions,
                 window,
                 cx,
             )
@@ -206,7 +212,7 @@ fn menu(
     filter: &Filter,
     (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
     on_change: &Option<OnChange>,
-    (opened, search_actions): (Open, Option<AnyElement>),
+    search_actions: Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -218,8 +224,12 @@ fn menu(
             .into_any_element();
     }
     let id = &bar;
+    let opened = super::layer::of(window, cx)
+        .filters
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
     let last = opened
-        .read(cx)
         .iter()
         .rev()
         .find(|f| facts.contains(f) && choices.contains_key(f))
@@ -238,12 +248,12 @@ fn menu(
                     .pt(S),
             );
         }
-        let here = opened.read(cx).contains(&facet);
+        let here = opened.contains(&facet);
         let word: SharedString = facet_word(filter, facet).into();
         let row_id = child(id, format!("fact:{}", facet.label()));
         let keyboard = super::focus::own_handle(&row_id, window, cx).tab_stop(true);
         let heading = keyboard.clone();
-        let active = opened.clone();
+        let active = id.clone();
         let flip =
             move |window: &mut Window, cx: &mut App| toggle(&active, facet, &heading, window, cx);
         if last == Some(facet) {

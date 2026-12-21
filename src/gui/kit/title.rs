@@ -6,53 +6,11 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-pub struct Action {
-    element: AnyElement,
-    inset: Pixels,
-}
+pub struct Action(AnyElement);
 
-trait Control: IntoElement {
-    fn inset(&self) -> Pixels {
-        px(0.)
-    }
-}
-
-impl Control for kit::Button {
-    fn inset(&self) -> Pixels {
-        if self.is_quiet() {
-            self.padding()
-        } else {
-            px(0.)
-        }
-    }
-}
-
-impl Control for kit::MenuButton {
-    fn inset(&self) -> Pixels {
-        self.button_trigger().map_or(px(0.), Control::inset)
-    }
-}
-
-impl Control for kit::Segmented {
-    fn inset(&self) -> Pixels {
-        S
-    }
-}
-
-impl Control for kit::Link {}
-impl Control for kit::Switch {}
-impl Control for kit::StatusMenu {}
-impl Control for kit::status::StatusLink {}
-impl Control for kit::Popover {}
-// A status or a group of related controls such as Record and its settings link.
-impl Control for Div {}
-
-impl<T: Control> From<T> for Action {
+impl<T: IntoElement> From<T> for Action {
     fn from(control: T) -> Self {
-        Self {
-            inset: control.inset(),
-            element: control.into_any_element(),
-        }
+        Self(control.into_any_element())
     }
 }
 
@@ -141,8 +99,8 @@ impl HeaderPlan {
 }
 
 impl HeaderWidths {
-    pub fn lead(first: &kit::Button) -> Pixels {
-        L - first.inset()
+    pub fn lead(_: &kit::Button) -> Pixels {
+        L
     }
 
     pub fn plan(self, end: Pixels, title_room: Pixels) -> HeaderPlan {
@@ -172,8 +130,8 @@ pub fn planned_header(
         .min_h(Density::Scan.control())
         .gap_y(XS)
         .child(heading);
-    if let Some(first) = actions.first() {
-        let gap = L - first.inset;
+    if !actions.is_empty() {
+        let gap = L;
         row = row.gap_x(gap).child(action_group(actions).when_some(
             last_column,
             |group, (width, needed)| {
@@ -200,5 +158,5 @@ pub fn action_group(actions: Vec<Action>) -> Div {
         .flex_none()
         .max_w_full()
         .gap(px(design::ACTION_GAP))
-        .children(actions.into_iter().map(|action| action.element))
+        .children(actions.into_iter().map(|action| action.0))
 }

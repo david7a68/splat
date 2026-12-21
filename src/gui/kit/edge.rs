@@ -248,9 +248,9 @@ fn splitter(
     let key = id.clone();
     let keys = column.clone();
     let press = column.clone();
-    let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
+    let outside = id.clone();
     let band = div()
-        .id(band_id.clone())
+        .id((id.clone(), "splitter"))
         .absolute()
         .top_0()
         .h_full()
@@ -266,20 +266,27 @@ fn splitter(
         .cursor(CursorStyle::ResizeLeftRight)
         .track_focus(focus)
         .child(super::pane_step::not_first(focus))
-        .capture_any_mouse_down({
-            let focus = focus.clone();
-            move |_, window, cx| {
-                window.focus(&focus, cx);
-                window.prevent_default();
+        .on_mouse_down_out(move |_, window, cx| {
+            let last = &mut super::layer::of(window, cx).splitter;
+            if last.as_ref() == Some(&outside) {
+                *last = None;
             }
         })
-        // A double-click on it gives back the natural width, as Home does.
-        .child(super::covering_canvas(double_press_layer(
-            band_id,
-            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                press.store(None, window, cx)
-            }),
-        )))
+        .capture_any_mouse_down({
+            let focus = focus.clone();
+            move |event, window, cx| {
+                window.focus(&focus, cx);
+                window.prevent_default();
+                let last = &mut super::layer::of(window, cx).splitter;
+                let now = (event.button == gpui::MouseButton::Left).then(|| id.clone());
+                let reset_width = event.click_count == 2 && now.is_some() && *last == now;
+                *last = now;
+                if reset_width {
+                    let reset = press.clone();
+                    window.defer(cx, move |window, cx| reset.store(None, window, cx));
+                }
+            }
+        })
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
@@ -323,53 +330,4 @@ fn splitter(
                 .when(!focused, |line| line.hover(|line| line.bg(c.rule))),
         );
     super::target(band, format!("Resize {} column", column.name))
-}
-
-fn second_press(
-    id: &ElementId,
-    over: bool,
-    event: &gpui::MouseDownEvent,
-    window: &Window,
-    cx: &mut App,
-) -> bool {
-    let last = &mut super::layer::of(window, cx).splitter;
-    if !over {
-        if last.as_ref() == Some(id) {
-            *last = None;
-        }
-        return false;
-    }
-    if event.button != gpui::MouseButton::Left {
-        *last = None;
-        return false;
-    }
-    let double = event.click_count == 2 && last.as_ref() == Some(id);
-    *last = Some(id.clone());
-    double
-}
-
-pub(super) type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-
-pub(super) fn watch_double_press(
-    id: ElementId,
-    hitbox: gpui::Hitbox,
-    reset: Reset,
-    window: &mut Window,
-) {
-    window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-        if phase != gpui::DispatchPhase::Capture {
-            return;
-        }
-        if second_press(&id, hitbox.is_hovered(window), event, window, cx) {
-            let reset = reset.clone();
-            window.defer(cx, move |window, cx| reset(window, cx));
-        }
-    });
-}
-
-fn double_press_layer(id: ElementId, reset: Reset) -> gpui::Canvas<gpui::Hitbox> {
-    gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, _| watch_double_press(id, hitbox, reset, window),
-    )
 }

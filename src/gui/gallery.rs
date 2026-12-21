@@ -49,7 +49,6 @@ pub(crate) struct Gallery {
     layouts: layouts::Samples,
     receipt: Option<gpui::SharedString>,
     pub name: String,
-    pub notes: String,
     pub remember: bool,
     pub sync: bool,
     pub tab: usize,
@@ -175,8 +174,8 @@ impl Gallery {
 
         #[cfg(test)]
         self.pressed.push(match word {
+            "Connect" => "Connect",
             "Start fight" => "primary",
-            "Edit details" => "edit",
             "Remove" => "remove",
             "Rename" => "rename",
             "Roll the bite" => "roll",
@@ -184,7 +183,7 @@ impl Gallery {
             "Undo save Bridge Ambush" => "undo-save",
             "Undo remove Ash" => "undo-ash",
             "Undo remove Rook" => "undo-rook",
-            _ => word,
+            _ => return,
         });
     }
 }
@@ -310,38 +309,18 @@ pub(crate) fn ford() -> Option<tempfile::TempDir> {
 
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let row = || wrapping_row().gap(theme::S);
-    let show =
-        |label: &'static str| move |root: &mut V| root.gallery_mut().receipt = Some(label.into());
+
     let buttons = kit::button::inline_line([
         kit::Button::primary("g-primary", "Start fight")
             .on_click(cx.listener(press("Start fight"))),
-        kit::Button::secondary("g-secondary", "Edit details")
-            .icon(icons::EDIT)
-            .on_click(kit::clicked(cx, show("Edit details"))),
-        kit::Button::quiet("g-quiet", "Reload from disk")
-            .icon(icons::REFRESH)
-            .on_click(kit::clicked(cx, show("Reload from disk"))),
-        kit::Button::row_add("g-add").on_click(kit::clicked(cx, show("Add"))),
-        kit::Button::destructive("g-destructive", "Remove")
-            .on_click(kit::clicked(cx, show("Remove"))),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
-            .on_click(kit::clicked(cx, show("Save"))),
+            .on_click(cx.listener(press("Save"))),
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(cx.listener(press("Connect"))),
-    ])
-    .child(
-        kit::MenuButton::more("g-actions", "g-more", "this example")
-            .item(kit::MenuItem::new("Edit details").on_click(cx.listener(press("Edit details"))))
-            .item(
-                kit::MenuItem::new("Remove")
-                    .removal()
-                    .on_click(cx.listener(press("Remove"))),
-            ),
-    );
-
-    const KINDS: [(&str, &str); 13] = [
+    ]);
+    const KINDS: [(&str, &str); 17] = [
         ("Creature", "A monster or ally"),
         ("Spell", "A magical effect"),
         ("Item", "Equipment or treasure"),
@@ -355,38 +334,23 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         ("Location", "A place to visit"),
         ("Organization", "A group in the world"),
         ("Storyline", "A thread to follow"),
+        ("Encounter", "A planned fight"),
+        ("Group", "Creatures that act together"),
+        ("Session", "A day of play"),
+        ("Event", "A moment on the timeline"),
     ];
     let fields = row()
         .items_start()
         .child(
-            div().w(px(280.0)).child(
+            div().w(px(280.0)).child(kit::field(
+                "Name",
+                None,
+                None,
                 kit::TextField::new("g-name", gallery.name.clone())
                     .name("Name")
                     .placeholder(gallery.kind.unwrap_or("Choose a kind"))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.gallery_mut().name = words.to_owned();
-                    }))
-                    .suggestion_field(
-                        "Name",
-                        match gallery.kind {
-                            Some("Spell") => vec!["Light".into()],
-                            Some("Item") => vec!["Lantern".into()],
-                            _ => vec!["Lantern fish".into()],
-                        },
-                        None,
-                    ),
-            ),
-        )
-        .child(
-            div().w(px(280.0)).child(kit::field(
-                "Notes",
-                None,
-                Some("The note could not be saved.".into()),
-                kit::TextEditor::new("g-notes", gallery.notes.clone())
-                    .name("Notes")
-                    .rows(3)
-                    .on_change(kit::on_edit(cx, |root, value: &str| {
-                        root.gallery_mut().notes = value.to_owned()
                     })),
             )),
         )
@@ -544,11 +508,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             )
             .action(
                 kit::Button::destructive("g-lose", "Close and lose changes")
-                    .on_click(kit::clicked(cx, show("Close and lose changes"))),
+                    .on_click(cx.listener(press("Close and lose changes"))),
             )
             .action(
                 kit::Button::secondary("g-keep", "Keep running")
-                    .on_click(kit::clicked(cx, show("Keep running"))),
+                    .on_click(cx.listener(press("Keep running"))),
             ),
         )
         .child(
@@ -556,11 +520,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
                     .action(
                         kit::Button::secondary("g-narrow-keep", "Keep editing")
-                            .on_click(kit::clicked(cx, show("Keep editing"))),
+                            .on_click(cx.listener(press("Keep editing"))),
                     )
                     .action(
                         kit::Button::destructive("g-narrow-lose", "Close and discard changes")
-                            .on_click(kit::clicked(cx, show("Close and discard changes"))),
+                            .on_click(cx.listener(press("Close and discard changes"))),
                     ),
             ),
         );
@@ -570,10 +534,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::Stepper::new("g-number", "Players", gallery.layouts.players, 1..=12).on_change(
                 kit::on_edit(cx, |root, n: &i64| root.gallery_mut().layouts.players = *n),
             ),
-        )
-        .child(
-            kit::QuietSection::new("g-more-controls", "About this example")
-                .child(kit::help("Changes stay in memory.")),
         )
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx));
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
@@ -590,32 +550,28 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .child(controls.flex_1().min_w_0()),
     );
     if gallery.dialog {
-        let close = cx.listener(|root, _, _, cx| {
-            root.gallery_mut().dialog = false;
-            cx.notify();
-        });
+        let close = |word: &'static str| {
+            kit::clicked(cx, move |root| {
+                root.gallery_mut().dialog = false;
+                root.gallery_mut().receipt = Some(word.into());
+            })
+        };
         page = page.child(
             kit::Dialog::new("g-dialog", "Unsaved changes")
                 .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
                 .action(
-                    kit::Button::destructive("g-discard", "Close and lose changes").on_click(
-                        kit::clicked(cx, |root| {
-                            root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Discard".into());
-                        }),
-                    ),
+                    kit::Button::destructive("g-discard", "Close and lose changes")
+                        .on_click(close("Discard")),
                 )
-                .action(kit::Button::secondary("g-keep-editing", "Keep editing").on_click(close))
                 .action(
-                    kit::Button::primary("g-save", "Save and close").on_click(kit::clicked(
-                        cx,
-                        |root| {
-                            root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Save and close".into());
-                        },
-                    )),
+                    kit::Button::secondary("g-keep-editing", "Keep editing")
+                        .on_click(close("Keep editing")),
+                )
+                .action(
+                    kit::Button::primary("g-save", "Save and close")
+                        .on_click(close("Save and close")),
                 )
                 .on_escape(kit::on_act(cx, |root| root.gallery_mut().dialog = false))
                 .present(window, cx),
@@ -629,9 +585,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     v_flex()
         .size_full()
         .relative()
-        .child(kit::layer::scroll_room_start(px(0.)))
         .child(buttons.flex_none().pb(L))
-        .child(kit::layer::room_end())
         .child(
             div()
                 .flex_1()

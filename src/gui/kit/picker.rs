@@ -389,7 +389,6 @@ struct PickerState<K, M, R> {
     layout: Layout,
     list: KeyList,
     active: Option<Active<K>>,
-    was_open: bool,
     refused: Option<SharedString>,
 }
 
@@ -402,30 +401,18 @@ impl<K, M, R> Default for PickerState<K, M, R> {
             layout: Layout::default(),
             list: KeyList::default(),
             active: None,
-            was_open: false,
             refused: None,
         }
     }
 }
 
-#[derive(Clone, Copy)]
-struct Rows {
-    clear: bool,
-    create: bool,
-    alternate: bool,
-}
-
-#[derive(Clone)]
-struct Drawn<K> {
-    choice: Active<K>,
-    version: u64,
-}
-
 impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
-    fn refresh<V, S>(&mut self, source: &S, view: &V, rows: Rows, start: Option<&Active<K>>) -> bool
+    fn refresh<V: 'static, S>(&mut self, host: &Hosted<V, S>, view: &V) -> bool
     where
         S: PickerSource<V, Key = K, Matches = M, Revision = R>,
     {
+        let source = &*host.source;
+        let start = host.start.as_ref();
         let revision = source.revision(view);
         let words = self.words.trim().to_lowercase();
         let (same_revision, same_words) = self.found.as_ref().map_or((false, false), |found| {
@@ -435,12 +422,13 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             return false;
         }
         let matches = source.find(view, &words);
-        let create =
-            rows.create && !words.is_empty() && source.allow_create(view, &matches, &words);
+        let create = host.create.is_some()
+            && !words.is_empty()
+            && source.allow_create(view, &matches, &words);
         let layout = Layout {
-            clear: rows.clear,
+            clear: host.clear.is_some(),
             create,
-            alternate: create && rows.alternate,
+            alternate: create && host.alternate.is_some(),
             matches: source.count(&matches),
         };
         let opened = self.found.is_none();
@@ -448,7 +436,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         let keep = if opened { start } else { self.active.as_ref() };
         let prefilled = opened || same_words && self.found.as_ref().is_some_and(|f| f.prefilled);
         let suggest = self.list.suggested() || (!same_words && (!opened || start.is_none()));
-        // Some sources require an explicit choice for ambiguous or weak matches.
         let first = || {
             if words.is_empty() {
                 return None;
@@ -519,7 +506,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, window, cx);
-        // Blocked: its layer holds only the reason (`menu::blocked_reason`).
         let held = self.blocked.clone().filter(|_| open);
         let open = open && held.is_none();
         let chosen_set = self.chosen.is_some();
@@ -553,13 +539,9 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             PickerState::<S::Key, S::Matches, S::Revision>::default()
         });
         if !open {
-            // Closed: nothing is asked of the source, and the next open starts afresh.
-            state.update(cx, |state, _| {
-                if state.was_open {
-                    state.was_open = false;
-                    state.close();
-                }
-            });
+            if state.read(cx).found.is_some() {
+                state.update(cx, |state, _| state.close());
+            }
             return column;
         }
         let stacked = self.choices_width.is_some();
@@ -591,14 +573,10 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             },
             popup: true,
         };
-        let first = hosted.state.update(cx, |state, _| {
-            if state.was_open {
-                return false;
-            }
-            self.initial_search.as_ref().clone_into(&mut state.words);
-            state.was_open = true;
-            true
-        });
+        let first = hosted.state.read(cx).found.is_none();
+        if first {
+            hosted.set_words(&self.initial_search, cx);
+        }
         let field = hosted.field(&self.search_name, first, cx);
         let list = hosted.list(cx);
         let state = hosted.state.read(cx);
@@ -656,22 +634,6 @@ impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
 }
 
 impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
-    fn options(&self) -> Rows {
-        Rows {
-            clear: self.clear.is_some(),
-            create: self.create.is_some(),
-            alternate: self.alternate.is_some(),
-        }
-    }
-
-    fn refresh_in(
-        &self,
-        state: &mut PickerState<S::Key, S::Matches, S::Revision>,
-        view: &V,
-    ) -> bool {
-        state.refresh(&*self.source, view, self.options(), self.start.as_ref())
-    }
-
     fn on_key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
         if self.keystroke(&event.keystroke, from_field, window, cx) {
             cx.stop_propagation();
@@ -687,7 +649,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     ) -> bool {
         let (changed, effect) = self.state.update(cx, |state, cx| {
             let view = self.view.read(cx);
-            let changed = self.refresh_in(state, view);
+            let changed = state.refresh(self, view);
             let effect = state
                 .list
                 .key(keystroke, state.layout.count(), PAGE, from_field);
@@ -706,26 +668,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         effect.is_some()
     }
 
-    fn press(&self, drawn: &Drawn<S::Key>, window: &mut Window, cx: &mut App) {
-        let current = self.state.update(cx, |state, cx| {
-            self.refresh_in(state, self.view.read(cx));
-            state.version == drawn.version
-        });
-        if current {
-            self.choose(drawn.choice.clone(), window, cx);
-        } else {
-            self.view.update(cx, |_, cx| cx.notify());
-        }
-    }
-
     fn choose(&self, choice: Active<S::Key>, window: &mut Window, cx: &mut App) {
         if self.popup {
             close_open_popup(window, cx);
         }
         self.state.update(cx, |state, _| state.refused = None);
-        let on_pick = self.on_pick.clone();
         let words = self.state.read(cx).words.clone();
         let answer = self.view.update(cx, |view, cx| {
+            cx.notify();
             let pick = match choice {
                 Active::Clear => Pick::Clear,
                 Active::Create => Pick::Create(words.trim().to_owned()),
@@ -734,29 +684,21 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     if let Some((_, action)) = &self.alternate {
                         action(view, words.trim(), window, cx);
                     }
-                    cx.notify();
                     return Answer::Took;
                 }
             };
-            let answer = on_pick.map_or(Answer::Took, |on_pick| {
-                on_pick(view, pick, &words, window, cx)
-            });
-            cx.notify();
-            answer
+            self.on_pick.as_ref().map_or(Answer::Took, |pick_action| {
+                pick_action(view, pick, &words, window, cx)
+            })
         });
         match answer {
             Answer::Deferred => {}
-            Answer::Took => self.state.update(cx, |state, _| {
-                state.was_open = false;
-                state.close();
-            }),
+            Answer::Took => self.state.update(cx, |state, _| state.close()),
             Answer::Refused(why) => {
                 self.state.update(cx, |state, _| state.refused = Some(why));
-                // A popup opens again as it was; its search keeps the keyboard.
                 if self.popup {
                     super::menu::open_popup(self.id.clone(), window, cx);
                 }
-                self.view.update(cx, |_, cx| cx.notify());
             }
         }
     }
@@ -767,21 +709,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let active = state.list.active(layout.count());
         let words = state.words.trim().to_owned();
         let version = state.version;
-        let matched: Range<usize> = {
-            let lead = layout.lead();
-            range.start.saturating_sub(lead).min(layout.matches)
-                ..range.end.saturating_sub(lead).min(layout.matches)
-        };
-        let found = state
-            .found
-            .as_ref()
-            .filter(|_| !matched.is_empty())
-            .map(|found| {
+        let bound = |i: usize| i.saturating_sub(layout.lead()).min(layout.matches);
+        let matched = bound(range.start)..bound(range.end);
+        let mut found = match &state.found {
+            Some(found) if !matched.is_empty() => {
                 self.source
-                    .rows(self.view.read(cx), &found.matches, matched.clone())
-            })
-            .unwrap_or_default();
-        let mut found = found.into_iter();
+                    .rows(self.view.read(cx), &found.matches, matched)
+            }
+            _ => Vec::new(),
+        }
+        .into_iter();
         range
             .filter_map(|row| {
                 let (id, choice, words, detail, icon) = match layout.slot(row)? {
@@ -813,7 +750,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     }
                 };
                 let checked = self.start.as_ref() == Some(&choice);
-                let drawn = Drawn { choice, version };
+                let drawn = (choice, version);
                 Some(self.row(
                     drawn,
                     (id, words, detail),
@@ -826,7 +763,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
 
     fn row(
         &self,
-        drawn: Drawn<S::Key>,
+        (choice, version): (Active<S::Key>, u64),
         (id, words, detail): (String, SharedString, Option<Detail>),
         (checked, icon): (bool, Option<&'static str>),
         active: bool,
@@ -842,7 +779,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let layout = if self.stacked {
             v_flex()
         } else {
-            // Keep some room for the detail even after a long name.
             if detail.is_some() {
                 title = title.flex_shrink_0().max_w(gpui::relative(0.7));
             }
@@ -860,7 +796,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .listed(super::list::Listed::made())
             .height(self.row_height)
             .selected(active)
-            .on_click(move |_, window, cx| press.press(&drawn, window, cx))
+            .on_click(move |_, window, cx| {
+                press.count(cx);
+                if version == press.state.read(cx).version {
+                    press.choose(choice.clone(), window, cx);
+                } else {
+                    window.refresh();
+                }
+            })
             .child(
                 div()
                     .w(ICON_SLOT - S)
@@ -868,7 +811,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
             )
             .child(layout.flex_1().min_w_0().child(title).children(detail));
-        // Tests: the chosen row says so by its name, as a drop-down's checked item does.
         let item = if checked {
             target(item, format!("{name} (checked)"))
         } else {
@@ -1058,7 +1000,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         cx: &mut App,
     ) -> AnyElement {
         let words = self.state.read(cx).words.clone();
-        let (field_state, field_view) = (self.state.clone(), self.view.clone());
+        let field_picker = self.clone();
         let keys = self.clone();
         let field = TextField::new(child(&self.id, "search"), words);
         let field = if search {
@@ -1071,11 +1013,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .name(search_name.to_owned())
             .focus(focus)
             .on_change(move |words: &str, _, cx| {
-                field_state.update(cx, |state, _| {
-                    state.refused = None;
-                    words.clone_into(&mut state.words);
-                });
-                field_view.update(cx, |_, cx| cx.notify());
+                field_picker.set_words(words, cx);
+                field_picker.view.update(cx, |_, cx| cx.notify());
                 changed(words, cx);
             })
             .list_keys(move |event, window, cx| keys.on_key(event, true, window, cx))
@@ -1089,7 +1028,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     pub fn count(&self, cx: &mut App) -> usize {
         self.state.update(cx, |state, cx| {
             let view = self.view.read(cx);
-            self.refresh_in(state, view);
+            state.refresh(self, view);
             state.layout.count()
         })
     }
@@ -1111,7 +1050,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             child(&self.id, "list"),
             format!("{} choices", self.name),
             self.row_height,
-            // Compact commands can show one more row in the same height.
             (
                 count,
                 if self.popup {
@@ -1134,7 +1072,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
 }
 
 fn child(id: &ElementId, part: &str) -> ElementId {
-    ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.to_owned().into())
+    (id.clone(), part.to_owned()).into()
 }
 
 #[cfg(test)]

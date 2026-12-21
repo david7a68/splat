@@ -44,71 +44,15 @@ impl Listed {
 #[derive(Clone, Default)]
 pub(super) struct MenuSlot(std::rc::Rc<std::cell::Cell<Option<AnyElement>>>);
 
-impl MenuSlot {
-    pub fn attach(&self, row: AnyElement, menu: impl IntoElement) -> AnyElement {
-        WithMenu {
-            slot: self.clone(),
-            row,
-            menu: Some(menu.into_any_element()),
-        }
-        .into_any_element()
-    }
-}
+#[derive(IntoElement)]
+pub(super) struct WithMenu(pub MenuSlot, pub AnyElement, pub gpui::Div);
 
-struct WithMenu {
-    slot: MenuSlot,
-    row: AnyElement,
-    menu: Option<AnyElement>,
-}
-
-impl gpui::Element for WithMenu {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        let outer = self.slot.0.replace(self.menu.take());
-        let layout = self.row.request_layout(window, cx);
-        let unused = self.slot.0.replace(outer);
-        debug_assert!(unused.is_none(), "a menu needs a listed row");
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.row.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.row.paint(window, cx);
+impl RenderOnce for WithMenu {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Row consumes the menu as it lays out its press and drag targets.
+        let Self(slot, row, menu) = self;
+        slot.0.set(Some(menu.into_any_element()));
+        row
     }
 }
 
@@ -234,11 +178,8 @@ impl RenderOnce for Row {
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
             (to, drawn)
         });
-        let mut row = div()
+        let mut row = super::h_flex()
             .id(self.id.clone())
-            .flex()
-            .flex_row()
-            .items_center()
             .w_full()
             .when(self.grows, |row| row.min_h(self.height))
             .when(!self.grows, |row| row.h(self.height))
@@ -258,10 +199,7 @@ impl RenderOnce for Row {
             .aria_selected(self.selected)
             .children(self.children)
             .when(self.unsaved, |row| {
-                row.child(unsaved_mark(ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    "unsaved".into(),
-                )))
+                row.child(unsaved_mark((self.id.clone(), "unsaved")))
             })
             .when(menu.is_none() && !self.selected, |row| {
                 row.hover(move |s| s.bg(hover))

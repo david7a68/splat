@@ -197,14 +197,12 @@ pub fn tile(
     entry: &RollSource,
     layout: Layout<'_>,
 ) -> Tile {
-    let compact = matches!(layout, Layout::Compact);
-    let find = match layout {
-        Layout::Row(find) => find,
-        Layout::Compact => None,
+    let (compact, find) = match layout {
+        Layout::Row(find) => (false, find),
+        Layout::Compact => (true, None),
     };
     let c = colors();
     let style = appearance(view.armed || (compact && press.preview(ctx, entry)));
-    let icon_color = style.icon;
     let summary = |words: String| {
         if compact {
             kit::fact::secondary_summary(words)
@@ -212,7 +210,7 @@ pub fn tile(
             kit::secondary_text(words)
         }
     };
-    let element = div()
+    let element = kit::v_flex()
         .id(id.clone())
         .role(gpui::Role::Button)
         .flex_grow(1.0)
@@ -223,8 +221,6 @@ pub fn tile(
         })
         .min_w(px(48.0))
         .max_w(READER_MEASURE)
-        .flex()
-        .flex_col()
         .px(if compact { XS } else { S })
         .py(XS)
         .bg(if compact { c.raised } else { c.page })
@@ -243,21 +239,11 @@ pub fn tile(
             kit::h_flex()
                 .gap(XS)
                 .h(style.title.line_px())
-                .child(kit::icon(view.icon, Type::Body, icon_color))
+                .child(kit::icon(view.icon, Type::Body, style.icon))
                 .child(
-                    div()
+                    kit::text::one_line(style.title, c.text, view.name.clone())
                         .flex_1()
-                        .min_w_0()
-                        .ty(style.title)
-                        .text_color(c.text)
-                        .truncate()
-                        .child({
-                            let shown =
-                                div().child(kit::markdown::select::label(view.name.clone()));
-                            #[cfg(test)]
-                            let shown = kit::shown_text(shown, &view.name);
-                            shown
-                        }),
+                        .min_w_0(),
                 )
                 .children(
                     view.keys
@@ -329,26 +315,18 @@ pub fn spell_for<'a>(
             occurrence: roll.occurrence,
         };
         highlighted |= roll.view.armed || press.preview(Some(roll.ctx), &roll.source);
-        let roll_id =
-            ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("roll-{at}").into());
+        let roll_id = ElementId::from((id.clone(), format!("roll-{at}")));
         let verb = if reader { "Preview roll" } else { "Roll" };
         let label = if at == 0 {
             verb.to_owned()
         } else {
             format!("Hit or miss · {verb}")
         };
-        let name = if reader {
-            format!("{verb} {}", roll.view.name)
-        } else {
-            format!("{verb} {}", view.name)
-        };
-        let (bonus, damage) = roll
-            .view
-            .detail
-            .split_once(" · ")
-            .map_or((roll.view.detail.as_str(), None), |(bonus, damage)| {
-                (bonus, Some(damage))
-            });
+        let subject = if reader { &roll.view.name } else { &view.name };
+        let name = format!("{verb} {subject}");
+        let mut parts = roll.view.detail.splitn(2, " · ");
+        let bonus = parts.next().unwrap_or_default();
+        let damage = parts.next();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
