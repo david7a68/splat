@@ -43,17 +43,15 @@ pub struct EnabledPackage {
 }
 
 struct SharedEntry {
-    relative: String,
+    entry: Entry,
     owner: PackageOwner,
     package: String,
-    id: Uuid,
-    name: String,
-    kind: String,
     words: String,
     path: PathBuf,
     listed: Vec<String>,
     selected: bool,
 }
+type Assignments = BTreeMap<String, BTreeSet<String>>;
 type GroupsByKey<'a> = BTreeMap<&'a String, (Vec<&'a String>, Vec<String>)>;
 type Keys = BTreeMap<String, BTreeMap<Uuid, String>>;
 #[derive(Default)]
@@ -64,7 +62,7 @@ pub struct Destinations {
 }
 impl SharedEntry {
     fn label(&self) -> String {
-        format!("{} ({})", self.name, self.package)
+        format!("{} ({})", self.entry.name, self.package)
     }
 }
 impl Destinations {
@@ -89,6 +87,20 @@ impl Destinations {
                 path: p.path.join(&owner.path),
                 id: p.id,
             };
+            let selected = p.only.map(|only| {
+                let (mut ids, mut keys) = (BTreeSet::new(), BTreeSet::new());
+                for r in only {
+                    match r {
+                        Reference::Id(id) => {
+                            ids.insert(id);
+                        }
+                        Reference::Key(key) => {
+                            keys.insert(key);
+                        }
+                    }
+                }
+                (ids, keys)
+            });
             for e in &folder.entries {
                 if let Some(k) = &e.key {
                     d.keys
@@ -100,23 +112,17 @@ impl Destinations {
                 if !matches!(e.kind.as_str(), "item" | "spell" | "rule" | "reference") {
                     continue;
                 }
-                let selected = p.only.as_ref().is_none_or(|only| {
-                    only.iter().any(|r| match r {
-                        Reference::Id(id) => *id == e.id,
-                        Reference::Key(k) => Some(k) == e.key.as_ref(),
-                    })
+                let selected = selected.as_ref().is_none_or(|(ids, keys)| {
+                    ids.contains(&e.id) || e.key.as_ref().is_some_and(|k| keys.contains(k))
                 });
                 let words = normalized(
                     e.spell()
                         .map_or_else(|| source_section(&e.body), |s| s.description),
                 );
                 d.entries.push(SharedEntry {
-                    relative: e.path.clone(),
+                    entry: e.clone(),
                     owner: owner.clone(),
                     package: p.name.clone(),
-                    id: e.id,
-                    name: e.name.clone(),
-                    kind: e.kind.clone(),
                     words,
                     path: p.path.join(&e.path),
                     listed: listed_ids(e),
@@ -146,20 +152,20 @@ impl Destinations {
     fn holds(&self, r: &Route) -> bool {
         self.entries
             .iter()
-            .any(|e| e.selected && Some(e.owner.id) == r.package() && e.id == r.id)
+            .any(|e| e.selected && Some(e.owner.id) == r.package() && e.entry.id == r.id)
     }
     fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
         let mut entries = self
             .entries
             .iter()
-            .filter(|e| e.owner.id == package && e.id == id);
+            .filter(|e| e.owner.id == package && e.entry.id == id);
         let e = entries
             .next()
             .ok_or("The package or its note is no longer available.")?;
         e.owner.check()?;
         let paths: Vec<_> = std::iter::once(e)
             .chain(entries)
-            .map(|f| f.relative.as_str())
+            .map(|f| f.entry.path.as_str())
             .collect();
         if paths.len() > 1 {
             return Err(format!(
@@ -170,7 +176,7 @@ impl Destinations {
             ));
         }
         if !e.selected {
-            return Err(format!("The campaign does not select {}.", e.name));
+            return Err(format!("The campaign does not select {}.", e.entry.name));
         }
         Ok(e)
     }
@@ -185,13 +191,13 @@ impl Destinations {
         let mut species = vec![];
         for e in self.entries.iter().filter(|e| e.selected) {
             if kind != "rule" {
-                if e.kind == kind && same_words(&e.words, &source.words) {
+                if e.entry.kind == kind && same_words(&e.words, &source.words) {
                     matches.push(e)
                 }
-            } else if matches!(e.kind.as_str(), "rule" | "reference")
+            } else if matches!(e.entry.kind.as_str(), "rule" | "reference")
                 && holds_words(&e.words, &source.words)
             {
-                if e.name == source.species {
+                if e.entry.name == source.species {
                     species.push(e)
                 } else if source.words.len() >= MIN_WORDS {
                     matches.push(e)
@@ -294,6 +300,35 @@ enum Place {
     },
 }
 impl Route {
+    fn assign(&self, key: &String, assignments: &mut Assignments) {
+        if self.sources.contains(key) {
+            for source in &self.sources {
+                assignments
+                    .entry(source.clone())
+                    .or_default()
+                    .insert(key.clone());
+            }
+        }
+    }
+    fn shared(
+        name: &str,
+        kind: &str,
+        found: &SharedEntry,
+        root: &Path,
+        sources: Vec<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            id: found.entry.id,
+            place: Place::Package {
+                package: found.owner.id,
+                link: Some(link_to(root, &found.path)),
+            },
+            sources,
+        }
+    }
+
     fn shares_target(&self, other: &Route) -> bool {
         self.package().is_some() && self.package() == other.package() && self.id == other.id
     }
@@ -354,19 +389,12 @@ impl Manifest {
             routes,
         })
     }
-    fn assignments(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let mut by_source = BTreeMap::<String, BTreeSet<String>>::new();
+    fn assignments(&self) -> Assignments {
+        let mut assignments = Assignments::new();
         for (key, route) in &self.routes {
-            if route.sources.contains(key) {
-                for source in &route.sources {
-                    by_source
-                        .entry(source.clone())
-                        .or_default()
-                        .insert(key.clone());
-                }
-            }
+            route.assign(key, &mut assignments);
         }
-        by_source
+        assignments
     }
     fn write(&self, saving: &mut Saving, campaign: &Path, owner: Uuid) -> Result<(), String> {
         let text = self.text(owner)?;
@@ -523,52 +551,34 @@ pub(super) fn route(
                 sources.extend_from_slice(&other.sources);
             }
         }
-        let key = match first {
-            Some(key) => key,
-            None if manifest.routes.contains_key(&hash) => hash.clone(),
-            None => {
-                let name = entry.name.clone();
-                let kind = entry.kind.clone();
-                let (key, id, place) = match destinations.listed(&sources).as_slice() {
-                    [f] if destinations.target(f.owner.id, f.id).is_ok() => (
-                        sources[0].clone(),
-                        f.id,
-                        Place::Package {
-                            package: f.owner.id,
-                            link: None,
-                        },
-                    ),
-                    _ => {
-                        let id = campaign_entry_id(owner, &hash);
-                        let path = note_path_for(&kind, &name, id);
-                        (hash, id, Place::Campaign { path })
-                    }
-                };
-                manifest.routes.insert(
-                    key.clone(),
+        let mut key = first.unwrap_or(hash);
+        if !manifest.routes.contains_key(&key) {
+            let name = &entry.name;
+            let kind = &entry.kind;
+            let new = match destinations.listed(&sources).as_slice() {
+                [f] if destinations.target(f.owner.id, f.entry.id).is_ok() => {
+                    key = sources[0].clone();
+                    Route::shared(name, kind, f, &root, vec![])
+                }
+                _ => {
+                    let id = campaign_entry_id(owner, &key);
+                    let path = note_path_for(kind, name, id);
                     Route {
-                        name,
-                        kind,
+                        name: name.clone(),
+                        kind: kind.clone(),
                         id,
-                        place,
+                        place: Place::Campaign { path },
                         sources: vec![],
-                    },
-                );
-                key
-            }
-        };
-        let route = manifest.routes.get_mut(&key).ok_or("Missing route")?;
+                    }
+                }
+            };
+            manifest.routes.insert(key.clone(), new);
+        }
+        let route = manifest.routes.get_mut(&key).unwrap();
         route.sources.extend(sources);
         route.sources.sort();
         route.sources.dedup();
-        if route.sources.contains(&key) {
-            for source in &route.sources {
-                assignments
-                    .entry(source.clone())
-                    .or_default()
-                    .insert(key.clone());
-            }
-        }
+        route.assign(&key, &mut assignments);
 
         ids.insert(entry.id.to_string(), route.id.to_string());
         match &mut route.place {
@@ -605,7 +615,7 @@ pub(super) fn route(
                     Err(_) => destinations
                         .entries
                         .iter()
-                        .find(|e| e.owner.id == *package && e.id == route.id && !e.selected)
+                        .find(|e| e.owner.id == *package && e.entry.id == route.id && !e.selected)
                         .map(|e| &e.path),
                 };
                 if let Some(found) = found {
@@ -656,7 +666,7 @@ fn package_write(
         }
     };
     let target = Entry::parse(&path.to_string_lossy(), current)?;
-    if live.id != target.id {
+    if live.entry.id != target.id {
         return Err(format!("Another note is at {}.", path.display()));
     }
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
@@ -913,10 +923,7 @@ impl<'a> Groups<'a> {
     }
 }
 
-fn local_groups<'a>(
-    manifest: &'a Manifest,
-    assigned: &BTreeMap<String, BTreeSet<String>>,
-) -> GroupsByKey<'a> {
+fn local_groups<'a>(manifest: &'a Manifest, assigned: &Assignments) -> GroupsByKey<'a> {
     let mut groups = Groups::default();
     let mut holders = BTreeMap::new();
     for (key, r) in &manifest.routes {
@@ -1279,19 +1286,13 @@ fn check_with(
         );
         if let [found] = dest.as_slice() {
             p.target = Some(found.path.clone());
-            p.to = Some(Route {
-                name: first.name.clone(),
-                kind: first.kind.clone(),
-                id: found.id,
-                place: Place::Package {
-                    package: found.owner.id,
-                    link: Some(link_to(
-                        &campaign.join("Characters/D&D Beyond"),
-                        &found.path,
-                    )),
-                },
+            p.to = Some(Route::shared(
+                &first.name,
+                &first.kind,
+                found,
+                &campaign.join("Characters/D&D Beyond"),
                 sources,
-            });
+            ));
             p.blocked = p
                 .blocked
                 .take()
