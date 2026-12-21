@@ -1,5 +1,5 @@
-use super::disk;
 pub use super::disk::{NotKnown, Undone, Writes};
+pub(super) use super::disk::{Saving, saving};
 use super::{
     EntitySnapshot,
     content::{ContentNote, item_identity, spell_identity},
@@ -12,11 +12,11 @@ use splat_campaign::file_batch::Change;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 pub const FOLDER: &str = "Campaign Package";
-const MANIFEST: &str = "Campaign Package/Package.md";
+pub(super) const MANIFEST: &str = "Campaign Package/Package.md";
 const ROUTES: &str = "splat_import_routes";
 const UNROUTED: &str = "unrouted:";
 const FORM: &str = "splat_import_form";
@@ -405,7 +405,7 @@ impl Manifest {
         }
         by_source
     }
-    fn write(&self, saving: &Saving, campaign: &Path, owner: Uuid) -> Result<(), String> {
+    fn write(&self, saving: &mut Saving, campaign: &Path, owner: Uuid) -> Result<(), String> {
         let text = self.text(owner)?;
         let path = campaign.join(MANIFEST);
         replace(saving, &path, self.previous.as_deref(), &text)
@@ -526,10 +526,10 @@ pub(super) struct SharedWrite {
 impl SharedWrite {
     pub(super) fn publish(
         &self,
-        _saving: &Saving,
+        saving: &mut Saving,
     ) -> Result<splat_campaign::file_batch::Written, String> {
         self.owner.check()?;
-        Ok(disk::write(
+        Ok(saving.write(
             &self.path,
             Some(self.previous.as_bytes()),
             self.text.as_bytes(),
@@ -1217,11 +1217,6 @@ fn builtin_keys() -> &'static BTreeMap<&'static str, (Uuid, &'static str)> {
     })
 }
 
-pub(super) type Saving = std::sync::MutexGuard<'static, ()>;
-pub(super) fn saving() -> Saving {
-    static SAVING: Mutex<()> = Mutex::new(());
-    SAVING.lock().unwrap_or_else(PoisonError::into_inner)
-}
 struct Live<'a> {
     owner: &'a PackageOwner,
     path: &'a Path,
@@ -1710,8 +1705,16 @@ pub fn apply(
     reviewed: &[Proposal],
 ) -> Applied {
     let mut results = vec![None; reviewed.len()];
-    let (result, writes) =
-        disk::recording(|| apply_lines(campaign, destinations, records, reviewed, &mut results));
+    let mut lock = saving();
+    let result = apply_lines(
+        &mut lock,
+        campaign,
+        destinations,
+        records,
+        reviewed,
+        &mut results,
+    );
+    let writes = lock.writes;
     let error = result.err().unwrap_or_else(|| "Apply stopped.".into());
     let lines = reviewed
         .iter()
@@ -1791,14 +1794,14 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
 }
 
 fn apply_lines(
+    lock: &mut Saving,
     campaign: &Path,
     d: &Destinations,
     records: &[EntitySnapshot],
     reviewed: &[Proposal],
     results: &mut [Option<Outcome>],
 ) -> Result<(), String> {
-    let lock = saving();
-    let manifest = Manifest::read(&lock, campaign)?;
+    let manifest = Manifest::read(lock, campaign)?;
     let fresh = check_with(campaign, d, records, &manifest)?;
     let folder = campaign_folder(campaign)?;
     let notes = Notes::read(&folder, Some(d))?;
@@ -1918,17 +1921,17 @@ fn apply_lines(
             }
         }
         let mut written = BTreeSet::new();
-        let commit = || {
+        let mut commit = || {
             for w in writes.values() {
-                replaced(&w.path, w.publish(&lock)?)?;
+                replaced(&w.path, w.publish(lock)?)?;
                 written.insert(w.path.clone());
             }
             for (path, note) in local {
-                note.publish(&lock)?;
+                note.publish(lock)?;
                 written.insert(path);
             }
             if planned.routes != manifest.routes {
-                planned.write(&lock, campaign, d.owner(campaign)?)?;
+                planned.write(lock, campaign, d.owner(campaign)?)?;
             }
             Ok::<_, String>(())
         };
@@ -1954,12 +1957,12 @@ fn apply_lines(
         );
         break;
     }
-    drop(lock);
+
     let mut failed = BTreeMap::new();
     for record in records {
         let id = record.definition.splat_id;
         if moves.values().any(|ids| ids.contains(&id))
-            && let Err(error) = record.save_for_apply(campaign, d, &shared)
+            && let Err(error) = record.publish(lock, campaign, d, false, Some(&shared))
         {
             failed.insert(id,format!("The routes are in place. Splat could not finish saving {}. {error} Review the package again.",record.definition.splat_name));
         }
@@ -1974,8 +1977,8 @@ fn apply_lines(
     if removals.is_empty() {
         return Ok(());
     }
-    let lock = saving();
-    let mut manifest = Manifest::read(&lock, campaign)?;
+
+    let mut manifest = Manifest::read(lock, campaign)?;
     let folder = campaign_folder(campaign)?;
     let notes = Notes::read(&folder, Some(d))?;
     let mut archives = BTreeMap::new();
@@ -2022,10 +2025,10 @@ fn apply_lines(
                 if Entry::parse(path, copy.generated).map(|e| e.id) != Ok(*id) {
                     return Err(Outcome::not_done("Another note is at its path."));
                 }
-                let archive = super::campaign::archive_copy(&target, &text)
+                let archive = super::campaign::archive_copy(lock, &target, &text)
                     .map_err(|e| Outcome::not_done(e.to_string()))?;
-                let result = replaced(&target, disk::remove(&target, text.as_bytes(), &archive));
-                let archived = archive.into_path();
+                let result = replaced(&target, lock.remove(&target, text.as_bytes(), &archive));
+                let archived = archive;
                 if let Err(reason) = result {
                     return Err(Outcome::NotDone {
                         reason,
@@ -2049,7 +2052,7 @@ fn apply_lines(
         });
     }
     if !changed.is_empty()
-        && let Err(reason) = manifest.write(&lock, campaign, Uuid::nil())
+        && let Err(reason) = manifest.write(lock, campaign, Uuid::nil())
     {
         for i in changed {
             if let Some(Outcome::Removed { archived }) = results[i].take() {
@@ -2064,14 +2067,14 @@ fn apply_lines(
     Ok(())
 }
 pub(super) fn replace(
-    _saving: &Saving,
+    saving: &mut Saving,
     path: &Path,
     previous: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
     replaced(
         path,
-        disk::write(path, previous.map(str::as_bytes), text.as_bytes()),
+        saving.write(path, previous.map(str::as_bytes), text.as_bytes()),
     )
 }
 fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result<(), String> {
