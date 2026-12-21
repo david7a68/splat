@@ -113,10 +113,7 @@ impl Pane {
         self
     }
 
-    pub fn review(mut self, section: super::QuietSection) -> Self {
-        self.review = Some(section);
-        self
-    }
+    properties! { review(super::QuietSection), }
 
     pub fn messages(mut self, messages: Vec<AnyElement>) -> Self {
         self.footer.extend(messages);

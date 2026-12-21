@@ -118,20 +118,7 @@ impl<V, K, R> Indexed<V, K, R> {
         self
     }
 
-    pub fn place_label(mut self, label: &'static str) -> Self {
-        self.place_label = Some(label);
-        self
-    }
-
-    pub fn icon(mut self, icon: &'static str) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    pub fn row_at(mut self, row: fn(&V, usize) -> PickerRow<K>) -> Self {
-        self.row_at = Some(row);
-        self
-    }
+    properties! { place_label(&'static str), icon(&'static str), row_at(fn(&V, usize) -> PickerRow<K>), }
 
     pub fn preview(mut self, preview: impl Fn(&str) -> Detail + 'static) -> Self {
         self.preview = Some(Box::new(preview));
@@ -292,17 +279,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = placeholder.into();
-        self
-    }
-
-    pub fn search_name(mut self, name: impl Into<SharedString>) -> Self {
-        self.search_name = name.into();
-        self
-    }
-
-    properties! { clear(text), create(text), }
+    properties! { placeholder(impl Into<SharedString>), search_name(impl Into<SharedString>), clear(text), create(text), }
 
     pub fn create_alternate(
         mut self,
@@ -320,22 +297,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    pub fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
-        self
-    }
-
-    pub fn choices_width(mut self, width: Pixels) -> Self {
-        self.choices_width = Some(width);
-        self
-    }
-
-    properties! { blocked(reason), }
-
-    pub fn initial_search(mut self, words: impl Into<SharedString>) -> Self {
-        self.initial_search = words.into();
-        self
-    }
+    properties! { width(Pixels), choices_width(Pixels), blocked(reason), initial_search(impl Into<SharedString>), }
 
     pub fn on_pick(
         self,

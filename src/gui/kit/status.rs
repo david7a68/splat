@@ -50,10 +50,7 @@ impl Status {
             + XS * 3.
     }
 
-    pub fn icon_color(mut self, color: Hsla) -> Self {
-        self.icon_color = Some(color);
-        self
-    }
+    properties! { icon_color(Hsla), }
 }
 
 pub fn searching() -> Div {

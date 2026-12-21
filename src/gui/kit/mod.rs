@@ -23,7 +23,7 @@ macro_rules! properties {
     (@set [$(#[$doc:meta])*] $name:ident($ty:ty)) => {
         $(#[$doc])*
         pub fn $name(mut self, value: $ty) -> Self {
-            self.$name = value;
+            self.$name = value.into();
             self
         }
     };

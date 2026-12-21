@@ -122,10 +122,7 @@ impl EdgeColumn {
         }
     }
 
-    pub fn page_keeps(mut self, width: Pixels) -> Self {
-        self.page_keeps = width;
-        self
-    }
+    properties! { page_keeps(Pixels), }
 
     fn bounds(&self, room: Pixels) -> (Pixels, Pixels) {
         let min = (*self.range.start()).min(self.natural);

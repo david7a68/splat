@@ -7,7 +7,6 @@ use gpui::{
 use gpui_component::FocusTrapElement;
 use std::rc::Rc;
 
-
 pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
     let escape = super::layer::get(window, cx).and_then(|layers| layers.dialog.clone());
     match escape {
@@ -82,10 +81,7 @@ impl Dialog {
         self
     }
 
-    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
-        self.initial_focus = Some(focus);
-        self
-    }
+    properties! { initial_focus(FocusHandle), }
 
     event_handler!(on_save());
 

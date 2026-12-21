@@ -1,8 +1,7 @@
 use crate::gui::theme::{S, XS};
 use gpui::{
-    AlignItems, AnyElement, App, Bounds, Display, Div, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Position,
-    Style, Styled, Window, canvas, deferred, point, px,
+    AnyElement, App, Bounds, Div, ElementId, IntoElement, ParentElement, Pixels, Styled, Window,
+    canvas, deferred, point, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,7 +16,6 @@ pub(super) struct Layers {
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,
     pub(super) undo: super::undo_key::Drawn,
-    pub(super) filters: super::creature_filter::State,
     pub(super) splitter: Option<ElementId>,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: super::button::Primary,
@@ -138,14 +136,9 @@ pub fn in_window(menu: impl IntoElement) -> Div {
 }
 
 pub fn room_end() -> impl IntoElement {
-    canvas(
-        |_, _, _| {
-            ROOMS.with(|rooms| rooms.borrow_mut().pop());
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0()
+    super::on_prepaint(|_, _, _| {
+        ROOMS.with_borrow_mut(|rooms| rooms.pop());
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -153,8 +146,6 @@ struct Anchor {
     trigger: Bounds<Pixels>,
     room: Bounds<Pixels>,
 }
-
-type Build = Box<dyn FnOnce(Pixels, Pixels) -> AnyElement>;
 
 pub fn attach(
     container: Div,
@@ -209,28 +200,20 @@ fn placed(
 ) -> Div {
     let placed_id = id.clone();
     container
-        .child(
-            canvas(
-                move |trigger, window, cx| {
-                    let room = ROOMS
-                        .with(|rooms| rooms.borrow().last().copied())
-                        .unwrap_or_else(|| window_room(window));
-                    let room = room.intersect(&window_room(window));
-                    let mut anchor = Anchor { trigger, room };
-                    if out_of_view(&anchor)
-                        && let Some((trigger, room)) = super::menu::stand_in(&placed_id, window, cx)
-                    {
-                        anchor = Anchor { trigger, room };
-                    }
-                    of(window, cx).anchors.insert(placed_id.clone(), anchor);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(super::on_prepaint(move |trigger, window, cx| {
+            let viewport = window_room(window);
+            let room = ROOMS
+                .with_borrow(|rooms| rooms.last().copied())
+                .unwrap_or(viewport)
+                .intersect(&viewport);
+            let mut anchor = Anchor { trigger, room };
+            if out_of_view(&anchor)
+                && let Some((trigger, room)) = super::menu::stand_in(&placed_id, window, cx)
+            {
+                anchor = Anchor { trigger, room };
+            }
+            of(window, cx).anchors.insert(placed_id, anchor);
+        }))
         .child(placed_layer(id, match_width, origin, layer))
 }
 
@@ -280,16 +263,65 @@ fn placed_layer(
     origin: Origin,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> impl IntoElement {
-    deferred(Placed {
-        id: id.clone(),
-        match_width,
-        build: Some(Box::new(layer)),
-        child: None,
-        shown: false,
-        origin,
-    })
-    // An editor picker stays below dialogs (2) and its own Place menu (3).
-    .with_priority(if origin == Origin::Line { 1 } else { 3 })
+    let id = id.clone();
+    let at_line = origin == Origin::Line;
+    let draw = canvas(
+        move |_, window, cx| {
+            use gpui::AvailableSpace::MaxContent;
+            let anchor = anchor(&id, window, cx)?;
+            if out_of_view(&anchor) {
+                return None;
+            }
+            let Anchor { trigger, room } = anchor;
+            let width = room.size.width;
+            let (below, above) = spaces(&anchor);
+            let min = if match_width {
+                trigger.size.width.min(width)
+            } else {
+                px(0.)
+            };
+            let mut child = gpui::div()
+                .min_w(min)
+                .max_w(width)
+                .child(layer(width, below.max(above)))
+                .into_any_element();
+            let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
+            let x = trigger
+                .left()
+                .min(room.right() - size.width)
+                .max(room.left());
+            let y = if size.height <= below || below >= above {
+                trigger.bottom() + XS
+            } else {
+                trigger.top() - XS - size.height
+            };
+            let position = point(x.round(), y.round());
+            if at_line {
+                ROOMS.with_borrow_mut(|rooms| rooms.push(room));
+            }
+            child.prepaint_at(position, window, cx);
+            if at_line {
+                ROOMS.with_borrow_mut(Vec::pop);
+            }
+            if origin != Origin::Passive {
+                #[cfg(test)]
+                super::probe::layout::menu(&id, Bounds::new(position, size), room);
+                super::menu::mark_drawn(&id, window, cx);
+            }
+            Some(child)
+        },
+        move |_, child, window, cx| {
+            if let Some(mut child) = child {
+                if origin != Origin::Passive {
+                    super::find::layer_painted(window, cx);
+                }
+                child.paint(window, cx);
+            }
+        },
+    )
+    .absolute()
+    .size_0();
+    deferred(draw).with_priority(if at_line { 1 } else { 3 })
 }
 
 fn window_room(window: &Window) -> Bounds<Pixels> {
@@ -309,16 +341,6 @@ fn spaces(anchor: &Anchor) -> (Pixels, Pixels) {
     (below.max(px(0.0)), above.max(px(0.0)))
 }
 
-fn limits(anchor: &Anchor, match_width: bool) -> (Pixels, Pixels, Pixels) {
-    let (below, above) = spaces(anchor);
-    let narrowest = if match_width {
-        anchor.trigger.size.width.min(anchor.room.size.width)
-    } else {
-        px(0.0)
-    };
-    (anchor.room.size.width, below.max(above), narrowest)
-}
-
 pub(super) fn trigger_of(
     id: &ElementId,
     window: &Window,
@@ -336,156 +358,6 @@ fn out_of_view(anchor: &Anchor) -> bool {
     anchor.trigger.top() >= anchor.room.bottom() || anchor.trigger.bottom() <= anchor.room.top()
 }
 
-struct Placed {
-    id: ElementId,
-    match_width: bool,
-    build: Option<Build>,
-    child: Option<AnyElement>,
-    shown: bool,
-    origin: Origin,
-}
-
-pub struct PlacedLayout(Option<(LayoutId, (Pixels, Pixels, Pixels))>);
-
-impl Element for Placed {
-    type RequestLayoutState = PlacedLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, PlacedLayout) {
-        let Some(build) = self.build.take() else {
-            let style = Style {
-                position: Position::Absolute,
-                ..Style::default()
-            };
-            return (window.request_layout(style, None, cx), PlacedLayout(None));
-        };
-        let sized = match anchor(&self.id, window, cx) {
-            Some(anchor) => limits(&anchor, self.match_width),
-            None => {
-                let room = window_room(window);
-                (room.size.width, room.size.height, px(0.0))
-            }
-        };
-        let (widest, tallest, narrowest) = sized;
-        let style = Style {
-            position: Position::Absolute,
-            display: Display::Flex,
-            flex_direction: FlexDirection::Row,
-            align_items: Some(AlignItems::FlexStart),
-            size: gpui::Size {
-                width: widest.into(),
-                height: gpui::Length::Auto,
-            },
-            ..Style::default()
-        };
-        let mut child = gpui::div()
-            .min_w(narrowest)
-            .child(build(widest, tallest))
-            .into_any_element();
-        let id = child.request_layout(window, cx);
-        self.child = Some(child);
-        (
-            window.request_layout(style, Some(id), cx),
-            PlacedLayout(Some((id, sized))),
-        )
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut PlacedLayout,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let (Some((id, sized)), Some(anchor), Some(child)) =
-            (layout.0, anchor(&self.id, window, cx), self.child.as_mut())
-        else {
-            return;
-        };
-        if limits(&anchor, self.match_width) != sized {
-            crate::gui::kit::refresh_next_frame(window);
-        }
-        if out_of_view(&anchor) {
-            return;
-        }
-        let size = window.layout_bounds(id).size;
-        let (below, above) = spaces(&anchor);
-        let room = anchor.room;
-        let y = if size.height <= below || below >= above {
-            anchor.trigger.bottom() + XS
-        } else {
-            anchor.trigger.top() - XS - size.height
-        };
-        let x = anchor
-            .trigger
-            .left()
-            .min(room.right() - size.width)
-            .max(room.left());
-        let offset = point(x, y) - bounds.origin;
-        window.with_element_offset(point(offset.x.round(), offset.y.round()), |window| {
-            // A Place menu opened inside the picker shares its pane.
-            let at_line = self.origin == Origin::Line;
-            if at_line {
-                ROOMS.with(|rooms| rooms.borrow_mut().push(room));
-            }
-            child.prepaint(window, cx);
-            if at_line {
-                ROOMS.with(|rooms| rooms.borrow_mut().pop());
-            }
-        });
-        self.shown = true;
-        if self.origin != Origin::Passive {
-            #[cfg(test)]
-            super::probe::layout::menu(
-                &self.id,
-                Bounds::new(
-                    bounds.origin + point(offset.x.round(), offset.y.round()),
-                    size,
-                ),
-                room,
-            );
-            super::menu::mark_drawn(&self.id, window, cx);
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut PlacedLayout,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if self.shown
-            && let Some(child) = self.child.as_mut()
-        {
-            // Ctrl+F finds only in the open layer (`kit::find`).
-            if self.origin != Origin::Passive {
-                super::find::layer_painted(window, cx);
-            }
-            child.paint(window, cx);
-        }
-    }
-}
-
 pub fn begin_frame(window: &Window, cx: &mut App) {
     let layers = of(window, cx);
     layers.primary = super::button::Primary::default();
@@ -494,12 +366,7 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
 }
 
 pub(super) fn raised_mark() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |_, _, window, cx| of(window, cx).raised = true,
-    )
-    .absolute()
-    .size_0()
+    super::on_paint(|_, window, cx| of(window, cx).raised = true)
 }
 
 pub fn raised_drawn(window: &Window, cx: &App) -> bool {

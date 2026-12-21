@@ -26,10 +26,7 @@ impl HeadingRow {
         }
     }
 
-    pub fn note(mut self, note: HeadingNote) -> Self {
-        self.note = Some(note);
-        self
-    }
+    properties! { note(HeadingNote), }
 
     pub fn action(mut self, action: Button) -> Self {
         self.action = Some(action.density(Density::Read));

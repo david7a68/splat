@@ -121,10 +121,7 @@ impl FoldHeading {
         })
     }
 
-    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_toggle(&bool));
 }
 
 impl ParentElement for FoldHeading {

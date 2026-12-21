@@ -7,7 +7,7 @@ use crate::gui::theme::{
     colors,
 };
 use gpui::{
-    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
@@ -173,15 +173,7 @@ impl Button {
         Self::make(Kind::Destructive, id, label)
     }
 
-    pub fn icon_after(mut self, icon: &'static str) -> Self {
-        self.icon_after = Some(icon);
-        self
-    }
-
-    pub fn icon(mut self, icon: &'static str) -> Self {
-        self.icon = Some(icon);
-        self
-    }
+    properties! { icon_after(&'static str), icon(&'static str), }
 }
 impl<const ICON: bool> ActionButton<ICON> {
     properties! {
@@ -219,10 +211,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         self
     }
 
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = Some(selected);
-        self
-    }
+    properties! { selected(bool), }
 
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
@@ -370,61 +359,6 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 }
 
-struct Look {
-    fill: Hsla,
-    hover: Hsla,
-    pressed: Hsla,
-    edge: Option<Hsla>,
-    words: Hsla,
-}
-
-fn look(kind: Kind, selected: bool, enabled: bool) -> Look {
-    let c = colors();
-    let clear = gpui::transparent_black();
-    let plain = Look {
-        fill: clear,
-        hover: c.hover,
-        pressed: c.selected,
-        edge: None,
-        words: c.text,
-    };
-    if selected {
-        return Look {
-            fill: c.selected,
-            hover: c.selected,
-            edge: Some(c.field_border),
-            ..plain
-        };
-    }
-    match kind {
-        Kind::Primary if !enabled => Look {
-            edge: Some(c.field_border),
-            words: c.muted,
-            ..plain
-        },
-        Kind::Primary => Look {
-            fill: c.accent_fill,
-            hover: c.accent_hover,
-            pressed: c.accent_hover,
-            edge: None,
-            words: c.on_accent,
-        },
-        Kind::Secondary => Look {
-            edge: Some(c.field_border),
-            ..plain
-        },
-        Kind::Quiet => Look {
-            words: c.muted,
-            ..plain
-        },
-        Kind::Destructive => Look {
-            edge: Some(c.destructive),
-            words: c.destructive,
-            ..plain
-        },
-    }
-}
-
 type Control = gpui::Stateful<gpui::Div>;
 
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
@@ -477,19 +411,21 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         {
             self.kind = Kind::Secondary;
         }
-        let look = look(self.kind, selected, enabled);
+        let clear = gpui::transparent_black();
+        let (fill, edge, words) = match self.kind {
+            _ if selected => (c.selected, Some(c.field_border), c.text),
+            Kind::Primary if enabled => (c.accent_fill, None, c.on_accent),
+            Kind::Primary => (clear, Some(c.field_border), c.muted),
+            Kind::Secondary => (clear, Some(c.field_border), c.text),
+            Kind::Quiet => (clear, None, c.muted),
+            Kind::Destructive => (clear, Some(c.destructive), c.destructive),
+        };
         let primary = self.kind == Kind::Primary && enabled && !selected;
         let ring = if primary { c.on_accent } else { c.focus };
-        let padding = if !self.outside_border() && look.edge.is_some() {
+        let padding = if !self.outside_border() && edge.is_some() {
             self.padding() - HAIRLINE_WIDTH
         } else {
             self.padding()
-        };
-        let shift = match &self.key {
-            Some((key, false)) if self.start == Start::Normal => {
-                Self::key_room(super::measure::width(window, Type::Small, key)) / 2.0
-            }
-            _ => px(0.0),
         };
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
         // A leading action hangs its padding and icon left of the text edge.
@@ -517,18 +453,18 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             .pl(if ICON || self.start == Start::Flush {
                 px(0.0)
             } else {
-                padding + shift
+                padding
             })
             .ml(-hang)
             .rounded(RADIUS_CONTROL)
-            .bg(look.fill)
+            .bg(fill)
             .ty(self.font())
             .when(ICON, |s| {
                 s.w(IconButton::SIZE)
                     .justify_center()
                     .icon_font(Type::Heading)
             })
-            .text_color(if quiet && focused { c.text } else { look.words })
+            .text_color(if quiet && focused { c.text } else { words })
             .whitespace_nowrap()
             .overflow_hidden()
             .when(
@@ -546,7 +482,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         } else if self.reserve_label.is_some() {
             button = button.w(self.width(window)).justify_center();
         }
-        if let Some(edge) = look.edge {
+        if let Some(edge) = edge {
             button = button.border(HAIRLINE_WIDTH).border_color(edge);
         }
         if let Some(icon) = self.icon {
@@ -555,7 +491,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
                     .icon_font(Type::Body)
                     .w(ICON_SLOT)
                     .flex_none()
-                    .child(SharedString::new_static(icon)),
+                    .child(icon),
             );
         }
         if let Some((key, shown)) = self.key_before.clone() {
@@ -569,23 +505,16 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             button.child(div().min_w_0().truncate().child(label))
         };
         if let Some(icon) = self.icon_after {
-            button = button.child(
-                div()
-                    .icon_font(Type::Body)
-                    .pl(XS)
-                    .flex_none()
-                    .child(SharedString::new_static(icon)),
-            );
+            button = button.child(div().icon_font(Type::Body).pl(XS).flex_none().child(icon));
         }
         if let Some((key, visible)) = self.key.clone() {
             let key_color = if primary {
-                look.words.opacity(KEY_ON_ACCENT_OPACITY)
+                words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
             };
             let shown = div()
                 .pl(S)
-                .mr(-shift)
                 .ty(Type::Small)
                 .text_color(key_color)
                 .when(!visible, |hint| hint.invisible());
@@ -601,28 +530,27 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
                 None if ICON => with_hint(button, name, focused),
                 None if self.fit => {
                     let button = button.tooltip(tip(self.label.clone()));
-                    if focused {
-                        let label = self.label.clone();
-                        let needs = required;
+                    let label = self.label.clone();
+                    button.when(focused, |button| {
                         button
                             .relative()
                             .child(super::on_prepaint(move |rect, window, cx| {
-                                if rect.size.width + px(0.5) < needs {
-                                    super::tooltip::show_at(
-                                        rect,
-                                        super::tooltip::anchored("button-hint", label),
-                                        window,
-                                        cx,
-                                    );
+                                if rect.size.width + px(0.5) < required {
+                                    let tip = super::tooltip::anchored("button-hint", label);
+                                    super::tooltip::show_at(rect, tip, window, cx);
                                 }
                             }))
-                    } else {
-                        button
-                    }
+                    })
                 }
                 None => button,
             };
-            let (hover, pressed) = (look.hover, look.pressed);
+            let (hover, pressed) = if primary {
+                (c.accent_hover, c.accent_hover)
+            } else if selected {
+                (c.selected, c.selected)
+            } else {
+                (c.hover, c.selected)
+            };
             button = button
                 .cursor_pointer()
                 .hover(move |s| {

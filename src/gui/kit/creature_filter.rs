@@ -21,37 +21,18 @@ type OnChange = Rc<dyn Fn(&Filter, &mut Window, &mut App)>;
 
 const MENU_WIDTH: gpui::Pixels = px(280.0);
 
-#[derive(Default)]
-pub(super) struct State {
-    open: std::collections::HashMap<ElementId, Vec<Facet>>,
-    scroll: std::collections::HashMap<(ElementId, Facet), gpui::UniformListScrollHandle>,
-}
+type Open = gpui::Entity<Vec<Facet>>;
 
-fn heading_focus(bar: &ElementId, facet: Facet, window: &mut Window, cx: &mut App) -> FocusHandle {
-    super::focus::own_handle(&child(bar, format!("fact:{}", facet.label())), window, cx)
-}
-
-fn collapse(
-    bar: &ElementId,
-    facet: Facet,
-    heading: &FocusHandle,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(open) = super::layer::of(window, cx).filters.open.get_mut(bar) {
-        open.retain(|f| *f != facet);
-    }
-    window.focus(heading, cx);
+fn toggle(id: &Open, facet: Facet, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    id.update(cx, |opened, cx| {
+        if let Some(index) = opened.iter().position(|f| *f == facet) {
+            opened.remove(index);
+            window.focus(focus, cx);
+        } else {
+            opened.push(facet);
+        }
+    });
     window.refresh();
-}
-
-fn open_facts(id: &ElementId, window: &Window, cx: &mut App) -> Vec<Facet> {
-    super::layer::of(window, cx)
-        .filters
-        .open
-        .get(id)
-        .cloned()
-        .unwrap_or_default()
 }
 
 #[derive(IntoElement)]
@@ -118,7 +99,7 @@ impl FilterBar {
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
-    ElementId::NamedChild(Arc::new(id.clone()), name.into())
+    (id.clone(), name).into()
 }
 
 fn press(
@@ -162,57 +143,20 @@ impl RenderOnce for FilterBar {
         // Keep the trigger inside the bar so its frame clears the splitter.
         .selected(count > 0)
         .name(format!("Filter {}", self.entries));
-        let menu = match &self.choices {
-            Some(choices) => {
-                let bar = self.id.clone();
-                let facts = self.facts;
-                let shown: Vec<(Facet, FocusHandle)> = choices
-                    .keys()
-                    .copied()
-                    .filter(|facet| facts.contains(facet))
-                    .map(|facet| (facet, heading_focus(&self.id, facet, window, cx)))
-                    .collect();
-                super::menu::on_inner_escape(
-                    &Self::menu_id(&self.id),
-                    move |window, cx| {
-                        let last =
-                            open_facts(&bar, window, cx)
-                                .into_iter()
-                                .rev()
-                                .find_map(|open| {
-                                    shown.iter().find(|(facet, _)| *facet == open).cloned()
-                                });
-                        match last {
-                            Some((facet, heading)) => {
-                                collapse(&bar, facet, &heading, window, cx);
-                                true
-                            }
-                            None => false,
-                        }
-                    },
-                    window,
-                    cx,
-                );
-                menu(
-                    &self.id,
-                    filter,
-                    (choices, self.facts, self.entries),
-                    &self.on_change,
-                    search_actions,
-                    window,
-                    cx,
-                )
-            }
-            None => div().into_any_element(),
-        };
-        let trigger = if self.beside.is_some() {
-            trigger.reserve_label(format!("Filter (99) {}", icons::DOWN))
-        } else {
-            trigger
-        };
-        let trigger = Popover::new(Self::menu_id(&self.id), trigger, menu);
+        let opened = window.use_keyed_state((self.id.clone(), "facets"), cx, |_, _| Vec::new());
+        let menu = self.choices.as_ref().map(|choices| {
+            menu(
+                self.id.clone(),
+                filter,
+                (choices, self.facts, self.entries),
+                &self.on_change,
+                (opened, search_actions),
+                window,
+                cx,
+            )
+        });
+        let trigger = Popover::new(Self::menu_id(&self.id), trigger, div().children(menu));
         let (top, mut bar) = if let Some(controls) = self.beside {
-            // Count changes must not shift the controls beside this button.
             (
                 Some(wrapping_row().gap(XS).child(trigger).child(controls)),
                 wrapping_row().min_h(Density::Scan.control()).gap(XS),
@@ -258,11 +202,11 @@ impl RenderOnce for FilterBar {
 }
 
 fn menu(
-    id: &ElementId,
+    bar: ElementId,
     filter: &Filter,
     (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
     on_change: &Option<OnChange>,
-    search_actions: Option<AnyElement>,
+    (opened, search_actions): (Open, Option<AnyElement>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -273,8 +217,13 @@ fn menu(
             .child(super::secondary_text(format!("No {entries} to filter.")))
             .into_any_element();
     }
-    // The open facts, in the order they opened.
-    let opened = open_facts(id, window, cx);
+    let id = &bar;
+    let last = opened
+        .read(cx)
+        .iter()
+        .rev()
+        .find(|f| facts.contains(f) && choices.contains_key(f))
+        .copied();
     let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     let mut group = None;
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
@@ -289,12 +238,26 @@ fn menu(
                     .pt(S),
             );
         }
-        let here = opened.contains(&facet);
-        let bar = id.clone();
+        let here = opened.read(cx).contains(&facet);
         let word: SharedString = facet_word(filter, facet).into();
         let row_id = child(id, format!("fact:{}", facet.label()));
-        let keyboard = heading_focus(id, facet, window, cx).tab_stop(true);
+        let keyboard = super::focus::own_handle(&row_id, window, cx).tab_stop(true);
         let heading = keyboard.clone();
+        let active = opened.clone();
+        let flip =
+            move |window: &mut Window, cx: &mut App| toggle(&active, facet, &heading, window, cx);
+        if last == Some(facet) {
+            let escape = flip.clone();
+            super::menu::on_inner_escape(
+                &FilterBar::menu_id(id),
+                move |window, cx| {
+                    escape(window, cx);
+                    true
+                },
+                window,
+                cx,
+            );
+        }
         let row = super::fold::header(row_id, word.clone(), here, |row| {
             row.child(super::text(Type::Strong, c.text, word))
         })
@@ -302,29 +265,47 @@ fn menu(
         .px(S)
         .when(here, |row| row.bg(c.selected))
         .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            if open_facts(&bar, window, cx).contains(&facet) {
-                collapse(&bar, facet, &heading, window, cx);
-            } else {
-                super::layer::of(window, cx)
-                    .filters
-                    .open
-                    .entry(bar.clone())
-                    .or_default()
-                    .push(facet);
-                window.refresh();
-            }
-        });
+        .on_click(move |_, window, cx| flip(window, cx));
         let row = super::focus::tab_stop(row, &keyboard, super::focus::Ring::Border, window, cx);
         // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
         rows = rows.child(super::surface::hovered(row, true));
         if here {
             let block = if facet == Facet::Challenge {
                 challenge(id, filter, values, on_change).into_any_element()
-            } else if values.len() > LONG_VALUES {
-                long_values(id, facet, filter, choices, on_change, window, cx)
             } else {
-                values_block(id, facet, filter, values, on_change).into_any_element()
+                let (id, choices, filter, change) = (
+                    id.clone(),
+                    choices.clone(),
+                    filter.clone(),
+                    on_change.clone(),
+                );
+                let list_id = child(&id, format!("values:{}", facet.label()));
+                let make = move |i: usize| {
+                    let (value, count) = &choices[&facet][i];
+                    value_box(&id, facet, &filter, (value, *count), &change)
+                };
+                let count = values.len();
+                if count > 40 {
+                    let handle = window.use_keyed_state(list_id.clone(), cx, |_, _| {
+                        gpui::UniformListScrollHandle::default()
+                    });
+                    let height = Density::Read.control();
+                    div()
+                        .h(height * 10.)
+                        .child(super::uniform_column(
+                            list_id,
+                            handle.read(cx),
+                            count,
+                            move |range, _, _| {
+                                range
+                                    .map(|i| div().h(height).child(make(i)))
+                                    .collect::<Vec<_>>()
+                            },
+                        ))
+                        .into_any_element()
+                } else {
+                    v_flex().children((0..count).map(make)).into_any_element()
+                }
             };
             // The checkbox uses the heading's caret column. Keep the rest for the value and count.
             rows = rows.child(div().pl(S).pb(XS).child(block));
@@ -341,55 +322,6 @@ fn menu(
                 .pr(SCROLL_BAR_WIDTH)
                 .child(rows.children(search_actions)),
         )
-        .into_any_element()
-}
-
-const LONG_VALUES: usize = 40;
-
-const LONG_ROWS: f32 = 10.0;
-
-fn long_values(
-    id: &ElementId,
-    facet: Facet,
-    filter: &Filter,
-    choices: &Arc<Choices>,
-    on_change: &Option<OnChange>,
-    window: &Window,
-    cx: &mut App,
-) -> AnyElement {
-    let handle = super::layer::of(window, cx)
-        .filters
-        .scroll
-        .entry((id.clone(), facet))
-        .or_default()
-        .clone();
-    let count = choices.get(&facet).map_or(0, Vec::len);
-    let list_id = child(id, format!("values:{}", facet.label()));
-    let (id, filter, choices, on_change) = (
-        id.clone(),
-        filter.clone(),
-        choices.clone(),
-        on_change.clone(),
-    );
-    let row_height = Density::Read.control();
-    let rows = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
-        let values = choices.get(&facet).map_or(&[][..], Vec::as_slice);
-        values[range.start.min(values.len())..range.end.min(values.len())]
-            .iter()
-            .map(|(value, count)| {
-                div().h(row_height).child(value_box(
-                    &id,
-                    facet,
-                    &filter,
-                    (value, *count),
-                    &on_change,
-                ))
-            })
-            .collect::<Vec<_>>()
-    };
-    div()
-        .h(row_height * LONG_ROWS)
-        .child(super::uniform_column(list_id, &handle, count, rows))
         .into_any_element()
 }
 
@@ -413,20 +345,6 @@ fn value_box(
     .on_click(press(filter, on_change, move |filter| {
         filter.toggle(facet, &chosen)
     }))
-}
-
-fn values_block(
-    id: &ElementId,
-    facet: Facet,
-    filter: &Filter,
-    values: &[(String, usize)],
-    on_change: &Option<OnChange>,
-) -> gpui::Div {
-    let mut block = v_flex();
-    for (value, count) in values {
-        block = block.child(value_box(id, facet, filter, (value, *count), on_change));
-    }
-    block
 }
 
 fn challenge(

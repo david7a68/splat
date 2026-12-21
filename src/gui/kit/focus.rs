@@ -2,7 +2,7 @@ use super::reveal::Align;
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Stateful, Styled, WeakFocusHandle, Window, canvas,
+    Pixels, Stateful, Styled, WeakFocusHandle, Window,
 };
 
 pub(crate) fn initial(words: &str) -> Option<char> {
@@ -127,14 +127,9 @@ where
 
 #[cfg(test)]
 pub(crate) fn probe_focused() -> impl IntoElement {
-    canvas(
-        |bounds, window, _| super::probe::note_focused(bounds, window.content_mask().bounds),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(|bounds, window, _| {
+        super::probe::note_focused(bounds, window.content_mask().bounds)
+    })
 }
 
 pub fn stop(element: Stateful<Div>, id: ElementId, focus: Option<FocusHandle>, ring: Ring) -> Stop {
@@ -203,12 +198,5 @@ pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl 
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
-    canvas(
-        |bounds, window, _| window.request_autoscroll(bounds),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(|bounds, window, _| window.request_autoscroll(bounds))
 }

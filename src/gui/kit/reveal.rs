@@ -13,15 +13,24 @@ pub fn offset_for(
     max: Pixels,
     align: Align,
 ) -> Pixels {
-    let wanted = match align {
-        Align::Top => offset - (target.top() - view.top()),
-        Align::Least if target.top() < view.top() || target.size.height > view.size.height => {
-            offset + (view.top() - target.top())
-        }
-        Align::Least if target.bottom() > view.bottom() => {
-            offset - (target.bottom() - view.bottom())
-        }
-        Align::Least => offset,
+    along(target, view, offset, max, align, gpui::Axis::Vertical)
+}
+
+pub(super) fn along(
+    target: Bounds<Pixels>,
+    view: Bounds<Pixels>,
+    offset: Pixels,
+    max: Pixels,
+    align: Align,
+    axis: gpui::Axis,
+) -> Pixels {
+    use gpui::Along;
+    let delta = (target.origin - view.origin).along(axis);
+    let extra = target.size.along(axis) - view.size.along(axis);
+    let wanted = if align == Align::Top || delta < Pixels::ZERO || extra > Pixels::ZERO {
+        offset - delta
+    } else {
+        offset - (delta + extra).max(Pixels::ZERO)
     };
     wanted.clamp(-max, gpui::px(0.0))
 }

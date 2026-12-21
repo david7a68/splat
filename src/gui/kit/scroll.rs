@@ -374,55 +374,48 @@ fn takes_asks_with_margin(
     let before = {
         let aside = aside.clone();
         let handle = handle.clone();
-        canvas(
-            move |_, window: &mut Window, cx| {
-                if axis == gpui::Axis::Vertical {
-                    grid_column(&handle, window, cx);
-                }
-                aside.set(window.take_autoscroll());
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0()
+        super::on_prepaint(move |_, window, cx| {
+            if axis == gpui::Axis::Vertical {
+                grid_column(&handle, window, cx);
+            }
+            aside.set(window.take_autoscroll());
+        })
     };
     let handle = handle.clone();
-    let after = canvas(
-        move |_, window: &mut Window, cx: &mut App| {
-            let target = window.take_autoscroll();
-            if let Some(outside) = aside.take() {
-                window.request_autoscroll(outside);
-            }
-            let Some(target) = target else {
-                return;
-            };
-            let page = super::focus::take_page_ask(target, window, cx);
-            // A press that gives the keyboard moves nothing (a field asks too as it takes it).
-            let Some(align) = page.or(window
-                .last_input_was_keyboard()
-                .then_some(super::reveal::Align::Least))
-            else {
-                return;
-            };
-            let moved = show(&handle, target.dilate(margin), align, axis, window);
-            let target = Bounds::new(target.origin + moved, target.size);
-            match page {
-                // A scroll that moved placed the part: the next one only shows it whole.
-                Some(align) => {
-                    let align = if moved == gpui::Point::default() {
-                        align
-                    } else {
-                        super::reveal::Align::Least
-                    };
-                    super::reveal::ask(target, align, window, cx);
-                }
-                None => window.request_autoscroll(target),
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0();
+    let after = super::on_prepaint(move |_, window, cx| {
+        use super::reveal::Align;
+        let target = window.take_autoscroll();
+        if let Some(outside) = aside.take() {
+            window.request_autoscroll(outside);
+        }
+        let Some(target) = target else { return };
+        let page = super::focus::take_page_ask(target, window, cx);
+        if page.is_none() && !window.last_input_was_keyboard() {
+            return;
+        }
+        let moved = show(
+            &handle,
+            target.dilate(margin),
+            page.unwrap_or(Align::Least),
+            axis,
+            window,
+        );
+        let target = Bounds::new(target.origin + moved, target.size);
+        if let Some(align) = page {
+            super::reveal::ask(
+                target,
+                if moved == gpui::Point::default() {
+                    align
+                } else {
+                    Align::Least
+                },
+                window,
+                cx,
+            )
+        } else {
+            window.request_autoscroll(target);
+        }
+    });
     (before, after)
 }
 
@@ -446,23 +439,10 @@ fn show(
     let view = handle.bounds();
     let offset = handle.offset();
     let most = handle.max_offset();
-    let moved = match axis {
-        gpui::Axis::Vertical => {
-            let y = super::reveal::offset_for(target, view, offset.y, most.y, align);
-            gpui::point(offset.x, y)
-        }
-        gpui::Axis::Horizontal => {
-            // Across, as `offset_for` works up and down: the axes swapped.
-            let swap = |b: Bounds<Pixels>| {
-                Bounds::new(
-                    gpui::point(b.origin.y, b.origin.x),
-                    gpui::size(b.size.height, b.size.width),
-                )
-            };
-            let x = super::reveal::offset_for(swap(target), swap(view), offset.x, most.x, align);
-            gpui::point(x, offset.y)
-        }
-    };
+    use gpui::Along;
+    let moved = offset.apply_along(axis, |old| {
+        super::reveal::along(target, view, old, most.along(axis), align, axis)
+    });
     if moved != offset {
         #[cfg(test)]
         super::probe::note_scroll_move();
@@ -512,32 +492,16 @@ pub fn ruled_column(
 }
 
 pub fn foot_rule(handle: &ScrollHandle) -> gpui::AnyElement {
-    let shown = more_below(handle);
-    let check = handle.clone();
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(HAIRLINE_WIDTH)
-        .when(shown, |rule| rule.bg(colors().hairline))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {
-                    if more_below(&check) != shown {
-                        window.request_animation_frame();
-                    }
-                },
-            )
-            .size_0(),
-        )
-        .into_any_element()
-}
-
-fn more_below(handle: &ScrollHandle) -> bool {
-    let most = handle.max_offset().y;
-    most > px(0.5) && -handle.offset().y < most - px(0.5)
+    let handle = handle.clone();
+    super::on_paint(move |bounds, window, _| {
+        if handle.max_offset().y + handle.offset().y > px(0.5) {
+            window.paint_quad(gpui::fill(bounds, colors().hairline));
+        }
+    })
+    .top(gpui::relative(1.))
+    .mt(-HAIRLINE_WIDTH)
+    .h(HAIRLINE_WIDTH)
+    .into_any_element()
 }
 
 pub(crate) fn row_rule() -> gpui::Div {

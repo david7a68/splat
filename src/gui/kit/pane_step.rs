@@ -123,45 +123,22 @@ pub fn column(name: impl Into<SharedString>, content: impl IntoElement) -> AnyEl
 }
 
 pub(super) fn region(name: SharedString) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |_, _, window, cx| {
-            let name = name.clone();
-            drawn(window, cx, |drawn| {
-                if !drawn.panes.contains(&name) {
-                    drawn.panes.push(name);
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0()
+    super::on_paint(move |_, window, cx| {
+        let panes = &mut super::layer::of(window, cx).panes.panes;
+        if !panes.contains(&name) {
+            panes.push(name);
+        }
+    })
 }
 
 pub fn takes_keyboard(name: &SharedString, focus: &FocusHandle) -> impl IntoElement {
-    let (name, focus) = (name.clone(), focus.clone());
-    gpui::canvas(
-        |_, _, _| {},
-        move |_, _, window, cx| {
-            let own = (name.clone(), focus.clone());
-            drawn(window, cx, |drawn| drawn.own.push(own));
-        },
-    )
-    .absolute()
-    .size_0()
+    let own = (name.clone(), focus.clone());
+    super::on_paint(move |_, window, cx| super::layer::of(window, cx).panes.own.push(own))
 }
 
 pub(super) fn not_first(focus: &FocusHandle) -> impl IntoElement {
     let focus = focus.clone();
-    gpui::canvas(
-        |_, _, _| {},
-        move |_, _, window, cx| {
-            let focus = focus.clone();
-            drawn(window, cx, |drawn| drawn.not_first.push(focus));
-        },
-    )
-    .absolute()
-    .size_0()
+    super::on_paint(move |_, window, cx| super::layer::of(window, cx).panes.not_first.push(focus))
 }
 
 fn keyboard_pane_of(window: &Window) -> Option<SharedString> {

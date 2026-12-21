@@ -10,9 +10,8 @@ use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Subscription, Window, div, prelude::*,
 };
-use gpui_component::input::{
-    Input, InputEvent, InputState, TextDecoration, Textarea, TextareaState,
-};
+use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -25,131 +24,106 @@ enum Change {
     Replace(OnReplace),
 }
 
-pub struct FieldState<S: 'static> {
-    pub input: Entity<S>,
+struct FieldState<M: InputModeKind> {
+    input: Entity<InputBaseState<M>>,
     last: SharedString,
     on_change: Option<Change>,
     on_blur: Option<super::OnAct>,
-    markdown: bool,
+    markdown: Option<Entity<TextareaState>>,
     rules: Rc<Vec<usize>>,
     press: Entity<LinkPress>,
     shown: bool,
     _changes: Subscription,
 }
 
-trait Decorate {
-    fn decorate(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>)
-    where
-        Self: Sized;
-}
-
-impl Decorate for InputState {
-    fn decorate(&mut self, _: Vec<TextDecoration>, _: &mut Context<Self>) {}
-}
-
-impl Decorate for TextareaState {
-    fn decorate(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>) {
-        self.set_decorations(decorations, cx);
-    }
-}
-
-macro_rules! field_state {
-    ($state:ty) => {
-        impl FieldState<$state> {
-            fn create(input: Entity<$state>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-                let changes = cx.subscribe_in(
-                    &input,
-                    window,
-                    |this: &mut Self, input, event: &InputEvent, window, cx| {
-                        if matches!(event, InputEvent::Blur) {
-                            // A press belongs to the gesture: focus left (a dialog opened).
-                            this.press.update(cx, LinkPress::drop);
-                            if let Some(on_blur) = this.on_blur.clone() {
-                                on_blur(window, cx);
-                            }
-                            return;
-                        }
-                        if !matches!(event, InputEvent::Change) {
-                            return;
-                        }
-                        let now = input.read(cx).value();
-                        if now == this.last {
-                            return;
-                        }
-                        let before = std::mem::replace(&mut this.last, now.clone());
-                        this.press.update(cx, LinkPress::drop);
-                        this.restyle(&now, cx);
-                        match &this.on_change {
-                            Some(Change::Words(change)) => change(&now, window, cx),
-                            Some(Change::Replace(replace)) if !replace(&before, &now, cx) => {
-                                this.last = before.clone();
-                                input.update(cx, |input, cx| input.set_value(before, window, cx));
-                            }
-                            Some(Change::Replace(_)) | None => {}
-                        }
-                    },
-                );
-                Self {
-                    input,
-                    last: SharedString::default(),
-                    on_change: None,
-                    on_blur: None,
-                    markdown: false,
-                    rules: Rc::default(),
-                    press: cx.new(|_| LinkPress::default()),
-                    shown: false,
-                    _changes: changes,
-                }
-            }
-
-            fn restyle(&mut self, words: &str, cx: &mut Context<Self>) {
-                if !self.markdown {
+impl<M: InputModeKind> FieldState<M> {
+    fn create(
+        input: Entity<InputBaseState<M>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let changes = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut Self, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    this.press.update(cx, LinkPress::drop);
+                    if let Some(on_blur) = this.on_blur.clone() {
+                        on_blur(window, cx);
+                    }
                     return;
                 }
-                self.rules = self.input.update(cx, |input, cx| {
-                    let style = super::markdown_source::style(words);
-                    input.decorate(style.decorations, cx);
-                    Rc::new(style.rules)
-                });
-            }
-
-            fn follow(
-                &mut self,
-                value: &SharedString,
-                on_change: Option<Change>,
-                own: bool,
-                window: &mut Window,
-                cx: &mut Context<Self>,
-            ) {
-                self.on_change = on_change;
-                if *value != self.last {
-                    let keep = own && self.shown;
-                    self.last = value.clone();
-                    // A press belongs to the words it was made on.
-                    self.press.update(cx, LinkPress::drop);
-                    let value = value.clone();
-                    self.input.update(cx, |input, cx| {
-                        if keep {
-                            input.replace_all(value.clone(), window, cx);
-                        } else {
-                            input.set_value(value.clone(), window, cx);
-                        }
-                    });
-                    self.restyle(&value, cx);
+                if !matches!(event, InputEvent::Change) {
+                    return;
                 }
-                self.shown = true;
-            }
+                let now = input.read(cx).value();
+                if now == this.last {
+                    return;
+                }
+                let before = std::mem::replace(&mut this.last, now.clone());
+                this.press.update(cx, LinkPress::drop);
+                this.restyle(&now, cx);
+                match &this.on_change {
+                    Some(Change::Words(change)) => change(&now, window, cx),
+                    Some(Change::Replace(replace)) if !replace(&before, &now, cx) => {
+                        this.last = before.clone();
+                        input.update(cx, |input, cx| input.set_value(before, window, cx));
+                    }
+                    Some(Change::Replace(_)) | None => {}
+                }
+            },
+        );
+        Self {
+            input,
+            last: SharedString::default(),
+            on_change: None,
+            on_blur: None,
+            markdown: None,
+            rules: Rc::default(),
+            press: cx.new(|_| LinkPress::default()),
+            shown: false,
+            _changes: changes,
         }
-    };
-}
+    }
 
-field_state!(InputState);
-field_state!(TextareaState);
+    fn restyle(&mut self, words: &str, cx: &mut Context<Self>) {
+        if let Some(input) = &self.markdown {
+            let style = super::markdown_source::style(words);
+            input.update(cx, |input, cx| input.set_decorations(style.decorations, cx));
+            self.rules = Rc::new(style.rules);
+        }
+    }
+
+    fn follow(
+        &mut self,
+        value: &SharedString,
+        on_change: Option<Change>,
+        own: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_change = on_change;
+        if *value != self.last {
+            let keep = own && self.shown;
+            self.last = value.clone();
+            self.press.update(cx, LinkPress::drop);
+            self.input.update(cx, |input, cx| {
+                if keep {
+                    input.replace_all(value.clone(), window, cx);
+                } else {
+                    input.set_value(value.clone(), window, cx);
+                }
+            });
+            self.restyle(&value, cx);
+        }
+        self.shown = true;
+    }
+}
 
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
-    prepared: Option<Entity<FieldState<InputState>>>,
+    prepared: Option<Entity<FieldState<InputMode>>>,
     search_tool: Option<AnyElement>,
     value: SharedString,
     placeholder: SharedString,
@@ -203,7 +177,6 @@ impl SearchEdit {
     pub fn replace(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| {
             if input.value() == self.words && input.is_editable() && !input.is_composing() {
-                // InputEvent::Change is the only path to the owner.
                 input.replace_all(words, window, cx);
                 input.focus(window, cx);
             }
@@ -275,7 +248,7 @@ impl TextField {
         }
     }
 
-    fn state(&self, window: &mut Window, cx: &mut App) -> Entity<FieldState<InputState>> {
+    fn state(&self, window: &mut Window, cx: &mut App) -> Entity<FieldState<InputMode>> {
         let (placeholder, masked) = (self.placeholder.clone(), self.masked);
         window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             let input = cx.new(|cx| {
@@ -283,7 +256,7 @@ impl TextField {
                     .placeholder(placeholder)
                     .masked(masked)
             });
-            FieldState::<InputState>::create(input, window, cx)
+            FieldState::create(input, window, cx)
         })
     }
 
@@ -364,10 +337,7 @@ impl TextField {
         self
     }
 
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = placeholder.into();
-        self
-    }
+    properties! { placeholder(impl Into<SharedString>), }
 
     properties! {
         name(text),
@@ -375,10 +345,7 @@ impl TextField {
         disabled(bool),
     }
 
-    pub fn width(mut self, width: gpui::Pixels) -> Self {
-        self.width = Some(width);
-        self
-    }
+    properties! { width(gpui::Pixels), }
 
     pub(super) fn warning(mut self, warning: Option<SharedString>) -> Self {
         self.warning = warning;
@@ -422,10 +389,7 @@ impl TextField {
         self
     }
 
-    pub fn text_type(mut self, ty: Type) -> Self {
-        self.text_type = Some(ty);
-        self
-    }
+    properties! { text_type(Type), }
 
     pub fn focus_selected(mut self, focus: bool) -> Self {
         if focus {
@@ -472,7 +436,8 @@ impl RenderOnce for TextField {
                 window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
             }
         }
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let keyboard = input.read(cx).focus_handle(cx);
+        let focused = keyboard.is_focused(window);
         #[cfg(test)]
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
@@ -480,10 +445,7 @@ impl RenderOnce for TextField {
         if focused && let Some(on_focused) = &self.on_focused {
             on_focused(window, cx);
         }
-        let name = self
-            .name
-            .clone()
-            .unwrap_or_else(|| self.placeholder.clone());
+        let name = self.name.unwrap_or_else(|| self.placeholder.clone());
         let ty = self.text_type.unwrap_or(Type::Body);
         let mut element = Input::new(&input)
             .appearance(false)
@@ -521,7 +483,7 @@ impl RenderOnce for TextField {
         let mut escape = self.on_escape;
         let trailing = self.trailing.or_else(|| {
             self.search.then(|| Trailing::Clear {
-                id: ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "clear".into()),
+                id: (self.id.clone(), "clear").into(),
                 name: "Clear search",
                 when_empty: false,
                 custom: None,
@@ -575,7 +537,7 @@ impl RenderOnce for TextField {
         frame = frame.child(words).children(trailing);
         frame = frame
             .children(self.search_tool)
-            .child(caret_mark(input_caret(input.clone())));
+            .child(caret_mark(area_caret(input.clone())));
         if self.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 input.clone(),
@@ -603,11 +565,8 @@ impl RenderOnce for TextField {
                 });
             }
         }
-        // In the frame a key gives it the keyboard, the whole field comes into view.
-        let keyboard = input.read(cx).focus_handle(cx);
         let frame =
             super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));
-        // Read the placeholder of the drawn control, independently of keyboard focus.
         #[cfg(test)]
         let frame = if value.is_empty() && !self.placeholder.is_empty() {
             let hint = input.read(cx).presentation().placeholder().clone();
@@ -626,7 +585,7 @@ impl RenderOnce for TextField {
             .child(super::secondary_text(caption).flex_none())
             .children(exact);
         if !self.disabled && !suggestions.is_empty() {
-            let id = std::sync::Arc::new(self.id);
+            let id = self.id;
             let edit = SearchEdit {
                 input,
                 words: value,
@@ -640,22 +599,16 @@ impl RenderOnce for TextField {
             let mut names = suggestions.into_iter();
             if let Some(first) = names.next() {
                 heading = heading.child(
-                    super::Button::secondary(
-                        ElementId::NamedChild(id.clone(), "first".into()),
-                        format!("Use {first}"),
-                    )
-                    .density(density)
-                    .fit()
-                    .on_click(choose(first.into())),
+                    super::Button::secondary((id.clone(), "first"), format!("Use {first}"))
+                        .density(density)
+                        .fit()
+                        .on_click(choose(first.into())),
                 );
             }
             if names.len() > 0 {
                 let mut more = super::MenuButton::icon(
-                    ElementId::NamedChild(id.clone(), "suggestions".into()),
-                    super::IconButton::overflow(
-                        ElementId::NamedChild(id, "more".into()),
-                        "More suggestions",
-                    ),
+                    (id.clone(), "suggestions"),
+                    super::IconButton::overflow((id, "more"), "More suggestions"),
                 );
                 for name in names {
                     more =
@@ -717,13 +670,13 @@ impl LinkPress {
 }
 
 #[derive(Clone)]
-pub struct EditorHandle(Entity<FieldState<TextareaState>>, Entity<TextareaState>);
+pub struct EditorHandle(Entity<FieldState<TextareaMode>>, Entity<TextareaState>);
 
 impl EditorHandle {
     pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
         let placeholder = placeholder.into();
         let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
-        let state = cx.new(|cx| FieldState::<TextareaState>::create(input.clone(), window, cx));
+        let state = cx.new(|cx| FieldState::create(input.clone(), window, cx));
         Self(state, input)
     }
 
@@ -732,8 +685,7 @@ impl EditorHandle {
     }
 
     pub fn set_caret(&self, at: usize, cx: &mut App) {
-        self.1
-            .update(cx, |input, cx| input.set_selected_range(at..at, cx));
+        self.select(at..at, cx);
     }
 
     pub fn select(&self, range: std::ops::Range<usize>, cx: &mut App) {
@@ -860,22 +812,12 @@ impl TextEditor {
     properties! { indent(bool), }
 
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
-        let on_note = self.links.take().and_then(|links| links.on_note);
-        self.links = Some(Links {
-            from,
-            on_note,
-            on_table: None,
-        });
+        self.links.get_or_insert_default().from = from;
         self
     }
 
     pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        let from = self.links.take().and_then(|links| links.from);
-        self.links = Some(Links {
-            from,
-            on_note: Some(Rc::new(handler)),
-            on_table: None,
-        });
+        self.links.get_or_insert_default().on_note = Some(Rc::new(handler));
         self
     }
 
@@ -896,12 +838,7 @@ impl TextEditor {
         self
     }
 
-    properties! { focus(bool), }
-
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = placeholder.into();
-        self
-    }
+    properties! { focus(bool), placeholder(impl Into<SharedString>), }
 
     properties! {
         name(text),
@@ -927,20 +864,23 @@ impl RenderOnce for TextEditor {
                         input.rows(rows)
                     }
                 });
-                FieldState::<TextareaState>::create(input, window, cx)
+                FieldState::create(input, window, cx)
             }),
         };
-        let value = self.value.clone();
-        let on_change = self.on_change.clone();
-        let markdown = self.markdown;
-        let own_write = self.own_write;
         state.update(cx, |state, cx| {
-            if markdown && !state.markdown {
-                state.markdown = true;
-                let words = state.input.read(cx).value();
-                state.restyle(&words, cx);
+            if self.markdown && state.markdown.is_none() {
+                state.markdown = Some(state.input.clone());
+                if self.value == state.last {
+                    state.restyle(&self.value, cx);
+                }
             }
-            state.follow(&value, on_change.map(Change::Words), own_write, window, cx)
+            state.follow(
+                &self.value,
+                self.on_change.map(Change::Words),
+                self.own_write,
+                window,
+                cx,
+            );
         });
         let input = state.read(cx).input.clone();
         if self.focus {
@@ -955,10 +895,7 @@ impl RenderOnce for TextEditor {
         } else {
             Type::Body
         });
-        let name = self
-            .name
-            .clone()
-            .unwrap_or_else(|| self.placeholder.clone());
+        let name = self.name.unwrap_or_else(|| self.placeholder.clone());
         let mut frame = frame(focused, ty.line_px() * self.rows as f32, self.fill)
             .ty(ty)
             .text_color(colors().text)
@@ -1021,7 +958,6 @@ impl RenderOnce for TextEditor {
                 gpui::px(0.0),
             ));
         }
-        // In the frame a key gives it the keyboard, the whole field comes into view.
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -1042,43 +978,32 @@ fn tab_keys(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let out = window.use_keyed_state(
-        ElementId::NamedChild(std::sync::Arc::new(id.clone()), "tab-out".into()),
-        cx,
-        TabOut::new,
-    );
-    let moves = {
-        let (out, input) = (out.clone(), input.clone());
-        Rc::new(move |back: bool, window: &mut Window, cx: &mut App| {
-            if !out.read(cx).after {
-                if indent {
-                    // The text area indents.
-                    return;
-                }
-                if nests && super::markdown_source::tab(&input, back, window, cx) {
-                    cx.stop_propagation();
-                    return;
-                }
+    let out = window.use_keyed_state((id.clone(), "tab-out"), cx, TabOut::new);
+    let input = input.clone();
+    let key = out.clone();
+    let moves = move |back: bool, window: &mut Window, cx: &mut App| {
+        if !key.read(cx).after {
+            if indent {
+                return;
             }
-            if back {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
+            if nests && super::markdown_source::tab(&input, back, window, cx) {
+                cx.stop_propagation();
+                return;
             }
-            cx.stop_propagation();
-        })
+        }
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
     };
+    use gpui_component::input::{Escape, IndentInline, OutdentInline};
     let back = moves.clone();
     frame
-        .capture_action(move |_: &gpui_component::input::IndentInline, window, cx| {
-            moves(false, window, cx)
-        })
-        .capture_action(
-            move |_: &gpui_component::input::OutdentInline, window, cx| back(true, window, cx),
-        )
-        .capture_action(move |_: &gpui_component::input::Escape, _, cx| {
-            out.update(cx, |out, _| out.armed = true);
-        })
+        .capture_action(move |_: &IndentInline, window, cx| moves(false, window, cx))
+        .capture_action(move |_: &OutdentInline, window, cx| back(true, window, cx))
+        .capture_action(move |_: &Escape, _, cx| out.update(cx, |out, _| out.armed = true))
 }
 
 struct TabOut {
@@ -1167,16 +1092,10 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
                 moves.update(cx, LinkPress::drop);
             }
         });
-        let exits = state.clone();
+        let exits = state;
         window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
             if phase.capture() && exits.read(cx).0.is_some() {
                 exits.update(cx, LinkPress::drop);
-            }
-        });
-        let ups = state.clone();
-        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-            if phase.capture() && !bounds.contains(&event.position) && ups.read(cx).0.is_some() {
-                ups.update(cx, LinkPress::drop);
             }
         });
     })
@@ -1228,7 +1147,6 @@ pub(super) fn character_at_point(
         input.character_index_for_point(position, window, cx)
     })?;
     let words = input.read(cx).value();
-    // The index is in UTF-16 units; the links are in bytes.
     let mut units = 0;
     let byte = words.char_indices().find_map(|(byte, letter)| {
         let here = units >= at;
@@ -1367,18 +1285,7 @@ pub(super) fn section_rules(
 type CaretAt =
     Rc<dyn Fn(&Window, &App) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>>;
 
-fn input_caret(input: Entity<InputState>) -> CaretAt {
-    Rc::new(move |window, cx| {
-        let input = input.read(cx);
-        if !input.focus_handle(cx).is_focused(window) || input.presentation().is_disabled() {
-            return None;
-        }
-        let at = input.prepaint_caret_geometry()?;
-        Some((at.cursor_bounds(), at.input_bounds()))
-    })
-}
-
-pub(super) fn area_caret(input: Entity<TextareaState>) -> CaretAt {
+pub(super) fn area_caret<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> CaretAt {
     Rc::new(move |window, cx| {
         let input = input.read(cx);
         if !input.focus_handle(cx).is_focused(window) || input.presentation().is_disabled() {
