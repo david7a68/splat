@@ -1,37 +1,11 @@
 use crate::design::list_place::Places;
 pub use crate::design::list_place::{ListPlace, PlaceKey, RowKey};
-use crate::gui::theme::SCROLL_BAR_WIDTH;
-use gpui::{
-    AnyElement, ElementId, IntoElement, ListOffset, ListState, ParentElement, Pixels, ScrollHandle,
-    ScrollStrategy, Styled, UniformListScrollHandle, Window, px,
-};
-use gpui_component::scroll::ScrollableElement;
+use gpui::{ListOffset, ListState, ScrollStrategy, UniformListScrollHandle, px};
 use std::collections::HashMap;
 
 pub trait Scroller {
     fn top(&self, laid: Option<usize>) -> Option<(usize, f32)>;
     fn show(&self, index: usize, within: f32, laid: Option<usize>);
-}
-
-impl Scroller for ScrollHandle {
-    fn top(&self, _laid: Option<usize>) -> Option<(usize, f32)> {
-        (self.children_count() > 0).then(|| {
-            let (index, offset) = self.logical_scroll_top();
-            (index, -f32::from(offset))
-        })
-    }
-
-    fn show(&self, index: usize, within: f32, _laid: Option<usize>) {
-        // The rows' bounds are from the last layout, and leave out the scroll.
-        match self.bounds_for_item(index) {
-            Some(item) => self.set_offset(gpui::point(
-                self.offset().x,
-                self.bounds().top() - item.top() - px(within),
-            )),
-            None if index == 0 => self.set_offset(gpui::point(self.offset().x, px(0.0))),
-            None => self.scroll_to_top_of_item(index),
-        }
-    }
 }
 
 fn uniform_row_height(handle: &UniformListScrollHandle, laid: Option<usize>) -> Option<f32> {
@@ -81,8 +55,6 @@ impl Scroller for ListState {
 #[derive(Default)]
 pub struct ListPlaces {
     places: Places,
-    columns: HashMap<&'static str, ScrollHandle>,
-    settle: HashMap<&'static str, (PlaceKey, usize, f32)>,
     laid: HashMap<&'static str, usize>,
 }
 
@@ -123,39 +95,4 @@ impl ListPlaces {
     pub fn restore(&mut self, place: ListPlace) {
         self.places.restore(place);
     }
-}
-
-pub fn kept_column(
-    places: &mut ListPlaces,
-    key: &PlaceKey,
-    gap: Pixels,
-    rows: Vec<AnyElement>,
-    row: impl Fn(usize) -> Option<RowKey>,
-    window: &Window,
-) -> AnyElement {
-    let list = key.list();
-    let handle = places.columns.entry(list).or_default().clone();
-    // The last frame showed a place from older bounds: show it again from that frame's layout.
-    if let Some((shown, index, within)) = places.settle.remove(list)
-        && shown == *key
-    {
-        handle.show(index, within, None);
-    }
-    if let Some((index, within)) = places
-        .places
-        .keep(key, || handle.top(None), rows.len(), row)
-    {
-        handle.show(index, within, None);
-        places.settle.insert(list, (key.clone(), index, within));
-        window.request_animation_frame();
-    }
-    super::scroll::scrolled(ElementId::Name(list.into()), &handle, true, |list| {
-        list.flex()
-            .flex_col()
-            .gap(gap)
-            .pr(SCROLL_BAR_WIDTH)
-            .children(rows)
-    })
-    .vertical_scrollbar(&handle)
-    .into_any_element()
 }

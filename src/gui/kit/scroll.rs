@@ -77,14 +77,6 @@ fn column(
     content: impl IntoElement,
     fill: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    scrolled(id, handle, fill, |scroll| scroll.child(lane(content)))
-}
-pub(super) fn scrolled(
-    id: ElementId,
-    handle: &ScrollHandle,
-    fill: bool,
-    build: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
-) -> gpui::Stateful<gpui::Div> {
     let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
     div()
         .id((id.clone(), "frame"))
@@ -106,7 +98,7 @@ pub(super) fn scrolled(
                 .when(!fill, |scroll| scroll.min_h_0().flex_shrink(1.))
                 .overflow_y_scroll()
                 .track_scroll(handle)
-                .map(build),
+                .child(lane(content)),
         )
         .when(fill, |frame| frame.child(super::layer::room_end()))
         .child(after)

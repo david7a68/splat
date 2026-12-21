@@ -122,33 +122,6 @@ pub(super) fn line_tip(
     }
 }
 
-pub fn on_focus(
-    element: gpui::Stateful<gpui::Div>,
-    (id, focus): (gpui::ElementId, Option<&gpui::FocusHandle>),
-    ring: super::focus::Ring,
-    words: impl Into<SharedString>,
-    box_name: impl Into<SharedString>,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Stateful<gpui::Div> {
-    use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
-    // A caller with no handle of its own gets the kit's, kept under `id`.
-    let focus = focus
-        .cloned()
-        .unwrap_or_else(|| super::focus::own_handle(&id, window, cx).tab_stop(true));
-    let focus = &focus;
-    let words: SharedString = words.into();
-    let focused = focus.is_focused(window);
-    let shown = words.clone();
-    super::focus::tab_stop(element, focus, ring, window, cx)
-        .role(gpui::Role::Label)
-        .aria_label(words.clone())
-        .with_tooltip(words)
-        .when(focused, move |element| {
-            element.relative().child(focus_tip(shown, box_name))
-        })
-}
-
 pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
     let name = name.into();
     super::layer::focus_tip(move |width, _| {

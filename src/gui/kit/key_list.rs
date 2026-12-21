@@ -364,6 +364,21 @@ fn row_has_keyboard(focus: &FocusHandle, field: Option<&FocusHandle>, window: &W
         && (focus.is_focused(window) || field.is_some_and(|field| field.is_focused(window)))
 }
 
+// Put Tab next to the active row's controls, or at the first visible object.
+struct RowStop {
+    top: usize,
+    row: Option<usize>,
+}
+
+impl RowStop {
+    fn new(range: Range<usize>, active: Option<usize>) -> Self {
+        Self {
+            top: range.start,
+            row: active.filter(|at| range.contains(at)),
+        }
+    }
+}
+
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 
 pub struct TreeNode {
@@ -1107,7 +1122,8 @@ impl<V: 'static> Keys<V> {
         list_id: &ElementId,
         view: &mut V,
         cx: &mut Context<V>,
-    ) -> impl Fn(usize, AnyElement, &mut Window, &mut App) -> AnyElement + 'static {
+    ) -> impl Fn(usize, AnyElement, &mut RowStop, &mut Window, &mut App) -> AnyElement + 'static
+    {
         let keys = self.clone();
         let list_id = list_id.clone();
         (self.owner)(view).objects.id = Some(list_id.clone());
@@ -1117,12 +1133,16 @@ impl<V: 'static> Keys<V> {
         let copied = (self.owner)(view).copied_row().map(str::to_owned);
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
-        move |at, row, window, cx| {
+        move |at, row, stop, window, cx| {
             let selected = active == Some(at);
-            let ring = selected && row_has_keyboard(&focus, field.as_ref(), window);
             visit();
             let c = colors();
             let object = index.as_ref().and_then(|index| index.id(at));
+            let stop = at >= stop.top
+                && (index.is_none() || object.is_some())
+                && *stop.row.get_or_insert(at) == at;
+            let ring = active.map_or(stop, |i| i == at)
+                && row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
             let receipt = copied.is_some() && copied.as_deref() == object.as_deref();
             let gesture = |object: &SharedString, key: RowGesture| {
                 let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
@@ -1183,6 +1203,7 @@ impl<V: 'static> Keys<V> {
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
                 .group(GROUP)
+                .when(stop, |row| row.track_focus(&focus))
                 .w_full()
                 .child(row);
             if ring {
@@ -1248,16 +1269,18 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         let decorate = self.decorate(&id, view, cx);
+        let active = self.active(view);
         let rows = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
+            let mut stop = RowStop::new(range.clone(), active);
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
-                .map(|(at, row)| decorate(at, row.into_any_element(), window, cx))
+                .map(|(at, row)| decorate(at, row.into_any_element(), &mut stop, window, cx))
                 .collect::<Vec<_>>()
         };
         let handler = self.handler(false, cx);
         let name = name.into();
-        let element = self.frame(view, &id, &name, handler).child(uniform_column(
+        let element = self.frame(&id, &name, handler).child(uniform_column(
             id,
             (self.owner)(view).scroll(),
             self.count,
@@ -1268,20 +1291,13 @@ impl<V: 'static> Keys<V> {
 
     fn frame(
         &self,
-        view: &mut V,
         id: &ElementId,
         name: &SharedString,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Stateful<Div> {
-        let list = (self.owner)(view);
-        let focus = list.focus.as_ref().expect("framed list");
         div()
             .id((id.clone(), "keys"))
             .key_context(WALKS)
-            .track_focus(focus)
-            .when(list.active(self.count).is_none(), |frame| {
-                frame.focus(|s| s.border_color(colors().focus))
-            })
             .role(if self.tree.is_some() {
                 gpui::Role::Tree
             } else {
@@ -1307,14 +1323,15 @@ impl<V: 'static> Keys<V> {
         let name = name.into();
         self.follow(view);
         let decorate = self.decorate(&id, view, cx);
+        let mut stop = RowStop::new(0..self.count, self.active(view));
         let rows = rows
             .into_iter()
             .enumerate()
-            .map(|(at, row)| decorate(at, row, window, cx))
+            .map(|(at, row)| decorate(at, row, &mut stop, window, cx))
             .collect::<Vec<_>>();
         let handler = self.handler(false, cx);
         let element = self
-            .frame(view, &id, &name, handler)
+            .frame(&id, &name, handler)
             .h_auto()
             .flex()
             .flex_col()
@@ -1358,19 +1375,20 @@ impl<V: 'static> Keys<V> {
         let start = (left / width).floor() as usize;
         let end = (((left + room) / width).ceil() as usize).min(self.count);
         let decorate = self.decorate(&id, view, cx);
+        let mut stop = RowStop::new(start..end, active);
         let rows = (start..end)
             .map(|at| {
                 let row = row(view, at, window, cx);
                 div()
                     .flex_none()
                     .w(width)
-                    .child(decorate(at, row, window, cx))
+                    .child(decorate(at, row, &mut stop, window, cx))
             })
             .collect::<Vec<_>>();
         let (before, after) = super::scroll::takes_asks(&scroll, gpui::Axis::Horizontal);
         let handler = self.handler(false, cx);
         let element = self
-            .frame(view, &id, &name.into(), move |event, window, cx| {
+            .frame(&id, &name.into(), move |event, window, cx| {
                 let direction = match event.keystroke.key.as_str() {
                     "left" => "up",
                     "right" => "down",
@@ -1423,38 +1441,38 @@ impl<V: 'static> Keys<V> {
         {
             list.reveal(row);
         }
+        let mut stop = RowStop::new(list.top_row(state)..self.count, list.visible_active());
         let decorate = self.decorate(&id, view, cx);
         let handler = self.handler(false, cx);
-        let element =
-            self.frame(view, &id, &name, handler)
-                .child(super::virtual_list::measured_column(
-                    id,
-                    state,
-                    move |at, window, cx| {
-                        let mut cell = |i| {
-                            let row = row(i, window, cx);
-                            decorate(i, row, window, cx)
-                        };
-                        let Some(line) = columns.as_ref().and_then(|plan| plan.lines.get(at))
-                        else {
-                            return cell(at);
-                        };
-                        if !line.split {
-                            return cell(line.first);
-                        }
-                        let slot = || div().flex_1().min_w_0();
-                        super::flex_row()
-                            .w_full()
-                            .child(slot().child(cell(line.first)))
-                            .child(
-                                div()
-                                    .w(crate::gui::theme::HAIRLINE_WIDTH)
-                                    .bg(colors().hairline),
-                            )
-                            .child(slot().children(line.second.map(cell)))
-                            .into_any_element()
-                    },
-                ));
+        let element = self
+            .frame(&id, &name, handler)
+            .child(super::virtual_list::measured_column(
+                id,
+                state,
+                move |at, window, cx| {
+                    let mut cell = |i| {
+                        let row = row(i, window, cx);
+                        decorate(i, row, &mut stop, window, cx)
+                    };
+                    let Some(line) = columns.as_ref().and_then(|plan| plan.lines.get(at)) else {
+                        return cell(at);
+                    };
+                    if !line.split {
+                        return cell(line.first);
+                    }
+                    let slot = || div().flex_1().min_w_0();
+                    super::flex_row()
+                        .w_full()
+                        .child(slot().child(cell(line.first)))
+                        .child(
+                            div()
+                                .w(crate::gui::theme::HAIRLINE_WIDTH)
+                                .bg(colors().hairline),
+                        )
+                        .child(slot().children(line.second.map(cell)))
+                        .into_any_element()
+                },
+            ));
         super::target(element, name).into_any_element()
     }
 }
