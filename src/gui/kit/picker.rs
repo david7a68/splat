@@ -301,15 +301,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    pub fn clear(mut self, words: impl Into<SharedString>) -> Self {
-        self.clear = Some(words.into());
-        self
-    }
-
-    pub fn create(mut self, verb: impl Into<SharedString>) -> Self {
-        self.create = Some(verb.into());
-        self
-    }
+    properties! { clear(text), create(text), }
 
     pub fn create_alternate(
         mut self,
@@ -320,20 +312,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    pub fn density(mut self, density: Density) -> Self {
-        self.density = density;
-        self
-    }
-
-    pub fn shortcut(mut self, chord: impl Into<SharedString>) -> Self {
-        self.shortcut = Some(chord.into());
-        self
-    }
-
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
-    }
+    properties! { density(Density), shortcut(text), one_line, }
 
     pub fn title(mut self) -> Self {
         self.trigger_type = Type::Title;
@@ -350,10 +329,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
+    properties! { blocked(reason), }
 
     pub fn initial_search(mut self, words: impl Into<SharedString>) -> Self {
         self.initial_search = words.into();

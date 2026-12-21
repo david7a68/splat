@@ -101,6 +101,7 @@ pub struct EdgeColumn {
     range: RangeInclusive<Pixels>,
     page_keeps: Pixels,
     name: SharedString,
+    local: Option<gpui::Entity<Option<f32>>>,
 }
 
 impl EdgeColumn {
@@ -117,6 +118,7 @@ impl EdgeColumn {
             range,
             page_keeps: PAGE_KEEPS,
             name: SharedString::new_static(column.words),
+            local: None,
         }
     }
 
@@ -133,8 +135,31 @@ impl EdgeColumn {
         (min, max)
     }
 
+    pub(super) fn panel(
+        key: Option<ColumnId>,
+        side: Side,
+        natural: Pixels,
+        range: std::ops::Range<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let natural = natural.clamp(range.start, range.end);
+        let id = key.unwrap_or(ColumnId::new("temporary-panel", "side panel"));
+        let mut panel =
+            Self::new(id, side, natural, range.start..=range.end).page_keeps(Pixels::ZERO);
+        if key.is_none() {
+            panel.local =
+                Some(window.use_keyed_state(ElementId::from("panel-width"), cx, |_, _| None));
+        }
+        panel
+    }
+
     pub fn width(&self, room: Pixels, cx: &App) -> Pixels {
-        self.fit(column_width(self.key, cx).map_or(self.natural, px), room)
+        let saved = match &self.local {
+            Some(width) => *width.read(cx),
+            None => column_width(self.key, cx),
+        };
+        self.fit(saved.map_or(self.natural, px), room)
     }
 
     fn fit(&self, wanted: Pixels, room: Pixels) -> Pixels {
@@ -145,13 +170,17 @@ impl EdgeColumn {
     fn resize(&self, wanted: Pixels, room: Pixels, window: &mut Window, cx: &mut App) {
         let width = self.fit(wanted, room);
         if width != self.width(room, cx) {
-            set_column_width(self.key, Some(width.into()), cx);
-            window.refresh();
+            let save = (width != self.natural.round()).then(|| width.into());
+            self.store(save, window, cx);
         }
     }
 
-    fn reset(&self, window: &mut Window, cx: &mut App) {
-        set_column_width(self.key, None, cx);
+    fn store(&self, width: Option<f32>, window: &mut Window, cx: &mut App) {
+        if let Some(local) = &self.local {
+            local.update(cx, |saved, _| *saved = width);
+        } else {
+            set_column_width(self.key, width, cx);
+        }
         window.refresh();
     }
 
@@ -164,15 +193,16 @@ impl EdgeColumn {
     ) -> AnyElement {
         let width = self.width(room, cx);
         let id = ElementId::Name(format!("column-{}", self.key).into());
-        let focus = window
-            .use_keyed_state(
-                ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter-focus".into()),
-                cx,
-                |_, cx| cx.focus_handle().tab_stop(true),
-            )
-            .read(cx)
-            .clone();
-        let handle = splitter(&self, id.clone(), &focus, room, window);
+        let focus = super::focus::own_stop(&id, window, cx);
+        let handle = splitter(&self, id.clone(), &focus, room, window).into_any_element();
+        let (before, after) = match self.side {
+            Side::Left => (None, Some(handle)),
+            Side::Right => (Some(handle), None),
+        };
+        let content = super::target(
+            div().size_full().child(content),
+            format!("column {}", self.key),
+        );
         let column = self.clone();
         div()
             .id(id)
@@ -194,12 +224,12 @@ impl EdgeColumn {
                 column.resize(wanted, room, window, cx);
             })
             .child(super::layer::room_start(px(0.0)))
-            // The column is a pane for F6 (`kit::pane_step::column`).
+            .children(before)
             .child(super::pane_step::column(
                 format!("column-{}", self.key),
                 content,
             ))
-            .child(handle)
+            .children(after)
             .child(super::layer::room_end())
             .into_any_element()
     }
@@ -219,10 +249,7 @@ fn splitter(
     let press = column.clone();
     let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
     let band = div()
-        .id(ElementId::NamedChild(
-            std::sync::Arc::new(id),
-            "splitter".into(),
-        ))
+        .id(band_id.clone())
         .absolute()
         .top_0()
         .h_full()
@@ -248,7 +275,9 @@ fn splitter(
         // A double-click on it gives back the natural width, as Home does.
         .child(super::covering_canvas(double_press_layer(
             band_id,
-            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                press.store(None, window, cx)
+            }),
         )))
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
@@ -270,7 +299,7 @@ fn splitter(
                 ("right", Side::Left) | ("left", Side::Right) => L,
                 ("left", Side::Left) | ("right", Side::Right) => -L,
                 ("home", _) => {
-                    keys.reset(window, cx);
+                    keys.store(None, window, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -283,6 +312,7 @@ fn splitter(
             div()
                 .h_full()
                 .w(FOCUS_WIDTH)
+                .bg(c.hairline)
                 .when(focused, |line| {
                     super::target(
                         line.bg(c.focus),

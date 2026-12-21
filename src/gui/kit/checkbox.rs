@@ -119,10 +119,7 @@ impl Switch {
         }
     }
 
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
+    properties! { blocked(reason), }
 
     event_handler!(on_click(&gpui::ClickEvent));
 }

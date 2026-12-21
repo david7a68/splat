@@ -90,26 +90,10 @@ impl SaveBar {
         }
     }
 
-    pub fn key(mut self, owns: bool) -> Self {
-        self.key = owns;
-        self
-    }
+    properties! { key(bool), }
 
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    pub fn on_discard(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_discard = Some(std::rc::Rc::new(handler));
-        self
-    }
+    event_handler!(on_save(&gpui::ClickEvent));
+    event_handler!(on_discard(&gpui::ClickEvent));
 }
 
 impl RenderOnce for SaveBar {
@@ -122,10 +106,13 @@ impl RenderOnce for SaveBar {
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));
         }
-        let discard = self.discard.zip(self.on_discard).map(|(label, on_discard)| {
-            Button::quiet(part("discard"), label)
-                .on_click(move |event, window, cx| on_discard(event, window, cx))
-        });
+        let discard = self
+            .discard
+            .zip(self.on_discard)
+            .map(|(label, on_discard)| {
+                Button::quiet(part("discard"), label)
+                    .on_click(move |event, window, cx| on_discard(event, window, cx))
+            });
         super::v_flex()
             .child(
                 super::h_flex()

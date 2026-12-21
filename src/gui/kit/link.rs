@@ -69,10 +69,7 @@ impl Link {
         self
     }
 
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
+    properties! { hint(text), }
 
     pub fn object(
         id: impl Into<ElementId>,
@@ -85,10 +82,7 @@ impl Link {
         }
     }
 
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
+    properties! { name(text), }
 
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);

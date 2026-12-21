@@ -263,10 +263,7 @@ impl Button {
         }
     }
 
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
+    properties! { compact, }
 
     pub fn opens_form(mut self) -> Self {
         self.name.get_or_insert_with(|| self.label.clone());
@@ -737,18 +734,17 @@ fn action_line(actions: impl Iterator<Item = Button>) -> gpui::Div {
         return super::h_flex().min_w_0().children(actions);
     }
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
-    wrapping_row().gap_y(S).ml(-reach).children(
-        actions
-            .into_iter()
-            .map(|action| {
-                div()
-                    .flex()
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .ml(reach)
-                    .child(action)
-            }),
-    )
+    wrapping_row()
+        .gap_y(S)
+        .ml(-reach)
+        .children(actions.into_iter().map(|action| {
+            div()
+                .flex()
+                .flex_shrink(1.0)
+                .min_w_0()
+                .ml(reach)
+                .child(action)
+        }))
 }
 
 pub const DISABLED_OPACITY: f32 = 0.6;

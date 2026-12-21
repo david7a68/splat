@@ -26,7 +26,7 @@ enum PopupMode {
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
     undo: Option<super::UndoScope>,
-    inner_escape: Option<(ElementId, InnerEscape)>,
+    inner_escape: Option<InnerEscape>,
     opener: Option<FocusHandle>,
     focus_in: bool,
     mode: PopupMode,
@@ -117,12 +117,7 @@ pub fn press_outside(
     let switch = button == gpui::MouseButton::Left
         && popup.open.is_some()
         && popup.triggers.iter().any(|hit| hit.is_hovered(window));
-    let dismiss: Vec<Dismiss> = state(window, cx)
-        .outside
-        .drain(..)
-        .map(|(_, dismiss)| dismiss)
-        .collect();
-    for dismiss in dismiss {
+    for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {
         dismiss(window, cx);
     }
     window.refresh();
@@ -137,18 +132,13 @@ pub fn on_inner_escape(
 ) {
     let popup = state(window, cx);
     if popup.open.as_ref() == Some(id) {
-        popup.inner_escape = Some((id.clone(), Rc::new(escape)));
+        popup.inner_escape = Some(Rc::new(escape));
     }
 }
 
 pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
-    let inner = state_ref(window, cx).and_then(|popup| {
-        popup
-            .inner_escape
-            .clone()
-            .filter(|(id, _)| popup.open.as_ref() == Some(id))
-    });
-    if let Some((_, escape)) = inner
+    let inner = state_ref(window, cx).and_then(|p| p.inner_escape.clone());
+    if let Some(escape) = inner
         && escape(window, cx)
     {
         window.refresh();
@@ -206,6 +196,7 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);
+    popup.inner_escape = None;
     popup.open = Some(id);
     popup.undo = None;
     popup.opener = opener;
@@ -235,6 +226,7 @@ pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
 
 fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let popup = state(window, cx);
+    popup.inner_escape = None;
     let closed = popup.open.take().is_some();
     let opener = popup.opener.take();
     popup.focus_in = false;
@@ -752,15 +744,7 @@ impl MenuItem {
         rule_before,
     }
 
-    pub fn heading_before(mut self, words: impl Into<SharedString>) -> Self {
-        self.heading_before = Some(words.into());
-        self
-    }
-
-    pub fn accessible_name(mut self, words: impl Into<SharedString>) -> Self {
-        self.accessible_name = Some(words.into());
-        self
-    }
+    properties! { heading_before(text), accessible_name(text), }
 
     pub fn removal(self) -> Self {
         self.icon(icons::REMOVE)
@@ -776,15 +760,7 @@ impl MenuItem {
         self
     }
 
-    pub fn detail(mut self, words: impl Into<SharedString>) -> Self {
-        self.detail = Some(words.into());
-        self
-    }
-
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
+    properties! { detail(text), blocked(reason), }
 
     pub(super) fn held(mut self, blocked: bool) -> Self {
         self.held = blocked;
@@ -813,18 +789,7 @@ impl MenuItem {
         let c = colors();
         let enabled = self.enabled();
         let key = self.id.element(menu);
-        let focus = window
-            .use_keyed_state(
-                ElementId::NamedChild(
-                    std::sync::Arc::new(key.clone()),
-                    SharedString::new_static("focus"),
-                ),
-                cx,
-                |_, cx| cx.focus_handle(),
-            )
-            .read(cx)
-            .clone()
-            .tab_stop(enabled);
+        let focus = super::focus::own_handle(&key, window, cx).tab_stop(enabled);
         // The row to bring into view: the one with the keyboard, or the one that takes it now.
         let reveal = enabled && reveal && (take || focus.is_focused(window));
         let ty = if self.small { Type::Small } else { Type::Body };
@@ -1160,15 +1125,7 @@ impl MenuButton {
         self
     }
 
-    pub fn match_width(mut self) -> Self {
-        self.match_width = true;
-        self
-    }
-
-    pub fn heading(mut self, words: impl Into<SharedString>) -> Self {
-        self.heading = Some(words.into());
-        self
-    }
+    properties! { match_width, heading(text), }
 
     pub fn item(mut self, item: MenuItem) -> Self {
         self.items.push(item);
@@ -1350,10 +1307,7 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         self
     }
 
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
+    properties! { blocked(reason), }
 
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
@@ -1370,10 +1324,7 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         density(Density),
     }
 
-    pub fn remedies(mut self, items: Vec<MenuItem>) -> Self {
-        self.remedies = items;
-        self
-    }
+    properties! { remedies(Vec<MenuItem>), }
 
     pub fn command(mut self, item: MenuItem) -> Self {
         self.extra.push(item);
@@ -1723,10 +1674,7 @@ impl StatusMenu {
         }
     }
 
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
+    properties! { hint(text), }
 
     pub fn item(mut self, item: MenuItem) -> Self {
         self.items.push(item);

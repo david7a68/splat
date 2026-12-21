@@ -264,7 +264,9 @@ fn undo_pane<V: Host>(
     let undo = kit::Undo::new(
         &scope,
         None,
-        kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo").name(word).hint(word)
+        kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo")
+            .name(word)
+            .hint(word)
             .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );

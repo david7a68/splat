@@ -31,10 +31,7 @@ impl QuietSection {
         }
     }
 
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
+    properties! { open(bool), }
 
     event_handler!(on_toggle(&bool));
 

@@ -118,10 +118,7 @@ impl DraftComparison {
         self
     }
 
-    pub fn source(mut self) -> Self {
-        self.source = true;
-        self
-    }
+    properties! { source, }
 
     pub fn headings(
         mut self,

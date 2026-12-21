@@ -189,10 +189,7 @@ impl Segmented {
         }
     }
 
-    pub fn small(mut self) -> Self {
-        self.small = true;
-        self
-    }
+    properties! { small, }
 
     pub fn in_menu(self, window: &Window, cx: &mut App) {
         self.register(Vec::new(), window, cx);

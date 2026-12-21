@@ -149,15 +149,7 @@ impl StatusLink {
         self
     }
 
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    pub fn show_hint_on_focus(mut self) -> Self {
-        self.show_hint_on_focus = true;
-        self
-    }
+    properties! { hint(text), show_hint_on_focus, }
 
     event_handler!(on_click(&gpui::ClickEvent));
 }

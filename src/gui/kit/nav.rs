@@ -164,10 +164,7 @@ impl NavToggle {
         }
     }
 
-    pub fn count(mut self, count: Option<super::Button>) -> Self {
-        self.count = count;
-        self
-    }
+    properties! { count(Option<super::Button>), }
 
     pub fn waiting(mut self, waiting: bool) -> Self {
         if waiting {
@@ -176,10 +173,7 @@ impl NavToggle {
         self
     }
 
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
+    properties! { hint(text), }
 
     event_handler!(on_click(&gpui::ClickEvent));
 }

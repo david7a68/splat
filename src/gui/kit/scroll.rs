@@ -9,6 +9,7 @@ use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
     ScrollColumn {
         fill: true,
+        reading: false,
         id: id.into(),
         content: content.into_any_element(),
     }
@@ -17,14 +18,13 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
 #[derive(IntoElement)]
 pub struct ScrollColumn {
     fill: bool,
+    reading: bool,
     id: ElementId,
     content: AnyElement,
 }
 
 impl ScrollColumn {
-    pub fn reading(self) -> impl IntoElement {
-        ReadingColumn(self)
-    }
+    properties! { reading, }
 
     pub fn fit(mut self) -> Self {
         self.fill = false;
@@ -32,23 +32,15 @@ impl ScrollColumn {
     }
 }
 
-#[derive(IntoElement)]
-struct ReadingColumn(ScrollColumn);
-
-impl RenderOnce for ReadingColumn {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let column = self.0;
-        let handle = offset(&column.id, window, cx);
-        reading(column.id, &handle, column.content, column.fill, window, cx).into_any_element()
-    }
-}
-
 impl RenderOnce for ScrollColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = offset(&self.id, window, cx);
-        column(self.id, &handle, self.content, self.fill)
+        let frame = column(self.id.clone(), &handle, self.content, self.fill);
+        frame
+            .when(self.reading, |frame| {
+                keys(frame, &self.id, &handle, Area::Reading, window, cx)
+            })
             .vertical_scrollbar(&handle)
-            .into_any_element()
     }
 }
 

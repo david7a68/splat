@@ -285,10 +285,7 @@ impl RollNumber {
         self
     }
 
-    pub fn roller(mut self, roller: Option<usize>) -> Self {
-        self.roller = roller;
-        self
-    }
+    properties! { roller(Option<usize>), }
 
     pub(crate) fn in_reader(
         self,

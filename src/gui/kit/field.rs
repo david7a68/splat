@@ -887,10 +887,7 @@ impl TextEditor {
         self
     }
 
-    pub fn indent(mut self, indent: bool) -> Self {
-        self.indent = indent;
-        self
-    }
+    properties! { indent(bool), }
 
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
@@ -912,15 +909,7 @@ impl TextEditor {
         self
     }
 
-    pub fn read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
-        self
-    }
-
-    pub fn own_write(mut self, own: bool) -> Self {
-        self.own_write = own;
-        self
-    }
+    properties! { read_only(bool), own_write(bool), }
 
     pub fn markdown_source(mut self) -> Self {
         self.markdown = true;
@@ -937,10 +926,7 @@ impl TextEditor {
         self
     }
 
-    pub fn focus(mut self, focus: bool) -> Self {
-        self.focus = focus;
-        self
-    }
+    properties! { focus(bool), }
 
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();

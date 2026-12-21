@@ -228,7 +228,7 @@ impl RenderOnce for Row {
             .as_ref()
             .and_then(|listed| listed.menu.as_ref())
             .and_then(|slot| slot.0.take());
-        let hover = super::surface::row_hover(super::surface::current(cx));
+        let hover = colors().hover;
         let card = self.object.map(|(to, keyboard)| {
             let to = super::link_card::Subject::Link(to);
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);

@@ -30,10 +30,6 @@ fn key_words(key: &str) -> String {
     match key {
         "pagedown" => "PageDown".to_owned(),
         "pageup" => "PageUp".to_owned(),
-        "\\" => "\\".to_owned(),
-        key if key.len() > 1 && key.starts_with('f') && key[1..].parse::<u8>().is_ok() => {
-            key.to_uppercase()
-        }
         key => {
             let mut chars = key.chars();
             chars.next().map_or_else(String::new, |first| {
@@ -43,127 +39,84 @@ fn key_words(key: &str) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stroke {
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-    key: String,
-}
-
-impl Stroke {
-    fn new(ctrl: bool, shift: bool, alt: bool, key: impl Into<String>) -> Self {
-        Self {
-            ctrl,
-            shift,
-            alt,
-            key: key.into(),
-        }
-    }
-}
-
 const ARROWS: [&str; 4] = ["left", "right", "up", "down"];
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 impl Chord {
-    pub fn words(self) -> String {
+    fn parts(self) -> (&'static str, &'static str) {
         match self {
-            Self::Plain(key) => key_words(key),
-            Self::Shift(key) => format!("Shift+{}", key_words(key)),
-            Self::Ctrl(key) => format!("Ctrl+{}", key_words(key)),
-            Self::CtrlShift(key) => format!("Ctrl+Shift+{}", key_words(key)),
-            Self::Alt(key) => format!("Alt+{}", key_words(key)),
-            Self::CtrlAlt(key) => format!("Ctrl+Alt+{}", key_words(key)),
-            Self::Digit => "0 to 9".to_owned(),
-            Self::CtrlDigit => "Ctrl+1 to 9".to_owned(),
-            Self::AltDigit => "Alt+1 to 9".to_owned(),
-            Self::Arrows => "Arrows".to_owned(),
-            Self::ShiftArrows => "Shift+arrows".to_owned(),
-            Self::CtrlAltArrows => "Ctrl+Alt+arrows".to_owned(),
-            Self::Click(Held::Shift) => "Shift+click".to_owned(),
-            Self::Click(Held::Ctrl) => "Ctrl+click".to_owned(),
-            Self::OneToNine => "1 to 9".to_owned(),
+            Self::Plain(k) => ("", k),
+            Self::Shift(k) => ("Shift+", k),
+            Self::Ctrl(k) => ("Ctrl+", k),
+            Self::CtrlShift(k) => ("Ctrl+Shift+", k),
+            Self::Alt(k) => ("Alt+", k),
+            Self::CtrlAlt(k) => ("Ctrl+Alt+", k),
+            Self::Digit => ("", "0 to 9"),
+            Self::CtrlDigit => ("Ctrl+", "1 to 9"),
+            Self::AltDigit => ("Alt+", "1 to 9"),
+            Self::Arrows => ("", "arrows"),
+            Self::ShiftArrows => ("Shift+", "arrows"),
+            Self::CtrlAltArrows => ("Ctrl+Alt+", "arrows"),
+            Self::Click(Held::Shift) => ("Shift+", "click"),
+            Self::Click(Held::Ctrl) => ("Ctrl+", "click"),
+            Self::OneToNine => ("", "1 to 9"),
         }
     }
 
-    fn strokes(self) -> Vec<Stroke> {
-        let digits = |from: usize, ctrl: bool, alt: bool| {
-            DIGITS[from..]
-                .iter()
-                .map(|digit| Stroke::new(ctrl, false, alt, *digit))
-                .collect()
-        };
+    pub fn words(self) -> String {
+        let (prefix, key) = self.parts();
+        match key {
+            "click" | "arrows" if !prefix.is_empty() => format!("{prefix}{key}"),
+            _ => format!("{prefix}{}", key_words(key)),
+        }
+    }
+
+    fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Plain(key) => vec![Stroke::new(false, false, false, key)],
-            Self::Shift(key) => vec![Stroke::new(false, true, false, key)],
-            Self::Ctrl(key) => vec![Stroke::new(true, false, false, key)],
-            Self::CtrlShift(key) => vec![Stroke::new(true, true, false, key)],
-            Self::Alt(key) => vec![Stroke::new(false, false, true, key)],
-            Self::CtrlAlt(key) => vec![Stroke::new(true, false, true, key)],
-            Self::Digit => digits(0, false, false),
-            Self::CtrlDigit => digits(1, true, false),
-            Self::AltDigit => digits(1, false, true),
-            Self::CtrlAltArrows => ARROWS
-                .iter()
-                .map(|key| Stroke::new(true, false, true, *key))
-                .collect(),
-            Self::Arrows | Self::ShiftArrows => ARROWS
-                .iter()
-                .map(|key| Stroke::new(false, self == Self::ShiftArrows, false, *key))
-                .collect(),
-            Self::Click(Held::Shift) => vec![Stroke::new(false, true, false, "click")],
-            Self::Click(Held::Ctrl) => vec![Stroke::new(true, false, false, "click")],
-            Self::OneToNine => digits(1, false, false),
+            Self::Digit => &DIGITS,
+            Self::OneToNine | Self::CtrlDigit | Self::AltDigit => &DIGITS[1..],
+            Self::Arrows | Self::ShiftArrows | Self::CtrlAltArrows => &ARROWS,
+            _ => &[],
+        }
+    }
+
+    fn strokes(self) -> Vec<String> {
+        let (prefix, key) = self.parts();
+        let prefix = prefix.to_lowercase().replace('+', "-");
+        match self.keys() {
+            [] => vec![format!("{prefix}{key}")],
+            keys => keys.iter().map(|key| format!("{prefix}{key}")).collect(),
         }
     }
 
     fn keystrokes(self) -> Vec<String> {
-        self.strokes()
-            .into_iter()
-            .filter(|stroke| stroke.key != "click")
-            .map(|stroke| {
-                let mut words = String::new();
-                if stroke.ctrl {
-                    words.push_str("ctrl-");
-                }
-                if stroke.alt {
-                    words.push_str("alt-");
-                }
-                if stroke.shift {
-                    words.push_str("shift-");
-                }
-                words.push_str(&stroke.key);
-                words
-            })
-            .collect()
+        if matches!(self, Self::Click(_)) {
+            Vec::new()
+        } else {
+            self.strokes()
+        }
     }
 
     pub fn is(self, key: &str, modifiers: Modifiers, ctrl: bool) -> bool {
-        let plain = !modifiers.modified();
-        let shift_only =
-            modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        let alt_only =
-            modifiers.alt && !modifiers.shift && !modifiers.control && !modifiers.platform;
-        let digit =
-            |from: char| key.len() == 1 && key.chars().all(|c| c.is_ascii_digit() && c >= from);
-        match self {
-            Self::Plain(name) => plain && key == name,
-            Self::Shift(name) => shift_only && key == name,
-            Self::Ctrl(name) => ctrl && !modifiers.shift && !modifiers.alt && key == name,
-            Self::CtrlShift(name) => ctrl && modifiers.shift && !modifiers.alt && key == name,
-            Self::Alt(name) => alt_only && key == name,
-            Self::CtrlAlt(name) => ctrl && !modifiers.shift && modifiers.alt && key == name,
-            Self::Digit => plain && digit('0'),
-            Self::CtrlDigit => ctrl && !modifiers.shift && !modifiers.alt && digit('1'),
-            Self::AltDigit => alt_only && digit('1'),
-            Self::Arrows => plain && ARROWS.contains(&key),
-            Self::ShiftArrows => shift_only && ARROWS.contains(&key),
-            Self::CtrlAltArrows => {
-                ctrl && !modifiers.shift && modifiers.alt && ARROWS.contains(&key)
+        let (prefix, name) = self.parts();
+        let held = match prefix {
+            "" => !modifiers.modified(),
+            "Shift+" => {
+                modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform
             }
-            Self::OneToNine => plain && digit('1'),
-            Self::Click(_) => false,
-        }
+            "Alt+" => {
+                modifiers.alt && !modifiers.shift && !modifiers.control && !modifiers.platform
+            }
+            "Ctrl+" => ctrl && !modifiers.shift && !modifiers.alt,
+            "Ctrl+Shift+" => ctrl && modifiers.shift && !modifiers.alt,
+            "Ctrl+Alt+" => ctrl && !modifiers.shift && modifiers.alt,
+            _ => false,
+        };
+        held && !matches!(self, Self::Click(_))
+            && match self.keys() {
+                [] => name == key,
+                keys => keys.contains(&key),
+            }
     }
 }
 
@@ -291,15 +244,12 @@ impl Section {
         section
     }
 
-    pub fn orders(mut self, chords: &'static [Chord]) -> Self {
-        self.orders = chords;
-        self
-    }
+    properties! { orders(&'static [Chord]), }
 
-    fn orders_stroke(&self, stroke: &Stroke) -> bool {
+    fn orders_stroke(&self, stroke: &str) -> bool {
         self.orders
             .iter()
-            .any(|chord| chord.strokes().contains(stroke))
+            .any(|chord| chord.strokes().iter().any(|key| key == stroke))
     }
 
     pub fn note(mut self, words: &'static str) -> Self {
@@ -330,7 +280,7 @@ impl Section {
 }
 
 pub fn clashes(sections: &[Section]) -> Vec<String> {
-    let mut rows: Vec<(&Section, &Line, Stroke)> = Vec::new();
+    let mut rows: Vec<(&Section, &Line, String)> = Vec::new();
     for section in sections {
         for line in &section.lines {
             for chord in line.chords {
