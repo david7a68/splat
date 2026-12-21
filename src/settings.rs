@@ -15,13 +15,13 @@ pub struct Settings {
     cookie_input: String,
     focus_cookie: bool,
     work: Work,
-    sign_in_again: bool,
+    pub(crate) sign_in_again: bool,
     session: Option<Login>,
     worker: Option<Worker>,
     generation: u64,
     account_epoch: u64,
     initialized: bool,
-    remember: bool,
+    pub(crate) remember: bool,
     retry_saved: bool,
     warning: Option<VaultWarning>,
     saved: SavedSignIn,
@@ -401,7 +401,7 @@ impl Settings {
         }
     }
 
-    fn disconnect(&mut self, ctx: &StateContext) {
+    pub(crate) fn disconnect(&mut self, ctx: &StateContext) {
         self.set_cookie("");
         self.remember = false;
         self.sign_in_again = false;
@@ -544,7 +544,7 @@ mod tests {
         assert!(matches!(action, Action::Restore));
         sign_in.succeed(id, None, None);
         let could_not_remove = "The saved cookie could not be removed.";
-        sign_in.settings.forget(&sign_in.ctx);
+        sign_in.settings.disconnect(&sign_in.ctx);
         let (id, action) = sign_in.next();
         assert!(matches!(action, Action::Forget));
         sign_in.reply(id, Err(could_not_remove.into()));
@@ -567,7 +567,7 @@ mod tests {
             "the cookie stays for a retry"
         );
         assert!(sign_in.settings.can_forget() && sign_in.footer_is_empty());
-        sign_in.settings.forget(&sign_in.ctx);
+        sign_in.settings.disconnect(&sign_in.ctx);
         let (id, action) = sign_in.next();
         assert!(matches!(action, Action::Forget));
         sign_in.reply(id, Err(could_not_remove.into()));
@@ -610,7 +610,7 @@ mod tests {
             (true, Account::KeyringWarning),
             (false, Account::RemovalWarning),
         ] {
-            sign_in.settings.set_remember(remember);
+            sign_in.settings.remember = remember;
             assert_eq!(sign_in.settings.saved_change(), Some(remember));
             let id = sign_in.connect("fixture");
             let epoch = sign_in.settings.account_epoch();
@@ -702,7 +702,7 @@ mod tests {
             assert!(sign_in.settings.campaign_session().1.is_none());
             assert_eq!(sign_in.settings.session_ended(), Some(SESSION_ENDED));
             assert_eq!(sign_in.settings.cookie(), "test-cookie");
-            assert!(sign_in.settings.remember(), "retry keeps Remember");
+            assert!(sign_in.settings.remember, "retry keeps Remember");
             sign_in.settings.set_cookie(cookie);
             assert_eq!(sign_in.settings.saved_change(), replacement);
             let id = sign_in.connect(cookie);
@@ -734,7 +734,7 @@ mod tests {
         let (restore, action) = sign_in.next();
         assert!(matches!(action, Action::Restore));
         sign_in.settings.set_cookie("test-cookie");
-        sign_in.settings.forget(&sign_in.ctx);
+        sign_in.settings.disconnect(&sign_in.ctx);
         let (forget, action) = sign_in.next();
         assert!(matches!(action, Action::Forget));
         assert!(sign_in.settings.cookie().is_empty());

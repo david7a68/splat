@@ -166,7 +166,7 @@ fn account_states() {
         "pasting keeps the field in place"
     );
     assert!(
-        !shell.read_app(|app| app.settings.remember()),
+        !shell.read_app(|app| app.settings.remember),
         "first Enter signs in for this session only"
     );
     shell.press("enter");
@@ -197,7 +197,7 @@ fn account_states() {
     shell.press("home");
     for stacked in [true, false] {
         stack_account(&mut shell, "Add campaign", stacked);
-        shell.expect_words("CobaltSession");
+        shell.expect_words("3. Select dndbeyond.com and copy the value of CobaltSession.");
         shell.type_text("x");
     }
     assert_eq!(
@@ -258,7 +258,7 @@ fn account_states() {
     shell.update_app(|app| app.settings.simulate(Account::KeyringWarning));
     assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Try again");
-    assert!(shell.read_app(|app| app.settings.signing_in_again()));
+    assert!(shell.read_app(|app| app.settings.sign_in_again));
     assert!(shell.has_target("Paste sign-in cookie"));
     // The cookie's help, last in the scenario, after the account was lost.
     after_the_account_steps(&mut shell);
