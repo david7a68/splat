@@ -1371,7 +1371,7 @@ pub(super) fn patch_parsed(
                 after.insert_str(at, &task);
             }
             if let Some(order) = package_order.as_deref_mut()
-                && let Some(packages) = expected.sequence_mut(*key)
+                && let Some(packages) = expected.sequence_mut(key)
             {
                 order.sort_by_key(|&index| positions[index]);
                 *packages = order

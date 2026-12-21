@@ -67,12 +67,11 @@ impl Node {
             return Err("Block names unknown table row".into());
         }
         let mut rows = Vec::with_capacity(fields.len());
+        let mut ids = order.iter();
         for i in 0..fields.len() {
-            let key = if mapped {
-                format!("@{}", order[i])
-            } else {
-                i.to_string()
-            };
+            let key = ids
+                .next()
+                .map_or_else(|| i.to_string(), |id| format!("@{id}"));
             rows.push(
                 fields
                     .remove(key.as_str())

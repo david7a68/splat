@@ -126,7 +126,7 @@ fn normalize(fields: &mut Mapping) {
             if let Some(map) = source.as_mapping() {
                 let words = ["title", "locator", "url"]
                     .iter()
-                    .filter_map(|key| map.field(*key).as_str())
+                    .filter_map(|key| map.field(key).as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
                 // Keep unknown citation metadata exactly, as a scalar YAML record.

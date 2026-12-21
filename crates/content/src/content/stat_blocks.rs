@@ -1528,12 +1528,8 @@ pub(super) fn section_and_extras(
     }
     let mut extras = Vec::new();
     for root in roots(kind) {
-        let mut extra = fields
-            .field(*root)
-            .as_mapping()
-            .cloned()
-            .unwrap_or_default();
-        if let Some(map) = parsed.field(*root).as_mapping() {
+        let mut extra = fields.field(root).as_mapping().cloned().unwrap_or_default();
+        if let Some(map) = parsed.field(root).as_mapping() {
             subtract(&mut extra, map, root)?;
         }
         let mut invalid = Vec::new();
