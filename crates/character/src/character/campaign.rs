@@ -44,19 +44,32 @@ impl From<CampaignCopyError> for String {
         error.to_string()
     }
 }
-pub(super) struct Note {
-    pub(super) path: PathBuf,
-    previous: Option<String>,
-    text: String,
-    edited: bool,
+pub(super) enum Mode {
+    Package(campaign_package::PackageOwner),
+    Manifest,
+    Generated(bool),
 }
-
+pub(super) struct Note {
+    pub path: PathBuf,
+    pub previous: Option<String>,
+    pub text: String,
+    pub mode: Mode,
+}
 impl Note {
-    pub(super) fn publish(&self, saving: &mut Saving) -> Result<(), String> {
-        campaign_package::replace(saving, &self.path, self.previous.as_deref(), &self.text)
+    pub(super) fn publish(
+        &self,
+        saving: &mut Saving,
+    ) -> Result<splat_campaign::file_batch::Written, String> {
+        if let Mode::Package(owner) = &self.mode {
+            owner.check()?
+        }
+        Ok(saving.write(
+            &self.path,
+            self.previous.as_deref().map(str::as_bytes),
+            self.text.as_bytes(),
+        ))
     }
 }
-
 impl EntitySnapshot {
     pub fn campaign_path(&self, campaign: &Path) -> PathBuf {
         campaign
@@ -84,20 +97,16 @@ impl EntitySnapshot {
         planned: &[(PathBuf, String)],
     ) -> Result<PathBuf, CampaignCopyError> {
         let (entries, errors) = crate::content::read_directory(campaign)?;
-        let mut paths: Vec<_> = entries
-            .iter()
-            .filter(|entry| entry.id == self.definition.splat_id)
-            .map(|entry| campaign.join(&entry.path))
-            .collect();
+        let id = self.definition.splat_id;
+        let mut paths = vec![];
         let mut required = BTreeSet::new();
-        if !errors.is_empty()
-            && let Some(sheet) = entries
-                .iter()
-                .find(|entry| entry.id == self.definition.splat_id)
-        {
-            for reference in crate::content::required_references(sheet).or_stop()? {
-                if let crate::content::Reference::Id(id) = reference {
-                    required.insert(id);
+        for e in entries.iter().filter(|e| e.id == id) {
+            paths.push(campaign.join(&e.path));
+            if paths.len() == 1 && !errors.is_empty() {
+                for r in crate::content::required_references(e).or_stop()? {
+                    if let crate::content::Reference::Id(id) = r {
+                        required.insert(id);
+                    }
                 }
             }
         }
@@ -192,17 +201,6 @@ impl EntitySnapshot {
         self.publish(&mut saving(), campaign, destinations, true, None)
             .map(|(_, archived)| archived)
     }
-    pub(super) fn destinations(
-        &self,
-        campaign: &Path,
-        destinations: &Destinations,
-        manifest: &campaign_package::Manifest,
-    ) -> Result<Vec<Note>, CampaignCopyError> {
-        let mut plan = self.plan(campaign, destinations, false, manifest.clone())?;
-        plan.staged.pop(); // The sheet itself comes last.
-        Ok(plan.staged)
-    }
-
     pub(super) fn publish(
         &self,
         saving: &mut Saving,
@@ -214,60 +212,31 @@ impl EntitySnapshot {
         let mut archived = vec![];
         'retry: for _ in 0..ATTEMPTS {
             let manifest = campaign_package::Manifest::read(saving, campaign)?;
-            let Plan {
-                routed,
-                staged,
-                character_path,
-            } = self.plan(campaign, destinations, overwrite, manifest)?;
-            for write in routed.shared {
-                if shared.is_none_or(|paths| paths.contains(&write.path))
-                    && !answer(
-                        &write.path,
-                        write.publish(saving)?,
-                        "Could not update a package note.",
-                    )?
+            let plan = self.plan(campaign, destinations, overwrite, manifest)?;
+            let character_path = plan.last().unwrap().path.clone();
+            for n in plan {
+                if matches!(n.mode, Mode::Package(_))
+                    && shared.is_some_and(|paths| !paths.contains(&n.path))
                 {
-                    continue 'retry;
+                    continue;
                 }
-            }
-            let mut put = |path: &Path, previous: Option<&str>, text: &str, words| {
-                answer(
-                    path,
-                    saving.write(path, previous.map(str::as_bytes), text.as_bytes()),
-                    words,
-                )
-            };
-            if let Some((before, text)) = routed.manifest
-                && !put(
-                    &campaign.join(campaign_package::MANIFEST),
-                    before.as_deref(),
-                    &text,
-                    "Could not save the campaign package.",
-                )?
-            {
-                continue;
-            }
-            for n in staged {
-                if let Some(previous) = &n.previous {
+                if let Mode::Generated(edited) = n.mode
+                    && let Some(previous) = &n.previous
+                {
                     if fs::read_to_string(&n.path).as_ref().ok() != Some(previous) {
                         continue 'retry;
                     }
                     if same_but_read_time(previous, &n.text) {
                         continue;
                     }
-                    if n.edited {
+                    if edited {
                         let archive = archive_copy(saving, &n.path, previous)?;
                         if !archived.contains(&archive) {
                             archived.push(archive)
                         }
                     }
                 }
-                let written = saving.write(
-                    &n.path,
-                    n.previous.as_deref().map(str::as_bytes),
-                    n.text.as_bytes(),
-                );
-                if !answer(&n.path, written, "Could not save campaign copy.")? {
+                if !answer(&n.path, n.publish(saving)?)? {
                     continue 'retry;
                 }
             }
@@ -282,18 +251,19 @@ impl EntitySnapshot {
         }
         Err("A campaign character copy kept changing during the save. The next refresh tries again.".into())
     }
-    fn plan(
+    pub(super) fn plan(
         &self,
         campaign: &Path,
         destinations: &Destinations,
         overwrite: bool,
         manifest: campaign_package::Manifest,
-    ) -> Result<Plan, CampaignCopyError> {
-        self.validate()?;
+    ) -> Result<Vec<Note>, CampaignCopyError> {
+        self.source.validate()?;
+        self.check_identity()?;
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
-        let mut staged = Vec::new();
+
         let path = self.path_record(campaign);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if !metadata.is_file() => {
@@ -311,6 +281,7 @@ impl EntitySnapshot {
         let routed =
             campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
         let character_path = self.current_campaign_path(campaign, &routed.notes)?;
+        let mut staged = routed.updates;
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
             if path == self.campaign_path(campaign) {
@@ -337,7 +308,7 @@ impl EntitySnapshot {
                 });
             let edited = foreign || copy.as_ref().is_some_and(|copy| !copy.intact);
             if edited && !overwrite {
-                return Err(conflict(&path));
+                return Err(CampaignCopyError::Conflict(path));
             }
             let notes = copy.map_or(PERSONAL_NOTES, |copy| copy.notes);
             let text = stamped(markdown, notes);
@@ -347,24 +318,11 @@ impl EntitySnapshot {
                 path,
                 previous,
                 text,
-                edited,
+                mode: Mode::Generated(edited),
             });
         }
-        Ok(Plan {
-            routed,
-            staged,
-            character_path,
-        })
+        Ok(staged)
     }
-}
-struct Plan {
-    routed: campaign_package::Routed,
-    staged: Vec<Note>,
-    character_path: PathBuf,
-}
-
-fn conflict(path: &Path) -> CampaignCopyError {
-    CampaignCopyError::Conflict(path.to_path_buf())
 }
 fn same_but_read_time(previous: &str, next: &str) -> bool {
     let facts = |text: &'_ str| {
@@ -385,16 +343,12 @@ fn same_but_read_time(previous: &str, next: &str) -> bool {
 fn answer(
     path: &Path,
     written: splat_campaign::file_batch::Written,
-    words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
     use splat_campaign::file_batch::{Refusal, Written};
     match written {
         Written::Done(()) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
-        Written::Refused(Refusal::Io(_)) => Err(words.into()),
-        outcome @ Written::NotRestored { .. } => {
-            Err(outcome.words(path).unwrap_or_default().into())
-        }
+        outcome => Err(outcome.words(path).unwrap_or_default().into()),
     }
 }
 pub(super) fn archive_copy(

@@ -614,7 +614,8 @@ impl EntitySnapshot {
             source,
             coverage,
         };
-        record.validate_sheet()?;
+        record.check_identity()?;
+        record.entry()?;
         Ok(record)
     }
 
@@ -627,10 +628,11 @@ impl EntitySnapshot {
     }
     pub fn validate(&self) -> Result<(), String> {
         self.source.validate()?;
-        self.validate_sheet()
+        self.check_identity()?;
+        self.entry().map(|_| ())
     }
 
-    fn validate_sheet(&self) -> Result<(), String> {
+    fn check_identity(&self) -> Result<(), String> {
         if self.definition.splat_kind != "creature" {
             return Err("Invalid imported creature.".into());
         }
@@ -647,7 +649,7 @@ impl EntitySnapshot {
         {
             return Err("Cached character identity is inconsistent.".into());
         }
-        self.entry().map(|_| ())
+        Ok(())
     }
     pub fn entry(&self) -> Result<Entry, String> {
         Entry::parse("imported-character.md", &self.entry_markdown()?)

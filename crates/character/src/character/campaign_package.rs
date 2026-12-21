@@ -1,3 +1,4 @@
+use super::campaign::Note;
 pub use super::disk::{NotKnown, Undone, Writes};
 pub(super) use super::disk::{Saving, saving};
 use super::{
@@ -220,13 +221,13 @@ impl Destinations {
     }
 }
 #[derive(Clone)]
-struct PackageOwner {
+pub(super) struct PackageOwner {
     path: PathBuf,
     id: Uuid,
 }
 
 impl PackageOwner {
-    fn check(&self) -> Result<(), String> {
+    pub(super) fn check(&self) -> Result<(), String> {
         let path = &self.path;
         let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
         let entry = Entry::parse(&path.to_string_lossy(), &text)
@@ -480,17 +481,14 @@ fn rewritten(
 ) -> Result<String, String> {
     let entry = Entry::parse_generated(relative_path, markdown)?;
     let replace = |mut text: String| {
-        for (from, to) in links {
-            text = text.replace(from.as_str(), to);
-        }
-        for (from, to) in ids {
+        for (from, to) in links.iter().chain(ids) {
             text = text.replace(from.as_str(), to);
         }
         text
     };
-    let fields =
-        serde_json::to_string(&serde_json::to_value(&entry.fields).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+    let fields = serde_json::to_value(&entry.fields)
+        .map_err(|e| e.to_string())?
+        .to_string();
     let mut fields: Value = serde_json::from_str(&replace(fields)).map_err(|e| e.to_string())?;
     let report = rules::coverage(&fields)?;
     rules::put_coverage(&mut fields, report)?;
@@ -498,29 +496,9 @@ fn rewritten(
     rules::written(relative_path, &fields, body.trim_matches('\n'))
 }
 
-pub(super) struct SharedWrite {
-    pub path: PathBuf,
-    owner: PackageOwner,
-    previous: String,
-    text: String,
-}
-impl SharedWrite {
-    pub(super) fn publish(
-        &self,
-        saving: &mut Saving,
-    ) -> Result<splat_campaign::file_batch::Written, String> {
-        self.owner.check()?;
-        Ok(saving.write(
-            &self.path,
-            Some(self.previous.as_bytes()),
-            self.text.as_bytes(),
-        ))
-    }
-}
 pub(super) struct Routed {
     pub notes: Vec<(PathBuf, String)>,
-    pub shared: Vec<SharedWrite>,
-    pub manifest: Option<(Option<String>, String)>,
+    pub updates: Vec<Note>,
 }
 
 pub(super) fn route(
@@ -669,27 +647,30 @@ pub(super) fn route(
     }
     let sheet = rewritten(&creature.relative_path, &creature.markdown, &ids, &links)?;
     output.push((root.join(&creature.relative_path), sheet));
-    let manifest = (manifest.routes != before || manifest.previous.is_none()).then(|| {
-        manifest
-            .text(owner)
-            .map(|text| (manifest.previous.clone(), text))
-    });
+    let mut updates: Vec<_> = shared.into_values().collect();
+    if manifest.routes != before || manifest.previous.is_none() {
+        updates.push(Note {
+            path: campaign.join(MANIFEST),
+            text: manifest.text(owner)?,
+            previous: manifest.previous,
+            mode: super::campaign::Mode::Manifest,
+        })
+    }
     Ok(Routed {
         notes: output,
-        shared: shared.into_values().collect(),
-        manifest: manifest.transpose()?,
+        updates,
     })
 }
 fn package_write(
     live: &SharedEntry,
-    pending: Option<&SharedWrite>,
+    pending: Option<&Note>,
     note: Option<&Entry>,
     sources: &[String],
-) -> Result<Option<SharedWrite>, String> {
+) -> Result<Option<Note>, String> {
     let path = &live.path;
     let read;
     let (previous, current) = match pending {
-        Some(write) => (write.previous.as_str(), write.text.as_str()),
+        Some(write) => (write.previous.as_deref().unwrap(), write.text.as_str()),
         None => {
             if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
                 return Err("This package file is read only.".into());
@@ -727,13 +708,10 @@ fn package_write(
             }
         }
         for field in FACT_FIELDS {
-            if let Some(value) = json_field(note, field) {
-                let mut filled = merged[field].take();
-                let added = fill(&mut filled, &value);
-                merged[field] = filled;
-                if added {
-                    changed.push(field);
-                }
+            if let Some(value) = json_field(note, field)
+                && fill(&mut merged[field], &value)
+            {
+                changed.push(field);
             }
         }
         if changed.len() != before
@@ -757,10 +735,10 @@ fn package_write(
         .collect::<Result<Vec<_>, _>>()?;
     let text = crate::content::formats::patch_model(current, &changes)?;
     Entry::parse(&path.to_string_lossy(), &text).map_err(|e| format!("{}: {e}", target.name))?;
-    Ok(Some(SharedWrite {
+    Ok(Some(Note {
         path: path.to_owned(),
-        owner: live.owner.clone(),
-        previous: previous.to_owned(),
+        mode: super::campaign::Mode::Package(live.owner.clone()),
+        previous: Some(previous.to_owned()),
         text,
     }))
 }
@@ -837,7 +815,7 @@ impl Proposal {
         &self,
         campaign: &Path,
         d: &Destinations,
-        writes: &mut BTreeMap<PathBuf, SharedWrite>,
+        writes: &mut BTreeMap<PathBuf, Note>,
     ) -> Result<bool, String> {
         let Some(to) = &self.to else { return Ok(true) };
         let Some(package) = to.package() else {
@@ -851,7 +829,7 @@ impl Proposal {
                 .ok()
                 .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
             if let Some(write) = package_write(
-                &live,
+                live,
                 writes.get(&live.path),
                 generated.as_ref(),
                 &to.sources,
@@ -1007,7 +985,7 @@ fn return_groups<'a>(
     let mut join = |sources: &[String]| {
         let mut keys = sources
             .iter()
-            .filter_map(|id| returning.get_key_value(id).map(|(&key, _)| key))
+            .filter_map(|id| Some(*returning.get_key_value(id)?.0))
             .peekable();
         if let Some(&first) = keys.peek() {
             groups.join(keys.filter(|key| returning[first].shares_target(returning[key])));
@@ -1057,9 +1035,6 @@ struct Notes<'a> {
     broken_users: BTreeMap<Uuid, &'a str>,
     broken_paths: BTreeSet<&'a str>,
     unknown: Option<String>,
-}
-fn campaign_folder(campaign: &Path) -> Result<Arc<crate::content::Folder>, String> {
-    crate::content::read_folder(campaign)
 }
 fn refs(entry: &Entry) -> Result<Vec<Reference>, String> {
     crate::content::required_references(entry).or_stop()
@@ -1191,12 +1166,9 @@ fn check_with(
     if manifest.previous.is_none() {
         return Ok(Vec::new());
     }
-    let folder = campaign_folder(campaign)?;
+    let folder = crate::content::read_folder(campaign)?;
     let notes = Notes::read(&folder, Some(destinations))?;
-    let cached: BTreeSet<Uuid> = records
-        .iter()
-        .map(|record| record.definition.splat_id)
-        .collect();
+    let cached = records.iter().map(|r| r.definition.splat_id).collect();
     let unreadable = notes.unknown.clone();
     let words = source_words(records);
     let mut proposals = Vec::new();
@@ -1210,12 +1182,7 @@ fn check_with(
         let creature = definitions.pop().ok_or("Missing creature")?;
         let mut targets = BTreeMap::new();
         for note in definitions {
-            let mut keys = note
-                .sources
-                .iter()
-                .filter_map(|s| assigned.get(s))
-                .flatten();
-            if let Some(key) = keys.next() {
+            if let Some(key) = note.sources.iter().find_map(|s| assigned.get(s)?.first()) {
                 let entry = Entry::parse_generated(&note.relative_path, &note.markdown)?;
                 targets.insert(entry.id, &manifest.routes[key]);
             }
@@ -1619,7 +1586,7 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
         return None;
     }
 
-    let folder = match campaign_folder(campaign) {
+    let folder = match crate::content::read_folder(campaign) {
         Ok(f) => f,
         Err(e) => return Some(Undone::Refused(e)),
     };
@@ -1671,7 +1638,7 @@ fn apply_lines(
 ) -> Result<(), String> {
     let manifest = Manifest::read(lock, campaign)?;
     let fresh = check_with(campaign, d, records, &manifest)?;
-    let folder = campaign_folder(campaign)?;
+    let folder = crate::content::read_folder(campaign)?;
     let notes = Notes::read(&folder, Some(d))?;
     let mut moves = BTreeMap::<usize, BTreeSet<Uuid>>::new();
     let mut removals = vec![];
@@ -1760,10 +1727,12 @@ fn apply_lines(
             if !sheets.contains(&id) {
                 continue;
             }
-            match r.destinations(campaign, d, &planned) {
+            match r.plan(campaign, d, false, planned.clone()) {
                 Ok(files) => {
                     for note in files {
-                        if targets.contains(&note.path) {
+                        if matches!(note.mode, super::campaign::Mode::Generated(_))
+                            && targets.contains(&note.path)
+                        {
                             local.entry(note.path.clone()).or_insert(note);
                         }
                     }
@@ -1790,12 +1759,8 @@ fn apply_lines(
         }
         let mut written = BTreeSet::new();
         let commit = || {
-            for w in writes.values() {
-                replaced(&w.path, w.publish(lock)?)?;
-                written.insert(w.path.clone());
-            }
-            for (path, note) in local {
-                note.publish(lock)?;
+            for (path, n) in writes.into_iter().chain(local) {
+                replaced(&path, n.publish(lock)?)?;
                 written.insert(path);
             }
             if planned.routes != manifest.routes {
@@ -1847,7 +1812,7 @@ fn apply_lines(
     }
 
     let mut manifest = Manifest::read(lock, campaign)?;
-    let folder = campaign_folder(campaign)?;
+    let folder = crate::content::read_folder(campaign)?;
     let notes = Notes::read(&folder, Some(d))?;
     let mut archives = BTreeMap::new();
     let mut changed = vec![];
@@ -1896,15 +1861,15 @@ fn apply_lines(
                 let archive = super::campaign::archive_copy(lock, &target, &text)
                     .map_err(|e| Outcome::not_done(e.to_string()))?;
                 let result = replaced(&target, lock.remove(&target, text.as_bytes(), &archive));
-                let archived = archive;
+
                 if let Err(reason) = result {
                     return Err(Outcome::NotDone {
                         reason,
                         added: None,
-                        archived: Some(archived),
+                        archived: Some(archive),
                     });
                 }
-                archives.insert(path.clone(), archived);
+                archives.insert(path.clone(), archive);
             }
             Ok(archives.get(path).cloned())
         };
