@@ -51,7 +51,7 @@ pub mod markdown_keys;
 pub mod projection;
 pub mod structure;
 pub mod table;
-use history::{Change, Edit, Exact, Joining, LinkEdit, Replacement};
+use history::{Change, Edit, Joining, LinkEdit};
 
 /// The cells of a table row past `head` (its table's column count), which the parse leaves out
 /// (GFM drops them) and the Reader draws: `row` is the row's line, from byte `start`. The row is
@@ -134,7 +134,7 @@ impl Selection {
 
     /// The bytes `range`, the caret at its start when `reversed` (unclipped: outside the
     /// model, `NoteModel::select`).
-    fn of(range: Range<usize>, reversed: bool) -> Self {
+    pub(crate) fn of(range: Range<usize>, reversed: bool) -> Self {
         let (start, end) = (range.start.min(range.end), range.start.max(range.end));
         let (anchor, head) = if reversed { (end, start) } else { (start, end) };
         Self {
@@ -154,7 +154,7 @@ impl Selection {
     }
 
     /// Clipped into `text`, each end on a character boundary (moved back).
-    fn clipped(self, text: &str) -> Self {
+    pub(crate) fn clipped(self, text: &str) -> Self {
         let clip = |at: NoteByte| NoteByte(floor_boundary(text, at.0));
         Self {
             anchor: clip(self.anchor),
@@ -1826,9 +1826,10 @@ impl NoteModel {
         } else {
             ModeMove::Track(after, edited)
         });
-        Taken::Edited(Edit::Replace {
+        Taken::Edited(Edit {
             range: at..at + old_len,
             text: new_part,
+            exact: false,
             cell: seat.cell.is_some(),
             before,
             after,
@@ -2023,7 +2024,7 @@ impl NoteModel {
         self.source.replace_range(at + 1..at + 2, new);
         self.resplit();
         self.last_change = None;
-        Some(Edit::Exact(Exact::SetTask { at, done }))
+        Some(Edit::task(at, done))
     }
 
     /// The command the menu would run, including the Reader’s checks. Ask once
@@ -2100,7 +2101,10 @@ impl NoteModel {
             return None;
         }
         let cell = self.apply_replace(&proposal.edit);
-        Some(proposal.edit.into_edit(cell))
+        Some(Edit {
+            cell,
+            ..proposal.edit
+        })
     }
 
     /// Whether the selection starts in a list item (`markdown_keys::in_list_item`): there Tab
@@ -2136,7 +2140,10 @@ impl NoteModel {
             return None;
         }
         let cell = self.apply_replace(&proposal.edit);
-        Some(proposal.edit.into_edit(cell))
+        Some(Edit {
+            cell,
+            ..proposal.edit
+        })
     }
 
     /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
@@ -2200,21 +2207,11 @@ impl NoteModel {
             .selection()
             .unwrap_or_else(|| Selection::of(span.start..span.start, false));
         let count = safe.len();
-        let replacement = Replacement {
-            range: span,
-            text,
-            before,
-            after: Selection::of(caret..caret, false),
+        let mut edit = Edit {
+            exact: true,
+            ..Edit::alone(span, text, before, Selection::of(caret..caret, false))
         };
-        let edit = Edit::Exact(if self.apply_replace(&replacement) {
-            Exact::Table(replacement)
-        } else {
-            Exact::Replace {
-                range: replacement.range,
-                text: replacement.text,
-                before,
-            }
-        });
+        edit.cell = self.apply_replace(&edit);
         MatchEdits {
             made: Some((edit, count)),
             kept_cells,
@@ -2243,21 +2240,19 @@ impl NoteModel {
             .selection()
             .unwrap_or_else(|| Selection::of(range.start..range.start, false));
         let end = range.start + text.len();
-        let replacement = Replacement {
-            range,
-            text: text.to_owned(),
-            before,
-            after: match action {
-                LinkEdit::Cancel(selection) => selection,
-                LinkEdit::Insert | LinkEdit::UndoFile => Selection::of(end..end, false),
-            },
+        let caret = Selection::of(end..end, false);
+        let (joining, after) = match action {
+            LinkEdit::Cancel(selection) => (Joining::Cancel, selection),
+            LinkEdit::Insert => (Joining::Alone, caret),
+            LinkEdit::UndoFile => (Joining::UndoFile, caret),
         };
-        let cell = self.apply_replace(&replacement);
-        Some(Edit::Exact(Exact::Pick {
-            action,
-            edit: replacement,
-            cell,
-        }))
+        let mut edit = Edit {
+            joining,
+            exact: true,
+            ..Edit::alone(range, text.to_owned(), before, after)
+        };
+        edit.cell = self.apply_replace(&edit);
+        Some(edit)
     }
 
     /// Update the source, its parsed blocks and the byte map together.
@@ -2276,8 +2271,8 @@ impl NoteModel {
 
     /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
     /// selection. Tell history whether it entered or left a cell.
-    fn apply_replace(&mut self, edit: &Replacement) -> bool {
-        let Replacement {
+    fn apply_replace(&mut self, edit: &Edit) -> bool {
+        let Edit {
             range, text, after, ..
         } = edit;
         if self.fresh_line().is_some() {

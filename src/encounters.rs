@@ -4462,7 +4462,6 @@ pub struct Encounters {
     /// and the encounter editor also shows creatures made this visit.
     removals: design::Results<KeptOwner, KeptMark>,
     removal_index: design::results::FooterIndex<(std::path::PathBuf, RemovalView)>,
-    separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
     kept_seen: Option<(design::memo::Revision, [bool; 9], std::path::PathBuf)>,
@@ -4721,7 +4720,6 @@ impl Encounters {
             made_creatures: BTreeMap::new(),
             removals: Default::default(),
             removal_index: Default::default(),
-            separation_names: Default::default(),
             kept_seen: None,
             kept: Default::default(),
             separations: Default::default(),
@@ -7769,13 +7767,12 @@ impl Encounters {
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
         splat_content_ui::file_act::named_separations(
             frame,
-            &self.separation_names,
-            root.to_owned(),
             &self.separations,
             root,
             |_| Some(root),
             None,
         )
+        .into_iter()
         .map(|(shown, file, step)| {
             shown.outcome(frame, |result| {
                 design::outcome::Said::new(outcome_words(
@@ -7956,10 +7953,8 @@ impl Encounters {
                 else {
                     return false;
                 };
-                use splat_content_ui::file_act::Restore;
-                match Restore::Ready(&kept.act, &active.path, &kept.path)
-                    .put_back(|error| error.note_words(&kept.path))
-                {
+                use splat_content_ui::file_act::restore_files;
+                match restore_files(&kept.act, &active.path, &kept.path) {
                     Ok(()) => {
                         self.kept_ready.remove(&id);
                         self.refresh_after_write(active, modules);

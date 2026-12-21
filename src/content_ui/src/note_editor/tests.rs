@@ -1,44 +1,40 @@
-use super::history::{BodyRevision, Snapshot, Versions};
+use super::history::{BodyRevision, Snapshot};
 use super::markdown_keys::samples::{boundary, note};
 use super::*;
+use crate::note_draft::NoteBody;
 use proptest::prelude::*;
 
 /// The draft's words and one view of them, joined as the kit joins them: each edit the model
 /// hands over goes to the draft at the view's revision, and the view follows each write of the
 /// draft by its log (`history::path`).
 pub(super) struct Doc {
-    pub words: String,
-    pub versions: Versions,
+    pub words: NoteBody,
     pub model: NoteModel,
     pub at: BodyRevision,
 }
 
 impl Doc {
     pub fn new(source: &str) -> Self {
-        let mut words = String::new();
-        let mut versions = Versions::new();
-        versions.reset(&mut words, source);
-        let at = versions.revision();
+        let words = NoteBody::new(source);
         Self {
-            model: NoteModel::new(words.clone()),
+            model: NoteModel::new(words.to_string()),
+            at: words.revision(),
             words,
-            versions,
-            at,
         }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.versions.snapshot(&self.words)
+        self.words.snapshot()
     }
 
     /// The model's edit goes to the draft, which must take it.
     fn hand(&mut self, taken: Taken) -> Taken {
         if let Taken::Edited(edit) = &taken {
-            let applied = self.versions.edit(&mut self.words, self.at, edit.clone());
+            let applied = self.words.edit(self.at, edit.clone());
             assert!(!applied.carried, "the view's words are the draft's");
             self.at = applied.revision;
             assert_eq!(
-                self.words,
+                self.words.as_str(),
                 self.model.source(),
                 "the view caches the draft's words"
             );
@@ -85,31 +81,31 @@ impl Doc {
     }
 
     pub fn undo(&mut self) -> bool {
-        let done = self.versions.undo(&mut self.words).is_some();
+        let done = self.words.step(true);
         self.follow();
         done
     }
 
     pub fn redo(&mut self) -> bool {
-        let done = self.versions.redo(&mut self.words).is_some();
+        let done = self.words.step(false);
         self.follow();
         done
     }
 
     /// The app's own write.
     pub fn own(&mut self, new: &str, after: Option<(Range<usize>, bool)>) {
-        self.versions.own(&mut self.words, new, after);
+        self.words.own_words(new, after);
         self.follow();
     }
 
     /// An act's write, or words from the file.
     pub fn reset(&mut self, new: &str) {
-        self.versions.reset(&mut self.words, new);
+        self.words.act(new);
         self.follow();
     }
 
     pub fn steps(&self) -> (usize, usize) {
-        self.versions.steps()
+        self.words.steps()
     }
 }
 
@@ -399,9 +395,9 @@ fn the_seat_is_the_segments_the_selection_touches() {
     doc.model.toggle_source();
     doc.model.set_typing_caret(doc.model.byte(1));
     type_at(&mut doc, "Key");
-    assert_eq!(doc.words, "- Key");
+    assert_eq!(doc.words.as_str(), "- Key");
     assert!(doc.undo());
-    assert_eq!(doc.words, "-");
+    assert_eq!(doc.words.as_str(), "-");
 }
 
 proptest! {
@@ -471,7 +467,7 @@ proptest! {
     #[test]
     fn undo_and_redo_give_back_exact_bytes(source in note(), ops in prop::collection::vec(op(), 1..20)) {
         let mut doc = Doc::new(&source);
-        let source = doc.words.clone();
+        let source = doc.words.to_string();
         doc.model.open();
         // Undo must also restore whether the DM was editing one cell or the whole block.
         let state = |model: &NoteModel| (model.source().to_owned(), model.selection(), model.seat());
@@ -502,7 +498,6 @@ proptest! {
             }
         }
         prop_assert!(doc.steps().0 <= befores.len());
-        prop_assert!(doc.versions.replays(&doc.words));
         let mut index = befores.len();
         while doc.undo() {
             let restored = state(&doc.model);
@@ -524,7 +519,7 @@ proptest! {
     #[test]
     fn a_caret_move_changes_no_byte(source in note(), first in any::<usize>(), then in any::<usize>(), view_at in any::<usize>()) {
         let mut doc = Doc::new(&source);
-        let source = doc.words.clone();
+        let source = doc.words.to_string();
         doc.model.set_selection(Selection::caret(boundary(&source, first)));
         let steps = doc.steps();
         doc.model.set_selection(Selection::caret(boundary(&source, then)));
@@ -829,9 +824,12 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     let (edit, count) = result.made.expect("a pipe is safe in an ordinary alias");
     assert_eq!(count, 1);
     table.hand(Taken::Edited(edit));
-    assert_eq!(table.words, source.replacen("Mara", "Mara|Mist", 1));
+    assert_eq!(
+        table.words.as_str(),
+        source.replacen("Mara", "Mara|Mist", 1)
+    );
     assert!(table.undo());
-    assert_eq!(table.words, source);
+    assert_eq!(table.words.as_str(), source);
     for with in ["a\nb", "a\rb", "a|b"] {
         let report = table.model.replace_matches(&hits[1..], with, |_, _| true);
         assert!(report.made.is_none(), "{with:?} would split a cell");
@@ -845,7 +843,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut typed, "!");
     typed.model.set_selection(Selection::caret(0));
     assert!(typed.undo());
-    assert_eq!(typed.words, source);
+    assert_eq!(typed.words.as_str(), source);
     assert_eq!(
         typed.model.active_cell(),
         Some(cell),
@@ -954,9 +952,16 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         .unwrap();
     assert_eq!(count, 2);
     styled.hand(Taken::Edited(edit));
-    assert_eq!(styled.words, "The  and  leave.", "remove whole spans");
+    assert_eq!(
+        styled.words.as_str(),
+        "The  and  leave.",
+        "remove whole spans"
+    );
     assert!(styled.undo());
-    assert_eq!(styled.words, "The **last boat** and ***last boat*** leave.");
+    assert_eq!(
+        styled.words.as_str(),
+        "The **last boat** and ***last boat*** leave."
+    );
     for (source, expected) in [
         ("**MaraMara**", ""),
         ("[Mara](Mara.md)", "[](.md)"),
@@ -998,14 +1003,14 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         type_at(&mut doc, &letter.to_string());
     }
     assert!(doc.undo());
-    assert_eq!(doc.words, first);
+    assert_eq!(doc.words.as_str(), first);
     assert_eq!(doc.model.selection(), Some(Selection::caret(first.len())));
     type_at(&mut doc, "!");
     assert_eq!(doc.steps(), (2, 0));
     assert!(doc.undo());
-    assert_eq!(doc.words, first);
+    assert_eq!(doc.words.as_str(), first);
     assert!(doc.undo());
-    assert_eq!(doc.words, "Old");
+    assert_eq!(doc.words.as_str(), "Old");
     assert_eq!(doc.model.selection(), Some(selected));
 
     // An oversized input commit stays whole through the editor and draft.
@@ -1013,11 +1018,11 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut doc, &run);
     let paste = "雪".repeat(100);
     type_at(&mut doc, &paste);
-    assert_eq!(doc.words, format!("{run}{paste}"));
+    assert_eq!(doc.words.as_str(), format!("{run}{paste}"));
     assert!(doc.undo());
-    assert_eq!(doc.words, run);
+    assert_eq!(doc.words.as_str(), run);
     assert!(doc.redo());
-    assert_eq!(doc.words, format!("{run}{paste}"));
+    assert_eq!(doc.words.as_str(), format!("{run}{paste}"));
 }
 
 /// Widen and settle: the seat grows by one segment at a time (an item by its mark first) and
@@ -1163,13 +1168,16 @@ fn a_task_box_changes_one_byte() {
     let old = "- [ ] Alder\n- [ ] Birch";
     let mut view = NoteModel::new(old);
     let press = view.toggle_task(view.byte(2)).unwrap();
-    let mut versions = history::Versions::new();
-    let before = versions.revision();
-    let mut words = old.to_owned();
-    versions.reset(&mut words, "- [ ] Birch");
-    versions.edit(&mut words, before, press);
-    assert_eq!(words, "- [ ] Birch", "the press ticks no other item");
-    assert_eq!(versions.steps(), (0, 0));
+    let mut words = NoteBody::new(old);
+    let before = words.revision();
+    words.act("- [ ] Birch");
+    words.edit(before, press);
+    assert_eq!(
+        words.as_str(),
+        "- [ ] Birch",
+        "the press ticks no other item"
+    );
+    assert_eq!(words.steps(), (0, 0));
 }
 
 proptest! {
@@ -1233,7 +1241,6 @@ proptest! {
                 }
             }
             prop_assert_eq!(doc.words.as_str(), doc.model.source(), "the view caches the draft");
-            prop_assert!(doc.versions.replays(&doc.words), "the history replays to the words");
             let text = doc.model.source();
             prop_assert!(!text.contains('\r'), "no \\r in the words: {:?}", text);
             if let Some(selection) = doc.model.selection() {

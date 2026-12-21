@@ -27,7 +27,7 @@ use crate::markdown_view::LinkTarget;
 use gpui::{App, Pixels};
 use pulldown_cmark::{Event, Tag};
 use splat_content_ui::note_editor::Managed;
-use splat_content_ui::note_editor::history::Replacement;
+use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -98,7 +98,7 @@ pub(crate) fn accepts_link(
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
 ) -> bool {
-    let Replacement { range, text, .. } = &proposal.edit;
+    let Edit { range, text, .. } = &proposal.edit;
     let mut after = words.to_owned();
     after.replace_range(range.clone(), text);
     let (old, new) = (Read::of(words), Read::of(&after));
@@ -177,7 +177,7 @@ pub(crate) fn accepts_by(
     managed: Option<Managed>,
     tier: Tier,
 ) -> bool {
-    let Replacement {
+    let Edit {
         range,
         text,
         before: selection,

@@ -49,7 +49,13 @@ impl<W> Acts<W> {
         );
     }
 
-    fn push(&mut self, object: String, words: String, undo: Option<String>, run: Option<UndoFn<W>>) {
+    fn push(
+        &mut self,
+        object: String,
+        words: String,
+        undo: Option<String>,
+        run: Option<UndoFn<W>>,
+    ) {
         self.changed(&object);
         self.0.push(Act {
             id: ResultOrder::issue(),

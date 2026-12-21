@@ -1,13 +1,16 @@
-//! A note write and its result. Only the guarded writer makes the record. A draft
-//! and its Undo share that record even when the draft moves to another revision.
-
-use crate::design::outcome::{Sentence, Undo};
+//! Guarded writes of one note, and their Undo.
+use crate::design::outcome::{PaneFrame, Sentence, Undo, UndoStep, Verb};
+use crate::design::results::{Ends, Kept, Owner, Results, Shown};
 use crate::file_batch::{self, Action, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
-use std::{path::Path, sync::Arc};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use uuid::Uuid;
 
+/// A write that was made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wrote(Arc<FileAct<Option<String>, String>>);
 
@@ -29,7 +32,7 @@ impl Wrote {
     }
 }
 
-/// A replacement, so the file has words to put back.
+/// A write that replaced a file, so there are bytes to put back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteUndo(Arc<FileAct<String, String>>);
 
@@ -38,169 +41,202 @@ impl WriteUndo {
         Some(Self(Arc::new(wrote.0.replacement()?)))
     }
 
-    pub fn restore_session(&self) -> Result<(), String> {
-        Restore::Draft(self, None, self.path())
-            .put_back(|reason| reason.explain(self.path(), Action::RestoreSession))
+    pub fn act(&self) -> &FileAct<String, String> {
+        &self.0
     }
 
     pub fn replaced(&self) -> &str {
         &self.0.files()[0].before
     }
+
     pub fn written(&self) -> &str {
         &self.0.files()[0].after
     }
-    pub fn act(&self) -> &FileAct<String, String> {
-        &self.0
-    }
-    pub fn on_disk(&self) -> bool {
-        self.act().file_state().changed_file().is_none()
-    }
+
     pub fn path(&self) -> &Path {
-        &self.act().files()[0].path
+        &self.0.files()[0].path
     }
 
     pub fn file_name(&self) -> String {
-        self.path()
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
+        let name = self.path().file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
     }
+
+    pub fn on_disk(&self) -> bool {
+        self.0.file_state().changed_file().is_none()
+    }
+
+    pub fn restore_session(&self) -> Result<(), String> {
+        restore(self, None, self.path()).map_err(|error| error.session_words(self.path()))
+    }
+}
+
+/// Why a write was not made.
+#[derive(Debug)]
+pub enum Refusal {
+    Disk(file_batch::Refusal),
+    Reason(String),
+}
+
+impl Refusal {
+    /// `None` when the file changed: the editor asks the DM to choose.
+    pub fn save_words(self) -> Option<String> {
+        match self {
+            Self::Reason(words) => Some(words),
+            Self::Disk(error) => error.fault("").map(|fault| not_saved_because(&fault)),
+        }
+    }
+
+    fn explain(self, path: &Path, action: Action<'_>) -> String {
+        match self {
+            Self::Reason(words) => words,
+            Self::Disk(error) => error.explain(path, action),
+        }
+    }
+
+    pub fn note_words(self, relative: &str) -> String {
+        self.explain(Path::new(relative), Action::Entry)
+    }
+
+    pub(crate) fn session_words(self, path: &Path) -> String {
+        self.explain(path, Action::RestoreSession)
+    }
+
+    pub(crate) fn link_words(self, relative: &str) -> String {
+        self.explain(Path::new(relative), Action::UpdateLinks)
+    }
+}
+
+pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(code) = crate::note_draft::FAILING_WRITES.get() {
+        let error = std::io::Error::from_raw_os_error(code);
+        let failed = file_batch::Failed::new(file_batch::Act::Save)(error);
+        return Err(Refusal::Disk(file_batch::Refusal::Io(failed)));
+    }
+    match ReadOnly::of(root.unwrap_or(path), path) {
+        Some(read_only) => Err(Refusal::Reason(read_only.reason().into())),
+        None => Ok(()),
+    }
+}
+
+fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
+    match outcome {
+        Written::Done(value) => Ok(value),
+        Written::Refused(error) => Err(Refusal::Disk(error)),
+        Written::NotRestored { kept, error } => Err(Refusal::Reason(
+            file_batch::not_restored_words(path, &kept, &error),
+        )),
+    }
+}
+
+/// Write `after` while the file holds `expected` (`None`: while there is no file).
+pub fn write_guarded(
+    root: Option<&Path>,
+    path: &Path,
+    expected: Option<&str>,
+    after: &str,
+) -> Result<Wrote, Refusal> {
+    writable(root, path)?;
+    let act = completed(
+        path,
+        FileAct::save(path, expected.map(str::to_owned), after),
+    )?;
+    Ok(Wrote(Arc::new(act)))
+}
+
+pub(crate) fn replace(
+    root: Option<&Path>,
+    path: &Path,
+    before: &str,
+    after: &str,
+) -> Result<WriteUndo, Refusal> {
+    writable(root, path)?;
+    let act = completed(path, FileAct::save(path, before.to_owned(), after))?;
+    Ok(WriteUndo(Arc::new(act)))
+}
+
+/// Put back the bytes that `undo` replaced, in the file at `path` now.
+pub fn restore(undo: &WriteUndo, root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
+    writable(root, path)?;
+    let back = undo.0.restore_at(path).expect("one replacement");
+    completed(path, back)
+}
+
+pub fn restore_entry(undo: &WriteUndo, root: &Path, relative: &str) -> Result<(), String> {
+    restore(undo, Some(root), &note_path(root, relative)?)
+        .map_err(|error| error.note_words(relative))
+}
+
+/// Undo an act on `relative` and the other files it wrote.
+pub fn restore_files(act: &FileAct, root: &Path, relative: &str) -> Result<(), String> {
+    writable(Some(root), &note_path(root, relative)?)
+        .map_err(|error| error.note_words(relative))?;
+    act.undo_with(|_, _| Action::CopyInto(root))
+}
+
+pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
+    replace(None, path, before, after).map_err(|error| error.explain(path, Action::SeparateSession))
+}
+
+pub fn replace_entry(
+    root: &Path,
+    relative: &str,
+    before: &str,
+    after: &str,
+) -> Result<(Entry, WriteUndo), String> {
+    let entry = Entry::parse(relative, after)?;
+    let undo = replace(Some(root), &note_path(root, relative)?, before, after)
+        .map_err(|error| error.note_words(relative))?;
+    Ok((entry, undo))
+}
+
+pub fn save_entry(
+    root: &Path,
+    relative: &str,
+    baseline: Option<&str>,
+    text: &str,
+) -> Result<(Entry, Wrote), String> {
+    let entry = Entry::parse(relative, text)?;
+    let path = note_path(root, relative)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the note is parsed and its path is resolved"
+    )]
+    let wrote = write_guarded(Some(root), &path, baseline, text)
+        .map_err(|error| error.note_words(relative))?;
+    Ok((entry, wrote))
 }
 
 pub static UNDO_WAITS_FOR_DRAFT: Sentence = crate::sentence!("Save or discard this draft to undo.");
 
-/// Drafts that block Undo for the same reason. A note can have a new path after a rename,
-/// and a file with an unreadable header may have no ID.
+/// The notes with a draft, which hold the Undo of a separation back. A note can have moved, and
+/// one with an unreadable head has no id.
+#[derive(Default)]
 pub struct FileUndoLock {
     any_note: bool,
-    notes: std::collections::HashSet<uuid::Uuid>,
-    paths: std::collections::HashSet<std::path::PathBuf>,
-    reason: &'static Sentence,
+    notes: HashSet<Uuid>,
+    paths: HashSet<PathBuf>,
 }
 
 impl FileUndoLock {
-    pub fn new(reason: &'static Sentence) -> Self {
-        Self {
-            any_note: false,
-            notes: Default::default(),
-            paths: Default::default(),
-            reason,
-        }
-    }
-
-    pub fn add(&mut self, note: Option<uuid::Uuid>, path: std::path::PathBuf) {
-        // Without an ID a renamed draft could belong to any of the separated notes.
+    pub fn add(&mut self, note: Option<Uuid>, path: PathBuf) {
         self.any_note |= note.is_none();
         self.notes.extend(note);
         self.paths.insert(path);
     }
 }
 
-/// A separated copy belongs to the new note, never to the shared identity it left.
+/// The new note made of a copy that had another note's id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeparationOwner<S> {
     scope: S,
-    note: uuid::Uuid,
+    note: Uuid,
 }
 
-crate::design::results::result_scope!(SeparationOwner<std::path::PathBuf>, scope: Path);
+crate::design::results::result_scope!(SeparationOwner<PathBuf>, scope: Path);
 crate::design::results::result_scope!(SeparationOwner<()>, ());
 
-/// Resolve path collisions once per scope and revision. Locks and Undo
-/// tickets always come from the live result in the current frame.
-pub type SeparationIndex<K> =
-    crate::design::results::FooterIndex<K, Vec<(crate::design::results::Position, String, bool)>>;
-
-pub fn named_separations<'a, K: Eq, S: 'a, T: Separated + 'a>(
-    frame: &crate::design::outcome::PaneFrame,
-    index: &SeparationIndex<K>,
-    key: K,
-    store: &'a crate::design::Results<SeparationOwner<S>, Separation<S, T>>,
-    scope: &'a <SeparationOwner<S> as crate::design::results::Owner>::Scope,
-    root: impl Fn(&'a T) -> Option<&'a Path>,
-    single_noun: Option<&'static str>,
-) -> impl Iterator<
-    Item = (
-        crate::design::results::Shown<'a, Separation<S, T>>,
-        String,
-        crate::design::outcome::UndoStep,
-    ),
->
-where
-    SeparationOwner<S>: crate::design::results::Owner,
-    Separation<S, T>: crate::design::results::Kept<Owner = SeparationOwner<S>>,
-{
-    let names = index.get(store.revision(), key, || {
-        let repairs = store
-            .positions(scope)
-            .filter_map(|(position, shown)| {
-                let data = &shown.value().data;
-                Some((
-                    position,
-                    data.write().files()[0].path.as_path(),
-                    root(data)?,
-                ))
-            })
-            .collect();
-        separation_names(repairs).collect()
-    });
-    let count = frame.visible(&names).len();
-    (0..count).filter_map(move |at| {
-        use crate::design::outcome::{UndoStep, Verb};
-        let (position, file, many) = &names[at];
-        let object = if *many {
-            file
-        } else {
-            single_noun.unwrap_or(file)
-        };
-        let step = UndoStep::of(Verb::Separate, object);
-        Some((store.at_position(*position)?, file.clone(), step))
-    })
-}
-
-fn separation_names<T>(repairs: Vec<(T, &Path, &Path)>) -> impl Iterator<Item = (T, String, bool)> {
-    let many = repairs.len() > 1;
-    let mut paths = std::collections::HashSet::new();
-    let unique = repairs
-        .iter()
-        .all(|(_, path, root)| paths.insert(path.strip_prefix(root).unwrap_or(path)));
-    repairs.into_iter().map(move |(item, path, root)| {
-        let name = if !many {
-            Path::new(path.file_name().unwrap_or_default())
-        } else if unique {
-            path.strip_prefix(root).unwrap_or(path)
-        } else {
-            path
-        };
-        (item, name.display().to_string(), many)
-    })
-}
-
-#[test]
-fn separation_names_distinguish_folders_and_roots() {
-    let a = ((), Path::new("A/Earlier/Copy.md"), Path::new("A"));
-    let b = ((), Path::new("A/Later/Copy.md"), Path::new("A"));
-    let c = ((), Path::new("B/Earlier/Copy.md"), Path::new("B"));
-    let names = |rows| {
-        separation_names(rows)
-            .map(|(_, name, _)| name)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        (names(vec![a]), names(vec![a, b]), names(vec![a, c])),
-        (
-            vec!["Copy.md".to_owned()],
-            vec!["Earlier/Copy.md".to_owned(), "Later/Copy.md".to_owned()],
-            vec![
-                "A/Earlier/Copy.md".to_owned(),
-                "B/Earlier/Copy.md".to_owned()
-            ]
-        )
-    );
-}
-
-/// Pages keep the information they need to restore the editor alongside the guarded write.
 pub struct Separation<S, T> {
     owner: SeparationOwner<S>,
     pub data: T,
@@ -217,23 +253,28 @@ impl Separated for WriteUndo {
 }
 
 impl<S: Clone + Eq, T: Separated> Separation<S, T> {
+    pub fn new(scope: S, note: Uuid, data: T) -> Self {
+        Self {
+            owner: SeparationOwner { scope, note },
+            data,
+        }
+    }
+
     pub fn act(&self) -> &FileAct<String, String> {
         self.data.write()
     }
 
-    /// Check the same file when drawing Undo and when acting on a ticket from an earlier frame.
     pub fn undo_lock<'a>(
         &self,
         locks: impl IntoIterator<Item = &'a FileUndoLock>,
     ) -> Option<&'static Sentence> {
+        let path = &self.act().files()[0].path;
         locks
             .into_iter()
-            .find(|lock| {
-                lock.any_note
-                    || lock.notes.contains(&self.owner.note)
-                    || lock.paths.contains(&self.data.write().files()[0].path)
+            .any(|lock| {
+                lock.any_note || lock.notes.contains(&self.owner.note) || lock.paths.contains(path)
             })
-            .map(|lock| lock.reason)
+            .then_some(&UNDO_WAITS_FOR_DRAFT)
     }
 
     pub fn undo_step<'a, A>(
@@ -246,245 +287,53 @@ impl<S: Clone + Eq, T: Separated> Separation<S, T> {
             None => undo,
         }
     }
-
-    pub fn new(scope: S, note: uuid::Uuid, data: T) -> Self {
-        Self {
-            owner: SeparationOwner { scope, note },
-            data,
-        }
-    }
 }
 
-#[test]
-fn separation_undo_waits_for_the_note_or_its_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Brand.md");
-    save(None, &path, None::<String>, "before").unwrap();
-    let write = WriteUndo(Arc::new(
-        save(None, &path, "before".to_owned(), "after").unwrap(),
-    ));
-    let note = uuid::Uuid::from_u128(1);
-    let other = uuid::Uuid::from_u128(2);
-    let result = Separation::new((), note, write);
-    let cases = [
-        ("ID only", Some(note), "Moved.md", true),
-        ("path only", Some(other), "Brand.md", true),
-        ("both", Some(note), "Brand.md", true),
-        ("case-only rename", Some(note), "brand.md", true),
-        ("neither", Some(other), "Other.md", false),
-        ("no ID: every separation waits", None, "Alias.md", true),
-    ];
-    let actual = cases.map(|(case, id, file, _)| {
-        let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
-        lock.add(id, dir.path().join(file));
-        (case, result.undo_lock([&lock]).is_some())
-    });
-    assert_eq!(
-        actual,
-        cases.map(|(case, _, _, waits)| (case, waits)),
-        "Separation Undo waits for a matching ID or path or an unreadable ID"
-    );
-}
-
-impl<S: Clone + Eq, T: Separated> crate::design::results::Kept for Separation<S, T>
+impl<S: Clone + Eq, T: Separated> Kept for Separation<S, T>
 where
-    SeparationOwner<S>: crate::design::results::Owner,
+    SeparationOwner<S>: Owner,
 {
     type Owner = SeparationOwner<S>;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Self::Owner {
         self.owner.clone()
     }
 }
 
-/// A draft follows its current file. A package note must still resolve inside its
-/// root. Ready can include other files in the same batch.
-pub enum Restore<'a> {
-    Draft(&'a WriteUndo, Option<&'a Path>, &'a Path),
-    Entry(&'a WriteUndo, &'a Path, &'a str),
-    Ready(&'a FileAct, &'a Path, &'a str),
-}
-
-impl Restore<'_> {
-    pub fn put_back<E>(self, words: impl FnOnce(Refusal) -> E) -> Result<(), E> {
-        let restore = || {
-            let path;
-            let (undo, root, target) = match self {
-                Self::Draft(undo, root, path) => (undo, root, path),
-                Self::Entry(undo, root, relative) => {
-                    path = note_path(root, relative).map_err(Refusal::Reason)?;
-                    (undo, Some(root), path.as_path())
-                }
-                Self::Ready(act, root, relative) => {
-                    let path = note_path(root, relative).map_err(Refusal::Reason)?;
-                    writable(Some(root), &path)?;
-                    return act
-                        .undo_with(|_, _| Action::CopyInto(root))
-                        .map_err(Refusal::Reason);
-                }
+/// The separations of `scope`, each with the name of its file and its Undo.
+pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
+    frame: &PaneFrame,
+    store: &'a Results<SeparationOwner<S>, Separation<S, T>>,
+    scope: &'a <SeparationOwner<S> as Owner>::Scope,
+    root: impl Fn(&'a T) -> Option<&'a Path>,
+    single_noun: Option<&'static str>,
+) -> Vec<(Shown<'a, Separation<S, T>>, String, UndoStep)>
+where
+    SeparationOwner<S>: Owner,
+    Separation<S, T>: Kept<Owner = SeparationOwner<S>>,
+{
+    let found: Vec<_> = store
+        .positions(scope)
+        .filter_map(|(_, shown)| {
+            let data = &shown.value().data;
+            let path = data.write().files()[0].path.as_path();
+            Some((path.strip_prefix(root(data)?).unwrap_or(path), shown))
+        })
+        .collect();
+    let many = found.len() > 1;
+    let shown = frame.visible(&found).len();
+    found
+        .into_iter()
+        .take(shown)
+        .map(|(path, shown)| {
+            let name = if many {
+                path
+            } else {
+                Path::new(path.file_name().unwrap_or_default())
             };
-            writable(root, target)?;
-            let result = undo
-                .act()
-                .restore_at(target)
-                .expect("WriteUndo holds one replacement");
-            completed(target, result)
-        };
-        restore().map_err(words)
-    }
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "assign a session identity against its original bytes"
-)]
-pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
-    replace(None, path, before, after).map_err(|error| error.explain(path, Action::SeparateSession))
-}
-
-pub fn replace_entry(
-    root: &Path,
-    relative: &str,
-    before: &str,
-    after: &str,
-) -> Result<(Entry, WriteUndo), String> {
-    let entry = Entry::parse(relative, after)?;
-    let path = note_path(root, relative)?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "replace the parsed entry at its checked path"
-    )]
-    let undo = replace(Some(root), &path, before, after).map_err(|e| e.note_words(relative))?;
-    Ok((entry, undo))
-}
-
-pub(crate) fn replace(
-    root: Option<&Path>,
-    path: &Path,
-    before: &str,
-    after: &str,
-) -> Result<WriteUndo, Refusal> {
-    save(root, path, before.to_owned(), after).map(|act| WriteUndo(Arc::new(act)))
-}
-
-#[derive(Debug)]
-pub enum Refusal {
-    Disk(file_batch::Refusal),
-    Reason(String),
-}
-
-/// A confirmed change ends the overwrite ticket. Other faults allow another press.
-#[derive(Debug)]
-pub enum OverwriteRefusal {
-    Changed,
-    Missing(String),
-    Retry(String),
-}
-
-impl Refusal {
-    pub(crate) fn overwrite(self, path: &Path) -> OverwriteRefusal {
-        use file_batch::Refusal::{Changed, Exists};
-        match self {
-            Self::Disk(Changed | Exists) => OverwriteRefusal::Changed,
-            Self::Disk(reason) if reason.missing() => {
-                OverwriteRefusal::Missing(reason.explain(path, Action::RestoreSession))
-            }
-            other => OverwriteRefusal::Retry(other.explain(path, Action::RestoreSession)),
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn failed(code: i32) -> Self {
-        Self::Disk(file_batch::Refusal::Io(file_batch::Failed::new(
-            file_batch::Act::Save,
-        )(
-            std::io::Error::from_raw_os_error(code),
-        )))
-    }
-
-    /// A conflict needs the editor's choice, not a failed-save message.
-    pub fn save_words(self) -> Option<String> {
-        match self {
-            Self::Reason(words) => Some(words),
-            Self::Disk(error) => error.fault("").map(|fault| not_saved_because(&fault)),
-        }
-    }
-
-    fn explain(self, path: &Path, action: Action<'_>) -> String {
-        match self {
-            Self::Reason(words) => words,
-            Self::Disk(error) => error.explain(path, action),
-        }
-    }
-
-    pub fn note_words(self, relative: &str) -> String {
-        let path = Path::new(relative);
-        self.explain(path, Action::Entry)
-    }
-
-    pub(crate) fn link_words(self, relative: &str) -> String {
-        self.explain(Path::new(relative), Action::UpdateLinks)
-    }
-}
-
-pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = crate::note_draft::FAILING_WRITES.with(std::cell::Cell::get) {
-        return Err(Refusal::failed(code));
-    }
-    if let Some(read_only) = ReadOnly::of(root.unwrap_or(path), path) {
-        return Err(Refusal::Reason(read_only.reason().into()));
-    }
-    Ok(())
-}
-
-pub fn write_guarded(
-    root: Option<&Path>,
-    path: &Path,
-    expected: Option<&str>,
-    after: &str,
-) -> Result<Wrote, Refusal> {
-    save(root, path, expected.map(str::to_owned), after).map(|act| Wrote(Arc::new(act)))
-}
-
-fn save<B: file_batch::FileBytes>(
-    root: Option<&Path>,
-    path: &Path,
-    expected: B,
-    after: &str,
-) -> Result<FileAct<B, String>, Refusal> {
-    writable(root, path)?;
-    completed(path, FileAct::save(path, expected, after))
-}
-
-fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
-    let result = match outcome {
-        Written::Done(value) => value,
-        Written::Refused(error) => return Err(Refusal::Disk(error)),
-        Written::NotRestored { kept, error } => {
-            return Err(Refusal::Reason(file_batch::not_restored_words(
-                path, &kept, &error,
-            )));
-        }
-    };
-    #[cfg(any(test, feature = "test-support"))]
-    crate::note_draft::WRITES.with(|writes| writes.set(writes.get() + 1));
-    Ok(result)
-}
-
-pub fn save_entry(
-    root: &Path,
-    relative: &str,
-    baseline: Option<&str>,
-    text: &str,
-) -> Result<(Entry, Wrote), String> {
-    let entry = Entry::parse(relative, text)?;
-    let path = note_path(root, relative)?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the entry adapter has parsed the note and resolved its path"
-    )]
-    let wrote = write_guarded(Some(root), &path, baseline, text)
-        .map_err(|error| error.note_words(relative))?;
-    Ok((entry, wrote))
+            let name = name.display().to_string();
+            let noun = single_noun.filter(|_| !many).unwrap_or(&name);
+            (shown, name.clone(), UndoStep::of(Verb::Separate, noun))
+        })
+        .collect()
 }

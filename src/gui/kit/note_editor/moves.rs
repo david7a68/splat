@@ -2695,7 +2695,7 @@ impl NoteState {
             return Replaced::Changed;
         };
         let (count, after) = replaced.made.map_or((0, None), |(edit, count)| {
-            let after = edit.after().map(|selection| selection.head.get());
+            let after = Some(edit.after.head.get());
             self.note.edited(edit);
             (count, after)
         });

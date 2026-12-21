@@ -31,8 +31,8 @@ use splat_campaign::file_batch::owned::{self, Owned};
 #[cfg(test)]
 use splat_content::recovery::key as draft_key;
 use splat_content::recovery::{Checkpoint, Kind as DraftKind};
-use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
-use splat_content_ui::note_draft::{BackupRevision, ReadError};
+use splat_content_ui::file_act::FileUndoLock;
+use splat_content_ui::note_draft::{ActUndo, BackupRevision, Refused};
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -1033,7 +1033,7 @@ struct LinkWrite {
     root: Option<PathBuf>,
     owner: Option<Uuid>,
     /// The words the update took and left in this note (its Undo's record).
-    act: super::note_body::ActUndo,
+    act: ActUndo,
     /// The bytes before the update and the bytes it wrote (`Draft::write_act`): Undo puts back
     /// exactly the bytes from before.
     saved: super::WriteUndo,
@@ -1140,7 +1140,7 @@ struct TimelineLinks {
 /// Words typed elsewhere (the run's Amount) that wait for one draft: made only while that draft
 /// is shown, with its session and load, and taken only by it (`take_waiting_words`).
 struct WaitingWords {
-    owner: (Uuid, splat_content_ui::note_editor::history::LoadId),
+    owner: (Uuid, splat_content_ui::note_editor::history::BodyRevision),
     words: String,
 }
 
@@ -1249,7 +1249,6 @@ pub struct Sessions {
     note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
     /// `<file> is now a separate session.` and its Undo.
-    separation_names: splat_content_ui::file_act::SeparationIndex<PathBuf>,
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
     pub party_bar: Option<bool>,
@@ -3995,11 +3994,9 @@ impl Sessions {
             };
             let why = match current {
                 // Another session's file at the path: its draft is not made.
-                Err(ReadError::Properties | ReadError::Inaccessible(_)) => {
-                    Some(check(Cause::Unreadable(File::SessionNote)))
-                }
-                Err(ReadError::Other) => Some(check(Cause::Replaced(File::SessionNote))),
-                Err(ReadError::Missing(_)) => Some(check(Cause::Gone(File::SessionNote))),
+                Err(Refused::Unreadable(_)) => Some(check(Cause::Unreadable(File::SessionNote))),
+                Err(Refused::OtherNote) => Some(check(Cause::Replaced(File::SessionNote))),
+                Err(_) => Some(check(Cause::Gone(File::SessionNote))),
                 Ok(draft) if draft.needs_attention() => by_state(&draft),
                 Ok(draft)
                     if draft
@@ -4011,7 +4008,7 @@ impl Sessions {
                 }
                 Ok(draft)
                     if draft.file_text() != Some(write.saved.written())
-                        || !draft.body.same_words(write.act.after()) =>
+                        || !draft.left_by(&write.act) =>
                 {
                     let within = write.within();
                     Some((
@@ -4020,15 +4017,9 @@ impl Sessions {
                     ))
                 }
                 Ok(mut current) => {
-                    // The update's Undo: an act's write too, which ends the text history. It
-                    // puts back the exact bytes, only while the file holds the bytes it wrote.
-                    // Keep the reverted words in a conflicted draft if the file changed.
-                    if current.undo_saved_act(&write.saved, &write.act).is_err()
-                        && current.body.undo_act(&write.act)
-                    {
-                        current.edited();
-                        current.save();
-                    }
+                    // The words stay in the draft if the file changed a moment ago.
+                    let _undone = current.undo_act(&write.act);
+                    current.save();
                     // A save that did not finish says why in the draft's state.
                     let why = current.unsaved().then(|| {
                         by_state(&current)
@@ -4436,9 +4427,7 @@ impl Sessions {
             if !path.starts_with(folder) || self.has_unsaved_words() {
                 return;
             }
-            let Ok(file) = FileDraft::recover(&path, super::SessionNote, Some(id), backup) else {
-                return;
-            };
+            let file = FileDraft::recover(&path, super::SessionNote, Some(id), backup);
             self.select(Some(id));
             let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
             if draft.needs_attention() {
@@ -4471,9 +4460,7 @@ impl Sessions {
             {
                 return;
             }
-            let Ok(file) = FileDraft::recover(&path, super::SessionNote, None, backup) else {
-                return;
-            };
+            let file = FileDraft::recover(&path, super::SessionNote, None, backup);
             self.template = Some(name);
             self.template_draft = Some(Draft::from_core(file));
         }
@@ -5183,7 +5170,6 @@ impl Sessions {
         let Some(results) = self.overwrites.get_mut(&draft.path) else {
             return;
         };
-        use splat_content_ui::file_act::OverwriteRefusal;
         let error = match results
             .undo(&ticket, &draft.path)
             .apply(|result| draft.undo_overwrite(&result.write))
@@ -5192,15 +5178,7 @@ impl Sessions {
                 self.overwrites.remove(&draft.path);
                 None
             }
-            Err(ByTicket::Failed(OverwriteRefusal::Retry(error))) => Some(error),
-            Err(ByTicket::Failed(OverwriteRefusal::Changed)) => {
-                self.overwrites.remove(&draft.path);
-                Some(super::NOTE_CHANGED.to_owned())
-            }
-            Err(ByTicket::Failed(OverwriteRefusal::Missing(error))) => {
-                self.overwrites.remove(&draft.path);
-                Some(error)
-            }
+            Err(ByTicket::Failed(error)) => Some(error),
             Err(ByTicket::Gone) => return,
         };
         if template {
@@ -5530,7 +5508,7 @@ impl Sessions {
     /// The draft shown now: its session and the load its words come from.
     pub(super) fn draft_owner(
         &self,
-    ) -> Option<(Uuid, splat_content_ui::note_editor::history::LoadId)> {
+    ) -> Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)> {
         Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
     }
 
@@ -6158,7 +6136,7 @@ impl Sessions {
     }
 
     fn separation_lock(&self) -> (FileUndoLock, Arc<FileUndoLock>) {
-        let mut open = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+        let mut open = FileUndoLock::default();
         if let Some(draft) = &self.draft
             && (draft.unsaved() || self.draft_held())
         {
@@ -6173,7 +6151,7 @@ impl Sessions {
             open.add(Some(note.id), note.path.clone());
         }
         let parked = self.parked_details.get_or_init(|| {
-            let mut lock = FileUndoLock::new(&UNDO_WAITS_FOR_DRAFT);
+            let mut lock = FileUndoLock::default();
             for note in self
                 .other_forms
                 .iter()
@@ -6200,8 +6178,6 @@ impl Sessions {
         let (open, parked) = self.separation_lock();
         for (shown, filename, step) in splat_content_ui::file_act::named_separations(
             frame,
-            &self.separation_names,
-            page.root.clone(),
             &self.separate,
             &page.root,
             |_| Some(&page.root),
@@ -9601,7 +9577,7 @@ mod tests {
             &Uuid::new_v4().to_string(),
         );
         fs::write(&draft.path, other).unwrap();
-        drop(draft.meet_file());
+        draft.meet_file();
         sessions.recover(&mut drafts);
         assert_eq!(counts(&drafts), [3, 2], "only the displaced baseline");
     }
@@ -10138,24 +10114,21 @@ mod tests {
         sessions.set_folder_text("Empty");
         // A template can fail its first save at the folder change itself.
         sessions.select_template("One");
-        use splat_content_ui::note_editor::history::{Edit, Exact, selection_in};
+        use splat_content_ui::note_editor::history::{Edit, selection_in};
         let (path, now, ..) = sessions.gv_template().unwrap().file.unwrap();
         let range = 0..now.words.len();
-        let edit = Edit::Exact(Exact::Replace {
-            before: selection_in(&now.words, range.clone(), false),
-            range,
-            text: "The party reached the river.".to_owned(),
-        });
+        let at = selection_in(&now.words, range.clone(), false);
+        let edit = Edit::alone(range, "The party reached the river.".to_owned(), at, at);
         sessions
             .gv_template_edit(&path, now.revision, edit)
             .unwrap();
-        sessions.template_draft.as_mut().unwrap().failing_write = Some(28);
+        super::super::FAILING_WRITES.set(Some(28));
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert!(
             sessions.folder.as_ref() == Some(&moved_a2) && sessions.busy_with_edit(),
             "a failed template must stay with its folder"
         );
-        sessions.template_draft.as_mut().unwrap().failing_write = None;
+        super::super::FAILING_WRITES.set(None);
         sessions.flush();
         assert_eq!(
             fs::read_to_string(moved_a2.join(super::super::TEMPLATES).join("One.md")).unwrap(),

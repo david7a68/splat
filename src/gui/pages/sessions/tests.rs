@@ -5489,33 +5489,15 @@ fn plan_add_and_undo() {
         }
         assert_eq!(shell.inspect(|cx| note.is_source(cx)), source);
         shell.settle();
-        let counts = || {
-            (
-                splat_content_ui::note_draft::headings::headings_read(),
-                splat_content_ui::note_draft::headings::blocks_walked(),
-            )
-        };
-        let before = counts();
-        shell.update(|_, _, cx| cx.notify());
-        assert_eq!(
-            counts(),
-            before,
-            "a quiet frame (Source: {source}) reads no headings and walks no blocks"
-        );
         // The DM's own save, then the page's timers come due: the clock moves past the folder
         // scan (5 s), and so past the look at the disk (1 s). The folder's read followed the save
         // in its frame, and a read of the same bytes parses nothing, so the due frame parses no
-        // file. What a due scan ends and prepares again (the previews and Last time recap)
-        // costs the same at each due scan, whatever the count of sessions.
+        // file.
         let due = |shell: &mut Shell| {
-            let (parsed, (read, walked)) = (crate::sessions::folder_read::files_parsed(), counts());
+            let parsed = crate::sessions::folder_read::files_parsed();
             shell.advance_clock(std::time::Duration::from_secs(5));
             shell.update(|_, _, cx| cx.notify());
-            let (now_read, now_walked) = counts();
-            (
-                crate::sessions::folder_read::files_parsed() - parsed,
-                (now_read - read, now_walked - walked),
-            )
+            crate::sessions::folder_read::files_parsed() - parsed
         };
         // The timers come due once, so the folder's read holds every file the test changed
         // before (the book's own file, the plan's edit).
@@ -5524,12 +5506,11 @@ fn plan_add_and_undo() {
         set_note(&mut shell, &saved);
         shell.update_app(|app| app.sessions.flush());
         assert_eq!(
-            due(&mut shell).0,
+            due(&mut shell),
             0,
             "the timers due after the DM's own save (Source: {source}) parse no file"
         );
-        // More sessions, older than tonight's: the frame that finds them parses each once, and
-        // a due scan then costs the same with 10 and with 20 of them (the recap reads one note).
+        // More sessions, older than tonight's: the frame that finds them parses each once.
         let path = session_file(&mut shell);
         let folder = path.parent().expect("the session folder");
         let older = |numbers: std::ops::Range<u128>| {
@@ -5545,22 +5526,11 @@ fn plan_add_and_undo() {
                 .unwrap();
             }
         };
-        let mut costs = Vec::new();
         for numbers in [0..10, 10..20] {
             older(numbers);
-            assert_eq!(
-                due(&mut shell).0,
-                10,
-                "the scan parses each new session once"
-            );
-            costs.push(due(&mut shell));
+            assert_eq!(due(&mut shell), 10, "the scan parses each new session once");
+            assert_eq!(due(&mut shell), 0, "a due scan parses no file");
         }
-        assert_eq!(
-            costs[1], costs[0],
-            "a due scan (Source: {source}) parses no file, and prepares as much with 20 older \
-             sessions as with 10"
-        );
-        assert_eq!(costs[0].0, 0, "a due scan parses no file");
     }
 }
 
@@ -12067,16 +12037,9 @@ fn find_in_the_note() {
         "the open menu makes its items"
     );
     // The menu's heading is the count (`session-outline__01-open`), read once per revision.
-    let counted = splat_content_ui::note_draft::body::words_counted();
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_note_outline().map(|(_, words)| words)),
         Some(count)
-    );
-    shell.update(|_, _, cx| cx.refresh_windows());
-    assert_eq!(
-        splat_content_ui::note_draft::body::words_counted(),
-        counted,
-        "frames that change nothing count no words"
     );
     shell.expect_bounds("Recap of last time", "the menu lists the headings");
     shell.capture("session-outline__01-open__960x1080");

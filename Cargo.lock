@@ -6831,6 +6831,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
+ "similar",
  "spellbook",
  "splat-campaign",
  "splat-character",
@@ -6861,7 +6862,6 @@ dependencies = [
  "splat-design",
  "syn 2.0.119",
  "tempfile",
- "unicode-segmentation",
  "url",
  "uuid",
 ]

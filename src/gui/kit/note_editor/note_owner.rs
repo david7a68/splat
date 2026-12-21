@@ -366,9 +366,7 @@ impl Note {
         let Taken::Edited(mut edit) = taken else {
             return None;
         };
-        if let Edit::Replace { joining, .. } = &mut edit {
-            *joining = Joining::Alone;
-        }
+        edit.joining = Joining::Alone;
         Some(edit)
     }
 

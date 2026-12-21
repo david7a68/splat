@@ -135,10 +135,13 @@ impl RenderOnce for SaveBar {
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));
         }
-        let discard = self.discard.zip(self.on_discard).map(|(label, on_discard)| {
-            Button::quiet(part("discard"), label)
-                .on_click(move |event, window, cx| on_discard(event, window, cx))
-        });
+        let discard = self
+            .discard
+            .zip(self.on_discard)
+            .map(|(label, on_discard)| {
+                Button::quiet(part("discard"), label)
+                    .on_click(move |event, window, cx| on_discard(event, window, cx))
+            });
         super::v_flex()
             .child(
                 super::h_flex()

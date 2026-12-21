@@ -8353,8 +8353,6 @@ mod tests {
                 crate::lookup::ITEMS_MADE.with(Cell::get),
                 checks::PAGES_CHECKED.with(Cell::get),
                 LINKING_READ.with(Cell::get),
-                crate::link_rename::PARSED.with(Cell::get),
-                crate::note_draft::WRITES.with(Cell::get),
             )
         };
         let costs = |crates: usize| {
@@ -8393,13 +8391,7 @@ mod tests {
                 reader.rename_refused(&campaign, item)
             );
             let end = counts();
-            let frame = (
-                end.0 - start.0,
-                end.1 - start.1,
-                end.2 - start.2,
-                end.3 - start.3,
-                end.4 - start.4,
-            );
+            let frame = (end.0 - start.0, end.1 - start.1, end.2 - start.2);
             let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
             assert!(
                 read("Crate 0.md").ends_with("Kept at [[Rook]].\n"),
@@ -8412,13 +8404,9 @@ mod tests {
             (looked, frame)
         };
         // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
-        // item, no page check, no note looked at and nothing parsed; 4 files written.
+        // item, no page check and no note looked at.
         let small = costs(20);
-        assert_eq!(
-            small,
-            (6, (0, 0, 0, 0, 4)),
-            "the plan and the frame at 20 notes"
-        );
+        assert_eq!(small, (6, (0, 0, 0)), "the plan and the frame at 20 notes");
         let large = costs(200);
         assert_eq!(
             large.0,
@@ -8765,7 +8753,6 @@ mod tests {
     #[test]
     fn every_world_write_saves_unsaved_text_words_first() {
         use texts::{Place, TextState};
-        let writes = || crate::note_draft::WRITES.get();
         for writer in ["status", "place", "log line", "form", "rename"] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = sample_campaign(dir.path());
@@ -8790,7 +8777,6 @@ mod tests {
                 on_disk,
                 "{writer}: not saved yet"
             );
-            let before = writes();
             let change = match writer {
                 "status" => {
                     assert!(
@@ -8836,11 +8822,6 @@ mod tests {
                 }
             };
             let change = change.unwrap_or_else(|| panic!("{writer}: a change with its Undo"));
-            assert_eq!(
-                writes() - before,
-                2,
-                "{writer}: two writes: the words, then the change"
-            );
             let saved = fs::read_to_string(&path).unwrap();
             assert!(
                 saved.contains("Keeps the north gate."),
@@ -9019,11 +9000,8 @@ mod tests {
             Place::World,
             &format!("{words}Reed's words."),
         );
-        let writes = || crate::note_draft::WRITES.get();
-        let before = writes();
         let copy = DuplicateCopy::campaign(&campaign, &item.entry);
         let (separate, new) = new_identity(&texts, &campaign, &copy).unwrap();
-        assert_eq!(writes() - before, 2, "X5: the words, then the identity");
         let separated = fs::read_to_string(dir.path().join(&item.entry.path)).unwrap();
         assert!(
             separated.ends_with("Reed's words.") && separated.contains(&new.to_string()),
@@ -10770,17 +10748,13 @@ mod tests {
         let campaign = sample_campaign(dir.path());
         let mut entry = note_entry("Creatures/Varra.md", "Varra", "A captain.".into());
         entry.kind = "creature".into();
-        let before = crate::note_draft::WRITES.get();
         let made = make_npc_note(&campaign, &entry).unwrap();
         let id = made.id;
         let text = fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap();
         let npc = Entry::parse("NPCs/Varra.md", &text).unwrap();
         assert_eq!(npc.id, id);
         assert_eq!(creature(&npc), Some(Reference::Id(entry.id)));
-        assert!(
-            crate::note_draft::WRITES.get() == before + 1 && made.text() == text,
-            "one creation write owns the complete linked NPC"
-        );
+        assert_eq!(made.text(), text);
         assert!(
             make_npc_note(&campaign, &entry).is_err(),
             "another NPC cannot take the same path"

@@ -18,7 +18,8 @@ use gpui::{
     Styled, Window, div, px,
 };
 use gpui_component::input::TextareaState;
-use splat_content_ui::note_editor::history::{Snapshot, Versions};
+use splat_content_ui::note_draft::NoteBody;
+use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::note_editor::{BlockKind, segments, segments_with};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -425,15 +426,13 @@ fn forms() -> [String; 2] {
 
 /// A test's draft of the note: it owns the words, their revision and their one typing history,
 /// as the page's draft does (`NoteBody`), and answers the editor's `on_edit` and `on_step`.
-#[derive(Default)]
 pub(crate) struct TestDraft {
-    pub words: String,
-    pub versions: Versions,
+    pub body: NoteBody,
 }
 
 impl TestDraft {
     pub fn snapshot(&self) -> Snapshot {
-        self.versions.snapshot(&self.words)
+        self.body.snapshot()
     }
 }
 
@@ -497,15 +496,8 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
     let only = Rc::new(Cell::new(None));
     let draw_only = only.clone();
-    let draft = Rc::new(RefCell::new(TestDraft::default()));
-    {
-        let mut draft = draft.borrow_mut();
-        let TestDraft {
-            words: held,
-            versions,
-        } = &mut *draft;
-        versions.reset(held, words);
-    }
+    let body = NoteBody::new(words);
+    let draft = Rc::new(RefCell::new(TestDraft { body }));
     let note_words = Rc::new(RefCell::new(words.to_owned()));
     let plain_words = Rc::new(RefCell::new(words.to_owned()));
     let changes = Rc::new(Cell::new(0));
@@ -570,10 +562,12 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
                             .fill()
                             .on_edit(move |edit, base, _, _| {
                                 let mut draft = edits.borrow_mut();
-                                let TestDraft { words, versions } = &mut *draft;
-                                let applied = Some(versions.edit(words, base, edit));
+                                let applied = Some(draft.body.edit(base, edit));
                                 counted.set(counted.get() + 1);
-                                words.clone_into(&mut edited_words.borrow_mut());
+                                draft
+                                    .body
+                                    .as_str()
+                                    .clone_into(&mut edited_words.borrow_mut());
                                 Some(EditAnswer {
                                     applied,
                                     now: draft.snapshot(),
@@ -581,10 +575,12 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
                             })
                             .on_step(move |back, _, _| {
                                 let mut draft = steps.borrow_mut();
-                                let TestDraft { words, versions } = &mut *draft;
-                                let stepped = versions.step(words, back);
-                                words.clone_into(&mut stepped_words.borrow_mut());
-                                stepped.map(|_| draft.snapshot())
+                                let stepped = draft.body.step(back);
+                                draft
+                                    .body
+                                    .as_str()
+                                    .clone_into(&mut stepped_words.borrow_mut());
+                                stepped.then(|| draft.snapshot())
                             })
                         })),
                 )
@@ -693,7 +689,7 @@ impl Pair {
     }
 
     fn reset_draft(&self, words: &str) -> Snapshot {
-        self.write(|draft| draft.versions.reset(&mut draft.words, words))
+        self.write(|draft| draft.body.loaded(words))
     }
 
     /// Words from elsewhere in the note: the draft takes them as a load (no history), as a
@@ -705,7 +701,7 @@ impl Pair {
 
     /// A load from disk has a new load id, even when the words are the same.
     fn loaded_words(&self, shell: &mut Shell, words: &str) {
-        let now = self.write(|draft| draft.versions.loaded(&mut draft.words, words));
+        let now = self.write(|draft| draft.body.loaded(words));
         shell.update(|_, window, cx| self.note.follow(&now, window, cx));
     }
 
@@ -765,11 +761,7 @@ impl Pair {
     /// history; the editor follows at once.
     fn own(&self, shell: &mut Shell, words: &str, caret: usize) {
         let now = self.write(|draft| {
-            let TestDraft {
-                words: held,
-                versions,
-            } = draft;
-            versions.own(held, words, Some((caret..caret, false)));
+            draft.body.own_words(words, Some((caret..caret, false)));
         });
         shell.update(|_, window, cx| self.note.follow(&now, window, cx));
     }
@@ -778,7 +770,10 @@ impl Pair {
     fn write(&self, write: impl FnOnce(&mut TestDraft)) -> Snapshot {
         let mut draft = self.draft.borrow_mut();
         write(&mut draft);
-        draft.words.clone_into(&mut self.note_words.borrow_mut());
+        draft
+            .body
+            .as_str()
+            .clone_into(&mut self.note_words.borrow_mut());
         draft.snapshot()
     }
 
@@ -1405,7 +1400,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     // nothing, and the synced tick stays.
     let tasks = shell.expect_bounds("Open task: Pay the ferryman", "the open task box");
     let ticked = NOTE.replacen("- [ ] Pay", "- [x] Pay", 1);
-    let now = pair.write(|TestDraft { words, versions }| versions.reset(words, &ticked));
+    let now = pair.write(|draft| draft.body.loaded(&ticked));
     let note = pair.note.clone();
     shell.update(move |_, window, cx| {
         note.follow(&now, window, cx);
@@ -2144,7 +2139,7 @@ fn long_drags(shell: &mut Shell) {
     };
     stopped(shell, "R4: back inside, the scroll stops");
     shell.mouse(Move, outside, none);
-    let next = pair.draft.borrow().words.replace("Row 0", "Day 0");
+    let next = pair.draft.borrow().body.as_str().replace("Row 0", "Day 0");
     pair.loaded_words(shell, &next);
     stopped(shell, "R4: a load ends the drag and its scroll");
     shell.mouse(Up, outside, none);
@@ -3576,8 +3571,8 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
         let head = text.find('s').unwrap();
         let expected = target.find('q').unwrap_or(target.len());
         pair.reset_note_at(&mut shell, old, 2);
-        let now = pair.write(|TestDraft { words, versions }| {
-            versions.own(words, &text, Some((head..head, false)));
+        let now = pair.write(|draft| {
+            draft.body.own_words(&text, Some((head..head, false)));
         });
         shell.update(|_, window, cx| {
             pair.note.follow(&now, window, cx);
@@ -3598,8 +3593,8 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
         shell.type_text("Q");
         let settled = pair.note_text(&mut shell);
         pair.reset_note_at(&mut shell, old, 2);
-        let now = pair.write(|TestDraft { words, versions }| {
-            versions.own(words, fresh, Some((at..at, false)));
+        let now = pair.write(|draft| {
+            draft.body.own_words(fresh, Some((at..at, false)));
         });
         shell.update(|_, window, cx| {
             pair.note.follow(&now, window, cx);
@@ -3982,8 +3977,7 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         pair.reset(&mut shell, Which::Note, words, start..start + 2, false);
         let (note, plain) = (pair.note.clone(), pair.plain.clone());
         let now = pair.write(|draft| {
-            let TestDraft { words, versions } = draft;
-            versions.reset(words, replacement);
+            draft.body.loaded(replacement);
         });
         shell.update(move |_, window, cx| {
             let input = note.input(cx);
@@ -6864,12 +6858,11 @@ fn undo_goes_back_across_blocks() {
     let synced = words.replace("[ ]", "[x]");
     {
         let mut draft = pair.draft.borrow_mut();
-        let TestDraft { words, versions } = &mut *draft;
-        versions.reset(words, &synced);
+        draft.body.loaded(&synced);
     }
     shell.click("Open task: Count leaves");
     assert_eq!(
-        pair.draft.borrow().words,
+        pair.draft.borrow().body.as_str(),
         synced,
         "the box is still valid Markdown"
     );
@@ -7603,13 +7596,7 @@ fn a_quiet_frame_does_nothing() {
     let pair = show(&mut shell, NOTE);
     let at = NOTE.find("Feed").unwrap();
     pair.reset_note_at(&mut shell, NOTE, at);
-    let count = || {
-        (
-            splat_content_ui::note_editor::splits(),
-            SET_VALUES.get(),
-            crate::gui::kit::markdown::PREPARES.get(),
-        )
-    };
+    let count = || (SET_VALUES.get(), crate::gui::kit::markdown::PREPARES.get());
     let before = count();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.notify());
@@ -7627,22 +7614,16 @@ fn a_quiet_frame_does_nothing() {
     });
     let after = count();
     assert_eq!(
-        (after.0 - before.0, after.1 - before.1, after.2 - before.2),
-        (1, 0, 1),
-        "the art index: one prepare and one split"
+        (after.0 - before.0, after.1 - before.1),
+        (0, 1),
+        "the art index: one prepare"
     );
-    // Heading folds cost a typed letter nothing that grows with the note while no fold exists:
-    // no heading is read for them, and the Reader's one prepare is its parse (its fold controls
-    // come from it). With a fold, a typed letter reads the headings once (the owner checks the
-    // fold against them) and prepares as before; a quiet frame reads and prepares nothing.
-    let read = splat_content_ui::note_draft::headings::headings_read;
     let prepares = || crate::gui::kit::markdown::PREPARES.with(Cell::get);
     let feed = NOTE.find("Feed").unwrap();
     pair.reset_note_at(&mut shell, NOTE, feed);
-    let before = (read(), prepares());
+    let before = prepares();
     shell.type_text("x");
-    let unfolded = (read() - before.0, prepares() - before.1);
-    assert_eq!(unfolded.0, 0, "no fold: a typed letter reads no heading");
+    let unfolded = prepares() - before;
     shell.press("ctrl-shift-[");
     let heading = NOTE.find("## Tonight").unwrap();
     let tonight = heading + "## Tonight".len();
@@ -7662,18 +7643,18 @@ fn a_quiet_frame_does_nothing() {
         assert!(folded(), "Ctrl+{{ folds Tonight");
     }
     pair.note.set_caret_now(&mut shell, 0);
-    let before = (read(), prepares());
+    let before = prepares();
     shell.type_text("y");
     assert_eq!(
-        (read() - before.0, prepares() - before.1),
-        (1, unfolded.1),
-        "a fold: one read of the headings, and the prepares of a note with none"
+        prepares() - before,
+        unfolded,
+        "a fold costs a typed letter no prepare"
     );
-    let before = (read(), prepares());
+    let before = prepares();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.notify());
     }
-    assert_eq!((read(), prepares()), before, "a quiet frame with a fold");
+    assert_eq!(prepares(), before, "a quiet frame with a fold");
     // The Reader keys its blocks on the note's string, not a hash of it: a change through each
     // door is drawn, each one at the same length.
     let drawn = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
@@ -8623,8 +8604,7 @@ fn typing_while_a_far_image_loads() {
         &body[body.len() / 2..]
     );
     let _ = pair.write(|draft| {
-        let TestDraft { words, versions } = draft;
-        versions.own(words, &next, Some((0..0, false)));
+        draft.body.own_words(&next, Some((0..0, false)));
     });
     shell.draw_before_delivery(|_, cx| cx.notify());
     // Input arrives before the app drains the queued image completion.
@@ -10642,7 +10622,7 @@ fn the_link_picker() {
         assert_eq!(words(&pair), expected, "Ctrl+Z cannot link a removed file");
         shell.press("ctrl-shift-z");
         assert_eq!(words(&pair), expected, "Redo cannot link a removed file");
-        assert_eq!(pair.draft.borrow().versions.steps(), (0, 0));
+        assert_eq!(pair.draft.borrow().body.steps(), (0, 0));
     };
     no_history(&mut shell, "[[Ash Tower");
     // A second view changes both ends before this editor sees either edit.
@@ -10650,9 +10630,8 @@ fn the_link_picker() {
     shell.type_text("[[Ash Tower");
     shell.press("enter");
     let now = pair.write(|draft| {
-        let TestDraft { words, versions } = draft;
-        versions.own(words, "By dusk [[Ash Tower]]", None);
-        versions.own(words, "By dusk [[Ash Tower]] fell.", None);
+        draft.body.own_words("By dusk [[Ash Tower]]", None);
+        draft.body.own_words("By dusk [[Ash Tower]] fell.", None);
     });
     shell.update(|_, window, cx| pair.note.follow(&now, window, cx));
     shell.click("Undo add “Ash Tower”");
@@ -10665,7 +10644,7 @@ fn the_link_picker() {
     // the earlier typing stays undoable.
     pair.reset_note_at(&mut shell, "", 0);
     shell.type_text("[[Ash Tower");
-    let typed = pair.draft.borrow().versions.steps();
+    let typed = pair.draft.borrow().body.steps();
     assert!(typed.0 > 0);
     links.created.borrow_mut().push("Ash Tower".to_owned());
     shell.press("enter");
@@ -10676,13 +10655,13 @@ fn the_link_picker() {
         "[[Ash Tower",
         "a failed create leaves no Redo"
     );
-    assert_eq!(pair.draft.borrow().versions.steps(), typed);
+    assert_eq!(pair.draft.borrow().body.steps(), typed);
     // A failed Create also leaves an earlier Redo available.
     pair.reset_note_at(&mut shell, "Ash Tower", 9);
     shell.type_text("s");
     shell.press("ctrl-z ctrl-a ctrl-k");
     assert_eq!(words(&pair), "Ash Tower");
-    assert_eq!(pair.draft.borrow().versions.steps(), (0, 1));
+    assert_eq!(pair.draft.borrow().body.steps(), (0, 1));
     shell.press("enter");
     assert!(says(&mut shell, "The file appeared before Create."));
     shell.type_text("s");

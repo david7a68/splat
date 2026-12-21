@@ -3270,7 +3270,7 @@ mod tests {
             },
         ];
         let previews = super::super::Previews::new(
-            splat_content_ui::note_editor::history::Versions::new().revision(),
+            splat_content_ui::note_draft::NoteBody::new("").revision(),
             crate::design::memo::Revised::new(previews.into()),
         );
         let visual = prepare(
@@ -4127,7 +4127,7 @@ mod tests {
         // The Markdown keys keep every link's target as the Reader reads it (`markdown_keys`):
         // marks inside a link's words are fine; a key that would change a target does nothing.
         {
-            use splat_content_ui::note_editor::history::Replacement;
+            use splat_content_ui::note_editor::history::Edit;
             use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
             let press = |source: &str, words: &str, key| {
                 let at = source.find(words).expect("the words");
@@ -4142,7 +4142,7 @@ mod tests {
                 ) {
                     return None;
                 }
-                let Replacement { range, text, .. } = proposal.edit;
+                let Edit { range, text, .. } = proposal.edit;
                 let mut after = source.to_owned();
                 after.replace_range(range, &text);
                 Some(after)

@@ -86,7 +86,7 @@ pub(crate) struct Gallery {
     spell_open: bool,
     map: Option<tempfile::TempDir>,
     comparison: kit::comparison::Review,
-    sample_versions: splat_content_ui::note_editor::history::Versions,
+    sample: splat_content_ui::note_draft::NoteBody,
     pub name: String,
     pub notes: String,
     roll: String,
@@ -721,7 +721,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
     let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
-    let revision = gallery.sample_versions.revision();
+    let revision = gallery.sample.revision();
     let compare = gallery.comparison.action(1, revision);
     let disk = "Ira\nBridge\nThe river runs past the tower and the houses by the old gate.\nDusk";
     let messages = saved

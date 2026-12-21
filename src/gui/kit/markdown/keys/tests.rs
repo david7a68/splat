@@ -175,7 +175,7 @@ fn drawn(words: &str, caret: usize) -> Drawn {
 /// (a quote line: the same items), or its empty item went (one item fewer, or one level out);
 /// and no block that starts before the caret's line changed kind.
 fn reader_agrees(before: &str, proposal: &Proposal, after: &str) -> Result<(), String> {
-    let Replacement { range, text, .. } = &proposal.edit;
+    let Edit { range, text, .. } = &proposal.edit;
     let selection = proposal.edit.before.range();
     let old = drawn(before, selection.start);
     let new = drawn(after, proposal.edit.after.range().start);
@@ -655,14 +655,13 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
     // The edit holds only the bytes it changes: a selection in an item below stays on its
     // words in another view of the note.
     {
-        use splat_content_ui::note_editor::history::{Versions, path};
-        let mut words = "- a\n- b\n- c is closed\n- d".to_owned();
-        let mut versions = Versions::new();
-        let revision = versions.snapshot(&words).revision;
+        use splat_content_ui::{note_draft::NoteBody, note_editor::history::path};
+        let mut words = NoteBody::new("- a\n- b\n- c is closed\n- d");
+        let revision = words.revision();
         let closed = words.find("closed").unwrap();
         let proposal = guarded(Nest, &words, 6..6, false).expect("b nests");
-        versions.edit(&mut words, revision, proposal.edit.into_edit(false));
-        let snapshot = versions.snapshot(&words);
+        words.edit(revision, proposal.edit);
+        let snapshot = words.snapshot();
         let path = path(&snapshot, revision, None).expect("a path");
         let kept = path.iter().fold(closed..closed + 6, |held, (change, _)| {
             change.covering(held)
@@ -869,7 +868,7 @@ fn apply(
     reversed: bool,
 ) -> Option<(String, Proposal)> {
     let proposal = guarded(key, words, selection, reversed)?;
-    let Replacement { range, text, .. } = &proposal.edit;
+    let Edit { range, text, .. } = &proposal.edit;
     let mut after = words.to_owned();
     after.replace_range(range.clone(), text);
     Some((after, proposal))
@@ -1233,7 +1232,7 @@ proptest! {
             if let Err(fault) = reader_oracle(&source, &proposal, &after) {
                 prop_assert!(false, "{}", fault);
             }
-            let Replacement { range, text, .. } = &proposal.edit;
+            let Edit { range, text, .. } = &proposal.edit;
             let (start, end) = (line_start(&source, at), line_end(&source, at));
             if text.starts_with('\n') {
                 if text.matches('\n').count() == 2 {
@@ -1314,19 +1313,14 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
         };
         // The selections of a rule's own proposal on the words: the guard reads only the edit.
         let Some(Proposal {
-            edit: Replacement { before, after, .. },
+            edit: Edit { before, after, .. },
             ..
         }) = markdown_key(MarkdownKey::Strong, words, styled.clone(), false)
         else {
             panic!("the rule styles {styled:?} of {words:?}");
         };
         let proposal = Proposal {
-            edit: Replacement {
-                range,
-                text: text.to_owned(),
-                before,
-                after,
-            },
+            edit: Edit::alone(range, text.to_owned(), before, after),
             declared,
         };
         (
@@ -1472,7 +1466,7 @@ fn a_pasted_link_is_the_one_link_the_reader_draws() {
         let start = words.find(selected).unwrap();
         let proposal = link_over(words, start..start + selected.len(), false, url)?;
         accepts_link(words, &proposal, None, None, &art, None).then(|| {
-            let Replacement { range, text, .. } = &proposal.edit;
+            let Edit { range, text, .. } = &proposal.edit;
             let mut after = words.to_owned();
             after.replace_range(range.clone(), text);
             after

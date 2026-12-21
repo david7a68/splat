@@ -714,10 +714,11 @@ struct LinkUndo {
 
 impl LinkUndo {
     fn follow(&mut self, now: &Snapshot) -> bool {
-        let Some(writes) = now.since(self.base) else {
+        let Some(changes) = splat_content_ui::note_editor::history::path(now, self.base, None)
+        else {
             return false;
         };
-        for change in writes.iter().flat_map(|write| write.changes.iter()) {
+        for (change, _) in changes {
             self.range = change.covering(self.range.clone());
         }
         self.base = now.revision;

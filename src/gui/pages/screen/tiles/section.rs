@@ -1002,7 +1002,6 @@ fn tick_scene(
     act: kit::markdown::TaskAct,
     cx: &mut Context<SplatRoot>,
 ) {
-    use splat_content_ui::note_editor::history::Exact;
     let sessions = &mut root.app.sessions;
     let Some(seen) = sessions
         .gv_played_snapshot(session)
@@ -1021,10 +1020,7 @@ fn tick_scene(
     else {
         return;
     };
-    let edit = Edit::Exact(Exact::SetTask {
-        at: act.at(),
-        done: !act.done(),
-    });
+    let edit = Edit::task(act.at(), !act.done());
     if let Some(answer) = NoteDraft::Session(session).edited(root, now.revision, edit, cx)
         && answer.now.revision != now.revision
         && let Some(loaded) = &mut root.pages.screen.loaded

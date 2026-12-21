@@ -186,8 +186,7 @@ pub(crate) fn field(
     })
     .on_step(move |back, _, cx| {
         change(&on_step, owner, cx, |body| {
-            body.step(back)?;
-            Some(body.snapshot())
+            body.step(back).then(|| body.snapshot())
         })
     });
     if root.app.page == crate::Page::Timeline {

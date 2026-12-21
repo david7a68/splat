@@ -1,7 +1,7 @@
 //! Editable pipe tables. A cell is a range in the note, never a second copy of its words.
 use super::{
-    BlockKind, Edit, Exact, Mode, ModeMove, NoteByte, NoteModel, Replacement, Seat, Selection,
-    Toward, ViewSelection, owner,
+    BlockKind, Edit, Mode, ModeMove, NoteByte, NoteModel, Seat, Selection, Toward, ViewSelection,
+    owner,
 };
 use std::{borrow::Cow, ops::Range};
 
@@ -656,17 +656,15 @@ impl NoteModel {
     fn table_edit(&mut self, range: Range<usize>, text: String, at: usize) -> Option<Edit> {
         let before = self.selection().unwrap_or_else(|| self.caret(range.start));
         let after = Selection::of(at..at, false);
-        let replacement = Replacement {
-            range,
-            text,
-            before,
-            after,
-        };
-        self.replace_bytes(replacement.range.clone(), &replacement.text);
+        self.replace_bytes(range.clone(), &text);
         self.since = super::Since::Move;
         self.go_in(ModeMove::Open(self.clip(after)), None);
         self.resume_cell();
-        Some(Edit::Exact(Exact::Table(replacement)))
+        Some(Edit {
+            cell: true,
+            exact: true,
+            ..Edit::alone(range, text, before, after)
+        })
     }
 
     pub fn resume_cell(&mut self) {
@@ -681,7 +679,7 @@ impl NoteModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note_editor::{Taken, history::Versions};
+    use crate::note_editor::Taken;
 
     #[test]
     fn cell_edits_preserve_padding_and_use_the_note_history() {
@@ -704,29 +702,28 @@ mod tests {
         note.settle();
         assert_eq!(note.source(), original.replace("AB", r"A\|B"));
         assert_eq!(note.view().unwrap().selection.range(), 3..3);
-        let mut draft = original.to_string();
-        let mut history = Versions::default();
-        let old = history.revision();
-        history.edit(&mut draft, old, pipe);
+        let mut draft = crate::note_draft::NoteBody::new(&original);
+        let old = draft.revision();
+        draft.edit(old, pipe);
         let mut erased = NoteModel::new(note.source());
         erased.open_cell(post, 0);
         erased.take_view("A\\B", ViewSelection::of(2..2, false), Some(2..3));
         assert_eq!(erased.source(), original);
-        let saved = draft.clone();
+        let saved = draft.to_string();
         let insert = note.insert_cell(post, Insert::Right).unwrap();
         assert_eq!(
             note.source(),
             "Before\n\n| Watch   | Post |  | Signal |\n| :---    | --- | --- | ---: |\n| Second  | A\\|B |  | Two bells |\n\nAfter"
         );
         assert_eq!(note.active_cell(), Some(table.cell(0, 2)));
-        assert!(!history.edit(&mut draft, old, insert.clone()).made);
-        assert_eq!(draft, saved);
-        history.edit(&mut draft, history.revision(), insert);
-        assert_eq!(draft, note.source());
-        history.undo(&mut draft).unwrap();
-        assert_eq!(draft, saved);
-        history.redo(&mut draft).unwrap();
-        assert_eq!(draft, note.source());
+        assert!(!draft.edit(old, insert.clone()).made);
+        assert_eq!(draft.as_str(), saved);
+        draft.edit(draft.revision(), insert);
+        assert_eq!(draft.as_str(), note.source());
+        assert!(draft.step(true));
+        assert_eq!(draft.as_str(), saved);
+        assert!(draft.step(false));
+        assert_eq!(draft.as_str(), note.source());
         assert!(note.move_cell(Move::Enter));
         assert_eq!(note.active_cell(), Some(table.cell(1, 2)));
         assert!(note.move_cell(Move::Tab(true)));

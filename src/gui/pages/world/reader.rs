@@ -3184,7 +3184,7 @@ impl ReadNote {
             }
         }
         let words: SharedString = words.into();
-        let snapshot = splat_content_ui::note_editor::history::Versions::new().snapshot(&words);
+        let snapshot = splat_content_ui::note_draft::NoteBody::new(&words).snapshot();
         snapshot.folds.update(|folds| folds.follow(&snapshot));
         Self {
             words,

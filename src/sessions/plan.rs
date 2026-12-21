@@ -922,9 +922,7 @@ impl PlayedPlan {
         let body = &note.text[note.body..];
         Some(
             note.snapshot
-                .get_or_insert_with(|| {
-                    splat_content_ui::note_editor::history::Versions::new().snapshot(body)
-                })
+                .get_or_insert_with(|| splat_content_ui::note_draft::NoteBody::new(body).snapshot())
                 .clone(),
         )
     }
@@ -2017,9 +2015,9 @@ impl design::results::Kept for RewardsMark {
 
 impl Rewards {
     pub(super) fn park(&mut self, id: Uuid, draft: crate::sessions::Draft) {
-        if !draft.is_waiting()
+        if !draft.unsaved()
             && draft
-                .record_now()
+                .rewards_now()
                 .is_some_and(|record| !record.live.is_empty())
         {
             self.parked.insert(id, draft);
@@ -2458,7 +2456,7 @@ impl Sessions {
             .map(|(_, words, _, _)| words.clone())
             .or_else(|| {
                 editor
-                    .filter(|d| d.is_waiting())
+                    .filter(|d| d.unsaved())
                     .and_then(|draft| draft.save_notice())
                     .filter(|why| !why.is_empty())
             });
@@ -2484,7 +2482,7 @@ impl Sessions {
                 offer: Box::new(self.offer(owner, run, book, review)),
                 status: if !listed {
                     RewardStatus::Available
-                } else if editor.is_some_and(|d| d.is_waiting()) {
+                } else if editor.is_some_and(|d| d.unsaved()) {
                     RewardStatus::InDraft
                 } else {
                     RewardStatus::InNotes
@@ -2668,9 +2666,9 @@ impl Sessions {
         };
         // A failed offscreen act is never queued for later. Only the editor can own
         // a pending write. Its predecessor's Undo still holds if no byte changed.
-        let before = draft.record_now().map(|_| draft.clone());
+        let before = draft.rewards_now().map(|_| draft.clone());
         self.rewards.apply(owner, &mut draft, add, false);
-        if !draft.is_waiting() {
+        if !draft.unsaved() {
             self.rewards.park(note, draft);
         } else if let Some(before) = before {
             self.rewards.park(note, before);
@@ -2719,7 +2717,7 @@ impl Rewards {
             let fight = &self.done.get(owner)?.fight;
             let result = draft.undo_rewards(note, event);
             // A failed write in a closed note leaves the block and its Undo intact.
-            if !selected && draft.is_waiting() {
+            if !selected && draft.unsaved() {
                 report(
                     draft,
                     format!("Rewards for “{fight}” not taken back. {NOT_SAVED}"),
@@ -2776,7 +2774,7 @@ impl Rewards {
         };
         // The editor reports its own current save status, including after a retry.
         if !selected && let Some(why) = failed {
-            if draft.is_waiting() {
+            if draft.unsaved() {
                 report(draft, fault(NOT_SAVED));
                 return None;
             }
@@ -2944,7 +2942,7 @@ impl Sessions {
                     let other = crate::sessions::Draft::open_for(&planned.path, Some(planned.note));
                     match other.map(|other| other.in_campaign(root.as_deref())) {
                         Ok(mut other) => undo.undo(&mut other),
-                        Err(error) => Err(ActFault::opening(&error)),
+                        Err(error) => Err(error.into()),
                     }
                 };
                 result.map_err(|fault| planned.refusal(&fault, planned.path.exists()))
@@ -3401,7 +3399,7 @@ impl Sessions {
         }
         let mut other = crate::sessions::Draft::open_for(&path, Some(note))
             .map(|other| other.in_campaign(self.campaign_root().as_deref()))
-            .map_err(|error| format!("{NOT_ADDED} {}", ActFault::opening(&error).words()))?;
+            .map_err(|error| format!("{NOT_ADDED} {}", ActFault::from(error).words()))?;
         let written = write_plan_line(
             &mut other,
             note,
@@ -3653,9 +3651,6 @@ impl Sessions {
             store.source_changed(|removed| {
                 removed.revision = draft.revision();
                 removed.undo.live(draft)
-                    && removed.undo.write_in(draft).is_ok_and(|write| {
-                        write.is_none_or(|write| draft.file_text() == Some(write.written()))
-                    })
             });
             if store.is_empty() {
                 self.note_changes.remove(&owner);
@@ -6325,7 +6320,7 @@ mod tests {
         sessions.select(Some(a));
         let dirty = format!(
             "{}Typed, not saved.\n",
-            sessions.draft.as_ref().unwrap().body
+            sessions.draft.as_ref().unwrap().body.as_str()
         );
         let _ = sessions
             .draft
@@ -7293,7 +7288,7 @@ mod tests {
         let draft = page.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("Reed."));
         draft.edited();
-        draft.body.undo().unwrap();
+        assert!(draft.body.step(true));
         draft.edited();
         assert_eq!(read(), after_a);
         assert_eq!(draft.text(), after_a);
@@ -7317,7 +7312,7 @@ mod tests {
             reopen(&mut page, start);
             page.rewards = Rewards::default();
             if fail_add {
-                page.draft.as_mut().unwrap().failing_write = Some(28);
+                splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
             }
             add_rewards(&mut page, &mut book, &a, bridge.id);
             if fail_add {
@@ -7326,7 +7321,7 @@ mod tests {
                 assert!(waiting.can_undo());
                 let draft = page.draft.as_mut().unwrap();
                 assert!(draft.unsaved());
-                draft.failing_write = None;
+                splat_content_ui::note_draft::FAILING_WRITES.set(None);
                 draft.save();
                 assert!(!draft.unsaved());
                 let retried = show(&mut page, &mut book);
