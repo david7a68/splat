@@ -2114,6 +2114,31 @@ mod tests {
         assert_eq!(tree(root), before);
     }
     #[test]
+    fn both_sheets_follow_one_move_for_two_local_versions_of_the_same_item() {
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
+        let root = campaign.path();
+        let records = [
+            with_words(),
+            character(301, "Cedar", &[(8, "Wand", "A different description.")]),
+        ];
+        for record in &records {
+            save_sheet(root, &none(), record);
+        }
+        let d = enabled(&folder);
+        assert_eq!(campaign_notes(root, "item").len(), 2);
+        let proposals = review(root, &d, &records);
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].key, IDENTITY);
+        let before = tree(root);
+        let applied = apply(root, &d, &records, &proposals);
+        assert_eq!(applied.done(), 1);
+        for record in &records {
+            assert!(sheet_requires(record, root, WAND));
+        }
+        assert!(matches!(applied.undo(), Undone::Done { .. }));
+        assert_eq!(tree(root), before);
+    }
+    #[test]
     fn two_moves_to_one_note_record_what_each_added() {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package_with(
