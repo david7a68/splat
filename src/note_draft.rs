@@ -135,6 +135,8 @@ impl Refused {
 pub struct OnDisk {
     bytes: String,
     head: usize,
+    /// Another note took the path: only the head is kept.
+    displaced: bool,
 }
 
 impl OnDisk {
@@ -170,7 +172,11 @@ impl OnDisk {
             Some(head) => head.len(),
             None => file.split(&bytes).map_or(0, |(head, _)| head.len()),
         };
-        Ok(Self { bytes, head })
+        Ok(Self {
+            bytes,
+            head,
+            displaced: false,
+        })
     }
 
     fn read(file: &impl NoteFile, path: &Path, owner: Option<Uuid>) -> Result<Self, Refused> {
@@ -191,7 +197,7 @@ impl OnDisk {
 pub struct ReloadUndo {
     words: String,
     head: String,
-    base: Option<OnDisk>,
+    base: OnDisk,
 }
 
 /// An act's Undo: the head and the words before it and after it.
@@ -214,8 +220,8 @@ pub struct FileDraft<F: NoteFile> {
     pub path: PathBuf,
     pub body: NoteBody,
     head: String,
-    /// The file as Splat last read or wrote it. `None` once another note took the path.
-    base: Option<OnDisk>,
+    /// The file as Splat last read or wrote it.
+    base: OnDisk,
     pub state: DraftState,
     timer: Option<SaveDeadline<Instant>>,
     /// `None` for a file with no identity (a template).
@@ -256,15 +262,12 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn backup(&self) -> Backup {
-        let base = self.base.as_ref();
         Backup {
-            source: self.file_text().unwrap_or(&self.head).to_owned(),
-            displaced: base.is_none(),
+            source: self.base.bytes.clone(),
+            displaced: self.base.displaced,
             words: self.body.as_str().to_owned(),
-            head_end: base.map(|base| base.head),
-            proposed_header: base
-                .is_some_and(|base| base.head() != self.head)
-                .then(|| self.head.clone()),
+            head_end: Some(self.base.head),
+            proposed_header: (self.base.head() != self.head).then(|| self.head.clone()),
         }
     }
 
@@ -272,15 +275,17 @@ impl<F: NoteFile> FileDraft<F> {
     /// the write leaves words that the file holds: they are saved.
     pub fn recover(path: &Path, file: F, owner: Option<Uuid>, backup: Backup) -> Self {
         let bytes = backup.source;
-        let head = (backup.head_end.filter(|at| bytes.is_char_boundary(*at)))
-            .unwrap_or_else(|| file.split(&bytes).map_or(0, |(head, _)| head.len()));
-        let mut draft = Self::of_disk(path.to_owned(), file, owner, OnDisk { bytes, head });
-        if backup.displaced {
-            draft.head = draft
-                .base
-                .take()
-                .map_or_else(String::new, |base| base.bytes);
-        }
+        let head = match backup.head_end {
+            Some(at) if bytes.is_char_boundary(at) => at,
+            _ if backup.displaced => bytes.len(),
+            _ => file.split(&bytes).map_or(0, |(head, _)| head.len()),
+        };
+        let disk = OnDisk {
+            bytes,
+            head,
+            displaced: backup.displaced,
+        };
+        let mut draft = Self::of_disk(path.to_owned(), file, owner, disk);
         if let Some(head) = backup.proposed_header {
             draft.head = head;
         }
@@ -316,7 +321,7 @@ impl<F: NoteFile> FileDraft<F> {
             path,
             body: NoteBody::new(disk.words()),
             head: disk.head().to_owned(),
-            base: Some(disk),
+            base: disk,
             state: DraftState::Clean,
             timer: None,
             owner,
@@ -342,11 +347,11 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The note Splat last read from the file. `None` once another note took the path.
     pub fn note_id(&self) -> Option<Uuid> {
-        self.base.as_ref().and(self.owner)
+        self.owner.filter(|_| !self.base.displaced)
     }
 
     pub fn file_text(&self) -> Option<&str> {
-        self.base.as_ref().map(OnDisk::as_str)
+        (!self.base.displaced).then(|| self.base.as_str())
     }
 
     /// The file's bytes in a conflict.
@@ -462,7 +467,9 @@ impl<F: NoteFile> FileDraft<F> {
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
         let read = OnDisk::read(&self.file, &self.path, self.owner);
-        if matches!(read, Err(Refused::OtherNote)) && self.base.take().is_some() {
+        if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
+            self.base.displaced = true;
+            self.base.bytes.truncate(self.base.head);
             self.revision = next_revision();
         }
         read
@@ -505,9 +512,10 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The DM chooses between the draft's words and the last bytes of this note Splat read.
     pub fn conflict_with_followed(&mut self) {
-        match self.base.clone() {
-            Some(disk) => self.conflict(disk),
-            None => self.gone(),
+        if self.base.displaced {
+            self.gone();
+        } else {
+            self.conflict(self.base.clone());
         }
     }
 
@@ -540,7 +548,7 @@ impl<F: NoteFile> FileDraft<F> {
         if !self.can_save() || !self.meet_file() {
             return None;
         }
-        self.write(self.base.clone()?, self.text())
+        self.write(self.base.clone(), self.text())
     }
 
     fn write(&mut self, expected: OnDisk, text: String) -> Option<Wrote> {
@@ -581,7 +589,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.writes += 1;
         self.timer = None;
         self.head = disk.head().to_owned();
-        self.base = Some(disk);
+        self.base = disk;
     }
 
     /// The DM keeps these words over the file's bytes in the conflict. The file's head stays.
@@ -602,7 +610,7 @@ impl<F: NoteFile> FileDraft<F> {
         let disk =
             OnDisk::of(&self.file, &self.path, self.owner, bytes, None).map_err(Refused::words)?;
         file_act::restore(undo, self.root.as_deref(), &self.path)
-            .map_err(|error| error.session_words(&self.path))?;
+            .map_err(|error| error.file_words(&self.path))?;
         self.writes += 1;
         self.edited();
         self.conflict(disk);
@@ -636,11 +644,8 @@ impl<F: NoteFile> FileDraft<F> {
     /// The file is gone and the DM drops the words typed since the last save.
     pub fn discard_missing(&mut self) -> ReloadUndo {
         let undo = self.dropped();
-        if let Some(base) = &self.base {
-            base.head().clone_into(&mut self.head);
-        }
-        let saved = self.base.as_ref().map_or("", OnDisk::words);
-        self.body.loaded(saved);
+        self.base.head().clone_into(&mut self.head);
+        self.body.loaded(self.base.words());
         self.revision = next_revision();
         self.gone();
         undo
@@ -658,7 +663,7 @@ impl<F: NoteFile> FileDraft<F> {
     fn load(&mut self, disk: OnDisk) {
         self.body.loaded(disk.words());
         self.head = disk.head().to_owned();
-        self.base = Some(disk);
+        self.base = disk;
         self.state = DraftState::Clean;
         self.timer = None;
         self.revision = next_revision();

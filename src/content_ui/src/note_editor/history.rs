@@ -250,7 +250,9 @@ impl Open {
         match joining {
             Joining::NewThought => Self::Typing(Instant::now()),
             Joining::Continues | Joining::AfterMove if !new.contains('\n') => {
-                if !new.is_empty() {
+                if new.len() > TYPED_BYTES {
+                    Self::Closed
+                } else if !new.is_empty() {
                     Self::Typing(Instant::now())
                 } else if !old.contains('\n') {
                     Self::Deleting
@@ -266,6 +268,8 @@ impl Open {
 const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
 /// A long run of typing breaks at the next word, so one Undo never takes a whole paragraph.
 const WORD_BREAK_BYTES: usize = 80;
+/// A longer insert is a paste: a step of its own.
+const TYPED_BYTES: usize = 32;
 
 impl Step {
     /// Join `next`: typing on at the caret, or a delete right beside this one.

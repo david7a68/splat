@@ -5178,7 +5178,12 @@ impl Sessions {
                 self.overwrites.remove(&draft.path);
                 None
             }
-            Err(ByTicket::Failed(error)) => Some(error),
+            Err(ByTicket::Failed(error)) => {
+                if !draft.file_unchanged() {
+                    self.overwrites.remove(&draft.path);
+                }
+                Some(error)
+            }
             Err(ByTicket::Gone) => return,
         };
         if template {
@@ -7843,7 +7848,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "New outside edit");
         assert_eq!(
             sessions.template_error.as_deref(),
-            Some(super::super::NOTE_CHANGED)
+            Some(crate::library::NOTE_CHANGED.as_str())
         );
         assert!(sessions.overwrites.is_empty());
 

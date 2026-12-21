@@ -2643,7 +2643,10 @@ impl Draft {
         {
             return Err(ActFault::LineChanged.into());
         }
-        self.check_for_act(note, Apply::Now)?;
+        // An act that waits for a save is taken back in the draft.
+        if !self.unsaved() {
+            self.check_for_act(note, Apply::Now)?;
+        }
         let mut record = self
             .rewards_now()
             .filter(|record| record.live.iter().any(|block| block.id == id))
@@ -3478,8 +3481,8 @@ mod tests {
         assert_eq!(reverted.undo_rewards(note.id, &ra.id), Ok(None));
         assert_eq!(
             read(),
-            original,
-            "Undo restores unchanged original line endings"
+            reverted.text(),
+            "a saved note has one kind of line ending"
         );
         let with_heading = "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n";
         for (body, before_blocks, after_blocks) in [
@@ -3515,7 +3518,7 @@ mod tests {
                             }
                         }
                         let (expected_body, expected_file) = if active.is_empty() {
-                            (body.to_owned(), original.clone())
+                            (body.to_owned(), format!("{head}{body}"))
                         } else {
                             let contents: String = active
                                 .iter()
@@ -3600,7 +3603,8 @@ mod tests {
                             "the retry wrote the Add as its act"
                         );
                     }
-                    assert_eq!(read(), original, "a retry is the act's write");
+                    let words = format!("{head}{body}");
+                    assert_eq!(read(), words, "a retry is the act's write");
                 }
             }
         }
@@ -4904,6 +4908,7 @@ mod tests {
             .apply(other.id, Apply::Now, add("- [[Toll Gang]]"))
             .unwrap();
         a.undo(&mut draft).unwrap();
+        let outside = outside.replace("\r\n", "\n");
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         let retry = draft
             .apply(note.id, Apply::Now, add("- [[Alder]]"))
@@ -5235,7 +5240,7 @@ mod tests {
         assert!(parse_note(&renamed, &malformed).is_none());
         fs::write(&renamed, &malformed).unwrap();
         mid_sync.undo_dropped();
-        assert!(mid_sync.state.is_conflict());
+        assert!(mid_sync.needs_attention());
         fs::write(&renamed, &edited_text).unwrap();
         mid_sync.save();
         assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
@@ -5326,7 +5331,7 @@ mod tests {
             .apply(note.id, Apply::Now, |words| Some(format!("{words}Sedge\n")))
             .unwrap();
         let written = fs::read_to_string(&note.path).unwrap();
-        let concurrent = written.replace('\n', "\r\n");
+        let concurrent = format!("{written}From Obsidian.\n");
         fs::write(&note.path, &concurrent).unwrap();
         let result = undo.undo(&mut draft);
         assert!(

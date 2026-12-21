@@ -225,10 +225,12 @@ fn fence_closed(block: &str) -> bool {
 
 /// The end of the line that byte `at` ends in, or follows.
 fn line_end(body: &str, at: usize) -> usize {
-    if at > 0 && body[..at].ends_with('\n') {
+    let bytes = body.as_bytes();
+    if at > 0 && bytes[at - 1] == b'\n' {
         return at;
     }
-    body[at..].find('\n').map_or(body.len(), |to| at + to + 1)
+    let rest = bytes[at..].iter().position(|byte| *byte == b'\n');
+    rest.map_or(body.len(), |to| at + to + 1)
 }
 
 fn heading_at(body: &str, level: u8, range: Range<usize>, words: &str) -> Heading {

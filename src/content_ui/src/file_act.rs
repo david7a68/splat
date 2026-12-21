@@ -95,7 +95,11 @@ impl Refusal {
     }
 
     pub fn note_words(self, relative: &str) -> String {
-        self.explain(Path::new(relative), Action::Entry)
+        self.file_words(Path::new(relative))
+    }
+
+    pub(crate) fn file_words(self, path: &Path) -> String {
+        self.explain(path, Action::Entry)
     }
 
     pub(crate) fn session_words(self, path: &Path) -> String {
