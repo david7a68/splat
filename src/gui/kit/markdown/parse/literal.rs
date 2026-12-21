@@ -1,107 +1,63 @@
-//! Draw the same Markdown the input edits, one row per editor segment. The Reader's parse
-//! supplies the controls and destinations. A table, image or comment shows its original text.
-use super::{
-    Block, BlockSource, Lines, Look, Paragraph, Parsed, PreparedBlocks, SourceByte, Type, TypeFace,
-    Words, colors, heading_type, source,
-};
+//! The Markdown itself, one block for each segment of the editor. The Reader's blocks give the
+//! links, folds and task boxes.
+use super::{Block, Blocks, Lines, Look, Paragraph, Type, TypeFace, Words, colors, heading_type};
 use crate::gui::kit::markdown_source::{decoration, skip_spelling};
+use pulldown_cmark::HeadingLevel;
 use splat_content_ui::markdown_source::{Runs, source_looks};
 use splat_content_ui::note_editor::{BlockKind, Managed, segments_with};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// Slice the document's styles at the segment edges, keeping every byte in order.
 fn words(text: &str, runs: &Runs, span: Range<usize>, ty: Type, line: gpui::Pixels) -> Words {
-    let mut map = source::Map::default();
-    map.push(
-        span.len(),
-        SourceByte(span.start)..SourceByte(span.end),
-        true,
-    );
-    let mut looks = Vec::new();
+    let mut words = Words { line, ..Words::default() };
     let first = runs.partition_point(|(range, _)| range.end <= span.start);
-    for (range, look) in runs[first..]
-        .iter()
-        .take_while(|(range, _)| range.start < span.end)
-    {
-        let part = range.start.saturating_sub(span.start)..range.end.min(span.end) - span.start;
+    for (range, look) in runs[first..].iter().take_while(|(range, _)| range.start < span.end) {
+        let part = range.start.max(span.start)..range.end.min(span.end);
         if skip_spelling(*look) {
-            map.skip_spelling.push(part.clone());
+            Rc::make_mut(&mut words.source).skip(part.len());
         }
         let (face, style) = decoration(*look);
-        let role = if ty == Type::Mono {
-            ty
-        } else {
-            face.unwrap_or(ty)
+        let role = face.filter(|_| ty != Type::Mono).unwrap_or(ty);
+        let look = Look {
+            slant: style.font_style.is_some(),
+            struck: style.strikethrough.is_some(),
+            fill: style.background_color,
+            ..Look::plain(role, style.color.unwrap_or(colors().text))
         };
-        looks.push((
-            part,
-            Look {
-                slant: style.font_style.is_some(),
-                struck: style.strikethrough.is_some(),
-                fill: style.background_color,
-                ..Look::plain(role, style.color.unwrap_or(colors().text))
-            },
-        ));
+        words.push(&text[part.clone()], look, line, part, true);
     }
-    Words {
-        text: text[span].to_owned(),
-        looks,
-        source: Some(Rc::new(map)),
-        line,
-    }
+    words
 }
 
-pub(super) fn rows(
-    parsed: Parsed,
+pub(super) fn blocks(
+    parsed: Blocks,
     text: &str,
     lines: &Lines,
     managed: Option<Managed>,
-) -> PreparedBlocks {
+) -> Blocks {
     let (runs, rules) = source_looks(text);
-    let mut out = Parsed::new(true);
-    let mut parsed = parsed.blocks.into_iter().zip(parsed.lines).peekable();
+    let mut out = Blocks::default();
+    let mut parsed = parsed.blocks.into_iter().zip(parsed.sources).peekable();
     for segment in segments_with(text, managed) {
         let span = segment.text;
-        let start = Some(span.start);
-        // Keep each item's literal marker in the same column as in Formatted.
-        // Both views can then use the same input and task targets.
         let words_at = segment.mark.map(|mark| mark.end);
         let body = words_at.unwrap_or(span.start)..span.end;
-        let first = lines.line(SourceByte(span.start));
-        let end = lines.line(SourceByte(span.end)) + 1;
-        let range = lines.bytes(first..end);
-        let source = BlockSource {
-            lines: lines.starts_of(&range, end - first),
-            range,
-            line_count: end - first,
-            rows: Vec::new(),
-        };
-        let mut links = Vec::new();
-        let mut fold = None;
-        let mut task = None;
-        let mut task_source = None;
-        while let Some((block, _)) = parsed.next_if(|(_, at)| at.is_none_or(|at| at <= span.end)) {
+        let source = lines.block(lines.line(span.start)..lines.line(span.end) + 1);
+        let (mut links, mut fold, mut task) = (Vec::new(), None, None);
+        while let Some((block, _)) = parsed.next_if(|(block, at)| {
+            let quote = matches!(block, Block::QuoteStart | Block::QuoteEnd);
+            quote || at.as_ref().is_none_or(|at| at.range.start <= span.end)
+        }) {
             match block {
-                Block::Heading(_) | Block::Anchor(_) => {
-                    out.push(block, Some(source.clone()), start)
-                }
+                Block::Heading(_) | Block::Anchor(_) => out.push(block, Some(source.clone())),
                 Block::Paragraph(paragraph) => {
                     fold = fold.or(paragraph.fold);
-                    if paragraph.task_source.is_some() {
-                        task = paragraph.task;
-                        task_source = paragraph.task_source;
-                    }
-                    if let Some(map) = paragraph.words.source {
-                        for mut link in paragraph.links {
-                            let label = map.range(link.range);
-                            if label.start.0 >= body.start
-                                && label.end.0 <= span.end
-                                && !label.is_empty()
-                            {
-                                link.range = label.start.0 - body.start..label.end.0 - body.start;
-                                links.push(link);
-                            }
+                    task = paragraph.task.zip(paragraph.task_source).or(task);
+                    for mut link in paragraph.links {
+                        let label = paragraph.words.source.range(link.range);
+                        if label.start >= body.start && label.end <= span.end && !label.is_empty() {
+                            link.range = label.start - body.start..label.end - body.start;
+                            links.push(link);
                         }
                     }
                 }
@@ -109,40 +65,34 @@ pub(super) fn rows(
             }
         }
         if segment.kind == BlockKind::Blank && text[span.clone()].trim().is_empty() {
-            out.push(Block::Blank, Some(source), start);
+            out.push(Block::Blank, Some(source));
             continue;
         }
         let ty = match segment.kind {
-            BlockKind::Heading(level) => pulldown_cmark::HeadingLevel::try_from(level as usize)
+            BlockKind::Heading(level) => HeadingLevel::try_from(level as usize)
                 .map_or(Type::Prose, |level| heading_type(level, false)),
             BlockKind::Code | BlockKind::Table => Type::Mono,
             _ => Type::Prose,
         };
-        let line = if segment.kind == BlockKind::Code {
-            Type::Prose.line_px()
-        } else {
-            ty.line_px()
+        let line = match segment.kind {
+            BlockKind::Code => Type::Prose.line_px(),
+            _ => ty.line_px(),
         };
-        let lead = words_at.map(|at| words(text, &runs, span.start..at, ty, line));
-        let words = words(text, &runs, body, ty, line);
-        out.push(
-            Block::Paragraph(Box::new(Paragraph {
-                words,
-                links,
-                lead,
-                task,
-                task_source,
-                words_at,
-                depth: 0,
-                after: gpui::Pixels::default(),
-                size: ty.size_px(),
-                section_rule: rules.binary_search(&span.end).is_ok(),
-                code_block: false,
-                fold,
-            })),
-            Some(source),
-            start,
-        );
+        let paragraph = Paragraph {
+            words: words(text, &runs, body, ty, line),
+            links,
+            lead: words_at.map(|at| words(text, &runs, span.start..at, ty, line)),
+            task: task.map(|(done, _)| done),
+            task_source: task.map(|(_, at)| at),
+            words_at,
+            depth: 0,
+            after: gpui::Pixels::ZERO,
+            size: ty.size_px(),
+            section_rule: rules.binary_search(&span.end).is_ok(),
+            code_block: false,
+            fold,
+        };
+        out.push(Block::Paragraph(Box::new(paragraph)), Some(source));
     }
-    out.rows()
+    out
 }
