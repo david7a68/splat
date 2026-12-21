@@ -177,15 +177,11 @@ pub(super) fn render(
         None,
         weigh,
     ));
-    // The one next step, as the Trackers empty state says it (`house_rule_step`).
-    if crate::trackers::view::house_rule_step(Some(form.house_rules.len()))
-        == crate::trackers::view::HouseRuleStep::MakeNote
-    {
-        let (_, words) = crate::trackers::view::HouseRuleStep::MakeNote.words();
+    if form.house_rules.is_empty() {
         let reason = root.app.encounters.make_house_rule_blocked();
         rules = rules.child(kit::field(
             "House rules in play",
-            Some(words.into()),
+            Some(crate::trackers::view::HOUSE_RULE_HELP.into()),
             None,
             kit::button::toolbar(
                 kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)

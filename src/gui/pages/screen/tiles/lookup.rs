@@ -18,16 +18,19 @@ use gpui::{Context, IntoElement, ParentElement, Styled, Window};
 
 /// The same selection and search results as the live host, without consuming
 /// its focus request, changing its scroll position or opening an editor.
-fn preview(root: &mut SplatRoot, room: &Room, window: &Window) -> View {
+fn preview(root: &mut SplatRoot, room: &Room) -> View {
     use crate::lookup::panel_view::{Showing, search_hint};
     let limit = (f32::from(room.height) / f32::from(Type::Body.line_px())).ceil() as usize;
     let line = |words: String| kit::text::one_line(Type::Body, colors().text, words);
     let mut column = kit::v_flex().gap(XS).w_full();
     if root.app.lookup.tracker_view() {
-        if let Some(words) = super::trackers_fault(&root.app.trackers) {
-            return View::body(Body::Missing { words, next: None });
+        if let Some(words) = root.app.trackers.fault() {
+            return View::body(Body::Missing {
+                words: words.into(),
+                next: None,
+            });
         }
-        let values = crate::gui::pages::trackers::preview_data(root, window, limit);
+        let values = crate::gui::pages::trackers::preview_data(root, limit);
         column = column.children(values.into_iter().map(line));
         return View::body(Body::Content(column.into_any_element()));
     }
@@ -157,7 +160,7 @@ pub(super) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> View {
     if room.arranging {
-        return preview(root, room, window);
+        return preview(root, room);
     }
     if root.app.lookup.on_trackers() {
         let scope = super::super::tile::scope(&room.key);

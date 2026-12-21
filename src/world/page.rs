@@ -3217,13 +3217,12 @@ impl WorldPage {
     }
 
     /// A footer press in the page's panes: the page's result and ticks are taken here, the
-    /// trackers' by `trackers`, the reader's by the reader.
+    /// reader's by the reader.
     pub fn footer_press_plain(
         &mut self,
         press: design::outcome::Press<crate::world::FooterAct>,
         index: &ContentIndex,
         campaign: &Campaign,
-        trackers: &mut dyn crate::world::TrackerUi,
         lookup: &crate::world::Reader,
     ) -> Option<crate::world::model::Effect> {
         let open = self.selected.filter(|_| self.view == View::Reader);
@@ -3271,10 +3270,6 @@ impl WorldPage {
                 {
                     self.undo_discard();
                 }
-                None
-            }
-            crate::world::FooterAct::Trackers => {
-                trackers.undo_remove(press.ticket);
                 None
             }
             crate::world::FooterAct::Untick => {
@@ -4013,13 +4008,7 @@ mod tests {
                     .and(line.press_undo())
             })
             .expect("editing Tower keeps Court’s Undo");
-        page.footer_press_plain(
-            press,
-            &index,
-            &campaign,
-            &mut crate::tracker_reader::Reader(&mut Default::default()),
-            &crate::world::Reader::default(),
-        );
+        page.footer_press_plain(press, &index, &campaign, &crate::world::Reader::default());
         assert_eq!(page.new_fields(), ("Court", "Guild"));
         page.discard_new();
         page.press_new("note", Some(&index));
@@ -4171,13 +4160,7 @@ mod tests {
                     .and(line.press_undo())
             })
             .expect("the Undo can be pressed");
-        page.footer_press_plain(
-            press,
-            &index,
-            &campaign,
-            &mut crate::tracker_reader::Reader(&mut Default::default()),
-            &crate::world::Reader::default(),
-        );
+        page.footer_press_plain(press, &index, &campaign, &crate::world::Reader::default());
         assert_eq!(
             page.held
                 .card()

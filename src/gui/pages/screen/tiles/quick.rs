@@ -6,13 +6,10 @@
 //! place: an action that asks opens its amount field in the button's place, in this tile only
 //! (`AskedIn::Tile`), with the action's name before it; any other is pressed as Trackers presses
 //! it, and the write finds the action again by the reference. The result and its Undo are the
-//! trackers' one kept result, in the shared footer while the newest act's reference is one of
-//! this tile's (`super::trackers_footer`).
+//! trackers' own, in the shared footer.
 //!
 //! The digits 1 to 9 press action N while the tile has the keyboard, and each button shows its
-//! digit then; a digit typed in a field is the field's (`keys::key_down`), and while any amount
-//! field is open no digit presses anything. A hidden tab parks a changed amount. Reopening
-//! that action resumes the field without recording a press. A chosen action no longer in play keeps its place as
+//! digit then; a digit typed in a field is the field's (`keys::key_down`). A hidden tab closes the field. A chosen action no longer in play keeps its place as
 //! its name, muted, and its digit does nothing. The file keeps the reference. With none chosen:
 //! `No quick actions chosen`.
 //!
@@ -26,7 +23,7 @@
 //! (`A tile holds nine quick actions.`). The file's entries past the ninth are not boxes: the
 //! form says how many, and Save writes them back after the nine, as they are.
 //!
-//! **Cost.** The chosen actions and the result's owner are worked out once for each change of
+//! **Cost.** The chosen actions are worked out once for each change of
 //! the trackers or of the DM screen file (`Kept`); a frame with no change reads them.
 use super::super::tile::{Body, Room, View};
 use crate::design::memo::{Memo, Revision};
@@ -35,7 +32,7 @@ use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Nine, QUICK_FULL, QuickActions, TabKey};
 use crate::trackers::ActionRef;
-use crate::trackers::view::{ActOn, QuickAction};
+use crate::trackers::view::{Asked, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use std::sync::Arc;
 
@@ -54,11 +51,9 @@ crate::view_state! {
 /// The chosen actions as they resolve, by revision.
 impl super::super::ViewState for Memo<(Revision, Revision), Arc<Chosen>> {}
 
-/// The tile's chosen actions as they resolve now, in its order, and whether the trackers' newest
-/// act is one of them (then its result is in the shared footer).
+/// The tile's chosen actions as they resolve now, in its order.
 pub(crate) struct Chosen {
     slots: Vec<Slot>,
-    owns_newest: bool,
 }
 
 /// A chosen action and the current definition, if it still matches.
@@ -125,18 +120,18 @@ fn chosen(
         .clone()
 }
 
-/// Resolve each chosen reference, and the newest act's owner, once.
+/// Resolve each chosen reference once.
 fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chosen {
     #[cfg(test)]
     QUICK_WORK.with(|work| work.set(work.get() + 1));
-    let actions = trackers.quick_actions();
+    let actions = &trackers.quick_actions;
     // At most nine: the tile builds a button for each held action only.
     let slots: Vec<Slot> = quick
         .held()
         .as_slice()
         .iter()
         .map(|reference| {
-            let action = QuickActions::resolve(reference, &actions);
+            let action = QuickActions::resolve(reference, actions);
             let asks = action.is_some_and(|action| action.asks);
             let mut words = reference.button_words(asks);
             if let Some(action) = action
@@ -153,26 +148,7 @@ fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chose
             }
         })
         .collect();
-    // Only a live slot owns a result. A press in this window also knows its effect.
-    let newest = trackers.newest_on();
-    let owns_newest = slots.iter().any(|slot| {
-        let reference = &slot.reference;
-        slot.resolved.is_some()
-            && match &newest {
-                Some(ActOn::Pressed(pressed)) => reference == pressed,
-                Some(ActOn::Named {
-                    tracker,
-                    line,
-                    label,
-                }) => {
-                    &reference.tracker == tracker
-                        && &reference.line == line
-                        && &reference.label == label
-                }
-                Some(ActOn::Notice) | None => false,
-            }
-    });
-    Chosen { slots, owns_newest }
+    Chosen { slots }
 }
 
 #[cfg(test)]
@@ -180,16 +156,6 @@ thread_local! {
     /// How many times this thread resolved a quick-action tile's actions: a frame with no change
     /// resolves none.
     pub(crate) static QUICK_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Whether the trackers' newest act is one of this tile's actions.
-pub(super) fn owns_newest(
-    root: &mut SplatRoot,
-    quick: &QuickActions,
-    key: &TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    chosen(root, quick, key, cx).owns_newest
 }
 
 /// Show a missing action in its slot without a button.
@@ -218,9 +184,9 @@ pub(super) fn view(
             }),
         });
     }
-    if let Some(fault) = super::trackers_fault(&root.app.trackers) {
+    if let Some(fault) = root.app.trackers.fault() {
         return View::body(Body::Missing {
-            words: fault,
+            words: fault.into(),
             next: Some(super::TRACKERS_REPAIR.into()),
         });
     }
@@ -239,16 +205,9 @@ pub(super) fn view(
         ));
     }
     let from = super::asked_in(&room.key);
-    // Each button's press carries the owner the tile was drawn for (`trackers::view::Asker`).
-    let asker = root.app.trackers.asker(from.clone());
     let tile_focus = root.pages.screen.tab(&room.key, cx).focus.clone();
     // The digits press while the tile holds the keyboard: then each button shows its own.
-    let paused = root.app.trackers.asking_open();
-    let digits = !paused && tile_focus.contains_focused(window, cx);
-    let panel_amount = root
-        .app
-        .trackers
-        .takes_escape(&crate::trackers::view::AskedIn::Trackers);
+    let digits = tile_focus.contains_focused(window, cx);
     let name = room.key.element_name();
     let focus = root.app.trackers.take_focus_asking(&from);
     let asking = root.app.trackers.asking(&from);
@@ -262,7 +221,9 @@ pub(super) fn view(
         // The amount field of this slot's reference stays in its place, also when the
         // reference named no action at its Enter: its number stays in view with the reason in
         // the footer.
-        if let Some(field) = asking.filter(|ask| ask.asked.amount() == Some(&slot.reference)) {
+        if let Some(field) = asking
+            .filter(|ask| matches!(&ask.asked, Asked::Amount(asked) if *asked == slot.reference))
+        {
             let (typed, invalid) = (field.typed.to_owned(), field.invalid);
             let (typed_in, entered, escaped, blurred) =
                 (from.clone(), from.clone(), from.clone(), from.clone());
@@ -321,20 +282,15 @@ pub(super) fn view(
             continue;
         };
         let reserved = action.asks.then(|| measure::amount_slot(window, &words));
-        let words = if root.app.trackers.can_resume(&asker, &slot.reference) {
-            format!("Resume {words}")
-        } else {
-            words
-        };
         let digit = (n < 9).then(|| (n + 1).to_string());
         let mut hint = match &digit {
-            Some(digit) if !paused => format!("{words} ({digit})"),
+            Some(digit) => format!("{words} ({digit})"),
             _ => words.clone(),
         };
         if let Some(effect) = &action.effects {
             hint = format!("{hint} · {effect}");
         }
-        let (pressed, by) = (slot.reference.clone(), asker.clone());
+        let (pressed, by) = (slot.reference.clone(), from.clone());
         let button = kit::Button::secondary(id, words)
             .key_before(digit, digits)
             .density(Density::Read);
@@ -348,7 +304,7 @@ pub(super) fn view(
             &room.key,
             cx,
             move |root, _, _, cx| {
-                root.app.trackers.press_quick(&pressed, by.clone());
+                root.app.trackers.press_quick(&pressed, &by);
                 cx.notify();
             },
         ));
@@ -379,24 +335,6 @@ pub(super) fn view(
                     .w_full()
                     .children(buttons),
             )
-            .children(paused.then(|| {
-                kit::wrapping_row()
-                    .items_center()
-                    .gap(S)
-                    .child(kit::secondary_text("Number keys paused"))
-                    .children(panel_amount.then(|| {
-                        kit::Link::new(format!("screen-amount-{name}"), "Return to amount")
-                            .on_click(super::super::tile::on(
-                                root,
-                                &room.key,
-                                cx,
-                                |root, _, _, cx| {
-                                    trackers::resume_amount(root);
-                                    cx.notify();
-                                },
-                            ))
-                    }))
-            }))
             .children(more)
             .into_any_element(),
     ));
@@ -407,8 +345,7 @@ pub(super) fn view(
 }
 
 /// A digit 1 to 9 presses chosen action N while the tile has the keyboard. One that is no button
-/// now does nothing, and so does every digit while an
-/// amount field is open in any view.
+/// now does nothing.
 pub(super) fn key(
     root: &mut SplatRoot,
     held: &TabKey,
@@ -419,18 +356,14 @@ pub(super) fn key(
     let Some(n) = key.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else {
         return false;
     };
-    if root.app.trackers.asking_open() {
-        return true;
-    }
     let chosen = chosen(root, quick, held, cx);
     if let Some(slot) = chosen
         .slots
         .get(n - 1)
         .filter(|slot| slot.resolved.is_some())
     {
-        // A key acts on the page as it is at the key, as every key of the page does.
-        let asker = root.app.trackers.asker(super::asked_in(held));
-        root.app.trackers.press_quick(&slot.reference, asker);
+        let from = super::asked_in(held);
+        root.app.trackers.press_quick(&slot.reference, &from);
     }
     true
 }
@@ -444,9 +377,7 @@ pub(super) fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    // The trackers keep their list of actions for each revision
-    // (`Trackers::quick_actions`); the chosen ones the DM ticked by hand are a small list.
-    let actions = root.app.trackers.quick_actions();
+    let actions = &root.app.trackers.quick_actions;
     let mut boxes: Vec<(ActionRef, String, Option<String>)> = actions
         .iter()
         .map(|action| {
@@ -462,7 +393,7 @@ pub(super) fn form(
         })
         .collect();
     for chosen in draft.chosen.as_slice() {
-        if QuickActions::resolve(chosen, &actions).is_none() {
+        if QuickActions::resolve(chosen, actions).is_none() {
             boxes.push((
                 chosen.clone(),
                 format!("{} (not in play)", chosen.words()),

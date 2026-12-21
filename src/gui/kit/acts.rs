@@ -18,7 +18,8 @@ use gpui::{
     div,
 };
 
-/// The newest result, then the older ones under one closed section.
+/// The newest result, under a refusal that came after it, then the older ones under one closed
+/// section.
 pub fn acts<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -31,7 +32,10 @@ pub fn acts<'a, W: 'static>(
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
         let (tone, words) = match &act.refused {
-            Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
+            Some(why) => (
+                Tone::Warning,
+                format!("{why} {}", act.words).trim().to_owned(),
+            ),
             None if act.undo.is_some() => (Tone::Success, act.words.clone()),
             None => (Tone::Info, act.words.clone()),
         };
@@ -44,16 +48,32 @@ pub fn acts<'a, W: 'static>(
             let press = super::on_act(cx, move |root| undo(world(root), store, order));
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
-        message
+        for (label, run) in act.offers.clone() {
+            message = message.action(
+                Button::quiet(named(&label), label)
+                    .density(Density::Read)
+                    .on_click(super::clicked(cx, move |root| run(world(root)))),
+            );
+        }
+        let refusal = act.undo.is_none() && act.refused.is_some();
+        let line = message
             .dismiss(
                 IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
                     super::clicked(cx, move |root| store(world(root)).dismiss(order)),
                 ),
             )
-            .into_any_element()
+            .into_any_element();
+        (refusal, line)
     });
-    let mut shown: Vec<_> = lines.next().into_iter().collect();
-    let older: Vec<_> = lines.collect();
+    // A refusal at the top does not hide the result under it.
+    let mut shown = Vec::new();
+    while let Some((refusal, line)) = lines.next() {
+        shown.push(line);
+        if !refusal {
+            break;
+        }
+    }
+    let older: Vec<_> = lines.map(|(_, line)| line).collect();
     if !older.is_empty() {
         let title = match older.len() {
             1 => "1 older result".to_owned(),
@@ -135,10 +155,13 @@ impl RenderOnce for SaveBar {
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));
         }
-        let discard = self.discard.zip(self.on_discard).map(|(label, on_discard)| {
-            Button::quiet(part("discard"), label)
-                .on_click(move |event, window, cx| on_discard(event, window, cx))
-        });
+        let discard = self
+            .discard
+            .zip(self.on_discard)
+            .map(|(label, on_discard)| {
+                Button::quiet(part("discard"), label)
+                    .on_click(move |event, window, cx| on_discard(event, window, cx))
+            });
         super::v_flex()
             .child(
                 super::h_flex()

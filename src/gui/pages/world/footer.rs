@@ -112,13 +112,9 @@ pub(super) fn pressed(
         }
         return;
     }
-    let effect = app.world_page.footer_press_plain(
-        press,
-        &index,
-        &campaign,
-        &mut crate::trackers::Reader(&mut app.trackers),
-        &app.lookup.reader,
-    );
+    let effect = app
+        .world_page
+        .footer_press_plain(press, &index, &campaign, &app.lookup.reader);
     root.reader_effect(Host::World, owner, effect, window, cx);
 }
 

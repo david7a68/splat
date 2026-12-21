@@ -3,6 +3,7 @@ use super::ResultOrder;
 use std::rc::Rc;
 
 type UndoFn<W> = Rc<dyn Fn(&mut W) -> Result<(), String>>;
+type OfferFn<W> = Rc<dyn Fn(&mut W)>;
 
 /// The last act on one object.
 pub struct Act<W> {
@@ -14,6 +15,8 @@ pub struct Act<W> {
     pub undo: Option<String>,
     /// Why the last press of Undo did nothing.
     pub refused: Option<String>,
+    /// More buttons beside Undo, by label.
+    pub offers: Vec<(String, OfferFn<W>)>,
     run: Option<UndoFn<W>>,
 }
 
@@ -49,7 +52,13 @@ impl<W> Acts<W> {
         );
     }
 
-    fn push(&mut self, object: String, words: String, undo: Option<String>, run: Option<UndoFn<W>>) {
+    fn push(
+        &mut self,
+        object: String,
+        words: String,
+        undo: Option<String>,
+        run: Option<UndoFn<W>>,
+    ) {
         self.changed(&object);
         self.0.push(Act {
             id: ResultOrder::issue(),
@@ -57,8 +66,24 @@ impl<W> Acts<W> {
             words,
             undo,
             refused: None,
+            offers: Vec::new(),
             run,
         });
+    }
+
+    /// An act that did nothing, and why.
+    pub fn refuse(&mut self, object: impl ToString, why: impl Into<String>) {
+        self.say(object, "");
+        if let Some(act) = self.0.last_mut() {
+            act.refused = Some(why.into());
+        }
+    }
+
+    /// One more button on the newest result.
+    pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
+        if let Some(act) = self.0.last_mut() {
+            act.offers.push((label.into(), Rc::new(run)));
+        }
     }
 
     /// The object changed by other means: its result ends.
