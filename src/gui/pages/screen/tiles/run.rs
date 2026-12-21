@@ -24,14 +24,9 @@ pub(super) fn view(
                     format!("screen-{}-encounters", room.key.element_name()),
                     "Open Encounters",
                 )
-                .on_click(super::super::tile::on(
-                    root,
-                    &room.key,
-                    cx,
-                    |root, _, _, cx| {
-                        root.show_page(crate::Page::Encounters, cx);
-                    },
-                ))
+                .on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+                    root.show_page(crate::Page::Encounters, cx);
+                }))
                 .into_any_element()
             }),
         });
@@ -98,14 +93,9 @@ pub(super) fn view(
         ))
         .min_h(crate::gui::theme::MIN_TARGET)
         .cursor_pointer()
-        .on_click(super::super::tile::on(
-            root,
-            &room.key,
-            cx,
-            |root, _, _, cx| {
-                root.show_page(crate::Page::Run, cx);
-            },
-        ));
+        .on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+            root.show_page(crate::Page::Run, cx);
+        }));
     let back = crate::gui::pages::run::back_label(run);
     let open = kit::IconButton::new(
         ElementId::Name(
@@ -120,12 +110,9 @@ pub(super) fn view(
         back,
     )
     .hint(format!("{back} (Enter)"))
-    .on_click(super::super::tile::on(
-        root,
-        &room.key,
-        cx,
-        |root, _, _, cx| root.show_page(crate::Page::Run, cx),
-    ));
+    .on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+        root.show_page(crate::Page::Run, cx)
+    }));
     View {
         actions: vec![open.into_any_element()],
         warning: None,

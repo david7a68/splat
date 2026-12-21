@@ -131,7 +131,7 @@ fn empty(plan: &Coming, root: &SplatRoot, key: &TabKey, cx: &mut Context<SplatRo
                     gpui::ElementId::Name(format!("screen-plan-{}", key.element_name()).into()),
                     "Open Session",
                 )
-                .on_click(tile::on(root, key, cx, |root, _, _, cx| {
+                .on_click(tile::on(key, cx, |root, _, _, cx| {
                     open_plan(root);
                     root.show_page(crate::Page::Sessions, cx);
                 }))

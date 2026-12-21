@@ -192,7 +192,6 @@ pub(super) fn view(
                     };
                     crate::gui::kit::Link::new(format!("rolls-{}", room.key.element_name()), label)
                         .on_click(super::tile::on(
-                            root,
                             &room.key,
                             cx,
                             move |root, _, window, cx| {

@@ -368,7 +368,7 @@ pub(super) fn section_settings(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let selected = tab.clone();
-    tile::on(root, tab, cx, move |root, _, window, cx| {
+    tile::on(tab, cx, move |root, _, window, cx| {
         choose_section(root, SectionFor::Change(&selected), window, cx);
     })
 }
@@ -414,7 +414,7 @@ pub(super) fn quick_settings(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let target = tab.clone();
-    tile::on(root, tab, cx, move |root, _, window, cx| {
+    tile::on(tab, cx, move |root, _, window, cx| {
         if let Some(pending) = root
             .app
             .screen

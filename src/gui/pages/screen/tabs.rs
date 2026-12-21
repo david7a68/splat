@@ -175,15 +175,10 @@ pub(super) fn tab_actions(
         )
     };
     if hidden > 0 {
-        let select = Rc::new(tile::on(
-            root,
-            key,
-            cx,
-            |root, target: &TabKey, window, cx| {
-                choose(root, target, window, cx);
-                cx.notify();
-            },
-        ));
+        let select = Rc::new(tile::on(key, cx, |root, target: &TabKey, window, cx| {
+            choose(root, target, window, cx);
+            cx.notify();
+        }));
         let names = super::tab_names(root, tabs);
         let tabs = tabs.clone();
         let active = key.clone();
@@ -221,7 +216,7 @@ pub(super) fn tab_actions(
                 .blocked(
                     (!tabs.can_move(key.tab(), direction)).then_some("The tab is at this end."),
                 )
-                .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                .on_click(tile::on(key, cx, move |root, _, window, cx| {
                     act(root, &target, OnTab::Move(direction), window, cx);
                 })),
         );
@@ -256,7 +251,7 @@ pub(super) fn tab_actions(
     }
     let menu = menu
         .item(
-            remove.on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+            remove.on_click(tile::on(key, cx, move |root, _, window, cx| {
                 act(root, &target, OnTab::Remove, window, cx);
             })),
         )

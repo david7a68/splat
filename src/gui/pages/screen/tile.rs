@@ -1617,29 +1617,32 @@ pub(super) fn plays_on(
     on_page && shown && matches!(mode, crate::screen::Mode::Play)
 }
 
-/// The one way a kind's control gets a handler: `act` runs only while the page plays tile
-/// `key`'s grid at the event ([`plays_on`]). A kind makes no listener of its own.
+/// Whether the page plays the tab `key` names.
+pub(super) fn plays(root: &mut SplatRoot, key: &TabKey, window: &Window, cx: &gpui::App) -> bool {
+    plays_on(root, window, cx, key.grid())
+        && super::current_tab(root, key.tile_key()).as_ref() == Some(key)
+}
+
+/// The handler of a control in a tile's body: `act` runs only while the page plays its tab.
 pub(super) fn on<E: ?Sized + 'static>(
-    root: &SplatRoot,
     key: &TabKey,
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot, &E, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
-    let owner = if root.pages.screen.mode.last().arranging() {
-        InputOwner::Preview
-    } else {
-        InputOwner::Tab(tabs::presentation(root, key).expect("rendering the selected body"))
-    };
-    owner.on(cx, act)
+    let key = key.clone();
+    cx.listener(move |root, event, window, cx| {
+        if plays(root, &key, window, cx) {
+            act(root, event, window, cx);
+        }
+    })
 }
 
 pub(super) fn on_act(
-    root: &SplatRoot,
     key: &TabKey,
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let handler = on(root, key, cx, move |root, (): &(), window, cx| {
+    let handler = on(key, cx, move |root, (): &(), window, cx| {
         act(root, window, cx)
     });
     move |window, cx| handler(&(), window, cx)

@@ -119,7 +119,6 @@ pub(super) fn duplicate(
     )
     .density(Density::Read)
     .on_click(super::super::tile::on(
-        root,
         &room.key,
         cx,
         move |root, _, window, cx| {
@@ -177,7 +176,6 @@ pub(super) fn view(
         actions.push(
             history_button(step, true, owns_keys, available)
                 .on_click(super::super::tile::on(
-                    root,
                     &room.key,
                     cx,
                     move |root, _, window, cx| {

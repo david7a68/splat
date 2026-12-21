@@ -173,7 +173,7 @@ pub(super) fn view(
     let actions = source_status(&projection.source, room.actions - S, window);
     if projection.glances.is_empty() {
         let open = kit::Link::new(id(room, "open-party"), "Open Party").on_click(
-            super::super::tile::on(root, &room.key, cx, |root, _, _, cx| {
+            super::super::tile::on(&room.key, cx, |root, _, _, cx| {
                 root.show_page(crate::Page::Party, cx)
             }),
         );
@@ -252,7 +252,7 @@ pub(in crate::gui::pages::screen) fn rest_menu(
         menu = menu.item(
             kit::MenuItem::new(party_rest_label(root, rest))
                 .blocked(blocked.clone())
-                .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                .on_click(tile::on(key, cx, move |root, _, window, cx| {
                     act(root, window, cx)
                 })),
         );
@@ -279,7 +279,7 @@ fn foot(
             .hint(name)
             .density(Density::Read)
             .blocked(blocked.clone())
-            .on_click(tile::on(root, &room.key, cx, move |root, _, window, cx| {
+            .on_click(tile::on(&room.key, cx, move |root, _, window, cx| {
                 act(root, window, cx)
             }))
             .into_any_element()

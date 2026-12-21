@@ -1,153 +1,80 @@
-//! The DM screen's settings that are not the campaign's: the row height, kept for this computer
-//! (it follows the monitor), and the grid shown, kept for this window and campaign. Both are in
-//! the UI state ([`Kept`]); callers read them through [`settings`] and [`Kept::shown`], so the
-//! place they are kept can change without a change to a caller.
-use super::{GridId, Screen, TabId, TileId};
+//! What this computer keeps for the DM screen: the row height, and the grid and tabs shown.
+use super::Screen;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// The height of one grid row: 72 px by default, 48 to 120 px in steps of 4.
+/// 48 to 120 px in steps of 4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowHeight(u16);
 
 impl RowHeight {
-    pub const DEFAULT: Self = Self(72);
     pub const LEAST: u16 = 48;
     pub const MOST: u16 = 120;
     pub const STEP: u16 = 4;
 
-    /// The height nearest `px` that the setting allows.
     pub fn new(px: i64) -> Self {
-        let clamped = px.clamp(i64::from(Self::LEAST), i64::from(Self::MOST));
-        let step = i64::from(Self::STEP);
-        let snapped = (clamped + step / 2) / step * step;
-        Self(snapped.clamp(i64::from(Self::LEAST), i64::from(Self::MOST)) as u16)
+        let px = px.clamp(Self::LEAST.into(), Self::MOST.into()) as u16;
+        Self((px + Self::STEP / 2) / Self::STEP * Self::STEP)
     }
 
     pub fn px(self) -> f32 {
-        f32::from(self.0)
+        self.0.into()
     }
 
-    /// Its whole pixels.
     pub fn get(self) -> u16 {
         self.0
     }
 }
 
-/// What the UI state keeps for the DM screen.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
-    /// The row height, when the DM changed it on this computer.
     #[serde(default)]
     pub row_height: Option<u16>,
-    /// The grid shown, by campaign. Private: only [`Kept::show`] changes it (with the page's
-    /// mode), and a saved one comes back whole through serde at startup.
+    /// The grid shown in each campaign.
     #[serde(default)]
-    shown: BTreeMap<Uuid, String>,
-    /// The tab shown in each tile, by campaign.
+    pub shown: BTreeMap<Uuid, String>,
     #[serde(default)]
     pub tabs: BTreeMap<Uuid, Vec<ShownTab>>,
 }
 
-/// The tab shown in one tile, by its grid, tile and tab IDs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShownTab {
     pub grid: String,
     pub tile: String,
-    pub tab: TabId,
+    pub tab: String,
 }
 
 impl Kept {
-    /// The index of the grid shown in `campaign`'s DM screen: the one kept for it while the
-    /// screen still has it, else the first.
     pub fn shown(&self, campaign: Uuid, screen: &Screen) -> usize {
-        self.shown
-            .get(&campaign)
-            .and_then(|id| screen.grids().iter().position(|grid| grid.id.0 == *id))
-            .unwrap_or(0)
+        let id = self.shown.get(&campaign);
+        let at = id.and_then(|id| screen.grids.iter().position(|grid| grid.id == *id));
+        at.unwrap_or(0)
     }
 
-    /// The id of the grid kept as shown for `campaign`, if any.
-    #[cfg(test)]
-    pub fn shown_id(&self, campaign: Uuid) -> Option<&str> {
-        self.shown.get(&campaign).map(String::as_str)
+    pub fn row_height(&self) -> RowHeight {
+        RowHeight::new(self.row_height.unwrap_or(72).into())
     }
 
-    /// A `Kept` that shows `grid` in `campaign` (a saved UI state, for a test).
-    #[cfg(test)]
-    pub fn showing(campaign: Uuid, grid: &GridId) -> Self {
-        Self {
-            row_height: None,
-            shown: BTreeMap::from([(campaign, grid.0.clone())]),
-            tabs: BTreeMap::new(),
-        }
+    pub fn tab(&self, campaign: Uuid, key: &super::TileKey) -> Option<&str> {
+        let tabs = self.tabs.get(&campaign)?;
+        let shown = tabs.iter().find(|tab| tab.of(key))?;
+        Some(&shown.tab)
     }
 
-    /// Keep `height` as this computer's row height.
-    pub fn keep_row_height(&mut self, height: RowHeight) {
-        self.row_height = Some(height.get());
-    }
-
-    /// Show `grid` in `campaign`'s DM screen: the one way the grid shown changes. It takes the
-    /// page's mode, so the grid shown and the mode never disagree, not even before the next
-    /// frame (a drag on another grid drops at once).
-    pub fn show<F: super::ScreenForm>(
-        &mut self,
-        campaign: Uuid,
-        grid: &GridId,
-        mode: &mut super::PageMode<F>,
-        screen: &super::DmScreen,
-    ) {
-        self.shown.insert(campaign, grid.0.clone());
-        mode.shows(grid, screen);
-    }
-
-    /// The remembered tab. The current tab list resolves it before use.
-    pub fn tab(&self, campaign: Uuid, grid: &GridId, tile: &TileId) -> Option<&TabId> {
-        self.tabs
-            .get(&campaign)?
-            .iter()
-            .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
-            .map(|tab| &tab.tab)
-    }
-
-    pub fn select_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, id: Option<TabId>) {
-        if let Some(id) = id {
-            self.show_tab(campaign, grid, tile, id);
-        } else if let Some(tabs) = self.tabs.get_mut(&campaign) {
-            tabs.retain(|tab| tab.grid != grid.0 || tab.tile != tile.0);
-        }
-    }
-
-    /// Remember one tab for this tile.
-    pub fn show_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, id: TabId) {
+    pub fn select_tab(&mut self, campaign: Uuid, key: &super::TileKey, tab: Option<String>) {
         let tabs = self.tabs.entry(campaign).or_default();
-        match tabs
-            .iter_mut()
-            .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
-        {
-            Some(tab) => tab.tab = id,
-            None => tabs.push(ShownTab {
-                grid: grid.0.clone(),
-                tile: tile.0.clone(),
-                tab: id,
-            }),
-        }
+        tabs.retain(|shown| !shown.of(key));
+        tabs.extend(tab.map(|tab| ShownTab {
+            grid: key.grid.clone(),
+            tile: key.tile.clone(),
+            tab,
+        }));
     }
 }
 
-/// The DM screen's settings now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settings {
-    pub row_height: RowHeight,
-}
-
-/// The one way to the DM screen's settings.
-pub fn settings(kept: &Kept) -> Settings {
-    Settings {
-        row_height: kept
-            .row_height
-            .map_or(RowHeight::DEFAULT, |px| RowHeight::new(i64::from(px))),
+impl ShownTab {
+    fn of(&self, key: &super::TileKey) -> bool {
+        self.grid == key.grid && self.tile == key.tile
     }
 }

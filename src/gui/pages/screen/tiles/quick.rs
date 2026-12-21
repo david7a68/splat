@@ -230,7 +230,6 @@ pub(super) fn view(
             let field = kit::TextField::new(id, typed)
                 .focus(focus)
                 .on_change(super::super::tile::on(
-                    root,
                     &room.key,
                     cx,
                     move |root, words: &str, _, cx| {
@@ -239,7 +238,6 @@ pub(super) fn view(
                     },
                 ))
                 .on_enter(super::super::tile::on_act(
-                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -248,7 +246,6 @@ pub(super) fn view(
                     },
                 ))
                 .on_escape(super::super::tile::on_act(
-                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -257,7 +254,6 @@ pub(super) fn view(
                     },
                 ))
                 .on_blur(super::super::tile::on_act(
-                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -300,7 +296,6 @@ pub(super) fn view(
             button
         };
         let button = button.hint(hint).on_click(super::super::tile::on(
-            root,
             &room.key,
             cx,
             move |root, _, _, cx| {

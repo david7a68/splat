@@ -161,7 +161,7 @@ pub(in crate::gui::pages::screen) fn open_in_lookup(
     };
     let entry = one.id();
     let from = key.clone();
-    Some(tile::on(root, key, cx, move |root, _, window, cx| {
+    Some(tile::on(key, cx, move |root, _, window, cx| {
         super::super::lookup_for_link(root, &from, window, cx, |root| {
             root.app.lookup.open_id(entry);
         });
@@ -227,15 +227,10 @@ pub(super) fn view(
                     id(key.tile_key(), "replace-missing"),
                     "Replace entry",
                 )
-                .on_click(tile::on(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, _, _, cx| {
-                        open_replacement(root, &key, cx);
-                        cx.notify();
-                    },
-                ))]))
+                .on_click(tile::on(&room.key, cx, move |root, _, _, cx| {
+                    open_replacement(root, &key, cx);
+                    cx.notify();
+                }))]))
                 .into_any_element()
         }
         _ => kit::h_flex()
@@ -790,7 +785,6 @@ fn reader(
     let follow: crate::gui::pages::reader::entry::OnNote = {
         let followed = tile.clone();
         Rc::new(tile::on(
-            root,
             tile,
             cx,
             move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, window, cx| {
@@ -803,7 +797,6 @@ fn reader(
     let bold: crate::gui::pages::reader::entry::OnNamed = {
         let followed = tile.clone();
         Rc::new(tile::on(
-            root,
             tile,
             cx,
             move |root: &mut SplatRoot, words: &str, window, cx| {
@@ -822,7 +815,6 @@ fn reader(
     };
     let on_open = tile.clone();
     let open = tile::on(
-        root,
         tile,
         cx,
         move |root: &mut SplatRoot, link: &EntryLink, window, cx| {
