@@ -53,19 +53,19 @@ pub struct Equipment {
     pub allowed: Vec<String>,
     pub attunement: String,
 }
-#[derive(Deserialize)]
-#[serde(rename = "Action", deny_unknown_fields)]
-struct RawAction {
-    name: String,
-    activation: Activation,
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    pub name: String,
+    pub activation: Activation,
     #[serde(default)]
-    requirements: Vec<RawRequirement>,
-    targets: Map<Target>,
+    pub requirements: Vec<Requirement>,
+    pub targets: Map<Target>,
     #[serde(default)]
-    costs: Vec<RawCost>,
+    pub costs: Vec<Cost>,
     #[serde(default)]
-    rolls: Map<RollDef>,
-    steps: Vec<RawStep>,
+    pub rolls: Map<RollDef>,
+    pub steps: Vec<Step>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,12 +75,12 @@ pub struct Activation {
     pub timing: String,
     pub cost_at: String,
 }
-#[derive(Deserialize)]
-#[serde(rename = "Requirement", deny_unknown_fields)]
-struct RawRequirement {
-    predicate: String,
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Requirement {
+    pub predicate: String,
     subject: Option<String>,
-    minimum: Option<i64>,
+    pub minimum: Option<i64>,
     spell: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -115,11 +115,11 @@ pub struct Range {
     pub touch: bool,
     pub long: Option<i64>,
 }
-#[derive(Deserialize)]
-#[serde(rename = "Cost", deny_unknown_fields)]
-struct RawCost {
-    from: String,
-    resource: Option<Value>,
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cost {
+    pub from: String,
+    pub resource: Option<Value>,
     amount: Option<i64>,
     quantity: Option<i64>,
     at: String,
@@ -130,7 +130,7 @@ pub struct RollDef {
     pub expression: Option<String>,
     pub dice: Option<DynamicDice>,
     pub modifier: Option<Value>,
-    pub scope: String,
+    pub scope: Scope,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,101 +140,47 @@ pub struct DynamicDice {
     pub add: Value,
 }
 
-#[derive(Clone, Debug)]
-pub struct Action {
-    pub name: String,
-    pub activation: Activation,
-    pub requirements: Vec<Requirement>,
-    pub targets: Map<Target>,
-    pub cost: Option<Cost>,
-    pub rolls: Map<CompiledRoll>,
-    pub steps: Vec<Step>,
-}
-
-#[derive(Clone, Debug)]
-pub enum Requirement {
-    SpellCasting,
-    Accessible,
-    FreeHands(i64),
-}
-
-// The proof supports a single debit of exactly one slot or one item.
-#[derive(Clone, Debug)]
-pub enum Cost {
-    Slot { binding: String },
-    Item,
-}
-
-#[derive(Clone, Debug)]
-pub struct CompiledRoll {
-    pub dice: RollDice,
-    pub modifier: Option<Value>,
-    pub scope: Scope,
-}
-
-#[derive(Clone, Debug)]
-pub enum RollDice {
-    Fixed(Dice),
-    Dynamic(DynamicDice),
-}
-
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     Use,
     Target,
     Attack,
 }
 
-// Only the note reader handles optional operation fields. A compiled step carries
-// the operands for exactly one operation.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawStep {
-    key: String,
-    operation: String,
-    target: Option<String>,
-    kind: Option<String>,
-    roll: Option<String>,
-    on_hit: Option<Hit>,
-    ability: Option<String>,
-    dc: Option<Value>,
-    damage: Option<Vec<Damage>>,
-    success: Option<Success>,
-    amount: Option<Value>,
-    count: Option<Value>,
-    steps: Option<Vec<RawStep>>,
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "operation", deny_unknown_fields)]
 pub enum Step {
+    #[serde(rename = "splat:repeat")]
     Repeat {
+        key: String,
         count: Value,
         steps: Vec<Step>,
     },
-    Target {
+    #[serde(rename = "dnd2024:attack")]
+    Attack {
         key: String,
         target: String,
-        effect: Effect,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub enum Effect {
-    Attack {
+        kind: String,
         roll: String,
-        damage: Vec<Damage>,
+        on_hit: Hit,
     },
+    #[serde(rename = "dnd2024:save_damage")]
     SaveDamage {
+        key: String,
+        target: String,
         ability: String,
         dc: Value,
-        scale: Scale,
+        success: Success,
         damage: Vec<Damage>,
     },
+    #[serde(rename = "dnd2024:heal")]
     Heal {
+        key: String,
+        target: String,
         amount: Value,
     },
 }
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hit {
@@ -277,18 +223,57 @@ pub struct Definition {
 fn read<T: serde::de::DeserializeOwned>(entry: &Entry, name: &str) -> Result<Option<T>, String> {
     entry
         .fields
-        .get(Value::String(name.into()))
+        .get(name)
         .map(|v| {
-            let value = if name == "splat_creature"
-                && let Some(fields) = v.as_mapping()
-            {
-                Value::Mapping(crate::content::stat_blocks::creature_mechanics(fields))
-            } else {
-                v.clone()
+            let data;
+            let source = match (name, v) {
+                ("splat_creature", Value::Mapping(fields)) => {
+                    data = Value::Mapping(crate::content::stat_blocks::creature_mechanics(fields));
+                    &data
+                }
+                ("splat_actions", Value::Mapping(actions)) => {
+                    let mut actions = actions.clone();
+                    for action in actions.values_mut() {
+                        omit_null_operands(action);
+                    }
+                    data = Value::Mapping(actions);
+                    &data
+                }
+                _ => v,
             };
-            serde_yaml_ng::from_value(value).map_err(|e| format!("{} {name}: {e}", entry.name))
+            T::deserialize(source).map_err(|e| format!("{} {name}: {e}", entry.name))
         })
         .transpose()
+}
+
+// A known operand written as null has always meant absent.
+fn omit_null_operands(action: &mut Value) {
+    if let Some(Value::Sequence(steps)) = action.get_mut("steps") {
+        for step in steps {
+            if let Some(fields) = step.as_mapping_mut() {
+                fields.retain(|k, v| {
+                    !v.is_null()
+                        || !matches!(
+                            k.as_str(),
+                            Some(
+                                "target"
+                                    | "kind"
+                                    | "roll"
+                                    | "on_hit"
+                                    | "ability"
+                                    | "dc"
+                                    | "damage"
+                                    | "success"
+                                    | "amount"
+                                    | "count"
+                                    | "steps"
+                            )
+                        )
+                });
+            }
+            omit_null_operands(step);
+        }
+    }
 }
 
 pub fn compile(entry: &Entry) -> Result<Definition, String> {
@@ -299,7 +284,7 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         ));
     }
     if let Some(rule) = read::<serde_yaml_ng::Mapping>(entry, "splat_rule")?
-        && let Some(implementation) = rule.get(Value::String("implementation".into()))
+        && let Some(implementation) = rule.get("implementation")
     {
         return Err(format!(
             "Definition is not executable: unavailable rule adapter {implementation:?}"
@@ -346,9 +331,8 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         spell: read(entry, "splat_spell")?,
         item: read(entry, "splat_item")?,
         parameters: read(entry, "splat_parameters")?.unwrap_or_default(),
-        actions: Map::new(),
+        actions: read(entry, "splat_actions")?.unwrap_or_default(),
     };
-    let actions: Map<RawAction> = read(entry, "splat_actions")?.unwrap_or_default();
     if !entry.inventory.is_empty() {
         return Err("Authored inventories are not instantiated by this proof executor".into());
     }
@@ -478,12 +462,11 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
             return Err(format!("Stat {key} exceeds proof numeric limit"));
         }
     }
-    if actions.is_empty() {
+    if d.actions.is_empty() {
         return Err("No supported executable actions".into());
     }
-    for (key, action) in actions {
-        let action = compile_action(&key, action, &d.parameters)?;
-        d.actions.insert(key, action);
+    for (key, action) in &d.actions {
+        check_action(key, action, &d.parameters)?;
     }
     Ok(d)
 }
@@ -566,7 +549,7 @@ pub fn expression(
     }
     Err("Unsupported expression shape".into())
 }
-fn compile_action(key: &str, a: RawAction, parameters: &Map<Parameter>) -> Result<Action, String> {
+fn check_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result<(), String> {
     if !["action", "bonus_action"].contains(&a.activation.economy.as_str())
         || a.activation.timing != "on_turn"
         || a.activation.cost_at != "commit"
@@ -574,21 +557,18 @@ fn compile_action(key: &str, a: RawAction, parameters: &Map<Parameter>) -> Resul
     {
         return Err(format!("{key}: unsupported activation"));
     }
-    let mut requirements = Vec::with_capacity(a.requirements.len());
-    for r in a.requirements {
-        requirements.push(
-            match (
-                r.predicate.as_str(),
-                r.subject.as_deref(),
-                r.minimum,
-                r.spell.as_deref(),
-            ) {
-                ("dnd2024:spell_casting", None, None, Some("self")) => Requirement::SpellCasting,
-                ("accessible", Some("source_item"), None, None) => Requirement::Accessible,
-                ("free_hands", Some("actor"), Some(n), None) if n > 0 => Requirement::FreeHands(n),
-                _ => return Err(format!("Unsupported requirement {}", r.predicate)),
-            },
-        );
+    for r in &a.requirements {
+        match (
+            r.predicate.as_str(),
+            r.subject.as_deref(),
+            r.minimum,
+            r.spell.as_deref(),
+        ) {
+            ("dnd2024:spell_casting", None, None, Some("self"))
+            | ("accessible", Some("source_item"), None, None) => (),
+            ("free_hands", Some("actor"), Some(n), None) if n > 0 => (),
+            _ => return Err(format!("Unsupported requirement {}", r.predicate)),
+        }
     }
     for t in a.targets.values() {
         if t.assumption.is_some() != t.area.is_some()
@@ -609,224 +589,131 @@ fn compile_action(key: &str, a: RawAction, parameters: &Map<Parameter>) -> Resul
             return Err("Unsupported target selector".into());
         }
     }
-    let cost = match a.costs.as_slice() {
-        [] => None,
-        [
-            RawCost {
-                from,
-                resource: Some(resource),
-                amount: Some(1),
-                quantity: None,
-                at,
-            },
-        ] if from == "actor" && at == "dnd2024:spell_slot_expenditure" => {
-            let resource = resource.as_mapping().ok_or("Resource needs a binding")?;
-            let name = resource
-                .get("binding")
-                .and_then(Value::as_str)
-                .ok_or("Resource needs a binding")?;
-            if resource.len() != 1
-                || parameters
-                    .get(name)
-                    .is_none_or(|p| p.kind != "actor_resource")
-            {
-                return Err("Invalid resource binding type".into());
+    if a.costs.len() > 1 {
+        return Err("Multiple costs require a wider cost contract than this proof supports".into());
+    }
+    if let Some(c) = a.costs.first() {
+        match (
+            c.from.as_str(),
+            c.at.as_str(),
+            c.amount,
+            c.quantity,
+            &c.resource,
+        ) {
+            ("actor", "dnd2024:spell_slot_expenditure", Some(1), None, Some(resource)) => {
+                let name = resource["binding"]
+                    .as_str()
+                    .ok_or("Resource needs a binding")?;
+                if resource.as_mapping().is_none_or(|m| m.len() != 1)
+                    || parameters
+                        .get(name)
+                        .is_none_or(|p| p.kind != "actor_resource")
+                {
+                    return Err("Invalid resource binding type".into());
+                }
             }
-            Some(Cost::Slot {
-                binding: name.to_owned(),
-            })
+            ("source_item", "resolution", None, Some(1), None) => (),
+            _ => return Err("Unsupported cost".into()),
         }
-        [
-            RawCost {
-                from,
-                resource: None,
-                amount: None,
-                quantity: Some(1),
-                at,
-            },
-        ] if from == "source_item" && at == "resolution" => Some(Cost::Item),
-        [_] => return Err("Unsupported cost".into()),
-        _ => {
-            return Err(
-                "Multiple costs require a wider cost contract than this proof supports".into(),
-            );
-        }
-    };
-    let mut rolls = Map::new();
-    for (name, roll) in &a.rolls {
-        let scope = match roll.scope.as_str() {
-            "use" => Scope::Use,
-            "target" => Scope::Target,
-            "attack" => Scope::Attack,
-            _ => return Err("Invalid roll definition".into()),
-        };
-        let dice = match (&roll.expression, &roll.dice) {
-            (Some(text), None) => RollDice::Fixed(Dice::parse(text)?),
+    }
+    let check = |value| expression(value, parameters, false, &a.rolls);
+    for roll in a.rolls.values() {
+        match (&roll.expression, &roll.dice) {
+            (Some(text), None) => {
+                Dice::parse(text)?;
+            }
             (None, Some(dice)) => {
-                if dice.sides == 0 || dice.sides > 1_000_000 {
+                if !(1..=1_000_000).contains(&dice.sides) {
                     return Err("Invalid die size".into());
                 }
-                expression(&dice.count, parameters, false, &a.rolls)?;
-                expression(&dice.add, parameters, false, &a.rolls)?;
-                RollDice::Dynamic(dice.clone())
+                check(&dice.count)?;
+                check(&dice.add)?;
             }
             _ => return Err("Invalid roll definition".into()),
-        };
-        if let Some(modifier) = &roll.modifier {
-            expression(modifier, parameters, false, &a.rolls)?;
         }
-        rolls.insert(
-            name.clone(),
-            CompiledRoll {
-                dice,
-                modifier: roll.modifier.clone(),
-                scope,
-            },
-        );
+        if let Some(modifier) = &roll.modifier {
+            check(modifier)?;
+        }
     }
-    fn compile_steps(
-        steps: Vec<RawStep>,
-        targets: &Map<Target>,
-        rolls: &Map<RollDef>,
-        params: &Map<Parameter>,
-        keys: &mut std::collections::BTreeSet<String>,
-    ) -> Result<Vec<Step>, String> {
-        let damage = |components: Vec<Damage>| -> Result<Vec<Damage>, String> {
-            if components.is_empty() {
-                return Err("Empty damage components".into());
-            }
-            for d in &components {
-                damage_type(&d.kind)?;
-                expression(&d.amount, params, true, rolls)?;
-            }
-            Ok(components)
+    let mut keys = std::collections::BTreeSet::new();
+    let mut pending: Vec<_> = a.steps.iter().rev().collect();
+    while let Some(step) = pending.pop() {
+        let key = match step {
+            Step::Repeat { key, .. }
+            | Step::Attack { key, .. }
+            | Step::SaveDamage { key, .. }
+            | Step::Heal { key, .. } => key,
         };
-        let mut compiled = Vec::with_capacity(steps.len());
-        for s in steps {
-            if !keys.insert(s.key.clone()) {
-                return Err(format!("Duplicate step {}", s.key));
-            }
-            if s.operation == "splat:repeat" {
-                if s.target.is_some()
-                    || s.kind.is_some()
-                    || s.roll.is_some()
-                    || s.on_hit.is_some()
-                    || s.ability.is_some()
-                    || s.dc.is_some()
-                    || s.damage.is_some()
-                    || s.success.is_some()
-                    || s.amount.is_some()
-                {
-                    return Err("Unexpected repeat fields".into());
+        if !keys.insert(key) {
+            return Err(format!("Duplicate step {key}"));
+        }
+        if let Step::Repeat { count, steps, .. } = step {
+            check(count)?;
+            pending.extend(steps.iter().rev());
+            continue;
+        }
+        if !a.targets.contains_key(step.target()) {
+            return Err("Unknown target binding".into());
+        }
+        let damage = match step {
+            Step::Attack {
+                kind, roll, on_hit, ..
+            } => {
+                if !matches!(
+                    kind.as_str(),
+                    "melee_weapon" | "ranged_weapon" | "ranged_spell"
+                ) {
+                    return Err("Invalid attack step".into());
                 }
-                let count = s.count.ok_or("Repeat count missing")?;
-                expression(&count, params, false, rolls)?;
-                let steps = compile_steps(
-                    s.steps.ok_or("Repeat steps missing")?,
-                    targets,
-                    rolls,
-                    params,
-                    keys,
-                )?;
-                compiled.push(Step::Repeat { count, steps });
+                let r = a.rolls.get(roll).ok_or("Invalid attack step")?;
+                if r.expression.as_deref() != Some("1d20") || r.scope != Scope::Attack {
+                    return Err("Attack needs attack-scoped 1d20".into());
+                }
+                &on_hit.damage
+            }
+            Step::SaveDamage {
+                ability,
+                dc,
+                success,
+                damage,
+                ..
+            } => {
+                if !splat_content::combat::ABILITIES.contains(&ability.as_str()) {
+                    return Err("Invalid saving throw step".into());
+                }
+                check(dc)?;
+                let scale = &success.damage_scale;
+                if ![(0, 1), (1, 2)].contains(&(scale.numerator, scale.denominator)) {
+                    return Err("Unsupported save damage scale".into());
+                }
+                damage
+            }
+            Step::Heal { amount, .. } => {
+                expression(amount, parameters, true, &a.rolls)?;
                 continue;
             }
-            if s.count.is_some() || s.steps.is_some() {
-                return Err("Unexpected nested steps".into());
-            }
-            let target = s
-                .target
-                .filter(|t| targets.contains_key(t))
-                .ok_or("Unknown target binding")?;
-            let effect = match s.operation.as_str() {
-                "dnd2024:attack" => {
-                    if !matches!(
-                        s.kind.as_deref(),
-                        Some("melee_weapon" | "ranged_weapon" | "ranged_spell")
-                    ) || s.ability.is_some()
-                        || s.dc.is_some()
-                        || s.damage.is_some()
-                        || s.success.is_some()
-                        || s.amount.is_some()
-                    {
-                        return Err("Invalid attack step".into());
-                    }
-                    let roll = s.roll.ok_or("Invalid attack step")?;
-                    let r = rolls.get(&roll).ok_or("Invalid attack step")?;
-                    if r.expression.as_deref() != Some("1d20") || r.scope != "attack" {
-                        return Err("Attack needs attack-scoped 1d20".into());
-                    }
-                    Effect::Attack {
-                        roll,
-                        damage: damage(s.on_hit.ok_or("Missing on_hit")?.damage)?,
-                    }
-                }
-                "dnd2024:save_damage" => {
-                    if s.kind.is_some()
-                        || s.roll.is_some()
-                        || s.on_hit.is_some()
-                        || s.amount.is_some()
-                    {
-                        return Err("Invalid saving throw step".into());
-                    }
-                    let ability = s
-                        .ability
-                        .filter(|name| splat_content::combat::ABILITIES.contains(&name.as_str()))
-                        .ok_or("Invalid saving throw step")?;
-                    let dc = s.dc.ok_or("Missing save DC")?;
-                    expression(&dc, params, false, rolls)?;
-                    let scale = s.success.ok_or("Missing save success rule")?.damage_scale;
-                    if ![(0, 1), (1, 2)].contains(&(scale.numerator, scale.denominator)) {
-                        return Err("Unsupported save damage scale".into());
-                    }
-                    Effect::SaveDamage {
-                        ability,
-                        dc,
-                        scale,
-                        damage: damage(s.damage.ok_or("Missing save damage")?)?,
-                    }
-                }
-                "dnd2024:heal" => {
-                    if s.kind.is_some()
-                        || s.roll.is_some()
-                        || s.on_hit.is_some()
-                        || s.ability.is_some()
-                        || s.dc.is_some()
-                        || s.damage.is_some()
-                        || s.success.is_some()
-                    {
-                        return Err("Unexpected healing fields".into());
-                    }
-                    let amount = s.amount.ok_or("Missing healing amount")?;
-                    expression(&amount, params, true, rolls)?;
-                    Effect::Heal { amount }
-                }
-                _ => return Err(format!("Unsupported operation {}", s.operation)),
-            };
-            compiled.push(Step::Target {
-                key: s.key,
-                target,
-                effect,
-            });
+            Step::Repeat { .. } => unreachable!(),
+        };
+        if damage.is_empty() {
+            return Err("Empty damage components".into());
         }
-        Ok(compiled)
+        for d in damage {
+            damage_type(&d.kind)?;
+            expression(&d.amount, parameters, true, &a.rolls)?;
+        }
     }
-    let steps = compile_steps(
-        a.steps,
-        &a.targets,
-        &a.rolls,
-        parameters,
-        &mut std::collections::BTreeSet::new(),
-    )?;
-    Ok(Action {
-        name: a.name,
-        activation: a.activation,
-        requirements,
-        targets: a.targets,
-        cost,
-        rolls,
-        steps,
-    })
+    Ok(())
+}
+
+impl Step {
+    pub(super) fn target(&self) -> &str {
+        match self {
+            Self::Attack { target, .. }
+            | Self::SaveDamage { target, .. }
+            | Self::Heal { target, .. } => target,
+            Self::Repeat { .. } => unreachable!(),
+        }
+    }
 }
 #[derive(Debug, Serialize)]
 pub struct Capability {

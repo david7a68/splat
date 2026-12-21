@@ -1,10 +1,8 @@
-//! `splat_kind: encounter_group`: a reusable, named list of creatures that a DM adds to a
-//! running encounter when they arrive. This reads the note. A run decides what it does.
+use super::Yaml;
 use super::{Entry, Reference, overrides::Overrides, resource_key};
 use serde_yaml_ng::{Mapping, Value};
 use uuid::Uuid;
 
-/// A group is a fixed list for one table, so a typing mistake cannot flood a run.
 pub const MAX_COUNT: u64 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +16,6 @@ pub struct Member {
 pub struct EncounterGroup {
     pub side: String,
     pub sides: super::sides::Sides,
-    /// The one encounter this group is for. With none, a run of any encounter offers it.
     pub encounter: Option<Uuid>,
     pub members: Vec<Member>,
 }
@@ -36,8 +33,6 @@ fn only_fields(map: &Mapping, allowed: &[&str], what: &str) -> Result<(), String
     Ok(())
 }
 
-/// One reference, in the form a roster slot holds it, so that the editor can read any note
-/// that this accepts.
 fn creature(what: &str, value: &Value) -> Result<Reference, String> {
     let map = value
         .as_mapping()
@@ -59,15 +54,11 @@ fn creature(what: &str, value: &Value) -> Result<Reference, String> {
             .filter(|key| resource_key(key))
             .map(|key| Reference::Key(key.to_owned()))
             .ok_or_else(invalid),
-        (None, None) if map.get("link").and_then(Value::as_str).is_some() => {
-            Ok(Reference::Id(Uuid::nil()))
-        }
+        (None, None) if map.field("link").as_str().is_some() => Ok(Reference::Id(Uuid::nil())),
         _ => Err(invalid()),
     }
 }
 
-/// By id alone, because an encounter a group can belong to is a note of its own campaign, and
-/// a package key names something a campaign can only use.
 fn encounter(value: &Value) -> Result<Uuid, String> {
     const INVALID: &str = "This group’s encounter needs one valid id.";
     let map = value.as_mapping().ok_or(INVALID)?;
@@ -75,8 +66,8 @@ fn encounter(value: &Value) -> Result<Uuid, String> {
     if map.get("link").is_some_and(|link| !link.is_string()) {
         return Err("This group’s encounter: a link must be text.".into());
     }
-    map.get("id")
-        .and_then(Value::as_str)
+    map.field("id")
+        .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
         .filter(|id| !id.is_nil())
         .ok_or_else(|| INVALID.to_owned())
@@ -126,13 +117,13 @@ impl EncounterGroup {
             "This group",
         )?;
         let side = map
-            .get("side")
-            .and_then(Value::as_str)
+            .field("side")
+            .as_str()
             .filter(|side| !side.trim().is_empty())
             .ok_or("This group needs a default side.")?;
         let members = map
-            .get("members")
-            .and_then(Value::as_sequence)
+            .field("members")
+            .as_sequence()
             .filter(|members| !members.is_empty())
             .ok_or("This group is empty. Add at least one creature.")?;
         Ok(Self {

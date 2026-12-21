@@ -1,10 +1,6 @@
-//! Rollable numbers in printed rules text: `Attack Roll: +4`, `9 (2d6 + 2) Bludgeoning
-//! damage`, `Dexterity Saving Throw: DC 14`, and plain dice such as `1d4`. A roll made from
-//! one of these only shows a result, so the printed numbers are enough to make it.
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-/// The six abilities, in book order, as a save or check names them.
 pub const ABILITIES: [&str; 6] = [
     "Strength",
     "Dexterity",
@@ -14,30 +10,21 @@ pub const ABILITIES: [&str; 6] = [
     "Charisma",
 ];
 
-/// One typed part of a damage roll, such as `2d6 + 2` bludgeoning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DamagePart {
     pub dice: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// The condition the text puts on this part, as in `plus 2 (1d4) Slashing damage if the
-    /// attack roll had Advantage`. Such a part rolls only when its condition holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
 }
 
-/// A condition on a damage part.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct When {
-    /// The words from `if`: `if the target is Bloodied`.
     pub text: String,
-    /// True for `or 6 (1d8 + 2) … if …`: the part replaces the damage without a condition.
-    /// False for `plus 2 (1d4) … if …`: the part adds to it.
     pub instead: bool,
 }
 
-/// The damage to roll when `holds` says which conditions are true. A part that replaces the
-/// damage wins over the parts with no condition; a part that adds joins either.
 pub fn resolve(parts: &[DamagePart], holds: impl Fn(&When) -> bool) -> Vec<DamagePart> {
     let true_of = |part: &&DamagePart, instead: bool| {
         part.when
@@ -58,12 +45,10 @@ pub fn resolve(parts: &[DamagePart], holds: impl Fn(&When) -> bool) -> Vec<Damag
         .collect()
 }
 
-/// The conditions in a damage roll, in printed order.
 pub fn conditions(parts: &[DamagePart]) -> Vec<&When> {
     parts.iter().filter_map(|part| part.when.as_ref()).collect()
 }
 
-/// What a d20 roll is for. Only an attack or a death save has a rule for a natural 20 or 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum D20 {
     Attack,
@@ -73,7 +58,6 @@ pub enum D20 {
     DeathSave,
 }
 
-/// Only an explicit success clause can settle the damage without a ruling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnSave {
     Half,
@@ -81,10 +65,8 @@ pub enum OnSave {
     Unknown,
 }
 
-/// What a press on a rollable number asks for. `label` names the feature, ability or skill.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RollLink {
-    /// A d20 plus a bonus. An attack carries the damage of its hit, for `Roll damage`.
     D20 {
         what: D20,
         bonus: i64,
@@ -92,14 +74,14 @@ pub enum RollLink {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         damage: Vec<DamagePart>,
     },
-    /// One damage roll, with every part in its sentence.
     Damage {
         label: String,
         parts: Vec<DamagePart>,
     },
-    /// Dice with no attack or damage meaning.
-    Dice { label: String, dice: String },
-    /// A DC that targets save against. It is never rolled itself.
+    Dice {
+        label: String,
+        dice: String,
+    },
     SaveDc {
         label: String,
         ability: String,
@@ -110,7 +92,6 @@ pub enum RollLink {
     },
 }
 
-/// The scheme of a Markdown link that rolls.
 const ROLL_LINK: &str = "splat-roll:";
 
 impl RollLink {
@@ -128,7 +109,6 @@ impl RollLink {
         }
     }
 
-    /// A d20 roll with no damage to follow it.
     pub fn d20(what: D20, bonus: i64, label: impl Into<String>) -> Self {
         Self::D20 {
             what,
@@ -138,12 +118,10 @@ impl RollLink {
         }
     }
 
-    /// `shown` as a Markdown link that rolls this.
     pub fn markdown(&self, shown: &str) -> String {
         format!("[{shown}](<{}>)", self.destination())
     }
 
-    /// A Markdown link destination, inside `<…>`, so spaces are allowed.
     pub fn destination(&self) -> String {
         let json = serde_json::to_string(self).unwrap_or_default();
         let mut out = String::from(ROLL_LINK);
@@ -161,7 +139,6 @@ impl RollLink {
         out
     }
 
-    /// The link a destination names, if it is a roll.
     pub fn from_destination(destination: &str) -> Option<Self> {
         let encoded = destination.strip_prefix(ROLL_LINK)?;
         let mut json = String::with_capacity(encoded.len());
@@ -177,14 +154,12 @@ impl RollLink {
     }
 }
 
-/// One rollable number in a text, by its byte range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub range: Range<usize>,
     pub link: RollLink,
 }
 
-/// Book minus signs and dashes read as minus in a dice expression.
 pub fn plain_dice(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -198,7 +173,6 @@ pub fn plain_dice(text: &str) -> String {
         .collect()
 }
 
-/// How many ASCII digits `text` starts with.
 fn digits(text: &str) -> usize {
     text.find(|c: char| !c.is_ascii_digit())
         .unwrap_or(text.len())
@@ -218,7 +192,6 @@ fn signed_number(text: &str) -> Option<(i64, usize)> {
     Some((if negative { -value } else { value }, start + length))
 }
 
-/// A dice term at `at`, such as `2d6` or `d20`, with ` + 2` or ` − 1` after it. Returns its end.
 pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut end = at;
@@ -251,7 +224,6 @@ pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
     Some(end)
 }
 
-/// The word just before `at`, without emphasis marks.
 fn word_before(text: &str, at: usize) -> &str {
     let head = text[..at].trim_end_matches(['*', '_', ' ']);
     let start = head.rfind(|c: char| !c.is_alphabetic()).map_or(0, |at| {
@@ -260,16 +232,12 @@ fn word_before(text: &str, at: usize) -> &str {
     &head[start..]
 }
 
-/// The book name of an ability, from its name in any case.
 pub fn ability(word: &str) -> Option<&'static str> {
     ABILITIES
         .into_iter()
         .find(|ability| ability.eq_ignore_ascii_case(word))
 }
 
-/// The damage type and the word `damage` after a group, as in `) Fire damage`, or a type
-/// the attacker chooses, as in `) Necrotic or Radiant damage` or `5d8 Acid, Cold, or Fire
-/// damage`.
 pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
     let rest = after.trim_start();
     if rest.starts_with("damage") {
@@ -310,9 +278,6 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
     }))
 }
 
-/// The condition on the damage group at `start..end`: `if …` after its words, up to the next
-/// comma or the end of its sentence. `before` is where the group before it ends; an `or`
-/// between them makes this group replace the damage instead of adding to it.
 fn condition(text: &str, before: Option<usize>, start: usize, end: usize) -> Option<When> {
     let sentence = sentence_end(text, end);
     let clause = &text[end..sentence];
@@ -368,8 +333,6 @@ pub(super) fn on_save(text: &str, damage: &[DamagePart]) -> OnSave {
     }
 }
 
-/// Require the half to belong to an explicit success clause in this save's text.
-/// A later effect can deal half as much damage for an unrelated reason.
 fn half_on_success(plain: &str) -> bool {
     let target_takes = |words: &str| {
         matches!(
@@ -429,14 +392,6 @@ fn half_on_success(plain: &str) -> bool {
     })
 }
 
-/// The damage a failed save takes at once, for the save whose DC ends at `dc`.
-///
-/// With a `Failure:` label, it is the damage in that label's first sentence. Damage in a later
-/// sentence is another effect, such as `takes 10 (3d6) Acid damage at the start of each of its
-/// turns`, and is not rolled with the save. One later form is read: `If the target has 20 Hit
-/// Points or fewer, … Otherwise, the target takes 18 (4d8) Psychic damage`, as damage with that
-/// condition. Without a label, it is the damage after the DC in the DC's sentence, and never
-/// the damage before it.
 fn save_damage(
     text: &str,
     groups: &[(Range<usize>, DamagePart, bool)],
@@ -496,7 +451,6 @@ fn save_damage(
     Vec::new()
 }
 
-/// Where each sentence of a paragraph ends, so a hit's damage is the sentence after it.
 fn sentence_end(text: &str, from: usize) -> usize {
     let bytes = text.as_bytes();
     let mut depth = 0i32;
@@ -517,7 +471,6 @@ fn sentence_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
-/// Every rollable number in one paragraph, in order. `label` names the paragraph's feature.
 pub fn find(text: &str, label: &str) -> Vec<Span> {
     let mut groups: Vec<(Range<usize>, DamagePart, bool)> = Vec::new();
     // Damage groups first: an average, then its dice in brackets.
@@ -734,7 +687,6 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
     spans
 }
 
-/// The skills of a Skills row, `Stealth +6, Survival +2`, with each bonus's byte range.
 pub fn skills(text: &str) -> Vec<(Range<usize>, String, i64)> {
     let mut out = Vec::new();
     let mut start = 0;

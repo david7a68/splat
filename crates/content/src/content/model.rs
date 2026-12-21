@@ -1,4 +1,5 @@
 //! A note's model, built from its fields and body before the writer lays it out.
+use super::Yaml;
 use super::layout::Document;
 use super::stat_blocks::identity_value;
 use super::{
@@ -7,7 +8,6 @@ use super::{
 };
 use pulldown_cmark::{Event, Options, Tag};
 
-/// `body` is the note text below its properties.
 pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, String> {
     let mut fields = fields.clone();
     fields.remove("splat_schema");
@@ -59,7 +59,6 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
     Ok(entry)
 }
 
-/// A printed identity line supplies only properties missing from the creature's fields.
 fn read_identity(body: &str, fields: &mut Mapping) {
     let source = Document::new(body)
         .section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
@@ -127,7 +126,7 @@ fn normalize(fields: &mut Mapping) {
             if let Some(map) = source.as_mapping() {
                 let words = ["title", "locator", "url"]
                     .iter()
-                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
+                    .filter_map(|key| map.field(*key).as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
                 // Keep unknown citation metadata exactly, as a scalar YAML record.

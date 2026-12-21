@@ -11,8 +11,7 @@ use std::{
 
 pub const SOURCE_URL: &str =
     "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
-/// The official PDF that `source.txt` was extracted from, relative to the repository root. The app
-/// does not embed it.
+
 const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
 const SOURCE_TEXT: &str = "builtin/srd-5.2.1/source.txt";
 const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
@@ -51,13 +50,10 @@ pub struct Package {
     pub report: Report,
 }
 
-/// The source bytes are embedded, so loading needs no network or working directory.
 pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
-/// The SHA-256 of a source a definition cites, by its path from the repository root: pinned for
-/// the PDF and `source.txt`, which the app does not embed, and computed for an embedded note.
 pub fn source_hash(path: &str) -> Option<String> {
     match path {
         SOURCE_PDF => Some(PDF_HASH.to_owned()),
@@ -80,7 +76,6 @@ fn embedded_files() -> BTreeMap<String, &'static [u8]> {
     contents
 }
 
-/// The embedded notes together with the source files only this check reads.
 fn verification_files() -> BTreeMap<String, &'static [u8]> {
     let mut files = embedded_files();
     files.extend(
@@ -95,7 +90,6 @@ pub fn load() -> Package {
     verify(&verification_files())
 }
 
-/// The SRD notes, parsed once for use in the app. `load` also audits their original sources.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {

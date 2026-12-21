@@ -122,8 +122,6 @@ fn children(path: &Path) -> std::io::Result<Option<std::fs::ReadDir>> {
         .transpose()
 }
 
-/// Print a review for each cached character. An incomplete directory scan, an unreadable
-/// record or a run that checks nothing all count as failures.
 fn check_characters(directory: &Path) {
     use splat_character::character::{Cache, check};
     let mut failures = 0;

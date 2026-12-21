@@ -1,6 +1,5 @@
 //! Human-readable stat tables. The table is the sole source of printed values.
-//! Non-printing mechanics can remain in an extras fence; table-owned keys there
-//! are ignored. All edits use the shared cell editor and check the complete model.
+use super::Yaml;
 use super::{
     Entry, Mapping, Value,
     layout::{self, Document, Flag, FlagKind, Section, Table},
@@ -103,10 +102,7 @@ fn stat_table(source: &str, kind: &str, head: &[&str]) -> Option<Table> {
 }
 
 fn stat(map: &mut Mapping, key: &str, value: i64) {
-    map.insert(
-        key.into(),
-        Value::Mapping([("value".into(), value.into())].into_iter().collect()),
-    );
+    map.insert(key.into(), super::map([("value", value.into())]));
 }
 fn number(raw: &str, signed: bool) -> Result<i64, String> {
     let token = raw.split_whitespace().next().unwrap_or("");
@@ -182,7 +178,7 @@ fn string(fields: &Mapping, root: &str, key: &str) -> String {
         .unwrap_or("")
         .into()
 }
-/// The value as written, including a value an editor must show for repair.
+
 pub fn stat_value<'a>(fields: &'a Mapping, key: &str) -> Option<&'a Value> {
     val(fields, "splat_stats", key)?.get("value")
 }
@@ -191,8 +187,6 @@ pub(super) fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
     stat_value(fields, key)?.as_i64()
 }
 
-/// Remove marked data blocks for the stat roots, and the headings they leave empty.
-/// The stat table owns these values, so stale marked data cannot mask it.
 pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
     // Only a marker naming one of these roots changes the text. Most notes have none,
     // and two full Markdown parses would find nothing.
@@ -252,7 +246,6 @@ pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
 
 const PRINTED_BLOCK: &str = "> [!quote]- Printed stat block (not read; edit the table above)";
 
-/// Keep the book's printed header as a record, separate from the editable table.
 pub(super) fn fold_printed_stats(text: &str) -> String {
     let Some(source) =
         Document::new(text).section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
@@ -348,24 +341,24 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
             format!("{} table not found; values not set", section(kind)),
         ));
     }
+    let printed = |row| {
+        table
+            .as_ref()
+            .and_then(|t| read(t, &[row], &mut Vec::new()))
+    };
     for shape in metadata(source, kind, "shape") {
-        if shape.split(',').any(|s| s == "size_literal")
-            && let Some(creature) = parsed
-                .get_mut("splat_creature")
-                .and_then(Value::as_mapping_mut)
+        let has = |name| shape.split(',').any(|s| s == name);
+        if has("size_literal")
+            && let Some(creature) = parsed.mapping_mut("splat_creature")
             && let Some(raw) = creature
                 .remove("size_options_text")
                 .and_then(|v| v.as_str().map(str::to_owned))
         {
             creature.insert("size".into(), raw.to_lowercase().into());
         }
-        if shape.split(',').any(|s| s == "type_literal")
-            && let Some(creature) = parsed
-                .get_mut("splat_creature")
-                .and_then(Value::as_mapping_mut)
-            && let Some(raw) = table
-                .as_ref()
-                .and_then(|t| read(t, &["Type"], &mut Vec::new()))
+        if has("type_literal")
+            && let Some(creature) = parsed.mapping_mut("splat_creature")
+            && let Some(raw) = printed("Type")
         {
             creature.remove("type_options_text");
             creature.remove("tags_text");
@@ -374,19 +367,14 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                 ("Type Tags", "tags_text"),
                 ("Type Options", "type_options_text"),
             ] {
-                if let Some(raw) = table
-                    .as_ref()
-                    .and_then(|t| read(t, &[row], &mut Vec::new()))
-                {
+                if let Some(raw) = printed(row) {
                     creature.insert(key.into(), raw.into());
                 }
             }
         }
-        if shape.split(',').any(|s| s == "rarity_text")
-            && let Some(item) = parsed.get_mut("splat_item").and_then(Value::as_mapping_mut)
-            && let Some(raw) = table
-                .as_ref()
-                .and_then(|t| read(t, &["Rarity"], &mut Vec::new()))
+        if has("rarity_text")
+            && let Some(item) = parsed.mapping_mut("splat_item")
+            && let Some(raw) = printed("Rarity")
         {
             item.insert("rarity".into(), raw.to_lowercase().replace(' ', "_").into());
             if let Some(row) = table.as_ref().and_then(|t| t.row("Rarity")) {
@@ -395,33 +383,24 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                 });
             }
         }
-        if let Some(spell) = parsed
-            .get_mut("splat_spell")
-            .and_then(Value::as_mapping_mut)
-        {
-            if shape.split(',').any(|s| s == "range_text")
-                && let Some(raw) = table
-                    .as_ref()
-                    .and_then(|t| read(t, &["Range"], &mut Vec::new()))
+        if let Some(spell) = parsed.mapping_mut("splat_spell") {
+            if has("range_text")
+                && let Some(raw) = printed("Range")
             {
                 spell.remove("range");
                 spell.insert("range_text".into(), raw.into());
             }
             // Keep the model used by the rules, even though Self and Touch are
             // printed in the same cell as a distance. A new distance still reads as feet.
-            if shape.split(',').any(|s| s == "range_mode")
+            if has("range_mode")
                 && let Some(Value::String(raw)) = spell.remove("range_text")
             {
                 spell.insert(
                     "range".into(),
-                    Value::Mapping(
-                        [("mode".into(), raw.to_lowercase().into())]
-                            .into_iter()
-                            .collect(),
-                    ),
+                    super::map([("mode", raw.to_lowercase().into())]),
                 );
             }
-            if shape.split(',').any(|s| s == "casting_time")
+            if has("casting_time")
                 && let Some(raw) = spell
                     .remove("casting_time")
                     .and_then(|v| v.as_str().map(str::to_owned))
@@ -432,14 +411,10 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                     .unwrap_or((Value::Null, &raw));
                 spell.insert(
                     "casting_time".into(),
-                    Value::Mapping(
-                        [("amount".into(), amount), ("unit".into(), unit.into())]
-                            .into_iter()
-                            .collect(),
-                    ),
+                    super::map([("amount", amount), ("unit", unit.into())]),
                 );
             }
-            if shape.split(',').any(|s| s == "duration_plain")
+            if has("duration_plain")
                 && let Some(raw) = spell.get_mut("duration")
                 && let Some(text) = raw.as_str().map(str::to_owned)
             {
@@ -449,7 +424,7 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                     .trim_start()
                     .into();
             }
-            if shape.split(',').any(|s| s == "material_text")
+            if has("material_text")
                 && let Some(raw) = spell
                     .remove("material")
                     .and_then(|v| v.get("description").cloned())
@@ -594,7 +569,6 @@ fn speed(raw: &str) -> Result<(i64, &str), String> {
     Ok((n, tail))
 }
 
-/// Standard CR rewards. Explicit printed values still take precedence.
 fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
     const XP: &[u64] = &[
         10, 200, 450, 700, 1100, 1800, 2300, 2900, 3900, 5000, 5900, 7200, 8400, 10000, 11500,
@@ -651,8 +625,6 @@ pub fn challenge_xp(raw: &str) -> Option<u64> {
     printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(_, xp, _)| xp))
 }
 
-/// `raw` with its XP and proficiency bonus added where it gives a challenge rating without them
-/// (`2` → `2 (XP 450; PB +2)`): the form a saved note keeps.
 pub fn complete_challenge(raw: &str) -> String {
     let Some((_, xp, pb)) = challenge_defaults(raw) else {
         return raw.into();
@@ -674,10 +646,6 @@ pub fn complete_challenge(raw: &str) -> String {
     }
 }
 
-/// A creature's challenge text `old` with its rating changed to `cr`, keeping the words a CR field
-/// does not show: the text after the rating stays, without the XP and proficiency bonus of the
-/// old rating, and the new rating's are added (`complete_challenge`): `None (see the lair)` with
-/// `2` is `2 (see the lair; XP 450; PB +2)`. `None` for an empty `cr`: the DM cleared it.
 pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
     let cr = cr.trim();
     if cr.is_empty() {
@@ -718,18 +686,14 @@ pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
 }
 
 pub(crate) fn complete_challenge_fields(fields: &mut Mapping) {
-    if let Some(creature) = fields
-        .get_mut("splat_creature")
-        .and_then(Value::as_mapping_mut)
-        && let Some(raw) = creature.get("cr_text").and_then(Value::as_str)
+    if let Some(creature) = fields.mapping_mut("splat_creature")
+        && let Some(raw) = creature.field("cr_text").as_str()
     {
         let completed = complete_challenge(raw);
         creature.insert("cr_text".into(), completed.into());
     }
 }
 
-/// A formula is a JSON object, whether it came from a YAML cell or a model edit.
-/// Preserve integers and reject keys or numbers that JSON would silently change.
 fn formula(value: &Value) -> Option<serde_json::Value> {
     use serde_json::Value as Json;
     fn operand(value: &Value) -> Option<Json> {
@@ -788,10 +752,7 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
                     .and_then(|object| serde_yaml_ng::to_value(object).ok())
                     .ok_or_else(|| "a formula with unique text keys and finite numbers".into())
             }) {
-                stats.insert(
-                    key.into(),
-                    Value::Mapping([("derive".into(), expression)].into_iter().collect()),
-                );
+                stats.insert(key.into(), super::map([("derive", expression)]));
             }
             continue;
         }
@@ -1000,10 +961,7 @@ fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             .or_else(|| raw.strip_suffix(" ft."))
             .and_then(|s| s.parse::<u64>().ok())
         {
-            map.insert(
-                "range".into(),
-                Value::Mapping([("feet".into(), n.into())].into_iter().collect()),
-            );
+            map.insert("range".into(), super::map([("feet", n.into())]));
         } else {
             map.insert("range_text".into(), raw.into());
         }
@@ -1034,11 +992,7 @@ fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         if let Some(material) = material {
             map.insert(
                 "material".into(),
-                Value::Mapping(
-                    [("description".into(), material.into())]
-                        .into_iter()
-                        .collect(),
-                ),
+                super::map([("description", material.into())]),
             );
         }
     }
@@ -1103,7 +1057,7 @@ fn item(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         };
         map.insert(
             "equipment".into(),
-            Value::Mapping([("attunement".into(), value.into())].into_iter().collect()),
+            super::map([("attunement", value.into())]),
         );
     }
     fields.insert("splat_item".into(), map.into());
@@ -1147,8 +1101,6 @@ fn owned_keys(root: &str) -> Vec<&'static str> {
     }
 }
 
-/// The execution adapter ignores known reader text, while retaining unknown
-/// keys for its strict mechanics validator to reject.
 pub fn creature_mechanics(fields: &Mapping) -> Mapping {
     let display = owned_keys("splat_creature");
     fields
@@ -1178,33 +1130,22 @@ fn title_words(raw: String) -> String {
 
 fn literal_type(fields: &Mapping) -> bool {
     let raw = string(fields, "splat_creature", "type");
-    identity_value("type", &raw)
-        .is_some_and(|m| m.get("type").and_then(Value::as_str) != Some(raw.as_str()))
+    identity_value("type", &raw).is_some_and(|m| m.field("type").as_str() != Some(raw.as_str()))
 }
 
-/// Both the saved table and the reader use these spell values, before Markdown escaping.
 pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
-    let word = |name: &str| {
-        spell
-            .get(name)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
+    let word = |name: &str| spell[name].as_str().unwrap_or_default().to_owned();
     let list = |key: &str| super::sequence(spell, key).iter().filter_map(Value::as_str);
     for &name in SPELL_ROWS {
         let value = match name {
-            "Level" => spell
-                .get("level")
-                .and_then(Value::as_u64)
-                .map_or_else(String::new, |n| {
-                    if n == 0 {
-                        "Cantrip".into()
-                    } else {
-                        n.to_string()
-                    }
-                }),
+            "Level" => spell["level"].as_u64().map_or_else(String::new, |n| {
+                if n == 0 {
+                    "Cantrip".into()
+                } else {
+                    n.to_string()
+                }
+            }),
             "School" => title_words(word("school")),
             "Classes" => list("classes")
                 .map(|value| title_words(value.into()))
@@ -1212,36 +1153,27 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                 .join(", "),
             "Casting Time" => {
                 let mut s = word("casting_time");
-                if let Some(time) = spell.get("casting_time").and_then(Value::as_mapping) {
+                if let Some(time) = spell["casting_time"].as_mapping() {
                     let amount = time
-                        .get("amount")
-                        .and_then(Value::as_u64)
+                        .field("amount")
+                        .as_u64()
                         .map(|n| format!("{n} "))
                         .unwrap_or_default();
-                    s = format!(
-                        "{amount}{}",
-                        time.get("unit").and_then(Value::as_str).unwrap_or("")
-                    );
+                    s = format!("{amount}{}", time.field("unit").as_str().unwrap_or(""));
                 }
-                if spell.get("ritual").and_then(Value::as_bool) == Some(true)
-                    && !s.to_lowercase().contains("ritual")
-                {
+                if spell["ritual"].as_bool() == Some(true) && !s.to_lowercase().contains("ritual") {
                     s.push_str(" (Ritual)");
                 }
                 s
             }
             "Range" => {
-                let range = spell.get("range");
-                if let Some(n) = range.and_then(|r| r.get("feet")).and_then(Value::as_u64) {
+                let range = &spell["range"];
+                if let Some(n) = range["feet"].as_u64() {
                     format!("{n} feet")
-                } else if let Some(text) = spell
-                    .get("range_text")
-                    .and_then(Value::as_str)
-                    .or_else(|| range.and_then(Value::as_str))
-                {
+                } else if let Some(text) = spell["range_text"].as_str().or_else(|| range.as_str()) {
                     text.to_owned()
                 } else {
-                    let mode = range.and_then(|r| r.get("mode")).and_then(Value::as_str);
+                    let mode = range["mode"].as_str();
                     printed_identity(mode.unwrap_or_default().to_owned())
                 }
             }
@@ -1257,10 +1189,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     .join(", ");
                 if let Some(description) = spell
                     .get("material")
-                    .and_then(|m| {
-                        m.as_str()
-                            .or_else(|| m.get("description").and_then(Value::as_str))
-                    })
+                    .and_then(|m| m.as_str().or_else(|| m["description"].as_str()))
                     .filter(|s| !s.is_empty())
                 {
                     s.push_str(&format!(" ({description})"));
@@ -1269,7 +1198,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
             }
             _ => {
                 let raw = word("duration");
-                if spell.get("concentration").and_then(Value::as_bool) == Some(true)
+                if spell["concentration"].as_bool() == Some(true)
                     && !raw.to_lowercase().starts_with("concentration")
                 {
                     format!("Concentration, {raw}")
@@ -1281,16 +1210,12 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
         rows.push((name, value));
     }
     for (name, key) in [("Ritual", "ritual"), ("Concentration", "concentration")] {
-        if let Some(value) = spell.get(key).and_then(Value::as_bool) {
+        if let Some(value) = spell[key].as_bool() {
             rows.push((name, if value { "Yes" } else { "No" }.into()));
         }
     }
-    if spell
-        .get("range")
-        .and_then(|v| v.get("feet"))
-        .and_then(Value::as_u64)
-        .is_some()
-        && let Some(raw) = spell.get("range_text").and_then(Value::as_str)
+    if spell["range"]["feet"].as_u64().is_some()
+        && let Some(raw) = spell["range_text"].as_str()
     {
         rows.push(("Range Text", raw.into()));
     }
@@ -1499,7 +1424,6 @@ fn remove_optional(fields: &mut Mapping, path: &str) {
     }
 }
 
-/// The stat section for the table-owned data, and all other mechanics for an end fence.
 pub(super) fn section_and_extras(
     fields: &Mapping,
     kind: &str,
@@ -1605,11 +1529,11 @@ pub(super) fn section_and_extras(
     let mut extras = Vec::new();
     for root in roots(kind) {
         let mut extra = fields
-            .get(*root)
-            .and_then(Value::as_mapping)
+            .field(*root)
+            .as_mapping()
             .cloned()
             .unwrap_or_default();
-        if let Some(map) = parsed.get(*root).and_then(Value::as_mapping) {
+        if let Some(map) = parsed.field(*root).as_mapping() {
             subtract(&mut extra, map, root)?;
         }
         let mut invalid = Vec::new();
@@ -1681,7 +1605,7 @@ fn reject_owned(extra: &mut Mapping, root: &str, flags: &mut Vec<Flag>) {
             _ => &[][..],
         };
         if !nested.is_empty()
-            && let Some(map) = extra.get_mut(key).and_then(Value::as_mapping_mut)
+            && let Some(map) = extra.mapping_mut(key)
         {
             for part in nested {
                 if !map.get(*part).is_some_and(empty_value) && map.remove(*part).is_some() {
@@ -1728,8 +1652,6 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
-/// Apply a model edit through individual cells, without rendering the saved table.
-/// HP/AC formulas follow their number. A score edit also corrects its printed Mod.
 pub(super) fn patch(
     entry: &Entry,
     mut after: String,
@@ -1833,7 +1755,6 @@ pub(super) fn patch(
     Ok(after)
 }
 
-/// Setting a number can also supply its printed text. Allow only those linked fields.
 pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &mut Mapping) {
     if entry.kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
@@ -1922,7 +1843,6 @@ fn set_cell(
     Ok(after)
 }
 
-/// Rejected vitals are display text only. The model still has no numeric value.
 pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
     if entry.kind != "creature" || entry.stat(key).is_some() {
         return None;
@@ -1950,7 +1870,6 @@ fn without_printed_record(body: &str) -> String {
     out
 }
 
-/// Compare the words and model, independent of the on-disk layout.
 pub fn comparison_body(entry: &Entry) -> String {
     let mut body = entry.body.to_string();
     for root in roots(&entry.kind) {
@@ -1966,13 +1885,10 @@ pub fn comparison_body(entry: &Entry) -> String {
         .join(" ")
 }
 
-/// Model values that can change which printed rows remain in `reading_body`.
 pub fn reading_vitals(entry: &Entry) -> impl Iterator<Item = Option<i64>> {
     vitals().map(|(_, key, _)| entry.stat(key))
 }
 
-/// Omit model-backed rows and rejected vitals shown in the reader's stat area.
-/// Unknown rows remain visible as text.
 pub fn reading_body(entry: &Entry, body: &str) -> String {
     let clean_body = without_printed_record(body);
     let body = clean_body.as_str();

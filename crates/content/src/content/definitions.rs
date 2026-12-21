@@ -30,7 +30,6 @@ pub struct Conversion {
     pub source_sha256: String,
     pub source_path: String,
     pub pages: Vec<u16>,
-    /// The contracts this definition requires. `adapters` says which of them are still open.
     pub engine_gaps: Vec<String>,
     pub conversion_gaps: Vec<String>,
     pub execution_profiles: Vec<String>,
@@ -46,7 +45,6 @@ pub struct Conversion {
     pub specification_sha256: Option<String>,
 }
 
-/// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     let Some(value) = entry.fields.get("splat_conversion") else {
         return Ok(None);
@@ -137,7 +135,6 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     Ok(Some(meta))
 }
 
-/// Original Markdown for read-only library display.
 pub fn source_file(path: &str) -> Option<&'static str> {
     static FILES: OnceLock<HashMap<&'static Path, &'static File<'static>>> = OnceLock::new();
     FILES
@@ -160,7 +157,6 @@ fn markdown_files<'a>(dir: &Dir<'a>, files: &mut Vec<&'a File<'a>>) {
     }
 }
 
-/// Every definition, parsed once. They are embedded, so they cannot change while the app runs.
 pub fn entries() -> Result<&'static [Entry], String> {
     static ENTRIES: OnceLock<Result<Vec<Entry>, String>> = OnceLock::new();
     ENTRIES
@@ -211,8 +207,6 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
     Ok(result)
 }
 
-/// The registry holds thousands of nested contract shapes, and reading them is slow.
-/// Read the file once, then read each contract on its own thread.
 #[doc(hidden)]
 pub fn read_registry(text: &str) -> Result<super::contracts::Registry, serde_json::Error> {
     #[derive(Deserialize)]
@@ -233,8 +227,6 @@ pub fn read_registry(text: &str) -> Result<super::contracts::Registry, serde_jso
     })
 }
 
-/// Reports are generated package data, not editable note properties.
-/// Attach only after checking identity and the mechanical fingerprint.
 fn attach_reports(
     entries: &mut [Entry],
     coverage: serde_json::Value,
@@ -303,8 +295,6 @@ mod tests {
     use super::*;
     use serde_yaml_ng::Value;
 
-    /// The Library lists built-in entries by name: a numbered step of a section
-    /// (`1: Choose Abilities`) carries its section's name, so no bare number leads the list.
     #[test]
     fn every_builtin_name_starts_with_a_word() {
         let numbered: Vec<&str> = entries()

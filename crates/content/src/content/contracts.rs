@@ -236,9 +236,6 @@ pub fn fingerprint(value: &Json) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-/// `value` with every object's keys in sorted order. serde_json's map sorts its keys unless a
-/// crate in the build turns on its `preserve_order` feature (GPUI does), so the fingerprint sorts
-/// them itself and hashes the same bytes either way.
 fn sorted(value: &Json) -> Json {
     match value {
         Json::Object(map) => {

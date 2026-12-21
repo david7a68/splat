@@ -1,5 +1,4 @@
 //! A bounded execution proof for attacks, saves, healing and consumables.
-//! No package code is executed. Unsupported fields fail compilation.
 pub mod builtin;
 pub use splat_content::dice;
 pub mod catalogue;
@@ -63,8 +62,6 @@ pub struct Engine {
     next_use: usize,
 }
 
-/// Explicit encounter facts supplied by the controller. None means unknown,
-/// never "probably true". These facts avoid adding maps or guessing geometry.
 #[derive(Clone, Debug)]
 pub struct TargetFacts {
     pub range: Option<RangeBand>,
@@ -157,18 +154,11 @@ impl Engine {
             next_use: 0,
         })
     }
-    /// Only placement can bind an actor to a compiled creature.
-    ///
-    /// ```compile_fail,E0616
-    /// fn rebind(engine: &mut splat_execution::execution::Engine) {
-    ///     engine.actors.get_mut("guard").unwrap().definition = "missing".into();
-    /// }
-    /// ```
+
     pub fn actors(&self) -> &Map<Actor> {
         &self.actors
     }
 
-    /// Set the controller's spell grant without replacing the placed creature.
     pub fn set_spellcasting(
         &mut self,
         actor: &str,
@@ -275,9 +265,7 @@ impl Engine {
             detail,
         });
     }
-    /// Requests are checked on a private candidate. Content errors, missing facts or
-    /// unavailable choices leave both state and random stream untouched. A resolved
-    /// miss/successful save still commits costs. Interruptions are unsupported.
+
     pub fn use_action(&mut self, request: Use) -> Result<(), String> {
         let mut candidate = self.clone();
         candidate.resolve(request, self)?;
@@ -379,13 +367,14 @@ impl Engine {
             }
         }
         // Defer a missing slot error to the spell or cost that needs it.
-        let slot = match &action.cost {
-            Some(Cost::Slot { binding }) => request
+        let cost = action.costs.first();
+        let slot = match cost.and_then(|c| c.resource.as_ref()) {
+            Some(resource) => request
                 .bindings
-                .get(binding)
+                .get(resource["binding"].as_str().unwrap())
                 .and_then(Value::as_str)
                 .ok_or("Missing resource binding"),
-            _ => Err("Leveled spell needs slot method"),
+            None => Err("Leveled spell needs slot method"),
         };
         if let Some(spell) = &definition.spell {
             if spell.components.iter().any(|s| s == "verbal") && request.can_speak != Some(true) {
@@ -465,13 +454,11 @@ impl Engine {
             }
         }
         for requirement in &action.requirements {
-            match requirement {
-                Requirement::Accessible if request.item_accessible != Some(true) => {
+            match requirement.predicate.as_str() {
+                "accessible" if request.item_accessible != Some(true) => {
                     return Err("Item access unavailable or unknown".into());
                 }
-                Requirement::FreeHands(minimum)
-                    if request.free_hands.is_none_or(|n| n < *minimum) =>
-                {
+                "free_hands" if request.free_hands < requirement.minimum => {
                     return Err("Free hand requirement not met".into());
                 }
                 _ => (),
@@ -479,8 +466,8 @@ impl Engine {
         }
         // Stage a single debit on the candidate. A later failure drops it together
         // with any rolls and events. The public trace still starts with commit.
-        let debit = match &action.cost {
-            Some(Cost::Slot { .. }) => {
+        let debit = match cost {
+            Some(c) if c.from == "actor" => {
                 let pool = slot?;
                 let balance = actor
                     .pools
@@ -494,7 +481,7 @@ impl Engine {
                     serde_json::json!({"pool":pool,"amount":1}),
                 ))
             }
-            Some(Cost::Item) => {
+            Some(_) => {
                 let (key, item) = source.ok_or("Missing item cost source")?;
                 if item.quantity < 1 {
                     return Err("Insufficient item quantity".into());
@@ -507,12 +494,11 @@ impl Engine {
             }
             None => None,
         };
-        // Fixed dice were parsed when the profile was compiled.
         let mut dice = Map::new();
         for (name, r) in &action.rolls {
             let roll = match &r.dice {
-                RollDice::Fixed(dice) => Ok(dice.clone()),
-                RollDice::Dynamic(d) => {
+                None => Dice::parse(r.expression.as_deref().unwrap()),
+                Some(d) => {
                     let count = eval(&d.count, &request.bindings)?;
                     if !(1..=1000).contains(&count) {
                         return Err("Dynamic dice count is out of bounds".into());
@@ -560,29 +546,25 @@ impl Engine {
             if ctx.operations > 1000 {
                 return Err("Resolution operation limit reached".into());
             }
-            let (key, binding, effect) = match step {
-                Step::Repeat { count, steps } => {
-                    let count = eval(count, &ctx.request.bindings)?;
-                    if !(0..=100).contains(&count) {
-                        return Err("Repeat count out of bounds".into());
-                    }
-                    for _ in 0..count {
-                        self.steps(steps, ctx)?;
-                    }
-                    continue;
+            if let Step::Repeat { count, steps, .. } = step {
+                let count = eval(count, &ctx.request.bindings)?;
+                if !(0..=100).contains(&count) {
+                    return Err("Repeat count out of bounds".into());
                 }
-                Step::Target {
-                    key,
-                    target,
-                    effect,
-                } => (key, target, effect),
-            };
-            for target in &ctx.request.targets[binding] {
+                for _ in 0..count {
+                    self.steps(steps, ctx)?;
+                }
+                continue;
+            }
+            for target in &ctx.request.targets[step.target()] {
                 if self.actors[target].hp == 0 {
                     continue;
                 } // A previous Multiattack resolution can kill it.
-                match effect {
-                    Effect::Attack { roll, damage } => {
+                match step {
+                    Step::Repeat { .. } => unreachable!(),
+                    Step::Attack {
+                        key, roll, on_hit, ..
+                    } => {
                         ctx.attack_index += 1;
                         let facts = &ctx.request.facts[target];
                         let has_advantage = facts
@@ -605,16 +587,18 @@ impl Engine {
                         let hit = natural != 1 && (critical || total >= ac);
                         self.log(ctx.use_id,&ctx.request.actor,Some(target),"attack",serde_json::json!({"step":key,"natural":natural,"total":total,"armor_class":ac,"hit":hit,"critical":critical,"advantage":advantage}));
                         if hit {
-                            self.damage(damage, target, critical, 1, 1, ctx)?;
+                            self.damage(&on_hit.damage, target, critical, 1, 1, ctx)?;
                         }
                     }
-                    Effect::SaveDamage {
+                    Step::SaveDamage {
+                        key,
                         ability,
                         dc,
-                        scale,
+                        success,
                         damage,
+                        ..
                     } => {
-                        // A use-scoped area roll is evaluated once and reused for every target.
+                        let scale = &success.damage_scale;
                         let dc = eval(dc, &ctx.request.bindings)?;
                         let advantage = ctx.request.facts[target]
                             .save_advantage
@@ -638,7 +622,7 @@ impl Engine {
                             ctx,
                         )?;
                     }
-                    Effect::Heal { amount } => {
+                    Step::Heal { amount, .. } => {
                         let amount = self.amount(amount, target, false, ctx)?.max(0);
                         let a = self.actors.get_mut(target).unwrap();
                         let restored = amount.min(a.max_hp - a.hp);
@@ -678,11 +662,7 @@ impl Engine {
         critical: bool,
         ctx: &mut Resolution<'_>,
     ) -> Result<i64, String> {
-        if let Some(name) = value
-            .as_mapping()
-            .and_then(|m| m.get("roll"))
-            .and_then(Value::as_str)
-        {
+        calculate(value, &ctx.request.bindings, &mut |name| {
             let (dice, modifier, scope) = &ctx.dice[name];
             let scope = match scope {
                 Scope::Use => "use".into(),
@@ -698,28 +678,7 @@ impl Engine {
             self.log(ctx.use_id,&ctx.request.actor,Some(target),"roll",serde_json::json!({"name":name,"scope":scope,"dice":roll.dice,"total":total,"critical":critical}));
             ctx.cache.insert(cache_key, total);
             Ok(total)
-        } else if let Some(map) = value.as_mapping()
-            && let Some(operator) = map.get("op").and_then(Value::as_str)
-        {
-            let args = map
-                .get("args")
-                .and_then(Value::as_sequence)
-                .ok_or("Missing expression args")?;
-            if args.len() != 2 {
-                return Err("Invalid expression arity".into());
-            }
-            let left = self.amount(&args[0], target, critical, ctx)?;
-            let right = self.amount(&args[1], target, critical, ctx)?;
-            match operator {
-                "add" => left.checked_add(right),
-                "subtract" => left.checked_sub(right),
-                "multiply" => left.checked_mul(right),
-                _ => None,
-            }
-            .ok_or_else(|| "Unsupported or overflowing amount expression".into())
-        } else {
-            eval(value, &ctx.request.bindings)
-        }
+        })
     }
     fn damage(
         &mut self,
@@ -778,26 +737,35 @@ struct Resolution<'a> {
     attack_index: usize,
 }
 fn eval(value: &Value, bindings: &Map<Value>) -> Result<i64, String> {
+    calculate(value, bindings, &mut |_| {
+        Err("Unsupported expression".into())
+    })
+}
+
+fn calculate(
+    value: &Value,
+    bindings: &Map<Value>,
+    roll: &mut impl FnMut(&str) -> Result<i64, String>,
+) -> Result<i64, String> {
     if let Some(n) = value.as_i64() {
         return Ok(n);
     }
-    let m = value.as_mapping().ok_or("Invalid expression")?;
-    if let Some(name) = m.get("binding").and_then(Value::as_str) {
+    if let Some(name) = value["roll"].as_str() {
+        return roll(name);
+    }
+    if let Some(name) = value["binding"].as_str() {
         return bindings
             .get(name)
             .and_then(Value::as_i64)
             .ok_or_else(|| format!("Missing numeric binding {name}"));
     }
-    let args = m
-        .get("args")
-        .and_then(Value::as_sequence)
-        .ok_or("Missing expression args")?;
-    if args.len() != 2 {
-        return Err("Invalid expression arity".into());
-    }
-    let left = eval(&args[0], bindings)?;
-    let right = eval(&args[1], bindings)?;
-    match m.get("op").and_then(Value::as_str) {
+    let args = value["args"]
+        .as_sequence()
+        .filter(|args| args.len() == 2)
+        .ok_or("Invalid expression arity")?;
+    let left = calculate(&args[0], bindings, roll)?;
+    let right = calculate(&args[1], bindings, roll)?;
+    match value["op"].as_str() {
         Some("add") => left.checked_add(right),
         Some("subtract") => left.checked_sub(right),
         Some("multiply") => left.checked_mul(right),

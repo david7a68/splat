@@ -46,26 +46,22 @@ pub struct Sheet {
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
-/// The background as the sheet names it. Its proficiencies, choices, feats and spells are
-/// imported with the rest of the sheet, so the description is the printed text only.
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Background {
     pub name: String,
-    /// The player wrote this background on the sheet instead of choosing a published one.
     pub custom: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_key: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// A key in `features`: the background's own feature, when it is not a feat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
-    /// Feats the background grants. They are imported as features.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feats: Vec<String>,
 }
-/// Facts about the character that no rule reads.
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Details {
@@ -108,7 +104,7 @@ pub struct Characteristics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<String>,
 }
-/// The player's notes on the sheet.
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Story {
@@ -136,8 +132,7 @@ pub struct Coins {
     pub gp: u64,
     pub pp: u64,
 }
-/// A creature on the sheet's Extras: a familiar, mount, Wild Shape form and so on. Its stat
-/// block is not converted, so it is not an encounter participant.
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Companion {
@@ -148,10 +143,8 @@ pub struct Companion {
     pub active: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// Printed in the stat block, before anything the sheet adds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub armor_class: Option<i64>,
-    /// Printed in the stat block, before anything the sheet adds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_points: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,8 +153,7 @@ pub struct Companion {
     pub temporary_hp: Option<i64>,
     pub source_id: String,
 }
-/// An item the player wrote on the sheet. It has no item definition, so it has no
-/// inventory placement.
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CustomItem {
@@ -177,7 +169,7 @@ pub struct CustomItem {
     pub notes: String,
     pub source_id: String,
 }
-/// Inactive means no selected grant, not that the campaign has disabled the system.
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CampaignOptionState {
@@ -337,7 +329,6 @@ pub struct Gap {
     pub reason: String,
 }
 
-/// Bind conversion coverage to the exact typed mechanics, independently of source prose.
 pub fn rule_fingerprint(fields: &serde_yaml_ng::Mapping) -> Result<String, String> {
     let fields: BTreeMap<_, _> = [
         "splat_rule",

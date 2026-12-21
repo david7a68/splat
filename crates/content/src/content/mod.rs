@@ -9,11 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The properties that say which note a file is and where it came from: its identity, kind,
-/// name and provenance. Only Splat writes them, for the note it makes; a copy of them in
-/// another file (a template made from a note) would make a second note with the same
-/// identity. Markdown data markers may not set them, and a template may not hold them
-/// (`note_template::note_from`).
 pub const IDENTITY_FIELDS: [&str; 7] = [
     "splat_schema",
     "splat_id",
@@ -24,10 +19,8 @@ pub const IDENTITY_FIELDS: [&str; 7] = [
     "splat_sources",
 ];
 
-/// A note's line that makes the table below it rollable. It holds no entry data.
 pub const ROLLS_MARKER: &str = "<!-- splat:rolls ";
 
-/// True if a note's text has a marker that holds entry data.
 pub fn has_data_marker(text: &str) -> bool {
     text.match_indices("<!-- splat:")
         .any(|(at, _)| !text[at..].starts_with(ROLLS_MARKER))
@@ -52,6 +45,7 @@ pub mod sides;
 pub mod work;
 pub use reading::Reading;
 mod fields;
+use fields::Yaml;
 pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod generated;
@@ -84,7 +78,6 @@ mod tests;
 #[serde(try_from = "Arc<EntryData>")]
 pub struct Entry(Arc<EntryData>);
 
-/// All views of a parsed note share one record. Editing a view gives it a private copy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename(deserialize = "EntryWire"))]
 pub struct EntryData {
@@ -95,7 +88,6 @@ pub struct EntryData {
     pub kind: String,
     pub fields: Fields,
     pub body: SharedText,
-    /// Physical source line of the body, for flags resolved after all notes load.
     #[serde(skip, default = "first_line")]
     pub body_line: usize,
     pub inventory: Vec<InventoryRow>,
@@ -130,7 +122,7 @@ fn first_line() -> usize {
 }
 
 fn check_schema(fields: &Mapping) -> Result<(), String> {
-    match fields.get("splat_schema").and_then(Value::as_u64) {
+    match fields.field("splat_schema").as_u64() {
         Some(2) => Ok(()),
         _ => Err("Unsupported content schema; expected 2".into()),
     }
@@ -188,17 +180,20 @@ pub struct Report {
     pub limitations: Vec<String>,
 }
 
+fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
+    Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
+}
+
 fn sequence<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(Value::as_sequence)
+    value[key]
+        .as_sequence()
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
 
 fn string<'a>(map: &'a Mapping, name: &str) -> Result<&'a str, String> {
-    map.get(name)
-        .and_then(Value::as_str)
+    map.field(name)
+        .as_str()
         .ok_or_else(|| format!("{name} must be a string"))
 }
 fn local_key(value: &str) -> bool {
@@ -228,8 +223,6 @@ fn reference(value: &str) -> Result<Reference, String> {
     }
 }
 
-/// One table for the kinds a note can declare and the field each requires.
-/// Saved copies of entries also check known shapes, but keep their raw kind.
 fn required_field(kind: &str) -> Option<&'static str> {
     match kind {
         "package" | "campaign" => Some("splat_namespace"),
@@ -250,7 +243,6 @@ fn required_field(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// What every note must name. The reader and the writer check it the same way.
 struct Identity {
     id: Uuid,
     name: String,
@@ -286,7 +278,6 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
     })
 }
 
-/// A note's text with one line ending, its properties, and where they end after the first line.
 struct Front<'a> {
     text: std::borrow::Cow<'a, str>,
     fields: Mapping,
@@ -310,20 +301,14 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     Ok(Front { text, fields, end })
 }
 
-/// The id a file names in its properties (`file_id`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileId {
-    /// The properties read whole and name this id.
     Id(Uuid),
-    /// The file has no properties, or they name no `splat_id`.
     NoId,
-    /// The properties do not read whole. The id their `splat_id` line names, when it names one:
-    /// another broken property does not hide it.
     Unreadable(Option<Uuid>),
 }
 
 impl FileId {
-    /// The id the file names, also when another property is broken: whose file it is.
     pub fn named(self) -> Option<Uuid> {
         match self {
             Self::Id(id) | Self::Unreadable(Some(id)) => Some(id),
@@ -331,8 +316,6 @@ impl FileId {
         }
     }
 
-    /// The id, only when the properties read whole. A write that replaces a note's bytes asks
-    /// this: bytes whose id cannot be read give no write.
     pub fn whole(self) -> Option<Uuid> {
         match self {
             Self::Id(id) => Some(id),
@@ -341,10 +324,6 @@ impl FileId {
     }
 }
 
-/// The one reader of "the id this file names", for a note that loads and for one that does
-/// not: its properties as `Entry::parse` reads them, else line by line. The id may have hyphens
-/// or none, in any case. Words below the properties never count: no caller searches a file's
-/// text for an id's words.
 pub fn file_id(text: &str) -> FileId {
     let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
     if let Ok(front) = front(text) {
@@ -370,13 +349,9 @@ pub fn file_id(text: &str) -> FileId {
     FileId::Unreadable(named)
 }
 
-/// A note that failed a check: why, and what Splat could still read of it (#973).
 #[derive(Debug, Clone)]
 pub struct Failed {
     pub message: String,
-    /// The note as a valid one would read, when only a check after the reading failed and the
-    /// reading was whole ([`Entry::whole`]): its id, name, kind, key and every field, and each
-    /// thing it requires by id. None otherwise: then it may be any note and require anything.
     pub known: Option<Box<Entry>>,
 }
 
@@ -390,7 +365,6 @@ impl Failed {
 }
 
 impl Entry {
-    /// The whole number in a stat, when the note supplies one.
     pub fn stat(&self, key: &str) -> Option<i64> {
         self.fields.stat(key)
     }
@@ -403,7 +377,6 @@ impl Entry {
         Self::parse(path, text)
     }
 
-    /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
         Self::read_text(path, text, None)
     }
@@ -493,10 +466,6 @@ impl Entry {
         }
     }
 
-    /// Whether a note's reading kept everything: no field or item was dropped or skipped (any
-    /// flag), it is not the campaign's manifest (whose rule choices are read later), and each
-    /// thing it requires is named by id, which needs no other note to read. Only such a broken
-    /// note's facts are known (#973); when in doubt it may require anything.
     fn whole(&self) -> bool {
         self.flags.is_empty()
             && self.kind != "campaign"
@@ -506,9 +475,7 @@ impl Entry {
                     .all(|reference| matches!(reference, Reference::Id(_))))
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
-        self.fields
-            .get("splat_reference")
-            .and_then(Value::as_mapping)
+        self.fields.field("splat_reference").as_mapping()
     }
     pub fn category(&self) -> &str {
         self.reference_metadata()
@@ -532,17 +499,13 @@ impl Entry {
             }
         }
         if self.kind == "encounter"
-            && let Some(roster) = self
-                .fields
-                .get("splat_encounter")
-                .and_then(|encounter| encounter.get("roster"))
-                .and_then(Value::as_sequence)
+            && let Some(roster) = self.fields.field("splat_encounter")["roster"].as_sequence()
         {
             for slot in roster {
                 let Some(block) = slot.get("overrides") else {
                     continue;
                 };
-                let key = slot.get("key").and_then(Value::as_str).unwrap_or("A slot");
+                let key = slot["key"].as_str().unwrap_or("A slot");
                 let block = block
                     .as_mapping()
                     .ok_or_else(|| format!("{key}: overrides must be a mapping."))?;
@@ -555,7 +518,7 @@ impl Entry {
                 .ok_or("splat_reference must be a mapping")?;
             string(meta, "source")?;
             string(meta, "category")?;
-            if meta.get("executable").and_then(Value::as_bool) != Some(false) {
+            if meta.field("executable").as_bool() != Some(false) {
                 return Err("Reference notes must explicitly be non-executable".into());
             }
         }
@@ -822,10 +785,6 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     Ok(())
 }
 
-/// What a note requires (`required_references`): the list, or unknown and why. Unknown is not
-/// nothing: such a note may require anything, so it stops each answer that needs all of a
-/// campaign's requirements, and the answer names its file. It has no `ok()`: a caller says
-/// what unknown means for its answer.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
 pub enum Requirements {
@@ -834,7 +793,6 @@ pub enum Requirements {
 }
 
 impl Requirements {
-    /// For a caller that stops on unknown with its reason, as an error.
     pub fn or_stop(self) -> Result<Vec<Reference>, String> {
         match self {
             Self::Known(references) => Ok(references),
@@ -843,9 +801,6 @@ impl Requirements {
     }
 }
 
-/// Required content references, excluding provenance and optional selections.
-/// Engine contract names are not content entry references. The one answer for a valid note,
-/// a broken note whose fields were read, and a note whose `splat_requires` was not read.
 pub fn required_references(entry: &Entry) -> Requirements {
     if let Some(flag) = entry
         .flags
@@ -865,8 +820,8 @@ pub fn required_references(entry: &Entry) -> Requirements {
 
 fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
     if let Some(raw) = fields
-        .get("splat_requires")
-        .and_then(Value::as_sequence)
+        .field("splat_requires")
+        .as_sequence()
         .and_then(|values| values.iter().find_map(Value::as_str))
     {
         return Err(format!("Requirement {raw} needs a catalogue match"));
@@ -906,7 +861,6 @@ pub fn validate(entries: &[Entry]) -> Report {
     validate_all(&entries.iter().collect::<Vec<_>>())
 }
 
-/// [`validate`] for entries that are not held in one slice, such as the Library's notes.
 pub fn validate_all(entries: &[&Entry]) -> Report {
     let mut report = Report {
         entries: entries.len(),
@@ -924,7 +878,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             .is_some_and(|key| keys.insert(key.clone(), e).is_some());
         validate_identity(e, later_id, later_key, &mut report);
         if matches!(e.kind.as_str(), "package" | "campaign") {
-            match e.fields.get("splat_namespace").and_then(Value::as_str) {
+            match e.fields.field("splat_namespace").as_str() {
                 Some(ns) if namespaces.insert(ns) => {}
                 Some(ns) => report.error(e, format!("Duplicate namespace {ns}")),
                 None => report.error(e, "splat_namespace must be a string".into()),
@@ -940,7 +894,6 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     report
 }
 
-/// A duplicate is reported on each file after the first, in catalogue order.
 pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report: &mut Report) {
     if later_id {
         report.error(entry, format!("Duplicate UUID {}", entry.id));
@@ -950,8 +903,6 @@ pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report:
     }
 }
 
-/// Validation of a note's own fields. The catalogue that resolves the
-/// references can change even when the fields are still the same.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct FieldChecks {
     errors: Vec<String>,
@@ -965,7 +916,7 @@ fn check_fields(fields: &Mapping) -> FieldChecks {
         .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
         .collect();
     // Provenance is optional: deleting the original must not invalidate a copy.
-    // These removals keep Mapping::remove's order: the last field takes the gap.
+
     for name in ["splat_optional", "splat_reading", "splat_origin"] {
         if let Some(at) = required_fields
             .iter()
@@ -991,8 +942,6 @@ fn check_fields(fields: &Mapping) -> FieldChecks {
     checks
 }
 
-/// Check one file against the same catalogue as a full validation. The caller keeps the
-/// identity, key and namespace checks, which belong to the catalogue rather than its bodies.
 pub fn validate_contents<'a>(
     entries: &[&Entry],
     resolve: impl Fn(&Reference) -> Option<&'a Entry>,
@@ -1001,8 +950,8 @@ pub fn validate_contents<'a>(
     let has_containment = |entry: &Entry| {
         entry
             .fields
-            .get("splat_item")
-            .and_then(Value::as_mapping)
+            .field("splat_item")
+            .as_mapping()
             .is_some_and(|item| item.contains_key("containment"))
     };
     for &e in entries {
@@ -1122,17 +1071,14 @@ pub fn validate_contents<'a>(
                 };
                 item = definition;
             }
-            let pools = item
-                .fields
-                .get("splat_resources")
-                .and_then(Value::as_mapping);
+            let pools = item.fields.field("splat_resources").as_mapping();
             for (pool, amount) in resources {
                 let definition = pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
                 let Some(definition) = definition else {
                     error(format!("Unknown item pool {}.{pool:?}", row.key));
                     continue;
                 };
-                let max = definition.get("max").and_then(Value::as_u64);
+                let max = definition.field("max").as_u64();
                 if amount
                     .as_u64()
                     .is_none_or(|amount| max.is_some_and(|max| amount > max))
@@ -1264,7 +1210,6 @@ pub fn validate_contents<'a>(
     }
 }
 
-/// Replace only named top-level fields; keep other fields, comments and body with LF endings.
 pub fn patch_fields(
     text: &str,
     changes: &[(&str, Option<serde_yaml_ng::Value>)],
@@ -1426,8 +1371,6 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
     read_folder(root).map(|folder| (folder.entries.clone(), folder.errors.clone()))
 }
 
-/// `text` up to the first line that starts with `start`, without that line's newline.
-/// The same as `text.split("\n{start}").next()`, but fast in unoptimized builds.
 fn before_line<'a>(text: &'a str, start: &str) -> &'a str {
     let mut at = 0;
     while let Some(newline) = text[at..].find('\n') {
@@ -1440,43 +1383,25 @@ fn before_line<'a>(text: &'a str, start: &str) -> &'a str {
     text
 }
 
-/// Whether a line of `text` starts with `start`, as `text.lines().any(..)` would say.
 fn has_line(text: &str, start: &str) -> bool {
     text.starts_with(start) || before_line(text, start).len() != text.len()
 }
 
-/// One reading of a folder: its notes, and the text of every Markdown file in it.
-/// The same folder read again with the same texts gives the same shared `Folder`.
 #[derive(Debug)]
 pub struct Folder {
-    /// Each Markdown file read, by path in the folder, with its text and whether it has
-    /// Splat fields. A file that is not a note can still explain a problem with one.
     texts: Vec<(String, Text, bool)>,
-    /// Problems found while walking, before any note was parsed.
     walked: Vec<Diagnostic>,
     by_path: std::collections::HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
-    /// What was read of each note in `errors` that failed a check after its fields were read
-    /// (`Failed::known`), by path. A note in `errors` that is not here is of unknown content.
     broken: std::collections::BTreeMap<String, Entry>,
-    /// Which reading this is: a new one each time the folder is parsed, the same while a
-    /// reading is reused because no text changed. A cache built from readings compares these,
-    /// never addresses, which a freed reading can hand to the next one.
     generation: u64,
-    /// What each file in `texts` uses (`uses::of_file`), in the same order. A file whose text
-    /// is the same as in the folder's last reading keeps that reading's list unread.
     uses: Vec<Arc<[uses::UseTarget]>>,
-    /// The files in `texts` that use each target: the index `users` reads.
     users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
-    /// How many files this reading read for their uses: the files that changed since the last.
     uses_read: usize,
-    /// Each entry's place in `entries`, by path (`note`).
     entry_at: std::collections::HashMap<String, usize>,
 }
 
-/// A file's text, or for an ordinary note only enough to see that it changed.
-/// A vault can hold thousands of ordinary notes that Splat never shows.
 #[derive(Debug, PartialEq)]
 enum Text {
     Kept(Arc<str>),
@@ -1499,12 +1424,10 @@ impl Text {
 }
 
 impl Folder {
-    /// Which reading this is. See `generation` on the struct.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Markdown files without a usable entry. A file link can still name one of them.
     pub fn other_paths(&self) -> impl Iterator<Item = &str> {
         self.by_path
             .keys()
@@ -1512,28 +1435,20 @@ impl Folder {
             .map(String::as_str)
     }
 
-    /// The notes in `errors` whose facts are known: each is what a valid note with its fields
-    /// would be. A caller asks them what it asks a valid note, and blocks what they name.
     pub fn broken(&self) -> impl Iterator<Item = &Entry> {
         self.broken.values()
     }
 
-    /// The broken note at this path, when its facts are known.
     pub fn known(&self, path: &str) -> Option<&Entry> {
         self.broken.get(path)
     }
 
-    /// The problems of files of which nothing is known: such a file may be any note and may
-    /// require anything, so it stops every answer that needs all notes.
     pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {
         self.errors
             .iter()
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
-    /// The first file that may require any entry: one of which nothing is known (`unknown`),
-    /// or a note whose requirements cannot be read (`uses::UseTarget::Anything`). While one
-    /// stands, nothing may drop a choice that a note of the campaign could need.
     pub fn may_require_anything(&self) -> Option<&str> {
         self.unknown()
             .map(|error| error.path.as_str())
@@ -1541,7 +1456,6 @@ impl Folder {
             .next()
     }
 
-    /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
         self.users
             .get(target)
@@ -1550,7 +1464,6 @@ impl Folder {
             .map(|&at| self.texts[at].0.as_str())
     }
 
-    /// The note at this path: a valid entry, or a broken note whose facts are known.
     pub fn note(&self, path: &str) -> Option<&Entry> {
         self.entry_at
             .get(path)
@@ -1558,17 +1471,14 @@ impl Folder {
             .or_else(|| self.broken.get(path))
     }
 
-    /// How many files this reading read for their uses (tests): one after one file changed.
     pub fn uses_read(&self) -> usize {
         self.uses_read
     }
 
-    /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
         self.texts[*self.by_path.get(path)?].1.as_str()
     }
 
-    /// Share the original bytes with a reader that keeps this note after the folder load.
     pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
         match &self.texts[*self.by_path.get(path)?].1 {
             Text::Kept(text) => Some(Arc::clone(text)),
@@ -1577,8 +1487,6 @@ impl Folder {
     }
 }
 
-/// A file can vanish between listing and reading, because a save replaces it through a
-/// temporary file. That file is simply no longer there, and the load goes on.
 fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -1594,8 +1502,6 @@ pub struct WalkFault<'a> {
 
 type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
 
-/// Visit visible files in sorted depth-first order, skipping symbolic links below the root.
-/// Returns an error when the root cannot be listed. Sends other errors to `visit`.
 pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Result<()> {
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(root)? {
@@ -1635,7 +1541,6 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
     Ok(())
 }
 
-/// What marks a Markdown file as a Splat note, or the problem with a missing marker.
 fn splat_fields(text: &str) -> Result<bool, &'static str> {
     let text = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     if let Some(frontmatter) = text.strip_prefix("---\n") {
@@ -1657,17 +1562,11 @@ fn splat_fields(text: &str) -> Result<bool, &'static str> {
     Ok(false)
 }
 
-/// Whether a file is a note: its extension is `md`, in any case (`Harbor.MD`). The one rule for
-/// every scan of a campaign or a package and for the stamp walk that follows their changes
-/// (`world::stamps`), so a file a scan reads is a file the walk stamps.
 pub fn is_note_file(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
-/// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
-/// folder ([`read_folder`]) and for one changed file.
 pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
     match splat_fields(text) {
         Ok(note) => (note, Vec::new()),
@@ -1681,7 +1580,6 @@ pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
     }
 }
 
-/// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     #[cfg(any(test, feature = "test-support"))]
     work::walk_folder();
@@ -1888,8 +1786,6 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     Ok(folder)
 }
 
-/// Several pages read the same folders. Parsing is most of the work, so the last result
-/// for each folder is kept. It is reused only when every Markdown file's text is the same.
 mod read_cache {
     use super::{Diagnostic, Folder, Text};
     use std::collections::HashMap;
@@ -1898,13 +1794,11 @@ mod read_cache {
 
     pub(super) type Key = PathBuf;
 
-    /// Enough for every package and campaign in use; tests make many temporary folders.
     const LIMIT: usize = 64;
 
     static CACHE: Mutex<Option<HashMap<Key, Arc<Folder>>>> = Mutex::new(None);
     static READING: Mutex<Option<HashMap<Key, Arc<Mutex<()>>>>> = Mutex::new(None);
 
-    /// The lock held while one folder is read. Parsing never reads another folder.
     pub(super) fn reading(key: &Key) -> Arc<Mutex<()>> {
         let mut locks = READING
             .lock()
@@ -1917,7 +1811,6 @@ mod read_cache {
         locks.entry(key.clone()).or_default().clone()
     }
 
-    /// The folder's last reading, whatever its texts.
     pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
         CACHE.lock().ok()?.as_ref()?.get(key).cloned()
     }

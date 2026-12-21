@@ -1,4 +1,5 @@
 //! Schema-2 notes: their flat properties, model edits, and the writer. Loading never writes files.
+use super::Yaml;
 use super::{
     Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
@@ -37,8 +38,6 @@ world_properties! {
         "reward";
 }
 
-/// A hand-written, unquoted `[[Name]]` reads as two nested YAML lists. Never take just
-/// the first name from a larger list.
 fn bare_link(value: &Value) -> Option<Value> {
     let [inner] = value.as_sequence()?.as_slice() else {
         return None;
@@ -49,7 +48,6 @@ fn bare_link(value: &Value) -> Option<Value> {
     Some(format!("[[{name}]]").into())
 }
 
-/// One Obsidian list property may also be a single text value, or empty.
 fn text_list(value: &Value) -> bool {
     value.is_null()
         || value.is_string()
@@ -103,7 +101,6 @@ fn world_field(key: &str) -> Field {
     }
 }
 
-/// The parser's warning for this property. A fault on another field leaves it editable.
 pub fn unread_world<'a>(entry: &'a Entry, key: &str) -> Option<&'a Flag> {
     if entry.flags.is_empty() {
         return None;
@@ -112,7 +109,6 @@ pub fn unread_world<'a>(entry: &'a Entry, key: &str) -> Option<&'a Flag> {
     entry.flags.iter().find(|flag| flag.kind == kind)
 }
 
-/// The name and correction for a property the reader could not use.
 fn world_fault(key: &'static str, line: usize, text: &str) -> Flag {
     let (shown, line) = unread_value(text, line);
     let label = layout_label(key);
@@ -144,7 +140,6 @@ fn layout_label(key: &str) -> String {
     }
 }
 
-/// A World type can be a built-in name or the DM's own words.
 fn type_word(word: &str) -> bool {
     word.len() <= 40
         && word.starts_with(|c: char| c.is_alphabetic())
@@ -154,15 +149,10 @@ fn type_word(word: &str) -> bool {
 }
 
 pub fn flat_reference(value: &Value) -> Value {
-    if let Some(link) = value.get("link").and_then(Value::as_str) {
+    if let Some(link) = value["link"].as_str() {
         let terms = ["id", "key"]
             .iter()
-            .filter_map(|key| {
-                value
-                    .get(*key)
-                    .and_then(Value::as_str)
-                    .map(|v| format!("{key}={v}"))
-            })
+            .filter_map(|key| value[*key].as_str().map(|v| format!("{key}={v}")))
             .collect::<Vec<_>>();
         if !terms.is_empty() {
             return format!("{link} %% splat {} %%", terms.join(" ")).into();
@@ -200,7 +190,6 @@ pub(super) fn model_reference(value: Value) -> Value {
     value
 }
 
-/// Give each reference in `fields` its model form. The reader and the writer share this.
 pub(super) fn model_references(fields: &mut Mapping) {
     // Not an edit in place: `remove` puts the last field where the origin was, and `insert`
     // puts the origin last. The writer lays out marked data in field order, so this order is
@@ -213,10 +202,7 @@ pub(super) fn model_references(fields: &mut Mapping) {
             *value = model_reference(std::mem::take(value));
         }
     }
-    if let Some(world) = fields
-        .get_mut("splat_world")
-        .and_then(Value::as_mapping_mut)
-    {
+    if let Some(world) = fields.mapping_mut("splat_world") {
         for key in WORLD_REFERENCES {
             if let Some(value) = world.get_mut(key) {
                 *value = model_reference(std::mem::take(value));
@@ -225,8 +211,6 @@ pub(super) fn model_references(fields: &mut Mapping) {
     }
 }
 
-/// A value the reader could not read, as UI words name it: in curly quotation marks, on one
-/// line. A control character, such as a tab, reads as a space.
 pub(crate) fn quoted(value: &str) -> String {
     let words: String = value
         .chars()
@@ -235,11 +219,8 @@ pub(crate) fn quoted(value: &str) -> String {
     format!("“{words}”")
 }
 
-/// The longest unread value a warning quotes whole, in characters.
 pub const SHORT_VALUE: usize = 40;
 
-/// `quoted`, cut to its first and last words around `…` when the value is longer than
-/// [`SHORT_VALUE`] characters. None when the whole value fits.
 pub(crate) fn quoted_short(value: &str) -> Option<String> {
     const END: usize = 12;
     let chars: Vec<char> = value
@@ -254,8 +235,6 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
-/// The text of a value that was not read, without its comment, and its line. A list written
-/// below its key names its first item that is not text; the key's line names the rest.
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
     let lines: Vec<&str> = text.lines().collect();
     let shown = |raw: &str| {
@@ -335,11 +314,7 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
     };
     {
         super::list_formats::read(text, fields, &mut flags);
-        let kind = fields
-            .get("splat_kind")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
         if [
             "rule",
             "effect",
@@ -382,7 +357,7 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                 }
             }
         }
-        if fields.get("splat_kind").and_then(Value::as_str) == Some("world") {
+        if fields.field("splat_kind").as_str() == Some("world") {
             if !fields.contains_key("splat_type") {
                 flag(&mut flags, "splat_type", "splat_type: value not set");
             }
@@ -433,11 +408,7 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
         }
     }
     model_references(fields);
-    let kind = fields
-        .get("splat_kind")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
     if super::stat_blocks::owns(&kind, fields.contains_key("splat_character")) {
         super::stat_blocks::read_tables(&kind, text, fields, &mut flags);
     }
@@ -470,8 +441,6 @@ fn expand_pages(value: &Value) -> Option<Value> {
     Some(Value::Sequence(pages))
 }
 
-/// Patch canonical fields in their original flat property or marked end fence.
-/// This is for model-based copy and repair code. It never renders the note body.
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;
@@ -593,7 +562,6 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     Ok(after)
 }
 
-/// Replace non-printing data while retaining the surrounding note and fence.
 pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String, String> {
     let marker = format!("<!-- splat:yaml path={key} -->");
     let encoded = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
@@ -633,9 +601,6 @@ fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>
     Ok(Some(start..stop))
 }
 
-/// The other names an entry answers to: a World note's `aliases`, or the top-level `aliases`
-/// (Obsidian's property, or its older `alias`) of any other entry, such as a plain note or a
-/// built-in rule's old name after a rename. Obsidian takes one name or a list (`one_or_many`).
 pub fn aliases(entry: &Entry) -> Vec<&str> {
     entry
         .fields
@@ -647,8 +612,6 @@ pub fn aliases(entry: &Entry) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// The words of a property that Obsidian lets hold one value or a list of them (`aliases`,
-/// `tags`): `aliases: Champion` is one name, as `aliases: [Champion]` is. Other values hold none.
 pub fn one_or_many(value: &Value) -> Vec<&str> {
     match value {
         Value::String(one) => vec![one.as_str()],
@@ -659,7 +622,6 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many entries the [`Readable`] indexes and answers visited on this thread (tests).
     pub static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
@@ -668,11 +630,6 @@ fn visited(entries: usize) {
     READABLE_VISITS.with(|count| count.set(count.get() + entries));
 }
 
-/// The entries a readable requirement or link can name, indexed once (a load makes one for all
-/// of its notes and keeps it), so each answer reads only the entries that match: by path and
-/// file name (a `[[link]]`), by key, by id, and by name or alias. Names compare without regard
-/// to ASCII case. It holds its own handles to the entries (`Entry` is shared), so an owner such
-/// as the catalogue keeps one beside its entries; nothing builds one to answer a single question.
 #[derive(Clone, Debug, Default)]
 pub struct Readable {
     entries: Vec<Entry>,
@@ -716,8 +673,6 @@ impl Readable {
         index
     }
 
-    /// The entries in `map` under `name` (in any case, by the one fold) that `keep` keeps, each
-    /// once.
     fn found(
         &self,
         map: &std::collections::HashMap<String, Vec<usize>>,
@@ -740,21 +695,16 @@ impl Readable {
             .collect()
     }
 
-    /// The entry with this id, when one was indexed.
     pub fn entry(&self, id: uuid::Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
         visited(1);
         Some(&self.entries[at])
     }
 
-    /// The entries that `keep` keeps with this name or alias, in any case.
     pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
         self.found(&self.by_name, name, &keep)
     }
 
-    /// The one entry that `keep` keeps which `raw` names: a `[[link]]` by path or file name
-    /// (else its words, read as below), else a key, an id, or a name or alias that one entry
-    /// has. An ambiguous name resolves to nothing.
     pub fn resolve(&self, raw: &str, keep: impl Fn(&Entry) -> bool) -> Result<uuid::Uuid, String> {
         self.resolve_kept(raw, &keep)
     }
@@ -769,9 +719,6 @@ impl Readable {
         )
     }
 
-    /// Copying a folder used to apply one redirect per entry in order. Keep
-    /// the first match across all spellings, including names shared by two
-    /// files. Ordinary editing still rejects ambiguous names in `resolve`.
     pub fn first_copy_target(&self, mut raw: &str) -> Option<usize> {
         let mut first = None;
         while let Some(target) = Self::link_target(raw) {
@@ -881,8 +828,6 @@ fn fence_text(raw: &str) -> String {
         .join("\n")
 }
 
-/// The text of a note: its `fields` with `changes` as the properties, then its `body`.
-/// A changed property keeps its place. A new one goes to the end.
 pub(super) fn note(
     fields: &Mapping,
     changes: Vec<(&str, Option<Value>)>,
@@ -905,12 +850,10 @@ pub(super) fn note(
     Ok(format!("---\n{front}---\n{body}"))
 }
 
-/// The properties that hold a reference, or a list of references, as readable text.
 const REFERENCE_FIELDS: [&str; 3] = ["splat_origin", "splat_sources", "splat_requires"];
 
-/// The flat properties that replace a World note's `splat_world`.
 fn world_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>)>, String> {
-    let Some(world) = fields.get("splat_world").and_then(Value::as_mapping) else {
+    let Some(world) = fields.field("splat_world").as_mapping() else {
         return Ok(Vec::new());
     };
     if world.keys().any(|key| {
@@ -929,7 +872,6 @@ fn world_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>
     Ok(changes)
 }
 
-/// Each reference property of `fields`, with its references as readable text.
 fn reference_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>)>, String> {
     let mut changes = Vec::new();
     for key in REFERENCE_FIELDS {
@@ -952,7 +894,6 @@ fn reference_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Va
     Ok(changes)
 }
 
-/// Marked data for the end of a note: `value` in a YAML fence that names its `path`.
 fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
     Ok(format!(
         "\n<!-- splat:yaml path={path} -->\n\n```yaml\n{}```\n",
@@ -960,8 +901,6 @@ fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
     ))
 }
 
-/// Write a schema-2 note from its model: `fields`, and the `body` below the properties, which can
-/// also hold marked data. The written note must read back to the same model, or nothing is returned.
 pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String> {
     let body = crate::normalise_line_endings(body);
     let entry = super::model::entry(path, &body, fields)?;
@@ -1041,8 +980,8 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
     }
     if let Some(pages) = entry
         .fields
-        .get("splat_reference")
-        .and_then(Value::as_mapping)
+        .field("splat_reference")
+        .as_mapping()
         .and_then(|reference| reference.get("pages"))
     {
         changes.push(("splat_pages", Some(pages.clone())));
@@ -1071,8 +1010,6 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
     Ok(after)
 }
 
-/// Write a note from `fields` given as YAML, and the body below the properties.
-/// Tests and seeded example data use this.
 pub fn fixture(path: &str, fields: &str, body: &str) -> Result<String, String> {
     write(
         path,

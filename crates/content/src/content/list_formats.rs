@@ -1,4 +1,5 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
+use super::Yaml;
 use super::{
     Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind},
@@ -6,7 +7,6 @@ use super::{
 };
 use uuid::Uuid;
 
-/// One column of the table a list note owns: a group's Members or an encounter's Roster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
     Side,
@@ -47,37 +47,30 @@ impl Column {
     }
 }
 
-/// The table a list note owns, read in a form the reader takes, with its columns: the one owner
-/// of where each cell is, for the reader, the writer and every caller.
 pub struct Owned {
     pub table: super::layout::Table,
     columns: &'static [Column],
 }
 
 impl Owned {
-    /// The row's cell in `column`; none when the form has no such column or the row is short.
     pub fn cell<'r>(&self, row: &'r [Cell], column: Column) -> Option<&'r Cell> {
         row.get(self.columns.iter().position(|c| *c == column)?)
     }
-    /// The row's words in `column`, empty when it has none.
+
     pub fn value<'r>(&self, row: &'r [Cell], column: Column) -> &'r str {
         self.cell(row, column)
             .map_or("", |cell| cell.value.as_str())
     }
-    /// Whether the row has exactly one cell for each column.
+
     pub fn whole(&self, row: &[Cell]) -> bool {
         row.len() == self.columns.len()
     }
 }
 
-/// The header the writer writes: a group's Members (`group`) or an encounter's Roster.
 pub fn owned_header(group: bool) -> Vec<&'static str> {
     columns(group).iter().map(|c| c.word()).collect()
 }
 
-/// The table a list note owns: a group's Members (`group`) or an encounter's Roster, with the
-/// header the writer writes (`owned_header`). Any other header is not this table. A group's
-/// Members may also stand outside its section.
 pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
     let headers = owned_header(group);
     table(text, member_section(group), &headers)
@@ -88,7 +81,6 @@ pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
         })
 }
 
-/// A Count cell, as Members and the Roster read it: empty is 1.
 fn read_count(cell: &str) -> Result<u64, String> {
     let count = if cell.is_empty() {
         1
@@ -102,7 +94,6 @@ fn read_count(cell: &str) -> Result<u64, String> {
     Ok(count)
 }
 
-/// A row as the writer writes it, in `owned_header` order.
 fn owned_row(group: bool, lead: String, count: u64, rest: [String; 4]) -> String {
     let mut cells = vec![lead];
     if !group {
@@ -147,11 +138,9 @@ fn visible(text: &str) -> String {
     out.trim().to_owned()
 }
 
-fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
-    Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
-}
+use super::map;
 fn words<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
+    value[key].as_str().unwrap_or("")
 }
 
 fn unread_change(term: &str) -> Fault {
@@ -171,11 +160,15 @@ fn unread_change(term: &str) -> Fault {
 }
 
 pub fn changes(text: &str, name: &str, note: &str) -> Result<Mapping, String> {
-    read_changes(text, name, note).map_err(String::from)
+    read_changes(text, name, note, None).map_err(String::from)
 }
 
-/// `changes`, with the cause of a refusal apart from its help, for a row's flag.
-fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
+fn read_changes(
+    text: &str,
+    name: &str,
+    note: &str,
+    start: Option<&mut Option<i64>>,
+) -> Result<Mapping, Fault> {
     let mut out = Mapping::new();
     if !name.is_empty() {
         out.insert("name".into(), name.into());
@@ -184,6 +177,25 @@ fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
         out.insert("note".into(), note.into());
     }
     let (text, loot) = super::loot::split_changes(text);
+    let terms = text.split(',').map(str::trim).filter(|s| !s.is_empty());
+    let is_hp = |term: &str| {
+        term.get(..9)
+            .is_some_and(|s| s.eq_ignore_ascii_case("start hp "))
+    };
+    let roster = start.is_some();
+    if let Some(slot) = start {
+        for term in terms.clone().filter(|s| is_hp(s)) {
+            let hp = term[9..]
+                .trim()
+                .parse()
+                .ok()
+                .filter(|hp| *hp >= 0)
+                .ok_or_else(|| unread_change(term))?;
+            if slot.replace(hp).is_some() {
+                return Err("Changes: duplicate Start HP".into());
+            }
+        }
+    }
     if let Some(loot) = loot {
         if loot.is_empty() {
             return Err("Changes: Loot needs what the creature carries".into());
@@ -191,12 +203,15 @@ fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
         out.insert("loot".into(), loot.into());
     }
     let mut conditions = Vec::new();
-    for term in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    for term in terms {
         if term.eq_ignore_ascii_case("loot") {
             return Err("Changes: Loot needs what the creature carries".into());
         }
-        if term.to_ascii_lowercase().starts_with("start hp ") {
-            return Err("Start HP is set on an encounter’s roster".into());
+        if is_hp(term) {
+            if !roster {
+                return Err("Start HP is set on an encounter’s roster".into());
+            }
+            continue;
         }
         if let Some((stat, rest)) = term.split_once(' ') {
             if stat.eq_ignore_ascii_case("side") {
@@ -222,17 +237,12 @@ fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
             if out.contains_key(*key) {
                 return Err(format!("Changes: duplicate {stat}").into());
             }
-            out.insert(
-                (*key).into(),
-                map([(
-                    if rest.trim().starts_with(['+', '-']) {
-                        "add"
-                    } else {
-                        "set"
-                    },
-                    number.into(),
-                )]),
-            );
+            let op = if rest.trim().starts_with(['+', '-']) {
+                "add"
+            } else {
+                "set"
+            };
+            out.insert((*key).into(), map([(op, number.into())]));
         } else if term.chars().all(|c| c.is_alphabetic() || c == '-') {
             conditions.push(Value::from(term));
         } else {
@@ -246,29 +256,27 @@ fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
     Ok(out)
 }
 pub fn show_changes(overrides: &Value) -> String {
+    change_text(overrides, None)
+}
+fn change_text(overrides: &Value, start: Option<i64>) -> String {
     let mut terms = Vec::new();
     for (label, key) in STATS {
-        if let Some(change) = overrides.get(*key) {
-            if let Some(n) = change.get("add").and_then(Value::as_i64) {
-                terms.push(format!(
-                    "{label} {n:+}{}",
-                    if *key == "speed" { " ft." } else { "" }
-                ));
-            }
-            if let Some(n) = change.get("set").and_then(Value::as_i64) {
-                terms.push(format!(
-                    "{label} {n}{}",
-                    if *key == "speed" { " ft." } else { "" }
-                ));
-            }
+        let unit = if *key == "speed" { " ft." } else { "" };
+        if let Some(n) = overrides[*key]["add"].as_i64() {
+            terms.push(format!("{label} {n:+}{unit}"));
+        }
+        if let Some(n) = overrides[*key]["set"].as_i64() {
+            terms.push(format!("{label} {n}{unit}"));
         }
     }
-    if let Some(side) = overrides.get("side").and_then(Value::as_str) {
+    if let Some(side) = overrides["side"].as_str() {
         terms.push(format!("Side {side}"));
     }
     terms.extend(super::overrides::condition_names(&overrides["conditions"]));
-    // Last, because its words can hold commas.
-    if let Some(loot) = overrides.get("loot").and_then(Value::as_str) {
+    if let Some(hp) = start {
+        terms.push(format!("Start HP {hp}"));
+    }
+    if let Some(loot) = overrides["loot"].as_str() {
         terms.push(format!("Loot {loot}"));
     }
     terms.join(", ")
@@ -316,20 +324,18 @@ fn reference(text: &str) -> Result<Value, String> {
     }
 }
 fn show_reference(value: &Value) -> String {
-    if let Some(link) = value.get("link").and_then(Value::as_str) {
-        let backup = value
-            .get("id")
-            .and_then(Value::as_str)
+    if let Some(link) = value["link"].as_str() {
+        let backup = value["id"]
+            .as_str()
             .map(|id| format!(" %% splat id={id} %%"))
             .unwrap_or_default();
-        let key = value
-            .get("key")
-            .and_then(Value::as_str)
+        let key = value["key"]
+            .as_str()
             .map(|key| format!(" %% splat key={key} %%"))
             .unwrap_or_default();
         return format!("{link}{backup}{key}");
     }
-    if let Some(key) = value.get("key").and_then(Value::as_str) {
+    if let Some(key) = value["key"].as_str() {
         return format!(
             "[{}](splat:{key})",
             key.rsplit('/').next().unwrap_or(key).replace('_', " ")
@@ -343,8 +349,6 @@ fn table(text: &str, section: &str, headers: &[&str]) -> Option<super::layout::T
         .and_then(|s| s.table(headers))
 }
 
-/// The section of the table a list note owns: a group's Members (`group`) or an encounter's
-/// Roster.
 fn member_section(group: bool) -> &'static str {
     if group { "Members" } else { "Roster" }
 }
@@ -357,7 +361,6 @@ fn model_key(group: bool) -> &'static str {
     }
 }
 
-/// A rejected table row stays visible without becoming a runnable member.
 pub struct UnreadGroupMember {
     pub before: usize,
     pub creature: Option<Value>,
@@ -395,10 +398,6 @@ pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember
     unread
 }
 
-/// The physical line of each member that reads, in the order of the group's `members`: a row of
-/// the Members table that is not unread, or else an item of `members` in block-style front
-/// matter. A member with no line of its own (flow-style front matter) is left out, so a caller
-/// matches by index and finds no line for it.
 pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
     if let Some(owned) = owned_table(text, true) {
         return owned
@@ -417,8 +416,6 @@ pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
     front_matter_member_lines(text)
 }
 
-/// The items of `splat_encounter_group.members` in block-style front matter. The scan stops at
-/// the closing fence, so body text that looks like a member is never counted.
 fn front_matter_member_lines(text: &str) -> Vec<usize> {
     let mut lines = text.lines().enumerate();
     if lines
@@ -491,7 +488,6 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
-/// Read each Only line in the context of its package. A disabled task still reports a bad reference.
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
     enum PreviousTask {
         Missing,
@@ -562,7 +558,6 @@ fn package_value(
     ))
 }
 
-/// The same relations apply to a new encounter and a note with no sides.
 pub fn default_sides() -> Mapping {
     let hostile = |target: &str| map([("hostile_to", Value::Sequence(vec![target.into()]))]);
     Mapping::from_iter([
@@ -592,11 +587,7 @@ fn encounter_defaults(model: &mut Mapping) {
 }
 
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
-    let kind = fields
-        .get("splat_kind")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
     if !["campaign", "encounter", "encounter_group"].contains(&kind.as_str()) {
         return;
     }
@@ -738,29 +729,12 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 let at = |column| owned.value(row, column);
                 let line = row[0].line;
                 let mut start_hp = None;
-                let mut terms = Vec::new();
-                let (stats, loot) = super::loot::split_changes(at(Column::Changes));
-                for term in stats.split(',').map(str::trim) {
-                    if !group && term.to_ascii_lowercase().starts_with("start hp ") {
-                        let hp = term[9..]
-                            .trim()
-                            .parse::<i64>()
-                            .ok()
-                            .filter(|hp| *hp >= 0)
-                            .ok_or_else(|| unread_change(term))?;
-                        if start_hp.replace(hp).is_some() {
-                            return Err("Changes: duplicate Start HP".into());
-                        }
-                    } else {
-                        terms.push(term);
-                    }
-                }
-                let mut text = terms.join(", ");
-                if let Some(loot) = loot {
-                    text.push_str(&format!(", Loot {loot}"));
-                }
-                let mut overrides =
-                    read_changes(&text, at(Column::Name), &visible(at(Column::Note)))?;
+                let mut overrides = read_changes(
+                    at(Column::Changes),
+                    at(Column::Name),
+                    &visible(at(Column::Note)),
+                    (!group).then_some(&mut start_hp),
+                )?;
                 let count = read_count(at(Column::Count))?;
                 if group {
                     let creature = reference(at(Column::Creature))?;
@@ -793,7 +767,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         .and_then(Value::as_mapping)
                         .cloned()
                         .unwrap_or_default();
-                    if let Some(party) = extra.get("party_slot").and_then(Value::as_str)
+                    if let Some(party) = extra.field("party_slot").as_str()
                         && !party_slots.insert(party.to_owned())
                     {
                         return Err("This party member is already in the roster".into());
@@ -825,8 +799,8 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         "gm"
                     };
                     let side = model
-                        .get("sides")
-                        .and_then(Value::as_mapping)
+                        .field("sides")
+                        .as_mapping()
                         .and_then(|sides| {
                             sides
                                 .keys()
@@ -923,9 +897,8 @@ fn rule_slot(label: &str, choice: &str) -> String {
 }
 
 fn choice_name(choice: &Value) -> &str {
-    choice
-        .get("link")
-        .and_then(Value::as_str)
+    choice["link"]
+        .as_str()
         .filter(|name| !name.trim().is_empty() && Uuid::parse_str(name).is_err())
         .unwrap_or("Campaign initiative")
 }
@@ -944,7 +917,7 @@ fn package_markdown(package: &Value) -> Result<String, String> {
     if id.is_empty() {
         return Err("Package needs an id".into());
     }
-    let name = package.get("name").and_then(Value::as_str).unwrap_or(id);
+    let name = package["name"].as_str().unwrap_or(id);
     Ok(format!(
         "- [x] {} ^{id}\n{}",
         cell(name),
@@ -952,21 +925,17 @@ fn package_markdown(package: &Value) -> Result<String, String> {
     ))
 }
 
-/// Generate just the owned list/table and flat fields; all other machine values stay at the end.
 type Rendered = (Vec<(&'static str, Option<Value>)>, String, Mapping);
 fn render(fields: &Mapping) -> Result<Rendered, String> {
-    let kind = fields
-        .get("splat_kind")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let kind = fields.field("splat_kind").as_str().unwrap_or("");
     let mut front = Vec::new();
     let mut body = String::new();
     let mut data = Mapping::new();
     if kind == "campaign" {
         body.push_str("\n## Packages\n\n");
         for package in fields
-            .get("splat_packages")
-            .and_then(Value::as_sequence)
+            .field("splat_packages")
+            .as_sequence()
             .into_iter()
             .flatten()
         {
@@ -975,7 +944,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         front.push(("splat_packages", None));
         body.push_str("\n## Rule choices\n");
         body.push_str(&header(RULES));
-        if let Some(choices) = fields.get("splat_rule_choices").and_then(Value::as_mapping) {
+        if let Some(choices) = fields.field("splat_rule_choices").as_mapping() {
             for (slot, choice) in choices {
                 let slot = slot.as_str().ok_or("Rule slot must be text")?;
                 let id = words(choice, "id");
@@ -999,7 +968,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         ] {
             if let Some(value) = fields.get(old) {
                 if value.as_mapping().is_none_or(|m| m.len() != 1)
-                    || value.get("directory").and_then(Value::as_str).is_none()
+                    || value["directory"].as_str().is_none()
                 {
                     return Err(format!("{old} needs review"));
                 }
@@ -1012,8 +981,8 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
     let group = kind == "encounter_group";
     let key = model_key(group);
     let mut model = fields
-        .get(key)
-        .and_then(Value::as_mapping)
+        .field(key)
+        .as_mapping()
         .cloned()
         .ok_or("Missing encounter model")?;
     let members = model
@@ -1024,7 +993,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         front.push(("splat_side", model.remove("side")));
         let owner = model.remove("encounter");
         let flat = owner.as_ref().map(|owner| {
-            if let Some(link) = owner.get("link").and_then(Value::as_str) {
+            if let Some(link) = owner["link"].as_str() {
                 if let Some(id) = owner.get("id") {
                     model.insert("encounter_backup".into(), id.clone());
                 }
@@ -1052,31 +1021,14 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             overrides_left.remove(key);
         }
         members_data.push(Value::Mapping(overrides_left.clone()));
-        let mut stat_changes = overrides.clone();
-        if let Some(changes) = stat_changes.as_mapping_mut() {
-            changes.remove("loot");
-        }
-        let mut shown_changes = show_changes(&stat_changes);
-        if !group
-            && let Some(hp) = member
-                .get("initial")
-                .and_then(|initial| initial.get("hp"))
-                .and_then(Value::as_i64)
-        {
-            if !shown_changes.is_empty() {
-                shown_changes.push_str(", ");
-            }
-            shown_changes.push_str(&format!("Start HP {hp}"));
-        }
-        // Loot is last, because its words can hold commas.
-        if let Some(loot) = overrides.get("loot").and_then(Value::as_str) {
-            if !shown_changes.is_empty() {
-                shown_changes.push_str(", ");
-            }
-            shown_changes.push_str(&format!("Loot {loot}"));
-        }
+        let hp = if group {
+            None
+        } else {
+            member["initial"]["hp"].as_i64()
+        };
+        let shown_changes = change_text(&overrides, hp);
         let mut note = cell(words(&overrides, "note"));
-        let count = member.get("count").and_then(Value::as_u64).unwrap_or(1);
+        let count = member["count"].as_u64().unwrap_or(1);
         let first = if group {
             count.to_string()
         } else {
@@ -1099,7 +1051,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             {
                 extra.remove("controller");
             }
-            if let Some(initial) = extra.get_mut("initial").and_then(Value::as_mapping_mut) {
+            if let Some(initial) = extra.mapping_mut("initial") {
                 initial.remove("hp");
                 if initial.is_empty() {
                     extra.remove("initial");
@@ -1144,7 +1096,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         model.insert("slots".into(), slots.into());
     }
     if !group {
-        if let Some(limits) = model.get_mut("limits").and_then(Value::as_mapping_mut) {
+        if let Some(limits) = model.mapping_mut("limits") {
             if let Some(rounds) = limits.remove("rounds") {
                 front.push((
                     "splat_rounds",
@@ -1163,8 +1115,8 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             model.remove("completion");
         }
         if model
-            .get("assumptions")
-            .and_then(Value::as_sequence)
+            .field("assumptions")
+            .as_sequence()
             .is_some_and(Vec::is_empty)
         {
             model.remove("assumptions");
@@ -1172,7 +1124,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         if model.get("sides") == Some(&Value::Mapping(default_sides())) {
             model.remove("sides");
             front.push(("splat_sides", None));
-        } else if let Some(sides) = model.get("sides").and_then(Value::as_mapping) {
+        } else if let Some(sides) = model.field("sides").as_mapping() {
             front.push((
                 "splat_sides",
                 Some(Value::Sequence(sides.keys().cloned().collect())),
@@ -1189,10 +1141,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
 pub(super) fn canonical(fields: &Mapping) -> Mapping {
     let mut fields = fields.clone();
     fields.remove("splat_schema");
-    if let Some(model) = fields
-        .get_mut("splat_encounter")
-        .and_then(Value::as_mapping_mut)
-    {
+    if let Some(model) = fields.mapping_mut("splat_encounter") {
         encounter_defaults(model);
         model
             .entry(Value::from("roster"))
@@ -1213,10 +1162,8 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
             }
         }
     }
-    if fields.get("splat_kind").and_then(Value::as_str) == Some("campaign")
-        && let Some(packages) = fields
-            .get_mut("splat_packages")
-            .and_then(Value::as_sequence_mut)
+    if fields.field("splat_kind").as_str() == Some("campaign")
+        && let Some(packages) = fields.sequence_mut("splat_packages")
     {
         for package in packages.iter_mut().filter_map(Value::as_mapping_mut) {
             package.remove("name");
@@ -1240,10 +1187,7 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
                     tidy(v);
                 }
                 for key in ["overrides", "initial"] {
-                    if m.get(key)
-                        .and_then(Value::as_mapping)
-                        .is_some_and(Mapping::is_empty)
-                    {
+                    if m.field(key).as_mapping().is_some_and(Mapping::is_empty) {
                         m.remove(key);
                     }
                 }
@@ -1262,8 +1206,6 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
     fields
 }
 
-/// Write a list note. `entry` is the model of `fields` and `body`. The returned text, with its data
-/// folded, must read back to the same model, or nothing is returned.
 pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<String, String> {
     let (changes, lists, data) = render(&entry.fields)?;
     let mut after = formats::note(fields, changes, body)?;
@@ -1286,8 +1228,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
     patch_lists(text, changes, None)
 }
 
-/// Keep each existing choice on its task. Return the input indices in the order a reload
-/// will see them, including newly ticked tasks and additions at the end.
 pub fn patch_packages(
     text: &str,
     mut packages: Vec<Value>,
@@ -1366,8 +1306,8 @@ fn patch_lists(
             // Keep that pairing even when a name gains an id or occurs twice.
             let mut choices = original
                 .fields
-                .get("splat_packages")
-                .and_then(Value::as_sequence)
+                .field("splat_packages")
+                .as_sequence()
                 .into_iter()
                 .flatten();
             // All ranges refer to the same reading. A prose line ending in a task's id
@@ -1408,9 +1348,9 @@ fn patch_lists(
                     let at = task.label.end;
                     patches.push((at..at, format!(" ^{id}")));
                 }
-                if let Some(name) = package.get("name").and_then(Value::as_str)
+                if let Some(name) = package["name"].as_str()
                     && let Some(old) = old
-                    && old.get("name").and_then(Value::as_str) != Some(name)
+                    && old["name"].as_str() != Some(name)
                 {
                     patches.push((task.label, name.to_owned()));
                 }
@@ -1431,7 +1371,7 @@ fn patch_lists(
                 after.insert_str(at, &task);
             }
             if let Some(order) = package_order.as_deref_mut()
-                && let Some(packages) = expected.get_mut(*key).and_then(Value::as_sequence_mut)
+                && let Some(packages) = expected.sequence_mut(*key)
             {
                 order.sort_by_key(|&index| positions[index]);
                 *packages = order
@@ -1459,8 +1399,8 @@ fn patch_lists(
                 .unwrap_or_default();
             let old = original
                 .fields
-                .get("splat_rule_choices")
-                .and_then(Value::as_mapping)
+                .field("splat_rule_choices")
+                .as_mapping()
                 .cloned()
                 .unwrap_or_default();
             let mut keys: std::collections::BTreeSet<String> = old
@@ -1528,12 +1468,8 @@ fn patch_lists(
             let old = owned_table(&after, group).ok_or("Member table not found")?;
             let next = owned_table(&proposed, group).ok_or("Member table not found")?;
             let members = if group { "members" } else { "roster" };
-            let [old_model, new_model] = [&original.fields[*key], &expected[*key]].map(|model| {
-                model
-                    .get(members)
-                    .and_then(Value::as_sequence)
-                    .map_or(&[][..], Vec::as_slice)
-            });
+            let [old_model, new_model] = [&original.fields[*key], &expected[*key]]
+                .map(|model| model[members].as_sequence().map_or(&[][..], Vec::as_slice));
             let mut patches = Vec::new();
             for (index, (was, now)) in old.table.rows.iter().zip(&next.table.rows).enumerate() {
                 if !old.whole(was) || !next.whole(now) {
@@ -1571,7 +1507,7 @@ fn patch_lists(
                             || differs("key")
                             || (!group
                                 && machine(old.value(was, Column::Note), "slot").as_deref()
-                                    != new_value.get("key").and_then(Value::as_str))
+                                    != new_value["key"].as_str())
                     }
                 };
                 for (column, (a, b)) in old.columns.iter().zip(was.iter().zip(now)) {
@@ -1644,7 +1580,7 @@ fn clean_reference(value: Option<&Value>) -> Option<Value> {
 fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
     let mut existing = Mapping::new();
     super::markdown::read(text, &mut existing)?;
-    if existing.get("splat_list_data").and_then(Value::as_mapping) == Some(data)
+    if existing.field("splat_list_data").as_mapping() == Some(data)
         || (data.is_empty() && !existing.contains_key("splat_list_data"))
     {
         return Ok(text.into());
@@ -1688,7 +1624,7 @@ fn visible_target(raw: &str) -> &str {
 }
 
 fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<Uuid, String> {
-    if let Some(link) = reference.get("link").and_then(Value::as_str)
+    if let Some(link) = reference["link"].as_str()
         && let Ok(id) = entries.resolve(visible_target(&link.replace("\\|", "|")), |_| true)
     {
         return Ok(id);
@@ -1702,7 +1638,6 @@ fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<U
     entries.resolve(raw, |_| true)
 }
 
-/// Save resolved cells with the catalogue's name, preserving all other cells and prose.
 pub fn write_references<'a>(
     text: &str,
     entries: impl IntoIterator<Item = &'a Entry>,
@@ -1710,12 +1645,10 @@ pub fn write_references<'a>(
     write_resolved(text, &formats::Readable::new(entries))
 }
 
-/// Save with a load's existing index, shared across the notes in a batch.
 pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
     write_resolved_except(text, entries, &Default::default())
 }
 
-/// Leave the Only lines of unresolved name-only tasks exactly as the DM wrote them.
 pub fn write_resolved_except(
     text: &str,
     entries: &formats::Readable,
@@ -1827,7 +1760,6 @@ pub fn write_resolved_except(
     Ok(after)
 }
 
-/// Only these notes can have fields that depend on the rest of the folder.
 pub(super) fn resolves_fields(entry: &Entry) -> bool {
     matches!(
         entry.kind.as_str(),
@@ -1835,9 +1767,6 @@ pub(super) fn resolves_fields(entry: &Entry) -> bool {
     )
 }
 
-/// Resolve Obsidian links after all files have been read; no bytes are written.
-/// `entries` is the load's one index of every note (`formats::Readable`): each link is one
-/// lookup, so a load costs no read of every note per link.
 pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     if entry
         .flags
@@ -1851,10 +1780,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     fn visit(value: &mut Value, entries: &formats::Readable, kind: Option<&str>) {
         match value {
             Value::Mapping(m) => {
-                if let Some(raw) = m
-                    .get("link")
-                    .and_then(Value::as_str)
-                    .map(|raw| raw.replace("\\|", "|"))
+                if let Some(raw) = m.field("link").as_str().map(|raw| raw.replace("\\|", "|"))
                     && let Ok(id) = entries.resolve(visible_target(&raw), |entry| match kind {
                         Some("encounter") => entry.kind == "encounter",
                         Some("creature") => ["creature", "world"].contains(&entry.kind.as_str()),
@@ -1895,7 +1821,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                     && let Ok(reference) = reference(&cell.value)
                     && reference.get("id").is_none()
                     && reference.get("key").is_none()
-                    && let Some(raw) = reference.get("link").and_then(Value::as_str)
+                    && let Some(raw) = reference["link"].as_str()
                     && entries.resolve(raw, |_| true).is_err()
                     && !entry.flags.iter().any(|flag| flag.line == cell.line)
                 {
@@ -1934,11 +1860,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                         .filter(|id| entries.entry(*id).is_some_and(rule))
                         .ok_or(error)
                 });
-                if let Some(choices) = entry
-                    .fields
-                    .get_mut("splat_rule_choices")
-                    .and_then(Value::as_mapping_mut)
-                {
+                if let Some(choices) = entry.fields.mapping_mut("splat_rule_choices") {
                     match resolved {
                         Ok(id) => {
                             choices.insert(slot.into(), map([("id", id.to_string().into())]));
@@ -2010,10 +1932,6 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
-/// Notes forms show the DM's prose; the owned table stays in its original bytes.
-/// The note line of the first row of a group's Members or an encounter's Roster, the table the
-/// reader reads, whose Creature cell links `target` as the reader reads that cell. Prose that
-/// only mentions an id, and any other table, is not a member.
 pub fn row_linking(entry: &Entry, target: &super::Reference) -> Option<usize> {
     let group = match entry.kind.as_str() {
         "encounter_group" => true,
@@ -2026,7 +1944,7 @@ pub fn row_linking(entry: &Entry, target: &super::Reference) -> Option<usize> {
         let Ok(Value::Mapping(found)) = reference(&cell.value) else {
             return None;
         };
-        let field = |name: &str| found.get(name).and_then(Value::as_str);
+        let field = |name: &str| found.field(name).as_str();
         let links = match target {
             super::Reference::Id(id) => {
                 field("id").and_then(|raw| Uuid::parse_str(raw).ok()) == Some(*id)
@@ -2075,19 +1993,13 @@ pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
     ))
 }
 
-/// One line of the package list, as the reader reads it.
 pub enum PackageLine<'a> {
-    /// An indented `- Only: …` line: the references of the task above it.
     Only(&'a str),
-    /// An empty line or a `%% … %%` comment: it neither ends nor starts a task.
     Blank,
-    /// A list item (its text from the list mark on): a task when its checkbox reads.
     Item(&'a str),
-    /// Anything else: it ends the task above it.
     Prose,
 }
 
-/// How the reader reads one line of the package list.
 pub fn package_line(raw: &str) -> PackageLine<'_> {
     let trimmed = raw.trim_start();
     let listed = ["- ", "* ", "+ "]
@@ -2108,7 +2020,6 @@ pub fn package_line(raw: &str) -> PackageLine<'_> {
     }
 }
 
-/// The task's editable parts, relative to the list mark.
 struct TaskParts<'a> {
     enabled: bool,
     name: &'a str,
@@ -2154,17 +2065,13 @@ fn listed_task<'a>(
     Ok(task)
 }
 
-/// A list item's checkbox, name and id (empty when none), as the reader splits it.
 pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
     let task = task_parts(item)?;
     Ok((task.enabled, task.name, task.id))
 }
 
-/// One task of the package list and the exact lines that belong to it: its task line and the
-/// `Only:` lines the reader gives it, nothing else. A change to one task takes these ranges.
 pub struct PackageTask {
     pub name: String,
-    /// The id after ` ^`, as written (empty when none).
     pub id: String,
     pub lines: Vec<std::ops::Range<usize>>,
     enabled: bool,
@@ -2172,8 +2079,6 @@ pub struct PackageTask {
     label: std::ops::Range<usize>,
 }
 
-/// Every task of the package list, read as the reader reads it (`package_section_lines`,
-/// `package_line`, `task_parts`), each with its own lines.
 pub fn package_tasks(text: &str) -> Vec<PackageTask> {
     // Registration Undo also needs lines with a malformed but recognizable id.
     task_lines(text, task_parts)
@@ -2215,10 +2120,6 @@ fn task_lines(
     tasks
 }
 
-/// Where a new package task line goes: at the end of the real `## Packages` section (the
-/// newline before the next `## ` heading), read as `package_section_lines` reads it, so a code
-/// block that holds those headings is never the place. With no section, before the real
-/// `## Rule choices` heading, else at the end.
 fn package_list_end(text: &str) -> usize {
     let headings: Vec<_> = super::layout::content_lines(text)
         .into_iter()
@@ -2236,10 +2137,6 @@ fn package_list_end(text: &str) -> usize {
     }
 }
 
-/// The lines of a campaign file's `## Packages` section, outside code blocks: the one reading
-/// of the section, for reading the package choices and for every change to them. Each cell's
-/// range is its whole line in `text`, newline included. The heading line is not in it; a
-/// `## ` heading ends the section, and a second `## Packages` heading starts it again.
 pub fn package_section_lines(text: &str) -> Vec<super::layout::Cell> {
     let mut in_packages = false;
     super::layout::content_lines(text)

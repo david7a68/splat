@@ -1,6 +1,3 @@
-//! Transient lists index the four bytes starting at each offset. A short
-//! query reads one range of keys. A longer one intersects the compressed
-//! sets of rows for its keys, then verifies the order on those rows only.
 use super::{Typed, fts::Vocabulary, words};
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
@@ -15,8 +12,6 @@ thread_local! {
 
 type Sets = OrdMap<u32, Arc<RoaringBitmap>>;
 
-/// Snapshots share unchanged rows and sets. An edit copies only the paths
-/// to changed entries and the affected bitmaps.
 #[derive(Clone, Default)]
 pub struct Index<const RANKED: bool> {
     rows: Vector<Arc<str>>,
@@ -79,7 +74,6 @@ impl<const RANKED: bool> Index<RANKED> {
         self.rows.len()
     }
 
-    /// Replace one document, or remove it when no text is supplied.
     pub fn replace(&mut self, at: usize, texts: impl FnOnce(&mut dyn FnMut(&str))) {
         let text = gather(texts);
         while self.rows.len() <= at {
@@ -110,7 +104,6 @@ impl<const RANKED: bool> Index<RANKED> {
         self.rows[at] = text;
     }
 
-    /// Remove the last row and all its postings together.
     pub fn remove_last(&mut self, at: usize) {
         assert_eq!(self.len(), at + 1);
         self.replace(at, |_| {});
@@ -138,8 +131,6 @@ impl<const RANKED: bool> Index<RANKED> {
             .unwrap_or_default()
     }
 
-    /// Combine the sets for all words before reading any rows. If a
-    /// filter has fewer rows, let the caller test those instead.
     fn search<'a>(
         &self,
         terms: impl Iterator<Item = (&'a str, usize)>,
@@ -215,23 +206,17 @@ impl<const RANKED: bool> Index<RANKED> {
 }
 
 impl SearchIndex {
-    /// For a single short word every posting is an exact substring hit.
-    /// There is no spelling correction or word-order check. Count the union
-    /// directly, without materializing a vector of every matching document.
     pub fn short_word_count(&self, word: &str) -> Option<usize> {
         (matches!(word.len(), 1..=3) && word.chars().all(char::is_alphanumeric))
             .then(|| self.possible(word).len() as usize)
     }
 
-    /// Rank matching prose with the same tiers as the persisted body index.
     pub fn text_matches(&self, typed: &Typed) -> impl Iterator<Item = (usize, super::Rank)> {
         self.candidates(typed)
             .into_iter()
             .filter_map(move |at| Some((at, typed.with_text(None, self.text(at), 7)?)))
     }
 
-    /// Every match contains each significant word or one of its possible
-    /// corrections. A field can only narrow that set when it checks the rank.
     pub fn matching(&self, typed: &Typed, facts: bool, limit: usize) -> Option<Vec<u32>> {
         if !typed.words.is_empty() {
             self.search(typed.terms(), limit)
@@ -255,7 +240,6 @@ mod tests {
     use super::super::within;
     use super::*;
 
-    /// A small generator, so the words are the same on each run.
     struct Seed(u64);
 
     impl Seed {
@@ -427,7 +411,6 @@ mod tests {
         assert_eq!(docs(""), [0, 1, 2, 3]);
     }
 
-    /// The candidates and the phrase holders of each of `typed`, in `followed` and in `fresh`.
     fn same_answers(followed: &SearchIndex, fresh: &SearchIndex, typed: &[String]) {
         for query in typed {
             assert_eq!(

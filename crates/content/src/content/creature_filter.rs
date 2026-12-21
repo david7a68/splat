@@ -1,34 +1,24 @@
-//! Entry facts for finding entries. A creature has habitat, type, size, alignment, challenge,
-//! movement, senses, languages and damage or condition defences, from its Stat block fields. A
-//! spell has its level and classes, and an item its rarity, each read from one field
-//! ([`Facet::field`]). A filter keeps the entries that have one of the chosen values for each
-//! fact, and search words can name these facts too.
 use super::Entry;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The kinds of entry that have facts, each with its own facts in the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Filtered {
     Creature,
     Spell,
     Item,
-    /// The World list's notes. Their facts come from the World note reader (`world::facets`),
-    /// not from [`Facets::of`], so World is not in [`Filtered::ALL`].
     World,
 }
 
 impl Filtered {
     pub const ALL: [Filtered; 3] = [Filtered::Creature, Filtered::Spell, Filtered::Item];
 
-    /// The kind of an entry's `splat_kind`, or None for a kind without facts.
     pub fn of_kind(kind: &str) -> Option<Filtered> {
         Filtered::ALL
             .into_iter()
             .find(|filtered| filtered.kind() == kind)
     }
 
-    /// The entry kind, as `splat_kind` names it.
     pub fn kind(self) -> &'static str {
         match self {
             Filtered::Creature => "creature",
@@ -38,7 +28,6 @@ impl Filtered {
         }
     }
 
-    /// The kind's entries in a sentence: `No spells match these filters.`
     pub fn plural(self) -> &'static str {
         match self {
             Filtered::Creature => "creatures",
@@ -76,7 +65,6 @@ macro_rules! facets {
                 match self { $( $(Self::$facet => $aliases),+ ),+ }
             }
 
-            /// The note field for a simple fact. Creature facts come from the printed stat block.
             fn field(self) -> Option<(&'static str, &'static str)> {
                 match self { $( $(Self::$facet => $field),+ ),+ }
             }
@@ -166,7 +154,7 @@ const DEFENCES: [&str; 27] = [
     "Restrained",
     "Stunned",
 ];
-/// Item rarities in the order the books rank them, as the filter shows them.
+
 const RARITIES: [&str; 8] = [
     "Common",
     "Uncommon",
@@ -179,21 +167,17 @@ const RARITIES: [&str; 8] = [
 ];
 const SENSES: [&str; 4] = ["Blindsight", "Darkvision", "Tremorsense", "Truesight"];
 const MOVEMENT: [&str; 4] = ["Burrow", "Climb", "Fly", "Swim"];
-/// A creature of any habitat is found under every habitat.
+
 pub const ANY_HABITAT: &str = "Any";
 
-/// The facts of one creature, as display words.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facets {
     values: Vec<(Facet, String)>,
-    /// Type tags, such as Devil, which a search can find but the filter does not list.
     tags: Vec<String>,
     challenge: Option<f64>,
 }
 
 impl Facets {
-    /// Facts the caller read itself, such as a World note's type, status and tags. An empty
-    /// value and a second copy of one are left out.
     pub fn from_values(values: impl IntoIterator<Item = (Facet, String)>) -> Facets {
         let mut facets = Facets::default();
         for (facet, value) in values {
@@ -202,7 +186,6 @@ impl Facets {
         facets
     }
 
-    /// The facts of a creature, spell or item entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
         match Filtered::of_kind(&entry.kind)? {
             Filtered::Creature => Some(Self::of_creature(entry.fields.get("splat_creature"))),
@@ -292,7 +275,6 @@ impl Facets {
         self.challenge
     }
 
-    /// Every value and type tag, as a search's plain words look in them (`Query::words_in`).
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         self.values
             .iter()
@@ -305,8 +287,6 @@ impl Facets {
             || (facet == Facet::Habitat && self.values(facet).any(|v| v == ANY_HABITAT))
     }
 
-    /// A word from a search, found in any fact. `fire` finds fire immunity and the
-    /// Elemental Plane of Fire.
     fn mentions(&self, word: &str) -> bool {
         self.values
             .iter()
@@ -325,7 +305,6 @@ impl Facets {
         self.values.iter().any(|(f, v)| *f == facet && v == value)
     }
 
-    /// Each known word that the text names, such as `Large or Medium`.
     fn add_known(&mut self, facet: Facet, text: &str, known: &[&str]) {
         self.add_words(facet, text, known);
     }
@@ -343,10 +322,6 @@ impl Facets {
     }
 }
 
-/// One piece of a creature's resistances, immunities or vulnerabilities: the damage type or
-/// condition it names, and the words that limit it, if any (`from magic weapons`). A defence
-/// with a limit holds only when its words do: the run shows them and never one number as
-/// fact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defence {
     pub facet: Facet,
@@ -355,17 +330,11 @@ pub struct Defence {
 }
 
 impl Defence {
-    /// Whether it names a type of damage, not a condition.
     pub fn damage(&self) -> bool {
         DEFENCES[..13].contains(&self.kind)
     }
 }
 
-/// A creature's defences, the one reader of them: the filters list them (`Facets::of`), and
-/// the run shows them against typed damage. Groups are split by `;` and pieces by `,`; each
-/// piece's first word names its type, and the words after it limit it. A piece with no words
-/// of its own takes its group's last words: in `Bludgeoning, Piercing, and Slashing from
-/// nonmagical attacks` all three are limited.
 pub fn defences(entry: &Entry) -> Vec<Defence> {
     creature_defences(entry.fields.get("splat_creature"))
 }
@@ -423,8 +392,6 @@ fn creature_defences(creature: Option<&Value>) -> Vec<Defence> {
     found
 }
 
-/// A field's value as the filter shows it: a spell's level 0 is `Cantrip`, a list gives each of
-/// its values, and `very_rare` is `Very Rare`.
 fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {
     let word = |value: &Value| match value {
         Value::Number(n) if facet == Facet::SpellLevel => Some(match n.as_u64() {
@@ -449,7 +416,6 @@ fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// `1/4` is 0.25. A creature without a number has no challenge.
 pub fn challenge_value(text: &str) -> Option<f64> {
     match text.split_once('/') {
         Some((top, bottom)) => {
@@ -472,7 +438,6 @@ fn title_words(text: &str) -> String {
         .join(" ")
 }
 
-/// Pieces between separators that are outside parentheses.
 fn split_top(text: &str, separators: &[char]) -> Vec<String> {
     let mut pieces = Vec::new();
     let mut depth = 0usize;
@@ -495,7 +460,6 @@ fn split_top(text: &str, separators: &[char]) -> Vec<String> {
     pieces
 }
 
-/// `Forest, Planar (Abyss, Nine Hells)` is Forest, Planar (Abyss) and Planar (Nine Hells).
 fn habitats_in(text: &str) -> Vec<String> {
     let mut places = Vec::new();
     for piece in split_top(text, &[',', ';']) {
@@ -511,8 +475,6 @@ fn habitats_in(text: &str) -> Vec<String> {
     places
 }
 
-/// Language names from a printed Languages line. Telepathy counts as one language.
-/// `Understands Common and Draconic but can’t speak` names Common and Draconic.
 fn languages_in(text: &str) -> Vec<String> {
     let mut languages = Vec::new();
     for piece in split_top(text, &[',', ';']) {
@@ -547,7 +509,6 @@ fn languages_in(text: &str) -> Vec<String> {
     languages
 }
 
-/// The chosen values for each fact, and a challenge range.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Filter {
     pub chosen: BTreeMap<Facet, BTreeSet<String>>,
@@ -555,8 +516,6 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// The kinds of entry whose facts are chosen, in [`Filtered::ALL`]'s order: a challenge
-    /// range is a creature's.
     pub fn kinds(&self) -> Vec<Filtered> {
         Filtered::ALL
             .into_iter()
@@ -591,8 +550,6 @@ impl Filter {
         }
     }
 
-    /// The part of the filter that names one of `facets`: what a list of one kind applies and
-    /// its bar shows. The challenge range goes with [`Facet::Challenge`].
     pub fn part(&self, facets: &[Facet]) -> Filter {
         Filter {
             chosen: self
@@ -609,8 +566,6 @@ impl Filter {
         }
     }
 
-    /// The bar of `facets` changed its part to `part`: the other facts keep their values, for
-    /// when the DM goes back to their kind.
     pub fn set_part(&mut self, facets: &[Facet], part: Filter) {
         self.chosen.retain(|facet, _| !facets.contains(facet));
         self.chosen.extend(
@@ -627,7 +582,6 @@ impl Filter {
         self.chosen.get(&facet).is_some_and(|v| v.contains(value))
     }
 
-    /// One of the chosen values for each fact, and a challenge in range.
     pub fn matches(&self, facets: &Facets) -> bool {
         self.chosen
             .iter()
@@ -635,9 +589,6 @@ impl Filter {
             && in_range(facets.challenge, self.challenge)
     }
 
-    /// The filter grown to let in an entry with `facets`: each fact the entry fails takes the
-    /// entry's own values too, or goes when the entry has none; a challenge range it is out of
-    /// goes. An entry the filter keeps leaves it as it is.
     pub fn widened_to(&self, facets: &Facets) -> Filter {
         let mut wider = self.clone();
         for (facet, values) in &mut wider.chosen {
@@ -665,11 +616,8 @@ fn in_range(value: Option<f64>, (low, high): (Option<f64>, Option<f64>)) -> bool
     value.is_some_and(|v| low.is_none_or(|l| v >= l) && high.is_none_or(|h| v <= h))
 }
 
-/// Each fact's values among some creatures, with how many have each (`choices`).
 pub type Choices = BTreeMap<Facet, Vec<(String, usize)>>;
 
-/// The values that a set of creatures has, with how many creatures have each.
-/// Challenge values sort by number; others alphabetically.
 pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
     let mut counts = Counts::default();
     for facets in creatures {
@@ -678,13 +626,10 @@ pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
     counts.choices()
 }
 
-/// Each fact's values with how many entries have each: kept and changed one entry at a time
-/// (`add`), and sorted into the menu's [`Choices`] (`choices`) only when asked.
 #[derive(Clone, Debug, Default)]
 pub struct Counts(BTreeMap<Facet, BTreeMap<String, usize>>);
 
 impl Counts {
-    /// Count an entry's facts in (`add`) or out.
     pub fn add(&mut self, facets: &Facets, add: bool) {
         for (facet, value) in &facets.values {
             let values = self.0.entry(*facet).or_default();
@@ -702,8 +647,6 @@ impl Counts {
         }
     }
 
-    /// The menu's choices: challenge values by number, sizes and rarities in their order,
-    /// spell levels from Cantrip, others alphabetically.
     pub fn choices(&self) -> Choices {
         self.0
             .iter()
@@ -735,10 +678,8 @@ impl Counts {
     }
 }
 
-/// Search text: plain words and `fact:value` terms, such as `dragon habitat:coastal cr:5-10`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    /// The plain words, lowercase and joined by single spaces.
     pub words: String,
     terms: Vec<(Facet, String)>,
     challenge: (Option<f64>, Option<f64>),
@@ -768,18 +709,14 @@ impl Query {
         query
     }
 
-    /// Terms that only an entry with facts (a creature, spell or item) can satisfy.
     pub fn names_facts(&self) -> bool {
         !self.terms.is_empty() || self.challenge != (None, None)
     }
 
-    /// Whether the entry has the facts required by the query's terms.
     pub fn accepts_facts(&self, facets: Option<&Facets>) -> bool {
         !self.names_facts() || facets.is_some_and(|facets| self.matches_facts(facets))
     }
 
-    /// Every term is in its fact, and every plain word is in the name or a fact.
-    /// The caller decides how a name alone matches; this checks the facts.
     pub fn matches_facts(&self, facets: &Facets) -> bool {
         self.terms.iter().all(|(facet, term)| {
             facets
@@ -794,7 +731,6 @@ impl Query {
         }) && in_range(facets.challenge, self.challenge)
     }
 
-    /// Each plain word is in the name or in a fact.
     pub fn words_in(&self, name: &str, facets: &Facets) -> bool {
         let name = name.to_lowercase();
         self.words
@@ -951,7 +887,6 @@ impl FactIndex {
     }
 }
 
-/// Whitespace-separated tokens. Double quotes keep spaces: `habitat:"nine hells"`.
 fn quoted_tokens(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut token = String::new();
@@ -973,7 +908,6 @@ fn quoted_tokens(text: &str) -> Vec<String> {
     tokens
 }
 
-/// `5`, `1/4`, `5-10`, `5+` and `-2` (2 or less).
 fn challenge_range(text: &str) -> Option<(Option<f64>, Option<f64>)> {
     if let Some(low) = text.strip_suffix('+') {
         return Some((Some(challenge_value(low)?), None));
@@ -1091,8 +1025,6 @@ mod tests {
         assert_eq!(filter.count(), 3);
     }
 
-    /// A spell's level and classes and an item's rarity are facts of their own kind, read from
-    /// their fields; a list of one kind filters by its own part of the filter only.
     #[test]
     fn spells_and_items_have_facts_of_their_kind() {
         let entry = |kind: &str, table: &str, rows: &str| {

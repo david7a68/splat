@@ -1,13 +1,8 @@
-//! A list of names in its own order, for a field that keeps the names that hold its words (a
-//! lower-case `contains`): an Add menu's fights or groups, a campaign's needed entries. The
-//! index returns the matching positions directly. [`Shown`] gives the count and each row's
-//! place, so a list can draw just the rows in view.
 use super::LiteralIndex;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Names indexed at load or checked to verify a substring longer than four bytes.
     pub static NAMES_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -17,14 +12,12 @@ fn tested(count: usize) {
     let _ = count;
 }
 
-/// See the module's words. The one way to make one is [`NameList::new`].
 #[derive(Clone, Default)]
 pub struct NameList {
     words: LiteralIndex,
 }
 
 impl NameList {
-    /// The list of `names`, in their order.
     pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
         let names: Vec<_> = names.into_iter().collect();
         tested(names.len());
@@ -52,7 +45,6 @@ impl NameList {
         }
     }
 
-    /// Rank a match at its original place, using the lower-case name already in the index.
     pub fn name_rank(&self, place: usize, words: &str) -> Option<u8> {
         if place >= self.len() {
             return None;
@@ -61,18 +53,13 @@ impl NameList {
     }
 }
 
-/// The rows a search of a [`NameList`] keeps: places in the list, in its order. Only
-/// [`NameList::holding`] makes one, so a list draws what its search found and reads no other
-/// name. Cheap to clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     every: usize,
-    /// None: every name of the list.
     kept: Option<Arc<[u32]>>,
 }
 
 impl Shown {
-    /// Reorder just the search hits. The empty query already names every row.
     pub(super) fn in_display_order(&mut self, position: impl Fn(usize) -> usize) {
         if let Some(kept) = &mut self.kept {
             let rows = Arc::make_mut(kept);
@@ -91,7 +78,6 @@ impl Shown {
         self.len() == 0
     }
 
-    /// The place in the list of row `row`.
     pub fn at(&self, row: usize) -> Option<usize> {
         match &self.kept {
             None => (row < self.every).then_some(row),
@@ -99,8 +85,6 @@ impl Shown {
         }
     }
 
-    /// The row of the name at `place` in the list, if the search kept it: a binary search, as
-    /// the kept places are in the list's order.
     pub fn row_of(&self, place: usize) -> Option<usize> {
         match &self.kept {
             None => (place < self.every).then_some(place),
@@ -114,8 +98,6 @@ impl Shown {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many names an index lowered and indexed (a whole build counts each name, a change
-    /// of one entry counts one): a test counts the work of a change.
     pub static NAMES_INDEXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -125,7 +107,6 @@ fn indexed(count: usize) {
     let _ = count;
 }
 
-/// A dense list of names. Removing a key moves only the last row.
 pub struct KeyedNames<K> {
     index: NameList,
     keys: Vec<K>,
@@ -197,8 +178,6 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         true
     }
 
-    /// The names are `items` now: each key's name is put, and a key not among them goes. The
-    /// comparison is one look-up a key; only a changed name is indexed. Whether any changed.
     pub fn sync<'a>(&mut self, items: impl IntoIterator<Item = (K, &'a str)>) -> bool {
         let mut seen = std::collections::HashSet::new();
         let mut any = false;

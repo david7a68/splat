@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::Mapping;
+use serde_yaml_ng::{Mapping, Value};
 use std::{
     ops::{Deref, DerefMut},
     sync::Arc,
@@ -53,5 +53,23 @@ impl Fields {
             parent: report["parent_name"].as_str(),
             first_line: report["line_span"]["first"].as_u64(),
         }
+    }
+}
+
+pub(super) trait Yaml {
+    fn field(&self, key: &str) -> &Value;
+    fn mapping_mut(&mut self, key: &str) -> Option<&mut Mapping>;
+    fn sequence_mut(&mut self, key: &str) -> Option<&mut Vec<Value>>;
+}
+
+impl Yaml for Mapping {
+    fn field(&self, key: &str) -> &Value {
+        self.get(key).unwrap_or(&Value::Null)
+    }
+    fn mapping_mut(&mut self, key: &str) -> Option<&mut Mapping> {
+        self.get_mut(key)?.as_mapping_mut()
+    }
+    fn sequence_mut(&mut self, key: &str) -> Option<&mut Vec<Value>> {
+        self.get_mut(key)?.as_sequence_mut()
     }
 }

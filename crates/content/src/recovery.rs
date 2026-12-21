@@ -1,5 +1,4 @@
 //! Local work in progress. A page claims only the entries it can display.
-//! An unopened editor leaves its entries alone, including when another page saves.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -9,7 +8,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Shared by the editors and the close prompt. A trailing slash starts a family of owners.
 pub mod key {
     pub const ENCOUNTERS: &str = "encounters";
     pub const LIBRARY_COPY: &str = "library-copy";
@@ -38,8 +36,6 @@ pub mod key {
     pub const WORLD_TEXT: &str = "world-text";
 }
 
-/// Serialized keys are an implementation detail of recovery. Only the dynamic
-/// families can carry an object id.
 pub struct Kind(Cow<'static, str>);
 
 impl Kind {
@@ -107,8 +103,6 @@ impl RunField {
     }
 }
 
-/// Lives with the editor, never with the window's draft file. Dropping it
-/// immediately parks its entries, even between consecutive checkpoints.
 #[derive(Default)]
 pub struct Editor(Arc<()>);
 
@@ -121,7 +115,6 @@ pub struct Drafts {
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     encodings: BTreeMap<String, usize>,
-    /// Each pass can issue short-lived claims, including for new entries.
     #[serde(skip)]
     pass: Arc<()>,
 }
@@ -132,13 +125,10 @@ struct Entry {
     value: Arc<Stored>,
     #[serde(skip)]
     state: State,
-    /// A change or a new owner invalidates the previous checkpoint.
     #[serde(skip)]
     revision: Arc<()>,
 }
 
-/// Every draft file write takes cheap references to immutable revisions. A large
-/// editor can defer conversion to JSON until the writer needs its bytes.
 #[derive(Deserialize)]
 #[serde(from = "Value")]
 enum Stored {
@@ -206,8 +196,6 @@ impl State {
     }
 }
 
-/// A claim is for one version of one entry. A failed restore or an editor
-/// still using the entry leaves the caller without write access.
 pub struct Claim {
     kind: Kind,
     editor: Weak<()>,
@@ -222,8 +210,6 @@ enum Access {
 }
 
 impl Claim {
-    /// Check both claims before moving work between entries. A failed restore
-    /// or a second editor can prevent a write on just one side.
     pub fn can_write(&self, drafts: &Drafts) -> bool {
         let entry = drafts.entries.get(self.kind.0.as_ref());
         self.pass.ptr_eq(&Arc::downgrade(&drafts.pass))
@@ -280,7 +266,6 @@ impl Claim {
         Self::install(drafts, key, self.editor, Stored::Ready(value));
     }
 
-    /// The editor tracks its own revisions and calls unchanged between edits.
     pub fn defer<T: Serialize>(
         self,
         drafts: &mut Drafts,
@@ -311,8 +296,6 @@ impl Claim {
         drafts.changed = true;
     }
 
-    /// Compare with the editor's saved or initial value. An absent editor
-    /// must drop its claim instead, leaving the work available on return.
     pub fn changes<T: Serialize>(self, drafts: &mut Drafts, dirty: bool, work: impl FnOnce() -> T) {
         if dirty {
             self.update(drafts, work());
@@ -321,8 +304,6 @@ impl Claim {
         }
     }
 
-    /// The editor matched its saved value or the DM explicitly discarded
-    /// this work. The claim still has to match the entry that was reviewed.
     pub fn resolved(self, drafts: &mut Drafts) {
         if self.can_write(drafts) {
             drafts.changed |= drafts.entries.remove(self.kind.0.as_ref()).is_some();
@@ -330,8 +311,6 @@ impl Claim {
     }
 }
 
-/// The last inputs captured by one editor, valid only for the exact entry
-/// they produced. A restart, replacement or new owner needs a new capture.
 pub struct Checkpoint<K>(Option<(K, Weak<()>)>);
 
 impl<K> Default for Checkpoint<K> {
@@ -393,8 +372,6 @@ impl Drafts {
         self.campaign
     }
 
-    /// For a kind that stores its drafts as a list or a map, count owners
-    /// at the write, without decoding their words again.
     pub fn multiple_owners(&self, key: &str) -> bool {
         self.entries
             .get(key)
@@ -414,7 +391,6 @@ impl Drafts {
             .collect()
     }
 
-    /// Save as a new run moves all its drafts, even a rest awaiting a sheet read.
     pub fn move_run(&mut self, previous: Uuid, next: Uuid) {
         let from = format!("run/{previous}/");
         let to = format!("run/{next}/");
@@ -453,7 +429,6 @@ impl Drafts {
             .collect()
     }
 
-    /// Reading a waiting edit for the rail never claims it for an editor.
     pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
         let key = Kind::source(slot);
         if !self.is_pending(&key.0) {
@@ -462,8 +437,6 @@ impl Drafts {
         self.entries.get(key.0.as_ref())?.value.restore().ok()
     }
 
-    /// Undo puts the exact edit back in the waiting list. Never displace an
-    /// open editor or reuse its claim, even if the old slot has been filled.
     pub fn restore_source(&mut self, source: impl Serialize) -> bool {
         let Ok(value) = serde_json::to_value(source) else {
             return false;
@@ -498,8 +471,6 @@ impl Drafts {
         })
     }
 
-    /// Read pending work without marking it open. Only an editor that actually
-    /// installed it acknowledges the claim. A failed or deferred read parks it.
     pub fn claim<T: DeserializeOwned>(
         &mut self,
         editor: &Editor,
@@ -546,7 +517,6 @@ impl Drafts {
         )
     }
 
-    /// If an owner went away (e.g. a closed run), offer its work again on return.
     pub fn finish(&mut self) {
         self.pass = Arc::default();
         for entry in self.entries.values_mut() {
@@ -565,7 +535,6 @@ impl Drafts {
         }
     }
 
-    /// Capture only the file fields. Claims and pass tokens stay with the editor.
     pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
         #[derive(Serialize)]
         struct File {

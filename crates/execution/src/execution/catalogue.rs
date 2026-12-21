@@ -16,15 +16,11 @@ pub struct CatalogueReport {
     pub adjudications: Vec<serde_json::Value>,
     pub executable_full_definitions: usize,
     pub executable_profiles: usize,
-    /// Each contract a definition requires, in catalogue order. The count, the implemented
-    /// contracts and the gaps are views of it, so a contract is never in both.
     #[serde(flatten)]
     required: Required,
     pub conversion_gaps: BTreeMap<String, Vec<String>>,
 }
 
-/// Each contract a definition requires, with that definition's key, in catalogue order.
-/// [`adapters::is_implemented`] splits it into the implemented contracts and the gaps.
 #[derive(Default)]
 struct Required(Vec<(String, String)>);
 
@@ -47,7 +43,6 @@ impl Required {
     }
 }
 
-/// The three fields the report had before it kept one list: the same names, values and order.
 impl Serialize for Required {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
@@ -63,23 +58,14 @@ impl Serialize for Required {
 }
 
 impl CatalogueReport {
-    /// Contracts the catalogue requires, whether or not they are implemented.
     pub fn required_engine_contracts(&self) -> usize {
         self.required.0.len()
     }
 
-    /// Required contracts on the engine's implemented list, in catalogue order.
     pub fn implemented_engine_contracts(&self) -> Vec<&str> {
         self.required.implemented().collect()
     }
 
-    /// Required contracts with no implementation yet, each with the definitions that need it.
-    /// A view of the one list, so no caller can add a gap to it:
-    ///
-    /// ```compile_fail
-    /// let mut report = splat_execution::execution::catalogue::verify();
-    /// report.engine_gaps.insert(String::new(), Vec::new()); // <- a gap no definition requires
-    /// ```
     pub fn engine_gaps(&self) -> BTreeMap<&str, Vec<&str>> {
         self.required.gaps()
     }

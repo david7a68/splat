@@ -1,22 +1,13 @@
-//! What a spell rolls when a creature casts it, from the spell's printed rules: its attack,
-//! its save, and its damage at the level it is cast. A stat block lists spells by name, and
-//! the caster gives the numbers: its spell save DC and its bonus to hit with spell attacks.
 use super::dice_text::{D20, DamagePart, RollLink, ability, damage_kind, dice_at, plain_dice};
 
-/// A caster's numbers for its spells, as its Spellcasting gives them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caster {
-    /// `spell save DC 13`.
     pub dc: Option<i64>,
-    /// `+6 to hit with spell attacks`.
     pub attack: Option<i64>,
-    /// The spellcasting ability modifier, for damage `plus your spellcasting ability
-    /// modifier`: the attack bonus less the proficiency bonus.
     pub modifier: Option<i64>,
 }
 
 impl Caster {
-    /// The bonus to hit in a Spellcasting paragraph's words: `+6 to hit with spell attacks`.
     pub fn attack_in(words: &str) -> Option<i64> {
         let at = words.find(" to hit with spell attack")?;
         let head = words[..at].trim_end();
@@ -33,7 +24,6 @@ impl Caster {
     }
 }
 
-/// The first roll of a spell. Use [`spell_rolls`] for effects that follow an attack.
 pub fn spell_roll(
     name: &str,
     rules: &str,
@@ -46,9 +36,6 @@ pub fn spell_roll(
         .next()
 }
 
-/// The attack or save when cast, followed by a save that applies hit or miss.
-/// Each effect gets its own damage at `cast`, counting slot increases from `level`.
-/// Omit rolls that need an unknown caster number or a cantrip's character level.
 pub fn spell_rolls(
     name: &str,
     rules: &str,
@@ -118,7 +105,6 @@ pub fn spell_rolls(
     rolls
 }
 
-/// The damage types of the rules, as a growth sentence may name one.
 const DAMAGE_TYPES: [&str; 13] = [
     "Acid",
     "Bludgeoning",
@@ -135,10 +121,6 @@ const DAMAGE_TYPES: [&str; 13] = [
     "Thunder",
 ];
 
-/// The first `<Ability> saving throw`, and the ability.
-/// Not `saving throws`, which a benefit names (`Advantage on Constitution saving throws`),
-/// and not a save with its own DC (`make a DC 15 Intelligence saving throw`), which the caster
-/// makes, not its targets.
 fn save_at(text: &str) -> Option<(usize, &'static str)> {
     text.match_indices(" saving throw").find_map(|(at, words)| {
         if text[at + words.len()..].starts_with('s') {
@@ -157,7 +139,6 @@ fn save_at(text: &str) -> Option<(usize, &'static str)> {
     })
 }
 
-/// The end of the sentence that holds `at`: after its full stop, or at the end of its line.
 fn sentence_end(text: &str, at: usize) -> usize {
     let line = text[at..].find('\n').map_or(text.len(), |n| at + n);
     text[at..line]
@@ -166,12 +147,6 @@ fn sentence_end(text: &str, at: usize) -> usize {
         .map_or(line, |(n, _)| at + n + 1)
 }
 
-/// The damage that the attack's hit or the save's failure deals: each `2d6 Fire damage` in
-/// the first sentence and the one after it. A part after `or` is another choice, and a
-/// part that comes later (`at the end of its next turn`) or on a condition (`if it acts`) is
-/// not part of this roll.
-/// `modifier` is the caster's spellcasting ability modifier, for damage `equal to 3d6 plus
-/// your spellcasting ability modifier`.
 fn damage_after(text: &str, modifier: Option<i64>) -> Vec<DamagePart> {
     // The next sentence may start the next line: `... makes a Wisdom saving throw.` then
     // `On a failed save, the target takes 10d12 Psychic damage`.
@@ -256,9 +231,6 @@ fn damage_after(text: &str, modifier: Option<i64>) -> Vec<DamagePart> {
     parts
 }
 
-/// Add the dice that `Using a Higher-Level Spell Slot.` gives when the spell of `level` is
-/// cast at `cast`: `The damage increases by 1d6 for each spell slot level above 2.` A sentence
-/// that names a type (`The Cold damage increases`) adds only to that type.
 fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
     let Some((at, by)) = ["increases by ", "increase by "]
         .iter()
@@ -318,7 +290,6 @@ fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
     }
 }
 
-/// `3d6+2` as `3d6` and `+2`.
 fn split_flat(dice: &str) -> Option<(&str, &str)> {
     let at = dice[1..].find(['+', '-']).map_or(dice.len(), |n| n + 1);
     Some((&dice[..at], &dice[at..]))

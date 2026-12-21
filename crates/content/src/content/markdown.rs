@@ -1,4 +1,5 @@
 //! Markdown parser profiles and the reader for explicitly marked body data.
+use super::Yaml;
 use super::local_key;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
@@ -10,15 +11,10 @@ const SOURCE_OPTIONS: Options = Options::ENABLE_TABLES
 
 use crate::markdown_events::{OffsetEvents, offset_events as events};
 
-/// Source fields style and follow links without reading task boxes as markup.
 pub fn source_events(words: &str) -> OffsetEvents<'_> {
     events(words, SOURCE_OPTIONS)
 }
 
-/// The Reader, note editor, headings and Markdown keys read the same events and byte ranges.
-/// No step rewrites the words before parsing. The Reader resolves wiki links at their events,
-/// so the index cannot change the blocks, tables, headings or code. A `|` in a wiki link in a
-/// table cuts the cell unless escaped as `\|`, as in Obsidian.
 pub fn note_events(words: &str) -> OffsetEvents<'_> {
     events(words, SOURCE_OPTIONS.union(Options::ENABLE_TASKLISTS))
 }
@@ -634,8 +630,8 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
     // A normal note does not need a package report to declare its adapter.
     if fields.get("splat_requires_mechanics").is_none()
         && let Some(id) = fields
-            .get("splat_rule")
-            .and_then(Value::as_mapping)
+            .field("splat_rule")
+            .as_mapping()
             .and_then(|r| r.get("implementation"))
             .and_then(Value::as_str)
             .map(str::to_owned)
@@ -648,22 +644,17 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
     Ok(())
 }
 
-/// Sheet text as Markdown paragraphs. Each line reads as written and cannot change the note's
-/// structure: see `literal_line`.
 pub fn body_text(text: &str) -> String {
     text.lines()
         .map(literal_line)
         .collect::<Vec<_>>()
         .join("\n")
 }
-/// Sheet text on one line, inside a generated heading, list item or sentence.
+
 pub fn inline_text(text: &str) -> String {
     literal_line(&text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
-/// A line that cannot start a block. Every block that could hide or end the generated part, or
-/// add a section, starts with an ASCII punctuation mark or with indentation: a heading, fence,
-/// HTML block, quote, list, table or heading underline. An escaped first mark is shown as written.
-/// An HTML comment cannot open inside the line.
+
 fn literal_line(line: &str) -> String {
     let line = line.trim_start().replace("<!--", "&lt;!--");
     match line.chars().next() {

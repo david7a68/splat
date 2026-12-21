@@ -8,8 +8,6 @@ pub struct Dice {
     range: (i64, i64),
 }
 
-/// `count` dice of `sides`, added or taken away. `keep` counts only the highest (`kh`) or
-/// the lowest (`kl`) of them, as advantage and disadvantage do.
 #[derive(Clone, Copy, Debug)]
 struct Term {
     sign: i64,
@@ -28,7 +26,6 @@ enum Keep {
 pub struct Roll {
     pub dice: Vec<i64>,
     pub total: i64,
-    /// The places in `dice` that a keep left out of the total.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<usize>,
 }
@@ -129,12 +126,10 @@ impl Dice {
         })
     }
 
-    /// The lowest and the highest total this expression can roll.
     pub fn range(&self) -> (i64, i64) {
         self.range
     }
 
-    /// A critical hit rolls each term's dice twice over, and keeps twice as many.
     pub fn roll(&self, random: &mut Random, critical: bool) -> Result<Roll, String> {
         let times = if critical { 2 } else { 1 };
         let mut faces = Vec::new();
@@ -146,8 +141,6 @@ impl Dice {
         self.settle(&faces, critical)
     }
 
-    /// Roll the die at `at` of a made roll again; the new die stands. The keeps and the total
-    /// are made again, so a new die can count where a dropped one did not.
     pub fn reroll(
         &self,
         faces: &[i64],
@@ -173,8 +166,6 @@ impl Dice {
         self.settle(&faces, critical)
     }
 
-    /// The keeps and the total of these faces, one for each die in order. A face's sign does
-    /// not count: a taken-away die is negative in a `Roll`.
     pub fn settle(&self, faces: &[i64], critical: bool) -> Result<Roll, String> {
         let times = if critical { 2 } else { 1 };
         let mut dice = Vec::with_capacity(faces.len());
@@ -225,7 +216,6 @@ impl Dice {
 }
 
 impl Term {
-    /// How many of `count` rolled dice count toward the total.
     fn kept(&self, count: u32) -> u32 {
         match self.keep {
             Some(Keep::Highest(kept) | Keep::Lowest(kept)) => kept * (count / self.count),
@@ -234,8 +224,6 @@ impl Term {
     }
 }
 
-/// SplitMix64 v1, with rejection sampling for unbiased die faces. Tests can supply
-/// explicit faces; those are validated against the requested die and never loop.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Random {
     state: u64,
