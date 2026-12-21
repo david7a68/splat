@@ -111,7 +111,10 @@ impl Samples {
     }
 
     fn state(&self) -> Save<'static> {
-        Save { changed: self.saved != self.draft, ..Default::default() }
+        Save {
+            changed: self.saved != self.draft,
+            ..Default::default()
+        }
     }
 
     pub(super) fn save(&mut self) {
@@ -360,10 +363,10 @@ pub(super) fn settings<V: Host>(
     let sample = &gallery.layouts;
     let draft = &sample.draft;
     let save = kit::SaveBar::new("run-settings", "Save sample", &sample.state())
-    .on_save(kit::clicked(cx, |root| root.gallery_mut().layouts.save()))
-    .on_discard(kit::clicked(cx, |root| {
-        root.gallery_mut().layouts.discard()
-    }));
+        .on_save(kit::clicked(cx, |root| root.gallery_mut().layouts.save()))
+        .on_discard(kit::clicked(cx, |root| {
+            root.gallery_mut().layouts.discard()
+        }));
     let party = kit::v_flex()
         .child(kit::heading(kit::Heading::Panel("Party"), true))
         .child(

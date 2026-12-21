@@ -187,7 +187,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         let keys = matches.get(range).unwrap_or_default();
         #[cfg(test)]
         FIGHT_ROWS_ASKED.with(|asked| asked.set(asked.get() + keys.len()));
-        keys.iter().copied()
+        keys.iter()
+            .copied()
             .map(|key| {
                 let (words, detail) = fight(key);
                 kit::PickerRow {
@@ -261,8 +262,10 @@ fn undo_pane<V: Host>(
         message = message.detail(kit::help("Its notes stay in the campaign folder."));
     }
     let undo = kit::Undo::new(
-        &scope, None,
-        kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), word).density(theme::Density::Read),
+        &scope,
+        None,
+        kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo").name(word).hint(word)
+            .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
     let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()), &scope)

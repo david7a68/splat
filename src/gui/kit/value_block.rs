@@ -2,9 +2,7 @@ use super::{Button, Message, Status, status};
 use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeExt, XS, colors};
-use gpui::{
-    AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
-};
+use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 pub enum HeadingNote {
     Status(Status),
@@ -86,7 +84,9 @@ impl ValueBlock {
     }
 
     pub fn messages(self, messages: Vec<Message>) -> Div {
-        self.0.when(!messages.is_empty(), |block| block.child(v_flex().pt(S).gap(S).children(messages)))
+        self.0.when(!messages.is_empty(), |block| {
+            block.child(v_flex().pt(S).gap(S).children(messages))
+        })
     }
 
     pub fn end(self) -> Div {
