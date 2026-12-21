@@ -112,16 +112,7 @@ impl Rest {
     /// long rest reduces Exhaustion, as the Party page's long rest does unless the DM says
     /// otherwise.
     fn action(self) -> SheetAction {
-        match self {
-            Self::Short => SheetAction::ShortRest {
-                hit_dice: Default::default(),
-                reset_max_hp_bonus: false,
-            },
-            Self::Long => SheetAction::LongRest {
-                reset_max_hp_bonus: false,
-                reduce_exhaustion: true,
-            },
-        }
+        SheetAction::rest(self == Self::Long)
     }
 }
 

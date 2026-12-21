@@ -36,9 +36,10 @@ pub(super) struct Linked {
 
 impl Linked {
     fn new(name: String) -> Self {
-        let mut sync = CombatSync::default();
-        sync.keep_all_unsent();
-        Self { name, sync }
+        Self {
+            name,
+            sync: CombatSync::for_party(),
+        }
     }
 }
 
