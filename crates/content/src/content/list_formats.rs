@@ -1,10 +1,11 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
-use super::Yaml;
 use super::{
     Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind},
     patch_fields,
 };
+use super::{Yaml, map};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,44 +18,25 @@ pub enum Column {
     Note,
 }
 
-const ROSTER_COLUMNS: &[Column] = &[
-    Column::Side,
-    Column::Count,
-    Column::Creature,
-    Column::Name,
-    Column::Changes,
-    Column::Note,
+const ROSTER: &[(Column, &str)] = &[
+    (Column::Side, "Side"),
+    (Column::Count, "Count"),
+    (Column::Creature, "Creature"),
+    (Column::Name, "Name"),
+    (Column::Changes, "Changes"),
+    (Column::Note, "Note"),
 ];
-fn columns(group: bool) -> &'static [Column] {
-    // Members omit the Roster’s leading Side column.
-    if group {
-        &ROSTER_COLUMNS[1..]
-    } else {
-        ROSTER_COLUMNS
-    }
+fn columns(group: bool) -> &'static [(Column, &'static str)] {
+    &ROSTER[usize::from(group)..]
 }
-
-impl Column {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Side => "Side",
-            Self::Count => "Count",
-            Self::Creature => "Creature",
-            Self::Name => "Name",
-            Self::Changes => "Changes",
-            Self::Note => "Note",
-        }
-    }
-}
-
 pub struct Owned {
     pub table: super::layout::Table,
-    columns: &'static [Column],
+    columns: &'static [(Column, &'static str)],
 }
 
 impl Owned {
     pub fn cell<'r>(&self, row: &'r [Cell], column: Column) -> Option<&'r Cell> {
-        row.get(self.columns.iter().position(|c| *c == column)?)
+        row.get(self.columns.iter().position(|c| c.0 == column)?)
     }
 
     pub fn value<'r>(&self, row: &'r [Cell], column: Column) -> &'r str {
@@ -80,7 +62,7 @@ impl Owned {
 }
 
 pub fn owned_header(group: bool) -> Vec<&'static str> {
-    columns(group).iter().map(|c| c.word()).collect()
+    columns(group).iter().map(|c| c.1).collect()
 }
 
 pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
@@ -150,7 +132,6 @@ fn visible(text: &str) -> String {
     out.trim().to_owned()
 }
 
-use super::map;
 fn words<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
@@ -194,20 +175,7 @@ fn read_changes(
         term.get(..9)
             .is_some_and(|s| s.eq_ignore_ascii_case("start hp "))
     };
-    let roster = start.is_some();
-    if let Some(slot) = start {
-        for term in terms.clone().filter(|s| is_hp(s)) {
-            let hp = term[9..]
-                .trim()
-                .parse()
-                .ok()
-                .filter(|hp| *hp >= 0)
-                .ok_or_else(|| unread_change(term))?;
-            if slot.replace(hp).is_some() {
-                return Err("Changes: duplicate Start HP".into());
-            }
-        }
-    }
+    let mut start = start;
     if let Some(loot) = loot {
         if loot.is_empty() {
             return Err("Changes: Loot needs what the creature carries".into());
@@ -220,8 +188,17 @@ fn read_changes(
             return Err("Changes: Loot needs what the creature carries".into());
         }
         if is_hp(term) {
-            if !roster {
-                return Err("Start HP is set on an encounter’s roster".into());
+            let slot = start
+                .as_deref_mut()
+                .ok_or("Start HP is set on an encounter’s roster")?;
+            let hp = term[9..]
+                .trim()
+                .parse()
+                .ok()
+                .filter(|hp| *hp >= 0)
+                .ok_or_else(|| unread_change(term))?;
+            if slot.replace(hp).is_some() {
+                return Err("Changes: duplicate Start HP".into());
             }
             continue;
         }
@@ -337,15 +314,13 @@ fn reference(text: &str) -> Result<Value, String> {
 }
 fn show_reference(value: &Value) -> String {
     if let Some(link) = value["link"].as_str() {
-        let backup = value["id"]
-            .as_str()
-            .map(|id| format!(" %% splat id={id} %%"))
-            .unwrap_or_default();
-        let key = value["key"]
-            .as_str()
-            .map(|key| format!(" %% splat key={key} %%"))
-            .unwrap_or_default();
-        return format!("{link}{backup}{key}");
+        let mut shown = link.to_owned();
+        for key in ["id", "key"] {
+            if let Some(v) = value[key].as_str() {
+                shown.push_str(&format!(" %% splat {key}={v} %%"));
+            }
+        }
+        return shown;
     }
     if let Some(key) = value["key"].as_str() {
         return format!(
@@ -508,7 +483,7 @@ fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
     }
     let mut previous = PreviousTask::Missing;
     let mut packages: Vec<Value> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for cell in package_section_lines(text) {
         let mut flag = |message| flags.push(Flag::new(cell.line, message));
         match package_line(&cell.value) {
@@ -548,10 +523,7 @@ fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
     packages
 }
 
-fn package_value(
-    item: &str,
-    seen: &mut std::collections::BTreeSet<String>,
-) -> Result<(bool, Value), String> {
+fn package_value(item: &str, seen: &mut BTreeSet<String>) -> Result<(bool, Value), String> {
     let TaskParts {
         enabled, name, id, ..
     } = listed_task(item, seen)?;
@@ -598,20 +570,24 @@ fn encounter_defaults(model: &mut Mapping) {
         .or_insert_with(|| map([("mode", "manual".into())]));
 }
 
+const FOLDERS: [(&str, &str); 2] = [
+    ("splat_run_storage", "splat_run_folder"),
+    ("splat_session_storage", "splat_session_folder"),
+];
+fn take_map(fields: &mut Mapping, key: &str) -> Mapping {
+    match fields.remove(key) {
+        Some(Value::Mapping(data)) => data,
+        _ => Mapping::new(),
+    }
+}
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
     if !["campaign", "encounter", "encounter_group"].contains(&kind.as_str()) {
         return;
     }
-    let mut data = fields
-        .remove("splat_list_data")
-        .and_then(|v| v.as_mapping().cloned())
-        .unwrap_or_default();
+    let mut data = take_map(fields, "splat_list_data");
     if kind == "campaign" {
-        for (flat, old) in [
-            ("splat_run_folder", "splat_run_storage"),
-            ("splat_session_folder", "splat_session_storage"),
-        ] {
+        for (old, flat) in FOLDERS {
             if let Some(value) = fields.remove(flat) {
                 fields.insert(old.into(), map([("directory", value)]));
             }
@@ -658,10 +634,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     }
     let group = kind == "encounter_group";
     let key = model_key(group);
-    let mut model = data
-        .remove(key)
-        .and_then(|v| v.as_mapping().cloned())
-        .unwrap_or_default();
+    let mut model = take_map(&mut data, key);
     if group {
         model.insert(
             "side".into(),
@@ -699,10 +672,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         model.insert("limits".into(), with_limit_defaults(limits));
         if let Some(value) = fields.remove("splat_sides") {
             let sides = if let Some(names) = value.as_sequence() {
-                let saved = model
-                    .remove("sides")
-                    .and_then(|v| v.as_mapping().cloned())
-                    .unwrap_or_default();
+                let saved = take_map(&mut model, "sides");
                 let mut sides = Mapping::new();
                 let defaults = super::sides::Sides::default();
                 for name in names.iter().filter_map(Value::as_str) {
@@ -730,8 +700,8 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         }
     }
     let mut rows = Vec::new();
-    let mut keys = std::collections::BTreeSet::new();
-    let mut party_slots = std::collections::BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    let mut party_slots = BTreeSet::new();
     if let Some(owned) = owned_table(text, group) {
         for (index, row) in owned.table.rows.iter().enumerate() {
             let parsed = (|| {
@@ -797,30 +767,23 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if count != 1 {
                         extra.insert("count".into(), count.into());
                     }
-                    let mut side = at(Column::Side).to_owned();
-                    let explicit_role = side.ends_with(" (player)") || side.ends_with(" (GM)");
-                    let role = if side.ends_with(" (player)") {
-                        side.truncate(side.len() - 9);
-                        "player"
-                    } else if side.ends_with(" (GM)") {
-                        side.truncate(side.len() - 5);
-                        "gm"
-                    } else if side.eq_ignore_ascii_case("party") {
-                        "player"
+                    let raw = at(Column::Side);
+                    let (side, explicit) = if let Some(name) = raw.strip_suffix(" (player)") {
+                        (name, Some("player"))
+                    } else if let Some(name) = raw.strip_suffix(" (GM)") {
+                        (name, Some("gm"))
                     } else {
-                        "gm"
+                        (raw, None)
                     };
+                    let role = explicit.unwrap_or_else(|| default_role(side));
                     let side = model
                         .field("sides")
                         .as_mapping()
-                        .and_then(|sides| {
-                            sides
-                                .keys()
-                                .filter_map(Value::as_str)
-                                .find(|key| key.eq_ignore_ascii_case(&side))
-                        })
-                        .unwrap_or(&side)
-                        .to_owned();
+                        .into_iter()
+                        .flat_map(Mapping::keys)
+                        .filter_map(Value::as_str)
+                        .find(|k| k.eq_ignore_ascii_case(side))
+                        .unwrap_or(side);
                     if side.is_empty() {
                         return Err("Side not set".into());
                     }
@@ -840,13 +803,10 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         .or_insert_with(|| map([("kind", "manual".into()), ("role", role.into())]))
                         .as_mapping_mut()
                         .ok_or("Invalid controller")?;
-                    if explicit_role {
+                    if explicit.is_some() {
                         controller.insert("role".into(), role.into());
                     }
-                    let mut merged = extra
-                        .remove("overrides")
-                        .and_then(|v| v.as_mapping().cloned())
-                        .unwrap_or_default();
+                    let mut merged = take_map(&mut extra, "overrides");
                     merged.extend(overrides);
                     extra.insert("overrides".into(), merged.into());
                     Ok(extra.into())
@@ -908,11 +868,16 @@ fn rule_slot(label: &str, choice: &str) -> String {
     })
 }
 
-fn choice_name(choice: &Value) -> &str {
-    choice["link"]
+fn rule_value(slot: &str, choice: &Value) -> String {
+    let name = choice["link"]
         .as_str()
         .filter(|name| !name.trim().is_empty() && Uuid::parse_str(name).is_err())
-        .unwrap_or("Campaign initiative")
+        .unwrap_or("Campaign initiative");
+    format!(
+        "{} %% splat rule={slot} id={} %%",
+        name,
+        words(choice, "id")
+    )
 }
 
 fn only_line(package: &Value) -> String {
@@ -938,6 +903,13 @@ fn package_markdown(package: &Value) -> Result<String, String> {
 }
 
 type Rendered = (Vec<(&'static str, Option<Value>)>, String, Mapping);
+fn default_role(side: &str) -> &'static str {
+    if side.eq_ignore_ascii_case("party") {
+        "player"
+    } else {
+        "gm"
+    }
+}
 fn render(fields: &Mapping) -> Result<Rendered, String> {
     let kind = fields.field("splat_kind").as_str().unwrap_or("");
     let mut front = Vec::new();
@@ -969,15 +941,12 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                     } else {
                         slot
                     }),
-                    format!("{} %% splat rule={slot} id={id} %%", choice_name(choice)),
+                    rule_value(slot, choice),
                 ]));
             }
         }
         front.push(("splat_rule_choices", None));
-        for (old, flat) in [
-            ("splat_run_storage", "splat_run_folder"),
-            ("splat_session_storage", "splat_session_folder"),
-        ] {
+        for (old, flat) in FOLDERS {
             if let Some(value) = fields.get(old) {
                 if value.as_mapping().is_none_or(|m| m.len() != 1)
                     || value["directory"].as_str().is_none()
@@ -1054,7 +1023,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                 extra.insert("overrides".into(), overrides_left.into());
             }
             let side = words(member, "side");
-            let default_role = if side == "party" { "player" } else { "gm" };
+            let default_role = default_role(side);
             let role = words(&member["controller"], "role");
             if words(&member["controller"], "kind") == "manual"
                 && member["controller"]
@@ -1245,7 +1214,7 @@ pub fn patch_packages(
     mut packages: Vec<Value>,
 ) -> Result<(String, Vec<usize>), String> {
     // A parsed UUID need not have the spelling the DM gave it.
-    let spellings: std::collections::BTreeMap<_, _> = package_tasks(text)
+    let spellings: BTreeMap<_, _> = package_tasks(text)
         .into_iter()
         .filter_map(|task| Some((Uuid::parse_str(&task.id).ok()?, task.id)))
         .collect();
@@ -1269,6 +1238,13 @@ fn patch_lists(
 ) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
     patch_parsed(text, Entry::parse("note.md", text)?, changes, package_order)
+}
+
+fn apply(text: &mut String, mut patches: Vec<(std::ops::Range<usize>, String)>) {
+    patches.sort_by_key(|(range, _)| range.start);
+    for (range, value) in patches.into_iter().rev() {
+        text.replace_range(range, &value);
+    }
 }
 
 pub(super) fn patch_parsed(
@@ -1312,7 +1288,7 @@ pub(super) fn patch_parsed(
                 .flatten();
             // All ranges refer to the same reading. A prose line ending in a task's id
             // cannot supply its name or own its Only lines.
-            let mut listed = std::collections::BTreeSet::new();
+            let mut listed = BTreeSet::new();
             let mut tasks: Vec<_> = task_lines(&after, |item| listed_task(item, &mut listed))
                 .into_iter()
                 .map(|task| {
@@ -1361,10 +1337,7 @@ pub(super) fn patch_parsed(
                     patches.push((range, only_line(package)));
                 }
             }
-            patches.sort_by_key(|(range, _)| range.start);
-            for (range, value) in patches.into_iter().rev() {
-                after.replace_range(range, &value);
-            }
+            apply(&mut after, patches);
             for (_, package) in wanted {
                 let task = package_markdown(package)?;
                 let at = package_list_end(&after);
@@ -1379,80 +1352,40 @@ pub(super) fn patch_parsed(
                     .map(|&index| std::mem::take(&mut packages[index]))
                     .collect();
             }
-        } else if ["splat_run_storage", "splat_session_storage"].contains(key) {
-            after = patch_fields(
-                &after,
-                &[(
-                    if *key == "splat_run_storage" {
-                        "splat_run_folder"
-                    } else {
-                        "splat_session_folder"
-                    },
-                    value.as_ref().and_then(|v| v.get("directory")).cloned(),
-                )],
-            )?;
+        } else if let Some((_, flat)) = FOLDERS.iter().find(|(name, _)| name == key) {
+            let folder = value.as_ref().and_then(|v| v.get("directory")).cloned();
+            after = patch_fields(&after, &[(flat, folder)])?;
         } else if *key == "splat_rule_choices" {
-            let wanted = value
-                .as_ref()
-                .and_then(Value::as_mapping)
-                .cloned()
-                .unwrap_or_default();
-            let old = original
-                .fields
-                .field("splat_rule_choices")
-                .as_mapping()
-                .cloned()
-                .unwrap_or_default();
-            let keys: std::collections::BTreeSet<String> = old
+            let empty = Mapping::new();
+            let wanted = value.as_ref().and_then(Value::as_mapping).unwrap_or(&empty);
+            let old = original.fields.field(key).as_mapping().unwrap_or(&empty);
+            let keys: BTreeSet<_> = old
                 .keys()
                 .chain(wanted.keys())
                 .filter_map(Value::as_str)
-                .map(str::to_owned)
                 .collect();
             for slot in keys {
-                if old.get(slot.as_str()) == wanted.get(slot.as_str()) {
+                if old.get(slot) == wanted.get(slot) {
                     continue;
                 }
-                let found = table(&after, "Rule choices", RULES).and_then(|t| {
-                    t.rows.into_iter().find(|r| {
-                        r.len() == 2
-                            && (machine(&r[1].value, "rule").as_deref() == Some(slot.as_str())
-                                || r[0].value == slot
-                                || (r[0].value.eq_ignore_ascii_case("Combat initiative")
-                                    && slot == "dnd2024:rules/combat_initiative"))
-                    })
+                let table = table(&after, "Rule choices", RULES);
+                let found = table.as_ref().and_then(|t| {
+                    t.rows
+                        .iter()
+                        .find(|r| r.len() == 2 && rule_slot(&r[0].value, &r[1].value) == slot)
                 });
-                let replacement = wanted.get(slot.as_str()).map(|choice| {
-                    format!(
-                        "{} %% splat rule={slot} id={} %%",
-                        choice_name(choice),
-                        words(choice, "id")
-                    )
-                });
+                let replacement = wanted.get(slot).map(|c| rule_value(slot, c));
                 match (found, replacement) {
                     (Some(row), Some(value)) => {
-                        after = super::layout::replace_cell(
-                            &after,
-                            "Rule choices",
-                            RULES,
-                            &row[0].value,
-                            1,
-                            &value,
-                        )?
+                        after.replace_range(row[1].range.clone(), &cell(&value))
                     }
-                    (Some(row), None) => {
-                        after.replace_range(row[0].line_range(&after), "");
-                    }
+                    (Some(row), None) => after.replace_range(row[0].line_range(&after), ""),
                     (None, Some(value)) => {
-                        if let Some(t) = table(&after, "Rule choices", RULES) {
-                            let at = t.end(&after);
-                            after.insert_str(at, &row(&[slot, value]));
+                        let new = row(&[slot.into(), value]);
+                        if let Some(t) = table {
+                            after.insert_str(t.end(&after), &new);
                         } else {
-                            after.push_str(&format!(
-                                "\n## Rule choices\n{}{}",
-                                header(RULES),
-                                row(&[slot, value])
-                            ));
+                            after.push_str(&format!("\n## Rule choices\n{}{new}", header(RULES)));
                         }
                     }
                     _ => {}
@@ -1471,61 +1404,52 @@ pub(super) fn patch_parsed(
             let [old_model, new_model] = [&original.fields[*key], &expected[*key]]
                 .map(|model| model[members].as_sequence().map_or(&[][..], Vec::as_slice));
             let mut patches = Vec::new();
-            for (index, (was, now)) in old.table.rows.iter().zip(&next.table.rows).enumerate() {
-                if !old.whole(was) || !next.whole(now) {
-                    return Err("Repair flagged table rows before saving".into());
-                }
-                let old_value = &old_model[index];
-                let new_value = &new_model[index];
-                let differs = |key: &str| old_value.get(key) != new_value.get(key);
-                let changed = |column: Column| match column {
-                    Column::Side => differs("side"),
-                    Column::Count => differs("count"),
-                    Column::Creature => {
-                        clean_reference(old_value.get("creature"))
-                            != clean_reference(new_value.get("creature"))
-                    }
-                    Column::Name => {
-                        old_value["overrides"].get("name") != new_value["overrides"].get("name")
-                    }
-                    Column::Changes => {
-                        show_changes(&old_value["overrides"])
-                            != show_changes(&new_value["overrides"])
-                            || old_value["initial"].get("hp") != new_value["initial"].get("hp")
-                            || (!group && old.needs_hp(was, new_value))
-                    }
-                    Column::Note => {
-                        old_value["overrides"].get("note") != new_value["overrides"].get("note")
-                            || differs("key")
-                            || (!group && old.needs_slot(was, new_value))
-                    }
+            for (index, was) in old.table.rows.iter().enumerate() {
+                let Some(now) = next.table.rows.get(index) else {
+                    patches.push((was[0].line_range(&after), String::new()));
+                    continue;
                 };
-                for (column, (a, b)) in old.columns.iter().zip(was.iter().zip(now)) {
-                    if changed(*column) && a.value != b.value {
-                        patches.push((a.range.clone(), cell(&b.value)));
+                let a = &old_model[index];
+                let b = &new_model[index];
+                for (&(column, _), (src, dst)) in old.columns.iter().zip(was.iter().zip(now)) {
+                    if src.value == dst.value {
+                        continue;
+                    }
+                    let changed = match column {
+                        Column::Side => a["side"] != b["side"],
+                        Column::Count => a["count"] != b["count"],
+                        Column::Creature => {
+                            clean_reference(a.get("creature")) != clean_reference(b.get("creature"))
+                        }
+                        Column::Name => a["overrides"]["name"] != b["overrides"]["name"],
+                        Column::Changes => {
+                            show_changes(&a["overrides"]) != show_changes(&b["overrides"])
+                                || a["initial"]["hp"] != b["initial"]["hp"]
+                                || (!group && old.needs_hp(was, b))
+                        }
+                        Column::Note => {
+                            a["overrides"]["note"] != b["overrides"]["note"]
+                                || a["key"] != b["key"]
+                                || (!group && old.needs_slot(was, b))
+                        }
+                    };
+                    if changed {
+                        patches.push((src.range.clone(), cell(&dst.value)));
                     }
                 }
             }
-            for row in old.table.rows.iter().skip(next.table.rows.len()) {
-                patches.push((row[0].line_range(&after), String::new()));
-            }
-            if next.table.rows.len() > old.table.rows.len() {
+            if let Some(first) = next.table.rows.get(old.table.rows.len()) {
                 let at = old.table.end(&after);
-                let mut addition = next
-                    .table
-                    .rows
-                    .iter()
-                    .skip(old.table.rows.len())
-                    .map(|r| row(&r.iter().map(|c| c.value.clone()).collect::<Vec<_>>()))
-                    .collect::<String>();
-                if at > 0 && !after[..at].ends_with('\n') {
-                    addition.insert(0, '\n');
-                }
-                patches.push((at..at, addition));
+                let added =
+                    &proposed[first[0].line_range(&proposed).start..next.table.end(&proposed)];
+                let newline = if after[..at].ends_with('\n') {
+                    ""
+                } else {
+                    "\n"
+                };
+                patches.push((at..at, format!("{newline}{added}")));
             }
-            for (range, value) in patches.into_iter().rev() {
-                after.replace_range(range, &value);
-            }
+            apply(&mut after, patches);
             after = patch_fields(
                 &after,
                 &front
@@ -1563,28 +1487,7 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
     {
         return Ok(text.into());
     }
-    let marker = "<!-- splat:yaml path=splat_list_data -->";
-    let encoded = serde_yaml_ng::to_string(data).map_err(|e| e.to_string())?;
-    if let Some(at) = text.find(marker) {
-        let open = text[at..].find("```yaml").ok_or("Missing data fence")? + at;
-        let start = text[open..].find('\n').ok_or("Missing data line")? + open + 1;
-        let end = text[start..].find("```").ok_or("Missing data end")? + start;
-        let folded = text[start..].starts_with('>');
-        let end = if folded {
-            text[..end].rfind('>').unwrap_or(end)
-        } else {
-            end
-        };
-        let mut after = text.to_owned();
-        formats::replace_fence(&mut after, start..end, encoded);
-        Ok(after)
-    } else if data.is_empty() {
-        Ok(text.into())
-    } else {
-        Ok(formats::folded_data(&format!(
-            "{text}\n## Splat data\n\n{marker}\n\n```yaml\n{encoded}```\n"
-        )))
-    }
+    formats::patch_fence(text, "splat_list_data", &Value::Mapping(data.clone()))
 }
 
 fn visible_target(raw: &str) -> &str {
@@ -1619,10 +1522,38 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     write_resolved_except(text, entries, &Default::default())
 }
 
+fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> String {
+    let mut shown = if let Some(key) = &target.key {
+        let visible = original.map(visible).unwrap_or_default();
+        let label = visible
+            .strip_prefix('[')
+            .and_then(|s| s.split_once("](splat:"))
+            .map(|p| p.0)
+            .filter(|label| *label != key.rsplit('/').next().unwrap_or(key).replace('_', " "))
+            .unwrap_or(&target.name);
+        format!("[{label}](splat:{key})")
+    } else {
+        format!(
+            "[[{}|{}]]",
+            target.path.trim_end_matches(".md"),
+            target.name
+        )
+    };
+    let backup = if original.is_some() {
+        target.key.is_none() || reference.get("key").is_none()
+    } else {
+        reference.get("id").is_some()
+    };
+    if backup {
+        shown.push_str(&format!(" %% splat id={} %%", target.id));
+    }
+    shown
+}
+
 pub fn write_resolved_except(
     text: &str,
     entries: &formats::Readable,
-    unresolved: &std::collections::BTreeSet<&str>,
+    unresolved: &BTreeSet<&str>,
 ) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
     let entry = Entry::parse("note.md", text)?;
@@ -1630,13 +1561,13 @@ pub fn write_resolved_except(
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
         let group = entry.kind == "encounter_group";
         if let Some(owned) = owned_table(text, group) {
-            for row in &owned.table.rows {
-                let Some(cell) = owned
-                    .cell(row, Column::Creature)
-                    .filter(|cell| !cell.value.is_empty())
-                else {
-                    continue;
-                };
+            for cell in owned
+                .table
+                .rows
+                .iter()
+                .filter_map(|row| owned.cell(row, Column::Creature))
+                .filter(|cell| !cell.value.is_empty())
+            {
                 let reference = reference(&cell.value)?;
                 let id = match resolve_reference(&reference, entries) {
                     Ok(id) => id,
@@ -1646,31 +1577,7 @@ pub fn write_resolved_except(
                     Err(error) => return Err(error),
                 };
                 let target = entries.entry(id).ok_or("Creature not found")?;
-                let shown = if let Some(key) = &target.key {
-                    // Keep a hand-written alias while refreshing its backup identity.
-                    let visible = visible(&cell.value);
-                    let label = visible
-                        .strip_prefix('[')
-                        .and_then(|link| link.split_once("](splat:"))
-                        .map(|(label, _)| label)
-                        .filter(|label| {
-                            *label != key.rsplit('/').next().unwrap_or(key).replace('_', " ")
-                        })
-                        .unwrap_or(&target.name);
-                    let backup = if reference.get("key").is_none() {
-                        format!(" %% splat id={} %%", target.id)
-                    } else {
-                        String::new()
-                    };
-                    format!("[{label}](splat:{key}){backup}")
-                } else {
-                    format!(
-                        "[[{}|{}]] %% splat id={} %%",
-                        target.path.trim_end_matches(".md"),
-                        target.name,
-                        target.id
-                    )
-                };
+                let shown = resolved_link(target, &reference, Some(&cell.value));
                 if cell.value != shown {
                     patches.push((cell.range.clone(), self::cell(&shown)));
                 }
@@ -1679,7 +1586,7 @@ pub fn write_resolved_except(
     }
     // Only: cells use the same catalogue labels as roster cells.
     if entry.kind == "campaign" {
-        let preserved: std::collections::BTreeSet<_> = package_tasks(text)
+        let preserved: BTreeSet<_> = package_tasks(text)
             .into_iter()
             .filter(|task| !task.enabled || unresolved.contains(task.name.as_str()))
             .flat_map(|task| task.lines.into_iter().skip(1).map(|line| line.start))
@@ -1699,19 +1606,7 @@ pub fn write_resolved_except(
                     .ok()
                     .and_then(|id| entries.entry(id));
                 shown.push(if let Some(target) = target {
-                    let backup = reference
-                        .get("id")
-                        .map(|_| format!(" %% splat id={} %%", target.id))
-                        .unwrap_or_default();
-                    if let Some(key) = &target.key {
-                        format!("[{}](splat:{key}){backup}", target.name)
-                    } else {
-                        format!(
-                            "[[{}|{}]]{backup}",
-                            target.path.trim_end_matches(".md"),
-                            target.name
-                        )
-                    }
+                    resolved_link(target, &reference, None)
                 } else {
                     show_reference(&reference)
                 });
@@ -1722,11 +1617,8 @@ pub fn write_resolved_except(
             ));
         }
     }
-    patches.sort_by_key(|(range, _)| range.start);
     let mut after = text.to_owned();
-    for (range, shown) in patches.into_iter().rev() {
-        after.replace_range(range, &shown);
-    }
+    apply(&mut after, patches);
     Ok(after)
 }
 
@@ -1738,11 +1630,7 @@ pub(super) fn resolves_fields(entry: &Entry) -> bool {
 }
 
 pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
-    if entry
-        .flags
-        .iter()
-        .any(|flag| flag.kind == FlagKind::CreatureNotFound)
-    {
+    if !entry.flags.is_empty() {
         entry
             .flags
             .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
@@ -1808,7 +1696,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
         entry.flags.retain(|flag| flag.kind != FlagKind::RuleChoice);
         if let Some(table) = table(&entry.body, "Rule choices", RULES) {
             let rule = |entry: &Entry| entry.kind == "rule";
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for row in table.rows.into_iter().filter(|row| row.len() == 2) {
                 let slot = rule_slot(&row[0].value, &row[1].value);
                 if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
@@ -2020,10 +1908,7 @@ fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     })
 }
 
-fn listed_task<'a>(
-    item: &'a str,
-    seen: &mut std::collections::BTreeSet<String>,
-) -> Result<TaskParts<'a>, String> {
+fn listed_task<'a>(item: &'a str, seen: &mut BTreeSet<String>) -> Result<TaskParts<'a>, String> {
     let task = task_parts(item)?;
     let id = task.id;
     if !id.is_empty() {
