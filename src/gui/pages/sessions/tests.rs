@@ -4636,12 +4636,8 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     // A press at the drawn byte `at` of the panel's note.
     let press_at = |shell: &mut Shell, at: usize| {
         let point = shell.update(|root, _, cx| {
-            panel_note_handle(root)
-                .drawn_stops(cx)
-                .into_iter()
-                .find(|(byte, ..)| *byte == at)
-                .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
-                .unwrap()
+            let at = panel_note_handle(root).drawn_point(at, cx).unwrap();
+            gpui::point(at.x, at.y + px(5.))
         });
         shell.click_at(point);
     };

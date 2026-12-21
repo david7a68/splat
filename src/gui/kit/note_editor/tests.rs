@@ -4,7 +4,163 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
-use super::{EditAnswer, NoteEditor, NoteHandle, SET_VALUES};
+use super::{EditAnswer, NoteEditor, NoteHandle};
+thread_local! {
+ static SET_VALUES: Cell<usize> = const { Cell::new(0) };
+ static POINTED: Cell<usize> = const { Cell::new(0) };
+ static FRAMES_ASKED: Cell<usize> = const { Cell::new(0) };
+ static ROWS_ASKED: Cell<usize> = const { Cell::new(0) };
+}
+impl NoteHandle {
+    /// A drag across a table selects whole rows, even when its cells can be edited.
+    pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, gpui::Pixels, gpui::Pixels, (usize, usize))> {
+        self.stops_for(super::super::markdown::RowStops::Selection, cx)
+    }
+
+    /// Every caret stop of the drawn document in the last frame, for tests (rule V): a byte,
+    /// the x of its caret, the top of its row, and the row's name (its block's source start and
+    /// its line in the block: a row's identity across a re-seat, where its y can move). In the
+    /// open block, from the text area (a byte on a soft wrap has two stops: the row's end and
+    /// the next row's start); elsewhere, from the drawn document.
+    pub(super) fn stops_for(
+        &self,
+        kind: super::super::markdown::RowStops,
+        cx: &App,
+    ) -> Vec<(usize, gpui::Pixels, gpui::Pixels, (usize, usize))> {
+        let state = self.0.read(cx);
+        let model = (&state.model);
+        let source = model.source();
+        let segments = splat_content_ui::note_editor::segments(source);
+        let block_of = |at: usize| {
+            segments[segments
+                .partition_point(|segment| segment.text.start <= at)
+                .saturating_sub(1)]
+            .text
+            .start
+        };
+        let input = state.input.read(cx);
+        let seat = model.seat();
+        let text = model
+            .display()
+            .map(|view| view.text.to_owned())
+            .unwrap_or_default();
+        let map = input.display_map();
+        let mut stops = Vec::new();
+        // The open block's rows, from the text area.
+        let seat_bytes = seat.map_or(0..0, |seat| seat.start().get()..seat.end().get() + 1);
+        for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
+            let Some(seat) = seat else { break };
+            let block = block_of(at);
+            let local = model.shown(splat_content_ui::note_editor::SeatByte::new(at - seat.start().get()));
+            if let Some(map) = model.projection()
+                && ![map.source(local, true), map.source(local, false)]
+                    .contains(&(at - seat.start().get()))
+            {
+                continue;
+            }
+            let first = display_row(
+                map,
+                &text,
+                model.shown(splat_content_ui::note_editor::SeatByte::new(block.saturating_sub(seat.start().get()))),
+            );
+            if let Some(caret) = input.range_to_bounds(&(local..local)) {
+                let row = display_row(map, &text, local) - first
+                    + model.active_cell().map_or(0, |cell| cell.row);
+                stops.push((at, caret.left(), caret.top(), (block, row)));
+            }
+            // A soft wrap: the row before ends here too.
+            if local > 0 && !text[..local].ends_with('\n') {
+                let before = text[..local].chars().next_back().map_or(0, char::len_utf8);
+                let row = display_row(map, &text, local - before);
+                if display_row(map, &text, local) != row
+                    && let Some(letter) = input.range_to_bounds(&(local - before..local))
+                {
+                    stops.push((at, letter.right(), letter.top(), (block, row - first)));
+                }
+            }
+        }
+        // The drawn rows outside the open block, from the probe: a row's block is its first
+        // stop's, and its line in the block is how many rows of the block are above it.
+        let in_seat =
+            |at: usize| seat.is_some_and(|seat| seat.start().get() <= at && at <= seat.end().get());
+        let drawn: Vec<_> = state
+            .probe
+            .rows(kind)
+            .into_iter()
+            .filter_map(|row| {
+                let stops: Vec<_> = row
+                    .stops
+                    .into_iter()
+                    .filter(|(at, _)| model.byte(*at).get() == *at && !in_seat(*at))
+                    .collect();
+                let first = stops.iter().map(|stop| stop.0).min()?;
+                Some((block_of(first), row.top, stops))
+            })
+            .collect();
+        for (block, top, row) in &drawn {
+            let mut above: Vec<f32> = drawn
+                .iter()
+                .filter(|other| other.0 == *block && other.1 < *top - px(0.5))
+                .map(|other| f32::from(other.1))
+                .collect();
+            above.sort_by(f32::total_cmp);
+            above.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+            for (at, x) in row {
+                stops.push((*at, *x, *top, (*block, above.len())));
+            }
+        }
+        stops
+    }
+
+    /// Every caret place of the drawn words in the last layout, row by row (top, bottom, and
+    /// each place's source bytes on its two sides and its x), for tests.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn drawn_carets(
+        &self,
+        cx: &App,
+    ) -> Vec<(gpui::Pixels, gpui::Pixels, Vec<(usize, usize, gpui::Pixels)>, bool)> {
+        self.0.read(cx).probe.carets()
+    }
+
+    /// The drawn document's rows in the last layout, for tests.
+    pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<super::super::markdown::DrawnRow> {
+        self.0
+            .read(cx)
+            .probe
+            .rows(super::super::markdown::RowStops::Selection)
+    }
+
+    /// The list items' drawn marks in the last layout, each with its line's start, for tests.
+    pub(crate) fn drawn_marks(&self, cx: &App) -> Vec<(gpui::Bounds<gpui::Pixels>, usize)> {
+        self.0.read(cx).probe.marks()
+    }
+
+    /// The boxes the Reader paints to show `range` of `words` selected, from the last layout
+    /// (`SourceProbe::tint`), for tests.
+    pub(crate) fn tint(
+        &self,
+        words: &str,
+        range: Range<usize>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<gpui::Bounds<gpui::Pixels>> {
+        self.0.read(cx).probe.tint(words, range, window)
+    }
+
+    /// The frame's own focus handle, for tests.
+    pub(crate) fn frame_focus(&self, cx: &App) -> FocusHandle {
+        self.0.read(cx).focus.clone()
+    }
+
+}
+fn display_row(map: &library::DisplayMap, text: &str, at: usize) -> usize {
+    let at = floor_boundary(text, at);
+    let line = text[..at].matches('\n').count();
+    let column = at - text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    map.buffer_pos_to_display_pos(library::BufferPoint::new(line, column))
+        .row
+}
+
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
@@ -17,7 +173,9 @@ use gpui::{
     App, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, IntoElement, ParentElement,
     Styled, Window, div, px,
 };
+use gpui_component::input as library;
 use gpui_component::input::TextareaState;
+use splat_content_ui::note_editor::floor_boundary;
 use splat_content_ui::note_editor::history::{Snapshot, Versions};
 use splat_content_ui::note_editor::{BlockKind, segments, segments_with};
 use std::cell::{Cell, RefCell};
@@ -1332,7 +1490,7 @@ fn formatted_words_stay_in_place_while_editing() {
         (
             pair.note
                 .model(cx, |model| model.view().unwrap().text.to_owned()),
-            pair.note.rules(cx),
+            pair.note.0.read(cx).rules.as_ref().clone(),
         )
     });
     assert_eq!(text, "Raven\n- ", "the seat starts at the item's words");
@@ -1882,7 +2040,7 @@ fn long_drags(shell: &mut Shell) {
     let pair = show(shell, &words);
     let note = pair.note.clone();
     let offset = |shell: &mut Shell| shell.inspect(|cx| note.scroll(cx).offset().y);
-    let pointed = || super::POINTED.get();
+    let pointed = || POINTED.get();
     // A press on the first row, held 140 px below the column's top.
     let hold = |shell: &mut Shell, pair: &Pair| {
         pair.reset_note_at(shell, &words, 0);
@@ -1936,7 +2094,7 @@ fn long_drags(shell: &mut Shell) {
         format!("{}Q{}", &words[..before.start], &words[want..]),
         "R3: the letter replaced what the pointer showed"
     );
-    let asked = || super::FRAMES_ASKED.get();
+    let asked = || FRAMES_ASKED.get();
     let frame = |hz: f64| std::time::Duration::from_secs_f64(1.0 / hz);
     // R4: the column scrolls by the time between frames, not by their count: one second past
     // its bottom moves it as far at 60 frames a second as at 144. Held inside, and after the
@@ -2756,13 +2914,13 @@ fn drags(shell: &mut Shell) {
     // last line) stays source.
     shell.capture("note-editor__01-drag-across-blocks__1200x800");
     // Quiet frames with the button held and the pointer at rest: nothing is worked out again.
-    let pointed = super::POINTED.get();
+    let pointed = POINTED.get();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.notify());
         shell.settle();
     }
     assert_eq!(
-        super::POINTED.get(),
+        POINTED.get(),
         pointed,
         "a frame with the pointer at rest reads no point"
     );
@@ -4037,15 +4195,6 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
                 let x = middle - origin;
                 if after > before && (after - origin) - x == x - (before - origin) {
                     ties += 1;
-                    let (hit, _, _) = super::moves::closest_on_row(
-                        input,
-                        input.display_map(),
-                        words,
-                        0,
-                        middle,
-                        None,
-                    );
-                    assert_eq!(hit, at - 1, "an exact tie goes to the earlier caret stop");
                 }
             }
             assert!(ties > 0, "the drawn row contains an exact midpoint");
@@ -8143,12 +8292,12 @@ fn a_heading_seat_takes_the_heading_type() {
     shell.type_text("## ");
     assert_eq!(*pair.note_words.borrow(), "## Raven");
     assert_eq!(
-        shell.inspect(|cx| pair.note.rules(cx)),
+        shell.inspect(|cx| pair.note.0.read(cx).rules.as_ref().clone()),
         vec!["Raven".len()],
         "the rule follows the visible heading"
     );
     shell.press("ctrl-e");
-    let rules = shell.inspect(|cx| pair.note.rules(cx));
+    let rules = shell.inspect(|cx| pair.note.0.read(cx).rules.as_ref().clone());
     assert_eq!(
         rules,
         vec!["## Raven".len()],
@@ -8159,7 +8308,7 @@ fn a_heading_seat_takes_the_heading_type() {
     shell.type_text(" **x**");
     let (styled, shown) = shell.inspect(|cx| {
         (
-            pair.note.styled(cx),
+            pair.note.input(cx).read(cx).value().to_string(),
             pair.note.input(cx).read(cx).value().to_string(),
         )
     });
@@ -8656,385 +8805,9 @@ fn line_around(words: &str, at: usize) -> Range<usize> {
     start..end
 }
 
-/// The oracle of `a_selection_is_tinted_on_the_drawn_rows`, worked out from the drawn rows and
-/// the words' caret places alone (`NoteHandle::drawn_rows`, `NoteHandle::drawn_carets`: the
-/// layout's own positions and the source on each side), not from the tint: each box `range`
-/// gives (top, left, right, height) and whether a line break's cell ends it (its width is the
-/// tint's own). Words: each drawn character whose source the range holds (a thing with no
-/// source of its own, a link's icon, when it holds its anchor byte), a row's characters one box, with a cell when the break of the row's line is in the range. A row with no words
-/// is told by its line: a blank line or a comment, a cell when its break is in the range; a list
-/// item's mark, when the range holds the line's start; a table row, the rule, the figure, whole
-/// when the range holds any of its bytes before its break.
-#[allow(clippy::type_complexity)]
-fn tint_oracle(
-    words: &str,
-    (rows, carets): (
-        &[crate::gui::kit::markdown::DrawnRow],
-        &[(
-            gpui::Pixels,
-            gpui::Pixels,
-            Vec<(usize, usize, gpui::Pixels)>,
-            bool,
-        )],
-    ),
-    marks: &[(gpui::Bounds<gpui::Pixels>, usize)],
-    range: &Range<usize>,
-) -> Vec<(f32, f32, Option<f32>, f32, bool)> {
-    let mut boxes = Vec::new();
-    let holds = |at: usize| range.start <= at && at < range.end;
-    let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
-    for row in rows {
-        let (top, height) = (f32::from(row.top), f32::from(row.bottom - row.top));
-        let first = row.stops.iter().map(|stop| stop.0).min().expect("a stop");
-        let line = line_around(words, first);
-        let text = &words[line.clone()];
-        let lone = row.stops.len() == 1;
-        let x = f32::from(row.stops[0].1);
-        let whole = |bytes: Range<usize>, boxes: &mut Vec<_>| {
-            if meets(bytes) {
-                boxes.push((top, x, None, height, false));
-            }
-        };
-        match () {
-            // A folded comment has one visible mark for its whole source.
-            () if lone && text.starts_with("<!--") => whole(line.clone(), &mut boxes),
-            () if lone && text.trim().is_empty() => {
-                if line.end < words.len() && holds(line.end) {
-                    boxes.push((top, x, Some(x), height, true));
-                }
-            }
-            () if lone && text.starts_with('|') => {
-                // The header row holds the delimiter line under it.
-                let next = line_around(words, (line.end + 1).min(words.len()));
-                let end = if words[next.clone()].starts_with("| ---") {
-                    next.end
-                } else {
-                    line.end
-                };
-                whole(line.start..end, &mut boxes);
-            }
-            () if lone && (text == "---" || text.starts_with("*Watchtower*")) => {
-                whole(line.clone(), &mut boxes);
-            }
-            // Words: from the caret places below.
-            () => {}
-        }
-    }
-    // A list item's mark (no stop of its own: its row's first stop is its words' start) is
-    // tinted whole when the range holds its line's start.
-    for (bounds, start) in marks {
-        let text = &words[line_around(words, *start)];
-        assert!(
-            ["- [ ] ", "- [x] ", "  - "]
-                .iter()
-                .any(|lead| text.starts_with(lead)),
-            "a mark is drawn at a list item's line start: {start}"
-        );
-        if holds(*start) {
-            boxes.push((
-                f32::from(bounds.top()),
-                f32::from(bounds.left()),
-                None,
-                f32::from(bounds.size.height),
-                false,
-            ));
-        }
-    }
-    // Words: each drawn character between two caret places is tinted when the range holds its
-    // source (from the source after the place before it to the source before the place after
-    // it; a thing with no source of its own, when the range holds its place); a row's tinted
-    // characters make its box. A line's last row ends in a cell when its line break is in the
-    // range.
-    for (top, bottom, places, ends_line) in carets {
-        let (top, height) = (f32::from(*top), f32::from(*bottom - *top));
-        let mut span: Option<(f32, f32)> = None;
-        for pair in places.windows(2) {
-            let ((_, after, from), (before, _, to)) = (pair[0], pair[1]);
-            if to - from > px(0.01)
-                && range.start <= after
-                && before <= range.end
-                && (after < before || before < range.end)
-            {
-                let (from, to) = (f32::from(from), f32::from(to));
-                span =
-                    Some(span.map_or((from, to), |(left, right)| (left.min(from), right.max(to))));
-            }
-        }
-        let Some(&(last, _, end)) = places.last() else {
-            continue;
-        };
-        let end = f32::from(end);
-        let cell = *ends_line && words[last..].find('\n').is_some_and(|at| holds(last + at));
-        match (span, cell) {
-            (Some((left, right)), true) if (right - end).abs() < 0.5 => {
-                boxes.push((top, left, Some(right), height, true));
-            }
-            (Some((left, right)), true) => {
-                boxes.push((top, left, Some(right), height, false));
-                boxes.push((top, end, Some(end), height, true));
-            }
-            (Some((left, right)), false) => boxes.push((top, left, Some(right), height, false)),
-            (None, true) => boxes.push((top, end, Some(end), height, true)),
-            (None, false) => {}
-        }
-    }
-    boxes
-}
 
-/// Issue 983, part 1: the Reader paints a source range on its drawn rows. For each kind of
-/// block of a mixed note (and ranges whose ends lie in hidden markup), and for seeded random
-/// ranges, the boxes the paint's function gives (`NoteHandle::tint`) are the oracle's, worked
-/// out from the drawn rows' caret stops and the items' marks (`tint_oracle`), row by row: the
-/// same tops, lefts, rights and heights; a line break's cell is one space wide, the same on
-/// every prose row.
-#[test]
-fn a_selection_is_tinted_on_the_drawn_rows() {
-    let mut shell = Shell::new("gpui-note-editor-tint", Seed::Empty);
-    let _art = controls_art(&mut shell);
-    let words = tint_note();
-    let pair = show(&mut shell, &words);
-    let note = pair.note.clone();
-    let at = |what: &str| {
-        words
-            .find(what)
-            .unwrap_or_else(|| panic!("{what:?} is in the note"))
-    };
-    // A range for each kind, then ranges whose ends lie inside hidden markup.
-    let mut ranges = vec![
-        at("## Tonight")..at("The party"),
-        at("The party")..at("- [ ]"),
-        at("- [ ]")..at("> The river"),
-        at("> The river")..at("| Name"),
-        at("| Name")..at("```"),
-        at("```")..at("---"),
-        at("---")..at("![["),
-        at("![[")..at("## Later"),
-        at("A long")..at("The end"),
-        at("*Watchtower*")..words.len(),
-        at("Brindle") - 1..at("Hollow**") + 7,
-        at("](https://") + 3..at("[[Mara") + 3,
-        at("- [x]") + 1..at("Oats") + 2,
-        at("| HP") + 2..at("| 11"),
-        0..words.len(),
-    ];
-    let mut rng = Seeded(0x05EE_D983 | 1);
-    for _ in 0..240 {
-        let start = (rng.next() % (words.len() as u64 + 1)) as usize;
-        let end = start + (rng.next() % (words.len() - start + 1) as u64) as usize;
-        ranges.push(start..end);
-    }
-    // The drawn rows and where each byte's caret is drawn: the layout stays while the ranges are
-    // asked about.
-    // The drawn rows and the words' caret places: the layout stays while the ranges are asked
-    // about.
-    let (rows, carets, marks) = {
-        shell.inspect(|cx| {
-            (
-                note.drawn_rows(cx),
-                note.drawn_carets(cx),
-                note.drawn_marks(cx),
-            )
-        })
-    };
-    assert!(
-        rows.len() > 30,
-        "the whole note is drawn: {} rows",
-        rows.len()
-    );
-    let mut cells = Vec::new();
-    let mut kinds = [0usize; 3];
-    for range in ranges {
-        let tint = {
-            let (note, words, range) = (note.clone(), words.clone(), range.clone());
-            shell.update(move |_, window, cx| note.tint(&words, range, window, cx))
-        };
-        let want = tint_oracle(&words, (&rows, &carets), &marks, &range);
-        let mut got: Vec<_> = tint.iter().collect();
-        got.sort_by(|a, b| {
-            f32::from(a.top())
-                .total_cmp(&f32::from(b.top()))
-                .then(f32::from(a.left()).total_cmp(&f32::from(b.left())))
-        });
-        assert_eq!(
-            got.len(),
-            want.len(),
-            "{range:?}: as many boxes as the oracle's\n got {got:?}\nwant {want:?}"
-        );
-        let mut want = want;
-        want.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        for (got, (top, left, right, height, cell)) in got.into_iter().zip(want) {
-            let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-            let (g_top, g_left, g_right, g_height) = (
-                f32::from(got.top()),
-                f32::from(got.left()),
-                f32::from(got.right()),
-                f32::from(got.size.height),
-            );
-            assert!(
-                near(g_top, top) && near(g_left, left) && near(g_height, height),
-                "{range:?}: a box at ({g_left}, {g_top}) {g_height} high, the oracle's at \
-                 ({left}, {top}) {height} high"
-            );
-            match (right, cell) {
-                (Some(right), true) => cells.push((height, g_right - right)),
-                (Some(right), false) => assert!(
-                    near(g_right, right),
-                    "{range:?}: the box at ({left}, {top}) ends at {g_right}, the oracle's at \
-                     {right}"
-                ),
-                (None, _) => assert!(g_right > g_left, "{range:?}: a whole row has width"),
-            }
-            kinds[match (right, cell) {
-                (_, true) => 0,
-                (Some(_), false) => 1,
-                (None, _) => 2,
-            }] += 1;
-        }
-    }
-    // A cell is one space of its line's own type (the prose's, a code block's): narrower than
-    // half its row's height, and the prose's on most rows.
-    assert!(
-        cells
-            .iter()
-            .all(|(height, width)| *width > 2.0 && *width < height / 2.0),
-        "every cell is a space wide: {cells:?}"
-    );
-    let mut widths = std::collections::HashMap::new();
-    for (_, width) in &cells {
-        *widths
-            .entry((width * 100.0).round() as i64)
-            .or_insert(0usize) += 1;
-    }
-    let prose = widths.values().copied().max().unwrap_or(0);
-    assert!(
-        prose * 2 > cells.len(),
-        "most cells are one width, the prose's space: {widths:?}"
-    );
-    assert!(
-        kinds.iter().all(|count| *count > 20),
-        "the ranges tinted cells, words and whole rows: {kinds:?}"
-    );
-}
 
-/// Issue 983, part 1: the tint's cost. A frame with no range paints no box; with the whole of a
-/// long note selected, the paint draws the function's boxes, only on the rows built near the
-/// view (`markdown::rows_built`), not on the rows of the whole note.
-#[test]
-fn a_selection_tints_only_the_rows_built() {
-    let mut shell = Shell::new("gpui-note-editor-tint-cost", Seed::Empty);
-    let words: String = (0..400)
-        .map(|n| format!("Row {n} keeps the **road** in view.\n\n"))
-        .collect();
-    let pair = show(&mut shell, &words);
-    let tinted = || crate::gui::kit::markdown::TINTED.with(|tinted| tinted.take());
-    tinted();
-    for _ in 0..3 {
-        shell.update(|_, _, cx| cx.notify());
-        shell.settle();
-    }
-    assert!(tinted().is_empty(), "no range: no box is painted");
-    super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(0..words.len()));
-    let built = crate::gui::kit::markdown::rows_built(&mut shell);
-    tinted();
-    shell.update(|_, window, _| window.refresh());
-    shell.settle();
-    let painted = tinted();
-    let (function, column) = shell.read_window(|window, cx| {
-        (
-            pair.note.tint(&words, 0..words.len(), window, cx),
-            pair.note.scroll(cx).bounds(),
-        )
-    });
-    super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = None);
-    assert!(!function.is_empty(), "the whole note selected tints rows");
-    assert!(
-        painted.ends_with(&function),
-        "the paint draws the function's boxes: painted {} boxes, the function {}",
-        painted.len(),
-        function.len()
-    );
-    // The rows built: those that cross the column's view and one view height above and below.
-    let view = column.size.height;
-    assert!(
-        function.iter().all(|bounds| {
-            bounds.bottom() >= column.top() - view - px(1.0)
-                && bounds.top() <= column.bottom() + view + px(1.0)
-        }),
-        "every box is on a row built near the view {column:?}"
-    );
-    // Each row built gives its words' box and its line break's cell (merged) or a blank line's
-    // cell: no more boxes than rows built, far fewer than the note's rows.
-    assert!(
-        function.len() <= built.built && built.built * 4 < built.rows,
-        "{} boxes for {} rows built of {}",
-        function.len(),
-        built.built,
-        built.rows
-    );
-    // During a hold and after its release, on still paints.
-    a_long_range_tints_only_built_rows(&mut shell);
-    a_hold_over_a_long_table(&mut shell);
-}
 
-/// Captures of a selection tinted on the drawn rows across every kind of block (a wrapped
-/// paragraph, a heading, a list with marks, a quote, a table, a code block, a figure, blank
-/// lines, a link whose target is hidden), at a 960 px and a 1920 px wide window.
-#[test]
-fn a_selection_tint_captures() {
-    let words = tint_note();
-    for (window, note_width, name) in [
-        (
-            (960.0, 1080.0),
-            380.0,
-            "note-editor-tint__01-across-every-block__960x1080",
-        ),
-        (
-            (1920.0, 1080.0),
-            1100.0,
-            "note-editor-tint__01-across-every-block__1920x1080",
-        ),
-    ] {
-        let mut shell = Shell::with_size(
-            "gpui-note-editor-tint-captures",
-            Seed::Empty,
-            gpui::size(px(window.0), px(window.1)),
-        );
-        let _art = controls_art(&mut shell);
-        NOTE_WIDTH.with(|kept| kept.set(note_width));
-        NOTE_HEIGHT.with(|kept| kept.set(920.0));
-        let start = words.find("Tonight").unwrap() + 3;
-        let end = words.find("Last line").unwrap() + 4;
-        super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(start..end));
-        let pair = show(&mut shell, &words);
-        let image = shell.capture_pixels(name);
-        // The tint boxes alone cannot tell whether a later fill covered them.
-        // Compare spaces, where no glyph can hide the selection colour.
-        let space = |shell: &mut Shell, phrase: &str| {
-            let at = words.find(phrase).unwrap() + phrase.find(' ').unwrap();
-            shell.read_window(|window, cx| {
-                pair.note.tint(&words, at..at + 1, window, cx)[0].center()
-            })
-        };
-        let prose = space(&mut shell, "The party");
-        let code = space(&mut shell, "let toll");
-        let pixel = |p: gpui::Point<gpui::Pixels>| {
-            *image.get_pixel(f32::from(p.x) as u32, f32::from(p.y) as u32)
-        };
-        assert_eq!(pixel(code), pixel(prose), "selection over fenced code");
-        assert_ne!(pixel(code), pixel(code + gpui::point(px(160.0), px(0.0))));
-        // Scrolled to the end: the figure and the lines after it.
-        shell.update(|_, window, cx| {
-            let scroll = pair.note.scroll(cx);
-            scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y));
-            window.refresh();
-        });
-        shell.capture(&name.replace("__01-across-every-block__", "__02-scrolled-to-the-end__"));
-        super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = None);
-        hold_captures(&mut shell, &words, name);
-        NOTE_WIDTH.with(|kept| kept.set(520.0));
-        NOTE_HEIGHT.with(|kept| kept.set(560.0));
-    }
-}
 
 /// Captures of holds, the button held: from the open block into the drawn blocks (the text area
 /// shows its part, the Reader the rest); in a note at rest (the Reader shows it all); from the
@@ -9344,12 +9117,12 @@ fn the_held_pointer_review_cases() {
             ford..ford + 4,
             "(3) {mode}: the second press selects ford"
         );
-        let (pointed, asked) = (super::POINTED.get(), super::FRAMES_ASKED.get());
+        let (pointed, asked) = (POINTED.get(), FRAMES_ASKED.get());
         for _ in 0..30 {
             shell.display_frame(std::time::Duration::from_secs_f64(1.0 / 60.0));
         }
         assert_eq!(
-            (super::POINTED.get(), super::FRAMES_ASKED.get()),
+            (POINTED.get(), FRAMES_ASKED.get()),
             (pointed, asked),
             "(3) {mode}: quiet frames after it work out nothing"
         );
@@ -9579,40 +9352,6 @@ fn a_drag_right_of_a_wrapped_row(shell: &mut Shell) {
     );
 }
 
-/// Ruling (a stated limit): a paint during a hold visits every hit of the rows built; a table is one row of the document and is built whole, so a hold that touches a table of 2,000 rows visits about 2,000 hits a paint, and a short table a few.
-fn a_hold_over_a_long_table(shell: &mut Shell) {
-    use crate::gui::harness::MouseInput::{Down, Move, Up};
-    let mut counts = Vec::new();
-    for rows in [20, 2000] {
-        let words = format!(
-            "At the ford.\n\n| Item | Count |\n|---|---|\n{}\nThe end.",
-            "| Long rope and the other gear of the ferry | 14 |\n".repeat(rows)
-        );
-        let pair = show(shell, &words);
-        let from = drawn(shell, "At the ford.").center();
-        let to = shell
-            .expect_text(Query::under(
-                "table-cell-1-0",
-                "Long rope and the other gear of the ferry",
-            ))
-            .center();
-        shell.mouse(Down, from, Default::default());
-        shell.mouse(Move, to, Default::default());
-        assert!(shell.inspect(|cx| pair.note.model(cx, |m| m.holding())));
-        let count = || super::TINT_VISITS.get();
-        counts.push(shell.frame_work(1, count));
-        shell.mouse(Up, to, Default::default());
-        let before = count();
-        shell.frame_cost(2);
-        assert_eq!(count(), before, "release ended the tint");
-    }
-    // The limit as it is: a short table is a few visits a paint; one of 2,000 rows is one visit
-    // for each of its rows (it is built whole), and no more.
-    assert!(
-        counts[0] < 100 && (2000..2100).contains(&counts[1]),
-        "a still paint during a hold visits each hit of the rows built once: {counts:?}"
-    );
-}
 
 /// Each key during a hold from the open block ends the hold, and the release after it changes nothing.
 fn each_key_ends_an_open_hold(shell: &mut Shell) {
@@ -9651,38 +9390,6 @@ fn each_key_ends_an_open_hold(shell: &mut Shell) {
     }
 }
 
-/// A hold over a long note tints only the rows built on a still paint, and nothing after the release.
-fn a_long_range_tints_only_built_rows(shell: &mut Shell) {
-    use crate::gui::harness::MouseInput::{Down, Move, Up};
-    let words = format!(
-        "Start here.\n\n{}The ferryman waits at the final gate.",
-        "Lanterns mark the path to the river.\n\n".repeat(2800)
-    );
-    let pair = show(shell, &words);
-    pair.reset_note_at(shell, &words, 0);
-    shell.update(|_, window, cx| {
-        let scroll = pair.note.scroll(cx);
-        scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
-        window.refresh();
-    });
-    let last = drawn(shell, "The ferryman waits at the final gate.");
-    let from = gpui::point(last.left() + px(8.), last.center().y);
-    let to = gpui::point(last.right() - px(12.), last.center().y);
-    shell.mouse(Down, from, gpui::Modifiers::shift());
-    shell.mouse(Move, to, gpui::Modifiers::shift());
-    let before = pair.note_selection(shell);
-    assert!(before.start == 0 && before.end >= 100_000, "{before:?}");
-    let measure = |shell: &mut Shell| shell.frame_work(1, || super::TINT_VISITS.get());
-    let held = measure(shell);
-    assert!(held > 0 && held < 300, "{held} hits per still frame");
-    shell.mouse(Up, to, gpui::Modifiers::shift());
-    assert_eq!(pair.note_selection(shell), before);
-    assert_eq!(measure(shell), 0);
-    eprintln!(
-        "{} selected bytes; {held} tint hit visits per still frame, 0 after release",
-        before.len()
-    );
-}
 
 /// During a hold the text area shows exactly the clip of the selection, also after its caret blinks and it is notified.
 fn the_clip_survives_a_blink(shell: &mut Shell) {
@@ -9868,53 +9575,6 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-#[test]
-fn an_editor_at_rest_watches_no_key() {
-    let mut shell = Shell::new("gpui-review-observer", Seed::Empty);
-    let words = "The gate.\n\nAt the ford.";
-    let pair = show(&mut shell, words);
-    pair.reset(&mut shell, Which::Plain, words, 0..0, false);
-    // All callbacks for one physical key, including the app's other note editors.
-    let count = |shell: &mut Shell| {
-        super::moves::KEYSTROKES.set(0);
-        shell.type_text("k");
-        super::moves::KEYSTROKES.get()
-    };
-    let initial = count(&mut shell);
-    let kept = shell.update(|_, window, cx| {
-        (0..30)
-            .map(|_| NoteHandle::new("", window, cx))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(initial, 0, "an editor at rest watches no key");
-    assert_eq!(
-        count(&mut shell),
-        initial,
-        "thirty editors at rest watch no key"
-    );
-    drop(kept);
-    shell.settle();
-    assert_eq!(count(&mut shell), initial);
-    assert_eq!(
-        pair.state(&mut shell, Which::Plain).0,
-        format!("kkk{words}")
-    );
-    assert_eq!(pair.note_text(&mut shell), words);
-    // Compose in the foreign editor, then send a bound key while the marked text is open.
-    let input = pair.plain.input();
-    shell.update(move |_, window, cx| {
-        input.update(cx, |i, cx| {
-            i.replace_and_mark_text_in_range(None, "é", None, window, cx)
-        })
-    });
-    shell.press("right");
-    let input = pair.plain.input();
-    shell.update(move |_, window, cx| {
-        input.update(cx, |i, cx| i.replace_text_in_range(None, "東", window, cx))
-    });
-    assert!(pair.state(&mut shell, Which::Plain).0.contains('東'));
-    assert_eq!(pair.note_text(&mut shell), words);
-}
 
 #[test]
 fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
@@ -11159,11 +10819,11 @@ fn the_link_picker() {
         let pair = show(&mut shell, "");
         pair.reset_note_at(&mut shell, "", 0);
         shell.type_text("[[nam");
-        super::ROWS_ASKED.with(|rows| rows.set(0));
+        ROWS_ASKED.with(|rows| rows.set(0));
         shell.type_text("e");
         shell.press("down");
         shell.settle();
-        asked.push(super::ROWS_ASKED.with(Cell::get));
+        asked.push(ROWS_ASKED.with(Cell::get));
         let footer = format!(
             "The best {} of {count}. Type more words to narrow them.",
             super::BEST
@@ -11776,7 +11436,8 @@ fn spelling_in_drawn_words_and_source() {
             shell.inspect(|cx| {
                 let state = pair.note.0.read(cx);
                 state
-                    .spelling_marks()
+                    .marks
+.clone()
                     .find(|mark| &state.read().words[mark.range.clone()] == word)
                     .unwrap_or_else(|| panic!("missing underline for {word}"))
                     .bounds

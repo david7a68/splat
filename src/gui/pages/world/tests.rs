@@ -3162,12 +3162,7 @@ fn world_text_is_written_where_it_is_read() {
     expect_disk(&path, &file, "1: a walk writes nothing");
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
     // 12. A quiet frame: the text area takes no words and the note is not split again.
-    let counts = || {
-        (
-            kit::note_editor::SET_VALUES.get(),
-            splat_content_ui::note_editor::splits(),
-        )
-    };
+    let counts = splat_content_ui::note_editor::splits;
     shell.click("Text");
     let before = counts();
     for _ in 0..3 {

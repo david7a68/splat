@@ -1074,8 +1074,6 @@ fn tint(
     space: SpaceWidth<'_>,
 ) -> Vec<Bounds<Pixels>> {
     let mut boxes = Vec::new();
-    #[cfg(test)]
-    crate::gui::kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
     for hit in hits {
         tint_hit(hit, source, range, space, &mut boxes);
     }
