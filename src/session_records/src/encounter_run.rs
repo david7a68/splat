@@ -309,7 +309,6 @@ pub struct DeletedRun {
     path: PathBuf,
     bytes: Vec<u8>,
     saved_at: Option<std::time::SystemTime>,
-    replaces: Option<u64>,
     pub encounter: String,
     pub unsent: Vec<String>,
 }
@@ -368,7 +367,6 @@ impl DeletedRun {
             path: info.path.clone(),
             bytes,
             saved_at,
-            replaces: None,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
         })
@@ -409,12 +407,10 @@ pub struct RunDeletions(std::rc::Rc<std::cell::RefCell<Deletions>>);
 struct Deletions {
     files: design::Results<RunFile, DeletedRun>,
     rows: FooterIndex<()>,
-    replaced: FooterIndex<(), std::collections::HashSet<u64>>,
 }
 
 impl RunDeletions {
-    pub fn record(&self, mut deleted: DeletedRun, replaces: Option<u64>) {
-        deleted.replaces = replaces;
+    pub fn record(&self, deleted: DeletedRun) {
         self.0.borrow_mut().files.record(deleted);
     }
 
@@ -429,18 +425,6 @@ impl RunDeletions {
 
     pub fn revision(&self) -> design::memo::Revision {
         self.0.borrow().files.revision()
-    }
-
-    pub fn replaces(&self, action: u64) -> bool {
-        let held = self.0.borrow();
-        held.replaced
-            .get(held.files.revision(), (), || {
-                held.files
-                    .newest_first(&())
-                    .filter_map(|row| row.value().replaces)
-                    .collect()
-            })
-            .contains(&action)
     }
 
     pub fn visible(

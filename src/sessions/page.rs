@@ -288,12 +288,10 @@ pub enum SessionAct {
         run: Uuid,
         session: Uuid,
     },
-    UndoMove,
     Dismiss,
     UndoIdentity,
     Open(Option<Uuid>),
     UndoCarry(Uuid),
-    UndoMarker,
     /// `Dismiss` of `Recording saved: …` (`RecordingSaved`).
     DismissSaved,
     ShowSaved,
@@ -1296,8 +1294,6 @@ pub struct Sessions {
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
     deletion_folder: Option<kept::Page>,
-    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, design::memo::Revision)>,
-    plan_rulings: design::results::FooterIndex<(PathBuf, Option<Uuid>)>,
     /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
@@ -1394,8 +1390,6 @@ pub struct Sessions {
     templates: Vec<Template>,
     template: Option<String>,
     template_draft: Option<Draft>,
-    /// The kept answer of the open note's compare with a move result's words (layout PR 9b-C).
-    same_moved: design::text_draft::KeptCompare,
     new_template: Option<String>,
     template_error: Option<String>,
     /// Each deleted template's result and Undo, by its file.
@@ -1432,12 +1426,9 @@ pub struct Sessions {
     /// The job or its latest result, which outlives the completion notice.
     processing: Processing,
     alerts: Vec<Alert>,
-    /// The footer line of the book's newest Add result in the open session
-    /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
-    /// made again only when the store, the book or the saved-run facts changed.
-    added_view: design::results::Retained<crate::timeline::OfEvent, SessionAct, plan::AddedInputs>,
-    /// The Recordings panel shows the Timeline's own Add result until the DM changes tools.
-    marker_add: Option<design::results::Ticket>,
+    /// The Timeline's act that this page did last (a moved run, a marker's event). Its result
+    /// shows here too.
+    event_act: Option<design::ResultOrder>,
     /// `Recording saved: …`, by the session whose recording it names.
     saved: design::Results<kept::OfSession, RecordingSaved>,
     notice_context: Option<(Option<Uuid>, View)>,
@@ -1468,8 +1459,6 @@ pub struct Sessions {
     /// composition ends ([`Self::draft_held`]).
     composing_view: Option<Uuid>,
     move_run_here: Option<(Uuid, Uuid, String)>,
-    /// One view of the book's Move it here result per campaign.
-    moves: std::collections::HashMap<kept::Page, kept::Moved>,
     /// The last saved WAV and its stop time on the frame clock. The rail's word ends
     /// when the file goes, the campaign changes or `SAVED_WORD_FOR` elapses.
     saved_at: Option<(Uuid, PathBuf, f64)>,
@@ -1767,7 +1756,8 @@ impl RecordingStatus {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct WrittenRead {
     notes: design::memo::Revision,
-    event: design::memo::Revision,
+    /// The Timeline's shape, and how many edits of words were made since.
+    events: (design::memo::Revision, usize),
     draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
 }
 
@@ -1879,7 +1869,7 @@ fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
         .iter()
         .zip(&days)
         .filter(|(event, _)| event.is_in(Some(session)))
-        .map(|(event, day)| format!("- {}", timeline::Stored::of(event).name(*day)))
+        .map(|(event, day)| format!("- {}", event.label(*day)))
         .collect()
 }
 
@@ -5299,7 +5289,6 @@ impl Sessions {
 
     /// The warning about an old session has gone, and the open run's event has not moved.
     fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
-        self.moves.remove(&self.page());
         let Some(fight) = &book.open_fight else {
             return;
         };
@@ -5316,58 +5305,14 @@ impl Sessions {
 
     /// Move the open run's event and show its result in this session.
     fn move_run_to_session(&mut self, book: &mut Book, run: Uuid, session: Uuid) {
-        let Some(ticket) = book.move_run_to_session(run, session) else {
-            return;
-        };
-        let name = book
-            .open_fight
-            .as_ref()
-            .map_or("Fight", |fight| fight.name.as_str());
-        let number = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or(1, |note| note.number);
-        let name = name.to_owned();
-        // The `stays in` notice is answered: the result takes its place.
-        self.end_notice();
-        let moved = kept::Moved {
-            ticket,
-            session,
-            body: design::memo::Revised::new(
-                self.draft
-                    .as_ref()
-                    .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
-            ),
-            shape: book.shape(),
-            revision: book.shape_revision(),
-            name,
-            number,
-        };
-        self.move_run_here = None;
-        self.moves.insert(self.page(), moved);
-    }
-
-    /// A note edit or a change to the Timeline's shape ends the offer. A save makes
-    /// another copy of the shape. Compare it once and keep the new copy if it matches.
-    fn expire_move(&mut self, book: &Book) {
-        let page = self.page();
-        let Some(moved) = self.moves.get_mut(&page) else {
-            return;
-        };
-        let shape = book.shape();
-        if book.act_view(&moved.ticket).is_none()
-            || (moved.revision != book.shape_revision() && moved.shape != shape)
-            || self.draft.as_ref().is_none_or(|draft| {
-                !draft
-                    .body
-                    .same_as(moved.body.revision(), &moved.body, &self.same_moved)
-            })
-        {
-            self.moves.remove(&page);
-        } else {
-            moved.shape = shape;
-            moved.revision = book.shape_revision();
+        let note = self.gv_note_of(session);
+        let name = note.map_or("Session 1".to_owned(), |note| {
+            format!("Session {}", note.number)
+        });
+        if book.move_run_to_session(run, session, &name) {
+            self.event_act = book.acts.newest_first().next().map(|act| act.id);
+            self.end_notice();
+            self.move_run_here = None;
         }
     }
 
@@ -5837,7 +5782,7 @@ impl Sessions {
 
     fn written_event(book: &Book, at: usize) -> Written {
         let event = &book.events()[at];
-        let summary = event.facts();
+        let summary = event.facts(event.result.trim(), false);
         Written {
             title: event.label(book.shape().days()[at]),
             detail: if summary.is_empty() {
@@ -5868,7 +5813,7 @@ impl Sessions {
     ) {
         let now = WrittenRead {
             notes: self.notes.revision(),
-            event: book.revision(),
+            events: (book.shape_revision(), book.words_edited().len()),
             draft: self
                 .selected
                 .zip(self.draft.as_ref().map(|draft| draft.body.revision())),
@@ -5880,16 +5825,17 @@ impl Sessions {
         }
         if let Some(previous) = previous
             && previous.notes == now.notes
-            && let Some(edits) = book.word_edits_since(previous.event)
+            && previous.events.0 == now.events.0
         {
             if now.draft != previous.draft {
                 changed.extend(previous.draft.map(|(id, _)| id));
                 changed.extend(now.draft.map(|(id, _)| id));
             }
-            let mut updates: Vec<_> = edits
-                .into_iter()
-                .map(|edit| Self::written_event(book, edit.at))
-                .collect();
+            let mut edits = book.words_edited()[previous.events.1..].to_vec();
+            edits.sort_unstable();
+            edits.dedup();
+            let edits = edits.into_iter();
+            let mut updates: Vec<_> = edits.map(|at| Self::written_event(book, at)).collect();
             for id in changed {
                 let Some(&at) = self.note_places().get(&id) else {
                     continue;
@@ -6042,7 +5988,6 @@ impl Sessions {
         plan: &Plan<'_>,
         note: &Note,
     ) -> Messages<'f, SessionAct> {
-        self.expire_move(book);
         self.end_carry_results();
         let shown = self.notice_session().is_none() || self.notice_session() == self.selected;
         let mut messages = Messages::new();
@@ -6117,7 +6062,7 @@ impl Sessions {
                 }
             }
         }
-        self.kept_lines(frame, book, &mut messages);
+        self.kept_lines(frame, &mut messages);
         let today = self.today();
         if self.consent == Consent::Closed
             && self.gv_list_playing() == self.selected
@@ -6146,15 +6091,6 @@ impl Sessions {
         }
         self.carry_in_messages(frame, &mut messages);
         messages
-    }
-
-    /// Recordings shows the book's result only for the original session and active tool.
-    fn marker_result<'a>(
-        &self,
-        book: &'a Book,
-    ) -> Option<design::results::Shown<'a, timeline::EventAct>> {
-        book.act_view(self.marker_add.as_ref()?)
-            .filter(|shown| shown.value().event().own_session() == self.selected)
     }
 
     fn separation_lock(&self) -> (FileUndoLock, Arc<FileUndoLock>) {
@@ -6188,12 +6124,7 @@ impl Sessions {
 
     /// The page's kept results with their Undo, each from its own store, in the footer of the
     /// session it belongs to: a separate session, the open run moved here, a marker's event.
-    fn kept_lines<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        book: &Book,
-        messages: &mut Messages<'f, SessionAct>,
-    ) {
+    fn kept_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
         let page = self.page();
         // A copy that claims this session arrives from the folder, so it sits in the bottom
         // banner; its result is here.
@@ -6214,22 +6145,6 @@ impl Sessions {
                         [&open, parked.as_ref()],
                     ))
                     .into()
-            }));
-        }
-        if let Some(moved) = self
-            .moves
-            .get(&page)
-            .filter(|moved| Some(moved.session) == self.selected)
-            && let Some(shown) = book.act_view(&moved.ticket)
-        {
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(crate::sentence!(
-                    "{} moved to Session {}.",
-                    moved.name,
-                    moved.number
-                ))
-                .undo(UndoStep::of(Verb::Move, moved.name.clone()).pressed_as(SessionAct::UndoMove))
-                .into()
             }));
         }
         // A deleted session's result, in the footer of the session the page shows after it.
@@ -6254,42 +6169,12 @@ impl Sessions {
                 .into()
             }));
         }
-        // Round 27 FI3, FN2: a marker's Add result, in its own session's footer while its event
-        // stands. The marker row keeps `✓ On the Timeline`.
-        if let Some(shown) = self.marker_result(book) {
-            let session = Self::session_name(&self.notes, self.selected);
-            messages.kept(shown.outcome(frame, |added| {
-                let words = timeline::page::added_message(added.label(), session.as_deref(), None);
-                Said::new(timeline::page::as_sentence(&words))
-                    .undo(
-                        UndoStep::of(Verb::Add, added.label().to_owned())
-                            .pressed_as(SessionAct::UndoMarker),
-                    )
-                    .into()
-            }));
-        }
     }
 
     /// A press on one of `kept_lines`: the store acts on the entry the ticket names. Gives back
     /// any other press.
-    fn kept_press(
-        &mut self,
-        press: Press<SessionAct>,
-        book: &mut Book,
-    ) -> Option<Press<SessionAct>> {
+    fn kept_press(&mut self, press: Press<SessionAct>) -> Option<Press<SessionAct>> {
         match press.id {
-            SessionAct::UndoMove => {
-                self.expire_move(book);
-                let page = self.page();
-                if let Some(ticket) = press.ticket
-                    && let Some(moved) = self.moves.get(&page)
-                    && moved.ticket == ticket
-                    && Some(moved.session) == self.selected
-                    && book.undo(&ticket).is_some()
-                {
-                    self.moves.remove(&page);
-                }
-            }
             SessionAct::UndoIdentity => {
                 if let Some(ticket) = press.ticket {
                     let (open, parked) = self.separation_lock();
@@ -6309,15 +6194,6 @@ impl Sessions {
                         }
                         Err(ByTicket::Gone) => {}
                     }
-                }
-            }
-            SessionAct::UndoMarker => {
-                if let Some(ticket) = press.ticket
-                    && self.marker_add.as_ref() == Some(&ticket)
-                    && self.marker_result(book).is_some()
-                    && book.undo(&ticket).is_some()
-                {
-                    self.marker_add = None;
                 }
             }
             SessionAct::ShowDeletedFiles(revision) => {
@@ -6358,7 +6234,7 @@ impl Sessions {
     /// What a press in the session page's footer does. A kept result's Undo acts on the entry
     /// its ticket names; an entry replaced or ended since is gone, and nothing happens.
     pub fn gv_session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
-        let Some(press) = self.kept_press(press, book) else {
+        let Some(press) = self.kept_press(press) else {
             return;
         };
         match press.id {
@@ -6374,9 +6250,7 @@ impl Sessions {
                 }
             }
             // The kept results' presses (`kept_press`).
-            SessionAct::UndoMove
-            | SessionAct::UndoIdentity
-            | SessionAct::UndoMarker
+            SessionAct::UndoIdentity
             | SessionAct::ShowDeletedFiles(_)
             | SessionAct::ShowSaved
             | SessionAct::DismissSaved
@@ -7161,7 +7035,7 @@ impl Sessions {
 
     pub fn clear_notice(&mut self) {
         // Leaving Recordings closes its view of the result. The Timeline still owns it.
-        self.marker_add = None;
+        self.event_act = None;
     }
 }
 
@@ -8181,7 +8055,7 @@ mod tests {
         ));
         let frame = PaneFrame::new();
         let mut messages = Messages::new();
-        sessions.kept_lines(&frame, &Book::default(), &mut messages);
+        sessions.kept_lines(&frame, &mut messages);
         let lines = messages.into_plain();
         assert_eq!(
             lines
@@ -8194,13 +8068,10 @@ mod tests {
         let stale = lines[1].press_undo().unwrap().ticket.unwrap();
         let first_saved = fs::read(&first).unwrap();
         sessions.folder = Some(elsewhere.path().into());
-        let _ = sessions.kept_press(
-            Press {
-                id: SessionAct::UndoIdentity,
-                ticket: Some(stale),
-            },
-            &mut Book::default(),
-        );
+        let _ = sessions.kept_press(Press {
+            id: SessionAct::UndoIdentity,
+            ticket: Some(stale),
+        });
         assert_eq!(
             fs::read(&first).unwrap(),
             first_saved,
@@ -8212,7 +8083,7 @@ mod tests {
         let reason = "Save or discard this draft to undo.";
         let lock_state = |sessions: &Sessions| {
             let mut messages = Messages::new();
-            sessions.kept_lines(&frame, &Book::default(), &mut messages);
+            sessions.kept_lines(&frame, &mut messages);
             let current = messages.into_plain();
             // Cancel also leaves its own Undo. Follow the two original tickets.
             let repair = |index: usize| {
@@ -8248,7 +8119,7 @@ mod tests {
             sessions.leave_form();
             let parked = lock_state(&sessions);
             sessions.end_notice();
-            let _ = sessions.kept_press(lines[0].press_undo().unwrap(), &mut Book::default());
+            let _ = sessions.kept_press(lines[0].press_undo().unwrap());
             assert!(
                 sessions
                     .notice()
@@ -8276,7 +8147,7 @@ mod tests {
         draft.body.own(|words| words.push_str("Unsaved work"));
         draft.edited();
         let unsaved = draft.body.as_str().to_owned();
-        let _ = sessions.kept_press(lines[0].press_undo().unwrap(), &mut Book::default());
+        let _ = sessions.kept_press(lines[0].press_undo().unwrap());
         assert!(
             sessions
                 .notice()
@@ -8291,13 +8162,10 @@ mod tests {
             lock_state(&sessions) == blocked,
             "Only the open session waits for its draft through another path"
         );
-        let _ = sessions.kept_press(
-            Press {
-                id: SessionAct::UndoIdentity,
-                ticket: Some(ticket),
-            },
-            &mut Book::default(),
-        );
+        let _ = sessions.kept_press(Press {
+            id: SessionAct::UndoIdentity,
+            ticket: Some(ticket),
+        });
         assert_eq!(
             fs::read_to_string(first).unwrap(),
             before,
@@ -10207,7 +10075,7 @@ mod tests {
         let press = |page: &Sessions, book: &Book| {
             let frame = PaneFrame::new();
             let mut messages = Messages::new();
-            page.kept_lines(&frame, book, &mut messages);
+            page.kept_lines(&frame, &mut messages);
             messages
                 .into_plain()
                 .iter()
@@ -10220,7 +10088,7 @@ mod tests {
                 .expect("the footer offers Undo move Bridge Ambush")
         };
         let undo = press(&page, &book);
-        let _ = page.kept_press(undo, &mut book);
+        let _ = page.kept_press(undo);
         assert_eq!(book.events(), before);
         assert_eq!(book.run_session(run), Some(old));
         assert!(page.moves.is_empty());
@@ -10259,7 +10127,7 @@ mod tests {
         let changed = saved.replace("Market", "Old town");
         assert_ne!(changed, saved);
         fs::write(&file, &changed).unwrap();
-        let _ = page.kept_press(previous, &mut book);
+        let _ = page.kept_press(previous);
         let moved = &page.moves[&page.page()];
         assert!(book.act_view(&moved.ticket).unwrap().refusal().is_some());
         assert_eq!(book.events()[0].own_session(), Some(new));
@@ -10270,7 +10138,7 @@ mod tests {
         fs::write(&file, saved).unwrap();
         book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
         let retry = press(&page, &book);
-        let _ = page.kept_press(retry, &mut book);
+        let _ = page.kept_press(retry);
         assert!(page.moves.is_empty());
         assert_eq!(book.run_session(run), Some(old));
         book.save();

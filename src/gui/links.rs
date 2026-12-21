@@ -369,7 +369,9 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
         world_directory: false,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
-        serial: events.as_ref().map_or(0, |events| events.serial()),
+        serial: events
+            .as_ref()
+            .map_or(0, |events| Arc::as_ptr(events) as u64),
         events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
         root: cx.weak_entity(),
     }

@@ -17,18 +17,11 @@ use crate::{
         ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
         change_line, each_linked_name, insert_in_plan, plain_links, ticked,
     },
-    timeline::{
-        self, Book, checks,
-        page::{PlanNames, added_message, file_act, file_messages},
-    },
+    timeline::{self, Book, checks, page::PlanNames},
 };
 use splat::content::links::same_name;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
-
-/// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
-/// ruling and the fights in its session) and the saved-run facts' (which of them keep their HP).
-pub(super) type AddedInputs = (design::memo::Revision, design::memo::Revision);
 
 /// A plan notice that the DM must check: a deleted run that kept a problem, a rewards fault.
 enum PlanFault {
@@ -61,14 +54,8 @@ pub enum FooterAct {
     UndoGroupDiscard,
     UndoNoteChange,
     UndoDeletedRun,
-    /// `Undo add`: the press's ticket names the result (`Sessions::added`).
-    UndoAdd,
-    UndoRemove,
-    OpenMention(Uuid),
-    UndoRuling,
     Rewards(RewardsAct),
     UndoPlanLine,
-    File(timeline::page::FileAct),
     /// `Undo move` of a moved row (`Sessions::undo_plan_move`).
     UndoMove,
 }
@@ -301,15 +288,6 @@ impl KeptFight {
             .ok()
             .map(|(path, _)| path.clone())
     }
-}
-
-/// The removal action a deletion of this run follows: the book's live removal, when its event
-/// is that same run's. A deletion in another fight or session replaces no removal.
-fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
-    let run = deleted_run?;
-    book.removals()
-        .find(|gone| gone.event().run == Some(run))
-        .and_then(|gone| Some(gone.removal()?.action))
 }
 
 /// A scene of the plan: a task line that links no fight and no group.
@@ -1551,7 +1529,7 @@ fn road_plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> Strin
         .events()
         .iter()
         .find(|event| event.id == journey)
-        .and_then(|event| event.checks.iter().find(|check| chosen.on(check)))
+        .and_then(|event| event.checks.iter().find(|check| **check == chosen.check))
         .and_then(|check| checks::RoadMark::new(journey, check));
     match mark {
         Some(mark) => format!("- [[{}]] {}", chosen.name, mark.comment()),
@@ -2856,17 +2834,18 @@ impl Sessions {
     /// holds it must agree. `None` for a fight with no mark (an ordinary fight, no notice).
     pub fn road_at_begin(
         &self,
-        book: &Book,
+        book: &mut Book,
         session: Option<Uuid>,
         fight: &RoadFight,
-    ) -> Option<Result<(checks::RoadMark, timeline::Within), checks::OffRoad>> {
-        let disk = book.on_disk();
-        // With `Timeline.md` not read, the plan line is the one the Timeline in memory gives.
-        let mark = self.road_mark(session, fight, disk.as_deref().unwrap_or(book.events()))?;
-        let placed = disk.ok_or(checks::OffRoad::NotRead).and_then(|disk| {
-            mark.place(&disk, session)?;
-            mark.place(book.events(), session)
-        });
+    ) -> Option<Result<(checks::RoadMark, timeline::Within), &'static str>> {
+        let read = book.read_if_changed() && book.unreadable().is_none();
+        let mark = self.road_mark(session, fight, book.events())?;
+        if !read {
+            return Some(Err(
+                "Splat cannot read its travel check now, so this fight follows the last event.",
+            ));
+        }
+        let placed = mark.place(book.events(), session);
         Some(placed.map(|within| (mark, within)))
     }
 
@@ -2880,7 +2859,7 @@ impl Sessions {
         run: Uuid,
         fight: &RoadFight,
         mark: &checks::RoadMark,
-    ) -> Option<checks::OffRoad> {
+    ) -> Option<&'static str> {
         book.save();
         let others: Vec<_> = book
             .events()
@@ -2890,7 +2869,7 @@ impl Sessions {
             .collect();
         let why = match self.road_mark(session, fight, &others) {
             Some(read) if read == *mark => mark.place(book.events(), session).err(),
-            _ => Some(checks::OffRoad::Changed),
+            _ => Some(checks::ROAD_CHANGED),
         };
         if why.is_some() {
             book.leave_journey(run);
@@ -3594,7 +3573,7 @@ impl Sessions {
         act: checks::Act,
         plan: &Plan<'_>,
     ) {
-        self.travel.block.clear_problem();
+        self.travel.block.problem = None;
         if act == checks::Act::Start {
             // The row opens on its checks, with focus where the length goes.
             self.open_event = Some(id.to_owned());
@@ -3733,9 +3712,11 @@ impl Sessions {
         }
     }
 
-    /// Keep an automatic name as a display fallback, so it follows Kind.
-    pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book) {
-        book.record_added(id);
+    pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book, runs: &SavedRuns) {
+        let at = book.position(id);
+        let session = at.and_then(|at| book.events()[at].own_session());
+        let to = Self::session_name(&self.notes, session);
+        book.record_added(id, to.as_deref(), runs);
         self.open_event = None;
     }
 
@@ -3766,22 +3747,15 @@ impl Sessions {
                         self.undo_deleted_run(ticket);
                     }
                 }
-                FooterAct::UndoAdd | FooterAct::UndoRemove | FooterAct::UndoRuling => {
-                    if let Some(ticket) = press.ticket {
-                        book.undo(&ticket);
-                    }
-                }
-                FooterAct::OpenMention(id) => self.open(id),
                 FooterAct::Rewards(act) => rewards = Some((act, press.ticket)),
                 FooterAct::UndoPlanLine => {
                     if let Some(ticket) = press.ticket {
                         self.undo_plan_line(ticket);
                     }
                 }
-                FooterAct::File(act) => file_act(book, act, press.ticket),
                 FooterAct::UndoMove => {
                     if let Some(ticket) = press.ticket {
-                        self.undo_plan_move(book, ticket);
+                        self.undo_plan_move(ticket);
                     }
                 }
             },
@@ -3908,18 +3882,16 @@ impl Sessions {
 
     /// A planned event's `Remove` (both UIs).
     pub(super) fn remove_plan_event(&mut self, id: &str, book: &mut Book) {
-        book.remove_linked(id, self.mentioning(id).to_vec(), false);
+        let notes = self.mentioning(id).iter();
+        let notes: Vec<_> = notes.map(|(_, label)| label.clone()).collect();
+        book.remove(id, &notes);
         self.open_event = None;
     }
 
     /// A saved run's `Delete the saved run` (both UIs).
-    pub(super) fn delete_plan_run(
-        &mut self,
-        saved: &crate::encounter_run::SavedRunInfo,
-        book: &Book,
-    ) {
+    pub(super) fn delete_plan_run(&mut self, saved: &crate::encounter_run::SavedRunInfo) {
         match crate::encounter_run::DeletedRun::delete(saved) {
-            Ok(deleted) => self.record_deleted_run(book, deleted, saved.id),
+            Ok(deleted) => self.record_deleted_run(deleted),
             Err(error) => self.rename_problem = Some(error),
         }
     }
@@ -3980,14 +3952,14 @@ impl Sessions {
         if let Some(problem) = &self.rename_problem {
             messages.outcome(Outcome::Refused(as_sentence(problem)));
         }
-        file_messages(frame, &mut messages, book, |act| {
-            pressed(FooterAct::File(act))
+        self.deleted_run.visible(frame, |shown| {
+            messages
+                .kept(shown.outcome(frame, |run| run.outcome(pressed(FooterAct::UndoDeletedRun))));
         });
-        self.plan_messages(frame, &mut messages, book, session, plan);
         if let Some(fault) = &self.scenes.fault {
             messages.outcome(FaultMessage::new(&fault.what));
         }
-        self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
+        self.moved_lines(frame, &mut messages, pressed(FooterAct::UndoMove));
         self.note_change_message(frame, &mut messages);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
@@ -4225,24 +4197,10 @@ impl Sessions {
         }
     }
 
-    fn record_deleted_run(
-        &mut self,
-        book: &Book,
-        deleted: crate::encounter_run::DeletedRun,
-        run: Option<Uuid>,
-    ) {
+    fn record_deleted_run(&mut self, deleted: crate::encounter_run::DeletedRun) {
         self.deletion_folder = Some(self.page());
-        self.deleted_run
-            .record(deleted, removal_replaced_by(book, run));
+        self.deleted_run.record(deleted);
         self.wants_runs_refresh = true;
-    }
-
-    #[cfg(test)]
-    fn removal_superseded(&self, book: &Book) -> bool {
-        book.removals()
-            .next()
-            .and_then(|gone| gone.removal())
-            .is_some_and(|gone| self.deleted_run.replaces(gone.action))
     }
 
     fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
@@ -4250,99 +4208,6 @@ impl Sessions {
             Ok(()) => self.wants_runs_refresh = true,
             Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
             Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    /// What can be undone in the plan: the event just added or just removed, a deleted run, and
-    /// a rest's ruling. Round 28 (rows 29, 77, 78a, 131): each is in the footer, never in a
-    /// row, and a ruling's result stays while its Undo is live, open or closed.
-    fn plan_messages<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
-    ) {
-        self.deleted_run.visible(frame, |shown| {
-            messages
-                .kept(shown.outcome(frame, |run| run.outcome(pressed(FooterAct::UndoDeletedRun))));
-        });
-        // The newest Add result of an event of this session (the book ends one at the next act
-        // on its event, or when the file changes it): its kept line, made again only when the
-        // store, the book or the saved-run facts changed.
-        let added = book.added_in(session);
-        let inputs = (book.revision(), plan.saved_runs_revision);
-        let notes = &self.notes;
-        let view = &mut self.added_view;
-        let projection = added.as_ref().map(|key| {
-            view.refresh(&book.results.acts, key, inputs, |shown| {
-                let just = shown.value();
-                // The session it is in, named only when the line is made.
-                let to = Self::session_name(notes, session);
-                let restores = just.event().restores.then(|| {
-                    timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs)
-                });
-                let words = as_sentence(&added_message(just.label(), to.as_deref(), restores));
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(Verb::Add, just.label())
-                            .pressed_as(pressed(FooterAct::UndoAdd)),
-                    )
-                    .into()
-            })
-        });
-        if let Some((key, projection)) = added.as_ref().zip(projection)
-            && let Ok(Some(line)) = book.results.acts.present(frame, projection, key, inputs)
-        {
-            messages.kept(line);
-        }
-        let replaced = self.deleted_run.revision();
-        let deleted = &book.results.acts;
-        let rows = self.plan_removals.get(
-            deleted.revision(),
-            (book.file().0, session, replaced),
-            || {
-                deleted
-                    .positions(&book.file().0)
-                    .filter(|(_, shown)| {
-                        shown.value().event().is_in(session)
-                            && shown
-                                .value()
-                                .removal()
-                                .is_some_and(|gone| !self.deleted_run.replaces(gone.action))
-                    })
-                    .map(|(position, _)| position)
-                    .collect()
-            },
-        );
-        for shown in deleted.visible(frame, &rows) {
-            messages.kept(timeline::page::removal_line(
-                frame,
-                shown,
-                pressed(FooterAct::UndoRemove),
-                |id| pressed(FooterAct::OpenMention(id)),
-            ));
-        }
-        let acts = &book.results.acts;
-        let rows = self
-            .plan_rulings
-            .get(acts.revision(), (book.file().0, session), || {
-                acts.positions(&book.file().0)
-                    .filter(|(_, shown)| {
-                        shown.value().is_ruling() && shown.value().event().is_in(session)
-                    })
-                    .map(|(position, _)| position)
-                    .collect()
-            });
-        for shown in acts.visible(frame, &rows) {
-            timeline::page::ruling_line(
-                frame,
-                messages,
-                book,
-                shown.value().id(),
-                pressed(FooterAct::UndoRuling),
-            );
         }
     }
 

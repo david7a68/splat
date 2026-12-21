@@ -589,8 +589,8 @@ impl Splat {
         let session = self.sessions.current();
         let fight = self.road_fight();
         self.sessions
-            .road_at_begin(&self.timeline, session, &fight)?
-            .inspect_err(|why| self.tell_run(why.words()))
+            .road_at_begin(&mut self.timeline, session, &fight)?
+            .inspect_err(|why| self.tell_run(why))
             .ok()
     }
 
@@ -603,7 +603,7 @@ impl Splat {
             self.sessions
                 .confirm_road(&mut self.timeline, session, fact.id, &fight, mark)
         {
-            self.tell_run(why.words());
+            self.tell_run(why);
         }
     }
 
@@ -622,9 +622,7 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
-        // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
-        // that changed nothing the carry reads (`CarryInput`: not a fight's notes, nor any
-        // event's place) reads nothing again (`Book::word_edits_since`).
+        // key holds the Timeline's revision, so an unchanged frame walks no event.
         let key = (
             session,
             self.timeline.revision(),
@@ -632,17 +630,6 @@ impl Splat {
             self.encounters.saved_runs_revision(),
             directory.is_some(),
         );
-        let only_words = self.carry_key.as_ref().is_some_and(|kept| {
-            (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
-                && self
-                    .timeline
-                    .word_edits_since(kept.1)
-                    .is_some_and(|edits| edits.iter().all(|edit| !edit.carry))
-        });
-        if only_words {
-            self.carry_key = Some(key);
-            return;
-        }
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
@@ -652,11 +639,6 @@ impl Splat {
             .is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
-        if session.is_some() {
-            // One walk of the events (`party_state`), counted: a test sees that a word edit
-            // reads nothing again.
-            timeline::walked(self.timeline.events().len());
-        }
         let state = timeline::party_state(self.timeline.events(), session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
@@ -1028,12 +1010,14 @@ impl Splat {
             let event = self
                 .timeline
                 .add(timeline::Kind::Event, self.trackers.played);
-            if let Some(added) = self.timeline.event_mut(&event) {
-                added.title = title.clone();
+            self.timeline.edit_event(&event, |added| {
+                added.title.clone_from(&title);
                 added.notes = notes;
-            }
+            });
+            let to = self.sessions.added_to_name(self.trackers.played);
+            let runs = self.encounters.saved_runs();
             // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
-            if let Some(ticket) = self.timeline.record_added(&event) {
+            if let Some(ticket) = self.timeline.record_added(&event, to.as_deref(), &runs) {
                 self.trackers.additions.insert(
                     key,
                     trackers::Added {
@@ -1051,20 +1035,8 @@ impl Splat {
             && let Some(added) = self.trackers.added_for(&entry)
             && added.event == event
         {
-            self.timeline.undo(&added.ticket);
+            self.timeline.undo(added.ticket);
         }
-        if self.trackers.additions.is_empty() {
-            return;
-        }
-        let version = (
-            self.timeline.acts_revision(),
-            self.timeline.changes(),
-            self.timeline.not_saved(),
-        );
-        if self.trackers.additions_seen == Some(version) {
-            return;
-        }
-        self.trackers.additions_seen = Some(version);
         // Older direct sets can still show their own addition. The Timeline's
         // index visits each event once even when several lines have an Undo add.
         let Some(campaign) = self.trackers.campaign_root() else {
@@ -1074,14 +1046,10 @@ impl Splat {
             if *root != campaign {
                 return true;
             }
-            let Some(shown) = self
-                .timeline
-                .event_act(&added.event)
-                .filter(|act| act.value().is_added())
-            else {
+            let Some(act) = self.timeline.act(added.ticket) else {
                 return false;
             };
-            added.refused = shown.refusal().cloned();
+            added.refused.clone_from(&act.refused);
             added.not_saved = self.timeline.event_not_saved(&added.event);
             true
         });
@@ -1943,16 +1911,13 @@ impl Splat {
             .tick_sync(ctx, self.settings.login(), active.as_ref(), &mut self.party);
     }
 
-    /// What follows a change of page: a length typed on the page left is settled, notices end,
-    /// and the keyboard goes back to the open note. The page left, when the page changed: the
+    /// What follows a change of page: notices end, and the keyboard goes back to the open note. The page left, when the page changed: the
     /// window ends what its own state holds for it (the DM screen's tiles,
     /// `gui::pages::screen::tiles_hidden`).
     fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
             self.rail_preview = None;
-            // A length typed on the page the DM left is the journey's now, as at focus loss.
-            timeline::checks::settle_length(&mut self.timeline, None);
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();

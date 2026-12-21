@@ -1,3 +1,4 @@
+//! The pickers of a session and of an event.
 use crate::gui::{SplatRoot, kit};
 use crate::timeline::page::Session;
 use gpui::{Context, ElementId};
@@ -39,13 +40,8 @@ pub(super) fn session_words(root: &SplatRoot, id: Uuid) -> Option<String> {
 pub(super) fn place_after(id: String) -> impl kit::PickerSource<SplatRoot, Key = String> {
     kit::picker::Indexed::new(|root: &SplatRoot| {
         let page = &root.app.timeline_page;
-        Some((page.event_choices_of?, &page.event_choices))
+        Some((page.event_choices_key()?, &page.event_choices))
     })
     .excluding(id)
     .place_label("Event")
-}
-
-pub(super) fn event_words(root: &SplatRoot, id: &str) -> Option<String> {
-    let list = &root.app.timeline_page.event_choices;
-    list.get(&id.to_owned()).map(|row| row.words)
 }

@@ -1,14 +1,10 @@
+//! The sessions and the events that the pickers list.
 use super::{Book, Event, Kind};
 pub use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found};
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
 use std::path::Path;
 use uuid::Uuid;
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static LABELS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Session {
@@ -56,8 +52,6 @@ pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String>
 }
 
 pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> String {
-    #[cfg(any(test, feature = "test-support"))]
-    LABELS_MADE.with(|count| count.set(count.get() + 1));
     let mut label = event.label(day);
     if event.kind != Kind::Day && day > 0 {
         label.push_str(&format!(" · Day {day}"));
@@ -72,36 +66,4 @@ pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> S
         ));
     }
     label
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_sessions_of_one_label_show_their_paths() {
-        let (north, south) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let sessions = sessions([
-            (
-                north,
-                Path::new("North/Arrival.md"),
-                "Session 3 · Arrival".to_owned(),
-            ),
-            (
-                south,
-                Path::new("South/Arrival.md"),
-                "Session 3 · Arrival".to_owned(),
-            ),
-        ]);
-        assert_eq!(
-            [north, south].map(|id| sessions
-                .get(&Session::Named(id))
-                .and_then(|row| row.detail.clone())),
-            [
-                Some(ChoiceDetail::File("North/Arrival.md".to_owned())),
-                Some(ChoiceDetail::File("South/Arrival.md".to_owned()))
-            ],
-            "two sessions of one label show their folders"
-        );
-    }
 }

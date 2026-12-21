@@ -1,9 +1,9 @@
-use super::{Book, Check, DAY, Event, HOUR, Kind, clock_words, covers, read_duration};
+//! The encounter checks of a journey: its table, its rolls, and a fight that one of them gives.
+use super::{Book, Check, DAY, Event, HOUR, Kind, Within, clock_words, covers, read_duration};
 use crate::design;
-use crate::design::outcome::Sentence;
 use crate::roll_table::{Per, Table};
 use splat::execution::dice::Random;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const MOST_CHECKS: usize = 31;
 pub const MOST_OFFERS: usize = 3;
@@ -12,67 +12,26 @@ pub const MOST_OFFERS: usize = 3;
 pub enum Act {
     Start,
     Choose(Option<String>),
-    Roll(OnTable, Roll),
-    Clear(String, String),
+    /// Roll these checks. A typed number stands for its roll.
+    Roll(Vec<(u64, Option<i64>)>),
+    Clear(Check),
     Plan(Planned),
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct OnTable {
-    journey: String,
-    table: Option<String>,
-}
-
-impl OnTable {
-    pub fn of(event: &Event) -> Self {
-        Self {
-            journey: event.id.clone(),
-            table: event.checks_table.clone(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Roll {
-    One(u64, Option<i64>),
-    All(Batch),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Batch {
-    waiting: Vec<u64>,
-    empty: Vec<u64>,
-}
-
-impl Roll {
-    pub fn offsets(&self) -> &[u64] {
-        match self {
-            Self::One(at, _) => std::slice::from_ref(at),
-            Self::All(batch) => &batch.empty,
-        }
-    }
-}
-
+/// Put the encounter `name` from the result `check` in the plan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub name: String,
-    pub check: (String, String),
+    pub check: Check,
 }
 
 impl Planned {
     pub fn words(&self) -> String {
-        plan_line_words(&self.name)
-    }
-
-    pub fn on(&self, check: &Check) -> bool {
-        self.check.0 == check.label && self.check.1 == check.words
+        format!("“{}” is in the plan.", self.name)
     }
 }
 
-fn plan_line_words(name: &str) -> String {
-    format!("“{name}” is in the plan.")
-}
-
+/// A plan line's note of the check that gave its fight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoadMark {
     journey: String,
@@ -80,34 +39,15 @@ pub struct RoadMark {
     sum: String,
 }
 
+pub const ROAD_CHANGED: &str = "Its travel check changed, so this fight follows the last event.";
 const ROAD_MARK: &str = "<!-- splat:check ";
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum OffRoad {
-    Changed,
-    OtherSession,
-    NotRead,
-}
-
-impl OffRoad {
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Changed => "Its travel check changed, so this fight follows the last event.",
-            Self::OtherSession => {
-                "Its journey is in an earlier session, so this fight follows the last event."
-            }
-            Self::NotRead => {
-                "Splat cannot read its travel check now, so this fight follows the last event."
-            }
-        }
-    }
-}
 
 pub struct MarkedLine {
     pub words: String,
     pub mark: Option<RoadMark>,
 }
 
+/// A plan line without its mark, and the mark.
 pub fn marked(line: &str) -> MarkedLine {
     let whole = line
         .split_once(ROAD_MARK)
@@ -118,16 +58,15 @@ pub fn marked(line: &str) -> MarkedLine {
             mark: None,
         };
     };
-    let term = |key: &str| {
-        inner
-            .split_whitespace()
-            .find_map(|term| term.strip_prefix(key)?.strip_prefix('='))
+    let read = |key: &str| {
+        let mut terms = inner.split_whitespace();
+        terms.find_map(|term| term.strip_prefix(key)?.strip_prefix('='))
     };
     let mark = (|| {
         Some(RoadMark {
-            journey: term("journey")?.to_owned(),
-            at: u64::from(term("at")?.parse::<u32>().ok()?),
-            sum: term("sum")?.to_owned(),
+            journey: read("journey")?.to_owned(),
+            at: u64::from(read("at")?.parse::<u32>().ok()?),
+            sum: read("sum")?.to_owned(),
         })
     })();
     MarkedLine {
@@ -158,28 +97,27 @@ impl RoadMark {
         )
     }
 
+    /// The fight's place inside its journey, or why it follows the last event.
     pub fn place(
         &self,
         events: &[Event],
         session: Option<uuid::Uuid>,
-    ) -> Result<super::Within, OffRoad> {
-        let journey = events
-            .iter()
-            .find(|event| event.id == self.journey && event.kind == Kind::Travel)
-            .ok_or(OffRoad::Changed)?;
+    ) -> Result<Within, &'static str> {
+        let of_mark = |event: &&Event| event.id == self.journey && event.kind == Kind::Travel;
+        let journey = events.iter().find(of_mark).ok_or(ROAD_CHANGED)?;
         if !journey.is_in(session) {
-            return Err(OffRoad::OtherSession);
+            return Err(
+                "Its journey is in an earlier session, so this fight follows the last event.",
+            );
         }
-        let same = journey
-            .checks
-            .iter()
-            .any(|check| check.at == Some(self.at) && words_sum(&check.words) == self.sum);
-        (covers(journey, self.at) && same)
-            .then(|| super::Within {
-                journey: self.journey.clone(),
-                at: self.at,
-            })
-            .ok_or(OffRoad::Changed)
+        let same = |check: &Check| check.at == Some(self.at) && words_sum(&check.words) == self.sum;
+        if !covers(journey, self.at) || !journey.checks.iter().any(same) {
+            return Err(ROAD_CHANGED);
+        }
+        Ok(Within {
+            journey: self.journey.clone(),
+            at: self.at,
+        })
     }
 
     pub fn day_words(
@@ -212,34 +150,28 @@ pub fn offered(event: &Event, tables: &[Table]) -> bool {
     event.kind == Kind::Travel && !shown(event) && !tables.is_empty()
 }
 
-pub fn first_table(events: &[Event], id: &str, tables: &[Table]) -> String {
+/// The table for new checks: the only one, else the one that the last journey used.
+fn first_table(events: &[Event], id: &str, tables: &[Table]) -> String {
     if let [table] = tables {
         return table.key.clone();
     }
-    events
-        .iter()
-        .rev()
+    let journeys = events.iter().rev();
+    let last = journeys
         .filter(|event| event.id != id && event.kind == Kind::Travel)
-        .find_map(|event| event.checks_table.as_ref().filter(|key| !key.is_empty()))
-        .filter(|key| tables.iter().any(|table| table.key == **key))
-        .cloned()
-        .unwrap_or_default()
+        .find_map(|event| event.checks_table.as_ref().filter(|key| !key.is_empty()));
+    let known = |key: &&String| tables.iter().any(|table| table.key == **key);
+    last.filter(known).cloned().unwrap_or_default()
 }
 
-pub fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
-    let key = event
-        .checks_table
-        .as_deref()
-        .filter(|key| !key.is_empty())?;
+fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
+    let key = event.checks_table.as_deref();
+    let key = key.filter(|key| !key.is_empty())?;
     tables.iter().find(|table| table.key == key)
 }
 
-fn minutes(length: &str) -> Option<u64> {
-    read_duration(length.trim())
-}
-
+/// The hours of the checks of a journey, or their count when they are too many.
 pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
-    let Some(minutes) = minutes(length) else {
+    let Some(minutes) = read_duration(length.trim()) else {
         return Ok(vec![0]);
     };
     let count = minutes.div_ceil(HOUR).div_ceil(every);
@@ -249,7 +181,7 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
     Ok((0..count).map(|at| at * every).collect())
 }
 
-pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
+fn name(start: Option<u64>, at: u64, per: &Per) -> String {
     let minute = start.unwrap_or(0) + at * HOUR;
     match per {
         Per::Day | Per::NotRead(_) => format!("Day {}", minute / DAY + 1),
@@ -257,37 +189,14 @@ pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
     }
 }
 
-const UNDO_CHECKS: design::outcome::UndoStep = design::outcome::UndoStep::words("Undo checks");
-
-pub struct Done {
-    words: Sentence,
-    undo: design::outcome::UndoStep,
+fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
+    let rolled = |at: &u64| event.checks.iter().any(|check| check.at == Some(*at));
+    let open = schedule.iter().copied().filter(|at| !rolled(at));
+    open.collect()
 }
 
-struct Checks {
-    table: Option<String>,
-    rolls: Vec<Check>,
-}
-
-pub fn result_line(
-    book: &Book,
-    id: &str,
-) -> Option<(design::outcome::plain::PlainLine<()>, String)> {
-    use design::outcome::{PaneFrame, Said};
-    let shown = book.checks_done(id)?;
-    let done = shown.value().checks()?;
-    let line = shown
-        .outcome(&PaneFrame::new(), |_| {
-            Said::new(done.words.clone())
-                .undo(done.undo.clone().pressed_as(()))
-                .into()
-        })
-        .into_plain();
-    Some((line, done.undo.short()))
-}
-
+/// Do an act on a journey's checks. Answers whether it changed anything.
 pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<bool, String> {
-    use design::outcome::{UndoStep, Verb};
     let index = book
         .position(id)
         .ok_or("This journey is gone from the Timeline.")?;
@@ -295,96 +204,63 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     if event.kind != Kind::Travel {
         return Err("This event is no longer a journey.".into());
     }
-    let mut next = Checks {
-        table: event.checks_table.clone(),
-        rolls: event.checks.clone(),
-    };
-    let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
-    let mut add = |table: &Table, at: u64, typed: Option<i64>| -> Result<(), String> {
-        let (value, row) = table.roll(typed)?.draw(&mut random)?;
-        let row = table.linked_words(value).map_or(row, str::to_owned);
-        let place = next
-            .rolls
-            .iter()
-            .position(|check| check.at.is_some_and(|other| other > at))
-            .unwrap_or(next.rolls.len());
-        next.rolls
-            .insert(place, Check::new(at, format!("{value} · {row}")));
-        Ok(())
-    };
-    let (words, undo) = match act {
+    let mut table = event.checks_table.clone();
+    let mut rolls = event.checks.clone();
+    let (words, label) = match act {
         Act::Start => {
             if !offered(event, tables) {
                 return Ok(false);
             }
-            next.table = Some(first_table(book.events(), id, tables));
-            (
-                crate::sentence!("Encounter checks added to this journey."),
-                UNDO_CHECKS,
-            )
+            table = Some(first_table(book.events(), id, tables));
+            ("Encounter checks added to this journey.", "checks".into())
         }
         Act::Choose(Some(key)) => {
-            next.table = Some(key.clone());
-            (
-                crate::sentence!("Changed the encounter table."),
-                UndoStep::of(Verb::Change, "table"),
-            )
+            table = Some(key.clone());
+            ("Changed the encounter table.", "change table".into())
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
         }
         Act::Choose(None) => {
-            next.table = None;
+            table = None;
             (
-                crate::sentence!("Removed encounter checks."),
-                UndoStep::of(Verb::Remove, "encounter checks"),
+                "Removed encounter checks.",
+                "remove encounter checks".into(),
             )
         }
-        Act::Roll(owner, roll) => {
+        Act::Roll(wanted) => {
             let table = chosen(event, tables).ok_or("Choose a table first.")?;
-            let schedule = offsets(&book.length.words(event), table.per.hours());
-            let open = waiting(event, schedule.as_deref().unwrap_or_default());
-            let current = match roll {
-                Roll::One(at, _) => open.contains(at),
-                Roll::All(batch) => batch.waiting == open,
-            };
-            if *owner != OnTable::of(event) || !current {
-                return Err("The travel checks changed. Check the journey and roll again.".into());
-            }
-            match roll {
-                Roll::One(at, typed) => add(table, *at, *typed)?,
-                Roll::All(batch) => {
-                    for at in &batch.empty {
-                        add(table, *at, None)?;
-                    }
+            let schedule = offsets(&event.duration, table.per.hours()).unwrap_or_default();
+            let open = waiting(event, &schedule);
+            let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
+            for (at, typed) in wanted {
+                if !open.contains(at) {
+                    return Err(
+                        "The travel checks changed. Check the journey and roll again.".into(),
+                    );
                 }
+                let (value, row) = table.roll(*typed)?.draw(&mut random)?;
+                let row = table.linked_words(value).map_or(row, str::to_owned);
+                let later = |check: &Check| check.at.is_some_and(|other| other > *at);
+                let place = rolls.iter().position(later).unwrap_or(rolls.len());
+                rolls.insert(place, Check::new(*at, format!("{value} · {row}")));
             }
-            let rolled = design::count(roll.offsets().len(), "travel check", "travel checks");
-            (
-                crate::sentence!("{} rolled.", rolled.clone()),
-                UndoStep::of(Verb::Roll, rolled),
-            )
+            let rolled = design::count(wanted.len(), "travel check", "travel checks");
+            ("Travel checks rolled.", format!("roll {rolled}"))
         }
-        Act::Clear(label, words) => {
-            let at = next
-                .rolls
-                .iter()
-                .position(|check| check.label == *label && check.words == *words)
-                .ok_or("That check changed on disk.")?;
-            next.rolls.remove(at);
-            (
-                crate::sentence!("Check cleared."),
-                UndoStep::of(Verb::Clear, label.clone()),
-            )
+        Act::Clear(check) => {
+            let at = rolls.iter().position(|roll| roll == check);
+            rolls.remove(at.ok_or("That check changed on disk.")?);
+            ("Check cleared.", format!("clear {}", check.label))
         }
         Act::Plan(_) => return Ok(false),
     };
-    if event.checks_table == next.table && event.checks == next.rolls {
+    if event.checks_table == table && event.checks == rolls {
         return Ok(false);
     }
-    book.act(index, super::Act::Checks(Done { words, undo }), |event| {
-        event.checks_table = next.table;
-        event.checks = next.rolls;
+    book.change(index, words, label, |event| {
+        event.checks_table = table;
+        event.checks = rolls;
     });
     book.save();
     Ok(true)
@@ -393,25 +269,25 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
 pub struct View<'a> {
     pub event: &'a Event,
     pub start: Option<u64>,
-    pub length: &'a str,
     pub tables: &'a [Table],
+    /// Whether the plan has an encounter; `None` for a name that is no encounter.
     pub planned: &'a dyn Fn(&str) -> Option<bool>,
-    pub reveal: Option<u64>,
 }
 
+/// The numbers typed for the checks of one journey, and why the last act did nothing.
 #[derive(Default)]
 pub struct State {
-    owner: OnTable,
+    journey: String,
     typed: BTreeMap<u64, String>,
-    select_error: Option<u64>,
-    problem: Option<(Option<u64>, String)>,
+    /// The check that the problem is about, if it is about one.
+    pub problem: Option<(Option<u64>, String)>,
 }
 
 impl State {
-    pub fn follow(&mut self, owner: OnTable) {
-        if self.owner != owner {
+    pub fn follow(&mut self, journey: &str) {
+        if self.journey != journey {
             *self = Self {
-                owner,
+                journey: journey.to_owned(),
                 ..Default::default()
             };
         }
@@ -419,164 +295,83 @@ impl State {
 
     pub fn failed(&mut self, act: &Act, error: String) {
         let at = match act {
-            Act::Roll(_, Roll::One(at, _)) => Some(*at),
+            Act::Roll(rolls) if rolls.len() == 1 => Some(rolls[0].0),
             _ => None,
         };
         self.problem = Some((at, error));
-    }
-
-    pub fn clear_problem(&mut self) {
-        self.problem = None;
     }
 
     pub fn typed(&self, at: u64) -> &str {
         self.typed.get(&at).map_or("", String::as_str)
     }
 
-    pub fn batch(&self, waiting: &[u64]) -> Option<Roll> {
-        if waiting.len() < 2 {
+    pub fn set_typed(&mut self, at: u64, words: &str) {
+        self.problem = None;
+        self.typed.insert(at, words.to_owned());
+    }
+
+    /// The roll of one check: its typed number, else the dice.
+    pub fn roll(&mut self, at: u64) -> Option<Act> {
+        let typed = self.typed.get(&at).map_or("", |typed| typed.trim());
+        let value = design::parse_signed(typed);
+        if value.is_none() && !typed.is_empty() {
+            self.problem = Some((Some(at), "Type a whole number.".into()));
             return None;
         }
-        let empty: Vec<_> = waiting
-            .iter()
-            .copied()
-            .filter(|&at| self.typed(at).trim().is_empty())
-            .collect();
-        (!empty.is_empty()).then(|| {
-            Roll::All(Batch {
-                waiting: waiting.to_vec(),
-                empty,
-            })
-        })
+        self.typed.remove(&at);
+        Some(Act::Roll(vec![(at, value)]))
     }
 
-    pub fn set_typed(&mut self, owner: &OnTable, at: u64, words: &str) {
-        if *owner != self.owner {
-            return;
-        }
-        if self.problem().is_some_and(|(line, _)| line == Some(at)) {
-            self.clear_problem();
-        }
-        words.clone_into(self.typed.entry(at).or_default());
-    }
-
-    pub fn enter(&mut self, owner: &OnTable, at: u64) -> Option<Act> {
-        if *owner != self.owner {
-            return None;
-        }
-        let typed = self.typed.entry(at).or_default();
-        match design::parse_signed(typed) {
-            Some(value) => Some(Act::Roll(owner.clone(), Roll::One(at, Some(value)))),
-            None if typed.trim().is_empty() => None,
-            None => {
-                self.problem = Some((Some(at), "Type a whole number.".into()));
-                None
-            }
-        }
-    }
-
-    pub fn submitted(&mut self, owner: &OnTable, at: u64) {
-        if *owner != self.owner {
-            return;
-        }
-        if self.problem().is_some_and(|(line, _)| line == Some(at)) {
-            self.select_error = Some(at);
-        } else {
-            self.typed.remove(&at);
-        }
-    }
-
-    pub fn select_error(&mut self, at: u64) -> bool {
-        self.select_error.take_if(|line| *line == at).is_some()
-    }
-
-    pub fn problem(&self) -> Option<(Option<u64>, &str)> {
-        self.problem
-            .as_ref()
-            .map(|(at, words)| (*at, words.as_str()))
+    /// The checks that have no result and no typed number.
+    pub fn empty(&self, waiting: &[u64]) -> Vec<(u64, Option<i64>)> {
+        let empty = |at: &&u64| self.typed(**at).trim().is_empty();
+        let empty = waiting.iter().filter(empty);
+        empty.map(|at| (*at, None)).collect()
     }
 }
 
+/// The checks of a journey as they show.
 pub struct Block<'a> {
     pub table: Option<&'a Table>,
     pub rows: Vec<(String, Option<&'a Check>, u64)>,
+    /// Results at hours that the journey no longer has.
     pub outside: Vec<(String, &'a Check)>,
     pub blocked: Option<&'static str>,
     pub too_many: Option<usize>,
     pub waiting: Vec<u64>,
 }
 
-fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
-    schedule
-        .iter()
-        .copied()
-        .filter(|at| !event.checks.iter().any(|check| check.at == Some(*at)))
-        .collect()
-}
-
 pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let table = chosen(view.event, view.tables);
     let per = table.map_or(Per::Day, |table| table.per.clone());
     let every = per.hours();
-    let length = minutes(view.length);
+    let length = read_duration(view.event.duration.trim());
     let blocked = match table {
         None => Some("Choose a table first."),
         Some(table) if table.problem.is_some() => Some("Cannot roll"),
         Some(_) => None,
     };
-    let named = |at: u64| {
-        if length.is_none() && at == 0 {
-            "This journey".to_owned()
-        } else {
-            name(view.start, at, &per)
-        }
+    let named = |at: u64| match length {
+        None if at == 0 => "This journey".to_owned(),
+        _ => name(view.start, at, &per),
     };
-    let schedule = offsets(view.length, every);
+    let schedule = offsets(&view.event.duration, every);
     let listed = schedule.as_deref().unwrap_or_default();
-    let placed = |check: &Check| {
-        check.at.is_some_and(|at| match &schedule {
-            Ok(listed) => listed.contains(&at),
-            Err(_) => super::check_fits(at, every, length),
-        })
+    let fits = |at: u64| match &schedule {
+        Ok(listed) => listed.contains(&at),
+        Err(_) => super::check_fits(at, every, length),
     };
-    let mut rows: Vec<(String, Option<&Check>, u64)> = Vec::new();
-    for at in listed {
-        let results: Vec<&Check> = view
-            .event
-            .checks
-            .iter()
-            .filter(|check| check.at == Some(*at))
-            .collect();
-        if results.is_empty() {
-            rows.push((named(*at), None, *at));
-        }
-        rows.extend(
-            results
-                .into_iter()
-                .map(|check| (named(*at), Some(check), *at)),
-        );
-    }
-    if schedule.is_err() {
-        let mut far: Vec<&Check> = view.event.checks.iter().filter(|c| placed(c)).collect();
-        far.sort_by_key(|check| check.at);
-        rows.extend(far.into_iter().map(|check| {
-            let at = check.at.unwrap_or_default();
-            (named(at), Some(check), at)
-        }));
-    }
-    let outside = view
-        .event
-        .checks
-        .iter()
-        .filter(|check| !placed(check))
-        .map(|check| {
-            let label = check
-                .at
-                .map_or_else(|| check.label.clone(), |at| name(view.start, at, &per));
-            (label, check)
-        })
-        .collect();
     let waiting = waiting(view.event, listed);
+    let mut rows: Vec<_> = waiting.iter().map(|&at| (named(at), None, at)).collect();
+    let mut outside = Vec::new();
+    for check in &view.event.checks {
+        match check.at {
+            Some(at) if fits(at) => rows.push((named(at), Some(check), at)),
+            Some(at) => outside.push((name(view.start, at, &per), check)),
+            None => outside.push((check.label.clone(), check)),
+        }
+    }
+    rows.sort_by_key(|(_, _, at)| *at);
     Block {
         table,
         rows,
@@ -587,134 +382,49 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     }
 }
 
+/// The name of each table, with its file or its key where two have one name.
 pub fn table_labels(tables: &[Table]) -> Vec<String> {
-    let mut names = std::collections::HashMap::new();
-    let mut files = std::collections::HashMap::new();
+    let mut names = HashMap::new();
+    let mut files = HashMap::new();
     for table in tables {
         *names.entry(table.name()).or_insert(0) += 1;
         *files.entry((table.name(), &table.path)).or_insert(0) += 1;
     }
-    tables
-        .iter()
-        .map(|table| {
-            let name = table.name();
-            if names[name] == 1 {
-                name.to_owned()
-            } else if files[&(name, &table.path)] == 1 {
-                format!("{name} · {}", table.path)
-            } else {
-                format!("{name} · {} · {}", table.path, table.key)
-            }
-        })
-        .collect()
-}
-
-pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
-    let table = chosen(view.event, view.tables);
-    let word = match (table, view.event.checks_table.as_deref()) {
-        (Some(table), _) => view
-            .tables
-            .iter()
-            .position(|entry| entry.key == table.key)
-            .map(|at| table_labels(view.tables).swap_remove(at))
-            .unwrap_or_else(|| table.name().to_owned()),
-        (None, None) if !shown(view.event) => "No checks".to_owned(),
-        (None, Some(key)) if !key.is_empty() => "Table not found".to_owned(),
-        _ => "Choose a table".to_owned(),
+    let label = |table: &Table| match table.name() {
+        name if names[name] == 1 => name.to_owned(),
+        name if files[&(name, &table.path)] == 1 => format!("{name} · {}", table.path),
+        name => format!("{name} · {} · {}", table.path, table.key),
     };
-    (
-        word,
-        table.map(|table| format!("{} {}", table.dice, table.per.words())),
-    )
+    tables.iter().map(label).collect()
 }
 
+/// The chosen table's label, and its dice.
+pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
+    if let Some(table) = chosen(view.event, view.tables) {
+        let at = view.tables.iter().position(|entry| entry.key == table.key);
+        let label = table_labels(view.tables).swap_remove(at.unwrap_or(0));
+        let dice = format!("{} {}", table.dice, table.per.words());
+        return (label, Some(dice));
+    }
+    let word = match view.event.checks_table.as_deref() {
+        None if !shown(view.event) => "No checks",
+        Some(key) if !key.is_empty() => "Table not found",
+        _ => "Choose a table",
+    };
+    (word.to_owned(), None)
+}
+
+/// The encounters that a result names, and whether the plan has each.
 pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
-    let mut names = crate::sessions::linked_names(&check.words);
-    names.retain(|name| (view.planned)(name).is_some());
-    names
-        .into_iter()
-        .take(MOST_OFFERS)
-        .map(|name| {
-            let planned = (view.planned)(&name) == Some(true);
-            (name, planned)
-        })
-        .collect()
+    let names = crate::sessions::linked_names(&check.words).into_iter();
+    let known = names.filter_map(|name| (view.planned)(&name).map(|planned| (name, planned)));
+    known.take(MOST_OFFERS).collect()
 }
 
 pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     let start = start?;
-    let end = start + minutes(length).filter(|minutes| *minutes > 0)?;
+    let end = start + read_duration(length.trim()).filter(|minutes| *minutes > 0)?;
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LengthDraft(Option<Typed>);
-
-#[derive(Clone, Debug, PartialEq)]
-struct Typed {
-    id: String,
-    words: String,
-    base: String,
-}
-
-impl LengthDraft {
-    pub fn pending(&self, id: &str) -> bool {
-        self.0.as_ref().is_some_and(|typed| typed.id == id)
-    }
-
-    pub fn words(&self, event: &Event) -> String {
-        match &self.0 {
-            Some(typed) if typed.id == event.id => typed.words.clone(),
-            _ => event.duration.clone(),
-        }
-    }
-
-    pub fn type_words(&mut self, event: &Event, words: &str) {
-        match &mut self.0 {
-            Some(typed) if typed.id == event.id => words.clone_into(&mut typed.words),
-            draft => {
-                *draft = Some(Typed {
-                    id: event.id.clone(),
-                    words: words.to_owned(),
-                    base: event.duration.clone(),
-                });
-            }
-        }
-    }
-}
-
-pub fn commit_length(book: &mut Book, id: &str) {
-    if !book.length.pending(id) {
-        return;
-    }
-    let typed = book.length.0.take().expect("a pending length");
-    let Some(at) = book.position(id) else {
-        return;
-    };
-    let event = &mut book.events[at];
-    if typed.words == event.duration {
-        return;
-    }
-    let outside = event.duration != typed.base;
-    event.duration = typed.words;
-    if outside {
-        book.edited_over_disk();
-    } else {
-        book.touch();
-    }
-}
-
-pub fn settle_length(book: &mut Book, open: Option<usize>) {
-    let held = open
-        .and_then(|at| book.events().get(at))
-        .filter(|event| shown(event))
-        .map(|event| event.id.as_str());
-    if let Some(typed) = &book.length.0
-        && Some(typed.id.as_str()) != held
-    {
-        let id = typed.id.clone();
-        commit_length(book, &id);
-    }
 }
 
 #[cfg(test)]

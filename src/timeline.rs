@@ -1,25 +1,26 @@
+//! The open campaign's Timeline: `Timeline.md` read, edited and saved, each act with its Undo.
 #[path = "timeline/checks.rs"]
 pub mod checks;
 
-use crate::design::{
-    icons,
-    memo::{Changed, Memo, Revised, Revision},
-    results::{
-        Cause, FailedAct, Fallback, File, Kind as ResultKind, Name, Part, Position, Recovery,
-        Refusal, Shown, Step, Thing, Ticket,
-        undo::{self, How, ItemAct, Items, Undone, Undos},
+use crate::{
+    design::{
+        ResultOrder,
+        acts::{self, Act, Acts},
+        count, icons,
+        memo::{Changed, Memo, Revised, Revision},
     },
+    encounter_run::{SavedRunInfo, Standing, state_words},
+    saved_runs::SavedRuns,
+    stamp::Stamp,
+    state_context::StateContext,
 };
-use crate::stamp::Stamp;
-use crate::state_context::StateContext;
-pub use crate::walks::walked;
 use formats::Story;
-use splat_campaign::pieces::Piece;
+use splat_campaign::file_batch::{self, Written};
 pub use splat_campaign::timeline::*;
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -37,344 +38,26 @@ pub struct SessionLink {
 pub fn fights_that_keep_hp(
     events: &[Event],
     session: Option<Uuid>,
-    saved_runs: &crate::saved_runs::SavedRuns,
+    saved_runs: &SavedRuns,
 ) -> Vec<String> {
-    events
-        .iter()
-        .filter(|event| {
-            event.kind == Kind::Encounter
-                && event.is_in(session)
-                && event.run.is_some_and(|id| saved_runs.keeps_hp(id))
-        })
-        .map(|event| event.title.clone())
-        .collect()
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct TimelineFile(pub PathBuf);
-
-crate::design::results::result_scope!(TimelineFile, 0: Path);
-
-pub struct Reloaded {
-    file: TimelineFile,
-    draft: Story,
-    events: Vec<Event>,
-}
-
-impl Reloaded {
-    pub fn count(&self) -> usize {
-        self.events.len()
-    }
-}
-
-impl undo::Act for Reloaded {
-    type Object = TimelineFile;
-    type World = Book;
-    fn object(&self) -> TimelineFile {
-        self.file.clone()
-    }
-    fn stands(&self, book: &Book) -> Result<(), Refusal> {
-        if book.path() != Some(self.file.0.as_path()) {
-            return Ok(());
-        }
-        let file = File::Timeline;
-        let refusal = Refusal::new(
-            FailedAct::NothingPutBack,
-            Cause::ChangedAfter(file),
-            Recovery::First(Step::Check(file)),
-        );
-        book.file_unchanged()
-            .unwrap_or(false)
-            .then_some(())
-            .ok_or(refusal)
-    }
-    fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
-        book.hold(self.draft.clone(), self.events.clone());
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OfEvent {
-    pub file: TimelineFile,
-    pub id: String,
-}
-
-crate::design::results::result_scope!(OfEvent, file.0: Path);
-
-pub struct EventAct {
-    owner: OfEvent,
-    item: ItemAct<Piece<Event>>,
-    label: String,
-    what: Act,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum EventText {
-    Title,
-    Place,
-    Duration,
-    Notes,
-}
-
-impl EventText {
-    fn value(self, event: &mut Event) -> &mut String {
-        match self {
-            Self::Title => &mut event.title,
-            Self::Place => &mut event.place,
-            Self::Duration => &mut event.duration,
-            Self::Notes => &mut event.notes,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum EventChoice {
-    Kind {
-        from: Kind,
-        to: Kind,
-    },
-    Session {
-        from: Option<Uuid>,
-        to: Option<Uuid>,
-    },
-}
-
-impl EventChoice {
-    fn apply(self, event: &mut Event) -> bool {
-        match self {
-            Self::Kind { from, to } if event.run.is_none() && from != to && event.kind == from => {
-                event.kind = to
-            }
-            Self::Session { from, to } if from != to && event.own_session() == from => {
-                event.set_own_session(to)
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    pub fn field(self) -> &'static str {
-        match self {
-            Self::Kind { .. } => "Kind",
-            Self::Session { .. } => "Session",
-        }
-    }
-}
-
-enum Act {
-    Choice(EventChoice),
-    Ruling,
-    Checks(checks::Done),
-    RunMoved,
-    Added,
-    Removed(Removal),
-    Placed,
-}
-
-#[derive(Clone)]
-pub struct Removal {
-    pub action: u64,
-    pub mentions: Vec<(Uuid, String)>,
-    pub reopen: bool,
-}
-
-impl EventAct {
-    pub fn id(&self) -> &str {
-        &self.owner.id
-    }
-
-    pub fn event(&self) -> &Event {
-        &self.item.after.item
-    }
-
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-
-    pub fn is_ruling(&self) -> bool {
-        matches!(self.what, Act::Ruling)
-    }
-
-    pub fn is_added(&self) -> bool {
-        matches!(self.what, Act::Added)
-    }
-
-    pub fn placed_up(&self) -> Option<bool> {
-        match self.item.how {
-            How::Place { from, to, .. } => Some(to < from),
-            _ => None,
-        }
-    }
-
-    pub fn removal(&self) -> Option<&Removal> {
-        match &self.what {
-            Act::Removed(removal) => Some(removal),
-            _ => None,
-        }
-    }
-
-    pub fn choice(&self) -> Option<EventChoice> {
-        match self.what {
-            Act::Choice(change) => Some(change),
-            _ => None,
-        }
-    }
-
-    pub fn checks(&self) -> Option<&checks::Done> {
-        match &self.what {
-            Act::Checks(done) => Some(done),
-            _ => None,
-        }
-    }
-
-    fn refusal(&self) -> Refusal {
-        let name = Name::new(&*self.label).unwrap_or(Name::fallback(Fallback::ThisEvent));
-        let file = || Name::new(FILE).expect("a file name");
-        let what = |name| Thing::new(ResultKind::Event, name);
-        let (failed, cause) = match self.what {
-            Act::Added => (
-                FailedAct::NotRemoved {
-                    what: what(name),
-                    from: file(),
-                },
-                Cause::PartChanged(Part::Event),
-            ),
-            Act::Placed => (
-                FailedAct::NotMovedBack {
-                    what: what(name),
-                    within: file(),
-                },
-                Cause::ChangedAfter(File::Timeline),
-            ),
-            Act::RunMoved => (
-                FailedAct::NotMovedBack {
-                    what: what(name),
-                    within: file(),
-                },
-                Cause::PartChanged(Part::Event),
-            ),
-            Act::Removed(_) => (FailedAct::NothingPutBack, Cause::PartChanged(Part::Event)),
-            Act::Choice(_) | Act::Ruling | Act::Checks(_) => (
-                FailedAct::NotUndone { act: name },
-                Cause::PartChanged(Part::Event),
-            ),
-        };
-        Refusal::new(failed, cause, Recovery::First(Step::Check(File::Timeline)))
-    }
-}
-
-impl undo::Act for EventAct {
-    type Object = OfEvent;
-    type World = Book;
-    fn object(&self) -> OfEvent {
-        self.owner.clone()
-    }
-    fn stands(&self, book: &Book) -> Result<(), Refusal> {
-        let other_file = self.owner.file.0.as_path() != book.path().unwrap_or(Path::new(""));
-        let run_free = || {
-            let run = self.event().run;
-            run.is_none_or(|run| !book.shape().runs.contains_key(&run))
-        };
-        let removed = matches!(self.what, Act::Removed(_));
-        let stands = self.item.stands(book) && (!removed || run_free());
-        (other_file || stands)
-            .then_some(())
-            .ok_or_else(|| self.refusal())
-    }
-    fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
-        self.item.put_back(book);
-        book.revision.advance();
-        Ok(())
-    }
-}
-
-impl Items<Piece<Event>> for Book {
-    fn items(&self) -> &[Piece<Event>] {
-        self.story.pieces()
-    }
-    fn at(&self, id: &str) -> Option<usize> {
-        self.position(id)
-    }
-    fn set(&mut self, at: usize, piece: Piece<Event>) {
-        self.events[at] = piece.item.clone();
-        self.story.put_back(at, piece);
-    }
-    fn insert(&mut self, at: usize, piece: Piece<Event>) {
-        self.story.insert(at, piece.clone());
-        self.events.insert(at, piece.item);
-    }
-    fn remove(&mut self, at: usize) {
-        self.story.take_back(at);
-        self.events.remove(at);
-    }
-    fn place(&mut self, from: usize, to: usize) {
-        self.move_event(from, to);
-    }
-    fn show(&mut self, piece: &Piece<Event>) -> Option<usize> {
-        let at = self.story.show(&piece.item.id)?;
-        self.events.insert(at, piece.item.clone());
-        Some(at)
-    }
-}
-
-fn words_only(before: &Event, after: &Event) -> bool {
-    let mut with_old_words = after.clone();
-    with_old_words.title.clone_from(&before.title);
-    with_old_words.place.clone_from(&before.place);
-    with_old_words.notes.clone_from(&before.notes);
-    with_old_words.result.clone_from(&before.result);
-    with_old_words == *before
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WordEdit {
-    pub at: usize,
-    pub road: bool,
-    pub carry: bool,
-}
-
-#[derive(Default)]
-struct ActIndex {
-    events: HashMap<String, Position>,
-    moves: Vec<Position>,
-    added: Option<OfEvent>,
-    sessions: HashMap<Option<Uuid>, OfEvent>,
-}
-
-#[derive(Default)]
-pub struct BookResults {
-    pub acts: Undos<EventAct>,
-    latest_add: HashMap<TimelineFile, String>,
-    pub reloaded: Undos<Reloaded>,
-    stories: HashMap<TimelineFile, Story>,
-}
-
-static REMOVAL_ACTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-pub fn removed_event_words(removed: &EventAct) -> String {
-    let event = removed.event();
-    let detail = if event.run.is_some() {
-        event.result.clone()
-    } else {
-        event.facts()
+    let keeps = |event: &&Event| {
+        event.kind == Kind::Encounter
+            && event.is_in(session)
+            && event.run.is_some_and(|id| saved_runs.keeps_hp(id))
     };
-    match detail.trim() {
-        "" => format!("Deleted “{}”.", removed.label()),
-        detail => format!("Deleted “{}” ({detail}).", removed.label()),
-    }
+    let kept = events.iter().filter(keeps);
+    kept.map(|event| event.title.clone()).collect()
 }
 
 #[derive(Clone, Copy)]
 pub enum FightStatus<'a> {
     Live(&'a RunFact),
-    Saved(&'a crate::encounter_run::SavedRunInfo),
+    Saved(&'a SavedRunInfo),
     History(&'a str),
 }
 
 impl FightStatus<'_> {
     pub fn summary(self, continues: bool) -> String {
-        use crate::encounter_run::{Standing, state_words};
         let (round, outcome) = match self {
             Self::Live(fact) => match &fact.state {
                 RunState::Ended(outcome) => (fact.round, outcome),
@@ -394,28 +77,6 @@ impl FightStatus<'_> {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    static DISK_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
-}
-
-fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
-    let bytes = fs::read(path)?;
-    #[cfg(test)]
-    DISK_READS.with(|reads| {
-        let (files, size) = reads.get();
-        reads.set((files + 1, size + bytes.len()));
-    });
-    Ok(bytes)
-}
-
-fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
-    let stamp = Stamp::of(&fs::metadata(path).ok()?);
-    stamp.settled(now).then_some(stamp)
-}
-
-const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
-
 pub fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Day => icons::DAY,
@@ -429,9 +90,8 @@ pub fn kind_icon(kind: Kind) -> &'static str {
 
 pub trait EventDisplay {
     fn time_warning(&self) -> Option<String>;
-    fn summary(&self, session: Option<&str>) -> String;
-    fn facts(&self) -> String;
-    fn summary_with_result(&self, session: Option<&str>, result: &str) -> String;
+    /// Its kind, length, place and `result`, without its title.
+    fn facts(&self, result: &str, warning: bool) -> String;
 }
 
 impl EventDisplay for Event {
@@ -440,46 +100,36 @@ impl EventDisplay for Event {
             .then(|| format!("{} {TIME_NOT_COUNTED}", icons::WARN))
     }
 
-    fn summary(&self, session: Option<&str>) -> String {
-        self.summary_with_result(session, &self.result)
+    fn facts(&self, result: &str, warning: bool) -> String {
+        let kind = match self.kind != Kind::Day && self.own_title().is_some() {
+            true => self.kind.word(),
+            false => "",
+        };
+        let warning = self.time_warning().filter(|_| warning).unwrap_or_default();
+        let parts = [kind, &self.duration, &self.place, result, &warning];
+        let parts = parts.into_iter().filter(|part| !part.trim().is_empty());
+        parts.collect::<Vec<_>>().join(" · ")
     }
-
-    fn facts(&self) -> String {
-        event_parts(self, None, &self.result, false)
-    }
-
-    fn summary_with_result(&self, session: Option<&str>, result: &str) -> String {
-        event_parts(self, session, result, true)
-    }
-}
-
-pub fn plan_facts(event: &Event, warning: bool) -> String {
-    event_parts(event, None, "", warning)
-}
-
-fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool) -> String {
-    let mut parts = Vec::new();
-    if event.kind != Kind::Day && event.own_title().is_some() {
-        parts.push(event.kind.word().to_owned());
-    }
-    for part in [event.duration.as_str(), event.place.as_str(), result] {
-        if !part.trim().is_empty() {
-            parts.push(part.to_owned());
-        }
-    }
-    parts.extend(event.time_warning().filter(|_| warning));
-    if let Some(session) = session {
-        parts.push(session.to_owned());
-    }
-    parts.join(" · ")
 }
 
 pub const TIME_NOT_COUNTED: &str = "Not counted in the day’s time";
-
 pub const LENGTH_HELP: &str =
     "A number and a unit move the clock, such as 4 hours, 1 day or half a day.";
-
 pub const TIME_REPAIR: &str = "Write a number and a unit, such as 4 hours, 1 day or half a day.";
+pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
+
+/// `restores`: the fights that keep their saved HP, when the event is a rest that restores.
+pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<String>>) -> String {
+    let to = session.map_or_else(String::new, |session| format!(" to {session}"));
+    let mut words = format!("Added “{label}”{to}.");
+    if let Some(fights) = restores {
+        words.push_str(&format!(" {REST_RESTORES_WORDS}"));
+        for name in fights {
+            words.push_str(&format!(" {name} keeps its saved HP."));
+        }
+    }
+    words
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -497,10 +147,21 @@ pub fn fixture_event() -> Event {
     Event::new(new_id(), Kind::Event, None)
 }
 
+const CHECK_DISK_EVERY: f64 = 1.0;
+const FILE_CHANGED: &str = "Timeline.md changed on disk, so nothing was undone.";
+const EVENT_CHANGED: &str = "This event changed since, so nothing was undone.";
+/// The object of the acts on the whole file.
+const WHOLE_FILE: &str = "";
+
 #[derive(Default)]
 pub struct Book {
-    pub results: BookResults,
-    act_index: std::cell::RefCell<Memo<Revision, ActIndex>>,
+    /// Its objects are the events' ids.
+    pub acts: Acts<Book>,
+    /// Each event as its last act left it: a removed one is still known here.
+    acted: HashMap<String, Event>,
+    other_acts: HashMap<PathBuf, (Acts<Book>, HashMap<String, Event>)>,
+    /// The event that an Undo changed, for the page to show.
+    pub undone: Option<String>,
     path: Option<PathBuf>,
     events: Vec<Event>,
     story: Story,
@@ -510,7 +171,7 @@ pub struct Book {
     read: FileRead,
     edits: Edits,
     run: Option<RunUpdate>,
-    pub error: Option<SaveError>,
+    pub error: Option<String>,
     pub open_fight: Option<RunFact>,
     pub duplicate: Option<PathBuf>,
     copies: HashMap<PathBuf, (Stamp, bool)>,
@@ -519,14 +180,18 @@ pub struct Book {
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, String>,
     pub session_links: BTreeMap<Uuid, String>,
-    pub length: checks::LengthDraft,
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
     draft: Option<Draft>,
-    revision: BookRevision,
+    any: Revised<u64>,
+    /// Which events there are, their order and their time. A change of words keeps it.
+    shape: Revised<u64>,
+    made_shape: OnceLock<Arc<Shape>>,
+    words_edited: Vec<usize>,
     names: Memo<Revision, Arc<EventNames>>,
 }
 
+/// A fight's change that waits for a file that Splat cannot write now.
 #[derive(Clone)]
 struct RunUpdate {
     fact: RunFact,
@@ -541,49 +206,6 @@ struct Draft {
     events: Vec<Event>,
     base: Option<String>,
     waits: bool,
-}
-
-#[derive(Debug)]
-pub struct SaveError {
-    pub cause: &'static str,
-    pub message: String,
-}
-
-impl From<String> for SaveError {
-    fn from(message: String) -> Self {
-        Self {
-            cause: "File cannot be saved",
-            message,
-        }
-    }
-}
-
-pub struct Compared {
-    revision: crate::design::memo::Revision,
-    draft: std::sync::Arc<str>,
-    disk: std::sync::Arc<str>,
-}
-
-impl Compared {
-    pub fn texts(&self) -> (&std::sync::Arc<str>, &std::sync::Arc<str>) {
-        (&self.draft, &self.disk)
-    }
-
-    pub fn ask_to_overwrite(self) -> PendingOverwrite {
-        PendingOverwrite(self)
-    }
-}
-
-pub struct PendingOverwrite(Compared);
-
-impl PendingOverwrite {
-    pub fn compared(&self) -> &Compared {
-        &self.0
-    }
-
-    pub fn cancel(self) -> Compared {
-        self.0
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -606,20 +228,21 @@ impl Edits {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 enum FileRead {
     #[default]
     Read,
     Unreadable(String),
+    /// The last look at the file failed under an unsaved edit.
     Unchecked(String),
     Gone(String),
 }
 
+/// The names of the events, to find one by its words.
 pub struct EventNames {
     names: splat_content::matching::NameList,
     events: Vec<EventName>,
-    by_id: std::collections::HashMap<String, usize>,
-    serial: u64,
+    by_id: HashMap<String, usize>,
 }
 
 pub struct EventName {
@@ -630,64 +253,44 @@ pub struct EventName {
     pub block: bool,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static EVENT_NAMES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl EventNames {
-    fn new(events: &[Event]) -> Self {
-        #[cfg(any(test, feature = "test-support"))]
-        EVENT_NAMES_MADE.with(|made| made.set(made.get() + 1));
-        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        crate::walks::walked(events.len());
-        let days = day_numbers(events);
-        let events: Vec<EventName> = events
-            .iter()
-            .zip(days)
-            .map(|(event, day)| EventName {
-                id: event.id.clone(),
-                name: event.label(day),
-                day,
-                link: reference(event, day),
-                block: event.kind != Kind::Day,
-            })
-            .collect();
+    fn new(events: &[Event], days: &[u64]) -> Self {
+        let name = |(event, &day): (&Event, &u64)| EventName {
+            id: event.id.clone(),
+            name: event.label(day),
+            day,
+            link: reference(event, day),
+            block: event.kind != Kind::Day,
+        };
+        let by_id = events.iter().enumerate();
+        let by_id = by_id.map(|(at, event)| (event.id.clone(), at)).collect();
+        let events: Vec<_> = events.iter().zip(days).map(name).collect();
         Self {
             names: splat_content::matching::NameList::new(events.iter().map(|e| e.name.as_str())),
-            by_id: events
-                .iter()
-                .enumerate()
-                .map(|(at, event)| (event.id.clone(), at))
-                .collect(),
+            by_id,
             events,
-            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
-    pub fn serial(&self) -> u64 {
-        self.serial
-    }
-
+    /// The `best` places that hold `words`, and how many hold them.
     pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
         let words = words.trim().to_lowercase();
         if words.is_empty() {
             return (Vec::new(), 0);
         }
         let shown = self.names.holding(&words);
-        let all = shown.len();
-        let mut found: Vec<_> = (0..all)
-            .filter_map(|row| {
-                let at = shown.at(row)?;
-                Some((self.names.name_rank(at, &words)?, std::cmp::Reverse(at)))
-            })
-            .collect();
+        let ranked = |row| {
+            let at = shown.at(row)?;
+            Some((self.names.name_rank(at, &words)?, std::cmp::Reverse(at)))
+        };
+        let mut found: Vec<_> = (0..shown.len()).filter_map(ranked).collect();
         if found.len() > best {
             found.select_nth_unstable(best);
             found.truncate(best);
         }
         found.sort_unstable();
-        (found.into_iter().map(|(_, at)| at.0).collect(), all)
+        let found = found.into_iter().map(|(_, at)| at.0).collect();
+        (found, shown.len())
     }
 
     pub fn event(&self, at: usize) -> Option<&EventName> {
@@ -709,82 +312,7 @@ impl<'a> RunEvents<'a> {
     pub fn of_run(&self, run: Uuid) -> impl DoubleEndedIterator<Item = (usize, &'a Event)> + 'a {
         let events = self.events;
         let of_run = self.shape.runs.get(&run).map_or(&[][..], Vec::as_slice);
-        of_run.iter().map(move |&at| {
-            crate::walks::walked(1);
-            (at, &events[at])
-        })
-    }
-}
-
-#[derive(Clone, Debug)]
-struct BookRevision {
-    any: Revised<u64>,
-    shape: Revised<u64>,
-    made: OnceLock<Arc<Shape>>,
-    words: VecDeque<(Revision, WordEdit)>,
-    from: Revision,
-}
-
-const WORD_EDITS_KEPT: usize = 64;
-
-impl Default for BookRevision {
-    fn default() -> Self {
-        let any = Revised::new(0);
-        let from = any.revision();
-        Self {
-            any,
-            shape: Revised::new(0),
-            made: OnceLock::new(),
-            words: VecDeque::new(),
-            from,
-        }
-    }
-}
-
-impl BookRevision {
-    fn next(count: &mut u64) -> Changed {
-        *count += 1;
-        Changed::Yes
-    }
-
-    fn advance(&mut self) {
-        self.any.revise(Self::next);
-        self.shape.revise(Self::next);
-        self.made = OnceLock::new();
-        self.words.clear();
-        self.from = self.any.revision();
-    }
-
-    fn advance_words(&mut self, edit: WordEdit) {
-        self.any.revise(Self::next);
-        self.words.push_back((self.any.revision(), edit));
-        if self.words.len() > WORD_EDITS_KEPT
-            && let Some((dropped, _)) = self.words.pop_front()
-        {
-            self.from = dropped;
-        }
-    }
-
-    fn words_since(&self, seen: Revision) -> Option<Vec<WordEdit>> {
-        let after = if seen == self.from {
-            0
-        } else {
-            self.words
-                .iter()
-                .position(|(revision, _)| *revision == seen)?
-                + 1
-        };
-        Some(
-            self.words
-                .iter()
-                .skip(after)
-                .map(|(_, edit)| *edit)
-                .collect(),
-        )
-    }
-
-    fn shape(&self, events: &[Event]) -> &Arc<Shape> {
-        self.made.get_or_init(|| Arc::new(Shape::new(events)))
+        of_run.iter().map(move |&at| (at, &events[at]))
     }
 }
 
@@ -796,6 +324,10 @@ pub struct RecordedMarker {
 }
 
 impl RecordedMarker {
+    pub fn session(&self) -> Uuid {
+        self.session
+    }
+
     pub fn new(session: Uuid, recording: &str, marker: Marker) -> Self {
         Self {
             session,
@@ -809,7 +341,8 @@ impl RecordedMarker {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What the order and the times of the events make, by place in the list.
+#[derive(Debug, Default)]
 pub struct Shape {
     starts: Vec<Option<u64>>,
     days: Vec<u64>,
@@ -818,12 +351,10 @@ pub struct Shape {
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
     runs: HashMap<Uuid, Vec<usize>>,
     markers: HashMap<String, usize>,
-    fights_in: HashMap<String, Vec<usize>>,
 }
 
 impl Shape {
     fn new(events: &[Event]) -> Self {
-        crate::walks::walked(events.len());
         let (starts, now) = clock_and_now(events);
         let mut shape = Self {
             days: starts.iter().copied().map(day_number).collect(),
@@ -839,19 +370,11 @@ impl Shape {
             if !event.marker.is_empty() {
                 shape.markers.entry(event.marker.clone()).or_insert(at);
             }
-            if let Some(within) = &event.within {
-                let fights = shape.fights_in.entry(within.journey.clone());
-                fights.or_default().push(at);
-            }
             for session in event.sessions() {
                 shape.sessions.entry(session).or_default().push(at);
             }
         }
         shape
-    }
-
-    pub fn fights_in(&self, journey: &str) -> &[usize] {
-        self.fights_in.get(journey).map_or(&[], Vec::as_slice)
     }
 
     pub fn starts(&self) -> &[Option<u64>] {
@@ -871,20 +394,15 @@ impl Shape {
     }
 }
 
+fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
+    let stamp = Stamp::of(&fs::metadata(path).ok()?);
+    stamp.settled(now).then_some(stamp)
+}
+
+/// The file.
 impl Book {
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
-    }
-
-    pub fn file(&self) -> TimelineFile {
-        TimelineFile(self.path.clone().unwrap_or_default())
-    }
-
-    pub fn of_event(&self, id: &str) -> OfEvent {
-        OfEvent {
-            file: self.file(),
-            id: id.to_owned(),
-        }
     }
 
     pub fn open(&mut self, folder: Option<&Path>) {
@@ -894,49 +412,47 @@ impl Book {
         }
         self.save();
         if self.unsaved() {
-            self.error.get_or_insert_with(|| {
-                "Choose what to do with the unsaved timeline before changing folders."
-                    .to_owned()
-                    .into()
-            });
+            let words = "Choose what to do with the unsaved timeline before changing folders.";
+            self.error.get_or_insert_with(|| words.to_owned());
             return;
         }
-        let (file, story) = (self.file(), std::mem::take(&mut self.story));
-        self.results.stories.insert(file, story);
+        let mut other_acts = std::mem::take(&mut self.other_acts);
+        if let Some(path) = self.path.take() {
+            let acts = std::mem::take(&mut self.acts);
+            other_acts.insert(path, (acts, std::mem::take(&mut self.acted)));
+        }
+        let acts = path.as_ref().and_then(|path| other_acts.remove(path));
+        let (acts, acted) = acts.unwrap_or_default();
         *self = Self {
             path,
+            acts,
+            acted,
+            other_acts,
             session_links: std::mem::take(&mut self.session_links),
-            results: std::mem::take(&mut self.results),
             ..Default::default()
         };
-        self.story = self
-            .results
-            .stories
-            .remove(&self.file())
-            .unwrap_or_default();
         self.read_now();
     }
 
     pub fn missing_copy(&mut self, path: &Path) -> bool {
-        if self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false)) {
+        let gone =
+            self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false));
+        if gone {
             self.check_copies(SystemTime::now());
-            true
-        } else {
-            false
         }
+        gone
     }
 
+    /// Find a second timeline file in the folder. A file that did not change is not read again.
     fn check_copies(&mut self, now: SystemTime) {
         self.duplicate = None;
+        let previous = std::mem::take(&mut self.copies);
         let Some(path) = &self.path else {
             return;
         };
         let Some(files) = path.parent().and_then(|folder| fs::read_dir(folder).ok()) else {
-            self.copies.clear();
             return;
         };
-        let previous = std::mem::take(&mut self.copies);
-        self.copies.reserve(previous.len());
         for file in files.flatten() {
             let other = file.path();
             if other == *path || !splat::content::is_note_file(&other) {
@@ -946,13 +462,11 @@ impl Book {
             let copy = match previous.get(&other) {
                 Some(&(old, copy)) if Some(old) == stamp => copy,
                 _ => {
-                    let Ok(bytes) = read_file(&other) else {
+                    let Ok(text) = fs::read_to_string(&other) else {
                         continue;
                     };
-                    std::str::from_utf8(&bytes).is_ok_and(|text| {
-                        text.lines()
-                            .any(|line| line.starts_with("timeline_version:"))
-                    })
+                    let mut lines = text.lines();
+                    lines.any(|line| line.starts_with("timeline_version:"))
                 }
             };
             if copy && self.duplicate.is_none() {
@@ -982,13 +496,14 @@ impl Book {
         let now = SystemTime::now();
         self.check_copies(now);
         match self.path.clone() {
-            Some(path) => self.load(read_file(&path), settled_stamp(&path, now)),
+            Some(path) => self.load(fs::read(&path), settled_stamp(&path, now)),
             None => self.load(Err(io::ErrorKind::NotFound.into()), None),
         }
     }
 
+    /// The file now, and whether it is what Splat last read or wrote.
     fn look(&self, path: &Path) -> (io::Result<Vec<u8>>, bool) {
-        let read = read_file(path);
+        let read = fs::read(path);
         let same = match &read {
             Ok(bytes) => self.baseline.as_ref() == Some(bytes),
             Err(error) => error.kind() == io::ErrorKind::NotFound && self.baseline.is_none(),
@@ -996,6 +511,8 @@ impl Book {
         (read, same)
     }
 
+    /// Take in an outside change. A `poll` skips a file whose stamp did not change. Answers
+    /// whether Splat can write the file.
     fn follow(&mut self, poll: Option<SystemTime>) -> bool {
         if let Some(path) = self.path.clone() {
             let stamp = poll.and_then(|now| settled_stamp(&path, now));
@@ -1035,11 +552,11 @@ impl Book {
     }
 
     fn load(&mut self, read: io::Result<Vec<u8>>, stamp: Option<Stamp>) {
-        self.results.reloaded.end(&self.file());
+        self.acts.changed(WHOLE_FILE);
         self.edits = Edits::Saved;
         self.error = None;
         self.checked = stamp;
-        self.revision.advance();
+        self.advance();
         let had = self.baseline.take().is_some() || self.gone();
         let found = match read {
             Ok(bytes) => {
@@ -1057,232 +574,33 @@ impl Book {
             }
             Err(error) => Err(FileFault::read(FILE, &error).message()),
         };
-        match found {
-            Ok(read) => {
-                let old = std::mem::replace(&mut self.story, read.story);
-                self.story.keep_hidden(old);
-                self.events = read.events;
-                self.flags = read.flags;
-                self.days_written = read.days;
-                self.read = FileRead::Read;
-            }
+        let read = match found {
+            Ok(read) => read,
             Err(error) => {
                 self.events.clear();
                 self.read = FileRead::Unreadable(error);
                 return;
             }
+        };
+        let old = std::mem::replace(&mut self.story, read.story);
+        self.events = read.events;
+        self.flags = read.flags;
+        self.days_written = read.days;
+        self.read = FileRead::Read;
+        let acted = self.acts.newest_first().map(|act| act.object.clone());
+        for id in acted.collect::<Vec<_>>() {
+            if old.words(&id) != self.story.words(&id) {
+                self.acts.changed(id);
+            }
         }
-        self.link_titles = self
-            .events
-            .iter()
-            .zip(day_numbers(&self.events))
-            .map(|(event, day)| (event.id.clone(), reference_label(event, day)))
-            .collect();
-        self.end_acts_that_changed();
+        self.link_titles.clear();
+        self.follow_link_titles();
         if let Some(draft) = self.draft.take() {
             self.resume(draft);
         }
         if let Some(run) = self.run.take() {
             self.record_update(run);
         }
-    }
-
-    pub fn touch(&mut self) {
-        self.revision.advance();
-        self.story.spell(&self.events, &self.session_links);
-        self.noted_edit();
-        self.end_acts_that_changed();
-        for (at, day) in day_numbers(&self.events).into_iter().enumerate() {
-            self.follow_link_title(at, day);
-        }
-    }
-
-    fn noted_edit(&mut self) {
-        let file = self.file();
-        undo::answered(self, Self::acts, |act| act.owner.file == file);
-        self.results.reloaded.end(&file);
-        self.run = None;
-        self.edits = self.edits.edited();
-    }
-
-    fn follow_link_title(&mut self, at: usize, day: u64) {
-        let event = &self.events[at];
-        let label = reference_label(event, day);
-        if let Some(old_label) = self.link_titles.insert(event.id.clone(), label.clone())
-            && old_label != label
-        {
-            let labels = self.renamed_links.entry(event.id.clone()).or_default();
-            if !labels.contains(&old_label) {
-                labels.push(old_label);
-            }
-        }
-    }
-
-    fn acts(&mut self) -> &mut Undos<EventAct> {
-        &mut self.results.acts
-    }
-
-    fn end_acts_that_changed(&mut self) {
-        undo::changed(self, Self::acts);
-    }
-
-    fn current_piece(&mut self, at: usize) -> Piece<Event> {
-        self.story.spell(&self.events, &self.session_links);
-        self.story
-            .piece(at)
-            .expect("the story has each event")
-            .clone()
-    }
-
-    fn act(&mut self, at: usize, what: Act, change: impl FnOnce(&mut Event)) -> Ticket {
-        let before = self.current_piece(at);
-        change(&mut self.events[at]);
-        self.touch();
-        self.record(at, How::Edit(before), what)
-    }
-
-    fn record(&mut self, at: usize, how: How<Piece<Event>>, what: Act) -> Ticket {
-        let after = self.current_piece(at);
-        let label = after.item.label(self.shape().days[at]);
-        let owner = self.of_event(&after.item.id);
-        if matches!(what, Act::Added) {
-            let file = self.file();
-            self.results.latest_add.insert(file, owner.id.clone());
-        }
-        self.results.acts.record(EventAct {
-            owner,
-            item: ItemAct { after, how },
-            label,
-            what,
-        })
-    }
-
-    pub fn record_added(&mut self, id: &str) -> Option<Ticket> {
-        let at = self.position(id)?;
-        Some(self.record(at, How::Add, Act::Added))
-    }
-
-    pub fn acts_revision(&self) -> Revision {
-        self.results.acts.revision()
-    }
-
-    pub fn act_view(&self, ticket: &Ticket) -> Option<Shown<'_, EventAct>> {
-        let shown = self.results.acts.get_by(ticket)?;
-        (shown.value().owner.file == self.file()).then_some(shown)
-    }
-
-    pub fn added_by(&self, ticket: &Ticket) -> Option<Option<Refusal>> {
-        let shown = self.results.acts.get_by(ticket)?;
-        shown.value().is_added().then(|| shown.refusal().cloned())
-    }
-
-    fn with_act_index<T>(&self, read: impl FnOnce(&ActIndex) -> T) -> T {
-        let acts = &self.results.acts;
-        let revision = acts.revision();
-        let mut memo = self.act_index.borrow_mut();
-        let index = memo.get_or(revision, || {
-            let mut index = ActIndex::default();
-            let file = self.file();
-            for (position, shown) in acts.positions(&file.0) {
-                let act = shown.value();
-                index.events.insert(act.owner.id.clone(), position);
-                if act.placed_up().is_some() {
-                    index.moves.push(position);
-                } else if act.is_added() {
-                    index.added.get_or_insert_with(|| act.owner.clone());
-                    for session in act.event().sessions() {
-                        index
-                            .sessions
-                            .entry(session)
-                            .or_insert_with(|| act.owner.clone());
-                    }
-                }
-            }
-            index
-        });
-        read(index)
-    }
-
-    pub fn event_act(&self, id: &str) -> Option<Shown<'_, EventAct>> {
-        let position = self.with_act_index(|index| index.events.get(id).copied())?;
-        self.results.acts.at_position(position)
-    }
-
-    pub fn latest_add(&self, id: &str) -> bool {
-        self.results
-            .latest_add
-            .get(&self.file())
-            .is_some_and(|last| last == id)
-    }
-
-    pub fn added_shown(&self) -> Option<OfEvent> {
-        self.with_act_index(|index| index.added.clone())
-    }
-
-    pub fn added_in(&self, session: Option<Uuid>) -> Option<OfEvent> {
-        self.with_act_index(|index| index.sessions.get(&session).cloned())
-    }
-
-    pub fn open_id(&self) -> Option<Uuid> {
-        self.open_fight.as_ref().map(|fact| fact.id)
-    }
-
-    pub fn fight_status<'a>(
-        &'a self,
-        event: &'a Event,
-        runs: &'a crate::saved_runs::SavedRuns,
-    ) -> FightStatus<'a> {
-        if let Some(id) = event.run {
-            if let Some(fact) = self.open_fight.as_ref().filter(|fact| fact.id == id) {
-                return FightStatus::Live(fact);
-            }
-            if let Some(file) = runs.unique(id) {
-                return FightStatus::Saved(file);
-            }
-        }
-        FightStatus::History(&event.result)
-    }
-
-    pub fn run_session(&self, run: Uuid) -> Option<Uuid> {
-        self.events[self.run_position(run)?].own_session()
-    }
-
-    fn run_position(&self, run: Uuid) -> Option<usize> {
-        self.run_events().of_run(run).next().map(|(at, _)| at)
-    }
-
-    pub fn knows_run(&self, fact: &RunFact) -> bool {
-        self.run_position(fact.id).is_some()
-            || fact
-                .copied_from
-                .is_some_and(|id| self.run_position(id).is_some())
-    }
-
-    pub fn move_run_to_session(&mut self, run: Uuid, session: Uuid) -> Option<Ticket> {
-        let at = self.run_position(run)?;
-        Some(self.act(at, Act::RunMoved, |event| event.move_run_to(session)))
-    }
-
-    pub fn undo(&mut self, ticket: &Ticket) -> Option<String> {
-        let file = self.file();
-        let read = |book: &mut Self, act: &EventAct| {
-            let read = book.read_if_changed() && book.unreadable().is_none();
-            book.story.spell(&book.events, &book.session_links);
-            read.then_some(()).ok_or_else(|| act.refusal())
-        };
-        let Undone::Done(act) = undo::press(self, Self::acts, ticket, &file.0, read) else {
-            return None;
-        };
-        self.touch();
-        self.story.undone(&act.owner.id);
-        if matches!(act.what, Act::Checks(_)) {
-            self.save();
-        }
-        Some(act.owner.id)
-    }
-
-    fn text(&self) -> String {
-        self.story.text(self.shape().days())
     }
 
     fn base(&self) -> Option<String> {
@@ -1305,16 +623,17 @@ impl Book {
         }
     }
 
+    /// Show a draft over the file, and let the DM choose.
     fn hold(&mut self, draft: Story, events: Vec<Event>) {
         let file = std::mem::replace(&mut self.story, draft);
         self.story.compare(&file);
         self.events = events;
-        self.story.spell(&self.events, &self.session_links);
-        self.revision.advance();
-        self.end_acts_that_changed();
+        self.story.follow(&self.events, &self.session_links);
+        self.advance();
         self.edits = Edits::Conflict;
     }
 
+    /// Keep unsaved events that Splat cannot write now as a local draft, and take one back.
     pub fn recover(&mut self, drafts: &mut recovery::Drafts) {
         if self.path.is_none() {
             return;
@@ -1335,76 +654,59 @@ impl Book {
         if self.draft.is_some() || (self.unsaved() && drafted) {
             claim.unchanged(drafts);
         } else if self.unsaved() && (self.not_saved() || self.gone() || claim.is_open(drafts)) {
-            self.story.spell(&self.events, &self.session_links);
-            claim.update(
-                drafts,
-                Draft {
-                    text: self.text(),
-                    events: self.events.clone(),
-                    base: self.base(),
-                    waits: self.conflict() || self.gone(),
-                },
-            );
+            let draft = Draft {
+                text: self.text(),
+                events: self.events.clone(),
+                base: self.base(),
+                waits: self.conflict() || self.gone(),
+            };
+            claim.update(drafts, draft);
             self.drafted = now;
         } else {
             claim.resolved(drafts);
         }
     }
 
-    pub fn conflict_comparison(&self) -> Result<Compared, String> {
-        let path = self.path.as_ref().ok_or("No campaign is open.")?;
-        let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
-        Ok(Compared {
-            revision: self.revision(),
-            draft: self.text().into(),
-            disk: disk.into(),
-        })
+    fn text(&self) -> String {
+        self.story.text(self.made_shape().days())
     }
 
     fn write(&mut self, expected: Option<Vec<u8>>, text: String) {
-        if let Err(mut error) = self.try_write(expected, text) {
-            error.message.insert_str(0, "The timeline was not saved. ");
-            self.error = Some(error);
+        if let Err(error) = self.try_write(expected, text) {
+            self.error = Some(format!("The timeline was not saved. {error}"));
         }
     }
 
-    fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), SaveError> {
-        use splat_campaign::file_batch::{Written, write};
-        let path = self.path.clone().ok_or("No campaign is open.".to_owned())?;
+    fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), String> {
+        let path = self.path.clone().ok_or("No campaign is open.")?;
         let read = formats::read_file(&text, Some(&self.session_links))?;
         if let Some(event) = formats::not_read_back(&self.events, &read.events) {
             return Err(format!(
                 "{FILE} cannot hold the words of “{}”. Check its line breaks and remove any “*” at the ends of its title.",
                 event.label(0)
-            )
-            .into());
+            ));
         }
         let folder = path.parent().unwrap_or(&path);
         if !folder.is_dir() {
-            return Err(SaveError {
-                cause: "Session folder not found",
-                message: format!(
-                    "Session folder is gone: {}. Edit the session folder in Session.",
-                    folder.display()
-                ),
-            });
+            return Err(format!(
+                "Session folder is gone: {}. Edit the session folder in Session.",
+                folder.display()
+            ));
         }
-        match write(&path, expected.as_deref(), text.as_bytes()) {
+        match file_batch::write(&path, expected.as_deref(), text.as_bytes()) {
             Written::Done(()) => {}
             Written::Refused(refusal) if let Some(fault) = refusal.fault(&path) => {
-                return Err(SaveError {
-                    cause: fault.cause(),
-                    message: fault.message(),
-                });
+                return Err(fault.message());
+            }
+            Written::Refused(_) => {
+                self.edits = Edits::Conflict;
+                return Err(format!(
+                    "{FILE} changed again on disk. Compare it before saving."
+                ));
             }
             outcome => {
                 self.edits = Edits::Conflict;
-                let words = "Timeline.md changed again on disk. Compare it before saving.";
-                return Err(match outcome {
-                    Written::Refused(_) => words.to_owned(),
-                    outcome => outcome.words(&path).unwrap_or_default(),
-                }
-                .into());
+                return Err(outcome.words(&path).unwrap_or_default());
             }
         }
         self.story.saved();
@@ -1416,7 +718,7 @@ impl Book {
         self.edits = Edits::Saved;
         self.run = None;
         self.error = None;
-        self.revision.advance();
+        self.advance();
         Ok(())
     }
 
@@ -1435,7 +737,6 @@ impl Book {
 
     pub fn save(&mut self) {
         if self.unsaved() && self.path.is_some() && self.follow(None) && self.unsaved() {
-            self.story.spell(&self.events, &self.session_links);
             self.write(self.baseline.clone(), self.text());
         }
     }
@@ -1449,33 +750,76 @@ impl Book {
         }
     }
 
-    pub fn edited_over_disk(&mut self) {
-        self.touch();
-        self.edits = Edits::Conflict;
-    }
-
-    pub fn overwrite(&mut self, PendingOverwrite(shown): PendingOverwrite) {
-        if self.conflict() && self.revision() == shown.revision {
-            let expected = shown.disk.as_bytes().to_vec();
-            self.write(Some(expected), shown.draft.to_string());
-        }
-    }
-
+    /// Write the file again where it is gone.
     pub fn save_again(&mut self) {
         if !self.gone() {
             return;
         }
         if let Some(draft) = self.draft.take() {
-            let story = formats::read(&draft.text, Some(&self.session_links)).story;
-            (self.story, self.events) = (story, draft.events);
-            self.revision.advance();
+            self.story = formats::read(&draft.text, Some(&self.session_links)).story;
+            self.events = draft.events;
+            self.story.follow(&self.events, &self.session_links);
+            self.advance();
         }
         self.edits = Edits::Saved.edited();
         if let Some(run) = self.run.take() {
             self.apply_run(&run);
         }
-        self.story.spell(&self.events, &self.session_links);
         self.write(None, self.text());
+    }
+
+    /// The draft and the file on disk, to compare in a conflict.
+    pub fn compared(&self) -> Result<(Arc<str>, Arc<str>), String> {
+        let path = self.path.as_ref().ok_or("No campaign is open.")?;
+        let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
+        Ok((self.text().into(), disk.into()))
+    }
+
+    /// Replace the compared file with the compared draft.
+    pub fn overwrite(&mut self, draft: &str, disk: Arc<str>) {
+        if !self.conflict() || self.text() != draft {
+            return;
+        }
+        let mine = (self.story.clone(), self.events.clone());
+        self.write(Some(disk.as_bytes().to_vec()), draft.to_owned());
+        if self.unsaved() {
+            return;
+        }
+        let words = "Replaced Timeline.md with your draft.";
+        let undo = move |book: &mut Self| {
+            let path = book.path.clone().unwrap_or_default();
+            file_batch::write(&path, book.baseline.as_deref(), disk.as_bytes()).done(&path)?;
+            book.load(Ok(disk.as_bytes().to_vec()), None);
+            book.hold(mine.0.clone(), mine.1.clone());
+            Ok(())
+        };
+        self.acts
+            .done(WHOLE_FILE, words, "Undo replace Timeline.md", undo);
+    }
+
+    /// Drop the draft of a conflict for the file on disk.
+    pub fn use_disk(&mut self) {
+        let Some(Ok(bytes)) = self.path.as_deref().map(fs::read) else {
+            return;
+        };
+        if !std::str::from_utf8(&bytes).is_ok_and(|text| parse(text).is_ok()) {
+            return;
+        }
+        let mine = (self.story.clone(), self.events.clone());
+        self.load(Ok(bytes), None);
+        let words = format!(
+            "Reloaded. Your version, with {}, is gone unless you undo.",
+            count(mine.1.len(), "event", "events")
+        );
+        let undo = move |book: &mut Self| {
+            if !book.file_unchanged().unwrap_or(false) {
+                return Err(FILE_CHANGED.into());
+            }
+            book.hold(mine.0.clone(), mine.1.clone());
+            Ok(())
+        };
+        self.acts
+            .done(WHOLE_FILE, words, "Undo reload Timeline.md", undo);
     }
 
     pub fn unsaved(&self) -> bool {
@@ -1486,216 +830,40 @@ impl Book {
         self.edits == Edits::Conflict
     }
 
-    pub fn revision(&self) -> Revision {
-        self.revision.any.revision()
-    }
-
-    pub fn changes(&self) -> u64 {
-        *self.revision.any
-    }
-
-    pub fn shape_revision(&self) -> crate::design::memo::Revision {
-        self.revision.shape.revision()
-    }
-
-    pub fn word_edits_since(&self, seen: crate::design::memo::Revision) -> Option<Vec<WordEdit>> {
-        self.revision.words_since(seen)
-    }
-
-    pub fn shape(&self) -> Arc<Shape> {
-        self.revision.shape(&self.events).clone()
-    }
-
-    pub fn position(&self, id: &str) -> Option<usize> {
-        self.shape()
-            .at
-            .get(id)
-            .copied()
-            .filter(|&at| self.events.get(at).is_some_and(|event| event.id == id))
-    }
-
-    pub fn replace_text(
-        &mut self,
-        owner: &OfEvent,
-        field: EventText,
-        before: &str,
-        after: &str,
-    ) -> bool {
-        let Some(at) = self
-            .position(&owner.id)
-            .filter(|_| owner.file == self.file())
-        else {
-            return false;
-        };
-        let event = &self.events[at];
-        if matches!(field, EventText::Duration) && checks::shown(event) {
-            if self.length.words(event) != before {
-                return false;
-            }
-            checks::settle_length(self, Some(at));
-            self.length.type_words(&self.events[at], after);
-            return true;
+    pub fn not_saved(&self) -> bool {
+        match self.edits {
+            Edits::Saved => false,
+            Edits::Waiting(_) => self.error.is_some() || self.unreadable().is_some(),
+            Edits::Conflict => true,
         }
-        if field.value(&mut self.events[at]) != before {
-            return false;
-        }
-        self.edit(&owner.id, |event| after.clone_into(field.value(event)))
-    }
-
-    pub fn choose(&mut self, owner: &OfEvent, change: EventChoice) {
-        let Some(at) = self
-            .position(&owner.id)
-            .filter(|_| owner.file == self.file())
-        else {
-            return;
-        };
-        let mut changed = self.events[at].clone();
-        if change.apply(&mut changed) {
-            self.act(at, Act::Choice(change), |event| *event = changed);
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
-        self.edit(id, edit)
-    }
-
-    fn edit(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
-        let Some(at) = self.position(id) else {
-            return false;
-        };
-        let before = self.events[at].clone();
-        edit(&mut self.events[at]);
-        let after = &self.events[at];
-        if *after == before {
-            return true;
-        }
-        self.results.acts.end(&self.of_event(id));
-        if !words_only(&before, after) {
-            self.touch();
-            return true;
-        }
-        let title = before.title != after.title;
-        if title {
-            self.names.forget();
-        }
-        self.revision.advance_words(WordEdit {
-            at,
-            road: title && after.kind == Kind::Travel,
-            carry: CarryInput::of(&before) != CarryInput::of(after),
-        });
-        self.story.edit(at, after, &self.session_links);
-        self.noted_edit();
-        let day = self.shape().days[at];
-        self.follow_link_title(at, day);
-        true
-    }
-
-    pub fn events(&self) -> &[Event] {
-        &self.events
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn events_mut(&mut self) -> &mut Vec<Event> {
-        self.revision.advance();
-        &mut self.events
-    }
-
-    pub fn run_events(&self) -> RunEvents<'_> {
-        RunEvents {
-            events: &self.events,
-            shape: self.revision.shape(&self.events),
-        }
-    }
-
-    pub fn event_names_made(&self) -> Option<std::sync::Arc<EventNames>> {
-        self.names.get(self.shape_revision()).cloned()
-    }
-
-    pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
-        let revision = self.shape_revision();
-        let events = &self.events;
-        self.names
-            .get_or(revision, || std::sync::Arc::new(EventNames::new(events)))
-            .clone()
     }
 
     pub fn event_unsaved(&self, id: &str) -> bool {
-        self.length.pending(id) || self.unsaved() && self.story.unsaved(id)
-    }
-
-    pub fn reload_keeping_undo(&mut self) {
-        let Some(Ok(bytes)) = self.path.as_deref().map(read_file) else {
-            return;
-        };
-        if !std::str::from_utf8(&bytes).is_ok_and(|text| parse(text).is_ok()) {
-            return;
-        }
-        let (draft, events) = (self.story.clone(), self.events.clone());
-        self.load(Ok(bytes), None);
-        self.results.reloaded.record(Reloaded {
-            file: self.file(),
-            draft,
-            events,
-        });
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn dropped(&self) -> Option<usize> {
-        let shown = self.results.reloaded.get(&self.file())?;
-        Some(shown.value().count())
-    }
-
-    pub fn undo_reload(&mut self, ticket: Ticket) {
-        let file = self.file();
-        let reloaded: undo::Store<Reloaded> = |book| &mut book.results.reloaded;
-        undo::press(self, reloaded, &ticket, &file.0, |_, _| Ok(()));
-    }
-
-    pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
-        self.not_saved().then(|| crate::design::Status {
-            icon: if self.conflict() {
-                icons::WARN
-            } else {
-                icons::ERROR
-            },
-            word: if self.conflict() {
-                "Timeline changed on disk"
-            } else {
-                "Timeline not saved"
-            },
-            color: if self.conflict() {
-                crate::design::colors().document.external
-            } else {
-                crate::design::colors().document.invalid
-            },
-        })
-    }
-
-    pub fn rail_word(&self) -> &'static str {
-        if self.conflict() {
-            "Timeline changed"
-        } else {
-            "Timeline not saved"
-        }
-    }
-
-    pub fn retry_message(&self) -> Option<&str> {
-        self.error
-            .as_ref()
-            .filter(|_| !self.conflict())
-            .map(|error| error.message.as_str())
+        self.unsaved() && self.position(id).is_some_and(|at| self.story.unsaved(at))
     }
 
     pub fn event_not_saved(&self, id: &str) -> Option<String> {
-        if !self.not_saved() || !self.event_unsaved(id) {
-            return None;
+        (self.not_saved() && self.event_unsaved(id)).then(|| {
+            let error = self.error.clone().filter(|_| !self.conflict());
+            error.unwrap_or_else(|| "Timeline changed on disk.".into())
+        })
+    }
+
+    pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
+        let colors = crate::design::colors().document;
+        let (icon, word, color) = match self.conflict() {
+            true => (icons::WARN, "Timeline changed on disk", colors.external),
+            false => (icons::ERROR, "Timeline not saved", colors.invalid),
+        };
+        self.not_saved()
+            .then_some(crate::design::Status { icon, word, color })
+    }
+
+    pub fn rail_word(&self) -> &'static str {
+        match self.conflict() {
+            true => "Timeline changed",
+            false => "Timeline not saved",
         }
-        Some(
-            self.retry_message()
-                .unwrap_or("Timeline changed on disk.")
-                .to_owned(),
-        )
     }
 
     pub fn unreadable(&self) -> Option<&str> {
@@ -1707,14 +875,6 @@ impl Book {
 
     pub fn gone(&self) -> bool {
         matches!(self.read, FileRead::Gone(_))
-    }
-
-    pub fn not_saved(&self) -> bool {
-        match self.edits {
-            Edits::Saved => false,
-            Edits::Waiting(_) => self.error.is_some() || self.unreadable().is_some(),
-            Edits::Conflict => true,
-        }
     }
 
     pub fn poll(&mut self, ctx: &StateContext) {
@@ -1729,17 +889,14 @@ impl Book {
         }
         if self
             .last_check
-            .is_none_or(|at| now - at >= CHECK_DISK_EVERY.as_secs_f64())
+            .is_none_or(|at| now - at >= CHECK_DISK_EVERY)
         {
             self.last_check = Some(now);
-            self.poll_files(SystemTime::now());
-        }
-    }
-
-    fn poll_files(&mut self, now: SystemTime) {
-        self.check_copies(now);
-        if !self.unsaved() {
-            self.follow(Some(now));
+            let now = SystemTime::now();
+            self.check_copies(now);
+            if !self.unsaved() {
+                self.follow(Some(now));
+            }
         }
     }
 
@@ -1762,74 +919,333 @@ impl Book {
         }
     }
 
-    fn session_end(&self, session: Option<Uuid>) -> usize {
-        session
-            .and_then(|session| {
-                self.events
-                    .iter()
-                    .rposition(|event| event.own_session() == Some(session))
-            })
-            .map_or(self.events.len(), |index| index + 1)
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn on_disk(&self) -> Option<Vec<Event>> {
         let text = fs::read_to_string(self.path.as_ref()?).ok()?;
-        Some(
-            formats::read_file(&text, Some(&self.session_links))
-                .ok()?
-                .events,
-        )
+        let read = formats::read_file(&text, Some(&self.session_links));
+        Some(read.ok()?.events)
     }
 
-    pub fn leave_journey(&mut self, run: Uuid) {
-        let Some(from) = self.run_position(run) else {
-            return;
-        };
-        let mut event = self.events.remove(from);
-        event.within = None;
-        let to = self.session_end(event.own_session());
-        self.events.insert(from, event);
-        self.move_event(from, to);
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn edited_over_disk(&mut self) {
         self.touch();
-        self.save();
+        self.edits = Edits::Conflict;
+    }
+}
+
+/// What the events are.
+impl Book {
+    pub fn events(&self) -> &[Event] {
+        &self.events
     }
 
-    pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
-        if self.events.is_empty() || self.shape().now().is_some() {
-            return None;
+    pub fn revision(&self) -> Revision {
+        self.any.revision()
+    }
+
+    pub fn changes(&self) -> u64 {
+        *self.any
+    }
+
+    pub fn shape_revision(&self) -> Revision {
+        self.shape.revision()
+    }
+
+    /// The places whose words changed since `shape_revision` was new, oldest first.
+    pub fn words_edited(&self) -> &[usize] {
+        &self.words_edited
+    }
+
+    fn made_shape(&self) -> &Arc<Shape> {
+        self.made_shape
+            .get_or_init(|| Arc::new(Shape::new(&self.events)))
+    }
+
+    pub fn shape(&self) -> Arc<Shape> {
+        self.made_shape().clone()
+    }
+
+    pub fn position(&self, id: &str) -> Option<usize> {
+        let at = *self.made_shape().at.get(id)?;
+        self.events
+            .get(at)
+            .is_some_and(|event| event.id == id)
+            .then_some(at)
+    }
+
+    pub fn run_events(&self) -> RunEvents<'_> {
+        RunEvents {
+            events: &self.events,
+            shape: self.made_shape(),
         }
-        Some(self.add_at(0, Event::new(new_id(), Kind::Day, session)))
     }
 
-    pub fn add(&mut self, kind: Kind, session: Option<Uuid>) -> String {
-        self.add_at(
-            self.session_end(session),
-            Event::new(new_id(), kind, session),
-        )
+    pub fn event_names_made(&self) -> Option<Arc<EventNames>> {
+        self.names.get(self.shape_revision()).cloned()
     }
 
-    pub fn rest_after_fight(&mut self, owner: &OfEvent, session: Option<Uuid>) -> Option<String> {
-        let at = self
-            .position(&owner.id)
-            .filter(|_| owner.file == self.file())?;
-        self.events[at].run?;
-        Some(self.add_at(at + 1, Event::new(new_id(), Kind::LongRest, session)))
+    pub fn event_names(&mut self) -> Arc<EventNames> {
+        let (revision, shape) = (self.shape_revision(), self.shape());
+        let make = || Arc::new(EventNames::new(&self.events, shape.days()));
+        self.names.get_or(revision, make).clone()
     }
 
-    fn add_at(&mut self, at: usize, event: Event) -> String {
+    pub fn open_id(&self) -> Option<Uuid> {
+        self.open_fight.as_ref().map(|fact| fact.id)
+    }
+
+    pub fn fight_status<'a>(&'a self, event: &'a Event, runs: &'a SavedRuns) -> FightStatus<'a> {
+        let open = self.open_fight.as_ref();
+        if let Some(fact) = open.filter(|fact| event.run == Some(fact.id)) {
+            FightStatus::Live(fact)
+        } else if let Some(file) = event.run.and_then(|id| runs.unique(id)) {
+            FightStatus::Saved(file)
+        } else {
+            FightStatus::History(&event.result)
+        }
+    }
+
+    fn run_position(&self, run: Uuid) -> Option<usize> {
+        self.run_events().of_run(run).next().map(|(at, _)| at)
+    }
+
+    pub fn run_session(&self, run: Uuid) -> Option<Uuid> {
+        self.events[self.run_position(run)?].own_session()
+    }
+
+    pub fn knows_run(&self, fact: &RunFact) -> bool {
+        let known = |run| self.run_position(run).is_some();
+        known(fact.id) || fact.copied_from.is_some_and(known)
+    }
+
+    /// The place after the last event of `session`.
+    fn session_end(&self, session: Option<Uuid>) -> usize {
+        let own = |event: &Event| event.own_session() == session;
+        let last = session.and_then(|_| self.events.iter().rposition(own));
+        last.map_or(self.events.len(), |last| last + 1)
+    }
+
+    pub fn next_order(&self) -> u64 {
+        let gone = |event: &&Event| self.position(&event.id).is_none();
+        next_order(self.events.iter().chain(self.acted.values().filter(gone)))
+    }
+
+    /// The results of the acts on the events of `session`, newest first.
+    pub fn acts_in(&self, session: Option<Uuid>) -> impl Iterator<Item = &Act<Self>> {
+        self.acts.newest_first().filter(move |act| {
+            self.acted
+                .get(&act.object)
+                .is_some_and(|event| event.is_in(session))
+        })
+    }
+
+    pub fn act(&self, id: ResultOrder) -> Option<&Act<Self>> {
+        self.acts.newest_first().find(|act| act.id == id)
+    }
+
+    pub fn suggested_event(&self, source: &RecordedMarker) -> Option<&Event> {
+        self.events
+            .get(*self.made_shape().markers.get(&source.key)?)
+    }
+}
+
+/// Changes of the events.
+impl Book {
+    fn next(count: &mut u64) -> Changed {
+        *count += 1;
+        Changed::Yes
+    }
+
+    fn advance(&mut self) {
+        self.any.revise(Self::next);
+        self.shape.revise(Self::next);
+        self.made_shape = OnceLock::new();
+        self.words_edited.clear();
+    }
+
+    /// `events` changed: make the file's words follow.
+    pub fn touch(&mut self) {
+        self.advance();
+        for id in self.story.follow(&self.events, &self.session_links) {
+            self.acts.changed(id);
+        }
+        self.noted_edit();
+        self.follow_link_titles();
+    }
+
+    fn noted_edit(&mut self) {
+        self.acts.changed(WHOLE_FILE);
+        self.run = None;
+        self.edits = self.edits.edited();
+    }
+
+    fn follow_link_titles(&mut self) {
+        let shape = self.shape();
+        for (at, &day) in shape.days().iter().enumerate() {
+            self.follow_link_title(at, day);
+        }
+    }
+
+    /// Note an old label of an event, so that the links in the session notes can follow.
+    fn follow_link_title(&mut self, at: usize, day: u64) {
+        let event = &self.events[at];
+        let label = reference_label(event, day);
+        if let Some(old) = self.link_titles.insert(event.id.clone(), label.clone())
+            && old != label
+        {
+            let labels = self.renamed_links.entry(event.id.clone()).or_default();
+            if !labels.contains(&old) {
+                labels.push(old);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn events_mut(&mut self) -> &mut Vec<Event> {
+        self.advance();
+        &mut self.events
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
+        self.events_mut().iter_mut().find(|event| event.id == id)
+    }
+
+    /// Change an event as typed: its last act ends, and no Undo is kept.
+    pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
+        let Some(at) = self.position(id) else {
+            return false;
+        };
+        let before = self.events[at].clone();
+        edit(&mut self.events[at]);
+        let after = &self.events[at];
+        if *after == before {
+            return true;
+        }
+        let mut other = after.clone();
+        other.title.clone_from(&before.title);
+        other.place.clone_from(&before.place);
+        other.notes.clone_from(&before.notes);
+        other.result.clone_from(&before.result);
+        if other != before {
+            self.touch();
+            return true;
+        }
+        if before.title != after.title {
+            self.names.forget();
+        }
+        self.any.revise(Self::next);
+        if self.words_edited.last() != Some(&at) {
+            self.words_edited.push(at);
+        }
+        self.story.edit(at, after, &self.session_links);
+        self.acts.changed(id);
+        self.noted_edit();
+        let day = self.made_shape().days[at];
+        self.follow_link_title(at, day);
+        true
+    }
+
+    /// Replace the words of a field, while it still holds `before`.
+    pub fn replace_text(
+        &mut self,
+        id: &str,
+        field: fn(&mut Event) -> &mut String,
+        before: &str,
+        after: &str,
+    ) -> bool {
+        let Some(at) = self.position(id) else {
+            return false;
+        };
+        field(&mut self.events[at]) == before
+            && self.edit_event(id, |event| after.clone_into(field(event)))
+    }
+
+    /// Keep the result of an act on `event`. Its Undo reads the file again first.
+    fn done(
+        &mut self,
+        event: Event,
+        words: String,
+        label: String,
+        undo: impl Fn(&mut Self) -> Result<(), &'static str> + 'static,
+    ) {
         let id = event.id.clone();
-        self.events.insert(at, event);
+        self.acted.insert(id.clone(), event);
+        self.acts
+            .done(id.clone(), words, format!("Undo {label}"), move |book| {
+                if !book.read_if_changed() || book.unreadable().is_some() {
+                    return Err(FILE_CHANGED.into());
+                }
+                undo(book)?;
+                book.touch();
+                book.undone = Some(id.clone());
+                Ok(())
+            });
+    }
+
+    /// Change event `at` as one act.
+    pub(crate) fn change(
+        &mut self,
+        at: usize,
+        words: impl Into<String>,
+        label: impl Into<String>,
+        change: impl FnOnce(&mut Event),
+    ) {
+        let before = self.story.piece(at).clone();
+        change(&mut self.events[at]);
         self.touch();
-        id
+        let after = self.story.piece(at).clone();
+        let undo = move |book: &mut Self| {
+            let at = book.position(&after.event.id);
+            let at = at.filter(|&at| *book.story.piece(at) == after);
+            let at = at.ok_or(EVENT_CHANGED)?;
+            book.events[at] = before.event.clone();
+            book.story.set(at, before.clone());
+            Ok(())
+        };
+        self.done(self.events[at].clone(), words.into(), label.into(), undo);
     }
 
-    pub fn add_long_rest(&mut self, session: Uuid) -> String {
-        let mut event = Event::new(new_id(), Kind::LongRest, Some(session));
-        event.restores = true;
-        event.played_order = self.next_order();
-        self.add_at(self.session_end(Some(session)), event)
+    pub fn undo(&mut self, id: ResultOrder) -> bool {
+        acts::undo(self, |book| &mut book.acts, id);
+        self.act(id).is_none()
     }
 
+    pub fn set_kind(&mut self, id: &str, kind: Kind) {
+        if let Some(at) = self.position(id)
+            && let event = &self.events[at]
+            && event.run.is_none()
+            && event.kind != kind
+        {
+            let words = format!("Changed “{}” to {}.", self.label(at), kind.word());
+            self.change(at, words, "change Kind", |event| event.kind = kind);
+        }
+    }
+
+    pub fn set_session(&mut self, id: &str, session: Option<Uuid>) {
+        if let Some(at) = self.position(id)
+            && self.events[at].own_session() != session
+        {
+            let words = format!("Changed Session for “{}”.", self.label(at));
+            self.change(at, words, "change Session", |event| {
+                event.set_own_session(session)
+            });
+        }
+    }
+
+    pub fn move_run_to_session(&mut self, run: Uuid, session: Uuid, name: &str) -> bool {
+        let at = self.run_position(run);
+        if let Some(at) = at {
+            let label = self.label(at);
+            let words = format!("{label} moved to {name}.");
+            self.change(at, words, format!("move {label}"), |event| {
+                event.move_run_to(session)
+            });
+        }
+        at.is_some()
+    }
+
+    /// Whether a long rest counts for the starting HP of its session.
     pub fn set_restores(&mut self, id: &str, restores: bool) {
         let Some(at) = self.position(id) else {
             return;
@@ -1845,105 +1261,191 @@ impl Book {
             0 if restores => self.next_order(),
             _ => event.hp_order,
         };
-        self.act(at, Act::Ruling, |event| {
+        let words = match restores {
+            true => "This long rest counts for starting HP in its session.",
+            false => "This long rest no longer counts for starting HP.",
+        };
+        self.change(at, words, "change starting HP", |event| {
             event.restores = restores;
             event.hp_order = order;
         });
     }
 
-    pub fn ruling_shown(&self, id: &str) -> Option<Shown<'_, EventAct>> {
-        self.event_act(id).filter(|shown| shown.value().is_ruling())
+    fn label(&self, at: usize) -> String {
+        self.events[at].label(self.made_shape().days[at])
     }
 
-    pub fn choice_shown(&self, id: &str) -> Option<Shown<'_, EventAct>> {
-        self.event_act(id)
-            .filter(|shown| shown.value().choice().is_some())
+    pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
+        (!self.events.is_empty() && self.made_shape().now.is_none())
+            .then(|| self.add_at(0, Event::new(new_id(), Kind::Day, session)))
     }
 
-    pub fn checks_done(&self, id: &str) -> Option<Shown<'_, EventAct>> {
-        self.event_act(id)
-            .filter(|shown| shown.value().checks().is_some())
+    pub fn add(&mut self, kind: Kind, session: Option<Uuid>) -> String {
+        let event = Event::new(new_id(), kind, session);
+        self.add_at(self.session_end(session), event)
     }
 
-    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
-        let Some(index) = self.position(id) else {
-            return Err("This event is no longer in the timeline. Nothing moved.");
-        };
-        let at = match place {
+    pub fn rest_after_fight(&mut self, id: &str, session: Option<Uuid>) -> Option<String> {
+        let at = self.position(id)?;
+        self.events[at].run?;
+        Some(self.add_at(at + 1, Event::new(new_id(), Kind::LongRest, session)))
+    }
+
+    pub fn add_long_rest(&mut self, session: Uuid) -> String {
+        let mut event = Event::new(new_id(), Kind::LongRest, Some(session));
+        event.restores = true;
+        event.played_order = self.next_order();
+        self.add_at(self.session_end(Some(session)), event)
+    }
+
+    fn add_at(&mut self, at: usize, event: Event) -> String {
+        let id = event.id.clone();
+        self.events.insert(at, event);
+        self.touch();
+        id
+    }
+
+    /// Give a new event its result, with its Undo. `to`: its session's name.
+    pub fn record_added(
+        &mut self,
+        id: &str,
+        to: Option<&str>,
+        saved_runs: &SavedRuns,
+    ) -> Option<ResultOrder> {
+        let at = self.position(id)?;
+        let after = self.story.piece(at).clone();
+        let (event, label) = (after.event.clone(), self.label(at));
+        let session = event.own_session();
+        let restores = (event.restores && session.is_some())
+            .then(|| fights_that_keep_hp(&self.events, session, saved_runs));
+        let words = added_message(&label, to, restores);
+        self.done(event, words, format!("add {label}"), move |book| {
+            let at = book.position(&after.event.id);
+            let at = at.filter(|&at| *book.story.piece(at) == after);
+            let at = at.ok_or(EVENT_CHANGED)?;
+            book.story.remove(at, true);
+            book.events.remove(at);
+            Ok(())
+        });
+        self.acts.of(id).map(|act| act.id)
+    }
+
+    pub fn add_marker(&mut self, source: &RecordedMarker, to: Option<&str>) -> bool {
+        if self.suggested_event(source).is_some() {
+            return false;
+        }
+        let marker = source.marker();
+        let session = Some(source.session);
+        let mut event = Event::new(new_id(), marker.kind, session);
+        event.title.clone_from(&marker.title);
+        event.place.clone_from(&marker.place);
+        event.duration.clone_from(&marker.duration);
+        event.marker.clone_from(&source.key);
+        if !marker.at.is_empty() {
+            event.notes = format!("Near {} in the recording.", marker.at);
+        }
+        let id = self.add_at(self.session_end(session), event);
+        self.record_added(&id, to, SavedRuns::none()).is_some()
+    }
+
+    fn place_of(&self, at: usize) -> Place {
+        match at.checked_sub(1) {
+            Some(before) => Place::After(self.events[before].id.clone()),
+            None => Place::Start,
+        }
+    }
+
+    fn move_to(&mut self, at: usize, place: &Place) -> Result<usize, &'static str> {
+        let to = match place {
             Place::Start => 0,
-            Place::After(after) if after == id => {
+            Place::After(after) if *after == self.events[at].id => {
                 return Err("An event cannot go after itself. Nothing moved.");
             }
             Place::After(after) => {
-                let Some(before) = self.position(after) else {
-                    return Err("That event is no longer in the timeline. Nothing moved.");
-                };
-                if before < index { before + 1 } else { before }
+                let gone = "That event is no longer in the timeline. Nothing moved.";
+                let before = self.position(after).ok_or(gone)?;
+                if before < at { before + 1 } else { before }
             }
         };
-        if at != index {
-            self.move_event(index, at);
-            self.touch();
-            let order = self.events.iter().map(|event| event.id.clone()).collect();
-            let (from, to) = (index, at);
-            self.record(at, How::Place { from, to, order }, Act::Placed);
+        let event = self.events.remove(at);
+        self.events.insert(to, event);
+        self.story.place(at, to);
+        Ok(to)
+    }
+
+    pub fn place(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
+        let gone = "This event is no longer in the timeline. Nothing moved.";
+        let from = self.position(id).ok_or(gone)?;
+        let (label, before) = (self.label(from), self.place_of(from));
+        let to = self.move_to(from, place)?;
+        if to == from {
+            return Ok(());
         }
+        self.touch();
+        let (now, id) = (self.place_of(to), id.to_owned());
+        let way = if to < from { "up" } else { "down" };
+        let words = format!("Moved “{label}” {way}.");
+        let event = self.events[to].clone();
+        self.done(event, words, format!("move {label}"), move |book| {
+            let at = book.position(&id).filter(|&at| book.place_of(at) == now);
+            let at = at.ok_or("The order of the events changed since, so nothing was undone.")?;
+            book.move_to(at, &before).map(drop)
+        });
         Ok(())
     }
 
-    fn move_event(&mut self, from: usize, to: usize) {
-        let event = self.events.remove(from);
-        self.events.insert(to, event);
-        self.story.place(from, to);
-    }
-
-    pub fn placed_shown(&self) -> impl Iterator<Item = Shown<'_, EventAct>> {
-        let moves = self.with_act_index(|index| index.moves.clone());
-        moves
-            .into_iter()
-            .filter_map(|position| self.results.acts.at_position(position))
-    }
-
-    pub fn remove(&mut self, id: &str) {
-        self.remove_linked(id, Vec::new(), false);
-    }
-
-    pub fn remove_linked(&mut self, id: &str, mentions: Vec<(Uuid, String)>, reopen: bool) {
+    /// Delete an event. `notes`: the session notes that link to it.
+    pub fn remove(&mut self, id: &str, notes: &[String]) {
         let Some(at) = self.position(id) else {
             return;
         };
-        let after = self.current_piece(at);
-        let label = after.item.label(self.shape().days[at]);
-        let owner = self.of_event(id);
-        let follows = at.checked_sub(1).map(|at| self.events[at].id.clone());
-        self.events.remove(at);
+        let label = self.label(at);
+        let event = self.events.remove(at);
+        let removed = self.story.remove(at, false);
         self.touch();
-        self.results.acts.record(EventAct {
-            owner,
-            item: ItemAct {
-                after,
-                how: How::Remove { follows },
-            },
-            label,
-            what: Act::Removed(Removal {
-                action: REMOVAL_ACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                mentions,
-                reopen,
-            }),
+        let facts = match event.run {
+            Some(_) => event.result.clone(),
+            None => event.facts(&event.result, false),
+        };
+        let mut words = match facts.trim() {
+            "" => format!("Deleted “{label}”."),
+            facts => format!("Deleted “{label}” ({facts})."),
+        };
+        if !notes.is_empty() {
+            words.push_str(&format!(
+                " These notes still link to it: {}.",
+                notes.join(", ")
+            ));
+        }
+        self.done(event, words, format!("delete {label}"), move |book| {
+            let event = &removed.piece.event;
+            let known = event
+                .run
+                .is_some_and(|run| book.run_position(run).is_some());
+            if known || book.position(&event.id).is_some() {
+                return Err(EVENT_CHANGED);
+            }
+            let at = book.story.put_back(&removed);
+            book.events.insert(at, event.clone());
+            Ok(())
         });
     }
+}
 
-    pub fn removals(&self) -> impl Iterator<Item = &EventAct> {
-        self.results
-            .acts
-            .newest_first(self.path().unwrap_or_else(|| Path::new("")))
-            .map(|shown| shown.value())
-            .filter(|act| act.removal().is_some())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn removed(&self) -> Option<&str> {
-        self.removals().next().map(EventAct::label)
+/// The fights that Splat records by itself.
+impl Book {
+    pub fn leave_journey(&mut self, run: Uuid) {
+        let Some(from) = self.run_position(run) else {
+            return;
+        };
+        let session = self.events[from].own_session();
+        let last = self.session_end(session) - 1;
+        self.events[from].within = None;
+        let event = self.events.remove(from);
+        self.events.insert(last, event);
+        self.story.place(from, last);
+        self.touch();
+        self.save();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1966,14 +1468,6 @@ impl Book {
         }
     }
 
-    pub fn next_order(&self) -> u64 {
-        next_order(
-            self.events
-                .iter()
-                .chain(self.removals().map(EventAct::event)),
-        )
-    }
-
     pub fn record_change(
         &mut self,
         before: Option<&RunFact>,
@@ -1981,9 +1475,8 @@ impl Book {
         session: Option<Uuid>,
         road: Option<&Within>,
     ) {
-        let history = matches!(fact.state, RunState::Ended(_))
-            && before
-                .is_none_or(|old| old.id == fact.id && matches!(old.state, RunState::Ended(_)));
+        let ended = |fact: &RunFact| matches!(fact.state, RunState::Ended(_));
+        let history = ended(fact) && before.is_none_or(|old| old.id == fact.id && ended(old));
         if history && !self.knows_run(fact) {
             return;
         }
@@ -2010,35 +1503,29 @@ impl Book {
             self.touch();
             Some(at)
         });
-        let automatic = |id, result, order, within| {
+        let new_event = |id| {
             let mut event = Event::new(id, Kind::Encounter, session);
             event.title = fact.name.clone();
             event.run = Some(fact.id);
-            event.result = result;
-            event.played_order = order;
-            event.within = within;
             event
         };
         let result = match &fact.state {
             RunState::Setup => {
-                if let Some(index) = index {
-                    let event = &self.events[index];
-                    if *event
-                        == automatic(
-                            event.id.clone(),
-                            event.result.clone(),
-                            event.played_order,
-                            event.within.clone(),
-                        )
-                    {
-                        self.story.spell(&self.events, &self.session_links);
-                        self.story.take_back(index);
-                        self.events.remove(index);
-                        self.touch();
-                    } else if !event.result.is_empty() {
-                        self.events[index].result.clear();
-                        self.touch();
-                    }
+                let Some(index) = index else {
+                    return;
+                };
+                let event = &mut self.events[index];
+                let mut plain = new_event(event.id.clone());
+                plain.result.clone_from(&event.result);
+                plain.played_order = event.played_order;
+                plain.within.clone_from(&event.within);
+                if *event == plain {
+                    self.story.remove(index, true);
+                    self.events.remove(index);
+                    self.touch();
+                } else if !event.result.is_empty() {
+                    event.result.clear();
+                    self.touch();
                 }
                 return;
             }
@@ -2048,80 +1535,38 @@ impl Book {
             }
             RunState::Ended(outcome) => format!("{outcome}, round {}", fact.round),
         };
-        match index {
-            Some(index) => {
-                if self.events[index].result != result {
-                    self.events[index].result = result;
-                    self.touch();
-                }
-                if *played {
-                    let next = self.next_order();
-                    if self.events[index].record_play(session, next) {
-                        self.touch();
-                    }
-                }
-            }
-            None => {
-                let order = self.next_order();
-                let road = road
-                    .as_ref()
-                    .and_then(|within| Some((self.journey_place(within)?, within.clone())));
-                let (at, within) = match road {
-                    Some((at, within)) => (at, Some(within)),
-                    None => (self.session_end(session), None),
-                };
-                let event = automatic(new_id(), result, order, within);
-                self.events.insert(at, event);
+        let next = self.next_order();
+        if let Some(index) = index {
+            let event = &mut self.events[index];
+            let same = event.result == result;
+            event.result = result;
+            if *played && event.record_play(session, next) || !same {
                 self.touch();
             }
+            return;
         }
+        let mut event = new_event(new_id());
+        event.result = result;
+        event.played_order = next;
+        let on_road = road.as_ref().and_then(|within| {
+            event.within = Some(within.clone());
+            self.journey_place(within)
+        });
+        if on_road.is_none() {
+            event.within = None;
+        }
+        self.add_at(on_road.unwrap_or_else(|| self.session_end(session)), event);
     }
 
     fn journey_place(&self, within: &Within) -> Option<usize> {
         let after = self.position(&within.journey)? + 1;
-        let earlier = self.events[after..].iter().take_while(|other| {
-            other
-                .within
-                .as_ref()
-                .is_some_and(|other| other.journey == within.journey && other.at <= within.at)
-        });
-        Some(after + earlier.count())
-    }
-
-    pub fn suggested_event(&self, source: &RecordedMarker) -> Option<&Event> {
-        self.events.get(*self.shape().markers.get(&source.key)?)
-    }
-
-    pub fn add_marker(&mut self, source: &RecordedMarker) -> Option<Ticket> {
-        if self.suggested_event(source).is_some() {
-            return None;
-        }
-        let marker = source.marker();
-        let session = Some(source.session);
-        let mut event = Event::new(new_id(), marker.kind, session);
-        event.title.clone_from(&marker.title);
-        event.place.clone_from(&marker.place);
-        event.duration.clone_from(&marker.duration);
-        event.marker.clone_from(&source.key);
-        if !marker.at.is_empty() {
-            event.notes = format!("Near {} in the recording.", marker.at);
-        }
-        let at = self.session_end(session);
-        self.add_at(at, event);
-        Some(self.record(at, How::Add, Act::Added))
-    }
-
-    pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
-        self.revision.advance();
-        self.events.iter_mut().find(|event| event.id == id)
+        let earlier = |event: &&Event| {
+            let of = event.within.as_ref();
+            of.is_some_and(|of| of.journey == within.journey && of.at <= within.at)
+        };
+        Some(after + self.events[after..].iter().take_while(earlier).count())
     }
 }
-
-#[cfg(test)]
-#[path = "timeline/test_support.rs"]
-mod test_support;
-#[cfg(test)]
-pub use test_support::{TestUndo, press_footer_undo};
 
 #[cfg(test)]
 mod tests {

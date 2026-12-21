@@ -1,10 +1,7 @@
 use super::*;
-use crate::{
-    content::{
-        layout::{Cell, Flag, content_lines},
-        list_formats::machine,
-    },
-    pieces::{Item, Piece, Pieces},
+use crate::content::{
+    layout::{Cell, Flag, content_lines},
+    list_formats::machine,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -152,12 +149,13 @@ fn clean(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }
 
-fn head(event: Stored<'_>) -> String {
-    let (kind, title) = (event.kind.word(), clean(event.title));
-    match title.trim() {
-        _ if event.kind == Kind::Day => format!("## {}\n", clean(&event.name(0))),
-        "" => format!("- {kind} ^{}\n", event.id),
-        title => format!("- {kind}: **{title}** ^{}\n", event.id),
+fn head(event: &Event) -> String {
+    let title = clean(&event.title);
+    match (event.kind, title.trim()) {
+        (Kind::Day, "") => "## Day 0\n".into(),
+        (Kind::Day, title) => format!("## Day 0: {title}\n"),
+        (kind, "") => format!("- {} ^{}\n", kind.word(), event.id),
+        (kind, title) => format!("- {}: **{title}** ^{}\n", kind.word(), event.id),
     }
 }
 
@@ -208,12 +206,6 @@ impl Row {
             words.replace_range(digits, &"0".repeat(width));
         }
         words
-    }
-}
-
-impl Item for Event {
-    fn id(&self) -> &str {
-        &self.id
     }
 }
 
@@ -468,19 +460,19 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     }
     flags.sort_by_key(|flag| flag.line);
     let mut starts = rows.iter().map(|row| row.range().start);
-    let mut pieces = Pieces::new(&text[..starts.next().unwrap_or(text.len())]);
+    let mut story = Story {
+        pieces: Vec::new(),
+        gaps: vec![text[..starts.next().unwrap_or(text.len())].to_owned()],
+        saved: HashMap::new(),
+    };
     let starts: Vec<_> = starts.chain([text.len()]).collect();
     for (row, next) in rows.iter().zip(starts) {
-        let piece = Piece {
-            item: row.event.clone(),
+        story.pieces.push(Piece {
+            event: row.event.clone(),
             words: row.words(&text).into(),
-        };
-        pieces.push(piece, &text[row.range().end..next]);
+        });
+        story.gaps.push(text[row.range().end..next].to_owned());
     }
-    let mut story = Story {
-        pieces,
-        ..Story::default()
-    };
     story.saved();
     Read {
         story,
@@ -495,67 +487,92 @@ pub fn parse(text: &str) -> (Vec<Event>, Vec<Flag>) {
     (read.events, read.flags)
 }
 
+/// An event and its exact words in the file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub event: Event,
+    pub words: Arc<str>,
+}
+
+/// The file as pieces and the words between them, which Splat never writes.
 #[derive(Clone, Debug)]
 pub struct Story {
-    pieces: Pieces<Event>,
-    unsaved: HashSet<String>,
-    in_file: HashMap<String, Arc<str>>,
+    pieces: Vec<Piece>,
+    gaps: Vec<String>,
+    saved: HashMap<String, Arc<str>>,
+}
+
+/// A removed event, with what its Undo needs to put the file back.
+#[derive(Clone, Debug)]
+pub struct Removed {
+    pub piece: Piece,
+    neighbours: [Option<String>; 2],
+    around: [String; 2],
+    joined: String,
 }
 
 impl Default for Story {
     fn default() -> Self {
         Self {
-            pieces: Pieces::new(format!(
+            pieces: Vec::new(),
+            gaps: vec![format!(
                 "---\ntimeline_version: {VERSION}\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n"
-            )),
-            unsaved: HashSet::new(),
-            in_file: HashMap::new(),
+            )],
+            saved: HashMap::new(),
         }
     }
 }
 
 impl Story {
-    pub fn spell(&mut self, events: &[Event], sessions: &BTreeMap<Uuid, String>) {
+    /// Make the pieces those of `events`. Answers the ids of the events that changed.
+    pub fn follow(&mut self, events: &[Event], sessions: &BTreeMap<Uuid, String>) -> Vec<String> {
+        let mut changed = Vec::new();
         let wanted: HashSet<&str> = events.iter().map(|event| event.id.as_str()).collect();
-        for at in (0..self.pieces.items().len()).rev() {
-            if !wanted.contains(self.pieces.items()[at].item.id()) {
-                self.pieces.hide(at);
+        for at in (0..self.pieces.len()).rev() {
+            if !wanted.contains(self.pieces[at].event.id.as_str()) {
+                changed.push(self.remove(at, false).piece.event.id);
             }
         }
         for (at, event) in events.iter().enumerate() {
-            let rest = &self.pieces.items()[at..];
-            match rest.iter().position(|piece| piece.item.id == event.id) {
+            match self.pieces[at..]
+                .iter()
+                .position(|p| p.event.id == event.id)
+            {
                 Some(0) => {}
-                Some(later) => self.place(at + later, at),
+                Some(later) => {
+                    let piece = self.pieces.remove(at + later);
+                    self.pieces.insert(at, piece);
+                }
                 None => {
-                    let mut item = Event::new(event.id.clone(), event.kind, None);
-                    item.title.clone_from(&event.title);
-                    let machine = Field::Machine.lines(&item, &[], sessions);
-                    let words = head(Stored::of(&item)) + &machine;
+                    let mut new = Event::new(event.id.clone(), event.kind, None);
+                    new.title.clone_from(&event.title);
+                    let words = head(&new) + &Field::Machine.lines(&new, &[], sessions);
                     let words = words.into();
-                    self.unsaved.insert(event.id.clone());
-                    self.pieces.insert(at, Piece { item, words });
+                    self.insert(at, Piece { event: new, words });
                 }
             }
-            self.edit(at, event, sessions);
+            if self.edit(at, event, sessions) {
+                changed.push(event.id.clone());
+            }
         }
+        changed
     }
 
-    pub fn edit(&mut self, at: usize, event: &Event, sessions: &BTreeMap<Uuid, String>) {
-        let old = &self.pieces.items()[at];
-        if old.item == *event {
-            return;
+    /// Write the fields that differ in event `at`, and leave its other words.
+    pub fn edit(&mut self, at: usize, event: &Event, sessions: &BTreeMap<Uuid, String>) -> bool {
+        let old = &self.pieces[at];
+        if old.event == *event {
+            return false;
         }
-        self.unsaved.insert(event.id.clone());
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
         for row in rows(&old.words).0.iter().take(1) {
             if (row.event.kind, &row.event.title) != (event.kind, &event.title) {
-                edits.push((row.head.range.clone(), head(Stored::of(event))));
+                edits.push((row.head.range.clone(), head(event)));
             }
             for field in Field::ALL {
                 let lines = field.lines(event, &row.bad.1, sessions);
                 let before = match field {
-                    Field::Session => &old.item,
+                    Field::Session => &old.event,
                     _ => &row.event,
                 };
                 if lines == field.lines(before, &row.bad.1, sessions) {
@@ -581,104 +598,114 @@ impl Story {
             copied = range.end;
         }
         words.push_str(&old.words[copied..]);
-        self.pieces.set(
-            at,
-            Piece {
-                item: event.clone(),
-                words: words.into(),
-            },
-        );
+        self.pieces[at] = Piece {
+            event: event.clone(),
+            words: words.into(),
+        };
+        true
+    }
+
+    pub fn piece(&self, at: usize) -> &Piece {
+        &self.pieces[at]
+    }
+
+    pub fn set(&mut self, at: usize, piece: Piece) {
+        self.pieces[at] = piece;
+    }
+
+    pub fn insert(&mut self, at: usize, piece: Piece) {
+        self.pieces.insert(at, piece);
+        self.gaps.insert(at.max(1), "\n".into());
     }
 
     pub fn place(&mut self, from: usize, to: usize) {
-        let id = self.pieces.items()[from].item.id.clone();
-        self.unsaved.insert(id);
-        self.pieces.place(from, to);
+        let piece = self.pieces.remove(from);
+        self.pieces.insert(to, piece);
     }
 
-    pub fn text(&self, days: &[u64]) -> String {
-        self.pieces.text(|text, at, piece| {
-            let head = piece.words.lines().next().unwrap_or_default();
-            let mut rest = &*piece.words;
-            if let Some((_, digits)) = written_day(head) {
-                let width = digits.len();
-                text.push_str(&rest[..digits.start]);
-                text.push_str(&format!("{:0width$}", days[at]));
-                rest = &rest[digits.end..];
-            }
-            text.push_str(rest);
-        })
-    }
-
-    pub fn piece(&self, at: usize) -> Option<&Piece<Event>> {
-        self.pieces.items().get(at)
-    }
-
-    pub fn pieces(&self) -> &[Piece<Event>] {
-        self.pieces.items()
-    }
-
-    pub fn put_back(&mut self, at: usize, piece: Piece<Event>) {
-        self.unsaved.insert(piece.item.id.clone());
-        self.pieces.set(at, piece);
-    }
-
-    pub fn insert(&mut self, at: usize, piece: Piece<Event>) {
-        self.unsaved.insert(piece.item.id.clone());
-        self.pieces.insert(at, piece);
-    }
-
-    pub fn take_back(&mut self, at: usize) {
-        self.pieces.take_back(at);
-    }
-
-    pub fn show(&mut self, id: &str) -> Option<usize> {
-        self.unsaved.insert(id.to_owned());
-        self.pieces.show(id)
-    }
-
-    pub fn keep_hidden(&mut self, old: Self) {
-        self.pieces.keep_hidden(old.pieces);
-    }
-
-    pub fn unsaved(&self, id: &str) -> bool {
-        self.unsaved.contains(id)
-    }
-
-    pub fn saved(&mut self) {
-        self.unsaved.clear();
-        self.in_file = self.words_by_id();
-    }
-
-    pub fn undone(&mut self, id: &str) {
-        let now = self.pieces.items().iter().find(|piece| piece.item.id == id);
-        if now.map(|piece| &piece.words) == self.in_file.get(id) {
-            self.unsaved.remove(id);
+    /// Take out event `at` and one blank line with it. The words around it join. `added`: this
+    /// undoes an `insert`, so the blank line is always its own.
+    pub fn remove(&mut self, at: usize, added: bool) -> Removed {
+        let id = |at: usize| Some(self.pieces.get(at)?.event.id.clone());
+        let neighbours = [at.checked_sub(1).and_then(id), id(at + 1)];
+        let piece = self.pieces.remove(at);
+        let after = self.gaps.remove(at + 1);
+        let gap = &mut self.gaps[at];
+        let around = [gap.clone(), after.clone()];
+        let blank = gap == "\n" || gap.ends_with("\n\n");
+        if blank && (added || after.is_empty() || after.starts_with('\n')) {
+            gap.pop();
+        }
+        gap.push_str(&after);
+        Removed {
+            piece,
+            neighbours,
+            around,
+            joined: gap.clone(),
         }
     }
 
-    fn words_by_id(&self) -> HashMap<String, Arc<str>> {
-        let pieces = self.pieces.items().iter();
-        pieces
-            .map(|piece| (piece.item.id.clone(), piece.words.clone()))
-            .collect()
+    /// Put a removed event back at its place, and answer the place.
+    pub fn put_back(&mut self, removed: &Removed) -> usize {
+        let [before, after] = &removed.neighbours;
+        let find = |id: &Option<String>| {
+            let id = id.as_ref()?;
+            self.pieces.iter().position(|piece| piece.event.id == *id)
+        };
+        let at = find(before).map(|at| at + 1).or_else(|| find(after));
+        let at = at.unwrap_or(0);
+        if self.gaps[at] == removed.joined {
+            let [before, after] = removed.around.clone();
+            self.pieces.insert(at, removed.piece.clone());
+            self.gaps[at] = before;
+            self.gaps.insert(at + 1, after);
+        } else {
+            self.insert(at, removed.piece.clone());
+        }
+        at
     }
 
-    pub fn compare(&mut self, saved: &Self) {
-        self.in_file = saved.in_file.clone();
-        self.unsaved = self
-            .pieces
-            .items()
-            .iter()
-            .filter(|piece| self.in_file.get(&piece.item.id) != Some(&piece.words))
-            .map(|piece| piece.item.id.clone())
-            .collect();
+    pub fn text(&self, days: &[u64]) -> String {
+        let mut text = self.gaps[0].clone();
+        for ((piece, gap), day) in self.pieces.iter().zip(&self.gaps[1..]).zip(days) {
+            let mut rest = &*piece.words;
+            if let Some((_, digits)) = written_day(rest.lines().next().unwrap_or_default()) {
+                let width = digits.len();
+                text.push_str(&rest[..digits.start]);
+                text.push_str(&format!("{day:0width$}"));
+                rest = &rest[digits.end..];
+            }
+            text.push_str(rest);
+            text.push_str(gap);
+        }
+        text
+    }
+
+    pub fn words(&self, id: &str) -> Option<&Arc<str>> {
+        let piece = self.pieces.iter().find(|piece| piece.event.id == id);
+        piece.map(|piece| &piece.words)
+    }
+
+    pub fn unsaved(&self, at: usize) -> bool {
+        let piece = &self.pieces[at];
+        self.saved.get(&piece.event.id) != Some(&piece.words)
+    }
+
+    /// The pieces are the file's now.
+    pub fn saved(&mut self) {
+        let words = |piece: &Piece| (piece.event.id.clone(), piece.words.clone());
+        self.saved = self.pieces.iter().map(words).collect();
+    }
+
+    /// `file` holds what is on disk.
+    pub fn compare(&mut self, file: &Self) {
+        self.saved.clone_from(&file.saved);
     }
 }
 
 pub fn render(events: &[Event], sessions: &BTreeMap<Uuid, String>) -> String {
     let mut story = Story::default();
-    story.spell(events, sessions);
+    story.follow(events, sessions);
     story.text(&day_numbers(events))
 }
 
@@ -744,7 +771,7 @@ mod tests {
     ) -> String {
         let mut read = read(text, Some(sessions));
         change(&mut read.events);
-        read.story.spell(&read.events, sessions);
+        read.story.follow(&read.events, sessions);
         let after = read.story.text(&day_numbers(&read.events));
         assert_eq!(
             not_read_back(&read.events, &super::read(&after, Some(sessions)).events),
@@ -762,193 +789,43 @@ mod tests {
     }
 
     #[test]
-    fn undo_of_any_item_in_any_order_gives_back_the_dms_words() {
+    fn undo_in_any_order_gives_back_the_dms_words() {
         let text = "---\n# Keep this comment\ntimeline_version: 3\n---\n\nThe road so far.\n\n\
             ## Day 01:   Begins\n  %% My words %%\n%% splat id=t-day %%\n\n\
             - Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  %% splat order=1 %%\n\n  - weather: rain\n\n\
             A paragraph from the DM.\n- Long rest ^t-rest\n- Travel: Road ^t-road\n  %% Keep this. %%\n  - Notes: Watch.\n    And listen.\n\n\
             ## Day 2\n%% splat id=t-two %%\n\n- Event: **Gate** ^t-gate\n%% Ask about the map. %%\n\nAfter the gate.\n";
-        let sessions = none();
-        let Read {
-            mut story,
-            mut events,
-            ..
-        } = read(text, None);
-        events.retain(|event| event.id != "t-gate" && event.id != "t-rest");
-        story.spell(&events, &sessions);
-        let deleted = story.text(&day_numbers(&events));
-        let expected = text
-            .replace("- Long rest ^t-rest\n", "")
-            .replace("- Event: **Gate** ^t-gate\n", "");
-        assert_eq!(deleted, expected, "a delete keeps the DM's comment");
-        let outside = deleted.replace("A paragraph from the DM.", "The DM's new paragraph.");
-        let old = std::mem::replace(&mut story, read(&outside, None).story);
-        story.keep_hidden(old);
-        let kept = story.text(&day_numbers(&events));
-        assert_eq!(
-            kept, outside,
-            "keeping a removal changes no word of the file"
-        );
-        let at = story.show("t-rest").unwrap();
-        events.insert(at, story.piece(at).unwrap().item.clone());
-        let shown = "The DM's new paragraph.\n- Long rest ^t-rest\n\n- Travel: Road";
-        assert!(story.text(&day_numbers(&events)).contains(shown));
-        event_changes_match_the_reference(
-            &sessions,
-            Kind::Travel,
-            concat!(
-                "- Travel: **Rope bridge** ^t-bridge\n",
-                "  - Notes: Changed.\n    - Twice: yes\n  - weather: rain\n",
-            ),
-        );
-        event_changes_match_the_reference(
-            &sessions,
-            Kind::Day,
-            concat!(
-                "## Day 1: Rope bridge\n",
-                "  - Notes: Changed.\n    - Twice: yes\n  - weather: rain\n",
-                "%% splat id=t-bridge %%\n",
-            ),
-        );
-    }
-
-    fn event_changes_match_the_reference(
-        sessions: &BTreeMap<Uuid, String>,
-        changed_kind: Kind,
-        changed_bridge: &str,
-    ) {
-        #[derive(Clone, Copy, Debug)]
-        enum Change {
-            Edit,
-            Delete,
-            Add,
-        }
-        use Change::{Add, Delete, Edit};
-
-        const ORDERS: [[Change; 3]; 6] = [
-            [Edit, Delete, Add],
-            [Edit, Add, Delete],
-            [Delete, Edit, Add],
-            [Delete, Add, Edit],
-            [Add, Edit, Delete],
-            [Add, Delete, Edit],
-        ];
-        const INTRO: &str = "---\ntimeline_version: 3\n---\n\nThe road so far.\n\n";
-        const TORCH: &str = "- Major event: **Torch** ^t-torch\n\n";
-        const BRIDGE: &str = "- Encounter: Bridge ^t-bridge\n  - weather: rain\n";
-        const BEFORE_GATE: &str = "\nA paragraph before the gate.\n";
-        const GATE: &str = "- Event: **Gate** ^t-gate\n";
-        const AFTER_GATE: &str = "\n%% Ask about the map. %%\n\n";
-        const FORD: &str = "- Travel: Ford ^t-ford\n";
-        const END: &str = "\nAfter the ford.\n";
-
-        let words = |[edited, deleted, added]: [bool; 3]| {
-            [
-                INTRO,
-                if added { TORCH } else { "" },
-                if edited { changed_bridge } else { BRIDGE },
-                BEFORE_GATE,
-                if deleted { "" } else { GATE },
-                AFTER_GATE,
-                FORD,
-                END,
-            ]
-            .concat()
+        let words = |story: &Story| {
+            let events: Vec<_> = story.pieces.iter().map(|p| p.event.clone()).collect();
+            story.text(&day_numbers(&events))
         };
-        let original = words([false; 3]);
-        let position =
-            |events: &[Event], id: &str| events.iter().position(|event| event.id == id).unwrap();
-
-        for changes in ORDERS {
-            for undos in ORDERS {
-                for reread in [false, true] {
-                    let Read {
-                        mut story,
-                        mut events,
-                        ..
-                    } = read(&original, None);
-                    let mut active = [false; 3];
-                    let mut before_bridge = None;
-
-                    for (undoing, steps) in [(false, changes), (true, undos)] {
-                        for change in steps {
-                            active[change as usize] = !undoing;
-                            match (change, undoing) {
-                                (Edit, false) => {
-                                    let at = position(&events, "t-bridge");
-                                    before_bridge = story.piece(at).cloned();
-                                    events[at].kind = changed_kind;
-                                    events[at].title = "Rope bridge".into();
-                                    events[at].notes = "Changed.\n- Twice: yes".into();
-                                }
-                                (Edit, true) => {
-                                    let at = position(&events, "t-bridge");
-                                    let before = before_bridge.take().unwrap();
-                                    events[at] = before.item.clone();
-                                    story.put_back(at, before);
-                                }
-                                (Delete, false) => {
-                                    events.remove(position(&events, "t-gate"));
-                                }
-                                (Delete, true) => {
-                                    let at = story.show("t-gate").unwrap();
-                                    events.insert(at, story.piece(at).unwrap().item.clone());
-                                }
-                                (Add, false) => {
-                                    events.insert(0, event(Kind::Event, "t-torch", "Torch"));
-                                }
-                                (Add, true) => {
-                                    let at = position(&events, "t-torch");
-                                    story.take_back(at);
-                                    events.remove(at);
-                                }
-                            }
-                            story.spell(&events, sessions);
-                            let context = format!(
-                                "{changed_kind:?}, change order {changes:?}, Undo order {undos:?}, \
-                                 reread {reread}: {change:?}, undoing {undoing}"
-                            );
-                            let actual = story.text(&day_numbers(&events));
-                            let expected = words(active);
-                            assert_eq!(actual, expected, "{context}");
-
-                            let read_again = read(&actual, None);
-                            let actual_ids: Vec<_> = read_again
-                                .events
-                                .iter()
-                                .map(|event| event.id.as_str())
-                                .collect();
-                            let [_, deleted, added] = active;
-                            let expected_ids: Vec<_> = [
-                                added.then_some("t-torch"),
-                                Some("t-bridge"),
-                                (!deleted).then_some("t-gate"),
-                                Some("t-ford"),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .collect();
-                            assert_eq!(actual_ids, expected_ids, "{context}");
-                            assert_eq!(
-                                not_read_back(&events, &read_again.events),
-                                None,
-                                "{context}"
-                            );
-                            if reread {
-                                let old = std::mem::replace(&mut story, read_again.story);
-                                story.keep_hidden(old);
-                                events = read_again.events;
-                                assert_eq!(
-                                    story.text(&day_numbers(&events)),
-                                    expected,
-                                    "{context}: reread"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
+        let at = |story: &Story, id: &str| story.pieces.iter().position(|p| p.event.id == id);
+        for first in [0, 1] {
+            let mut story = read(text, None).story;
+            let removed = ["t-gate", "t-rest"].map(|id| {
+                let at = at(&story, id).unwrap();
+                story.remove(at, false)
+            });
+            let expected = text
+                .replace("- Long rest ^t-rest\n", "")
+                .replace("- Event: **Gate** ^t-gate\n", "");
+            assert_eq!(words(&story), expected, "a delete keeps the DM's comment");
+            let added = event(Kind::Event, "t-torch", "Torch");
+            let mut events: Vec<_> = story.pieces.iter().map(|p| p.event.clone()).collect();
+            events.insert(2, added);
+            story.follow(&events, &none());
+            story.put_back(&removed[first]);
+            let torch = at(&story, "t-torch").unwrap();
+            story.remove(torch, true);
+            story.put_back(&removed[1 - first]);
+            assert_eq!(words(&story), text);
         }
+        let mut story = read(text, None).story;
+        let rest = story.remove(at(&story, "t-rest").unwrap(), false);
+        let outside = words(&story).replace("A paragraph from the DM.", "New words.");
+        let mut story = read(&outside, None).story;
+        story.put_back(&rest);
+        assert!(words(&story).contains("New words.\n- Long rest ^t-rest\n"));
     }
 
     #[test]

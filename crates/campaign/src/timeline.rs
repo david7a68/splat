@@ -134,32 +134,6 @@ impl Check {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Stored<'a> {
-    kind: Kind,
-    id: &'a str,
-    title: &'a str,
-}
-
-impl<'a> Stored<'a> {
-    pub fn of(event: &'a Event) -> Self {
-        Self {
-            kind: event.kind,
-            id: &event.id,
-            title: &event.title,
-        }
-    }
-
-    pub fn name(self, day: u64) -> String {
-        match (self.kind, self.title.trim()) {
-            (Kind::Day, "") => format!("Day {day}"),
-            (Kind::Day, title) => format!("Day {day}: {title}"),
-            (kind, "") => kind.word().to_owned(),
-            (_, title) => title.to_owned(),
-        }
-    }
-}
-
 impl Event {
     pub fn new(id: String, kind: Kind, session: Option<Uuid>) -> Self {
         Self {
@@ -263,39 +237,6 @@ pub struct PartyState {
     pub rest_order: u64,
     pub rested: bool,
     pub fights: Vec<(Uuid, String)>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CarryInput<'a> {
-    Fight {
-        run: Uuid,
-        title: &'a str,
-        kind: Kind,
-        played_order: u64,
-    },
-    Other {
-        kind: Kind,
-        restores: bool,
-        played_order: u64,
-    },
-}
-
-impl<'a> CarryInput<'a> {
-    pub fn of(event: &'a Event) -> Self {
-        match event.run {
-            Some(run) => Self::Fight {
-                run,
-                title: &event.title,
-                kind: event.kind,
-                played_order: event.played_order,
-            },
-            None => Self::Other {
-                kind: event.kind,
-                restores: event.restores,
-                played_order: event.starting_hp_order(),
-            },
-        }
-    }
 }
 
 pub fn party_state(events: &[Event], session: Option<Uuid>) -> PartyState {
@@ -501,8 +442,8 @@ pub fn day_number(start: Option<u64>) -> u64 {
 }
 
 pub fn reference_label(event: &Event, day: u64) -> String {
-    let label: String = Stored::of(event)
-        .name(day)
+    let label: String = event
+        .label(day)
         .chars()
         .filter(|c| !matches!(c, '[' | ']' | '|' | '#' | '^'))
         .collect();

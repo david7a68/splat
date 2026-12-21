@@ -330,20 +330,10 @@ impl Sessions {
         }
     }
 
-    /// The ticket belongs to just one store. The book owns event moves, including any refusal.
-    pub(super) fn undo_plan_move(&mut self, book: &mut Book, ticket: design::results::Ticket) {
+    pub(super) fn undo_plan_move(&mut self, ticket: design::results::Ticket) {
         let Some(session) = self.selected else {
             return;
         };
-        if let Some(shown) = book.results.acts.get_by(&ticket) {
-            if shown.value().placed_up().is_some()
-                && shown.value().event().is_in(Some(session))
-                && let Some(id) = book.undo(&ticket)
-            {
-                self.plan_row_focus = Some(RowId::Event(id));
-            }
-            return;
-        }
         let key = self.of_session(Some(session));
         let (Some(moves), Some(draft)) = (self.moved_rows.get_mut(&key), &mut self.draft) else {
             return;
@@ -404,11 +394,9 @@ impl Sessions {
         self.say(Tone::Warning, words, session);
     }
 
-    /// The open session's note move and the book's event move share the plan footer. Each
-    /// projects the same ticket its owner will use for Undo.
+    /// The open session's last move of a line in its note.
     pub(super) fn moved_lines<'f>(
         &self,
-        book: &Book,
         frame: &'f design::outcome::PaneFrame,
         messages: &mut design::outcome::Messages<'f, super::SessionAct>,
         pressed: super::SessionAct,
@@ -423,13 +411,6 @@ impl Sessions {
                 .undo(UndoStep::of(Verb::Move, name.to_owned()).pressed_as(pressed.clone()))
                 .into()
         };
-        for shown in book.placed_shown() {
-            if shown.value().event().is_in(Some(session))
-                && let Some(up) = shown.value().placed_up()
-            {
-                messages.kept(shown.outcome(frame, |moved| line(moved.label(), up)));
-            }
-        }
         let key = self.of_session(Some(session));
         if let Some(shown) = self.moved_rows.get(&key).and_then(|moves| moves.get(&key)) {
             messages.kept(shown.outcome(frame, |moved| line(&moved.name, moved.up)));
@@ -477,7 +458,7 @@ fn place_event(
     } else {
         timeline::Place::After(target.to_owned())
     };
-    book.place_with_undo(id, &place)
+    book.place(id, &place)
 }
 
 /// Whether a plan line is a task line (a scene's box).

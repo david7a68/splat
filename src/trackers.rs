@@ -565,10 +565,10 @@ pub struct Added {
     pub title: String,
     /// The Timeline's words while this event is not saved in `Timeline.md`.
     pub not_saved: Option<String>,
-    /// The Timeline's result for the add (`Results::record_ticketed`).
-    pub ticket: crate::design::results::Ticket,
+    /// The Timeline's result for the add.
+    pub ticket: crate::design::ResultOrder,
     /// Why its last Undo was refused, as the Timeline's result holds it.
-    pub refused: Option<crate::design::results::Refusal>,
+    pub refused: Option<String>,
 }
 
 /// The trackers of the active campaign: the definitions in play, the ledger as read, and the
@@ -611,8 +611,6 @@ pub struct Trackers {
     reason: Option<(view::AskedIn, Unrecorded)>,
     /// Timeline owns the Undo. Keep its ticket with each ledger entry.
     pub additions: HashMap<(PathBuf, String), Added>,
-    /// Read the Timeline's indexed event results once per change, including a save retry.
-    pub additions_seen: Option<(crate::design::memo::Revision, u64, bool)>,
     /// The session being played, for the stamp and for Undo.
     pub played: Option<Uuid>,
     /// `Add to Timeline` for this entry, with this title: the shell has the Timeline.

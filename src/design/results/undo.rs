@@ -18,7 +18,6 @@ use super::{
 };
 use crate::design::outcome::Sentence;
 use splat_campaign::file_batch::{self, FileAct};
-use splat_campaign::pieces::Item;
 use std::{marker::PhantomData, sync::Arc};
 
 /// The DM's last act on one object, with its one check and its one inverse.
@@ -218,6 +217,11 @@ impl<O: Owner, T: Kept<Owner = O>> Target<'_, O, T> {
             Err(error) => Err(ByTicket::Failed(failed(self.store, at, error))),
         }
     }
+}
+
+/// Something with an id of its own.
+pub trait Item {
+    fn id(&self) -> &str;
 }
 
 /// A list of items found by id, that an [`ItemAct`] reads and puts back: a piece table, or a

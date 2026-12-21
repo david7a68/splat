@@ -105,7 +105,7 @@ fn top_of(folder: &Path) -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 #[cfg_attr(
-    all(feature = "test-support", not(test)),
+    any(test, feature = "test-support"),
     allow(dead_code, reason = "test builds give their own top (`TestTrash`)")
 )]
 fn mount_top(folder: &Path) -> Option<PathBuf> {

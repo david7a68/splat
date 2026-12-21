@@ -317,7 +317,7 @@ pub(super) fn footer<'f>(
         campaign.as_deref(),
         &asked_in(key),
         tile::TileAct::Rest,
-        |_| None,
+        &root.app.timeline,
     );
     for line in rests.kept {
         lines.kept(line);

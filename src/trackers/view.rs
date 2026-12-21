@@ -1352,7 +1352,7 @@ impl super::Added {
         match (&self.refused, &self.not_saved) {
             // The Timeline refused the Undo: its reason, and the Undo to press again.
             (Some(refusal), _) => KeptOutcome::Fault(
-                FaultMessage::new(&TrackerFault::Refused(refusal.clone())),
+                FaultMessage::new(&TrackerFault::Problem(refusal.clone())),
                 UndoStep::of(Verb::Add, self.title.clone()).pressed_as(TrackerPress::UndoAdd),
             ),
             (None, Some(words)) => KeptOutcome::Fault(

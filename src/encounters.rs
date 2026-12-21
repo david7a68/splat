@@ -8381,7 +8381,7 @@ impl Encounters {
                     .and_then(crate::encounter_run::DeletedRun::delete)
                 {
                     Ok(deleted) => {
-                        self.deleted_run.record(deleted, None);
+                        self.deleted_run.record(deleted);
                         self.error = None;
                         self.read_runs_again(active);
                     }
