@@ -946,19 +946,23 @@ impl RenderOnce for FindBar {
         };
         // The editor's bar grows upward, so its navigation stays at the bottom. Tab goes from one
         // field to the next, so the controls come last.
-        let (above, below) = match self.editable {
-            true => (None, Some(navigation)),
-            false => (Some(navigation), None),
-        };
-        let room = (IconButton::SIZE + XS) * if above.is_some() { 4.0 } else { 1.0 };
-        let controls = super::h_flex().gap(XS).absolute().top_0().right_0();
-        let controls = controls.h(CONTROL_HEIGHT).child(options);
+        let bottom = self.editable;
+        let room = (IconButton::SIZE + XS) * navigation.len() as f32;
+        let aside = if bottom { px(0.0) } else { room };
         let replace = super::h_flex().gap(XS).w_full().pb(S);
         let replace = replace.child(with.flex_1().min_w_0()).children(buttons);
+        let corner = || super::h_flex().gap(XS).h(CONTROL_HEIGHT).absolute();
+        let steps = corner().right_0().children(navigation);
+        let steps = if bottom {
+            steps.bottom(S)
+        } else {
+            steps.top_0()
+        };
         bar.relative()
-            .child(row.pb(S).pr(room))
-            .child(replace.children(below.into_iter().flatten()))
-            .child(controls.children(above.into_iter().flatten()))
+            .child(row.pb(S).pr(room.max(aside + IconButton::SIZE + XS)))
+            .child(replace.when(bottom, |row| row.pr(room)))
+            .child(corner().top_0().right(aside).child(options))
+            .child(steps)
             .into_any_element()
     }
 }
