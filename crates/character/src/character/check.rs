@@ -334,12 +334,20 @@ fn compare_class(
     }
     for (rule, pinned, title) in current {
         let level = built.level;
-        match rule{
-None=>r.add(NotChecked,format!("{name}: {title} has no reviewed link to an SRD rule, so it was not compared.")),
-Some(_) if !pinned=>r.add(NotChecked,format!("{name}: {title} changed on D&D Beyond since it was reviewed, so it was not compared.")),
-Some(key) if key!=built.key&&!built.features.iter().any(|f| f.key==key)=>r.add(Differs,format!("{name}: D&D Beyond grants {title} ({key}) by level {level}. The SRD rules do not.")),
-_=>()
-}
+        match rule {
+            None => r.add(NotChecked, format!(
+                "{name}: {title} has no reviewed link to an SRD rule, so it was not compared."
+            )),
+            Some(_) if !pinned => r.add(NotChecked, format!(
+                "{name}: {title} changed on D&D Beyond since it was reviewed, so it was not compared."
+            )),
+            Some(key) if key != built.key && !built.features.iter().any(|f| f.key == key) => {
+                r.add(Differs, format!(
+                    "{name}: D&D Beyond grants {title} ({key}) by level {level}. The SRD rules do not."
+                ))
+            }
+            _ => (),
+        }
     }
     if r.findings.len() == start {
         r.matched.push(format!("{name} features"))
@@ -373,12 +381,14 @@ _=>()
             ChoiceKind::Subclass => {
                 let sub = &class.source["subclassDefinition"];
                 let title = string(&sub["name"]);
-                match class.subclass{
-_ if sub["id"].is_null()=>r.add(MissingChoice,format!("{name} needs a subclass at level {level}.")),
-None=>r.add(NotChecked,format!("{name}: subclass {title} has no reviewed link, so its features were not compared.")),
-Some(o) if slot.allowed.permits(&o.value)=>r.matched.push(format!("{name} subclass")),
-Some(o)=>r.add(InvalidChoice,format!("{name}: {} is not an allowed subclass.",o.label))
-}
+                match class.subclass {
+                    _ if sub["id"].is_null() => r.add(MissingChoice, format!("{name} needs a subclass at level {level}.")),
+                    None => r.add(NotChecked, format!(
+                        "{name}: subclass {title} has no reviewed link, so its features were not compared."
+                    )),
+                    Some(o) if slot.allowed.permits(&o.value) => r.matched.push(format!("{name} subclass")),
+                    Some(o) => r.add(InvalidChoice, format!("{name}: {} is not an allowed subclass.", o.label)),
+                }
                 continue;
             }
         };

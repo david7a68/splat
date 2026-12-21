@@ -62,20 +62,6 @@ pub struct Destinations {
     entries: Vec<SharedEntry>,
     keys: Keys,
 }
-enum Found<'a> {
-    None,
-    One(&'a SharedEntry),
-    Several(Vec<String>),
-}
-impl<'a> Found<'a> {
-    fn of(entries: Vec<&'a SharedEntry>) -> Self {
-        match entries.as_slice() {
-            [] => Self::None,
-            [e] => Self::One(e),
-            _ => Self::Several(entries.into_iter().map(SharedEntry::label).collect()),
-        }
-    }
-}
 impl SharedEntry {
     fn label(&self) -> String {
         format!("{} ({})", self.name, self.package)
@@ -154,7 +140,7 @@ impl Destinations {
             ))
     }
     pub fn lists(&self, identity: &str) -> bool {
-        matches!(self.mapped(identity), Found::One(..))
+        self.listed(&[identity.to_owned()]).len() == 1
     }
 
     fn holds(&self, r: &Route) -> bool {
@@ -188,18 +174,13 @@ impl Destinations {
         }
         Ok(e)
     }
-    fn mapped(&self, identity: &str) -> Found<'_> {
-        self.listed(&[identity.to_owned()])
+    fn listed(&self, sources: &[String]) -> Vec<&SharedEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.selected && e.listed.iter().any(|id| sources.contains(id)))
+            .collect()
     }
-    fn listed(&self, sources: &[String]) -> Found<'_> {
-        Found::of(
-            self.entries
-                .iter()
-                .filter(|e| e.selected && e.listed.iter().any(|id| sources.contains(id)))
-                .collect(),
-        )
-    }
-    fn suggested(&self, kind: &str, source: &SourceWords) -> Found<'_> {
+    fn suggested(&self, kind: &str, source: &SourceWords) -> Vec<&SharedEntry> {
         let mut matches = vec![];
         let mut species = vec![];
         for e in self.entries.iter().filter(|e| e.selected) {
@@ -217,7 +198,7 @@ impl Destinations {
                 }
             }
         }
-        Found::of(if species.is_empty() { matches } else { species })
+        if species.is_empty() { matches } else { species }
     }
 }
 #[derive(Clone)]
@@ -521,14 +502,13 @@ pub(super) fn route(
         let mut sources = note.sources;
         sources.sort();
         sources.dedup();
-        let assigned: BTreeSet<_> = sources
+        let mut assigned: BTreeSet<_> = sources
             .iter()
             .filter_map(|source| assignments.get(source))
             .flatten()
             .cloned()
             .collect();
-        let mut assigned = assigned.into_iter();
-        let first = assigned.next();
+        let first = assigned.pop_first();
         if let Some(key) = &first {
             let route = &manifest.routes[key];
             for other in assigned {
@@ -549,8 +529,8 @@ pub(super) fn route(
             None => {
                 let name = entry.name.clone();
                 let kind = entry.kind.clone();
-                let (key, id, place) = match destinations.listed(&sources) {
-                    Found::One(f) if destinations.target(f.owner.id, f.id).is_ok() => (
+                let (key, id, place) = match destinations.listed(&sources).as_slice() {
+                    [f] if destinations.target(f.owner.id, f.id).is_ok() => (
                         sources[0].clone(),
                         f.id,
                         Place::Package {
@@ -607,7 +587,7 @@ pub(super) fn route(
                 let found = match destinations.target(*package, route.id) {
                     Ok(live) => {
                         for source in route.sources.iter().filter(|id| !live.listed.contains(id)) {
-                            if !matches!(destinations.mapped(source), Found::None) {
+                            if !destinations.listed(std::slice::from_ref(source)).is_empty() {
                                 return Err(format!(
                                     "Another package note lists {source}. List {} together on the note for {}.",
                                     route.sources.join(", "),
@@ -887,22 +867,22 @@ fn destination<'a>(
     sources: &[String],
     kind: &str,
     words: &BTreeMap<String, SourceWords>,
-) -> Found<'a> {
+) -> Vec<&'a SharedEntry> {
     let listed = destinations.listed(sources);
-    if !matches!(listed, Found::None) {
+    if !listed.is_empty() {
         return listed;
     }
     let mut candidates = BTreeMap::new();
     for source in sources.iter().filter_map(|id| words.get(id)) {
-        match destinations.suggested(kind, source) {
-            Found::None => {}
-            several @ Found::Several(_) => return several,
-            Found::One(entry) => {
-                candidates.insert(&entry.path, entry);
-            }
+        let matches = destinations.suggested(kind, source);
+        if matches.len() > 1 {
+            return matches;
+        }
+        for entry in matches {
+            candidates.insert(&entry.path, entry);
         }
     }
-    Found::of(candidates.into_values().collect())
+    candidates.into_values().collect()
 }
 
 #[derive(Default)]
@@ -1257,7 +1237,6 @@ fn check_with(
             .filter(|e| e.id == r.id)
     };
     for (keys, sources) in local_groups(manifest, &assigned).into_values() {
-        let sources = &sources;
         let key = sources
             .iter()
             .find(|k| manifest.routes.contains_key(*k))
@@ -1266,8 +1245,8 @@ fn check_with(
         if unreadable.is_none() && keys.iter().all(|k| notes.unused(manifest.routes[*k].id)) {
             continue;
         }
-        let dest = destination(destinations, sources, &first.kind, &words);
-        if matches!(dest, Found::None) {
+        let dest = destination(destinations, &sources, &first.kind, &words);
+        if dest.is_empty() {
             continue;
         }
         let mut p = Proposal::new(
@@ -1292,33 +1271,38 @@ fn check_with(
             p.blocked = p.blocked.or(problem);
             p.from.push((k.clone(), r.clone()));
         }
-        match dest {
-            Found::One(found) => {
-                p.change = Move::ToPackage(found.label());
-                p.target = Some(found.path.clone());
-                p.to = Some(Route {
-                    name: first.name.clone(),
-                    kind: first.kind.clone(),
-                    id: found.id,
-                    place: Place::Package {
-                        package: found.owner.id,
-                        link: Some(link_to(
-                            &campaign.join("Characters/D&D Beyond"),
-                            &found.path,
-                        )),
-                    },
-                    sources: sources.to_vec(),
-                });
-                p.blocked = p
-                    .blocked
-                    .take()
-                    .or_else(|| p.shared(campaign, destinations, &mut BTreeMap::new()).err());
-            }
-            Found::Several(names) => {
-                p.change = Move::ToPackage(names.join(", "));
-                p.blocked.get_or_insert_with(||format!("More than one note fits. List {} in {DNDBEYOND_IDS} on the right note only.",sources.join(", ")));
-            }
-            Found::None => unreachable!(),
+        p.change = Move::ToPackage(
+            dest.iter()
+                .map(|e| e.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        if let [found] = dest.as_slice() {
+            p.target = Some(found.path.clone());
+            p.to = Some(Route {
+                name: first.name.clone(),
+                kind: first.kind.clone(),
+                id: found.id,
+                place: Place::Package {
+                    package: found.owner.id,
+                    link: Some(link_to(
+                        &campaign.join("Characters/D&D Beyond"),
+                        &found.path,
+                    )),
+                },
+                sources,
+            });
+            p.blocked = p
+                .blocked
+                .take()
+                .or_else(|| p.shared(campaign, destinations, &mut BTreeMap::new()).err());
+        } else {
+            let ids = sources.join(", ");
+            p.blocked.get_or_insert_with(|| {
+                format!(
+                    "More than one note fits. List {ids} in {DNDBEYOND_IDS} on the right note only."
+                )
+            });
         }
         if p.blocked.is_some() {
             p.review_file = p.review_file.or_else(|| local(first).map(file));
@@ -1703,10 +1687,9 @@ fn apply_lines(
             continue;
         }
         let mut local = BTreeMap::new();
-        let sheets: BTreeSet<_> = moves.values().copied().flatten().copied().collect();
         for r in records {
             let id = r.definition.splat_id;
-            if !sheets.contains(&id) {
+            if !moves.values().any(|ids| ids.contains(&id)) {
                 continue;
             }
             match r.plan(campaign, d, false, planned.clone()) {
@@ -2175,7 +2158,7 @@ mod tests {
         );
     }
     #[test]
-    fn a_failed_apply_can_run_again() {
+    fn removals_recheck_the_sheet_and_note_and_undo_keeps_outside_edits() {
         let campaign = tempfile::tempdir().unwrap();
         let destinations = none();
         let first = with_words();
@@ -2194,6 +2177,20 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(keys.len(), 1);
+        fs::write(&sheet, "---\nsplat_schema: [\n---\n").unwrap();
+        assert_eq!(
+            apply(campaign.path(), &destinations, &records, &keys).done(),
+            0
+        );
+        assert!(note.exists());
+        fs::write(&sheet, &saved).unwrap();
+        let elsewhere = campaign.path().join("Elsewhere.md");
+        fs::rename(&note, &elsewhere).unwrap();
+        assert_eq!(
+            apply(campaign.path(), &destinations, &records, &keys).done(),
+            0
+        );
+        fs::rename(&elsewhere, &note).unwrap();
         fs::write(&sheet, saved.replace("# Example", "# Edited")).unwrap();
         let (start, words) = (tree(campaign.path()), fs::read(&note).unwrap());
         let applied = apply(campaign.path(), &destinations, &records, &keys);
