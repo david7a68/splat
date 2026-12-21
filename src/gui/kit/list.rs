@@ -320,7 +320,7 @@ impl RenderOnce for Row {
 
 pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
     use super::WithTooltip as _;
-    let word = crate::design::save_row::SaveWord::Unsaved.words();
+    let word = "Unsaved";
     let id = id.into();
     let name = element_name(&id);
     let mark = div()

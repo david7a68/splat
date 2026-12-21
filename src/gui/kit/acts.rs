@@ -17,10 +17,24 @@ pub fn acts<'a, W: 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
+    guarded(id, scope, acts, cx, world, store, |_| true)
+}
+
+pub fn guarded<'a, W: 'static>(
+    id: &'static str,
+    scope: &UndoScope,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+    allow: fn(&mut SplatRoot) -> bool,
+) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
+        let refusal = Acts::is_refusal(act);
         let (tone, words) = match &act.refused {
+            _ if refusal => (Tone::Warning, act.words.clone()),
             Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
             None if act.undo.is_some() => (Tone::Success, act.words.clone()),
             None => (Tone::Info, act.words.clone()),
@@ -31,19 +45,38 @@ pub fn acts<'a, W: 'static>(
                 .name(label.clone())
                 .hint(label.clone())
                 .density(Density::Read);
-            let press = super::on_act(cx, move |root| undo(world(root), store, order));
+            let press = super::on_act(cx, move |root| {
+                if allow(root) {
+                    undo(world(root), store, order);
+                }
+            });
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
-        message
+        for (label, run) in act.offers.clone() {
+            message = message.action(
+                Button::quiet(named(&label), label)
+                    .density(Density::Read)
+                    .on_click(super::clicked(cx, move |root| run(world(root)))),
+            );
+        }
+        let line = message
             .dismiss(
                 IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
                     super::clicked(cx, move |root| store(world(root)).dismiss(order)),
                 ),
             )
-            .into_any_element()
+            .into_any_element();
+        (refusal, line)
     });
-    let mut shown: Vec<_> = lines.next().into_iter().collect();
-    let older: Vec<_> = lines.collect();
+    let mut shown = Vec::new();
+    // A refusal does not hide the result under it.
+    for (refusal, line) in lines.by_ref() {
+        shown.push(line);
+        if !refusal {
+            break;
+        }
+    }
+    let older: Vec<_> = lines.map(|(_, line)| line).collect();
     if !older.is_empty() {
         let title = match older.len() {
             1 => "1 older result".to_owned(),
@@ -69,6 +102,7 @@ pub struct SaveBar {
     key: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
+    on_cancel: Option<OnClick>,
 }
 
 impl SaveBar {
@@ -87,13 +121,14 @@ impl SaveBar {
             key: true,
             on_save: None,
             on_discard: None,
+            on_cancel: None,
         }
     }
 
     properties! { key(bool), }
-
     event_handler!(on_save(&gpui::ClickEvent));
     event_handler!(on_discard(&gpui::ClickEvent));
+    event_handler!(on_cancel(&gpui::ClickEvent));
 }
 
 impl RenderOnce for SaveBar {
@@ -113,6 +148,10 @@ impl RenderOnce for SaveBar {
                 Button::quiet(part("discard"), label)
                     .on_click(move |event, window, cx| on_discard(event, window, cx))
             });
+        let cancel = self.on_cancel.filter(|_| discard.is_none()).map(|click| {
+            Button::quiet(part("cancel"), "Cancel")
+                .on_click(move |event, window, cx| click(event, window, cx))
+        });
         super::v_flex()
             .child(
                 super::h_flex()
@@ -121,6 +160,7 @@ impl RenderOnce for SaveBar {
                     .py(XS)
                     .child(super::status(&self.word))
                     .children(discard)
+                    .children(cancel)
                     .child(div().flex_1())
                     .child(save),
             )
