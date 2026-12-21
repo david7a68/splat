@@ -114,49 +114,21 @@ pub(crate) fn sorted(mut value: Value) -> Value {
     value
 }
 
-fn pin(source: &Value, keys: &[&str]) -> Pin {
+fn pin(source: &Value, keys: &[&str]) -> String {
     let selected: serde_json::Map<_, _> = keys
         .iter()
         .map(|key| ((*key).to_owned(), source[*key].clone()))
         .collect();
     let bytes = serde_json::to_vec(&sorted(Value::Object(selected))).expect("JSON source");
-    Pin(format!("{:x}", Sha256::digest(bytes)))
+    format!("{:x}", Sha256::digest(bytes))
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "String")]
-struct Pin(String);
-impl TryFrom<String> for Pin {
-    type Error = &'static str;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        (value.len() == 64
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
-        .then_some(Self(value))
-        .ok_or("Expected 64 lowercase hex digits")
+fn bundled<T: serde::de::DeserializeOwned>(text: &str, key: &str) -> Result<T, String> {
+    let mut catalog: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if catalog["version"] != 1 {
+        return Err(format!("Unsupported version of D&D Beyond {key}."));
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct One;
-
-impl<'de> Deserialize<'de> for One {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u64::deserialize(deserializer)? {
-            1 => Ok(Self),
-            other => Err(serde::de::Error::invalid_value(
-                serde::de::Unexpected::Unsigned(other),
-                &"version 1",
-            )),
-        }
-    }
-}
-
-pub(crate) fn bundled<T: serde::de::DeserializeOwned>(
-    text: &str,
-    refusal: &str,
-) -> Result<T, String> {
-    serde_json::from_str(text).map_err(|_| refusal.to_owned())
+    serde_json::from_value(catalog[key].take()).map_err(|e| e.to_string())
 }
 
 fn sorted_value<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {

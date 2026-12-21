@@ -1,6 +1,6 @@
 use super::build::{self, Build, ChoiceKind, ChoiceSlot, ClassBuild, FeatContext, Selection};
 use super::rules::{self, source_id};
-use super::{EntitySnapshot, One, Pin, list, string};
+use super::{EntitySnapshot, list, string};
 use crate::content::Entry;
 use crate::content::character::Sheet;
 use FindingKind::*;
@@ -44,19 +44,13 @@ impl Review {
         }
     }
 }
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Links {
-    #[serde(rename = "version")]
-    _version: One,
-    classes: BTreeMap<u64, ClassLink>,
-}
+type Links = BTreeMap<String, ClassLink>;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClassLink {
     name: String,
     class: String,
-    source_sha256: Pin,
+    source_sha256: String,
     features: BTreeMap<String, FeatureLink>,
     skills: BTreeMap<String, OptionLink>,
     weapons: BTreeMap<String, OptionLink>,
@@ -65,7 +59,7 @@ struct ClassLink {
 }
 #[derive(Debug, Deserialize)]
 struct FeatureLink {
-    source_sha256: Pin,
+    source_sha256: String,
     required_level: Option<u64>,
     rule: Option<String>,
 }
@@ -74,23 +68,17 @@ struct FeatureLink {
 struct OptionLink {
     label: String,
     value: String,
-    source_sha256: Pin,
+    source_sha256: String,
 }
 fn links() -> Result<&'static Links, String> {
     static LINKS: OnceLock<Result<Links, String>> = OnceLock::new();
+    let text = include_str!("../../../../builtin/dndbeyond/class-links.json");
     LINKS
-        .get_or_init(|| {
-            load_links(include_str!(
-                "../../../../builtin/dndbeyond/class-links.json"
-            ))
-        })
+        .get_or_init(|| super::bundled(text, "classes"))
         .as_ref()
         .map_err(Clone::clone)
 }
-fn load_links(text: &str) -> Result<Links, String> {
-    super::bundled(text, "Unsupported class link version")
-}
-fn class_fingerprint(definition: &Value) -> Pin {
+fn class_fingerprint(definition: &Value) -> String {
     super::pin(definition, &["definitionKey", "id", "name", "sources"])
 }
 struct Linked<'a> {
@@ -119,10 +107,8 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
         let level = u32::try_from(class["level"].as_u64().unwrap_or(0))
             .map_err(|_| "Class level exceeds 20")?;
         let definition = &class["definition"];
-        let found = source_id(&definition["id"])
-            .parse()
-            .ok()
-            .and_then(|id: u64| links.classes.get(&id))
+        let found = links
+            .get(&source_id(&definition["id"]))
             .filter(|link| link.source_sha256 == class_fingerprint(definition));
         match found {
             Some(link) => {
@@ -613,25 +599,22 @@ mod tests {
                 },
             )
         };
-        Links {
-            _version: One,
-            classes: BTreeMap::from([(
-                CLASS_ID,
-                ClassLink {
-                    name: "Barbarian".into(),
-                    class: "barbarian".into(),
-                    source_sha256: class_fingerprint(&class["definition"]),
-                    features,
-                    skills: SKILLS
-                        .iter()
-                        .map(|(id, l)| link(*id, l, &l.to_lowercase()))
-                        .collect(),
-                    weapons: WEAPONS.iter().map(|(id, l, v)| link(*id, l, v)).collect(),
-                    subclasses: BTreeMap::new(),
-                    feats: BTreeMap::new(),
-                },
-            )]),
-        }
+        BTreeMap::from([(
+            CLASS_ID.to_string(),
+            ClassLink {
+                name: "Barbarian".into(),
+                class: "barbarian".into(),
+                source_sha256: class_fingerprint(&class["definition"]),
+                features,
+                skills: SKILLS
+                    .iter()
+                    .map(|(id, l)| link(*id, l, &l.to_lowercase()))
+                    .collect(),
+                weapons: WEAPONS.iter().map(|(id, l, v)| link(*id, l, v)).collect(),
+                subclasses: BTreeMap::new(),
+                feats: BTreeMap::new(),
+            },
+        )])
     }
     fn run(record: &EntitySnapshot) -> Review {
         run_with(record, &links(record))
@@ -699,15 +682,10 @@ mod tests {
     #[test]
     fn every_shipped_link_points_at_its_own_class_in_the_catalogue() {
         let links = super::links().unwrap();
-        let shipped = include_str!("../../../../builtin/dndbeyond/class-links.json");
-        assert_eq!(
-            load_links(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
-            Some("Unsupported class link version".into())
-        );
         let entries = crate::content::definitions::entries().unwrap();
         let known = |key: &str| entries.iter().any(|e| e.key.as_deref() == Some(key));
-        assert!(links.classes.len() >= 2);
-        for link in links.classes.values() {
+        assert!(links.len() >= 2);
+        for link in links.values() {
             let class = link.class.as_str();
             let built = build::build(&[super::tests::class(class, 1)], 0).unwrap();
             let slot = built.classes[0]

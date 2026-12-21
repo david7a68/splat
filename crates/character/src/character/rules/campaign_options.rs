@@ -8,14 +8,7 @@ const SYSTEMS: [(u64, &str); 3] = [
     (2331889, "runestones"),
 ];
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OptionRegistry {
-    /// Only version 1 loads.
-    #[serde(rename = "version")]
-    _version: One,
-    options: BTreeMap<String, OptionRule>,
-}
+type OptionRegistry = BTreeMap<String, OptionRule>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OptionRule {
@@ -23,28 +16,21 @@ struct OptionRule {
     name: String,
     family: String,
     stage: u64,
-    source_sha256: Pin,
+    source_sha256: String,
     parameters: Value,
     required_inputs: Vec<Gap>,
     #[serde(default)]
     conversion_gaps: Vec<Gap>,
 }
-/// The campaign option catalogue, or its refusal when it does not load.
 fn catalogue() -> Result<&'static OptionRegistry, String> {
     static OPTIONS: OnceLock<Result<OptionRegistry, String>> = OnceLock::new();
+    let text = include_str!("../../../../../builtin/dndbeyond/campaign-options.json");
     OPTIONS
-        .get_or_init(|| {
-            load_catalogue(include_str!(
-                "../../../../../builtin/dndbeyond/campaign-options.json"
-            ))
-        })
+        .get_or_init(|| bundled(text, "options"))
         .as_ref()
         .map_err(Clone::clone)
 }
-fn load_catalogue(text: &str) -> Result<OptionRegistry, String> {
-    crate::character::bundled(text, "Unknown campaign option catalogue")
-}
-pub(in crate::character) fn option_fingerprint(source: &Value) -> Pin {
+pub(in crate::character) fn option_fingerprint(source: &Value) -> String {
     crate::character::pin(source, &["id", "label", "description", "sourceId"])
 }
 pub(super) fn is_system_choice(choice: &Value) -> bool {
@@ -88,8 +74,7 @@ pub(super) fn complete(
     sheet: &mut Sheet,
     report: &mut Import,
 ) -> Result<(), String> {
-    // A catalogue that does not load refuses the conversion here, before any option is read.
-    catalogue()?;
+    let options = catalogue()?;
     let record = rules.record;
     let raw_choices = &record.source.raw["choices"];
     let definitions = list(&raw_choices["choiceDefinitions"]);
@@ -130,8 +115,7 @@ pub(super) fn complete(
             let option_id = source_id(selected);
             let source = choice_options(choice, definitions)
                 .find(|o| o["id"] == *selected && o.get("description").is_some());
-            let spec = catalogue()?
-                .options
+            let spec = options
                 .get(&option_id)
                 .filter(|s| s.system == system)
                 .filter(|s| source.is_some_and(|o| option_fingerprint(o) == s.source_sha256))
@@ -187,7 +171,6 @@ mod tests {
             .collect();
         let ids: Vec<_> = catalogue()
             .unwrap()
-            .options
             .iter()
             .filter(|(_, s)| s.system == SYSTEMS.iter().find(|(id, _)| *id == feature).unwrap().1)
             .map(|(id, _)| id.parse::<u64>().unwrap())
@@ -280,15 +263,10 @@ mod tests {
     }
     #[test]
     fn all_option_definitions_and_transitive_references_validate() {
-        assert_eq!(catalogue().unwrap().options.len(), 95);
-        let shipped = include_str!("../../../../../builtin/dndbeyond/campaign-options.json");
-        assert_eq!(
-            load_catalogue(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
-            Some("Unknown campaign option catalogue".into())
-        );
+        assert_eq!(catalogue().unwrap().len(), 95);
         let record = crate::character::tests::sample();
         let mut rules = Rules::new(&record);
-        for (id, spec) in &catalogue().unwrap().options {
+        for (id, spec) in catalogue().unwrap() {
             add_option(&mut rules, id, spec).unwrap();
         }
         let entries: Vec<_> = rules

@@ -7,18 +7,12 @@ use std::sync::OnceLock;
 mod campaign_options;
 pub(super) use campaign_options::option_fingerprint;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Registry {
-    #[serde(rename = "version")]
-    _version: One,
-    sources: BTreeMap<String, Conversion>,
-}
+type Registry = BTreeMap<String, Conversion>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conversion {
     name: String,
-    source_sha256: Pin,
+    source_sha256: String,
     builtin: Option<String>,
     parameters: Option<Value>,
     required_inputs: Vec<Gap>,
@@ -41,24 +35,15 @@ fn registry() -> Result<&'static Registry, String> {
 fn with_test_sources(mut registry: Registry, text: &str) -> Result<Registry, String> {
     let mut examples = load_registry(text)?;
     for (kind, original, id) in [("feature", 8429477, 900001), ("action", 5119104, 900002)] {
-        let mut spec = examples
-            .sources
-            .remove(&format!("{kind}:{original}"))
-            .unwrap();
+        let mut spec = examples.remove(&format!("{kind}:{original}")).unwrap();
         spec.source_sha256 = fingerprint(&json!({"id":id,"name":"Fury of the Small"}));
-        assert!(
-            registry
-                .sources
-                .insert(format!("{kind}:{id}"), spec)
-                .is_none()
-        );
+        assert!(registry.insert(format!("{kind}:{id}"), spec).is_none());
     }
     Ok(registry)
 }
 fn load_registry(text: &str) -> Result<Registry, String> {
-    let registry: Registry = super::bundled(text, "Unknown conversion registry")?;
+    let registry: Registry = super::bundled(text, "sources")?;
     if registry
-        .sources
         .values()
         .any(|s| s.builtin.is_some() == s.parameters.is_some())
     {
@@ -71,7 +56,6 @@ fn pinned_conversion(
     source: &Value,
 ) -> Result<Option<&'static Conversion>, String> {
     Ok(registry()?
-        .sources
         .get(identity)
         .filter(|s| s.source_sha256 == fingerprint(source)))
 }
@@ -125,7 +109,7 @@ pub(super) fn shared_source_link(id: Uuid) -> Result<Option<String>, String> {
     )))
 }
 
-pub(super) fn fingerprint(source: &Value) -> Pin {
+pub(super) fn fingerprint(source: &Value) -> String {
     let keys = [
         "id",
         "entityTypeId",
@@ -728,20 +712,15 @@ mod tests {
     use super::*;
     #[test]
     fn registry_uses_existing_complete_rules_and_exact_source_fingerprints() {
-        let pin = |text: &str| serde_json::from_value::<Pin>(json!(text)).is_ok();
-        assert!(pin(&"0a".repeat(32)));
-        for wrong in ["abc", &"0a".repeat(31), &"0A".repeat(32), &"0g".repeat(32)] {
-            assert!(!pin(wrong), "{wrong}");
-        }
-        assert!(serde_json::from_value::<One>(json!(1)).is_ok());
-        assert!(serde_json::from_value::<One>(json!(2)).is_err());
         let shipped = include_str!("../../../../builtin/dndbeyond/conversions.json");
-        assert!(load_registry(shipped).is_ok());
-        assert_eq!(
-            load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
-            Some("Unknown conversion registry".into())
-        );
-        for spec in registry().unwrap().sources.values() {
+        assert!(load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).is_err());
+        for spec in registry().unwrap().values() {
+            let pin = &spec.source_sha256;
+            assert_eq!(pin.len(), 64);
+            assert!(
+                pin.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
             if let Some(key) = &spec.builtin {
                 let entry = &builtin().unwrap()[key];
                 let meta = crate::content::definitions::conversion(entry)
