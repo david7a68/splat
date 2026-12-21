@@ -815,7 +815,7 @@ impl Proposal {
         let mut changed = false;
         for (_, route) in &self.from {
             let relative = route.path().ok_or("Missing campaign path")?;
-            let generated = fs::read_to_string(campaign.join(relative))
+            let generated = fs::read_to_string(package_path(campaign, relative)?)
                 .ok()
                 .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
             if let Some(write) = package_write(
@@ -2384,6 +2384,19 @@ mod tests {
             assert_eq!(apply(root, &dest, &records, &proposals).done(), 0);
             assert_eq!((tree(root), tree(&folder)), before);
         }
+        let mut manifest = read_manifest(root);
+        let path = "Moved.md".to_owned();
+        let route = manifest
+            .routes
+            .values_mut()
+            .find(|r| r.kind == "item")
+            .unwrap();
+        fs::write(&note, &text).unwrap();
+        fs::rename(&note, root.join(&path)).unwrap();
+        route.place = Place::Campaign { path };
+        manifest.write(&mut saving(), root, CAMPAIGN).unwrap();
+        let rows = review(root, &dest, &records);
+        assert_eq!(rows[0].blocked.as_deref(), Some(OUTSIDE));
     }
     #[test]
     fn an_id_listed_on_two_notes_is_blocked_until_one_note_has_it() {
