@@ -36,7 +36,6 @@ pub(super) struct OpenPopup {
     outside: Vec<(gpui::Bounds<Pixels>, Dismiss)>,
     triggers: Vec<gpui::HitboxId>,
     drawn: bool,
-    fresh: bool,
     first_stop: bool,
     stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
 }
@@ -55,13 +54,12 @@ type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
-    if popup.open.is_some() && !popup.fresh && !popup.drawn {
+    if popup.open.is_some() && !popup.drawn {
         popup.open = None;
         popup.mode = PopupMode::Popover;
         window.refresh();
     }
     popup.drawn = false;
-    popup.fresh = false;
     let first = std::mem::take(&mut popup.first_stop)
         .then(|| popup.frame_focus.clone())
         .flatten();
@@ -205,7 +203,7 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     popup.mode = PopupMode::Popover;
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
-    popup.fresh = true;
+    popup.drawn = true;
     popup.stand_in = None;
     window.refresh();
     frame_focus
@@ -341,18 +339,14 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 const WALK: usize = 4096;
 
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some((frame, scroll, reading)) = state_ref(window, cx)
-        .filter(|popup| popup.open.is_some())
-        .and_then(|popup| {
-            Some((
-                popup.frame_focus.clone()?,
-                popup.scroll.clone(),
-                matches!(popup.mode, PopupMode::Reading),
-            ))
-        })
-    else {
+    let Some(popup) = state_ref(window, cx).filter(|popup| popup.open.is_some()) else {
         return false;
     };
+    let Some(frame) = popup.frame_focus.clone() else {
+        return false;
+    };
+    let scroll = popup.scroll.clone();
+    let reading = matches!(popup.mode, PopupMode::Reading);
     if !(frame.is_focused(window) || frame.contains_focused(window, cx)) {
         return false;
     }
@@ -668,7 +662,7 @@ impl RenderOnce for LayerMenu {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct MenuItem {
     id: SharedString,
     label: SharedString,
@@ -699,21 +693,7 @@ impl MenuItem {
         Self {
             id: id.into(),
             label: label.into(),
-            accessible_name: None,
-            icon: None,
-            checked: None,
-            blocked: None,
-            held: false,
-            detail: None,
-            destructive: false,
-            rule_before: false,
-            one_line: false,
-            choice_hint: None,
-            choice_limit: None,
-            small: false,
-            heading_before: None,
-            key: None,
-            on_click: None,
+            ..Default::default()
         }
     }
 
@@ -802,11 +782,8 @@ impl MenuItem {
             Some(note) => format!("{name}. {note}").into(),
             None => name.clone(),
         };
-        let mut row = div()
+        let mut row = super::h_flex()
             .id(key.clone())
-            .flex()
-            .flex_row()
-            .items_center()
             .min_h(Density::Read.control())
             .when_some(natural, |row, width| row.min_w(width.min(room.max(px(0.)))))
             .px(S)
@@ -869,14 +846,13 @@ impl MenuItem {
                     if reveal {
                         reveal_row(rect, window, cx);
                     }
-                    if reading && rect.intersects(&window.content_mask().bounds) {
+                    if reading {
                         let tip = if beside {
                             super::tooltip::beside_focus(hint)
                         } else {
                             super::tooltip::anchored("menu-label", hint)
                         };
-                        let mut overlay = div().size_full().child(tip).into_any_element();
-                        overlay.prepaint_as_root(rect.origin, rect.size.into(), window, cx);
+                        super::tooltip::show_at(rect, tip, window, cx);
                     }
                 }
             }));

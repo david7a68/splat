@@ -501,6 +501,11 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
         let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
         let quiet = self.is_quiet();
+        let required = if self.fit && focused {
+            self.width(window)
+        } else {
+            px(0.)
+        };
         let mut button = super::h_flex()
             .id(self.id.clone())
             .flex_none()
@@ -588,12 +593,33 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
             button = button.child(shown.child(key));
         }
+
         let enable = |mut button: Control| {
             button = match self.help {
                 Some(ButtonHelp::Tooltip(words)) => with_hint(button, words, focused),
                 Some(ButtonHelp::Inline(words)) => button.aria_description(words),
                 None if ICON => with_hint(button, name, focused),
-                None if self.fit => button.tooltip(tip(self.label.clone())),
+                None if self.fit => {
+                    let button = button.tooltip(tip(self.label.clone()));
+                    if focused {
+                        let label = self.label.clone();
+                        let needs = required;
+                        button
+                            .relative()
+                            .child(super::on_prepaint(move |rect, window, cx| {
+                                if rect.size.width + px(0.5) < needs {
+                                    super::tooltip::show_at(
+                                        rect,
+                                        super::tooltip::anchored("button-hint", label),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }))
+                    } else {
+                        button
+                    }
+                }
                 None => button,
             };
             let (hover, pressed) = (look.hover, look.pressed);
