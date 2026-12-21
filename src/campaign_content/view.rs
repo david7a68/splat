@@ -126,20 +126,18 @@ impl CampaignContent {
         let Some(active) = campaigns.active_campaign() else {
             return Ready::NoCampaign;
         };
-        if self
+        let switched = self
             .active
             .as_ref()
-            .is_none_or(|c| c.id != active.id || c.path != active.path)
-        {
+            .is_none_or(|c| c.id != active.id || c.path != active.path);
+        if switched && self.dirty() {
+            return Ready::PreviousUnsaved;
+        }
+        if switched || self.refresh_pending {
             if self.dirty() {
-                return Ready::PreviousUnsaved;
-            }
-            self.reload(ctx, campaigns, active.clone());
-        } else if self.refresh_pending {
-            if self.dirty() {
-                self.reload_with_drafts(ctx, campaigns, active.clone());
+                self.start_read(ctx, campaigns, active.clone());
             } else {
-                self.reload(ctx, campaigns, active.clone());
+                self.reload_now(ctx, campaigns, &active);
             }
         }
         if self.loading() {
@@ -155,7 +153,7 @@ impl CampaignContent {
 
     pub fn discard_and_switch(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         if let Some(active) = campaigns.active_campaign() {
-            self.reload(ctx, campaigns, active);
+            self.reload_now(ctx, campaigns, &active);
         }
     }
 
@@ -190,7 +188,7 @@ impl CampaignContent {
 
     pub fn create_folder(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
         match std::fs::create_dir_all(&active.path) {
-            Ok(()) => self.reload(ctx, campaigns, active.clone()),
+            Ok(()) => self.reload_now(ctx, campaigns, active),
             Err(e) => {
                 self.answer = Some(splat_content::file_fault::on_make_folder(&active.path)(e))
             }
@@ -253,16 +251,12 @@ impl CampaignContent {
         );
     }
 
-    pub fn reload_now(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
-        self.reload(ctx, campaigns, active.clone());
-    }
-
     pub fn issues(&mut self, active: &Campaign) -> Option<Arc<Issues>> {
         let s = self.snapshot.as_mut()?;
         let issues = s.issues.get_or_insert_with(|| {
             let catalogue = &s.catalogue;
             let closure = &s.closure;
-            let affected = s.counted.affected.clone();
+            let affected = s.affected.clone();
             let file_flags = catalogue
                 .entries
                 .get(&active.id)
@@ -395,7 +389,7 @@ impl CampaignContent {
                     total,
                     ticked,
                     required,
-                } = snapshot.counted.packages[&module.id];
+                } = snapshot.counts[&module.id];
                 let all = existing.is_some_and(|s| s.selection == Selection::All);
                 let indeterminate = !all && ticked > 0;
                 let checked = all;
@@ -435,57 +429,48 @@ impl CampaignContent {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
-        let catalogue = &snapshot.catalogue;
-        let document = &snapshot.document;
-        if campaign != document.campaign.id {
+        if campaign != snapshot.document.campaign.id {
             return;
         }
-        let Some(m) = catalogue.modules.iter().find(|m| m.id == module) else {
-            return;
-        };
-        let mut choices = document.ordered();
-        let existing = choices
-            .iter()
-            .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module));
-        if existing.map_or(!enabled, |i| {
-            enabled && choices[i].selection == Selection::All
-        }) {
-            return;
-        }
+        let selection = enabled.then_some(Selection::All);
         let label = snapshot.label(module);
-        let document = &mut snapshot.document;
-        let before = existing.map(|i| (i, choices.remove(i)));
-        if enabled {
-            let at = existing.unwrap_or(choices.len());
-            let mut selection = before
-                .as_ref()
-                .map(|(_, old)| old.clone())
-                .unwrap_or_else(|| PackageSelection::all(Some(m.name.clone()), module));
-            selection.selection = Selection::All;
-            choices.insert(at, selection);
-        }
-        document.replace(catalogue, choices);
         let (words, verb) = if enabled {
             (format!("Using “{label}”."), "use")
         } else {
             (format!("Cleared “{label}”."), "clear")
         };
-        self.choice(module, before, words, format!("Undo {verb} {label}"));
+        self.choice(module, selection, words, format!("Undo {verb} {label}"));
     }
 
-    fn choice(
-        &mut self,
-        module: Uuid,
-        before: Option<(usize, PackageSelection)>,
-        words: String,
-        label: String,
-    ) {
-        self.acts.done(module, words, label, move |page| {
+    fn choice(&mut self, id: Uuid, new: Option<Selection>, words: String, label: String) {
+        let Some(s) = &mut self.snapshot else { return };
+        let c = &s.catalogue;
+        let Some(m) = c.modules.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let mut choices = s.document.ordered();
+        let position = choices
+            .iter()
+            .position(|s| c.resolve_ref(&s.package).ok() == Some(id));
+        let at = position.unwrap_or(choices.len());
+        let before = position.map(|i| choices.remove(i));
+        if before.as_ref().map(|s| &s.selection) == new.as_ref() {
+            return;
+        }
+        if let Some(selection) = new {
+            let mut choice = before
+                .clone()
+                .unwrap_or_else(|| PackageSelection::all(Some(m.name.clone()), id));
+            choice.selection = selection;
+            choices.insert(at, choice);
+        }
+        s.document.replace(c, choices);
+        self.acts.done(id, words, label, move |page| {
             let s = page.current()?;
             let mut choices = s.document.ordered();
-            choices.retain(|item| s.catalogue.resolve_ref(&item.package).ok() != Some(module));
-            if let Some((at, old)) = &before {
-                choices.insert((*at).min(choices.len()), old.clone());
+            choices.retain(|item| s.catalogue.resolve_ref(&item.package).ok() != Some(id));
+            if let Some(old) = &before {
+                choices.insert(at.min(choices.len()), old.clone());
             }
             s.document.replace(&s.catalogue, choices);
             Ok(())
@@ -619,15 +604,6 @@ impl CampaignContent {
             .chosen(module)
             .is_some_and(|s| s.selection == Selection::All)
         {
-            let mut choices = document.ordered();
-            let Some((at, choice)) = choices
-                .iter_mut()
-                .enumerate()
-                .find(|(_, s)| s.package.id == Some(module))
-            else {
-                return;
-            };
-            let before = Some((at, choice.clone()));
             let entries: Vec<_> = package
                 .entries
                 .iter()
@@ -635,16 +611,11 @@ impl CampaignContent {
                 .filter(|other| *other != id && catalogue.selectable(*other))
                 .map(EntryRef::id)
                 .collect();
-            if entries.is_empty() {
-                choices.remove(at);
-            } else {
-                choice.selection = Selection::Selected { entries };
-            }
-            document.replace(catalogue, choices);
+            let selection = (!entries.is_empty()).then_some(Selection::Selected { entries });
             let name = snapshot.label(module);
             self.choice(
                 module,
-                before,
+                selection,
                 format!("{name} now uses individual choices. Future additions are not included."),
                 format!("Undo change to {name}"),
             );
@@ -766,19 +737,8 @@ impl CampaignContent {
         if repair.save(active) {
             self.answer = None;
             self.repairs.retain(|row| row.path != path);
-            self.reload_with_drafts(ctx, campaigns, active.clone());
+            self.start_read(ctx, campaigns, active.clone());
         }
-    }
-
-    fn reload_with_drafts(
-        &mut self,
-        ctx: &StateContext,
-        campaigns: &Campaigns,
-        campaign: Campaign,
-    ) {
-        self.refresh_pending = false;
-        self.reconcile.checked_at = None;
-        self.start_read(ctx, campaigns, campaign);
     }
 
     pub fn chosen(&self, p: &Proposal) -> bool {

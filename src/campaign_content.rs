@@ -1,4 +1,9 @@
 pub use crate::content_workspace::repair_problem;
+use crate::design::{
+    count,
+    memo::Revised,
+    text_draft::{KeptCompare, TextDraft},
+};
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
@@ -12,6 +17,7 @@ use crate::{
 use splat::character::campaign_package::{self, Applied, Outcome, Proposal, Undone};
 use splat::content::uses::UseTarget;
 use splat_content_ui::file_batch::{Action as FileAction, FileState};
+use std::path::{Path, PathBuf};
 use std::{
     collections::BTreeSet,
     fs,
@@ -101,7 +107,8 @@ pub struct Snapshot {
     catalogue: Arc<Catalogue>,
     closure: Closure,
     dependencies: crate::content_workspace::Dependencies,
-    counted: Counted,
+    counts: HashMap<Uuid, PackageCounts>,
+    affected: Vec<(Uuid, String)>,
     subtitles: HashMap<Uuid, String>,
     issues: Option<Arc<view::Issues>>,
     entry_ids: Option<KeptIds>,
@@ -147,13 +154,25 @@ impl Snapshot {
             })
             .collect();
         let document = recovery::Document::new(document, &catalogue);
+        let affected = catalogue
+            .entries
+            .values()
+            .filter(|entry| entry.private && entry.entry.kind == "encounter")
+            .filter(|entry| {
+                matches!(splat::content::required_references(&entry.entry),
+                    splat::content::Requirements::Known(references)
+                        if references.iter().any(|r| catalogue.resolve(r).is_err()))
+            })
+            .map(|entry| (entry.entry.id, entry.entry.name.clone()))
+            .collect();
         let mut snapshot = Self {
             conflicting_choices: None,
             moved: Default::default(),
             members,
             closure: Closure::default(),
             dependencies: crate::content_workspace::Dependencies::new(&catalogue),
-            counted: Counted::default(),
+            counts: HashMap::new(),
+            affected,
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
@@ -166,15 +185,11 @@ impl Snapshot {
     }
 
     fn refresh(&mut self) {
-        if self.document.recount {
-            self.close(
-                self.catalogue
-                    .closure(&self.document.ordered(), self.document.campaign.id),
-            );
+        if !self.document.recount {
+            return;
         }
-    }
-
-    fn close(&mut self, mut closure: Closure) {
+        let c = &self.catalogue;
+        let mut closure = c.closure(&self.document.ordered(), self.document.campaign.id);
         self.dependencies.reset(&closure, &self.catalogue);
         for id in closure.required.keys().copied().collect::<Vec<_>>() {
             Self::distinct_reasons(&self.catalogue, &mut closure, &id);
@@ -185,7 +200,17 @@ impl Snapshot {
             .map(|id| (*id, self.catalogue.entries[id].entry.name.as_str()));
         self.names.insert(None, KeyedNames::new(names));
         self.entry_ids = None;
-        self.counted = Counted::new(&self.catalogue, &closure);
+        self.counts.clear();
+        for m in c.modules.iter().filter(|m| !m.private) {
+            let mut n = PackageCounts::default();
+            for id in m.entries.iter().filter(|id| c.selectable(**id)) {
+                n.total += 1;
+                n.required += usize::from(closure.required.contains_key(id));
+                n.ticked +=
+                    usize::from(closure.required.contains_key(id) || closure.direct.contains(id));
+            }
+            self.counts.insert(m.id, n);
+        }
         self.closure = closure;
         self.document.recount = false;
         self.issues = None;
@@ -230,24 +255,17 @@ impl Snapshot {
                 }
             }
             if self.catalogue.selectable(id)
-                && let Some(counts) = self.counted.packages.get_mut(&entry.owner)
+                && let Some(counts) = self.counts.get_mut(&entry.owner)
             {
                 let ticked = usize::from(required || self.closure.direct.contains(&id));
                 let before = usize::from(was_required || was_direct);
                 counts.required =
                     counts.required + usize::from(required) - usize::from(was_required);
                 counts.ticked = counts.ticked + ticked - before;
-                self.counted.chosen = self.counted.chosen + ticked - before;
             }
         }
         self.issues = None;
     }
-}
-#[derive(Default)]
-struct Counted {
-    chosen: usize,
-    affected: Vec<(Uuid, String)>,
-    packages: HashMap<Uuid, PackageCounts>,
 }
 #[derive(Default)]
 struct PackageCounts {
@@ -256,50 +274,13 @@ struct PackageCounts {
     ticked: usize,
 }
 
-impl Counted {
-    fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
-        let affected = catalogue
-            .entries
-            .values()
-            .filter(|entry| entry.private && entry.entry.kind == "encounter")
-            .filter(|entry| {
-                matches!(splat::content::required_references(&entry.entry),
-                    splat::content::Requirements::Known(references)
-                        if references.iter().any(|r| catalogue.resolve(r).is_err()))
-            })
-            .map(|entry| (entry.entry.id, entry.entry.name.clone()))
-            .collect();
-        let mut packages = HashMap::<Uuid, PackageCounts>::new();
-        let mut chosen = 0;
-        for module in catalogue.modules.iter().filter(|m| !m.private) {
-            let count = packages.entry(module.id).or_default();
-            for id in module
-                .entries
-                .iter()
-                .filter(|id| catalogue.selectable(**id))
-            {
-                count.total += 1;
-                let required = closure.required.contains_key(id);
-                let direct = closure.direct.contains(id);
-                count.required += usize::from(required && !direct);
-                count.ticked += usize::from(required || direct);
-            }
-            chosen += count.ticked;
-        }
-        Self {
-            affected,
-            packages,
-            chosen,
-        }
-    }
-}
 type KeptIds = ((Option<Uuid>, String), Arc<Vec<Uuid>>);
 
 pub struct Repair {
     path: String,
-    baseline: crate::design::memo::Revised<String>,
-    draft: crate::design::text_draft::TextDraft,
-    same: crate::design::text_draft::KeptCompare,
+    baseline: Revised<String>,
+    draft: TextDraft,
+    same: KeptCompare,
     refusal: Option<String>,
     error_line: Option<usize>,
     failure: Option<String>,
@@ -309,9 +290,9 @@ impl Repair {
     fn new(path: String, text: String, campaign: &Campaign) -> Self {
         let mut repair = Self {
             path,
-            baseline: crate::design::memo::Revised::new(text.clone()),
-            draft: crate::design::text_draft::TextDraft::new(text),
-            same: crate::design::text_draft::KeptCompare::default(),
+            baseline: Revised::new(text.clone()),
+            draft: TextDraft::new(text),
+            same: KeptCompare::default(),
             refusal: None,
             error_line: None,
             failure: None,
@@ -336,10 +317,9 @@ impl Repair {
     }
 
     fn save(&mut self, campaign: &Campaign) -> bool {
-        let (refusal, line) = crate::world::repair::refusal(campaign, &self.path, &self.draft);
-        if refusal.is_some() {
-            (self.refusal, self.error_line) = (refusal, line);
-            self.failure = None;
+        self.check(campaign);
+        self.failure = None;
+        if self.refusal.is_some() {
             return false;
         }
         #[allow(
@@ -352,44 +332,16 @@ impl Repair {
             Some(&self.baseline),
             &self.draft,
         );
-        match result {
-            Ok(_) => {
-                self.baseline = crate::design::memo::Revised::new(self.draft.as_str().to_owned());
-                self.failure = None;
-                true
-            }
-            Err(reason) => {
-                self.failure = Some(reason);
-                false
-            }
-        }
+        self.failure = result.err();
+        self.failure.is_none()
     }
 }
 type Loaded = (Vec<Repair>, Result<Snapshot, String>);
-struct Checked {
-    change: FinishedAct,
-    proposals: Result<Vec<Proposal>, String>,
-}
+type Checked = (FinishedAct, Result<Vec<Proposal>, String>);
 enum FinishedAct {
     Review,
-    Applied(Result<Applied, String>),
+    Applied(Applied),
     Undone(Applied, Undone),
-}
-
-impl Checked {
-    fn review(proposals: Result<Vec<Proposal>, String>) -> Self {
-        Self {
-            change: FinishedAct::Review,
-            proposals,
-        }
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    fn applied(result: Result<Applied, String>) -> Self {
-        Self {
-            change: FinishedAct::Applied(result),
-            proposals: Ok(Vec::new()),
-        }
-    }
 }
 enum Act {
     Apply(Vec<Proposal>),
@@ -408,17 +360,9 @@ struct PendingCheck {
     receiver: mpsc::Receiver<Checked>,
     writing: bool,
 }
-#[cfg(any(test, feature = "test-support"))]
-impl Reconcile {
-    fn begin(&mut self, writing: bool) -> mpsc::Sender<Checked> {
-        let (sender, receiver) = mpsc::channel();
-        self.pending = Some(PendingCheck { receiver, writing });
-        sender
-    }
-}
 const MISSING_CAMPAIGN: &str = "Campaign.md is missing";
 
-fn file_name(path: &std::path::Path) -> String {
+fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
@@ -451,21 +395,21 @@ pub struct CampaignContent {
 }
 use crate::content_workspace::ManifestWrite;
 use std::collections::HashMap;
-type PackageChange = Box<dyn FnOnce(&mut Campaigns) -> Result<std::path::PathBuf, String>>;
+type PackageChange = Box<dyn FnOnce(&mut Campaigns) -> Result<PathBuf, String>>;
 
 pub struct Missing {
     pub index: usize,
     pub words: String,
     pub users: Arc<Usage>,
     pub reference: String,
-    pub suggested: Option<(&'static str, std::path::PathBuf)>,
-    pub parent: Option<std::path::PathBuf>,
+    pub suggested: Option<(&'static str, PathBuf)>,
+    pub parent: Option<PathBuf>,
 }
 
 fn find_package_folder(
     reference: &EntryRef,
     name: Option<&str>,
-    folder: &std::path::Path,
+    folder: &Path,
 ) -> Result<Module, String> {
     let module = crate::library::local_module(folder)?;
     let matches = if let Some(id) = reference.id {
@@ -475,10 +419,7 @@ fn find_package_folder(
         catalogue.resolve_ref(reference).ok() == Some(module.id)
     };
     if !matches {
-        let picked = folder.file_name().map_or_else(
-            || folder.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let picked = file_name(folder);
         return Err(format!(
             "The folder {picked}/ holds a different package. Choose the folder that holds {}.",
             name.unwrap_or("this package")
@@ -544,8 +485,8 @@ fn manifest_mark(on_disk: bool) -> (design::Tone, &'static str) {
     )
 }
 
-fn folder_words(path: &std::path::Path) -> String {
-    let from = path.parent().and_then(std::path::Path::parent);
+fn folder_words(path: &Path) -> String {
+    let from = path.parent().and_then(Path::parent);
     from.and_then(|p| path.strip_prefix(p).ok())
         .unwrap_or(path)
         .display()
@@ -553,10 +494,7 @@ fn folder_words(path: &std::path::Path) -> String {
 }
 
 impl CampaignContent {
-    pub fn apply_package_change(
-        &mut self,
-        campaigns: &mut Campaigns,
-    ) -> Option<std::path::PathBuf> {
+    pub fn apply_package_change(&mut self, campaigns: &mut Campaigns) -> Option<PathBuf> {
         match self.change.take()?(campaigns) {
             Ok(path) => {
                 self.refresh_pending = true;
@@ -632,18 +570,20 @@ impl CampaignContent {
     }
 
     pub fn context(&self) -> String {
-        self.snapshot.as_ref().map_or_else(String::new, |snapshot| {
-            let count = if snapshot.counted.chosen == 0 {
-                "0 package entries".to_owned()
-            } else {
-                design::count(snapshot.counted.chosen, "package entry", "package entries")
-            };
-            if self.selections_changed() {
-                format!("{count} after saving")
-            } else {
-                format!("{count} available")
-            }
-        })
+        let Some(s) = &self.snapshot else {
+            return String::new();
+        };
+        let n: usize = s.counts.values().map(|p| p.ticked).sum();
+        let count = if n == 0 {
+            "0 package entries".into()
+        } else {
+            count(n, "package entry", "package entries")
+        };
+        if s.document.changed() {
+            format!("{count} after saving")
+        } else {
+            format!("{count} available")
+        }
     }
 
     pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
@@ -684,7 +624,12 @@ impl CampaignContent {
     #[cfg(any(test, feature = "test-support"))]
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
         self.set_check_owner(Some(campaign));
-        HeldApply(self.reconcile.begin(true))
+        let (sender, receiver) = mpsc::channel();
+        self.reconcile.pending = Some(PendingCheck {
+            receiver,
+            writing: true,
+        });
+        HeldApply(sender)
     }
 
     pub fn applying(&self) -> bool {
@@ -714,51 +659,43 @@ impl CampaignContent {
         let Some(check) = &self.reconcile.pending else {
             return false;
         };
-        let checked = match check.receiver.try_recv() {
-            Ok(checked) => checked,
+        let (change, proposals) = match check.receiver.try_recv() {
+            Ok(value) => value,
             Err(mpsc::TryRecvError::Empty) => return false,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Checked::review(Err("The campaign package check stopped.".into()))
-            }
+            Err(_) => (
+                FinishedAct::Review,
+                Err("The campaign package check stopped.".into()),
+            ),
         };
-        self.reconcile.pending = None;
-        let owner = self.reconcile.campaign;
-        if owner != active {
+        let r = &mut self.reconcile;
+        r.pending = None;
+        if r.campaign != active {
             self.set_check_owner(None);
             return false;
         }
-        self.reconcile.checked_at = Some(Instant::now());
-        let r = &mut self.reconcile;
+        r.checked_at = Some(Instant::now());
         r.review = None;
-        r.failure = checked
-            .proposals
-            .map(|proposals| {
-                let keys: BTreeSet<_> = proposals
+        r.failure = proposals
+            .map(|rows| {
+                let keys: BTreeSet<_> = rows
                     .iter()
                     .filter(|p| p.blocked.is_none())
                     .map(|p| &p.key)
                     .collect();
                 r.declined.retain(|key| keys.contains(key));
-                if !proposals.is_empty() {
-                    r.review = Some(Arc::new(view::ReviewRows::new(proposals)));
+                if !rows.is_empty() {
+                    r.review = Some(Arc::new(view::ReviewRows::new(rows)));
                 }
             })
             .err();
-        let clean = match checked.change {
+        let clean = match change {
             FinishedAct::Review => false,
-            FinishedAct::Applied(Ok(applied)) => {
-                let clean = applied.not_known().is_none()
-                    && !applied
-                        .lines()
-                        .iter()
-                        .any(|l| matches!(l.outcome, Outcome::NotDone { .. } | Outcome::Stale));
+            FinishedAct::Applied(applied) => {
+                let clean =
+                    applied.not_known().is_none() && applied.done() == applied.lines().len();
                 self.show_applied(applied);
                 self.refresh_pending = !self.dirty();
                 clean
-            }
-            FinishedAct::Applied(Err(error)) => {
-                self.answer = Some(error);
-                false
             }
             FinishedAct::Undone(report, undone) => {
                 let clean = matches!(&undone,Undone::Done{kept,faults} if kept.is_empty()&&faults.is_empty());
@@ -807,82 +744,60 @@ impl CampaignContent {
     }
 
     pub fn show_applied(&mut self, applied: Applied) {
-        let mut words = Vec::new();
-        if applied.done() > 0 {
-            words.push(format!(
-                "{} applied.",
-                design::count(applied.done(), "change", "changes")
-            ));
-        } else if applied.wrote() {
-            words.push("Apply changed some files.".into());
-        } else {
-            words.push("Nothing was applied.".into());
-        }
+        let mut words = match applied.done() {
+            0 if applied.wrote() => "Apply changed some files.".into(),
+            0 => "Nothing was applied.".into(),
+            n => format!("{} applied.", count(n, "change", "changes")),
+        };
+        let mut archives = 0;
         let mut stale = 0;
-        let mut archives = BTreeSet::new();
         for line in applied.lines() {
             match &line.outcome {
                 Outcome::Stale => stale += 1,
-                Outcome::Removed {
-                    archived: Some(path),
-                } => {
-                    archives.insert(path);
-                }
+                Outcome::Removed { archived: Some(_) } => archives += 1,
                 Outcome::NotDone {
                     reason,
                     added,
                     archived,
                 } => {
-                    words.push(format!(
-                        "Splat could not finish the change to {}. {reason}",
-                        line.proposal.name
-                    ));
+                    let name = &line.proposal.name;
+                    words += &format!(" Splat could not finish the change to {name}. {reason}");
                     if let Some(path) = added {
-                        words.push(format!(
-                            "Splat added the D&D Beyond data to {}.",
-                            file_name(path)
-                        ));
+                        words +=
+                            &format!(" Splat added the D&D Beyond data to {}.", file_name(path));
                     }
                     if let Some(path) = archived {
-                        words.push(format!("Its note is archived at {}.", file_name(path)));
+                        words += &format!(" Its note is archived at {}.", file_name(path));
                     }
                 }
                 _ => {}
             }
         }
-        if !archives.is_empty() {
-            words.push(
-                if archives.len() == 1 {
-                    "The old note is archived beside its path."
-                } else {
-                    "The old notes are archived beside their paths."
-                }
-                .into(),
-            );
-        }
+        words += match archives {
+            0 => "",
+            1 => " The old note is archived beside its path.",
+            _ => " The old notes are archived beside their paths.",
+        };
         if stale > 0 {
-            words.push(format!(
-                "Splat skipped {} because the review is out of date.",
-                design::count(stale, "change", "changes")
-            ));
+            let skipped = count(stale, "change", "changes");
+            words += &format!(" Splat skipped {skipped} because the review is out of date.");
         }
         if let Some((path, _)) = applied.not_known() {
-            words.push(format!(
-                "This Apply has no Undo: Splat cannot verify the original contents of {}.",
-                file_name(path)
-            ));
+            let name = file_name(path);
+            words += &format!(
+                " This Apply has no Undo: Splat cannot verify the original contents of {name}."
+            );
         }
         if applied.undoable() {
-            self.acts
-                .done("apply", words.join(" "), "Undo apply", move |page| {
-                    if page.applying() {
-                        return Err("Wait for the changes to finish.".into());
-                    }
-                    page.undo_apply = Some(applied.clone());
-                    Ok(())
-                });
+            self.acts.done("apply", words, "Undo apply", move |page| {
+                if page.applying() {
+                    return Err("Wait for the changes to finish.".into());
+                }
+                page.undo_apply = Some(applied.clone());
+                Ok(())
+            });
         } else {
-            self.acts.say("apply", words.join(" "));
+            self.acts.say("apply", words);
         }
     }
 
@@ -907,9 +822,15 @@ impl CampaignContent {
             );
             let change = match act {
                 Some(Act::Apply(reviewed)) => {
-                    FinishedAct::Applied(records.as_ref().map_err(Clone::clone).map(|records| {
-                        campaign_package::apply(&campaign.path, &destinations(), records, &reviewed)
-                    }))
+                    let Ok(ref saved) = records else {
+                        return (FinishedAct::Review, Err(records.unwrap_err()));
+                    };
+                    FinishedAct::Applied(campaign_package::apply(
+                        &campaign.path,
+                        &destinations(),
+                        saved,
+                        &reviewed,
+                    ))
                 }
                 Some(Act::Undo(report)) => {
                     let done = report.undo();
@@ -920,12 +841,12 @@ impl CampaignContent {
             let proposals = records.and_then(|records| {
                 campaign_package::check(&campaign.path, &destinations(), &records)
             });
-            Checked { change, proposals }
+            (change, proposals)
         });
         self.reconcile.pending = Some(PendingCheck { receiver, writing });
     }
 
-    pub fn refresh_destination(&mut self, _root: &std::path::Path) {
+    pub fn refresh_destination(&mut self, _root: &Path) {
         self.refresh_pending = self.active.is_some();
     }
 
@@ -939,11 +860,9 @@ impl CampaignContent {
         });
     }
 
-    fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: Campaign) {
+    pub fn reload_now(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: &Campaign) {
         self.end_superseded();
         self.clear_choices();
-        self.refresh_pending = false;
-        self.reconcile.checked_at = None;
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
             self.search.clear();
             self.module = None;
@@ -954,10 +873,12 @@ impl CampaignContent {
         self.snapshot = None;
         self.error = None;
         self.answer = None;
-        self.start_read(ctx, campaigns, campaign);
+        self.start_read(ctx, campaigns, campaign.clone());
     }
 
     fn start_read(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: Campaign) {
+        self.refresh_pending = false;
+        self.reconcile.checked_at = None;
         let modules = campaigns.modules().to_vec();
         let retired = campaigns.unregistered_modules().to_vec();
         self.pending = Some(ctx.background(move || {
@@ -1224,7 +1145,7 @@ impl CampaignContent {
             .collect()
     }
 
-    pub fn find(&mut self, campaigns: &mut Campaigns, index: usize, folder: &std::path::Path) {
+    pub fn find(&mut self, campaigns: &mut Campaigns, index: usize, folder: &Path) {
         if self.dirty() {
             return;
         }
@@ -1377,14 +1298,13 @@ impl HeldApply {
     pub fn vanish(self) {}
 
     pub fn finish_with(self, applied: Applied) {
-        let _ = self.0.send(Checked::applied(Ok(applied)));
+        let _ = self.0.send((FinishedAct::Applied(applied), Ok(vec![])));
     }
 
     pub fn finish_undo(self, applied: Applied, undone: Undone) {
-        let _ = self.0.send(Checked {
-            change: FinishedAct::Undone(applied, undone),
-            proposals: Ok(Vec::new()),
-        });
+        let _ = self
+            .0
+            .send((FinishedAct::Undone(applied, undone), Ok(vec![])));
     }
 
     pub fn finish(self) {
