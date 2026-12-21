@@ -719,7 +719,7 @@ fn issues(
     };
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
-    let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.needed_shown();
+    let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.module.is_none();
     let mut section = Section::new("content-issues", issues.heading, open)
         .warning()
         .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
@@ -806,33 +806,29 @@ fn lists(
     let campaign = active.id;
     let rows = std::rc::Rc::new(root.app.campaign_content.package_rows(&root.app.campaigns));
     let needed = root.app.campaign_content.needed_count();
-    let needed_shown = root.app.campaign_content.needed_shown();
+    let needed_shown = root.app.campaign_content.module.is_none();
     let index = std::rc::Rc::new(kit::RowIndex::new(
         rows.iter()
             .map(|row| Some(SharedString::from(row.id.to_string())))
             .chain([Some(SharedString::from(NEEDED_ROW))]),
     ));
-    let open = if needed_shown {
-        Some(NEEDED_ROW.to_owned())
-    } else {
-        rows.iter()
-            .find(|row| row.selected)
-            .map(|row| row.id.to_string())
-    };
+    let open = root
+        .app
+        .campaign_content
+        .module
+        .map_or_else(|| NEEDED_ROW.into(), |m| m.to_string());
     let acted = std::rc::Rc::clone(&rows);
     let keys = kit::Keys::new(
         rows.len() + 1,
         rows.len() + 1,
         |root: &mut SplatRoot| &mut root.pages.campaigns.packages,
         move |root: &mut SplatRoot, row, _, cx| {
-            match acted.get(row) {
-                Some(package) => root.app.campaign_content.select_package(package.id),
-                None => root.app.campaign_content.select_needed(),
-            }
+            root.app.campaign_content.module = acted.get(row).map(|p| p.id);
+            root.pages.campaigns.entries.reset();
             cx.notify();
         },
     )
-    .start_at(open)
+    .start_at(Some(open))
     .row_menus(
         move |_| std::rc::Rc::clone(&index),
         |id| id.parse().ok(),
@@ -901,9 +897,7 @@ fn lists(
                     div()
                         .pl(px(48.0))
                         .id(id("content-users", module))
-                        .child(kit::secondary_text(
-                            row.note_short.clone().unwrap_or_else(|| note.clone()),
-                        ))
+                        .child(kit::secondary_text(note.clone()))
                         .with_tooltip(note)
                 }))
                 .into_any_element(),
@@ -937,16 +931,9 @@ fn lists(
             column.child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         })
         .child(left);
-    let right = if root.app.campaign_content.needed_shown() {
-        needed_column(root, active, cx)
-    } else {
-        package_column(
-            root,
-            active,
-            room - modules_column().width(room, cx) - M,
-            cx,
-        )
-    };
+    let selected = rows.iter().find(|p| p.selected);
+    let width = room - modules_column().width(room, cx) - M;
+    let right = entries(root, campaign, selected, width, cx);
     let right = kit::KeyList::menu_room(
         div()
             .relative()
@@ -1009,188 +996,81 @@ fn package_commands(
     )]
 }
 
-fn search(
-    root: &SplatRoot,
-    field: ElementId,
-    name: &'static str,
-    cx: &mut Context<SplatRoot>,
-) -> TextField {
-    let clear = ElementId::NamedChild(std::sync::Arc::new(field.clone()), "clear".into());
-    TextField::search_for(
-        field,
-        root.app.campaign_content.search_words().to_owned(),
-        name,
-        "Find entries…",
-        cx,
-        |root, words| {
-            root.app.campaign_content.set_search(words);
-            root.pages.campaigns.needed.reset();
-            root.pages.campaigns.entries.reset();
-        },
-    )
-    .clearable(clear, "Clear package search")
-}
-
-fn needed_column(
+fn entries(
     root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let mut column =
-        kit::v_flex()
-            .gap(XS)
-            .child(
-                kit::h_flex()
-                    .min_h(Density::Read.control())
-                    .child(kit::text::group_label(
-                        "Included automatically",
-                        root.app.campaign_content.needed_count(),
-                    )),
-            );
-    let found = root.app.campaign_content.needed_found();
-    let count = found.len();
-    let row_height = Density::Glance.row() + XS;
-    let index = root.pages.campaigns.needed_index.of(&found, |ids| {
-        ids.iter()
-            .map(|id| Some(SharedString::from(id.to_string())))
-            .collect()
-    });
-    let act_found = found.clone();
-    let keys = kit::Keys::new(
-        count,
-        root.pages.campaigns.needed.page(row_height, 1),
-        |root: &mut SplatRoot| &mut root.pages.campaigns.needed,
-        move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(entry) = root.app.campaign_content.needed_row(&act_found, row) {
-                root.app.campaign_content.open_in_lookup(entry.id);
-                cx.notify();
-            }
-        },
-    )
-    .row_menus(
-        move |_| index.clone(),
-        |id| id.parse().ok(),
-        |root, id| {
-            root.app
-                .campaign_content
-                .needed_users(id)
-                .into_iter()
-                .map(|(user, name)| {
-                    kit::RowCommand::menu(
-                        format!("Open {name}"),
-                        move |root: &mut SplatRoot, _, cx| {
-                            root.app.campaign_content.open_in_lookup(user);
-                            cx.notify();
-                        },
-                    )
-                })
-                .collect()
-        },
-    );
-    let field = search(
-        root,
-        id("needed_entry_search", active.id),
-        "Find a needed entry",
-        cx,
-    );
-    column = column.child(keys.field(field, cx));
-    let row_keys = keys.clone();
-    if count == 0 {
-        let words = if root.app.campaign_content.needed_count() == 0 {
-            "No other entries are needed.".to_owned()
-        } else {
-            crate::design::no_matches("entries")
-        };
-        return column.child(kit::help(words)).into_any_element();
-    }
-    let list = keys.fill(
-        ElementId::Name(SharedString::from(format!("needed_entries-{}", active.id))),
-        "Needed entries",
-        root,
-        kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
-            let active = row_keys.active(root);
-            let row = root.app.campaign_content.needed_row(&found, at)?;
-            let c = colors();
-            Some(
-                Row::new(
-                    id("content-needed-row", row.id),
-                    format!("{} · {}", row.name, row.detail),
-                )
-                .bind(&row_keys, at, cx.weak_entity())
-                .height(row_height)
-                .selected(active == Some(at))
-                .child(
-                    kit::list::two_lines(
-                        kit::text::one_line(Type::Body, c.text, row.name),
-                        kit::text::one_line(Type::Small, c.muted, row.detail.clone())
-                            .id(id("content-needed-detail", row.id))
-                            .with_tooltip(row.detail),
-                    )
-                    .flex_initial(),
-                ),
-            )
-        }),
-        cx,
-    );
-    column
-        .size_full()
-        .min_h_0()
-        .child(div().flex_1().min_h_0().child(list))
-        .into_any_element()
-}
-
-fn package_column(
-    root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
+    campaign: uuid::Uuid,
+    selected: Option<&crate::campaign_content::view::PackageRow>,
     width: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let Some(view) = root.app.campaign_content.package_view() else {
-        return div().into_any_element();
-    };
-    let (campaign, module) = (active.id, view.id);
     let ids = root.app.campaign_content.entry_ids();
     let count = ids.len();
-    let state = match (view.count, view.all, view.chosen) {
-        (0, true, _) => "No entries yet. Future additions included.",
-        (_, true, _) => "Whole package, including future additions",
-        (_, _, true) => "Current choices only",
-        _ if view.required > 0 => "Required entries only",
-        _ => "Not used",
+    let module = selected.map(|p| p.id);
+    let needed = module.is_none();
+    let height = if needed {
+        Density::Glance.row() + XS
+    } else {
+        Density::Scan.row()
+    };
+    let (name, total, find, list_name, empty) = match selected {
+        Some(p) => (
+            p.name.clone(),
+            p.count,
+            "Find an entry in this package",
+            "Entries in this package",
+            "No entries yet.",
+        ),
+        None => (
+            "Included automatically".into(),
+            root.app.campaign_content.needed_count(),
+            "Find a needed entry",
+            "Needed entries",
+            "No other entries are needed.",
+        ),
     };
     let mut head = kit::wrapping_row()
         .gap(S)
         .min_h(Density::Read.control())
-        .child(kit::text::group_label(view.name.clone(), view.count))
-        .child(kit::secondary_text(state));
-    if !root.app.campaign_content.search_words().is_empty() {
-        head = head.child(kit::secondary_text(format!(
-            "{count} of {} match",
-            view.count
-        )));
-    }
-    if !view.all {
+        .child(kit::text::group_label(name, total));
+    if let Some(view) = selected {
+        let module = view.id;
+        let state = match (view.count, view.checked, view.chosen) {
+            (0, true, _) => "No entries yet. Future additions included.",
+            (_, true, _) => "Whole package, including future additions",
+            (_, _, true) => "Current choices only",
+            _ if view.required > 0 => "Required entries only",
+            _ => "Not used",
+        };
+        head = head.child(kit::secondary_text(state));
+        if !root.app.campaign_content.search.is_empty() {
+            head = head.child(kit::secondary_text(format!(
+                "{count} of {} match",
+                view.count
+            )));
+        }
+        if !view.checked {
+            head = head.child(
+                Button::secondary("content-choose-all", "Choose whole package")
+                    .density(Density::Read)
+                    .hint("Every entry, including future additions")
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app
+                            .campaign_content
+                            .toggle_package(campaign, module, true);
+                    })),
+            );
+        }
         head = head.child(
-            Button::secondary("content-choose-all", "Choose whole package")
+            Button::quiet("content-choose-none", "Clear whole package")
                 .density(Density::Read)
-                .hint("Every entry, including future additions")
+                .blocked((!view.chosen).then_some("Nothing here is chosen."))
                 .on_click(kit::clicked(cx, move |root| {
                     root.app
                         .campaign_content
-                        .toggle_package(campaign, module, true);
+                        .toggle_package(campaign, module, false);
                 })),
         );
     }
-    head = head.child(
-        Button::quiet("content-choose-none", "Clear whole package")
-            .density(Density::Read)
-            .blocked((!view.chosen).then_some("Nothing here is chosen."))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app
-                    .campaign_content
-                    .toggle_package(campaign, module, false);
-            })),
-    );
     let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
         ids.iter()
             .map(|id| Some(SharedString::from(id.to_string())))
@@ -1200,7 +1080,7 @@ fn package_column(
     let toggled = ids.clone();
     let keys = kit::Keys::new(
         count,
-        root.pages.campaigns.entries.page(Density::Scan.row(), 1),
+        root.pages.campaigns.entries.page(height, 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(&entry) = acted.get(row) {
@@ -1208,37 +1088,59 @@ fn package_column(
                 cx.notify();
             }
         },
-    )
-    .toggle_on_space(move |root, row, _, cx| {
-        let content = &mut root.app.campaign_content;
-        if let Some(entry) = toggled.get(row).and_then(|&id| content.entry_row(id)) {
-            content.toggle_entry(module, entry.id, !entry.checked);
-            cx.notify();
-        }
-    })
-    .row_menus(
-        move |_| std::rc::Rc::clone(&index),
-        |id| id.parse().ok(),
-        |root, entry| {
-            if root.app.campaign_content.entry_row(entry).is_none() {
-                return Vec::new();
+    );
+    let keys = if let Some(module) = module {
+        keys.toggle_on_space(move |root, row, _, cx| {
+            let content = &mut root.app.campaign_content;
+            if let Some(entry) = toggled.get(row).and_then(|&id| content.entry_row(id)) {
+                content.toggle_entry(module, entry.id, !entry.checked);
+                cx.notify();
             }
-            vec![kit::RowCommand::keyed(
-                kit::RowAction::Beside,
-                "Open in Lookup",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.app.campaign_content.open_in_lookup(entry);
+        })
+    } else {
+        keys
+    };
+    let keys = keys.row_menus(
+        move |_| index.clone(),
+        |id| id.parse().ok(),
+        move |root, entry| {
+            let open = move |id| {
+                move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
+                    root.app.campaign_content.open_in_lookup(id);
                     cx.notify();
-                },
-            )]
+                }
+            };
+            if needed {
+                root.app
+                    .campaign_content
+                    .needed_users(entry)
+                    .into_iter()
+                    .map(|(id, name)| kit::RowCommand::menu(format!("Open {name}"), open(id)))
+                    .collect()
+            } else {
+                vec![kit::RowCommand::keyed(
+                    kit::RowAction::Beside,
+                    "Open in Lookup",
+                    open(entry),
+                )]
+            }
         },
     );
-    let field = search(
-        root,
-        id("package_entry_search", module),
-        "Find an entry in this package",
+    let owner = module.unwrap_or(campaign);
+    let field = id("entry_search", owner);
+    let clear = ElementId::NamedChild(std::sync::Arc::new(field.clone()), "clear".into());
+    let field = TextField::search_for(
+        field,
+        root.app.campaign_content.search.clone(),
+        find,
+        "Find entries…",
         cx,
-    );
+        |root, words| {
+            root.app.campaign_content.search = words.to_owned();
+            root.pages.campaigns.entries.reset();
+        },
+    )
+    .clearable(clear, "Clear package search");
     let column = kit::v_flex()
         .gap(XS)
         .size_full()
@@ -1246,27 +1148,35 @@ fn package_column(
         .child(head)
         .child(keys.field(field, cx));
     if count == 0 {
-        let words = if view.count == 0 {
-            "No entries yet.".to_owned()
+        let words = if total == 0 {
+            empty.to_owned()
         } else {
             crate::design::no_matches("entries")
         };
-        return column
-            .when(view.count != 0 || !view.all, |column| {
-                column.child(kit::help(words))
-            })
-            .into_any_element();
+        return column.child(kit::help(words)).into_any_element();
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;
-    let width = width.min(crate::gui::theme::READER_MEASURE * 2.0);
     let list = keys.fill(
-        ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
-        "Entries in this package",
+        id("package_entries", owner),
+        list_name,
         root,
         kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
             let row = root.app.campaign_content.entry_row(ids[at])?;
             let entry = row.id;
+            let detail = match row.needed {
+                Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
+                Some(needed) => needed,
+                None => row.subtitle,
+            };
+            let active = row_keys.active(root) == Some(at);
+            let Some(module) = module else {
+                return Some(
+                    kit::two_line_row(id("content-needed-row", entry), row.name, detail, active)
+                        .bind(&row_keys, at, cx.weak_entity())
+                        .height(height),
+                );
+            };
             let click = row_keys.clone();
             let check = Checkbox::new(id("content-entry", entry), "", row.checked)
                 .name(format!("Use {}", row.name))
@@ -1280,51 +1190,38 @@ fn package_column(
                     root.pages.campaigns.entries.focus(window, cx);
                     cx.notify();
                 }));
-            let required = row.needed.is_some();
-            let detail = match row.needed {
-                Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
-                Some(needed) => needed,
-                None => row.subtitle,
-            };
             let c = colors();
+            let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
+                .min_w_0()
+                .id(id("content-entry-title", entry))
+                .with_tooltip(row.name.clone());
+            let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone())
+                .min_w_0()
+                .id(id("content-entry-subtitle", entry))
+                .with_tooltip(detail);
+            let path = show_source.then(|| {
+                let path = kit::text::path_line(Type::Small, c.muted, row.path.clone())
+                    .ml_auto()
+                    .min_w(width / 3.)
+                    .max_w(width * 0.6)
+                    .id(id("content-entry-file", entry))
+                    .with_tooltip(row.path);
+                kit::target(path, format!("id:content-entry-file-{entry}"))
+            });
             Some(
-                Row::new(id("content-entry-name", entry), row.name.clone())
-                    .height(Density::Scan.row())
+                Row::new(id("content-entry-name", entry), row.name)
+                    .height(height)
                     .bind(&row_keys, at, cx.weak_entity())
-                    .selected(row_keys.active(root) == Some(at))
+                    .selected(active)
                     .child(check)
                     .child(
                         kit::h_flex()
                             .gap(S)
                             .flex_1()
                             .min_w_0()
-                            .max_w(width)
-                            .child(
-                                kit::text::one_line(Type::Body, c.text, row.name.clone())
-                                    .min_w_0()
-                                    .when(required, |title| {
-                                        let share = if show_source { 0.4 } else { 0.6 };
-                                        title.flex_shrink_0().max_w(gpui::relative(share))
-                                    })
-                                    .id(id("content-entry-title", entry))
-                                    .with_tooltip(row.name),
-                            )
-                            .child(
-                                kit::text::one_line(Type::Small, c.muted, detail.clone())
-                                    .min_w_0()
-                                    .id(id("content-entry-subtitle", entry))
-                                    .with_tooltip(detail),
-                            )
-                            .children(show_source.then(|| {
-                                let source =
-                                    kit::text::path_line(Type::Small, c.muted, row.path.clone())
-                                        .ml_auto()
-                                        .min_w(width / 3.0)
-                                        .max_w(width * 0.6)
-                                        .id(id("content-entry-file", entry))
-                                        .with_tooltip(row.path);
-                                kit::target(source, format!("id:content-entry-file-{entry}"))
-                            })),
+                            .child(title)
+                            .child(subtitle)
+                            .children(path),
                     ),
             )
         }),

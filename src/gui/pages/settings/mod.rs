@@ -209,7 +209,11 @@ pub(crate) fn render_account(
     let results = revealed(
         root,
         Reveal::CampaignResults,
-        kit::v_flex().w_full().children(results).into_any_element(),
+        kit::v_flex()
+            .w_full()
+            .pl(crate::gui::theme::S)
+            .children(results)
+            .into_any_element(),
     );
     let campaigns = kit::v_flex().child(list).child(results);
     let account = kit::v_flex()

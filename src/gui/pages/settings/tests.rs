@@ -2074,7 +2074,7 @@ fn campaign_copy_registered() {
     shell.click("Discard");
     assert!(shell.has_target("Undo discard of Campaign details"));
     if !shell.has_target("Undo add campaign") {
-        shell.click("id:settings-campaign-footer-older");
+        shell.click("id:campaigns-older");
     }
     shell.click("Undo add campaign");
     assert_eq!(shell.campaign().id, active.id);
@@ -2103,9 +2103,7 @@ fn campaign_copy_registered() {
     shell.replace_in("Campaign name", "Emberfall at dusk");
     shell.click("Save details");
     assert!(
-        shell.has_target("Build an encounter")
-            && shell.has_target("Undo add campaign")
-            && shell.has_text(|text| text == crate::content_workspace::UNDO_ENDED_REASON.as_str()),
+        shell.has_target("Build an encounter") && !shell.has_target("Undo add campaign"),
         "editing the registered copy keeps Build and blocks only Undo"
     );
 }

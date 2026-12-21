@@ -353,7 +353,7 @@ fn packages_choose_and_discard() {
     shell.click(&builtin);
     assert!(shell.shows_text(&crate::design::no_matches("entries")));
     shell.click(&row("Included automatically"));
-    assert!(shell.read_app(|app| app.campaign_content.needed_shown()));
+    assert!(shell.read_app(|app| app.campaign_content.module.is_none()));
     assert!(shell.shows_text(&crate::design::no_matches("entries")));
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
@@ -363,15 +363,19 @@ fn packages_choose_and_discard() {
     // opens it in Lookup.
     let (last, count) = shell.update_app(|app| {
         let content = &mut app.campaign_content;
-        let found = content.needed_found();
-        let row = content.needed_row(&found, found.len() - 1).expect("a row");
+        let found = content.entry_ids();
+        let row = content.entry_row(*found.last().unwrap()).expect("a row");
         (row, found.len())
     });
     assert!(
         count > 14,
         "more needed entries than the list shows: {count}"
     );
-    let last_row = format!("{} · {}", last.name, last.detail);
+    let last_row = format!(
+        "{} · {}",
+        last.name,
+        format_args!("{} · {}", last.subtitle, last.needed.unwrap())
+    );
     shell.expect_no_target(&last_row, "the last row is out of view");
     shell.click("Find a needed entry");
     shell.press("down tab end");
@@ -500,7 +504,7 @@ fn packages_choose_and_discard() {
     shell.click(&row("Ashen Marches · "));
     shell.press("end enter");
     assert!(
-        shell.read(|root| root.app.campaign_content.needed_shown()),
+        shell.read(|root| root.app.campaign_content.module.is_none()),
         "End and Enter show Included automatically"
     );
     shell.click(&row("Ashen Marches · "));
@@ -1709,13 +1713,12 @@ fn packages_review_and_apply() {
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_unclipped("Kept Rod · On hold · It has personal notes.");
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
-    // The save row above names its own subject, so it does not read as the review's.
-    shell.expect_words("Selections saved");
+    shell.expect_unclipped("Save selections");
     assert!(
         shell.shows_text("Saving selections leaves these changes for review."),
         "say what Apply changes separately from Save selections"
     );
-    assert!(!shell.shows_text("No changes"));
+    shell.expect_words("No changes");
     shell.expect_no_target(
         "Kept Rod (item): remove; no current entry uses it",
         "a blocked change has no box",

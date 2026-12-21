@@ -32,13 +32,15 @@ pub struct RepairRow {
 pub struct PackageRow {
     pub id: Uuid,
     pub name: String,
+    pub count: usize,
+    pub chosen: bool,
+    pub required: usize,
     pub checked: bool,
     pub indeterminate: bool,
     pub selected: bool,
     pub detail: String,
     pub mark: Option<(crate::design::Tone, &'static str)>,
     pub note: Option<String>,
-    pub note_short: Option<String>,
 }
 
 pub struct EntryRow {
@@ -49,21 +51,6 @@ pub struct EntryRow {
     pub needed: Option<String>,
     pub checked: bool,
     pub locked: Option<String>,
-}
-
-pub struct PackageView {
-    pub id: Uuid,
-    pub name: String,
-    pub count: usize,
-    pub all: bool,
-    pub required: usize,
-    pub chosen: bool,
-}
-
-pub struct NeededRow {
-    pub id: Uuid,
-    pub name: String,
-    pub detail: String,
 }
 
 pub enum Review {
@@ -148,7 +135,6 @@ impl CampaignContent {
                 self.recover(drafts);
             }
         }
-        self.uses.follow(ctx, &active);
         Ready::Page(active)
     }
 
@@ -387,10 +373,11 @@ impl CampaignContent {
             .filter(|module| !module.private)
             .map(|module| {
                 let existing = document.choices.chosen(module.id);
-                let counts = snapshot.counted.packages.get(&module.id);
-                let total = counts.map_or(0, |counts| counts.total);
-                let ticked = counts.map_or(0, |counts| counts.ticked);
-                let required = counts.map_or(0, |counts| counts.required);
+                let super::PackageCounts {
+                    total,
+                    ticked,
+                    required,
+                } = snapshot.counted.packages[&module.id];
                 let all = existing.is_some_and(|s| s.selection == Selection::All);
                 let indeterminate = !all && ticked > 0;
                 let checked = all;
@@ -409,17 +396,18 @@ impl CampaignContent {
                         self.uses.of(&selection, catalogue).words.clone()
                     })
                     .flatten();
-                let note_short = None;
                 PackageRow {
                     id: module.id,
                     name: snapshot.label(module.id),
+                    count: total,
+                    chosen: document.choices.enabled(module.id),
+                    required,
                     checked,
                     indeterminate,
-                    selected: !self.dependencies && self.module == Some(module.id),
+                    selected: self.module == Some(module.id),
                     detail: package_count(ticked, required, total, all),
                     mark,
                     note,
-                    note_short,
                 }
             })
             .collect()
@@ -434,12 +422,7 @@ impl CampaignContent {
         if campaign != document.campaign.id {
             return;
         }
-        let Some(name) = catalogue
-            .modules
-            .iter()
-            .find(|m| m.id == module)
-            .map(|m| m.name.clone())
-        else {
+        let Some(m) = catalogue.modules.iter().find(|m| m.id == module) else {
             return;
         };
         let mut choices = document.ordered();
@@ -456,13 +439,11 @@ impl CampaignContent {
         let before = existing.map(|i| (i, choices.remove(i)));
         if enabled {
             let at = existing.unwrap_or(choices.len());
-            let selection = before.as_ref().map_or_else(
-                || PackageSelection::all(Some(name.clone()), module),
-                |(_, previous)| PackageSelection {
-                    selection: Selection::All,
-                    ..previous.clone()
-                },
-            );
+            let mut selection = before
+                .as_ref()
+                .map(|(_, old)| old.clone())
+                .unwrap_or_else(|| PackageSelection::all(Some(m.name.clone()), module));
+            selection.selection = Selection::All;
             choices.insert(at, selection);
         }
         document.replace(catalogue, choices);
@@ -493,61 +474,31 @@ impl CampaignContent {
         });
     }
 
-    pub fn select_package(&mut self, module: Uuid) {
-        self.module = Some(module);
-        self.dependencies = false;
-    }
-
-    pub fn select_needed(&mut self) {
-        self.dependencies = true;
-    }
-
-    pub fn needed_shown(&self) -> bool {
-        self.dependencies
-    }
-
     pub fn needed_count(&self) -> usize {
         self.snapshot
             .as_ref()
             .map_or(0, |snapshot| snapshot.closure.required.len())
     }
 
-    pub fn search_words(&self) -> &str {
-        &self.search
-    }
-
-    pub fn set_search(&mut self, words: &str) {
-        self.search = words.to_owned();
-    }
-
-    pub fn needed_found(&mut self) -> Arc<Vec<Uuid>> {
-        let words = self.search.to_lowercase();
-        match self.snapshot.as_mut() {
-            Some(snapshot) => {
-                snapshot
-                    .needed
-                    .holding(words, &snapshot.catalogue, &snapshot.closure)
-            }
-            None => Arc::default(),
+    pub fn entry_ids(&mut self) -> Arc<Vec<Uuid>> {
+        let package = self.module;
+        let Some(s) = &mut self.snapshot else {
+            return Arc::default();
+        };
+        let key = (package, self.search.to_lowercase());
+        if let Some((last, found)) = &s.entry_ids
+            && last == &key
+        {
+            return found.clone();
         }
-    }
-
-    pub fn needed_row(&self, found: &[Uuid], row: usize) -> Option<NeededRow> {
-        let snapshot = self.snapshot.as_ref()?;
-        let id = *found.get(row)?;
-        let catalogue = &snapshot.catalogue;
-        let reasons = snapshot.closure.required.get(&id)?;
-        let entry = catalogue.entries.get(&id)?;
-        let owner = snapshot.entry_owner(entry);
-        Some(NeededRow {
-            id,
-            name: entry.entry.name.clone(),
-            detail: format!(
-                "{} · {owner} · {}",
-                crate::design::reader::human_label(&entry.entry.kind),
-                needed_by(reasons)
-            ),
-        })
+        let Some(names) = s.names.get(&package) else {
+            return Arc::default();
+        };
+        let mut ids: Vec<_> = names.holding(&key.1).copied().collect();
+        ids.sort_by_cached_key(|id| (s.catalogue.entries[id].entry.name.to_lowercase(), *id));
+        let found = Arc::new(ids);
+        s.entry_ids = Some((key, found.clone()));
+        found
     }
 
     pub fn needed_users(&self, id: Uuid) -> Vec<(Uuid, String)> {
@@ -591,81 +542,24 @@ impl CampaignContent {
         users
     }
 
-    pub fn package_view(&mut self) -> Option<PackageView> {
-        let snapshot = self.snapshot.as_ref()?;
-        let catalogue = &snapshot.catalogue;
-        let document = &snapshot.document;
-        let module = catalogue
-            .modules
-            .iter()
-            .find(|m| !m.private && Some(m.id) == self.module)
-            .or_else(|| catalogue.modules.iter().find(|m| !m.private))?;
-        let selection = document.choices.chosen(module.id);
-        let counts = snapshot.counted.packages.get(&module.id)?;
-        let all = selection.is_some_and(|s| s.selection == Selection::All);
-        let view = PackageView {
-            id: module.id,
-            name: snapshot.label(module.id),
-            count: counts.total,
-            all,
-            required: counts.required,
-            chosen: document.choices.enabled(module.id),
-        };
-        self.module = Some(module.id);
-        Some(view)
-    }
-
-    pub fn entry_ids(&mut self) -> std::sync::Arc<Vec<Uuid>> {
-        let Some(module) = self.module else {
-            return std::sync::Arc::default();
-        };
-        let Some(snapshot) = self.snapshot.as_mut() else {
-            return std::sync::Arc::default();
-        };
-        let key = (module, self.search.to_lowercase());
-        if let Some((kept, ids)) = &snapshot.entry_ids
-            && *kept == key
-        {
-            return ids.clone();
-        }
-        let catalogue = &snapshot.catalogue;
-        let ids = match catalogue.modules.iter().find(|m| m.id == module) {
-            Some(package) => {
-                let candidates: Vec<usize> = match snapshot.entry_words.get(&module) {
-                    Some(names) if !key.1.is_empty() => names.holding_phrase(&key.1),
-                    _ => (0..package.entries.len()).collect(),
-                };
-                let mut ids: Vec<Uuid> = candidates
-                    .into_iter()
-                    .map(|at| package.entries[at])
-                    .filter(|id| catalogue.selectable(*id))
-                    .filter(|id| {
-                        catalogue.entries[id]
-                            .entry
-                            .name
-                            .to_lowercase()
-                            .contains(&key.1)
-                    })
-                    .collect();
-                ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
-                ids
-            }
-            None => Vec::new(),
-        };
-        let ids = std::sync::Arc::new(ids);
-        snapshot.entry_ids = Some((key, ids.clone()));
-        ids
-    }
-
     pub fn entry_row(&self, id: Uuid) -> Option<EntryRow> {
         let snapshot = self.snapshot.as_ref()?;
-        let entry = &snapshot.catalogue.entries.get(&id)?.entry;
+        let indexed = snapshot.catalogue.entries.get(&id)?;
+        let entry = &indexed.entry;
         let closure = &snapshot.closure;
         let required = closure.required.get(&id);
         Some(EntryRow {
             id,
             name: entry.name.clone(),
-            subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
+            subtitle: if self.module.is_none() {
+                format!(
+                    "{} · {}",
+                    crate::design::reader::human_label(&entry.kind),
+                    snapshot.entry_owner(indexed)
+                )
+            } else {
+                snapshot.subtitles.get(&id).cloned().unwrap_or_default()
+            },
             path: entry.path.clone(),
             needed: required.map(needed_by),
             checked: closure.direct.contains(&id) || required.is_some(),

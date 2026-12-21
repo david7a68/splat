@@ -10,7 +10,7 @@ use crate::{
     persistence::{Campaign, Module},
 };
 use splat::character::campaign_package::{self, Applied, Outcome, Proposal, Undone};
-use splat::content::{Folder, uses::UseTarget};
+use splat::content::uses::UseTarget;
 use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::{
     collections::BTreeSet,
@@ -20,14 +20,29 @@ use std::{
 };
 use uuid::Uuid;
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
-type Reading = Result<Arc<Folder>, String>;
+use splat_content::matching::KeyedNames;
 #[derive(Default)]
 struct Uses {
-    files: Option<Arc<Folder>>,
-    members: std::collections::HashMap<Uuid, Arc<[UseTarget]>>,
-    pending: Option<(std::path::PathBuf, mpsc::Receiver<Reading>)>,
-    stale: bool,
-    answers: std::sync::Mutex<Vec<(EntryRef, u64, Arc<Usage>)>>,
+    members: HashMap<Uuid, Arc<[UseTarget]>>,
+    answers: std::cell::RefCell<Vec<(EntryRef, Arc<Usage>)>>,
+}
+
+impl Uses {
+    fn of(&self, sel: &PackageSelection, c: &Catalogue) -> Arc<Usage> {
+        let mut answers = self.answers.borrow_mut();
+        if let Some((_, users)) = answers.iter().find(|(r, _)| *r == sel.package) {
+            return users.clone();
+        }
+        let known = sel
+            .package
+            .id
+            .and_then(|id| self.members.get(&id))
+            .map(AsRef::as_ref);
+        let users = sel.campaign_users(c, c.campaign_files.as_deref(), known);
+        let answer = Arc::new(Usage::new(users));
+        answers.push((sel.package.clone(), answer.clone()));
+        answer
+    }
 }
 #[derive(Default, Debug)]
 pub struct Usage {
@@ -41,125 +56,56 @@ impl Usage {
         let open = users
             .notes
             .iter()
-            .filter_map(|(id, name)| Some(((*id)?, name.clone())))
+            .filter_map(|(id, n)| Some(((*id)?, n.clone())))
             .collect();
-        let describe = |now| {
-            let mut parts = Vec::new();
-            let mut names = users
-                .notes
-                .iter()
-                .take(3)
-                .map(|(_, n)| n.clone())
-                .collect::<Vec<_>>();
-            if users.notes.len() > 3 {
-                names.push(format!("{} more", users.notes.len() - 3));
-            }
+        let names = users
+            .notes
+            .iter()
+            .take(3)
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>();
+        let mut names = design::and_list(&names);
+        if users.notes.len() > 3 {
+            names.push_str(&format!(" and {} more", users.notes.len() - 3));
+        }
+        let describe = |object: &str| {
+            let mut parts = vec![];
             if !names.is_empty() {
-                let who = design::and_list(&names.iter().map(String::as_str).collect::<Vec<_>>());
                 let verb = if users.notes.len() == 1 {
                     "uses"
                 } else {
                     "use"
                 };
-                parts.push(if now {
-                    format!("{who} now {verb} entries Splat cannot find.")
-                } else {
-                    format!("{who} {verb} its entries.")
-                });
+                parts.push(format!("{names} {verb} {object}."));
             }
             if let Some(path) = users.unknown.first() {
                 parts.push(format!("Splat cannot read what {path} needs."));
             }
             if users.partial {
-                parts.push(
-                    "Splat cannot see all its entries. Other notes may use them too.".to_string(),
-                );
+                parts.push("Other notes may use these entries.".into());
             }
             (!parts.is_empty()).then(|| parts.join(" "))
         };
         Self {
             open,
-            words: describe(false),
-            warning: describe(true),
-        }
-    }
-}
-
-impl Uses {
-    fn of(&self, selection: &PackageSelection, catalogue: &Catalogue) -> Arc<Usage> {
-        let generation = self.files.as_ref().map_or(0, |files| files.generation());
-        let mut answers = self
-            .answers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, _, users)) = answers
-            .iter()
-            .find(|(asked, made, _)| asked == &selection.package && *made == generation)
-        {
-            return users.clone();
-        }
-        let known = selection
-            .package
-            .id
-            .and_then(|id| self.members.get(&id))
-            .map(|members| &**members);
-        let users = selection.campaign_users(catalogue, self.files.as_deref(), known);
-        let users = Arc::new(Usage::new(users));
-        answers.retain(|(asked, made, _)| asked != &selection.package && *made == generation);
-        answers.push((selection.package.clone(), generation, users.clone()));
-        users
-    }
-
-    fn loaded(&mut self, snapshot: &Snapshot) {
-        self.files = snapshot.catalogue.campaign_files.clone();
-        self.pending = None;
-        self.stale = false;
-        self.answers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        for (id, members) in &snapshot.members {
-            self.members.insert(*id, members.clone());
-        }
-    }
-
-    fn follow(&mut self, ctx: &StateContext, campaign: &Campaign) {
-        if let Some((root, rx)) = &self.pending {
-            match rx.try_recv() {
-                Ok(read) => {
-                    if *root == campaign.path
-                        && let Ok(files) = read
-                    {
-                        self.files = Some(files);
-                    }
-                    self.pending = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if self.stale && self.pending.is_none() {
-            self.stale = false;
-            let root = campaign.path.clone();
-            let pending = ctx.background(move || splat::content::read_folder(&root));
-            self.pending = Some((campaign.path.clone(), pending));
+            words: describe("its entries"),
+            warning: describe("entries Splat cannot find"),
         }
     }
 }
 
 pub struct Snapshot {
     document: recovery::Document,
-    moved: std::collections::HashMap<Uuid, Module>,
+    moved: HashMap<Uuid, Module>,
     conflicting_choices: Option<Arc<Vec<PackageSelection>>>,
     catalogue: Arc<Catalogue>,
     closure: Closure,
     dependencies: crate::content_workspace::Dependencies,
-    needed: Needed,
     counted: Counted,
-    subtitles: std::collections::HashMap<Uuid, String>,
+    subtitles: HashMap<Uuid, String>,
     issues: Option<Vec<String>>,
     entry_ids: Option<KeptIds>,
-    entry_words: std::collections::HashMap<Uuid, splat_content::matching::LiteralIndex>,
+    names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     members: Vec<(Uuid, Arc<[UseTarget]>)>,
 }
 
@@ -177,11 +123,18 @@ impl Snapshot {
     }
 
     fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
-        let entry_words = catalogue
-            .modules
-            .iter()
-            .map(|package| (package.id, entry_words(&catalogue, package)))
-            .collect();
+        let mut names = HashMap::new();
+        for m in &catalogue.modules {
+            if !m.private {
+                let entries = m.entries.iter().filter(|id| catalogue.selectable(**id));
+                names.insert(
+                    Some(m.id),
+                    KeyedNames::new(
+                        entries.map(|id| (*id, catalogue.entries[id].entry.name.as_str())),
+                    ),
+                );
+            }
+        }
         let members = document
             .selections
             .iter()
@@ -200,13 +153,12 @@ impl Snapshot {
             members,
             closure: Closure::default(),
             dependencies: crate::content_workspace::Dependencies::new(&catalogue),
-            needed: Needed::default(),
             counted: Counted::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             catalogue,
             issues: None,
             entry_ids: None,
-            entry_words,
+            names,
             document,
         };
         snapshot.refresh();
@@ -227,7 +179,12 @@ impl Snapshot {
         for id in closure.required.keys().copied().collect::<Vec<_>>() {
             Self::distinct_reasons(&self.catalogue, &mut closure, &id);
         }
-        self.needed = Needed::new(&self.catalogue, &closure);
+        let names = closure
+            .required
+            .keys()
+            .map(|id| (*id, self.catalogue.entries[id].entry.name.as_str()));
+        self.names.insert(None, KeyedNames::new(names));
+        self.entry_ids = None;
         self.counted = Counted::new(&self.catalogue, &closure);
         self.closure = closure;
         self.document.recount = false;
@@ -241,7 +198,7 @@ impl Snapshot {
         let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
             return;
         };
-        let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+        let mut groups = HashMap::<_, Vec<_>>::new();
         for user in users {
             let name = catalogue.entries[user].entry.name.as_str();
             groups.entry(name).or_default().push(user);
@@ -266,7 +223,19 @@ impl Snapshot {
                 Self::distinct_reasons(&self.catalogue, &mut self.closure, &id);
             }
             if required != was_required {
-                self.needed.set(id, required, &entry.entry.name);
+                let names = self.names.entry(None).or_default();
+                if required {
+                    names.put(id, &entry.entry.name);
+                } else {
+                    names.remove(&id);
+                }
+                if self
+                    .entry_ids
+                    .as_ref()
+                    .is_some_and(|((package, _), _)| package.is_none())
+                {
+                    self.entry_ids = None;
+                }
             }
             if self.catalogue.selectable(id)
                 && let Some(counts) = self.counted.packages.get_mut(&entry.owner)
@@ -286,7 +255,7 @@ impl Snapshot {
 struct Counted {
     chosen: usize,
     affected: Vec<(Uuid, String)>,
-    packages: std::collections::HashMap<Uuid, PackageCounts>,
+    packages: HashMap<Uuid, PackageCounts>,
 }
 #[derive(Default)]
 struct PackageCounts {
@@ -308,7 +277,7 @@ impl Counted {
             })
             .map(|entry| (entry.entry.id, entry.entry.name.clone()))
             .collect();
-        let packages: std::collections::HashMap<_, _> = catalogue
+        let packages: HashMap<_, _> = catalogue
             .modules
             .iter()
             .filter(|module| !module.private)
@@ -338,75 +307,7 @@ impl Counted {
         }
     }
 }
-#[derive(Default)]
-struct Needed {
-    ids: Vec<Uuid>,
-    positions: std::collections::HashMap<Uuid, usize>,
-    names: splat_content::matching::NameList,
-    kept: Option<(String, Arc<Vec<Uuid>>)>,
-}
-
-impl Needed {
-    fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
-        let ids: Vec<Uuid> = closure.required.keys().copied().collect();
-        let names = splat_content::matching::NameList::new(
-            ids.iter()
-                .map(|id| catalogue.entries[id].entry.name.as_str()),
-        );
-        Self {
-            positions: ids.iter().enumerate().map(|(at, id)| (*id, at)).collect(),
-            ids,
-            names,
-            kept: None,
-        }
-    }
-
-    fn set(&mut self, id: Uuid, required: bool, name: &str) {
-        let at = *self.positions.entry(id).or_insert_with(|| {
-            self.ids.push(id);
-            self.ids.len() - 1
-        });
-        self.names.rename(at, if required { name } else { "" });
-        self.kept = None;
-    }
-
-    fn holding(
-        &mut self,
-        words: String,
-        catalogue: &Catalogue,
-        closure: &Closure,
-    ) -> Arc<Vec<Uuid>> {
-        if let Some((kept, shown)) = &self.kept
-            && *kept == words
-        {
-            return shown.clone();
-        }
-        let mut ids: Vec<_> = if words.is_empty() {
-            closure.required.keys().copied().collect()
-        } else {
-            let found = self.names.holding(&words);
-            (0..found.len())
-                .filter_map(|at| Some(self.ids[found.at(at)?]))
-                .collect()
-        };
-        ids.sort_by_cached_key(|id| (catalogue.entries[id].entry.name.to_lowercase(), *id));
-        let shown = Arc::new(ids);
-        self.kept = Some((words, shown.clone()));
-        shown
-    }
-}
-
-fn entry_words(
-    catalogue: &Catalogue,
-    package: &crate::content_workspace::ModuleIndex,
-) -> splat_content::matching::LiteralIndex {
-    splat_content::matching::LiteralIndex::new(package.entries.len(), |at, add| {
-        if let Some(entry) = catalogue.entries.get(&package.entries[at]) {
-            add(&entry.entry.name.to_lowercase());
-        }
-    })
-}
-type KeptIds = ((Uuid, String), std::sync::Arc<Vec<Uuid>>);
+type KeptIds = ((Option<Uuid>, String), Arc<Vec<Uuid>>);
 
 impl Snapshot {
     fn issue_lines(&mut self, campaign: Uuid) -> &[String] {
@@ -580,9 +481,8 @@ pub struct CampaignContent {
     pending: Option<mpsc::Receiver<Loaded>>,
     snapshot: Option<Snapshot>,
     saved_selections: Arc<Vec<PackageSelection>>,
-    module: Option<Uuid>,
-    dependencies: bool,
-    search: String,
+    pub module: Option<Uuid>,
+    pub search: String,
     pub open_lookup: Option<Uuid>,
     pub choices_written: bool,
     error: Option<String>,
@@ -739,7 +639,7 @@ impl CampaignContent {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn reading_packages(&self, campaigns: &Campaigns) -> bool {
-        (self.loading() || self.uses.pending.is_some())
+        self.loading()
             && self.active.as_ref().is_some_and(|open| {
                 campaigns
                     .active_campaign()
@@ -755,9 +655,6 @@ impl CampaignContent {
     pub fn wait_for_packages(&mut self) {
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
-        }
-        if let Some((_, uses)) = &mut self.uses.pending {
-            crate::state_context::wait_for_answer(uses);
         }
     }
 
@@ -840,10 +737,12 @@ impl CampaignContent {
     }
 
     pub fn applying(&self) -> bool {
-        self.reconcile
-            .pending
-            .as_ref()
-            .is_some_and(|check| check.writing)
+        self.undo_apply.is_some()
+            || self
+                .reconcile
+                .pending
+                .as_ref()
+                .is_some_and(|check| check.writing)
     }
 
     fn check_due(&self, active: Uuid) -> bool {
@@ -1083,27 +982,8 @@ impl CampaignContent {
         self.reconcile.pending = Some(PendingCheck { receiver, writing });
     }
 
-    pub fn refresh_destination(&mut self, root: &std::path::Path) {
-        if !self.dirty() && self.active.is_some() {
-            self.refresh_pending = true;
-        } else if self
-            .active
-            .as_ref()
-            .is_some_and(|campaign| campaign.path == root)
-        {
-            if self.snapshot.as_ref().is_some_and(|snapshot| {
-                let doc = &snapshot.document;
-                note_path(root, &doc.path)
-                    .ok()
-                    .and_then(|path| fs::read(path).ok())
-                    .as_deref()
-                    != doc.baseline.as_deref().map(str::as_bytes)
-            }) {
-                self.refresh_pending = true;
-            } else {
-                self.uses.stale = true;
-            }
-        }
+    pub fn refresh_destination(&mut self, _root: &std::path::Path) {
+        self.refresh_pending = self.active.is_some();
     }
 
     pub fn end_superseded(&mut self) {
@@ -1167,7 +1047,7 @@ impl CampaignContent {
             Some(Ok(loaded)) => loaded,
         };
         self.pending = None;
-        let mut by_path: std::collections::HashMap<_, _> = repairs
+        let mut by_path: HashMap<_, _> = repairs
             .iter()
             .enumerate()
             .map(|(at, row)| (row.path.clone(), at))
@@ -1184,7 +1064,10 @@ impl CampaignContent {
         match result {
             Ok(mut snapshot) => {
                 self.error = None;
-                self.uses.loaded(&snapshot);
+                self.uses.answers.get_mut().clear();
+                self.uses
+                    .members
+                    .extend(std::mem::take(&mut snapshot.members));
                 self.user_pages.clear();
                 campaigns.remember_campaign_document(&snapshot.document);
                 let saved = snapshot.document.choices.base().clone();
@@ -1204,17 +1087,13 @@ impl CampaignContent {
                     snapshot.document.replace(&snapshot.catalogue, choices);
                 }
                 self.saved_selections = saved;
-                if self.module.is_none() {
-                    self.dependencies = true;
+                if !snapshot.names.contains_key(&self.module) {
+                    self.module = None;
                 }
                 self.snapshot = Some(snapshot);
             }
             Err(e) => self.error = Some(e),
         }
-    }
-
-    pub fn errors_are_content(&self) -> bool {
-        self.snapshot.is_none() && self.pending.is_none()
     }
 
     fn current(&mut self) -> Result<&mut Snapshot, String> {
