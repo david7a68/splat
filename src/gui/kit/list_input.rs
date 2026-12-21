@@ -58,6 +58,23 @@ impl ListCommand {
         super::key_table::find(Self::ROWS, &key.key, key.modifiers, false)
     }
 
+    pub(super) fn navigate(
+        self,
+        cursor: ListCursor,
+        count: usize,
+        page: usize,
+        wrap: bool,
+    ) -> Option<ListEffect> {
+        let command = match (self, cursor) {
+            (Self::Up, ListCursor::Active(0)) if wrap => Self::Last,
+            (Self::Down, ListCursor::Active(row)) if wrap && row.checked_add(1) == Some(count) => {
+                Self::First
+            }
+            _ => self,
+        };
+        command.effect(cursor, count, page)
+    }
+
     pub fn is_step(self) -> bool {
         matches!(self, Self::Up | Self::Down | Self::PageUp | Self::PageDown)
     }

@@ -30,6 +30,7 @@ pub(super) struct OpenPopup {
     opener: Option<FocusHandle>,
     focus_in: bool,
     mode: PopupMode,
+    row: Option<Vec<MenuItem>>,
     frame_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
     reveal: bool,
@@ -57,6 +58,7 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     if popup.open.is_some() && !popup.drawn {
         popup.open = None;
         popup.mode = PopupMode::Popover;
+        popup.row = None;
         window.refresh();
     }
     popup.drawn = false;
@@ -184,6 +186,23 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
 
+pub(super) fn open_row(id: ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
+    open_layer(id, window, cx);
+    state(window, cx).row = Some(items);
+}
+
+pub(super) fn row_menu(key: impl FnOnce() -> ElementId, window: &Window, cx: &App) -> Option<Div> {
+    let popup = state_ref(window, cx)?;
+    let rows = popup.row.as_ref()?;
+    let id = key();
+    (popup.open.as_ref() == Some(&id)).then(|| {
+        rows.iter()
+            .cloned()
+            .fold(LayerMenu::new(id), LayerMenu::item)
+            .on_row()
+    })
+}
+
 pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     let frame = open_layer(id, window, cx);
     state(window, cx).mode = PopupMode::Reading;
@@ -201,6 +220,7 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     popup.focus_in = true;
     popup.frame_focus = Some(frame_focus.clone());
     popup.mode = PopupMode::Popover;
+    popup.row = None;
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
     popup.drawn = true;
@@ -229,6 +249,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let opener = popup.opener.take();
     popup.focus_in = false;
     popup.mode = PopupMode::Popover;
+    popup.row = None;
     if closed {
         if let Some(opener) = opener.filter(|_| window.last_input_was_keyboard()) {
             window.focus(&opener, cx);
@@ -275,15 +296,13 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let count = rows.len();
-    let to = match keystroke.key.as_str() {
-        "down" if !mods.shift => (at + 1) % count,
-        "up" if !mods.shift => (at + count - 1) % count,
-        "home" if !mods.shift => 0,
-        "end" if !mods.shift => count - 1,
-        key @ ("pageup" | "pagedown") if !mods.shift => {
+    use super::{ListCommand, ListEffect};
+    let command = ListCommand::from_key(keystroke, false);
+    let to = match command {
+        Some(key @ (ListCommand::PageUp | ListCommand::PageDown)) => {
             let height = state(window, cx).scroll.bounds().size.height;
             let from = rows[at].bounds.get();
-            if key == "pagedown" {
+            if key == ListCommand::PageDown {
                 rows.partition_point(|row| row.bounds.get().bottom() <= from.top() + height)
                     .saturating_sub(1)
                     .max(at + 1)
@@ -293,7 +312,7 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
                     .min(at.saturating_sub(1))
             }
         }
-        key @ ("enter" | "space") if !mods.shift => {
+        Some(ListCommand::Open) => {
             // Wheel scrolling can hide the focused choice. Show it before acting.
             let popup = state(window, cx);
             let scroll = &popup.scroll;
@@ -310,7 +329,7 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
                 window.refresh();
                 return true;
             }
-            let button = if key == "enter" {
+            let button = if keystroke.key == "enter" {
                 KeyboardButton::Enter
             } else {
                 KeyboardButton::Space
@@ -324,7 +343,11 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
             }
             return true;
         }
-        _ => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
+        Some(command) => match command.navigate(Some(at).into(), count, 1, true) {
+            Some(ListEffect::Select(to)) => to,
+            _ => return false,
+        },
+        None => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
             Some(next) if next != at => next,
             Some(_) => return true,
             None => return false,

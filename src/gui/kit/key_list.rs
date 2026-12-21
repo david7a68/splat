@@ -51,7 +51,6 @@ pub struct KeyList {
 struct Objects {
     active_id: Option<SharedString>,
     copied: Option<super::Copied<(SharedString, String)>>,
-    menu: Option<Rc<OpenRowMenu>>,
     id: Option<ElementId>,
     field: Option<FocusHandle>,
     measured: Option<gpui::ListState>,
@@ -64,11 +63,6 @@ struct Objects {
 struct Strip {
     scroll: gpui::ScrollHandle,
     revealed: Option<(usize, Pixels, Pixels)>,
-}
-
-struct OpenRowMenu {
-    object: SharedString,
-    items: Vec<super::MenuItem>,
 }
 
 struct Columns {
@@ -223,14 +217,7 @@ impl KeyList {
         from_field: bool,
     ) -> Option<ListEffect> {
         let command = ListCommand::from_key(keystroke, from_field)?;
-        let command = match (command, self.active(count)) {
-            (ListCommand::Up, Some(0)) if self.wrap_arrows => ListCommand::Last,
-            (ListCommand::Down, Some(row)) if self.wrap_arrows && row + 1 == count => {
-                ListCommand::First
-            }
-            _ => command,
-        };
-        let effect = command.effect(self.active.row().into(), count, page)?;
+        let effect = command.navigate(self.active.row().into(), count, page, self.wrap_arrows)?;
         self.apply(effect);
         Some(effect)
     }
@@ -665,16 +652,12 @@ impl RowIndex {
         let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
         #[cfg(test)]
         ROWS_INDEXED.with(|indexed| indexed.set(indexed.get() + ids.len()));
-        let mut rows = std::collections::HashMap::with_capacity(ids.len());
-        for (row, id) in ids.iter().enumerate() {
-            if let Some(id) = id {
-                let first = rows.insert(id.clone(), row);
-                debug_assert!(first.is_none(), "two rows of one key list have the id {id}");
-                if let Some(first) = first {
-                    rows.insert(id.clone(), first);
-                }
-            }
-        }
+        let rows = ids
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(row, id)| Some((id.clone()?, row)))
+            .collect();
         Self { ids, rows }
     }
 
@@ -718,7 +701,6 @@ impl RowIds for RowIndex {
 
 #[derive(Default)]
 pub struct KeptIndex {
-    source: Option<std::sync::Arc<dyn std::any::Any>>,
     stamp: Option<Box<dyn std::any::Any>>,
     index: Rc<RowIndex>,
 }
@@ -741,14 +723,13 @@ impl KeptIndex {
         source: &std::sync::Arc<T>,
         ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
     ) -> (Rc<RowIndex>, bool) {
-        let same = self.source.as_ref().is_some_and(|kept| {
-            std::ptr::addr_eq(std::sync::Arc::as_ptr(kept), std::sync::Arc::as_ptr(source))
-        });
-        if !same {
-            self.index = Rc::new(RowIndex::new(ids(source)));
-            self.source = Some(source.clone());
+        struct Source<T>(std::sync::Arc<T>);
+        impl<T> PartialEq for Source<T> {
+            fn eq(&self, other: &Self) -> bool {
+                std::sync::Arc::ptr_eq(&self.0, &other.0)
+            }
         }
-        (Rc::clone(&self.index), !same)
+        self.made(Source(source.clone()), || ids(source))
     }
 
     pub fn made<S: PartialEq + 'static>(
@@ -764,7 +745,6 @@ impl KeptIndex {
         if !same {
             self.index = Rc::new(RowIndex::new(ids()));
             self.stamp = Some(Box::new(stamp));
-            self.source = None;
         }
         (Rc::clone(&self.index), !same)
     }
@@ -1072,11 +1052,7 @@ impl<V: 'static> Keys<V> {
                 .into_iter()
                 .map(|command| command.into_item(&id, cx))
                 .collect();
-            list.objects.menu = Some(Rc::new(OpenRowMenu {
-                object: id.clone(),
-                items,
-            }));
-            super::menu::open_popup(menu_id(&list_id, &id), window, cx);
+            super::menu::open_row(menu_id(&list_id, &id), items, window, cx);
             return true;
         }
         let RowGesture::Command(key) = key else {
@@ -1160,27 +1136,18 @@ impl<V: 'static> Keys<V> {
         if let Some(key) = found {
             return self.command(view, key, None, window, cx);
         }
-        let moves = matches!(
-            keystroke.key.as_str(),
-            "up" | "down" | "pageup" | "pagedown"
-        ) && !keystroke.modifiers.modified();
-        let idle = self.active(view).is_none();
-        let start = match (&self.rows, &self.start) {
-            (Some(rows), Some(id)) if moves && idle => (rows.index)(view).row_of(id),
-            _ => None,
-        }
-        .filter(|&row| row < self.count);
-        if let Some(row) = start {
-            // The first move starts at the open object's row.
-            self.set_active(view, row);
-            if let Some((_, open)) = &self.live {
-                open(view, row, window, cx);
-            }
-            return true;
-        }
-        let list = (self.owner)(view);
+        let Some(command) = ListCommand::from_key(keystroke, from_field) else {
+            return false;
+        };
+        let cursor = match (self.active(view), &self.rows, &self.start) {
+            (None, Some(rows), Some(id)) if command.is_step() => (rows.index)(view)
+                .row_of(id)
+                .filter(|&at| at < self.count)
+                .map_or(super::ListCursor::Inactive, super::ListCursor::EnterAt),
+            (active, _, _) => active.into(),
+        };
         let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
-        match list.key(keystroke, count, self.page, from_field) {
+        match command.navigate(cursor, count, self.page, (self.owner)(view).wrap_arrows) {
             None => return false,
             Some(ListEffect::Select(row)) => {
                 let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
@@ -1189,6 +1156,7 @@ impl<V: 'static> Keys<V> {
                     self.set_active(view, row);
                     row
                 } else {
+                    (self.owner)(view).select(row);
                     row
                 };
                 if let Some((_, open)) = &self.live {
@@ -1233,7 +1201,6 @@ impl<V: 'static> Keys<V> {
             .map(|(id, _)| id.clone());
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
-        let popup = (self.owner)(view).objects.menu.clone();
         move |range, window, cx| {
             let ring =
                 row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
@@ -1350,19 +1317,7 @@ impl<V: 'static> Keys<V> {
                                 cx.stop_propagation();
                             }
                         });
-                    let shown = popup
-                        .as_ref()
-                        .filter(|menu| menu.object == object)
-                        .and_then(|menu| {
-                            let id = menu_id(&list_id, &object);
-                            super::menu::is_open(&id, window, cx).then(|| {
-                                menu.items
-                                    .iter()
-                                    .cloned()
-                                    .fold(super::LayerMenu::new(id), super::LayerMenu::item)
-                                    .on_row()
-                            })
-                        });
+                    let shown = super::menu::row_menu(|| menu_id(&list_id, &object), window, cx);
                     frame.children(shown).into_any_element()
                 })
                 .collect()
