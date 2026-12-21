@@ -162,7 +162,6 @@ pub struct Markdown {
 pub(super) enum View {
     Reader,
     Note,
-    Source,
     Literal,
     Formatted(Visual),
 }
@@ -473,7 +472,7 @@ impl Markdown {
     }
 
     pub fn written(self) -> Self {
-        self.editor(View::Source)
+        self.editor(View::Formatted(Visual::default()))
     }
 
     pub(super) fn editor(mut self, mut view: View) -> Self {
@@ -704,7 +703,6 @@ impl Markdown {
                     previews.map(|items| items.with_input(open, self.source.len())),
                 )
             }
-            View::Source => (parse::Source::Written, None),
             View::Literal => (parse::Source::Literal, None),
             View::Note => (parse::Source::Note, None),
             View::Reader => (parse::Source::Tracked, None),
@@ -745,7 +743,7 @@ impl Markdown {
                 managed: self.managed,
                 sections: self.sections,
                 source,
-                folds: &|fold| key.all_open || key.flipped.contains(&fold),
+                flipped: &|fold| key.flipped.contains(&fold),
                 all_open: key.all_open,
                 fold_headings: key.fold_headings,
                 embeds: embeds.then_some(self.chain.as_slice()),
@@ -961,7 +959,9 @@ fn height_keys(
                     figures.iter().for_each(|figure| figure.path.hash(&mut key));
                 }
                 Block::Table(table) => {
-                    (&table.rows, table.rolls.is_some(), table.implied).hash(&mut key);
+                    (table.columns, table.rolls.is_some(), table.implied).hash(&mut key);
+                    let cells = table.rows.iter().flatten();
+                    cells.for_each(|cell| cell.words.text.hash(&mut key));
                 }
                 Block::Fields(rows) => rows.hash(&mut key),
                 Block::Embed(embed) => match &embed.shown {

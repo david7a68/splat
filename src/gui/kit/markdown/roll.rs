@@ -43,14 +43,14 @@ impl Draw {
                 && !table.compact
                 && table.rolls.is_none()
                 && grid.rows() == table.rows.len()
-                && table.columns.iter().copied().eq(0..grid.columns()))
+                && table.columns == grid.columns())
             .then_some(grid)
         };
         let grid = grid();
         let start = grid.as_ref().map(|grid| grid.range.start);
         let editing = self.kept.read(cx).editing.clone().filter(|(room, laid)| {
             let same = laid.grid.as_ref().map(|grid| grid.range.start) == start;
-            *room == width && start.is_some() && same && laid.widths.len() == table.columns.len()
+            *room == width && start.is_some() && same && laid.widths.len() == table.columns
         });
         let previous = editing.as_ref().map(|(_, laid)| laid.widths.as_slice());
         let laid = Rc::new(table::lay_out(table, width, window, grid, previous));

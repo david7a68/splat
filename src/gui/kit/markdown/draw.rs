@@ -15,7 +15,7 @@ use crate::gui::theme::{
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, FontStyle,
-    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StrikethroughStyle,
+    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, Point, SharedString, StrikethroughStyle,
     Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img, prelude::*, px,
 };
 use std::ops::Range;
@@ -36,18 +36,22 @@ pub(super) struct Draw {
     pub reader: crate::roll_table::Reader,
 }
 
+/// The pointer did not move far enough for a drag.
+pub(super) fn still(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let moved = to - from;
+    moved.x.abs().max(moved.y.abs()) <= px(3.0)
+}
+
 /// A click that did not become a drag.
 pub(super) fn pressed(
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
     move |event, window, cx| {
-        if let ClickEvent::Mouse(click) = event {
-            let moved = click.up.position - click.down.position;
-            if moved.x.abs().max(moved.y.abs()) > px(3.0) {
-                return;
-            }
+        let dragged = matches!(event, ClickEvent::Mouse(click)
+            if !still(click.down.position, click.up.position));
+        if !dragged {
+            act(window, cx);
         }
-        act(window, cx);
     }
 }
 
@@ -104,8 +108,7 @@ impl Draw {
     }
 
     pub fn recorder(&self, at: usize) -> Option<source::Recorder> {
-        let row = rows::row_of(&self.rows, at);
-        Some(source::Recorder::new(self.presses.clone()?, row, at))
+        Some(source::Recorder { presses: self.presses.clone()?, block: at })
     }
 
     /// The handle of the control in block `at`. The next frame builds the rows beside it.
@@ -143,7 +146,8 @@ impl Draw {
             Block::Section { fold, .. } => fold.is_some(),
             Block::Figures(figures, _) => doc.column.is_some() && !figures.is_empty(),
             Block::Table(table) => {
-                matches!(table.roll(), Some(Ok(_))) || table.links.values().any(|cell| linked(cell))
+                matches!(table.roll(), Some(Ok(_)))
+                    || table.rows.iter().flatten().any(|cell| linked(&cell.links))
             }
             Block::Embed(embed) => embed.interactive(),
             _ => false,

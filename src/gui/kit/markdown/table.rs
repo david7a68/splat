@@ -1,25 +1,24 @@
-//! A reader table: columns as wide as their words without
-//! breaking a word, shrunk toward their longest word when the reader is narrower, a rule under
-//! each row and a heavier look for the header, no stripes. A table that still does not fit says
-//! so and scrolls sideways under its fixed first column, whose rule then runs through the header
-//! and the rows. A rollable table keeps a slot for the dice mark before every row's range.
-use super::parse::Table;
+//! A table: columns as wide as their words, shrunk toward the longest word. One that still does
+//! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
+use super::parse::{Cell as Words, Table};
+use super::source::{BlockSource, Editable, Look, Recorder, control};
+use super::{draw::runs, select, words};
 use crate::gui::icons;
-use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::TypeFace;
-use crate::gui::theme::{HAIRLINE_WIDTH, M, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::kit::{self, flex_row, menu, v_flex};
+use crate::gui::theme::{
+    FOCUS_WIDTH, HAIRLINE_WIDTH, M, MIN_TARGET, RADIUS_CONTROL, SCROLL_BAR_WIDTH, Type, TypeExt,
+    TypeFace, XS, colors,
+};
 use gpui::{
-    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, TextRun,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ContentMask, Display, Div, Element, ElementId, EntityId,
+    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    ParentElement, Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point,
+    prelude::*, px,
 };
-
-use crate::gui::{
-    kit::{self, menu},
-    theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL},
-};
-use gpui::{App, EntityId, MouseButton, StyledText};
 use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
-use std::{cell::RefCell, rc::Rc};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 
 pub(crate) enum Action {
     Insert(Insert),
@@ -27,8 +26,10 @@ pub(crate) enum Action {
     Source,
     Fallback,
 }
+
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
 type Owner = (EntityId, splat_content_ui::note_editor::Revision);
+
 pub(crate) struct Editor {
     pub owner: Owner,
     pub active: Option<Cell>,
@@ -38,11 +39,8 @@ pub(crate) struct Editor {
 }
 
 pub(crate) fn menu_id(owner: Owner, cell: Cell) -> ElementId {
-    SharedString::from(format!(
-        "table-{owner:?}-{}-{}-{}",
-        cell.table, cell.row, cell.column
-    ))
-    .into()
+    let Cell { table, row, column } = cell;
+    SharedString::from(format!("table-{owner:?}-{table}-{row}-{column}")).into()
 }
 
 const INSERTIONS: [(Insert, &str, &str); 4] = [
@@ -53,10 +51,8 @@ const INSERTIONS: [(Insert, &str, &str); 4] = [
 ];
 
 pub(crate) fn insertion(key: &str) -> Option<Insert> {
-    INSERTIONS
-        .into_iter()
-        .find(|&(_, arrow, _)| arrow == key)
-        .map(|(how, _, _)| how)
+    let found = INSERTIONS.into_iter().find(|(_, arrow, _)| *arrow == key);
+    found.map(|(how, ..)| how)
 }
 
 pub(crate) fn cell_menu(
@@ -67,131 +63,99 @@ pub(crate) fn cell_menu(
     columns: usize,
     separate: bool,
 ) -> menu::LayerMenu {
+    let item = |label: &'static str, action: fn(Insert, Delete) -> Action, how, delete| {
+        let act = editor.act.clone();
+        menu::MenuItem::new(label)
+            .on_click(move |_, window, cx| act(cell, action(how, delete), window, cx))
+    };
     for (how, key, label) in INSERTIONS {
-        let blocked = how.blocked(cell, rectangular);
-        let act = editor.act.clone();
-        let item = menu::MenuItem::new(label);
-        let item = if separate && how == Insert::Above {
-            item.rule_before().heading_before("Table")
-        } else {
-            item
-        };
-        layer = layer.item(
-            item.key(kit::Chord::CtrlAlt(key).words())
-                .blocked(blocked)
-                .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx)),
-        );
+        let item = item(label, |how, _| Action::Insert(how), how, Delete::Row)
+            .key(kit::Chord::CtrlAlt(key).words())
+            .blocked(how.blocked(cell, rectangular));
+        layer = layer.item(match separate && how == Insert::Above {
+            true => item.rule_before().heading_before("Table"),
+            false => item,
+        });
     }
-    for (how, label, blocked) in [
-        (
-            Delete::Row,
-            "Delete row",
-            (cell.row == 0).then_some("Keep the header row."),
-        ),
-        (
-            Delete::Column,
-            "Delete column",
-            if !rectangular {
-                Some("Edit uneven rows as source.")
-            } else {
-                (columns == 1).then_some("Keep at least one column.")
-            },
-        ),
-    ] {
-        let act = editor.act.clone();
-        let item = menu::MenuItem::new(label);
-        let item = if how == Delete::Row {
-            item.rule_before()
-        } else {
-            item
-        };
-        layer = layer.item(
-            item.blocked(blocked)
-                .on_click(move |_, window, cx| act(cell, Action::Delete(how), window, cx)),
-        );
-    }
-    let act = editor.act.clone();
-    layer.item(
-        menu::MenuItem::new("Edit table as source")
-            .rule_before()
-            .on_click(move |_, window, cx| act(cell, Action::Source, window, cx)),
-    )
+    let row = (cell.row == 0).then_some("Keep the header row.");
+    let column = match rectangular {
+        false => Some("Edit uneven rows as source."),
+        true => (columns == 1).then_some("Keep at least one column."),
+    };
+    let delete = |label, delete| item(label, |_, how| Action::Delete(how), Insert::Above, delete);
+    let source = item("Edit table as source", |_, _| Action::Source, Insert::Above, Delete::Row);
+    layer
+        .item(delete("Delete row", Delete::Row).rule_before().blocked(row))
+        .item(delete("Delete column", Delete::Column).blocked(column))
+        .item(source.rule_before())
 }
 
 const TABLE_GROUP: &str = "editable-table";
 const CELL_GROUP: &str = "table-cell";
+/// The space between columns.
+pub(crate) const TABLE_GAP: Pixels = M;
+pub(crate) const MORE_COLUMNS: &str = "More columns: scroll sideways or use Shift+wheel.";
 
+/// The room a cell gives to its insert buttons.
 fn buttons(row: usize, column: usize) -> Pixels {
     MIN_TARGET * (usize::from(row == 0) + usize::from(column == 0)) as f32
 }
 
-/// Both the button and the table report their positions in this frame. Draw the
-/// insertion edge over the visible rows, including the pinned column.
+/// The edge under the pointer's insert button: whether it is a row's, and where.
 type Preview = Rc<std::cell::Cell<Option<(bool, Pixels)>>>;
+
+/// An insert button in a cell, or with a `strip` along the whole table, above its scroll bar.
 fn plus(
     preview: &Preview,
     editor: &Editor,
-    recorder: &super::source::Recorder,
+    recorder: &Recorder,
     cell: Cell,
     how: Insert,
-    strip_offset: Option<Pixels>,
+    strip: Option<Pixels>,
 ) -> AnyElement {
-    let strip = strip_offset.is_some();
     let c = colors();
-    let down = how == Insert::Below;
-    let name: SharedString = match (strip, down) {
-        (true, true) => "Add row".into(),
-        (true, false) => "Add column".into(),
-        (false, true) => format!("Insert row below row {}", cell.row + 1).into(),
-        (false, false) => {
-            format!("Insert column to the right of column {}", cell.column + 1).into()
-        }
+    let (whole, down) = (strip.is_some(), how == Insert::Below);
+    let name = SharedString::from(match (whole, down) {
+        (true, true) => "Add row".to_owned(),
+        (true, false) => "Add column".to_owned(),
+        (false, true) => format!("Insert row below row {}", cell.row + 1),
+        (false, false) => format!("Insert column to the right of column {}", cell.column + 1),
+    });
+    let mark = match (whole || cell.row > 0 || cell.column > 0, down) {
+        (true, _) => "+",
+        (false, true) => "+↓",
+        (false, false) => "+→",
     };
-    let act = editor.act.clone();
-    let show = strip && editor.active.is_some_and(|a| a.table == cell.table);
-    let mark = if !strip && cell.row == 0 && cell.column == 0 {
-        if down { "+↓" } else { "+→" }
-    } else {
-        "+"
-    };
-    let preview = preview.clone();
+    let shown = whole && editor.active.is_some_and(|active| active.table == cell.table);
+    let group = if whole { TABLE_GROUP } else { CELL_GROUP };
+    let (act, preview) = (editor.act.clone(), preview.clone());
     let button = div()
-        .id(SharedString::from(format!(
-            "{:?}-{cell:?}-{how:?}-{strip}",
-            editor.owner
-        )))
+        .id(SharedString::from(format!("{:?}-{cell:?}-{how:?}-{whole}", editor.owner)))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
+        .size(MIN_TARGET)
         .ty(Type::Small)
         .text_color(c.muted)
         .cursor_pointer()
         .rounded(RADIUS_CONTROL)
         .role(gpui::Role::Button)
         .aria_label(name.clone())
-        .when(!show, |d| {
-            d.invisible()
-                .group_hover(if strip { TABLE_GROUP } else { CELL_GROUP }, |s| {
-                    s.visible()
-                })
+        .when(!shown, |button| button.invisible().group_hover(group, |style| style.visible()))
+        .when_some(strip, |button, bar| {
+            let button = button.bg(c.selected).absolute();
+            if down {
+                button.bottom(bar).left_0().right(MIN_TARGET).w_auto()
+            } else {
+                button.right_0().top_0().bottom(MIN_TARGET + bar).h_auto()
+            }
         })
-        .when(!strip, |d| d.size(MIN_TARGET))
-        .when_some(strip_offset, |d, lane| {
-            d.bg(c.selected)
-                .absolute()
-                .when(down, |d| {
-                    d.bottom(lane).left_0().right(MIN_TARGET).h(MIN_TARGET)
-                })
-                .when(!down, |d| {
-                    d.right_0().top_0().bottom(MIN_TARGET + lane).w(MIN_TARGET)
-                })
-        })
-        .hover(move |s| s.bg(c.selected).text_color(c.accent))
+        .hover(move |style| style.bg(c.selected).text_color(c.accent))
         .child(kit::on_prepaint(move |bounds, window, _| {
-            let point = window.mouse_position();
-            if bounds.contains(&point) && window.content_mask().bounds.contains(&point) {
-                let edge = match (strip, down) {
+            let pointer = window.mouse_position();
+            if bounds.contains(&pointer) && window.content_mask().bounds.contains(&pointer) {
+                let edge = match (whole, down) {
                     (true, true) => bounds.top(),
                     (true, false) => bounds.left(),
                     (false, true) => bounds.bottom(),
@@ -203,50 +167,40 @@ fn plus(
         .tooltip(kit::tooltip::tip(name.clone()))
         .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx))
         .child(mark);
-    kit::target(recorder.control(button), name).into_any_element()
+    kit::target(control(button, Some(&recorder.presses)), name).into_any_element()
 }
-
-/// The space between columns.
-pub(crate) const TABLE_GAP: Pixels = M;
-
-/// The hint over a table that scrolls sideways.
-pub(crate) const MORE_COLUMNS: &str = "More columns: scroll sideways or use Shift+wheel.";
 
 /// A table laid out for a width.
 pub(super) struct Laid {
     pub grid: Option<Grid>,
-    rectangular: bool,
-    /// The columns and the gaps between them, without spare room on the right.
+    /// Its columns and the gaps between them.
     pub width: Pixels,
     pub widths: Vec<Pixels>,
-    pub heights: Vec<Pixels>,
+    heights: Vec<Pixels>,
     pub scrolls: bool,
-    /// The dice mark's slot before the first column's words, for a rollable table.
-    pub slot: Pixels,
+    /// The room for the dice mark before the first column's words.
+    slot: Pixels,
 }
 
-/// One run of `role` over all of `text`.
-fn run(text: &str, role: Type) -> Vec<TextRun> {
-    vec![TextRun {
-        len: text.len(),
-        font: role.font(),
-        color: colors().text,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    }]
+fn role(row: usize) -> Type {
+    if row == 0 { Type::StatLabel } else { Type::Stat }
 }
 
-pub(super) fn cell_runs(table: &Table, row: usize, position: usize, role: Type) -> Vec<TextRun> {
-    let looks = table.cell_looks(row, position);
-    if looks.is_empty() {
-        return run(table.cell(row, position), role);
+fn cell_runs(cell: Option<&Words>, row: usize) -> Vec<TextRun> {
+    let Some(Words { words, .. }) = cell else { return Vec::new() };
+    if !words.looks.is_empty() || words.text.is_empty() {
+        return runs(&words.looks);
     }
-    super::look_runs(looks)
+    let (len, font, color) = (words.text.len(), role(row).font(), colors().text);
+    vec![TextRun { len, font, color, ..TextRun::default() }]
 }
 
-/// Fit columns to their words without breaking a word; a table that cannot fit those widths
-/// scrolls.
+fn sum(widths: &[Pixels]) -> Pixels {
+    widths.iter().fold(px(0.0), |all, width| all + *width)
+}
+
+/// Fit the columns to `available`. An open table keeps its `previous` widths while the DM types,
+/// except where a new word would be cut off.
 pub(super) fn lay_out(
     table: &Table,
     available: Pixels,
@@ -255,408 +209,252 @@ pub(super) fn lay_out(
     previous: Option<&[Pixels]>,
 ) -> Laid {
     let edit = grid.is_some();
-    let available = if edit {
-        available - MIN_TARGET
-    } else {
-        available
-    };
-    let rectangular = grid.as_ref().is_some_and(Grid::rectangular);
-    let count = table.columns.len();
-    if count == 0 || table.rows.is_empty() {
-        return Laid {
-            grid,
-            rectangular,
-            width: px(0.),
-            widths: Vec::new(),
-            heights: Vec::new(),
-            scrolls: false,
-            slot: px(0.0),
-        };
-    }
+    let available = if edit { available - MIN_TARGET } else { available };
+    let count = table.columns;
     let measure = |text: &str| kit::measure::width(window, Type::StatLabel, text) + XS;
-    let mut natural = vec![px(1.0); count];
-    let mut floor = vec![px(1.0); count];
+    let inset = |row, column| if edit { buttons(row, column) + XS * 2.0 } else { px(0.0) };
+    let (mut natural, mut floor) = (vec![px(1.0); count], vec![px(1.0); count]);
     for row in 0..table.rows.len() {
-        for (position, (natural, floor)) in natural.iter_mut().zip(&mut floor).enumerate() {
-            let cell = table.cell(row, position);
-            let extra = if edit {
-                buttons(row, position) + XS * 2.
-            } else {
-                px(0.)
-            };
-            *natural = (*natural).max(measure(cell) + extra);
+        for at in 0..count {
+            let (text, inset) = (table.text(row, at), inset(row, at));
+            let whole = measure(text) + inset;
+            let longest = text.split_whitespace().map(|word| measure(word) + inset);
+            let mut least = longest.fold(floor[at], Pixels::max);
             if edit {
-                *floor = (*floor).max(MIN_TARGET + extra)
+                least = least.max(MIN_TARGET + inset);
             }
             if row == 0 && previous.is_none() {
-                *floor = (*floor).max(measure(cell) + extra);
+                least = least.max(whole);
             }
-            for word in cell.split_whitespace() {
-                *floor = (*floor).max(measure(word) + extra);
-            }
+            floor[at] = least;
+            natural[at] = natural[at].max(whole).max(least);
         }
-    }
-    for (width, min) in natural.iter_mut().zip(&floor) {
-        *width = (*width).max(*min)
     }
     let gaps = TABLE_GAP * count.saturating_sub(1) as f32;
     let room = (available - gaps - XS).max(px(1.0));
-    let total: Pixels = natural.iter().copied().fold(px(0.0), |a, b| a + b);
-    let floors: Pixels = floor.iter().copied().fold(px(0.0), |a, b| a + b);
-    let mut widths = if let Some(held) = previous {
-        // Wrap at the current width except where a new word would be cut off.
-        held.iter()
-            .zip(&floor)
-            .map(|(&width, &min)| width.max(min))
-            .collect()
+    let (total, floors) = (sum(&natural), sum(&floor));
+    let mut widths: Vec<Pixels> = if let Some(held) = previous {
+        held.iter().zip(&floor).map(|(width, floor)| width.max(*floor)).collect()
     } else if total <= room {
         natural
-    } else if floors >= room {
-        floor
     } else {
-        let share = (room - floors) / (total - floors).max(px(1.0));
-        natural
-            .iter()
-            .zip(&floor)
-            .map(|(natural, floor)| *floor + (*natural - *floor) * share)
-            .collect()
+        let share = ((room - floors) / (total - floors).max(px(1.0))).max(0.0);
+        let shrunk = natural.iter().zip(&floor);
+        shrunk.map(|(natural, floor)| *floor + (*natural - *floor) * share).collect()
     };
-    // A rollable table's first column holds the dice mark's slot before its words.
-    let slot = if table.rolls.is_some() {
-        let glyph = kit::measure::shaped(window, Type::icons(), Type::Stat.size_px(), icons::DICE);
-        (glyph + kit::measure::width(window, Type::Stat, " ").max(px(3.0))).ceil()
-    } else {
-        px(0.0)
-    };
-    if slot > px(0.0) {
+    let mut slot = px(0.0);
+    if table.rolls.is_some() {
+        let dice = kit::measure::shaped(window, Type::icons(), Type::Stat.size_px(), icons::DICE);
+        slot = (dice + kit::measure::width(window, Type::Stat, " ").max(px(3.0))).ceil();
         for row in 0..table.rows.len() {
-            let role = if row == 0 {
-                Type::StatLabel
-            } else {
-                Type::Stat
-            };
-            widths[0] =
-                widths[0].max(kit::measure::width(window, role, table.cell(row, 0)) + slot + XS);
+            let words = kit::measure::width(window, role(row), table.text(row, 0));
+            widths[0] = widths[0].max(words + slot + XS);
         }
     }
-    let heights = (0..table.rows.len())
-        .map(|row| {
-            let role = if row == 0 {
-                Type::StatLabel
-            } else {
-                Type::Stat
-            };
-            let tallest = (0..count)
-                .map(|position| {
-                    let width = if position == 0 {
-                        widths[0] - slot
-                    } else {
-                        widths[position]
-                    };
-                    crate::gui::kit::measure::lines(
-                        table.cell(row, position),
-                        role,
-                        &cell_runs(table, row, position, role),
-                        if edit {
-                            width - buttons(row, position) - XS * 2.
-                        } else {
-                            width
-                        },
-                        window,
-                    )
-                })
-                .max()
-                .unwrap_or(1);
-            role.line_px() * tallest as f32 + XS * 2.0 + HAIRLINE_WIDTH
-        })
-        .collect();
-    let width = widths.iter().copied().fold(px(0.0), |a, b| a + b) + gaps;
-    Laid {
-        grid,
-        rectangular,
-        width,
-        widths,
-        heights,
-        scrolls: width > available,
-        slot,
-    }
+    let height = |row: usize| {
+        let lines = |at: usize| {
+            let width = widths[at] - inset(row, at) - if at == 0 { slot } else { px(0.0) };
+            let runs = cell_runs(table.cell(row, at), row);
+            kit::measure::lines(table.text(row, at), role(row), &runs, width, window)
+        };
+        let tallest = (0..count).map(lines).max().unwrap_or(1);
+        role(row).line_px() * tallest as f32 + XS * 2.0 + HAIRLINE_WIDTH
+    };
+    let heights = (0..table.rows.len()).map(height).collect();
+    let width = sum(&widths) + gaps;
+    Laid { grid, width, widths, heights, scrolls: width > available, slot }
 }
 
-/// The table, drawn from its layout. `matched` is the rolled row (0 is the header).
+/// Draw a table. `matched` is the rolled row; the header is row 0.
 pub(super) fn draw(
-    (draw, at): (&super::Draw, usize),
+    (draw, at): (&Rc<super::Draw>, usize),
     table: &Table,
     laid: &Laid,
     matched: Option<usize>,
-    source: Option<(&super::source::Recorder, &super::source::BlockSource)>,
+    source: Option<(&Recorder, &BlockSource)>,
     (editor, area, spelling): (Option<&Editor>, Option<AnyElement>, bool),
     (window, cx): (&mut Window, &mut App),
 ) -> AnyElement {
     let c = colors();
-    if laid.widths.is_empty() {
+    let count = laid.widths.len();
+    if count == 0 {
         return div().into_any_element();
     }
     let area = RefCell::new(area);
     let preview = Preview::default();
-    let editing = editor
-        .zip(laid.grid.as_ref())
-        .zip(source)
-        .map(|((editor, grid), (recorder, _))| (editor, grid, recorder));
-    // A short label can open to many lines of Markdown. The pinned column and
-    // scrolling columns need the same height even when only one contains the input.
+    let editing = editor.zip(laid.grid.as_ref()).zip(source);
+    let editing = editing.map(|((editor, grid), (recorder, _))| (editor, grid, recorder));
+    let rectangular = laid.grid.as_ref().is_some_and(Grid::rectangular);
+    let matched = |row: usize| matched == Some(row) && row > 0;
+    // Both halves of a wide table give the open cell the same height.
     let height = |row: usize| {
-        let base = laid.heights[row];
-        if let Some((editor, grid, _)) = editing
-            && editor
-                .active
-                .is_some_and(|cell| cell.table == grid.range.start && cell.row == row)
-        {
-            return base.max(editor.input_height + XS * 2. + HAIRLINE_WIDTH);
-        }
-        base
-    };
-    // Each cell's bounds, for a find's mark on it (`Presses::tint_found`).
-    let place = |row: usize, position: usize, cell: Div| -> Div {
-        match source {
-            Some((recorder, _)) => {
-                let recorder = recorder.clone();
-                cell.relative()
-                    .child(kit::on_prepaint(move |bounds, window, _| {
-                        let visible = bounds.intersect(&window.content_mask().bounds);
-                        if !visible.is_empty() {
-                            recorder.cell(visible, row, position);
-                        }
-                    }))
-            }
-            None => cell,
-        }
+        let active = editing.and_then(|(editor, grid, _)| {
+            let cell = editor.active?;
+            (cell.table == grid.range.start && cell.row == row).then_some(editor.input_height)
+        });
+        let open = active.map_or(px(0.0), |input| input + XS * 2.0 + HAIRLINE_WIDTH);
+        laid.heights[row].max(open)
     };
     let mut cell = |row: usize, position: usize| -> Div {
-        let role = if row == 0 {
-            Type::StatLabel
-        } else {
-            Type::Stat
-        };
-        let words = SharedString::from(table.cell(row, position).to_owned());
-        let styled =
-            || StyledText::new(words.clone()).with_runs(cell_runs(table, row, position, role));
+        let content = table.cell(row, position);
+        let words = SharedString::from(table.text(row, position).to_owned());
+        let styled = StyledText::new(words.clone()).with_runs(cell_runs(content, row));
+        let map = content.map(|cell| cell.words.source.clone()).unwrap_or_default();
+        let width = laid.widths[position];
         if let Some((editor, grid, recorder)) = editing
-            && let Some(content) = grid.words(grid.cell(row, position))
+            && let Some(bytes) = grid.words(grid.cell(row, position))
         {
             let cell = grid.cell(row, position);
-            let active = editor.active == Some(cell);
             let id = menu_id(editor.owner, cell);
             let popup = menu::is_open(&id, window, cx).then(|| {
-                cell_menu(
-                    menu::LayerMenu::new(id.clone()),
-                    cell,
-                    editor,
-                    laid.rectangular,
-                    grid.columns(),
-                    false,
-                )
+                let layer = menu::LayerMenu::new(id.clone());
+                cell_menu(layer, cell, editor, rectangular, grid.columns(), false)
             });
-            let mut root = flex_row()
+            let ruled = position > 0 && !(position == 1 && laid.scrolls);
+            let rule = div().absolute().top_0().bottom_0().left(-TABLE_GAP / 2.0);
+            let root = flex_row()
                 .relative()
                 .group(CELL_GROUP)
-                .w(laid.widths[position])
+                .w(width)
                 .flex_none()
-                .when(laid.scrolls, |d| d.h(height(row) - HAIRLINE_WIDTH))
-                .when(!laid.scrolls, |d| d.min_h(height(row) - HAIRLINE_WIDTH))
+                .min_h(height(row) - HAIRLINE_WIDTH)
                 .my(-XS)
                 .items_center()
-                .ty(role)
+                .ty(role(row))
                 .text_color(c.text)
                 .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
                     menu::open_popup(id.clone(), window, cx);
-                });
-            // Keep the inset when typing. A rule in the gap shows the columns of a blank table.
-            if position > 0 && !(position == 1 && laid.scrolls) {
-                root = root.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(-TABLE_GAP / 2.)
-                        .w(HAIRLINE_WIDTH)
-                        .bg(c.hairline),
-                );
-            }
+                })
+                .when(ruled, |root| root.child(rule.w(HAIRLINE_WIDTH).bg(c.hairline)));
             let body = div().flex_1().min_w_0().mx(XS).overflow_hidden();
-            if let Some(area) = active.then(|| area.borrow_mut().take()).flatten() {
-                root = root
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(RADIUS_CONTROL)
-                            .border(FOCUS_WIDTH)
-                            .border_color(c.focus),
-                    )
-                    .child(body.child(area))
+            let open = area.borrow_mut().take_if(|_| editor.active == Some(cell));
+            let root = if let Some(open) = open {
+                let ring = div().absolute().inset_0().rounded(RADIUS_CONTROL);
+                root.child(ring.border(FOCUS_WIDTH).border_color(c.focus))
+                    .child(body.child(open))
                     .when(laid.scrolls && position > 0 && editor.reveal, |root| {
                         root.child(kit::reveal::reveal(kit::reveal::Align::Least))
-                    });
+                    })
             } else {
-                let text = styled();
-                let layout = text.layout().clone();
-                let map = table
-                    .sources
-                    .get(row)
-                    .and_then(|r| r.get(position))
-                    .cloned()
-                    .unwrap_or_default();
-                let recorder = recorder.clone();
-                let line = source.and_then(|(_, block)| block.rows.get(row).copied());
-                let start = content.start;
-                let shown = body.child(text);
+                let layout = styled.layout().clone();
+                let shown = body.child(styled);
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
-                root = root
-                    .child(shown)
-                    .child(kit::on_prepaint(move |bounds, window, _| {
-                        let Some(line) = line else { return };
-                        recorder.editable(
-                            line,
-                            super::source::Editable {
-                                start: super::source::SourceByte(start),
-                                visible: bounds.intersect(&window.content_mask().bounds),
-                                bounds,
-                                cell,
-                                layout: layout.clone(),
-                                words: words.clone(),
-                                map: map.clone(),
-                            },
-                        );
-                    }));
-            }
+                let recorder = recorder.clone();
+                let line = source.and_then(|(_, block)| block.rows.get(row).copied());
+                root.child(shown).child(kit::on_prepaint(move |bounds, window, _| {
+                    let Some(line) = line else { return };
+                    recorder.editable(Editable {
+                        line,
+                        visible: bounds.intersect(&window.content_mask().bounds),
+                        bounds,
+                        start: bytes.start,
+                        cell,
+                        layout: layout.clone(),
+                        words: words.clone(),
+                        map: map.clone(),
+                    });
+                }))
+            };
             let insert = |how| plus(&preview, editor, recorder, cell, how, None);
-            if position == 0 {
-                root = root.child(insert(Insert::Below));
-            }
-            if row == 0 && laid.rectangular {
-                root = root.child(insert(Insert::Right));
-            }
-            return root.when_some(popup, |root, popup| {
-                root.child(div().absolute().bottom_0().w_full().child(popup))
-            });
+            return root
+                .when(position == 0, |root| root.child(insert(Insert::Below)))
+                .when(row == 0 && rectangular, |root| root.child(insert(Insert::Right)))
+                .children(popup.map(|popup| div().absolute().bottom_0().w_full().child(popup)));
         }
-        let skip = spelling.then(|| {
-            table
-                .sources
-                .get(row)
-                .and_then(|cells| cells.get(position))
-                .map(|map| map.skip_spelling.clone())
-                .unwrap_or_default()
-        });
-        let index = row * table.columns.len() + position;
-        let label = super::select::cell(words.clone(), styled(), at, index, skip);
-        let shown = if let Some(links) = table.links.get(&(row, table.columns[position])) {
-            let id = draw.part(super::Part::Words(at));
-            let label = super::words::Words::new(
-                ElementId::NamedChild(std::sync::Arc::new(id), format!("cell-{index}").into()),
-                label,
-            );
-            div()
-                .relative()
-                .child(draw.linked_words((at, false), links, &words, label, window, cx))
-        } else {
-            div().child(label)
+        let index = row * table.columns + position;
+        let skip = spelling.then(|| map.skip_spelling.clone());
+        let label = select::cell(words.clone(), styled, at, index, skip);
+        let shown = match content.filter(|cell| !cell.links.is_empty()) {
+            Some(cell) => {
+                let label = words::Words::new(draw.part(format!("words-{at}-{index}")), label);
+                let label = draw.linked_words(at, &cell.links, &words, label, window, cx);
+                div().relative().child(label)
+            }
+            None => div().child(label),
         };
         #[cfg(test)]
         let shown = kit::shown_text(shown, &words);
-        let slot = position == 0 && laid.slot > px(0.);
-        div()
-            .w(laid.widths[position])
-            .flex_none()
-            .ty(role)
-            .text_color(c.text)
-            .when(slot, |cell| {
-                cell.flex().flex_row().child(
-                    div()
-                        .w(laid.slot)
-                        .flex_none()
-                        .when(matched == Some(row) && row > 0, |slot| {
-                            slot.child(kit::icon(icons::DICE, Type::Stat, c.text))
-                        }),
-                )
-            })
-            .child(shown.when(slot, |cell| cell.flex_1().min_w_0()))
+        let root = div().w(width).flex_none().ty(role(row)).text_color(c.text);
+        if position > 0 || laid.slot == px(0.0) {
+            return root.child(shown);
+        }
+        let dice = matched(row).then(|| kit::icon(icons::DICE, Type::Stat, c.text));
+        root.flex()
+            .flex_row()
+            .child(div().w(laid.slot).flex_none().children(dice))
+            .child(shown.flex_1().min_w_0())
     };
-    let mut row = |row: usize, positions: std::ops::Range<usize>| -> Div {
-        flex_row()
-            .gap(TABLE_GAP)
-            .when(editing.is_none() || laid.scrolls, |d| d.h(height(row)))
-            .when(editing.is_some() && !laid.scrolls, |d| d.min_h(height(row)))
-            .py(XS)
+    let mut row = |row: usize, positions: Range<usize>| -> Div {
+        let record = source.and_then(|(recorder, block)| {
+            let start = *block.rows.get(row)?;
+            let end = block.rows.get(row + 1).copied().unwrap_or(block.range.end);
+            let (recorder, range) = (recorder.clone(), block.range.clone());
+            Some(kit::on_prepaint(move |bounds, window, _| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                recorder.row(bounds, range.clone(), start..end, Look::Table(visible));
+            }))
+        });
+        let cells = positions.map(|position| {
+            let reveal = laid.scrolls && position > 0 && draw.reveal_cell == Some((at, row, position));
+            let reveal = reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
+            let found = source.map(|(recorder, _)| {
+                let recorder = recorder.clone();
+                kit::on_prepaint(move |bounds, window, _| {
+                    let visible = bounds.intersect(&window.content_mask().bounds);
+                    if !visible.is_empty() {
+                        recorder.cell(visible, row, position);
+                    }
+                })
+            });
+            let cell = cell(row, position).relative().children(found).children(reveal);
+            #[cfg(test)]
+            let cell = cell.id(format!("table-cell-{row}-{position}"));
+            cell
+        });
+        let line = flex_row().relative().gap(TABLE_GAP).children(cells).children(record);
+        // The open cell can grow in the frame it is typed in.
+        let line = match editing.is_some() && !laid.scrolls {
+            true => line.min_h(height(row)),
+            false => line.h(height(row)),
+        };
+        line.py(XS)
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)
-            .when(matched == Some(row) && row > 0, |line| line.bg(c.selected))
-            .when_some(source, |line, (presses, block)| {
-                let Some(start) = block.rows.get(row).copied() else {
-                    return line;
-                };
-                // The row's own bytes: to the next row's start, the last to the block's end.
-                let end = block.rows.get(row + 1).copied().unwrap_or(block.range.end);
-                let presses = presses.clone();
-                let range = block.range.clone();
-                line.relative()
-                    .child(kit::on_prepaint(move |bounds, window, _| {
-                        presses.row(
-                            bounds,
-                            range.clone(),
-                            start..end,
-                            super::source::Look::Table(
-                                bounds.intersect(&window.content_mask().bounds),
-                            ),
-                        );
-                    }))
-            })
-            .children(positions.map(|position| {
-                let cell = place(row, position, cell(row, position)).when(
-                    laid.scrolls && position > 0 && draw.reveal_cell == Some((at, row, position)),
-                    |cell| cell.child(kit::reveal::reveal(kit::reveal::Align::Least)),
-                );
-                #[cfg(test)]
-                let cell = cell.id(format!("table-cell-{row}-{position}"));
-                cell
-            }))
+            .when(matched(row), |line| line.bg(c.selected))
     };
-    let count = laid.widths.len();
     let rows = 0..table.rows.len();
-    let lane = SCROLL_BAR_WIDTH + XS;
-    let wrap = |body: Div| {
-        let Some((editor, grid, recorder)) = editing else {
-            return body.into_any_element();
+    // The scroll bar has its own room below the last row.
+    let bar = if laid.scrolls { SCROLL_BAR_WIDTH + XS } else { px(0.0) };
+    let body = if laid.scrolls {
+        let room = bar + if editing.is_some() { MIN_TARGET } else { px(0.0) };
+        let mut half = |columns: Range<usize>| {
+            let header = row(0, columns.clone()).into_any_element();
+            let rows = rows.clone().skip(1).map(|at| row(at, columns.clone()));
+            let rows = v_flex().children(rows.collect::<Vec<_>>()).into_any_element();
+            v_flex().pb(room).child(Pinned { header, rows })
         };
-        let bar = if laid.scrolls { lane } else { px(0.) };
-        let strip = |row, column, how| {
-            plus(
-                &preview,
-                editor,
-                recorder,
-                grid.cell(row, column),
-                how,
-                Some(bar),
-            )
-        };
-        let mut root = div()
-            .group(TABLE_GROUP)
-            .relative()
-            .pr(MIN_TARGET)
-            .when(!laid.scrolls, |d| d.pb(MIN_TARGET))
-            .when(laid.scrolls, |d| d.w_full())
-            .when(!laid.scrolls, |d| d.w(laid.width + MIN_TARGET))
-            .child(body)
-            .child(strip(grid.rows() - 1, 0, Insert::Below));
-        if laid.rectangular {
-            root = root.child(strip(0, count - 1, Insert::Right));
-        }
-        let preview = preview.clone();
-        root.child(kit::on_paint(move |bounds, window, _| {
-            if let Some((down, at)) = preview.get() {
+        let first = half(0..1).flex_none().border_r(HAIRLINE_WIDTH).border_color(c.hairline);
+        let rest = kit::scroll::sideways(draw.part(format!("table-{at}")), half(1..count));
+        flex_row()
+            .w_full()
+            .child(first)
+            .child(div().flex_1().min_w_0().pl(TABLE_GAP).child(rest))
+    } else {
+        v_flex().children(rows.map(|at| row(at, 0..count)))
+    };
+    let body = match editing {
+        None => body,
+        Some((editor, grid, recorder)) => {
+            let strip = |row, column, how| {
+                plus(&preview, editor, recorder, grid.cell(row, column), how, Some(bar))
+            };
+            let right = rectangular.then(|| strip(0, count - 1, Insert::Right));
+            let preview = preview.clone();
+            let edge = kit::on_paint(move |bounds: Bounds<Pixels>, window, _| {
+                let Some((down, at)) = preview.get() else { return };
                 let mut line = bounds;
                 line.size.width -= MIN_TARGET;
                 line.size.height -= MIN_TARGET + bar;
@@ -668,120 +466,98 @@ pub(super) fn draw(
                     line.size.width = FOCUS_WIDTH;
                 }
                 window.paint_quad(gpui::fill(line, c.accent));
-            }
-        }))
-        .into_any_element()
-    };
-    if !laid.scrolls {
-        return wrap(v_flex().children(rows.map(|at| row(at, 0..count))));
-    }
-    // The first column stays; the others scroll sideways under its rule. The scroll bar has its
-    // own lane below the last row, so it never covers a cell's words.
-    let lane = if editing.is_some() {
-        lane + MIN_TARGET
-    } else {
-        lane
-    };
-    let mut columns = |range: std::ops::Range<usize>| Pinned {
-        header: row(0, range.clone()).into_any_element(),
-        rows: v_flex()
-            .children(rows.clone().skip(1).map(|at| row(at, range.clone())))
-            .into_any_element(),
-    };
-    let body = flex_row()
-        .w_full()
-        .child(
-            crate::gui::kit::v_flex()
-                .flex_none()
-                .pb(lane)
-                .border_r(HAIRLINE_WIDTH)
-                .border_color(c.hairline)
-                .child(columns(0..1)),
-        )
-        .child(
+            });
             div()
-                .flex_1()
-                .min_w_0()
-                .pl(TABLE_GAP)
-                .child(super::super::scroll::sideways(
-                    draw.part(super::Part::Table(at)),
-                    v_flex().pb(lane).child(columns(1..count)),
-                )),
-        );
+                .group(TABLE_GROUP)
+                .relative()
+                .pr(MIN_TARGET)
+                .map(|table| match laid.scrolls {
+                    true => table.w_full(),
+                    false => table.pb(MIN_TARGET).w(laid.width + MIN_TARGET),
+                })
+                .child(body)
+                .child(strip(grid.rows() - 1, 0, Insert::Below))
+                .children(right)
+                .child(edge)
+        }
+    };
+    let hint = || kit::target(kit::secondary_text(MORE_COLUMNS), MORE_COLUMNS);
     v_flex()
-        .w_full()
-        .child(kit::target(kit::secondary_text(MORE_COLUMNS), MORE_COLUMNS))
-        .child(wrap(body))
+        .when(laid.scrolls, |table| table.w_full().child(hint()))
+        .child(body)
         .into_any_element()
 }
 
-/// One half of a wide grid. Keep the header in the layout so it still sizes
-/// its columns. Move its one live copy and clip the rows below it, for both
-/// hit testing and drawing. The sideways offset is inherited by both.
+/// The header stays at the top of the view while its rows scroll under it.
 struct Pinned {
     header: AnyElement,
     rows: AnyElement,
 }
 
-impl gpui::Element for Pinned {
-    type RequestLayoutState = gpui::LayoutId;
-    type PrepaintState = gpui::ContentMask<Pixels>;
+impl IntoElement for Pinned {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Pinned {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = ContentMask<Pixels>;
 
     fn id(&self) -> Option<ElementId> {
         None
     }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
 
     fn request_layout(
         &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (gpui::LayoutId, gpui::LayoutId) {
+    ) -> (LayoutId, LayoutId) {
         let header = self.header.request_layout(window, cx);
         let rows = self.rows.request_layout(window, cx);
-        let style = gpui::Style {
-            display: gpui::Display::Flex,
-            flex_direction: gpui::FlexDirection::Column,
-            ..Default::default()
-        };
+        let (display, flex_direction) = (Display::Flex, FlexDirection::Column);
+        let style = Style { display, flex_direction, ..Style::default() };
         (window.request_layout(style, [header, rows], cx), header)
     }
 
     fn prepaint(
         &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<Pixels>,
-        header: &mut gpui::LayoutId,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        header: &mut LayoutId,
         window: &mut Window,
         cx: &mut App,
-    ) -> Self::PrepaintState {
+    ) -> ContentMask<Pixels> {
+        let zero = px(0.0);
         let height = window.layout_bounds(*header).size.height;
         let mut mask = window.content_mask();
-        let dy = (mask.bounds.top() - bounds.top())
-            .clamp(px(0.), (bounds.size.height - height).max(px(0.)));
-        window.with_element_offset(gpui::point(px(0.), dy), |window| {
-            self.header.prepaint(window, cx)
-        });
-        let skip = (bounds.top() + dy + height - mask.bounds.top())
-            .clamp(px(0.), mask.bounds.size.height.max(px(0.)));
-        mask.bounds.origin.y += skip;
-        mask.bounds.size.height -= skip;
+        let most = (bounds.size.height - height).max(zero);
+        let down = (mask.bounds.top() - bounds.top()).clamp(zero, most);
+        window.with_element_offset(point(zero, down), |window| self.header.prepaint(window, cx));
+        let covered = bounds.top() + down + height - mask.bounds.top();
+        let covered = covered.clamp(zero, mask.bounds.size.height.max(zero));
+        mask.bounds.origin.y += covered;
+        mask.bounds.size.height -= covered;
         window.with_content_mask(Some(mask), |window| self.rows.prepaint(window, cx));
         mask
     }
 
     fn paint(
         &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut gpui::LayoutId,
-        mask: &mut Self::PrepaintState,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut LayoutId,
+        mask: &mut ContentMask<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
