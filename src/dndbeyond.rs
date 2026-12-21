@@ -114,7 +114,6 @@ pub struct DndBeyond {
     pending: Option<Receiver<Result<Vec<RemoteCampaign>, String>>>,
     loaded: bool,
     pub error: Option<String>,
-    open: Option<uuid::Uuid>,
     visible_last_frame: bool,
     requested_visible_link: Option<(uuid::Uuid, String)>,
     pending_link: Option<(uuid::Uuid, String)>,
@@ -158,65 +157,44 @@ impl DndBeyond {
 
     pub fn poll(
         &mut self,
-        ctx: &StateContext,
+        _ctx: &StateContext,
         epoch: u64,
         login: Option<&crate::auth::Login>,
         local: &mut Campaigns,
     ) {
         let connected = login.is_some();
-        let open = local.active_campaign().map(|campaign| campaign.id);
-        if open != self.open {
-            self.open = open;
-            local.links.clear();
-        }
+
         if self.account != (epoch, connected) {
-            self.pending = None;
-            self.pending_link = None;
-            self.requested_visible_link = None;
-            self.campaigns.clear();
+            *self = Self {
+                account: (epoch, connected),
+                ..Default::default()
+            };
             local.pause_import();
-            self.loaded = false;
-            self.account = (epoch, connected);
-            self.error = None;
-            local.links.clear();
             return;
         }
         if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    match result {
-                        Ok(campaigns) => {
-                            self.campaigns = campaigns;
-                            self.loaded = true;
-                            self.error = None;
-                            if let Some((id, remote_id)) = self.pending_link.take() {
-                                if let Some(remote) =
-                                    self.campaigns.iter().find(|c| c.id == remote_id)
-                                {
-                                    if let Err(error) =
-                                        local.cache_remote_name(id, &remote_id, &remote.name)
-                                    {
-                                        self.error = Some(error);
-                                    }
-                                } else {
-                                    self.error = Some("The linked campaign was not returned. Keeping its cached name.".into());
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            self.error = Some(error);
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(100));
-                }
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.error = Some("The campaign request stopped. Try refreshing.".into());
+                    Err("The campaign request stopped. Try refreshing.".into())
                 }
-            }
+            };
+            self.pending = None;
+            let link = self.pending_link.take();
+            self.error = result
+                .and_then(|campaigns| {
+                    self.campaigns = campaigns;
+                    self.loaded = true;
+                    if let Some((id, remote)) = link {
+                        let found = self.campaigns.iter().find(|c| c.id == remote).ok_or(
+                            "The linked campaign was not returned. Keeping its cached name.",
+                        )?;
+                        local.cache_remote_name(id, &remote, &found.name)?;
+                    }
+                    Ok(())
+                })
+                .err();
         }
         if !local.import_available(self) {
             local.pause_import();

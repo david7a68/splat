@@ -177,7 +177,7 @@ pub(crate) fn footer(
         lines.extend(kit::acts(
             "campaign-link",
             scope,
-            c.links.newest_first(),
+            c.active_id().and_then(|id| c.links.of(id)),
             cx,
             |r| &mut r.app.campaigns,
             |c| &mut c.links,

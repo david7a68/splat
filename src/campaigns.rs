@@ -568,7 +568,6 @@ impl Campaigns {
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
-            self.links.clear();
             if let Some((_, words)) = &mut self.added {
                 *words = "Current campaign.".into();
             }
@@ -579,6 +578,13 @@ impl Campaigns {
             if old.get(id) != new.get(id) {
                 self.acts.changed(id);
                 self.copies.remove(id);
+                if old
+                    .get(id)
+                    .zip(new.get(id))
+                    .is_none_or(|(a, b)| a.dndbeyond_campaign_id != b.dndbeyond_campaign_id)
+                {
+                    self.links.changed(id);
+                }
                 if old
                     .get(id)
                     .zip(new.get(id))
@@ -982,71 +988,44 @@ impl Campaigns {
         Ok(())
     }
 
-    pub fn link(&mut self, remote_id: Option<String>) -> Result<(), String> {
-        let id = self
-            .data
-            .active_campaign_id
-            .ok_or("Select a local campaign.")?;
-        let mut data = self.data.clone();
-        let campaign = data
-            .campaigns
-            .iter_mut()
-            .find(|c| c.id == id)
-            .ok_or("Campaign not found.")?;
-        if campaign.dndbeyond_campaign_id != remote_id {
-            campaign.dndbeyond_campaign_name = None;
+    pub fn link(&mut self, remote: Option<String>) -> Result<(), String> {
+        let campaign = self.active_campaign().ok_or("Select a local campaign.")?;
+        if campaign.dndbeyond_campaign_id == remote {
+            return Ok(());
         }
-        campaign.dndbeyond_campaign_id = remote_id;
-        self.persist(data)
+        self.write_link(campaign.id, remote, None)
     }
-
-    pub fn put_link_back(
+    pub(crate) fn write_link(
         &mut self,
         id: Uuid,
-        saved: Option<&str>,
-        before: Option<String>,
-        before_name: Option<String>,
+        remote: Option<String>,
+        name: Option<String>,
     ) -> Result<(), String> {
         let mut data = self.data.clone();
-        let campaign = data
+        let c = data
             .campaigns
             .iter_mut()
             .find(|c| c.id == id)
             .ok_or("That campaign is no longer in Splat.")?;
-        if campaign.dndbeyond_campaign_id.as_deref() != saved {
-            return Err(format!(
-                "The link of {} changed since, so Undo left it.",
-                campaign.name
-            ));
-        }
-        campaign.dndbeyond_campaign_id = before;
-        campaign.dndbeyond_campaign_name = before_name;
+        c.dndbeyond_campaign_id = remote;
+        c.dndbeyond_campaign_name = name;
         self.persist(data)
     }
-
-    pub fn cache_remote_name(
+    pub(crate) fn cache_remote_name(
         &mut self,
         id: Uuid,
-        remote_id: &str,
+        remote: &str,
         name: &str,
     ) -> Result<(), String> {
-        let mut data = self.data.clone();
-        let Some(campaign) = data
-            .campaigns
-            .iter_mut()
-            .find(|c| c.id == id && c.dndbeyond_campaign_id.as_deref() == Some(remote_id))
-        else {
-            return Ok(());
-        };
-        if self.selection_block_for(id).is_some()
-            || campaign.dndbeyond_campaign_name.as_deref() == Some(name)
+        if self.selection_block_for(id).is_none()
+            && self
+                .linked_campaign(remote)
+                .is_some_and(|c| c.id == id && c.dndbeyond_campaign_name.as_deref() != Some(name))
         {
-            return Ok(());
+            self.write_link(id, Some(remote.into()), Some(name.into()))?;
         }
-        campaign.dndbeyond_campaign_name = Some(name.into());
-        self.persist(data)
+        Ok(())
     }
-
     pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
         self.all().iter().find(|c| links_to(c, remote_id))
     }
