@@ -108,7 +108,12 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         saved,
         original.replace("| Dex | 15 | +2", "| Dex | 16 | +3")
     );
-    for unsafe_value in ["22 | extra\n| HP | 999", "trailing\\", "[[unclosed", "`open"] {
+    for unsafe_value in [
+        "22 | extra\n| HP | 999",
+        "trailing\\",
+        "[[unclosed",
+        "`open",
+    ] {
         assert!(layout::replacement(unsafe_value).is_err());
     }
     assert_eq!(
@@ -140,6 +145,14 @@ fn bad_values_are_flagged_where_they_were_written() {
 
 #[test]
 fn roster_machine_comments_do_not_take_the_note() {
+    let original = fixture("encounter");
+    let changed = edit(&original, "splat_encounter", |model| {
+        model["roster"][0]["controller"]["role"] = "player".into();
+    });
+    assert_eq!(
+        changed,
+        original.replace("| enemies |", "| enemies (player) |")
+    );
     for note in [
         "%% splat slot=actor_one %% Watch the door",
         "Watch %% splat slot=actor_one %% the door",
