@@ -236,17 +236,13 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
 
 /// A changed file ends its ticket. A read failure keeps the ticket for another try.
 fn on_disk(path: &Path, expected: Option<&[u8]>) -> Result<(), Checked> {
-    use splat_campaign::file_batch::FileState;
-    match FileState::read(path, expected) {
-        FileState::Holds => Ok(()),
-        FileState::Changed(_, reason) => Err(Checked::ChangedSince(reason)),
-        FileState::Unknown(_, reason) => Err(Checked::Unread(
-            reason
-                .error()
-                .map(splat_content::file_fault::cause)
-                .unwrap_or_else(|| reason.words(path)),
-        )),
-    }
+    use splat_campaign::file_batch::{Refusal, holds};
+    holds(path, expected).map_err(|reason| match reason {
+        Refusal::Unreadable(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Checked::Unread(splat_content::file_fault::cause(&error))
+        }
+        reason => Checked::ChangedSince(reason),
+    })
 }
 
 /// What the checked write found.
@@ -268,12 +264,12 @@ pub(super) fn write_checked(
     expected: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
 ) -> Checked {
-    use splat_campaign::file_batch::{OwnFile, Written, remove_read, write};
+    use splat_campaign::file_batch::{Written, remove_read, write};
     let written = match (bytes.as_deref(), expected.as_deref()) {
         (Some(bytes), expected) => write(path, expected, bytes),
         // Only an Undo removes the file: it takes back the file its act made, while the file
         // holds the bytes that act wrote.
-        (None, Some(expected)) => remove_read(path, expected).forget_own(OwnFile::Undone),
+        (None, Some(expected)) => remove_read(path, expected).map(drop),
         (None, None) => Written::Done(()),
     };
     let error = match written {

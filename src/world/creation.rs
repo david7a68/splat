@@ -81,7 +81,7 @@ impl Creation {
         };
         match self.stamp {
             Some(original) => Ok(original == current),
-            None if self.made.act.file_state().changed_file().is_some() => Ok(false),
+            None if self.made.act.changed_file().is_some() => Ok(false),
             None => Err(format!(
                 "Splat could not check {} when it was created. Nothing was removed.",
                 self.made.relative

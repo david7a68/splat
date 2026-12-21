@@ -224,7 +224,7 @@ impl File {
                 before: before.clone(),
                 after: text.clone(),
             };
-            match FileAct::write_with(vec![change], |_| file_batch::Action::Write) {
+            match FileAct::write(vec![change]) {
                 Ok(act) => {
                     self.undo = Some((word.to_owned(), act));
                     self.read = Ok(Some(text));

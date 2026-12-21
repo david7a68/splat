@@ -23,7 +23,7 @@ pub struct Observation {
     pub stamp: Option<crate::stamp::Stamp>,
     pub id: Option<Uuid>,
     pub party: BTreeMap<Uuid, (i64, i64)>,
-    pub print: Option<splat_campaign::file_batch::BytesPrint>,
+    pub print: Option<splat_campaign::file_batch::Print>,
 }
 pub type Observations = HashMap<PathBuf, Arc<Observation>>;
 

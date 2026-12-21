@@ -1553,14 +1553,14 @@ impl Run {
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
     /// the page shows, including the path of a file it could not put back.
     pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
-        use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
+        use splat_campaign::file_batch::{Refusal, Written, remove_read};
         if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.fight.storage()?;
         let bytes = storage.baseline()?;
-        match remove_read(&storage.path, bytes).forget_own(OwnFile::Generated) {
-            Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
+        match remove_read(&storage.path, bytes) {
+            Written::Done(_) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
             outcome => outcome.words(&storage.path),
         }
     }
@@ -3731,7 +3731,7 @@ impl Run {
         self.fight.rebuild_all(Rebuilt::Changed);
         self.saved(receipt, false);
         self.copied = self.path().and_then(Path::parent).map(|folder| {
-            splat_campaign::changes::Seen::begin([(folder, &splat_campaign::changes::ANY)])
+            splat_campaign::changes::Seen::begin([(folder, splat_campaign::changes::ANY)])
         });
         self.error = None;
         Ok(())

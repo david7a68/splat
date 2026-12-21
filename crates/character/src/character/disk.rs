@@ -39,22 +39,8 @@ pub(super) fn remove(path: &Path, expected: &[u8], archive: &super::campaign::Ar
     if !archive.holds(expected) {
         return Written::Refused(Refusal::Changed);
     }
-    let (written, removed) = match file_batch::remove_read(path, expected) {
-        Written::Done(removed) => (Written::Done(()), Some(removed)),
-        Written::Refused(refusal) => (Written::Refused(refusal), None),
-        Written::NotRestored { kept, error } => (Written::NotRestored { kept, error }, None),
-    };
-    if let Some(removed) = removed {
-        match OPEN.with(|open| open.borrow().is_some()) {
-            true => {
-                let bytes = removed.into_undo();
-                noted(path, &written, || Before::Bytes(bytes), None);
-            }
-            false => removed.forget_own(file_batch::OwnFile::Archived),
-        }
-    } else {
-        noted(path, &written, || Before::Absent, None);
-    }
+    let written = file_batch::remove_read(path, expected).map(drop);
+    noted(path, &written, || Before::Bytes(expected.to_vec()), None);
     written
 }
 
@@ -305,8 +291,8 @@ impl Writes {
                 kept.push(path.clone());
                 continue;
             };
-            match file_batch::remove_read(path, made).forget_own(file_batch::OwnFile::Undone) {
-                Written::Done(()) => {}
+            match file_batch::remove_read(path, made) {
+                Written::Done(_) => {}
                 Written::Refused(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
                 outcome => faults.extend(outcome.words(path)),
             }
@@ -324,7 +310,6 @@ impl Writes {
             })
         };
         for (path, net) in self.files.iter().filter(|(_, net)| net.made == Made::File) {
-            use file_batch::FileState;
             if net.after.is_none()
                 && let Some(parent) = path.parent()
             {
@@ -334,11 +319,8 @@ impl Writes {
                     Err(error) => return changed(path, Refusal::Unreadable(error)),
                 }
             }
-            match FileState::read(path, net.after.as_deref()) {
-                FileState::Holds => {}
-                FileState::Changed(_, reason) | FileState::Unknown(_, reason) => {
-                    return changed(path, reason);
-                }
+            if let Err(reason) = file_batch::holds(path, net.after.as_deref()) {
+                return changed(path, reason);
             }
         }
         None

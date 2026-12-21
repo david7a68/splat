@@ -17,7 +17,7 @@ use super::{
     Results, Step, Ticket, act_order,
 };
 use crate::design::outcome::Sentence;
-use splat_campaign::file_batch::{self, FileAct, FileState};
+use splat_campaign::file_batch::{self, FileAct};
 use splat_campaign::pieces::Item;
 use std::{marker::PhantomData, sync::Arc};
 
@@ -364,17 +364,6 @@ impl<W: ?Sized, O, M> FileUndo<W, O, M> {
     }
 }
 
-/// The typed cause of a write that `file_batch` refused.
-fn cause(why: &file_batch::Refusal, file: File) -> Cause {
-    match why {
-        file_batch::Refusal::Changed => Cause::Changed(file),
-        file_batch::Refusal::Exists => Cause::Occupied(file),
-        why if why.missing() => Cause::Gone(file),
-        file_batch::Refusal::Unreadable(_) => Cause::Unreadable(file),
-        file_batch::Refusal::Io(_) => Cause::NotChanged(file),
-    }
-}
-
 impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
     type Object = O;
     type World = W;
@@ -383,24 +372,19 @@ impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
     }
     /// A file that cannot be read now keeps the act: its Undo reads it again.
     fn stands(&self, _: &W) -> Result<(), Refusal> {
-        match self.act.file_state() {
-            FileState::Changed(path, why) => {
-                Err(self.refusal(cause(&why, self.file), why.words(path)))
-            }
-            _ if self.act.superseded() => {
-                Err(nothing_put_back(Cause::Changed(self.file), self.file))
-            }
-            FileState::Holds | FileState::Unknown(..) => Ok(()),
+        if let Some(path) = self.act.changed_file() {
+            let why = file_batch::Refusal::Changed.words(path);
+            return Err(self.refusal(Cause::Changed(self.file), why));
         }
+        if self.act.superseded() {
+            return Err(nothing_put_back(Cause::Changed(self.file), self.file));
+        }
+        Ok(())
     }
     /// A refused write gives its own cause and words: the files are not read again.
     fn put_back(&self, _: &mut W) -> Result<(), Refusal> {
-        let mut why = Cause::NotChanged(self.file);
-        let undone = self.act.undo_with(|_, refused| {
-            why = cause(refused, self.file);
-            file_batch::Action::Write
-        });
-        undone.map_err(|words| self.refusal(why, words))
+        let undone = self.act.undo();
+        undone.map_err(|words| self.refusal(Cause::NotChanged(self.file), words))
     }
 }
 

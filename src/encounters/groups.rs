@@ -1799,11 +1799,11 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        use splat_campaign::file_batch::{Action, FileAct, Refusal};
+        use splat_campaign::file_batch::{FileAct, Refusal};
         let print = shown
             .print(campaign)
-            .ok_or_else(|| Refusal::Changed.explain(&path, Action::RemoveNote))?;
-        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
+            .ok_or_else(|| Refusal::Changed.words(&path))?;
+        let act = FileAct::delete_seen(&path, &print)?;
         Ok(Self {
             act,
             id: shown.id,

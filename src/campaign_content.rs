@@ -13,7 +13,6 @@ use crate::{
 };
 use splat::character::campaign_package::{self, Applied, NotKnown, Outcome, Proposal, Undone};
 use splat::content::{Folder, uses::UseTarget};
-use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::{
     collections::BTreeSet,
     fs,
@@ -2217,9 +2216,11 @@ impl CampaignContent {
                     document.campaign.path.join(&document.path) != *file
                         || document.baseline != *baseline
                 }
-                Err(_) => FileState::read(file, baseline.as_deref().map(str::as_bytes))
-                    .changed_file()
-                    .is_some(),
+                Err(_) => splat_content_ui::file_batch::holds(
+                    file,
+                    baseline.as_deref().map(str::as_bytes),
+                )
+                .is_err_and(|why| why.changed()),
             }
         });
     }
@@ -2328,9 +2329,11 @@ impl CampaignContent {
             };
             match by_path.get(path) {
                 Some(&at) => self.repairs[at].baseline.as_str() != baseline,
-                None => FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
-                    .changed_file()
-                    .is_some(),
+                None => splat_content_ui::file_batch::holds(
+                    &active.path.join(path),
+                    Some(baseline.as_bytes()),
+                )
+                .is_err_and(|why| why.changed()),
             }
         });
         self.forget_discard_of_changed_file(campaign, result.as_ref().map(|s| &*s.document));
@@ -2607,9 +2610,11 @@ impl CampaignContent {
                 ..
             } => {
                 let active = self.active.as_ref().ok_or(())?;
-                if let Err(error) =
-                    FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
-                        .verify(FileAction::Edit(path))
+                if let Err(error) = splat_content_ui::file_batch::holds(
+                    &active.path.join(path),
+                    Some(baseline.as_bytes()),
+                )
+                .map_err(|why| why.words(&active.path.join(path)))
                 {
                     return self.reject_undo(&error);
                 }
@@ -2637,8 +2642,11 @@ impl CampaignContent {
                 selections,
                 conflicting_choices,
             } => {
-                if let Err(error) = FileState::read(file, baseline.as_deref().map(str::as_bytes))
-                    .verify(FileAction::Write)
+                if let Err(error) = splat_content_ui::file_batch::holds(
+                    file,
+                    baseline.as_deref().map(str::as_bytes),
+                )
+                .map_err(|why| why.words(file))
                 {
                     return self.reject_undo(&error);
                 }

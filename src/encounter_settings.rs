@@ -589,11 +589,11 @@ pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
 /// The others, including files owned by another campaign, stay where they are.
 #[derive(Default)]
 pub(crate) struct ReviewedRuns(
-    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::BytesPrint>>,
+    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::Print>>,
 );
 
 impl ReviewedRuns {
-    pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::BytesPrint>) {
+    pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::Print>) {
         self.0.insert(path, print);
     }
 
@@ -633,7 +633,7 @@ pub(crate) fn move_runs(
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
             let bytes = splat_campaign::encounter_run::read_saved_bytes(source)?;
-            if crate::file_batch::BytesPrint::of(&bytes) != *print {
+            if crate::file_batch::Print::of(&bytes) != *print {
                 return Err(format!(
                     "{} changed. Review the run folder again.",
                     source.display()
@@ -656,15 +656,15 @@ pub(crate) fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::{Action, OwnFile, Written, remove_read};
+    use crate::file_batch::{Written, remove_read};
     let manifest = match result {
         Ok((_, manifest)) => manifest,
         Err(error) => {
             let mut words = vec![error];
             for (_, destination, bytes) in &copied {
                 // A copy that changed since this move made it stays, with its words.
-                match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
-                    Written::Done(()) | Written::Refused(_) => {}
+                match remove_read(destination, bytes) {
+                    Written::Done(_) | Written::Refused(_) => {}
                     outcome => words.extend(outcome.words(destination)),
                 }
             }
@@ -698,9 +698,9 @@ pub(crate) fn move_runs(
             ));
             continue;
         }
-        match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
-            Written::Done(()) => {}
-            Written::Refused(reason) => warnings.push(reason.explain(&source, Action::Move)),
+        match remove_read(&source, &bytes) {
+            Written::Done(_) => {}
+            Written::Refused(reason) => warnings.push(reason.words(&source)),
             outcome @ Written::NotRestored { .. } => {
                 warnings.extend(outcome.words(&source));
             }
@@ -1159,7 +1159,7 @@ mod tests {
             let mut review = ReviewedRuns::default();
             for path in self.runs_left_in(old, campaign)? {
                 let bytes = fs::read(&path).unwrap();
-                review.record(path, Some(crate::file_batch::BytesPrint::of(&bytes)));
+                review.record(path, Some(crate::file_batch::Print::of(&bytes)));
             }
             move_runs(
                 self.folder.as_str(),

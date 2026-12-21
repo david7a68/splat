@@ -181,8 +181,8 @@ impl File {
     pub fn confirm_copy(&mut self) {
         if self.failure().is_none()
             && !self.drafts.is_empty()
-            && let Err(error) = file_batch::FileState::read(&self.path, self.before.as_deref())
-                .verify(file_batch::Action::Write)
+            && let Err(error) = file_batch::holds(&self.path, self.before.as_deref())
+                .map_err(|why| why.words(&self.path))
         {
             self.write_error = Some(error);
             self.drafts.retry();

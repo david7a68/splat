@@ -1357,11 +1357,12 @@ impl ByHand {
             // An incomplete listing proves nothing. A second copy still ends the result.
             self.read.files_of(id).is_empty()
                 && self.root.as_ref().is_some_and(|(_, root)| {
-                    splat_campaign::file_batch::FileState::read(
+                    splat_campaign::file_batch::holds(
                         &root.join(path.as_str()),
                         Some(text.as_bytes()),
                     )
-                    .changed_file()
+                    .is_err_and(|why| why.changed())
+                    .then_some(&root.join(path.as_str()))
                     .is_none()
                 })
         });
@@ -1680,7 +1681,7 @@ impl ByHand {
                 id,
                 name: member.facts.name.clone(),
                 path,
-                bytes: bytes.into_undo(),
+                bytes: bytes,
             });
             self.dropped.owner_changed(&FormOf::Member(id));
             // The form and the selection have their own owners: the form closes only when it

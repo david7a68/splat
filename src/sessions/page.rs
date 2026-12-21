@@ -6459,7 +6459,7 @@ impl Sessions {
         match self
             .deleted_templates
             .undo(&ticket, &self.page().root)
-            .apply(|deleted| super::restore_template(&deleted.act, &deleted.name))
+            .apply(|deleted| super::restore_template(&deleted.act))
         {
             Ok((deleted, ())) => {
                 self.refresh();
@@ -6926,13 +6926,13 @@ impl Sessions {
             self.template_error = Some(super::not_deleted(path, &error));
             return;
         }
-        use splat_campaign::file_batch::{Action, Change, FileAct};
+        use splat_campaign::file_batch::{Change, FileAct};
         let change = Change {
             path: path.clone(),
             before: Some(read.into_bytes()),
             after: None,
         };
-        match FileAct::write_with(vec![change], |_| Action::Delete(&name)) {
+        match FileAct::write(vec![change]) {
             Ok(act) => {
                 if owns_draft {
                     self.template_draft = None;

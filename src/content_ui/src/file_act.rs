@@ -2,7 +2,7 @@
 //! and its Undo share that record even when the draft moves to another revision.
 
 use crate::design::outcome::{Sentence, Undo};
-use crate::file_batch::{self, Action, FileAct, Written};
+use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
@@ -39,8 +39,7 @@ impl WriteUndo {
     }
 
     pub fn restore_session(&self) -> Result<(), String> {
-        Restore::Draft(self, None, self.path())
-            .put_back(|reason| reason.explain(self.path(), Action::RestoreSession))
+        Restore::Draft(self, None, self.path()).put_back(|reason| reason.words(self.path()))
     }
 
     pub fn replaced(&self) -> &str {
@@ -53,7 +52,7 @@ impl WriteUndo {
         &self.0
     }
     pub fn on_disk(&self) -> bool {
-        self.act().file_state().changed_file().is_none()
+        self.act().changed_file().is_none()
     }
     pub fn path(&self) -> &Path {
         &self.act().files()[0].path
@@ -318,9 +317,7 @@ impl Restore<'_> {
                 Self::Ready(act, root, relative) => {
                     let path = note_path(root, relative).map_err(Refusal::Reason)?;
                     writable(Some(root), &path)?;
-                    return act
-                        .undo_with(|_, _| Action::CopyInto(root))
-                        .map_err(Refusal::Reason);
+                    return act.undo().map_err(Refusal::Reason);
                 }
             };
             writable(root, target)?;
@@ -339,7 +336,7 @@ impl Restore<'_> {
     reason = "assign a session identity against its original bytes"
 )]
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
-    replace(None, path, before, after).map_err(|error| error.explain(path, Action::SeparateSession))
+    replace(None, path, before, after).map_err(|error| error.words(path))
 }
 
 pub fn replace_entry(
@@ -386,10 +383,8 @@ impl Refusal {
         use file_batch::Refusal::{Changed, Exists};
         match self {
             Self::Disk(Changed | Exists) => OverwriteRefusal::Changed,
-            Self::Disk(reason) if reason.missing() => {
-                OverwriteRefusal::Missing(reason.explain(path, Action::RestoreSession))
-            }
-            other => OverwriteRefusal::Retry(other.explain(path, Action::RestoreSession)),
+            Self::Disk(reason) if reason.missing() => OverwriteRefusal::Missing(reason.words(path)),
+            other => OverwriteRefusal::Retry(other.words(path)),
         }
     }
 
@@ -410,20 +405,20 @@ impl Refusal {
         }
     }
 
-    fn explain(self, path: &Path, action: Action<'_>) -> String {
+    fn words(self, path: &Path) -> String {
         match self {
             Self::Reason(words) => words,
-            Self::Disk(error) => error.explain(path, action),
+            Self::Disk(error) => error.words(path),
         }
     }
 
     pub fn note_words(self, relative: &str) -> String {
         let path = Path::new(relative);
-        self.explain(path, Action::Entry)
+        self.words(path)
     }
 
     pub(crate) fn link_words(self, relative: &str) -> String {
-        self.explain(Path::new(relative), Action::UpdateLinks)
+        self.words(Path::new(relative))
     }
 }
 

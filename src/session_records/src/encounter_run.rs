@@ -351,18 +351,17 @@ impl DeletedRun {
     /// Remove the run's file: only the file the row was drawn from (`info.seen`). The Undo keeps
     /// the exact bytes the remove took; nothing here reads the file to make its own baseline.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        use splat_campaign::file_batch::Action;
         let seen = info
             .seen
             .as_ref()
-            .ok_or_else(|| Refusal::Changed.explain(&info.path, Action::DeleteRun))?;
+            .ok_or_else(|| Refusal::Changed.words(&info.path))?;
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
         use splat_campaign::file_batch::{Refusal, Written, remove_seen};
         let bytes = match remove_seen(&info.path, seen) {
-            Written::Done(removed) => removed.into_undo(),
-            Written::Refused(reason) => return Err(reason.explain(&info.path, Action::DeleteRun)),
+            Written::Done(removed) => removed,
+            Written::Refused(reason) => return Err(reason.words(&info.path)),
             outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
         };
         Ok(Self {

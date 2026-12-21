@@ -3424,7 +3424,7 @@ impl Snapshot {
             directory
                 .as_deref()
                 .ok()
-                .map(|path| (path, &splat_campaign::changes::ANY)),
+                .map(|path| (path, splat_campaign::changes::ANY)),
         );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
@@ -3857,8 +3857,7 @@ impl Duplicated {
         {
             return Err("The campaign changed. Nothing was undone.".into());
         }
-        self.made
-            .undo_with(|_, _| splat_campaign::file_batch::Action::RemoveEncounter(&self.name))
+        self.made.undo()
     }
 }
 
@@ -6984,7 +6983,7 @@ impl Encounters {
             directory
                 .as_deref()
                 .ok()
-                .map(|directory| (directory, &splat_campaign::changes::ANY)),
+                .map(|directory| (directory, splat_campaign::changes::ANY)),
         );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
@@ -7413,19 +7412,18 @@ impl Encounters {
                     .templates
                     .first_with_id(id.0)
                     .is_none_or(|row| row.path == kept.path && row.repeatable)
-                && kept.act.file_state().changed_file().is_none()
+                && kept.act.changed_file().is_none()
         });
         let keep_copy = |id: &Removal, copy: &mut Duplicated| {
-            !reused(id.0, &copy.path) && copy.made.file_state().changed_file().is_none()
+            !reused(id.0, &copy.path) && copy.made.changed_file().is_none()
         };
         self.duplicated.retain(keep_copy);
         self.made_creatures.retain(keep_copy);
         let listed = |id| {
             snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
         };
-        self.removed.retain(|_, removed| {
-            !listed(removed.id) && removed.act.file_state().changed_file().is_none()
-        });
+        self.removed
+            .retain(|_, removed| !listed(removed.id) && removed.act.changed_file().is_none());
         self.end_gone_removals();
     }
 
@@ -12665,7 +12663,7 @@ mod tests {
         };
         let seen = splat_campaign::changes::Seen::begin([(
             path.parent().unwrap(),
-            &splat_campaign::changes::ANY,
+            splat_campaign::changes::ANY,
         )]);
         assert_eq!(steps(&mut editor), 1, "one step, which Undo takes back");
         // The same action on the open run does nothing more to a fight that is live.

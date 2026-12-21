@@ -283,7 +283,7 @@ pub struct MadeImage {
     pub path: PathBuf,
     /// The embed that names it (`embed_for`).
     pub embed: String,
-    print: batch::BytesPrint,
+    print: batch::Print,
 }
 
 /// A new image file holding `bytes` in `folder` of the campaign at `campaign_root`, named
@@ -324,7 +324,7 @@ pub fn save(
                     name,
                     path,
                     embed,
-                    print: batch::BytesPrint::of(bytes),
+                    print: batch::Print::of(bytes),
                 });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -341,10 +341,8 @@ pub fn save(
 #[cfg(test)]
 fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
-        Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
-        Ok(_) => {
-            Err(batch::Refusal::Changed.explain(&made.path, batch::Action::RemoveImage(&made.name)))
-        }
+        Ok(bytes) if batch::Print::of(&bytes) == made.print => Ok(()),
+        Ok(_) => Err(batch::Refusal::Changed.words(&made.path)),
         Err(error) => Err(batch::Refusal::Unreadable(error).words(&made.path)),
     }
 }
@@ -352,11 +350,7 @@ fn unchanged(made: &MadeImage) -> Result<(), String> {
 /// Undo of a saved image (or the take-back of one whose embed did not go in): the file goes only
 /// while it holds exactly the bytes Splat wrote; else it stays, and the reason says why.
 pub fn unmake(made: &MadeImage) -> Result<(), super::UnmakeError> {
-    super::removed_creation(
-        &made.path,
-        batch::remove_seen_bytes(&made.path, &made.print),
-        batch::Action::RemoveImage(&made.name),
-    )
+    super::removed_creation(&made.path, batch::remove_seen(&made.path, &made.print))
 }
 
 #[cfg(test)]

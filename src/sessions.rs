@@ -606,7 +606,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
+    use splat_campaign::file_batch::{Refusal, Written, remove_read};
     let remove_failed = |error: std::io::Error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             gone_after_copy()
@@ -618,8 +618,8 @@ fn transfer_file(
     if let Some(error) = failing_transfer(FailAt::Remove) {
         return Err(remove_failed(error));
     }
-    match remove_read(source, &bytes).forget_own(OwnFile::Moved) {
-        Written::Done(()) => Ok(()),
+    match remove_read(source, &bytes) {
+        Written::Done(_) => Ok(()),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
             if !source.exists() =>
         {
@@ -763,7 +763,7 @@ use splat_campaign::file_batch::sync_folder as sync_folder_io;
 /// A new session note that could not be written (Create session), in the same plain words.
 fn not_created(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::write("", error);
-    file_batch::not_created_because(&fault)
+    format!("Not created. {}. {}", fault.cause(), fault.recovery())
 }
 
 /// A note that could not be read before a change to it (Save details), in the same plain words.
@@ -903,9 +903,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     }
     let path = templates.join(format!("{name}.md"));
     if path.exists() {
-        return Err(
-            file_batch::Refusal::Exists.explain(&path, file_batch::Action::RestoreTemplate(&name))
-        );
+        return Err(file_batch::Refusal::Exists.words(&path));
     }
     write_new_io(&path, body).map_err(|error| not_created(&error))?;
     Ok(Template {
@@ -917,7 +915,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 
 /// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
 /// never replaces a file: one there now keeps its words, and the Undo says why.
-fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String> {
+fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
@@ -926,13 +924,13 @@ fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String>
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
         fs::metadata(folder).map_err(|error| not_created(&error))?;
     }
-    act.undo_with(|_, _| file_batch::Action::RestoreTemplate(name))
+    act.undo()
 }
 
 /// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
 /// words that name it and say what to do.
 pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.explain(path, file_batch::Action::RestoreTrash)
+    refusal.words(path)
 }
 
 /// A recording's file name as the DM reads it, with the time written as a time.
@@ -1071,7 +1069,7 @@ pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
 /// A removal the checked write refused, in the words of the act that failed (a read of the
 /// file before the removal, or the removal).
 pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.explain(path, file_batch::Action::Delete(&path_name(path)))
+    refusal.words(path)
 }
 
 /// What the system refused, by its file name: the act, the cause and the recovery.

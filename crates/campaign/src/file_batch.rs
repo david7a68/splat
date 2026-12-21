@@ -218,7 +218,7 @@ pub enum Written<T = ()> {
 }
 
 impl<T> Written<T> {
-    fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
         match self {
             Self::Done(value) => Written::Done(change(value)),
             Self::Refused(refusal) => Written::Refused(refusal),
@@ -466,14 +466,24 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         Ok(Self::completed(files))
     }
 
-    /// The first file that no longer holds what this action left there.
+    /// Each file that Splat cannot find as this action left it.
+    fn faults(&self) -> impl Iterator<Item = (&Path, Refusal)> {
+        self.files.iter().filter_map(|file| {
+            let why = holds(&file.path, file.after.bytes()).err()?;
+            Some((file.path.as_path(), why))
+        })
+    }
+
     pub fn changed_file(&self) -> Option<&Path> {
-        self.files
-            .iter()
-            .find(|file| {
-                holds(&file.path, file.after.bytes()).is_err_and(|reason| reason.changed())
-            })
-            .map(|file| file.path.as_path())
+        let mut faults = self.faults();
+        Some(faults.find(|(_, why)| why.changed())?.0)
+    }
+
+    pub fn verify(&self) -> Result<(), String> {
+        match self.faults().next() {
+            Some((path, why)) => Err(why.words(path)),
+            None => Ok(()),
+        }
     }
 
     pub fn undo(&self) -> Result<(), String> {
@@ -491,6 +501,17 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
             })
             .collect();
         apply(&back).done()
+    }
+}
+
+impl FileAct {
+    pub fn delete_seen(path: &Path, seen: &Print) -> Result<Self, String> {
+        let before = Some(remove_seen(path, seen).done(path)?);
+        Ok(Self::completed(vec![Change {
+            path: path.into(),
+            before,
+            after: None,
+        }]))
     }
 }
 
