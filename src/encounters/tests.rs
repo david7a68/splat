@@ -926,6 +926,20 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     desk.page.group.as_mut().unwrap().name = "Rangers".into();
     assert!(desk.page.save_group());
     assert_eq!(desk.page.renamed_group, None);
+
+    // A group leaves its encounter with the save; the plan does not link one that has an owner.
+    let mut desk = Desk::arena();
+    let (arena, own, scout) = (desk.draft().id, desk.group().id, desk.scout);
+    desk.page.set_owner(own, None);
+    assert_eq!(desk.draft().groups.len(), 1);
+    desk.saves();
+    assert!(desk.draft().groups.is_empty() && !desk.text(RIVALS).contains("splat_encounter:"));
+    desk.page.new_group_in_plan();
+    desk.page.add_creature(Roster::Group, scout, true);
+    let id = desk.page.group.as_ref().unwrap().id;
+    desk.page.set_owner(id, Some(arena));
+    assert!(desk.page.save_group());
+    assert!(desk.page.saved_for_plan.is_none() && !desk.page.group_open_in_plan());
 }
 
 #[test]
