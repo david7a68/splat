@@ -888,6 +888,8 @@ pub struct Catalogue {
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
     copies: BTreeMap<Uuid, Vec<Uuid>>,
+    /// The entries that state a rule.
+    pub rules: Vec<Uuid>,
 }
 
 #[derive(Clone)]
@@ -1220,6 +1222,21 @@ impl Catalogue {
         Self::from_folders(modules, campaign, folders)
     }
 
+    /// The campaign's document and its catalogue, from one read of each folder.
+    pub fn load_with_document(
+        modules: &[Module],
+        campaign: &Campaign,
+    ) -> Result<(CampaignDocument, Arc<Self>), String> {
+        let own = content::read_folder(&campaign.path)?;
+        let mut document = CampaignDocument::from_folder(campaign, &own)?;
+        let packages = modules.iter().map(|m| content::read_folder(&m.path));
+        let mut folders: Vec<_> = packages.collect();
+        document.resolve_packages(folders.iter().flatten().cloned());
+        folders.push(Ok(own));
+        let catalogue = Self::from_folders(modules, Some(campaign), folders)?;
+        Ok((document, catalogue))
+    }
+
     pub fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
@@ -1300,6 +1317,9 @@ impl Catalogue {
             content::list_formats::resolve(entry, &readable, source);
             if entry.kind == "campaign" {
                 flag_packages(entry, &readable, source);
+            }
+            if entry.fields.contains_key("splat_rule") {
+                result.rules.push(entry.id);
             }
             let faults = resolve_requires(entry, &readable);
             if !faults.is_empty() {
@@ -2052,10 +2072,11 @@ impl CampaignDocument {
 
     pub fn load_with_modules(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let mut document = Self::load(campaign)?;
-        document.resolve_packages(modules);
+        let folders = modules.iter().map(|m| content::read_folder(&m.path));
+        document.resolve_packages(folders.flatten());
         Ok(document)
     }
-    fn resolve_packages(&mut self, modules: &[Module]) {
+    fn resolve_packages(&mut self, mut packages: impl Iterator<Item = Arc<content::Folder>>) {
         let explicit: BTreeSet<_> = self
             .selections
             .iter()
@@ -2076,13 +2097,9 @@ impl CampaignDocument {
             {
                 let manifests = manifests.get_or_insert_with(|| {
                     let manifests = std::iter::once(builtin_manifest())
-                        .chain(modules.iter().filter_map(|module| {
-                            content::read_folder(&module.path)
-                                .ok()?
-                                .entries
-                                .iter()
-                                .find(|entry| entry.kind == "package")
-                                .cloned()
+                        .chain(packages.by_ref().filter_map(|folder| {
+                            let mut entries = folder.entries.iter();
+                            entries.find(|entry| entry.kind == "package").cloned()
                         }))
                         .collect::<Vec<_>>();
                     content::formats::Readable::new(&manifests)
@@ -3669,6 +3686,15 @@ mod tests {
                     doc.selections, reopened.selections,
                     "{case}: saved choices agree with reopening"
                 );
+                let before = content::work::folders_walked();
+                let (both, _) = Catalogue::load_with_document(modules, &campaign).unwrap();
+                let walked = content::work::folders_walked() - before;
+                assert_eq!(
+                    walked,
+                    modules.len() + 1,
+                    "{case}: each folder is read once"
+                );
+                assert_eq!(both.selections, reopened.selections, "{case}");
             };
         let check_save = |case: &str, modules, tasks: &str, choices, after: &str, grants| {
             fs::write(&path, format!("{section}{tasks}")).unwrap();

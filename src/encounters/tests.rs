@@ -94,7 +94,13 @@ impl Desk {
     }
 
     fn read(&mut self) {
+        let before = splat::content::work::folders_walked();
         self.page.refresh_now(&self.active, &[]);
+        let walked = splat::content::work::folders_walked() - before;
+        assert!(
+            walked <= 2,
+            "{walked}: one read of the campaign, and one for the runs"
+        );
         self.page.read_owned_groups();
     }
 

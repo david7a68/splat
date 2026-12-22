@@ -266,8 +266,7 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 
 impl Snapshot {
     pub fn load(campaign: &Campaign, modules: &[Module], runs: bool) -> Result<Self, String> {
-        let document = CampaignDocument::load_with_modules(campaign, modules)?;
-        let catalogue = Catalogue::load(modules, Some(campaign))?;
+        let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
         if runs {
             snapshot.read_runs(campaign, Again::First);

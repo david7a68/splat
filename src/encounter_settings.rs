@@ -739,7 +739,8 @@ fn rules_in_use<'a>(
     closure: &'a Closure,
     matches: impl Fn(&Entry) -> bool + 'a,
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry)> {
-    catalogue.entries.iter().filter_map(move |(id, e)| {
+    catalogue.rules.iter().filter_map(move |id| {
+        let e = catalogue.entries.get(id)?;
         if !matches(&e.entry) {
             return None;
         }

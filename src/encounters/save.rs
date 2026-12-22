@@ -163,8 +163,7 @@ impl Encounters {
         let campaign = self.active.clone().ok_or("Open a campaign first.")?;
         let modules = self.modules.clone();
         let basis = Basis::begin(&campaign, &modules);
-        let document = CampaignDocument::load_with_modules(&campaign, &modules)?;
-        let catalogue = Catalogue::load(&modules, Some(&campaign))?;
+        let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign)?;
         let same = self.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.catalogue.revision() == catalogue.revision()
                 && snapshot.campaign_text == document.text
