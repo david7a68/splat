@@ -1,26 +1,16 @@
-//! Loot: what the party can take after a fight. An encounter keeps its loot in a `## Loot`
-//! list in its note, and a roster row or group member keeps its own in its Changes. A line
-//! is plain words, or a roll on one of the campaign's marked roll tables by its key:
-//! `Roll trinkets`, or `Roll 2× trinkets` for two rolls.
-
-/// The heading of an encounter's loot list.
 pub const HEADING: &str = "Loot";
-/// The most rolls one line can ask for.
+
 pub const MAX_ROLLS: u32 = 20;
-/// What separates loot in one Changes cell.
+
 pub const SEPARATOR: char = ';';
 
-/// One line of loot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Loot {
-    /// Words the DM reads out, such as `30 gp` or a link to an item.
     Text(String),
-    /// Roll this many times on the campaign's roll table with this key.
     Roll { times: u32, key: String },
 }
 
 impl Loot {
-    /// Read one line. A line that is not a well-formed roll is words, so nothing is lost.
     pub fn parse(line: &str) -> Self {
         let line = line.trim();
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -45,7 +35,6 @@ impl Loot {
         }
     }
 
-    /// The line as a note spells it.
     pub fn line(&self) -> String {
         match self {
             Self::Text(text) => text.clone(),
@@ -55,7 +44,6 @@ impl Loot {
     }
 }
 
-/// `2×` or `2x`, as a count of rolls.
 fn times_of(word: &str) -> Option<u32> {
     word.strip_suffix('×')
         .or_else(|| word.strip_suffix(['x', 'X']))?
@@ -63,7 +51,6 @@ fn times_of(word: &str) -> Option<u32> {
         .ok()
 }
 
-/// The loot in one Changes cell or override, separated by semicolons.
 pub fn split(text: &str) -> Vec<Loot> {
     text.split(SEPARATOR)
         .map(str::trim)
@@ -72,7 +59,6 @@ pub fn split(text: &str) -> Vec<Loot> {
         .collect()
 }
 
-/// Each part of one creature's loot, as written.
 pub fn parts(text: &str) -> Vec<String> {
     text.split(SEPARATOR)
         .map(str::trim)
@@ -81,8 +67,6 @@ pub fn parts(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Split a Changes cell at its loot. Loot comes last, because its words can hold commas:
-/// `HP +5, Loot Iron key; Roll goblin-pockets`.
 pub fn split_changes(text: &str) -> (&str, Option<&str>) {
     let mut start = 0;
     loop {
@@ -103,7 +87,6 @@ pub fn split_changes(text: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// One line of a note, as the section scanner reads it.
 struct Line<'a> {
     start: usize,
     end: usize,
@@ -132,7 +115,6 @@ fn lines(body: &str) -> Vec<Line<'_>> {
     out
 }
 
-/// The level of a Markdown heading line, if it is one.
 fn heading_level(text: &str) -> Option<usize> {
     let hashes = text.chars().take_while(|c| *c == '#').count();
     (1..=6)
@@ -141,7 +123,6 @@ fn heading_level(text: &str) -> Option<usize> {
         .flatten()
 }
 
-/// Where the `## Loot` section is, heading included, and where its own lines start.
 fn section(body: &str) -> Option<(std::ops::Range<usize>, usize)> {
     let lines = lines(body);
     let at = lines.iter().position(|line| {
@@ -168,7 +149,6 @@ fn item(text: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// Each top-level list item in a note's `## Loot` section, as written.
 pub fn items(body: &str) -> Vec<String> {
     let Some((range, first)) = section(body) else {
         return Vec::new();
@@ -182,7 +162,6 @@ pub fn items(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the section holds only one-line list items, so a form can own it and lose nothing.
 pub fn only_items(body: &str) -> bool {
     let Some((range, first)) = section(body) else {
         return true;
@@ -193,7 +172,6 @@ pub fn only_items(body: &str) -> bool {
     })
 }
 
-/// The note without its `## Loot` section.
 pub fn without(body: &str) -> String {
     match section(body) {
         Some((range, _)) => {
@@ -211,12 +189,10 @@ pub fn without(body: &str) -> String {
     }
 }
 
-/// Whether the note has a `## Loot` section.
 pub fn has_section(body: &str) -> bool {
     section(body).is_some()
 }
 
-/// The heading line right after the `## Loot` section, so a rewrite can put it back there.
 pub fn heading_after(body: &str) -> Option<String> {
     let (range, _) = section(body)?;
     let rest = &body[range.end..];
@@ -224,8 +200,6 @@ pub fn heading_after(body: &str) -> Option<String> {
     heading_level(line).map(|_| line.to_owned())
 }
 
-/// The note with these loot lines as its `## Loot` section. It goes before the heading line
-/// `before`, where the section was, or at the end. No lines, no section.
 pub fn with(body: &str, loot: &[String], before: Option<&str>) -> String {
     let rest = without(body);
     let loot: Vec<_> = loot

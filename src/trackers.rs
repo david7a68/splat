@@ -1,31 +1,28 @@
-//! Trackers (F4 of the session-cycle design), the slice between fights: house rule notes in
-//! play, their trackers and marks, the ledger's replay into values and the Due list, and the
-//! acts that write the ledger. Splat counts and shows; a mark raises a notice and never acts.
-//!
-//! One owner for each fact: a definition is in its house rule note, a value and a notice are
-//! entries of `Trackers.md`, and nothing else remembers an act.
+//! The house rules' trackers: the notes in play, the ledger's replay, and the acts that write it.
 #[path = "trackers/history.rs"]
 pub mod history;
 #[path = "trackers/view.rs"]
 pub mod view;
 
-use crate::design::outcome::Sentence;
-use ledger::{Action, Entry, Fault, Ledger, NoticeAct, NoticeRef, Op};
+use crate::design::memo::{Changed, Revised, Revision};
+use crate::design::{Acts, ResultOrder, parse_signed};
+use ledger::{Entry, Fault, Ledger, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
 use splat_content::content::Entry as Note;
+use splat_content::recovery::{Drafts, Editor, Kind};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, TrackerLine};
 
-/// The ledger is read again this often, so an edit in Obsidian shows.
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 
-/// The part of the Timeline that determines when day marks are due.
+/// The part of the Timeline that says which day it is.
 pub struct Clock<'a> {
     pub changes: u64,
     pub conflict: bool,
@@ -33,22 +30,33 @@ pub struct Clock<'a> {
     pub events: &'a [timeline::Event],
 }
 
-/// The house rule notes in play as the files hold them now: the list in the campaign's manifest
-/// (`Campaign.md`, at `manifest` in its folder), and each note of the campaign read from its
-/// file, where the content found it. A package's note is the content's. This is the one read of
-/// the definitions: when the content changes, and at each act, so that an act never uses a
-/// definition that changed on disk. It reads only those files, never the whole folder.
+pub fn today(book: &Clock<'_>) -> Today {
+    let changed = book.conflict.then_some(timeline::CHANGED_UNDER_DRAFT);
+    match book.unreadable.or(changed) {
+        Some(why) => Today::NotRead(why.to_owned()),
+        None => Today::Day(timeline::day_now(book.events).unwrap_or(0)),
+    }
+}
+
+/// The house rule notes in play as the files hold them now.
 pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource) -> Rules {
-    let read = || -> Result<Vec<Uuid>, String> {
-        let text = std::fs::read_to_string(campaign.path.join(manifest))
-            .map_err(|error| splat_content::file_fault::cause(&error))?;
-        let entry = Note::parse(manifest, &text)?;
-        if entry.kind != "campaign" || entry.id != campaign.id {
-            return Err("it is not this campaign’s manifest.".into());
-        }
-        read_in_play(entry.fields.get("splat_in_play"))
+    let read = |path: &str| {
+        std::fs::read_to_string(campaign.path.join(path)).map_err(|error| {
+            let gone = error.kind() == std::io::ErrorKind::NotFound;
+            (gone, splat_content::file_fault::cause(&error))
+        })
     };
-    let ids = match read() {
+    let in_play = read(manifest)
+        .map_err(|(_, error)| error)
+        .and_then(|text| Note::parse(manifest, &text))
+        .and_then(|entry| {
+            if entry.kind != "campaign" || entry.id != campaign.id {
+                return Err("it is not this campaign’s manifest.".into());
+            }
+            read_in_play(entry.fields.get("splat_in_play"))
+        });
+    let ids = match in_play {
+        Ok(ids) if ids.is_empty() => return Rules::default(),
         Ok(ids) => ids,
         Err(error) if error.starts_with("splat_in_play") => {
             return Rules {
@@ -57,591 +65,94 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
             };
         }
         Err(error) => {
-            return Rules::cannot_read(
-                RulesFile::Manifest,
-                format!("{manifest} cannot be read: {error}"),
-            );
+            let words = format!("{manifest} cannot be read: {error}");
+            return Rules::cannot_read(RulesFile::Manifest, words);
         }
     };
-    if ids.is_empty() {
-        return Rules::default();
-    }
-    let mut notes = Vec::new();
     let mut broken = Vec::new();
-    for id in ids {
-        let Some((entry, is_campaign_note)) = index.note(id) else {
-            notes.push(Err((
-                id,
-                format!(
-                    "A house rule note in play is not found: {id}. Switch it off in Campaign → Rules and runs."
-                ),
-            )));
-            continue;
-        };
-        if !is_campaign_note {
-            notes.push(Ok(entry.clone()));
-            continue;
-        }
-        let path = &entry.path;
-        let moved = format!(
-            "{} is not where it was. Splat reads the notes again when its window gets focus.",
-            entry.name
-        );
-        match std::fs::read_to_string(campaign.path.join(path)) {
-            Ok(text) => match Note::parse(path, &text) {
-                Ok(entry) if entry.id == id => notes.push(Ok(entry)),
-                Ok(_) => notes.push(Err((id, moved))),
-                Err(error) => {
-                    broken.push(entry);
-                    notes.push(Err((id, format!("{path} cannot be read: {error}"))));
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                notes.push(Err((id, moved)))
-            }
-            Err(error) => {
-                broken.push(entry);
-                notes.push(Err((
+    let notes = ids
+        .into_iter()
+        .map(|id| {
+            let Some((entry, in_campaign)) = index.note(id) else {
+                return Err((
                     id,
                     format!(
-                        "{path} cannot be read: {}",
-                        splat_content::file_fault::cause(&error)
+                        "A house rule note in play is not found: {id}. Switch it off in Campaign → Rules and runs."
                     ),
-                )));
+                ));
+            };
+            if !in_campaign {
+                return Ok(entry.clone());
             }
-        }
-    }
+            let path = &entry.path;
+            let moved = format!(
+                "{} is not where it was. Splat reads the notes again when its window gets focus.",
+                entry.name
+            );
+            let parsed = match read(path) {
+                Ok(text) => Note::parse(path, &text),
+                Err((true, _)) => return Err((id, moved)),
+                Err((false, error)) => Err(error),
+            };
+            match parsed {
+                Ok(entry) if entry.id == id => Ok(entry),
+                Ok(_) => Err((id, moved)),
+                Err(error) => {
+                    broken.push(entry);
+                    Err((id, format!("{path} cannot be read: {error}")))
+                }
+            }
+        })
+        .collect();
     read_rules(index.loot_sources(), notes, broken)
 }
 
-/// The one answer to "what is the day count now, or why is it not known": the view, the rail's
-/// count and every act read it. Not known while `Timeline.md` cannot be read, while it changed
-/// or cannot be read under an edit that waits to be saved, and while that waits for the DM's
-/// choice; then no day notice shows, and the Timeline keeps the draft.
-pub fn today(book: &Clock<'_>) -> Today {
-    let why = book
-        .unreadable
-        .or_else(|| book.conflict.then_some(timeline::CHANGED_UNDER_DRAFT));
-    match why {
-        Some(why) => Today::NotRead(why.to_owned()),
-        None => Today::Day(timeline::day_now(book.events).unwrap_or(0)),
-    }
-}
-
-/// `"1d6: [4]"` reads as `Rolled 4 on 1d6`.
-fn rolled(text: &str) -> String {
-    match text.split_once(": [") {
-        Some((dice, faces)) => {
-            let total: i64 = faces
-                .trim_end_matches(']')
-                .split(',')
-                .filter_map(|face| face.trim().parse::<i64>().ok())
-                .sum();
-            format!("Rolled {total} on {dice}")
-        }
-        None => format!("Rolled {text}"),
-    }
-}
-
-/// The result line's words for one act, from the entries alone, so they read the same after a
-/// restart.
-pub fn result_words(
-    rules: &Rules,
-    ledger: &impl ChangeLookup,
-    state: &State,
-    entries: &[Entry],
-) -> Sentence {
-    let mut words = act_words(rules, ledger, state, entries);
-    // Every way a notice leaves the Due list by a fall says so once: a press, a linked change,
-    // or a ticked change of `Done`.
-    for entry in entries {
-        let Some(change) = entry.change() else {
-            continue;
-        };
-        for at in state.lowered(&entry.id) {
-            let name = short_name(rules, &change.tracker, change.instance.as_deref(), *at);
-            words = words.then(crate::sentence!("{} is no longer due.", name));
-        }
-    }
-    words
-}
-
-/// The act's own words: the notice it ended or rolled on, or the values it left.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a roll table’s row is the DM’s own words"
-)]
-fn act_words(
-    rules: &Rules,
-    ledger: &impl ChangeLookup,
-    state: &State,
-    entries: &[Entry],
-) -> Sentence {
-    let label = label(rules, ledger, entries);
-    let mut done = None;
-    // An act on a notice says what happened in a sentence; `Undo: <label>` keeps the label.
-    if let Some(Action::Notice { notice, act }) = head(entries).map(|entry| &entry.action) {
-        let short = notice_name(rules, ledger, notice);
-        match act {
-            NoticeAct::Done => done = Some(crate::sentence!("{} is done.", short)),
-            NoticeAct::Dismissed => {
-                let ends = entries.iter().filter(|e| e.dismissed()).count();
-                if let NoticeRef::Day { mark, .. } = notice
-                    && ends > 1
-                {
-                    return crate::sentence!(
-                        "{} is dismissed for {ends} days.",
-                        rules.day_title(mark)
-                    );
-                }
-                return crate::sentence!("{} is dismissed.", short);
-            }
-            NoticeAct::Roll(roll) => {
-                let name = roll
-                    .name
-                    .as_ref()
-                    .map_or(String::new(), |n| format!(" for {n}"));
-                // The row's words are the DM's own table text.
-                let table = rules.table_name(&roll.table);
-                return Sentence::outside(format!(
-                    "Rolled {} on {table}{name}: {}",
-                    roll.value,
-                    roll.row.trim()
-                ))
-                .unwrap_or_else(|| crate::sentence!("Rolled {} on {table}{name}.", roll.value));
-            }
-        }
-    }
-    // Each value it left is a sentence of its own; `Undo: <label>` below names the act.
-    let values = entries
-        .iter()
-        .filter_map(|entry| {
-            let change = entry.change()?;
-            let after = state.value_after(&entry.id)?;
-            Some(crate::sentence!(
-                "{} changed to {after}.",
-                line_name(rules, &change.tracker, change.instance.as_deref())
-            ))
-        })
-        .reduce(Sentence::then);
-    let mut words = done
-        .into_iter()
-        .chain(values)
-        .reduce(Sentence::then)
-        .unwrap_or_else(|| crate::sentence!("{}.", label));
-    for entry in entries.iter().filter_map(Entry::change) {
-        if let Some(text) = &entry.roll {
-            words = words.then(match &entry.row {
-                // The row's words are the DM's own table text.
-                Some(row) => Sentence::outside(format!("{}: {row}", rolled(text)))
-                    .unwrap_or_else(|| crate::sentence!("{}.", rolled(text))),
-                None => crate::sentence!("{}.", rolled(text)),
-            });
-        }
-    }
-    let raised: Vec<(String, i64)> = entries
-        .iter()
-        .filter_map(|entry| Some((&entry.id, entry.change()?)))
-        .flat_map(|(id, change)| {
-            state.raised_by(id).iter().map(move |at| {
-                let name = short_name(rules, &change.tracker, change.instance.as_deref(), *at);
-                (name, *at)
-            })
-        })
-        .collect();
-    // Two notices with one name say their marks: `Bell at 20 and Bell at 40 are due.`
-    let due: Vec<String> = raised
-        .iter()
-        .map(|(name, at)| {
-            if raised.iter().filter(|(other, _)| other == name).count() > 1 {
-                format!("{name} at {at}")
-            } else {
-                name.clone()
-            }
-        })
-        .collect();
-    match due.as_slice() {
-        [] => {}
-        [one] => words = words.then(crate::sentence!("{} is due.", one)),
-        [many @ .., last] => {
-            words = words.then(crate::sentence!("{} and {last} are due.", many.join(", ")));
-        }
-    }
-    words
-}
-
-/// A tracker's line in a sentence: `Seals for Party`, or the tracker's name alone.
-fn line_name(rules: &Rules, key: &str, instance: Option<&str>) -> String {
-    let name = rules.def(key).map_or(key, |def| def.name.as_str());
-    match instance {
-        Some(instance) => format!("{name} for {instance}"),
-        None => name.to_owned(),
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Rolls
-
-/// The campaign and the session being played, which own the newest act's result. A campaign
-/// switch hides the result; switching back shows it again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Played {
-    root: PathBuf,
-    session: Option<Uuid>,
-}
-
-crate::design::results::result_scope!(Played, root: std::path::Path);
-
-/// Keep the entries as shown. An outside edit can keep their ids and change what Undo takes.
-pub(crate) struct NewestAct(Played, Arc<[Entry]>);
-
-impl crate::design::results::Kept for NewestAct {
-    type Owner = Played;
-    // No newest act left (all undone): it ends.
-    // A read of the ledger works the newest act out again (`settle_result`).
-    // Undo takes the act out of the ledger; the next act, if any, is recorded then.
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Played {
-        self.0.clone()
-    }
-}
-
-/// The line a typed value set: its campaign, session, tracker and line. Each line keeps its own
-/// typed value's Undo, so an act on another line leaves it (`Trackers::set_results`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SetLine {
-    root: PathBuf,
-    session: Option<Uuid>,
-    tracker: String,
-    instance: Option<String>,
-}
-
-impl crate::design::results::Owner for SetLine {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
-
-/// A typed value's result: its line, and the entries its Undo takes out (the `set` and what it
-/// raised). It ends at its Undo, at the next entry on its line, and when the ledger no longer
-/// holds its entries (`set_holds`).
-#[derive(Clone)]
-pub struct SetKept(SetLine, Arc<[Entry]>);
-
-impl crate::design::results::Kept for SetKept {
-    type Owner = SetLine;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // A later entry on its line, or its entries gone (`Trackers::end_moved_sets`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A read of the ledger checks it again (`end_moved_sets`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
-    fn owner(&self) -> SetLine {
-        self.0.clone()
-    }
-}
-
-/// A direct set writes exactly one entry. Its line keeps it only while it
-/// is the latest change there and still matches the entry as written.
-type Latest<'a> = HashMap<(&'a str, Option<&'a str>), &'a Entry>;
-
-fn latest(ledger: &Ledger) -> Latest<'_> {
-    ledger
-        .changes
-        .iter()
-        .filter_map(|entry| {
-            let change = entry.change()?;
-            Some(((change.tracker.as_str(), change.instance.as_deref()), entry))
-        })
-        .collect()
-}
-
-fn set_holds(latest: &Latest<'_>, line: &SetLine, entries: &[Entry]) -> bool {
-    let key = (line.tracker.as_str(), line.instance.as_deref());
-    matches!(entries, [set] if latest.get(&key).copied() == Some(set))
-}
-
-/// A fault of the trackers' files or of a write, by kind. The kind decides its severity in one
-/// `match` (`Fault::severity`), and its words in one place, so every view that draws it (the
-/// Trackers view, a house rule note's reader, the footer) gives it one tone and one wording.
-#[derive(Clone, Debug, PartialEq)]
-pub enum TrackerFault {
-    /// `Trackers.md` cannot be read: the system's words.
-    LedgerUnreadable(String),
-    /// `Campaign.md` or a house rule note in play cannot be read: the reader's words.
-    NotesUnreadable(String),
-    /// The day count is not known: the Timeline's words.
-    ClockNotRead(String),
-    /// A write of `Trackers.md` failed: the system's words.
-    NotSaved(String),
-    /// The Timeline did not save the event that `Add to Timeline` made: its words.
-    TimelineNotSaved(String),
-    /// A problem of the problems list: a member or a note the DM must fix before it counts.
-    Problem(String),
-    /// An act that wrote nothing (ruling M7): the act, its cause and the next step, in the tone
-    /// of its cause.
-    Refused(crate::design::results::Refusal),
-}
-
-impl crate::design::outcome::Fault for TrackerFault {
-    fn severity(&self) -> crate::design::outcome::Severity {
-        use crate::design::outcome::Severity;
-        match self {
-            Self::LedgerUnreadable(_) | Self::NotesUnreadable(_) | Self::ClockNotRead(_) => {
-                Severity::CannotRead
-            }
-            Self::NotSaved(_) | Self::TimelineNotSaved(_) => Severity::NotSaved,
-            Self::Problem(_) => Severity::NeedsFixing,
-            Self::Refused(refusal) => match refusal.tone() {
-                crate::design::Tone::Error => Severity::CannotRead,
-                _ => Severity::NeedsFixing,
-            },
-        }
-    }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the faults carry the system’s and the Timeline’s words"
-    )]
-    fn cause(&self) -> Sentence {
-        use crate::sentence;
-        // Each kind's words come from outside the app; blank words fall back to the app's own.
-        let outside = |words: String, blank: Sentence| Sentence::outside(words).unwrap_or(blank);
-        match self {
-            Self::LedgerUnreadable(error) => outside(
-                format!("{} cannot be read: {error}", ledger::FILE),
-                sentence!("{} cannot be read.", ledger::FILE),
-            )
-            .then(sentence!(
-                "The history in the file is safe. Splat writes nothing to it until it can be read."
-            )),
-            Self::NotesUnreadable(error) => outside(
-                error.clone(),
-                sentence!("A house rule note cannot be read."),
-            )
-            .then(sentence!(
-                "Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
-            )),
-            Self::ClockNotRead(why) => outside(
-                why.clone(),
-                sentence!("The Timeline cannot be read."),
-            )
-            .then(view::DAY_MARKS_WAIT),
-            Self::NotSaved(error) => outside(
-                format!("{} was not saved: {}", ledger::FILE, error.trim_end_matches('.')),
-                sentence!("{} was not saved.", ledger::FILE),
-            )
-            .then(sentence!("Nothing was recorded.")),
-            Self::TimelineNotSaved(words) => {
-                outside(words.clone(), sentence!("The timeline was not saved."))
-            }
-            Self::Problem(problem) => {
-                outside(problem.clone(), sentence!("A tracker cannot be used."))
-            }
-            Self::Refused(refusal) => refusal.words(),
-        }
-    }
-}
-
-/// Why the last act wrote nothing. It shows on the result line, at the bottom edge of the view,
-/// until the next act or until the ledger is read again: never beside a row that can go away.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Unrecorded {
-    /// The act does not fit the files on disk now: what was not done, why, and the next step.
-    Refused(crate::design::results::Refusal),
-    /// The save failed. Nothing waits: the DM presses again.
-    NotSaved(String),
-}
-
-/// A tracker name, label or key as the refusal names it; one with no words is `that tracker`.
-pub fn named(words: &str) -> crate::design::results::Name {
-    use crate::design::results::{Fallback, Name};
-    Name::new(words).unwrap_or_else(|| Name::fallback(Fallback::ThatTracker))
-}
-
-/// The bounded answer to an act that wrote nothing (rulings M7, M13): `act` with the domain's
-/// cause, and the one next step. At the tracker's own limit it ends at its cause; a fault in the
-/// tracker rules sends the DM to the house rule notes; a stale file to the file it read.
-pub fn refusal(
-    act: crate::design::results::FailedAct,
-    cause: splat_campaign::trackers::Refused,
-) -> crate::design::results::Refusal {
-    use crate::design::results::{Cause, File, Limit, Part as P, Recovery, Refusal, Step};
-    use splat_campaign::trackers::{Part, Refused};
-    let check = |file| Recovery::First(Step::Check(file));
-    let rules = || check(File::HouseRuleNote);
-    let part = |part: Part| match part {
-        Part::Notice => (P::Notice, File::Trackers),
-        Part::Mark => (P::Mark, File::HouseRuleNote),
-        Part::Table => (P::Table, File::HouseRuleNote),
-        Part::Name => (P::TrackerName, File::HouseRuleNote),
-        Part::Action => (P::Action, File::HouseRuleNote),
-        Part::Entry => (P::Entry, File::Trackers),
-        Part::EntryBefore => (P::EntryBefore, File::Trackers),
-        Part::DayCount => (P::DayCount, File::Timeline),
-    };
-    let (cause, recovery) = match cause {
-        Refused::BelowMin { tracker, min } => {
-            return Refusal::at_limit(
-                act,
-                Limit::Min {
-                    tracker: named(&tracker),
-                    min,
-                },
-            );
-        }
-        Refused::EveryNameRolled => return Refusal::at_limit(act, Limit::EveryNameRolled),
-        Refused::NoLine {
-            tracker,
-            line: Some(line),
-        } => (
-            Cause::NoLine {
-                tracker: named(&tracker),
-                line: named(&line),
-            },
-            Recovery::First(Step::AddLine {
-                tracker: named(&tracker),
-                line: named(&line),
-            }),
-        ),
-        Refused::NoLine { line: None, .. } => (Cause::PartChanged(P::Action), rules()),
-        Refused::UnknownTracker(key) => (Cause::UnknownTracker(named(&key)), rules()),
-        Refused::NoAmount(tracker) => (Cause::NoAmount(named(&tracker)), rules()),
-        Refused::BadAmount(tracker) => (Cause::BadAmount(named(&tracker)), rules()),
-        Refused::UnknownTable(key) => (Cause::UnknownTable(named(&key)), rules()),
-        Refused::TableCannotRoll(key) => (Cause::TableCannotRoll(named(&key)), rules()),
-        Refused::NoRow { table, total } => (
-            Cause::NoRow {
-                table: named(&table),
-                total,
-            },
-            rules(),
-        ),
-        Refused::NoNumber => (Cause::NoNumber, Recovery::First(Step::TypeAmount)),
-        Refused::Changed(changed) => {
-            let (changed, file) = part(changed);
-            (Cause::PartChanged(changed), check(file))
-        }
-        Refused::NoLongerDue => (Cause::NoLongerDue, check(File::Trackers)),
-        Refused::Gone(gone) => (
-            Cause::PartGone(part(gone).0, File::Trackers),
-            check(File::Trackers),
-        ),
-        Refused::LedgerChanged => (Cause::Changed(File::Trackers), check(File::Trackers)),
-        Refused::RulesChanged => (Cause::Changed(File::HouseRuleNote), rules()),
-        // The file that cannot be read, and the next step there (PR 661 review, P2).
-        Refused::RulesUnreadable(RulesFile::Manifest) => (
-            Cause::Unreadable(File::CampaignNote),
-            check(File::CampaignNote),
-        ),
-        Refused::RulesUnreadable(RulesFile::HouseRuleNote) => {
-            (Cause::Unreadable(File::HouseRuleNote), rules())
-        }
-        Refused::TimelineUnreadable => (
-            Cause::Unreadable(File::Timeline),
-            Recovery::First(Step::FixTimeline),
-        ),
-        Refused::DependsOn(name) => (
-            Cause::DependsOn(named(&name)),
-            Recovery::First(Step::Remove(named(&name))),
-        ),
-    };
-    Refusal::new(act, cause, recovery)
-}
-
-/// `Add to Timeline` made this event for this entry. Its `Undo add` is the Timeline's own result
-/// for that event (`timeline::Added`), held by its ticket: it shows while that result stands
-/// (`Timeline::added_by`), so it ends at the next act on the event, a change of the event in
-/// the file, or the end of the session, never by time. A press goes the Timeline's way
-/// (`Book::undo`, the Timeline's own press): a refusal stays on the result, and shows here too.
-#[derive(Debug)]
-pub struct Added {
-    pub entry: String,
-    pub event: String,
-    /// The event's title: what its `Undo add` names.
-    pub title: String,
-    /// The Timeline's words while this event is not saved in `Timeline.md`.
-    pub not_saved: Option<String>,
-    /// The Timeline's result for the add.
-    pub ticket: crate::design::ResultOrder,
-    /// Why its last Undo was refused, as the Timeline's result holds it.
-    pub refused: Option<String>,
-}
-
-/// The trackers of the active campaign: the definitions in play, the ledger as read, and the
-/// acts' results. The shell owns one, beside Lookup, and the rail reads its count.
 #[derive(Default)]
 pub struct Trackers {
-    draft_editor: splat_content::recovery::Editor,
+    draft_editor: Editor,
     campaign: Option<Campaign>,
-    /// Where the campaign's manifest is, as the content found it, or why it cannot be read.
     manifest: Option<Result<String, String>>,
-    /// The content the definitions were read from.
     index: Option<Arc<dyn RuleSource>>,
     next_id: Option<fn() -> Uuid>,
+    last_check: Option<Instant>,
+    clock_seen: Option<(u64, bool)>,
+    today: Today,
+    /// The ledger's bytes as read or written last.
+    baseline: Option<Option<Vec<u8>>>,
+    revision: Revised<u64>,
     pub rules: Rules,
     pub ledger: Ledger,
-    /// Why `Trackers.md` cannot be read. Then no value and no notice shows.
+    /// Why `Trackers.md` cannot be read.
     pub unreadable: Option<String>,
-    /// The bytes read or written last; `None` before the first read.
-    baseline: Option<Option<Vec<u8>>>,
-    pub state: State,
-    /// First open notice by the change that raised it, for links on kept result lines.
-    first_due: HashMap<String, NoticeRef>,
-    /// The entries that `Undo` takes back now: worked out when the ledger or the session changes.
-    newest: Arc<[Entry]>,
-    /// Entries written together, before any later actions on their notices.
-    press_len: usize,
-    /// The newest act's label and the result line's words, worked out with `newest`.
-    pub(crate) result: Option<(String, Sentence)>,
-    /// The newest act as a kept result, for the footer's order: recorded when `newest` changes,
-    /// so the store issues its order then and never at a draw.
-    pub(crate) results: crate::design::Results<Played, NewestAct>,
-    /// Each line's typed value, with its own Undo (`SetKept`).
-    pub(crate) set_results: crate::design::Results<SetLine, SetKept>,
-    set_rows: crate::design::results::FooterIndex<(Played, crate::design::memo::Revision)>,
-    last_check: Option<Instant>,
-    /// Why the last act wrote nothing, with the view that asked for that act: only that view
-    /// shows it (`view::reason`). The next act replaces it, a change of `Trackers.md` read from
-    /// disk ends it, and a tile's answer ends when the DM screen's tiles are hidden
-    /// (`Trackers::tiles_hidden`).
-    reason: Option<(view::AskedIn, Unrecorded)>,
-    /// Timeline owns the Undo. Keep its ticket with each ledger entry.
-    pub additions: HashMap<(PathBuf, String), Added>,
-    /// The session being played, for the stamp and for Undo.
     pub played: Option<Uuid>,
-    /// `Add to Timeline` for this entry, with this title: the shell has the Timeline.
-    pub wants_timeline: Option<(String, String, String)>,
-    /// The event of the current Add, when its Show event link was pressed.
+
+    pub state: State,
+    pub due_rows: Vec<DueRow>,
+    pub quick_actions: Arc<[QuickAction]>,
+    pub history: HashMap<String, Vec<history::Row>>,
+    pub problems: Vec<(Option<Uuid>, String)>,
+    ended: HashSet<NoticeRef>,
+
+    pub acts: Acts<Trackers>,
+    /// The results of deletions from a history, by house rule note and entry.
+    pub deleted: Acts<Trackers>,
+    /// The house rule note of the last deletion: a refusal shows there.
+    pub deleted_in: Option<Uuid>,
+    /// The results of the campaigns that were open before.
+    shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
+    pub pressed_in: AskedIn,
+    pub asking: Option<Asking>,
+    focus_asking: bool,
+    unticked: HashSet<Tick>,
+    rolls: HashMap<RollKey, String>,
+
+    pub wants_notice: Option<NoticeRef>,
+    /// The title and the notes of an event to add.
+    pub wants_timeline: Option<(String, String)>,
+    pub wants_undo_add: Option<(String, ResultOrder)>,
     pub wants_event: Option<String>,
-    /// The campaign's day count, as the Timeline held it when its count of changes was
-    /// `clock_seen`. The shell reads it again at each act, so an act uses the day at the click.
-    today: Today,
-    clock_seen: Option<(u64, bool)>,
-    /// `Undo add` of this event.
-    pub wants_undo_add: Option<(String, String)>,
-    pub(crate) view: view::ViewState,
-    /// Counts each `settle`; its revision moves on with it, so the view measures its columns
-    /// and fits its names again only when a value or a definition changed.
-    pub(crate) revision: crate::design::memo::Revised<u64>,
-    /// `Campaign → Rules and runs` in the empty state: the shell shows that page.
     pub wants_rules: bool,
-    /// `Make a house rule note`, from the empty state or from Rules and runs: the shell makes
-    /// it and puts it in play.
     pub wants_house_rule_note: bool,
-    /// Each tracker's history, by key: worked out when the ledger or the definitions change.
-    history: HashMap<String, Vec<history::Row>>,
-    /// The problems list, each with the house rule note it belongs to: worked out with the
-    /// history.
-    problems: Vec<(Option<Uuid>, String)>,
-    /// The last `Remove` in a tracker's history, for its one Undo, by its entries' IDs.
-    removed: crate::design::Results<history::HistoryOwner, history::Removed>,
-    removed_rows: crate::design::results::FooterIndex<(PathBuf, Uuid)>,
-    /// Why the last `Remove` or its Undo wrote nothing, for the reader of that note.
-    history_reason: Option<(Uuid, Unrecorded)>,
 }
 
 impl Trackers {
@@ -652,9 +163,7 @@ impl Trackers {
         }
     }
 
-    /// Follow the campaign, its content and the ledger on disk. Called each frame; it reads the
-    /// manifest only when the content changes, and the ledger at most once a second, and only
-    /// while a note is in play.
+    /// Follow the campaign, its content and the ledger on disk. Called each frame.
     pub fn poll(
         &mut self,
         index: Option<Arc<dyn RuleSource>>,
@@ -663,23 +172,13 @@ impl Trackers {
         timeline: Clock<'_>,
     ) {
         if self.played != played {
+            // An amount typed for one session is never recorded in another.
+            self.asking = None;
             self.played = played;
-            self.settle_result();
         }
         let key = |campaign: &Campaign| (campaign.id, campaign.path.clone());
         if campaign.map(key) != self.campaign.as_ref().map(key) {
-            *self = Self {
-                campaign: campaign.cloned(),
-                played,
-                next_id: self.next_id,
-                // The kept acts are scoped by campaign: another campaign does not see them, and
-                // switching back finds each with its order.
-                results: std::mem::take(&mut self.results),
-                set_results: std::mem::take(&mut self.set_results),
-                removed: std::mem::take(&mut self.removed),
-                additions: std::mem::take(&mut self.additions),
-                ..Self::default()
-            };
+            self.change_campaign(campaign);
         }
         let Some(campaign) = campaign else { return };
         self.follow_clock(timeline);
@@ -695,39 +194,59 @@ impl Trackers {
             self.settle();
             self.last_check = None;
         }
-        if self.rules.in_play()
-            && self
-                .last_check
-                .is_none_or(|at| at.elapsed() >= CHECK_DISK_EVERY)
-        {
+        let checked = |at: Instant| at.elapsed() < CHECK_DISK_EVERY;
+        if self.in_play() && !self.last_check.is_some_and(checked) {
             self.last_check = Some(Instant::now());
             self.read_disk();
         }
     }
 
-    /// Follow the campaign's day count. The Timeline's count of changes says when it can have
-    /// moved, so the day is worked out again only then, never in each frame.
+    fn change_campaign(&mut self, campaign: Option<&Campaign>) {
+        let mut shelved = std::mem::take(&mut self.shelved);
+        if let Some(old) = &self.campaign {
+            let results = (
+                std::mem::take(&mut self.acts),
+                std::mem::take(&mut self.deleted),
+            );
+            shelved.insert(old.path.clone(), results);
+        }
+        let (acts, deleted) = campaign
+            .and_then(|campaign| shelved.remove(&campaign.path))
+            .unwrap_or_default();
+        *self = Self {
+            campaign: campaign.cloned(),
+            played: self.played,
+            next_id: self.next_id,
+            acts,
+            deleted,
+            shelved,
+            ..Self::default()
+        };
+        self.revision.revise(|_| Changed::Yes);
+    }
+
     pub fn follow_clock(&mut self, timeline: Clock<'_>) {
-        let seen = (timeline.changes, timeline.conflict);
-        if self.clock_seen.as_ref() == Some(&seen) {
-            return;
-        }
-        self.clock_seen = Some(seen);
-        let today = today(&timeline);
-        if today != self.today {
-            self.today = today;
-            self.settle();
+        let seen = Some((timeline.changes, timeline.conflict));
+        if self.clock_seen != seen {
+            self.clock_seen = seen;
+            let today = today(&timeline);
+            if today != self.today {
+                self.today = today;
+                self.settle();
+            }
         }
     }
 
-    /// `Trackers.md` of the campaign, while one is open.
     pub fn ledger_path(&self) -> Option<PathBuf> {
-        self.campaign
-            .as_ref()
-            .map(|campaign| ledger::path(&campaign.path))
+        Some(ledger::path(&self.campaign.as_ref()?.path))
     }
 
-    /// Take the file's text when it changed. A file that cannot be read shows nothing old.
+    pub fn read_again(&mut self) {
+        self.baseline = None;
+        self.read_disk();
+    }
+
+    /// Take the ledger's text when it changed. A file that cannot be read shows nothing old.
     pub fn read_disk(&mut self) {
         let Some(path) = self.ledger_path() else {
             return;
@@ -743,29 +262,19 @@ impl Trackers {
         if self.baseline.as_ref() == Some(&bytes) {
             return;
         }
-        // The file changed: the words of the last act that wrote nothing are old.
-        self.reason = None;
-        self.history_reason = None;
-        match ledger::parse_bytes(bytes.as_deref()) {
-            Ok(ledger) => {
-                self.ledger = ledger;
-                self.unreadable = None;
-            }
-            Err(error) => {
-                self.ledger = Ledger::default();
-                self.unreadable = Some(error);
-            }
-        }
+        (self.ledger, self.unreadable) = match ledger::parse_bytes(bytes.as_deref()) {
+            Ok(ledger) => (ledger, None),
+            Err(error) => (Ledger::default(), Some(error)),
+        };
         self.baseline = Some(bytes);
         self.settle();
     }
 
-    /// Is a house rule note in play? With none, nothing about trackers shows anywhere.
     pub fn in_play(&self) -> bool {
         self.rules.in_play()
     }
 
-    /// A rule, ledger change or schedule left out of the count can hide notices.
+    /// Something left out of the count can hide notices.
     pub fn due_incomplete(&self) -> bool {
         !self.rules.problems.is_empty()
             || !self.state.missing_lines.is_empty()
@@ -773,238 +282,60 @@ impl Trackers {
             || !self.state.too_many_days.is_empty()
     }
 
-    /// The open notices, or none while the ledger or the definitions cannot be read.
     pub fn due(&self) -> usize {
-        if self.in_play() && self.unreadable.is_none() && self.rules.unreadable.is_none() {
-            self.state.due.len()
-        } else {
-            0
+        self.due_rows.len()
+    }
+
+    /// Moves on at each change of what the views show.
+    pub fn revision(&self) -> Revision {
+        self.revision.revision()
+    }
+
+    pub fn next_day(&self, day: &Dated) -> Option<u64> {
+        match self.today {
+            Today::Day(today) if !self.state.too_many_days.contains(&day.key) => {
+                day.def.as_ref().ok()?.next_day(today)
+            }
+            _ => None,
         }
     }
 
-    pub fn campaign_root(&self) -> Option<PathBuf> {
-        Some(self.campaign.as_ref()?.path.clone())
+    pub fn fault(&self) -> Option<String> {
+        match (&self.unreadable, &self.rules.unreadable) {
+            (Some(error), _) => Some(format!(
+                "{} cannot be read: {error} The history in the file is safe. Splat writes nothing to it until it can be read.",
+                ledger::FILE
+            )),
+            (None, Some(error)) => Some(format!(
+                "{error} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
+            )),
+            (None, None) => None,
+        }
     }
 
-    pub fn addition_key(&self, entry: &str) -> Option<(PathBuf, String)> {
-        Some((self.campaign_root()?, entry.to_owned()))
-    }
-
-    pub fn added(&self) -> Option<&Added> {
-        self.added_for(&self.newest.first()?.id)
-    }
-
-    pub fn added_for(&self, entry: &str) -> Option<&Added> {
-        self.additions.get(&self.addition_key(entry)?)
-    }
-
-    /// The newest act of the session being played, with the entries one Undo takes back.
-    pub fn newest(&self) -> &[Entry] {
-        &self.newest
-    }
-
-    pub(crate) fn last_press_entries(&self) -> &[Entry] {
-        &self.newest[..self.press_len]
-    }
-
-    /// A new settle: the count, and so its revision, moves on.
-    pub(crate) fn count_settle(&mut self) {
+    fn settle(&mut self) {
         self.revision.revise(|settles| {
             *settles += 1;
-            crate::design::memo::Changed::Yes
+            Changed::Yes
         });
-    }
-
-    /// Work the values, the notices, the histories and the newest act out of the ledger again.
-    fn settle(&mut self) {
         self.state = replay(&self.rules, &self.ledger, &self.today);
-        self.view.follow_resolutions(&self.ledger);
-        self.first_due.clear();
-        for notice in &self.state.due {
-            self.view.reopen(&self.rules, notice);
-            if let NoticeRef::Value { change, .. } = &notice.id {
-                self.first_due
-                    .entry(change.clone())
-                    .or_insert_with(|| notice.id.clone());
-            }
-        }
+        self.ended = self
+            .ledger
+            .changes
+            .iter()
+            .filter_map(|entry| entry.ended().cloned())
+            .collect();
         self.history = history::rows(&self.rules, &self.ledger, &self.state);
         self.problems = history::problems(&self.rules, &self.state);
-        self.settle_result();
-    }
-
-    /// The newest act of the session being played, and the result line's words for it.
-    fn settle_result(&mut self) {
-        // The newest act's owner changes with it, also on a switch of the session played: a view
-        // that keeps what it worked out by the revision works it out again.
-        self.count_settle();
-        self.newest = undo_target(&self.ledger, self.played).into();
-        self.view.review = None;
-        self.press_len = self
-            .newest
-            .iter()
-            .take_while(|entry| entry.same_press(&self.newest[0]))
-            .count();
-        self.result = (!self.newest.is_empty()).then(|| {
-            let press = self.last_press_entries();
-            (
-                label(&self.rules, &self.ledger, press),
-                result_words(&self.rules, &self.ledger, &self.state, press),
-            )
-        });
-        self.end_moved_sets();
-        let Some(owner) = self.played_owner() else {
-            return;
-        };
-        // Only a new act records, which issues its order. Selecting a session or a campaign again
-        // finds its act kept, with the order it had.
-        if self.result.is_none() {
-            // Only a ledger as read can say the session has no act left; before the first read
-            // (a campaign switched back) the kept act stays.
-            if self.baseline.is_some() {
-                self.results.owner_changed(&owner);
-            }
-        } else if self
-            .results
-            .get(&owner)
-            .is_none_or(|shown| shown.value().1 != self.newest)
-        {
-            self.results.record(NewestAct(owner, self.newest.clone()));
+        let readable = self.unreadable.is_none() && self.rules.unreadable.is_none();
+        self.due_rows = Vec::new();
+        self.quick_actions = Arc::default();
+        if self.in_play() && readable {
+            self.due_rows = view::due_rows(&self.rules, &self.state);
+            self.quick_actions = view::quick_actions(&self.rules);
         }
     }
 
-    /// A typed value's result ends when the ledger as read no longer holds it as written, or
-    /// holds a later entry on its line. Before the first read nothing ends.
-    fn end_moved_sets(&mut self) {
-        let (Some(campaign), Some(_), None) = (&self.campaign, &self.baseline, &self.unreadable)
-        else {
-            return;
-        };
-        if !self.set_results.is_empty() {
-            let latest = latest(&self.ledger);
-            self.set_results.end_unreachable(|SetKept(line, entries)| {
-                line.root != campaign.path || set_holds(&latest, line, entries)
-            });
-        }
-    }
-
-    /// The typed value just written on `tracker`'s `instance`: the newest act, kept as that
-    /// line's own result.
-    fn record_set(&mut self, tracker: &str, instance: Option<&str>) {
-        let Some(campaign) = &self.campaign else {
-            return;
-        };
-        let line = SetLine {
-            root: campaign.path.clone(),
-            session: self.played,
-            tracker: tracker.to_owned(),
-            instance: instance.map(str::to_owned),
-        };
-        self.set_results.record(SetKept(line, self.newest.clone()));
-    }
-
-    /// `Undo` of a line's typed value: only while the ledger holds that value as written and
-    /// nothing later on its line; else it writes nothing and says why.
-    fn undo_set(&mut self, SetKept(line, expected): SetKept, from: &view::Asker) {
-        // A different set on the same line may have replaced the one pressed before dispatch.
-        if self
-            .set_results
-            .get(&line)
-            .is_none_or(|shown| shown.value().1 != expected)
-        {
-            return;
-        }
-        let today = self.today.clone();
-        let failed = crate::design::results::FailedAct::NotUndone {
-            act: named(&label(&self.rules, &self.ledger, &expected)),
-        };
-        self.commit_played(from, failed, |rules, ledger, _| {
-            if !set_holds(&latest(ledger), &line, &expected) {
-                return Err(Refused::LedgerChanged);
-            }
-            let op = Op::Remove(expected.to_vec());
-            if let Some(name) = orphaned(rules, &today, ledger, &ledger.apply(&op)?) {
-                return Err(Refused::DependsOn(name));
-            }
-            Ok(op)
-        });
-    }
-
-    /// The campaign and the session being played: the owner of the newest act's result.
-    pub(crate) fn played_owner(&self) -> Option<Played> {
-        self.campaign.as_ref().map(|campaign| Played {
-            root: campaign.path.clone(),
-            session: self.played,
-        })
-    }
-
-    /// The press `from` made for its owner ([`view::Asker`]): the session it records under, while
-    /// its campaign and session are the ones played now; else why it records nothing. The one
-    /// reader of a write's session: no write reads the session played by itself.
-    fn session_of(
-        &self,
-        from: &view::Asker,
-        failed: &crate::design::results::FailedAct,
-    ) -> Result<Option<Uuid>, Unrecorded> {
-        match (&from.owner, self.played_owner()) {
-            (Some(owner), Some(now)) if *owner == now => Ok(owner.session),
-            // No campaign: the write finds no file, and says nothing (`commit`).
-            (None, None) => Ok(None),
-            _ => Err(Unrecorded::Refused(crate::design::results::Refusal::new(
-                failed.clone(),
-                crate::design::results::Cause::SessionChanged,
-                crate::design::results::Recovery::PressAgain,
-            ))),
-        }
-    }
-
-    /// An act built from the values and notices of the file on disk, pressed by `from` (its view
-    /// and its owner). Why it wrote nothing shows on that view's result line, and on no other.
-    fn act(&mut self, act: Act<'_>, from: &view::Asker) {
-        let today = self.today.clone();
-        let next_id = self.next_id.unwrap_or(Uuid::new_v4);
-        // What the act was, for its refusal: the action, the table, or the notice pressed.
-        let failed = match &act {
-            Act::Press { action, .. } => crate::design::results::FailedAct::NotRecorded {
-                act: named(action.label),
-            },
-            Act::Roll { table, .. } => crate::design::results::FailedAct::NotRolled {
-                table: named(self.rules.table_name(table)),
-            },
-            Act::Done { drawn, .. } | Act::Dismiss { drawn } | Act::DismissAll { drawn } => {
-                crate::design::results::FailedAct::NotRecorded {
-                    act: named(&drawn.name(&self.rules)),
-                }
-            }
-            Act::Set { key, instance, .. } => crate::design::results::FailedAct::NotRecorded {
-                // The act's label once recorded (`label`): `<tracker> change`.
-                act: named(&format!(
-                    "{} change",
-                    place_name(&self.rules, key, *instance)
-                )),
-            },
-        };
-        self.commit_played(from, failed, |rules, ledger, session| {
-            act.build(rules, ledger, &today, session, next_id)
-        });
-    }
-
-    fn commit_played(
-        &mut self,
-        from: &view::Asker,
-        failed: crate::design::results::FailedAct,
-        build: impl FnOnce(&Rules, &Ledger, Option<Uuid>) -> Result<Op, Refused>,
-    ) {
-        let result = match self.session_of(from, &failed) {
-            Ok(session) => self.commit(failed, |rules, ledger| build(rules, ledger, session)),
-            Err(reason) => Err(Some(reason)),
-        };
-        if let Err(Some(reason)) = result {
-            self.reason = Some((from.from.clone(), reason));
-        }
-    }
-
-    /// The definitions in play as the files hold them now.
     fn rules_now(&self) -> Rules {
         match (&self.campaign, &self.manifest, &self.index) {
             (Some(campaign), Some(Ok(manifest)), Some(index)) => {
@@ -1018,178 +349,303 @@ impl Trackers {
         }
     }
 
-    /// Every act passes here. It reads the definitions in play and the ledger as the files hold
-    /// them now. When a definition changed since the view drew it, or cannot be read, the act
-    /// writes nothing and says why, and the view draws what the files hold. `Err(None)`: the
-    /// ledger cannot be read, which the view and the reader say in place of the history.
+    /// Every write passes here. It reads the definitions and the ledger as the files hold them
+    /// now, and writes nothing when a definition changed since the views drew it.
     fn commit(
         &mut self,
-        failed: crate::design::results::FailedAct,
-        build: impl FnOnce(&Rules, &Ledger) -> Result<Op, Refused>,
-    ) -> Result<(), Option<Unrecorded>> {
-        let Some(campaign) = self.campaign.clone() else {
-            return Err(None);
-        };
+        build: impl FnOnce(&Rules, &Ledger, &Today) -> Result<Op, Refused>,
+    ) -> Result<Op, String> {
+        let path = self.ledger_path().ok_or("No campaign is open.")?;
         let rules = self.rules_now();
         let changed = !rules.same_definitions(&self.rules);
-        let result = ledger::commit(&ledger::path(&campaign.path), |ledger| {
+        let today = &self.today;
+        let result = ledger::commit(&path, |ledger| {
             if rules.unreadable.is_some() {
-                return Err(Refused::RulesUnreadable(
-                    rules.unreadable_file.unwrap_or(RulesFile::HouseRuleNote),
-                ));
+                let file = rules.unreadable_file.unwrap_or(RulesFile::HouseRuleNote);
+                return Err(Refused::RulesUnreadable(file));
             }
             if changed {
                 return Err(Refused::RulesChanged);
             }
-            build(&rules, ledger)
+            build(&rules, ledger, today)
         });
-        let done = self.finish(failed, result);
-        if changed {
-            self.rules = rules;
-            self.settle();
-        }
-        done
-    }
-
-    fn finish(
-        &mut self,
-        failed: crate::design::results::FailedAct,
-        result: Result<(Vec<u8>, Ledger, Op), Fault>,
-    ) -> Result<(), Option<Unrecorded>> {
-        match result {
+        let why = match result {
             Ok((bytes, ledger, op)) => {
-                self.view.recorded(&op);
                 self.baseline = Some(Some(bytes));
                 self.ledger = ledger;
                 self.unreadable = None;
                 self.settle();
-                // The newest act's words replace why an older one wrote nothing.
-                self.reason = None;
-                self.history_reason = None;
-                Ok(())
+                return Ok(op);
             }
-            Err(Fault::NotRead(error)) => {
-                self.unreadable = Some(error);
-                self.baseline = None;
-                Err(None)
-            }
-            Err(Fault::Refused(cause)) => {
-                // The view draws again from the file, and says why nothing was recorded.
-                self.read_disk();
-                Err(Some(Unrecorded::Refused(refusal(failed, cause))))
-            }
-            // Nothing waits: the value, the Due rows and the result line show what the file
-            // holds now, also an edit made in Obsidian a moment before.
-            Err(Fault::NotSaved(error)) => {
-                self.read_disk();
-                Err(Some(Unrecorded::NotSaved(error)))
-            }
-        }
-    }
-
-    /// A quick action, on the line of `instance`, named by its label alone: the tests' press. An
-    /// amount is typed on Trackers, so a failed act opens Trackers' field again with it.
-    #[cfg(feature = "test-support")]
-    pub fn press(&mut self, key: &str, instance: Option<&str>, label: &str, asked: Option<i64>) {
-        let from = self.asker(view::AskedIn::Trackers);
-        self.press_at(key, instance, label.into(), asked, &from);
-        if let Some(amount) = asked
-            && self.reason.is_some()
-            && let Some(quick) = self
-                .rules
-                .def(key)
-                .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
-        {
-            let action = ActionRef::of(key, instance, quick);
-            self.view
-                .ask_again(view::Asked::Amount(action), amount, from);
-        }
-    }
-
-    /// A quick action, named by its label and, from a reference, what it does, asked for in
-    /// view `from`. A view's press comes here through `view::Act::Press`, which opens its amount
-    /// field again when the act recorded nothing.
-    pub fn press_at(
-        &mut self,
-        key: &str,
-        instance: Option<&str>,
-        action: QuickRef<'_>,
-        asked: Option<i64>,
-        from: &view::Asker,
-    ) {
-        self.act(
-            Act::Press {
-                key,
-                instance,
-                action,
-                asked,
-            },
-            from,
-        );
-    }
-
-    /// The DM typed the value of a tracker's line: one `set` entry, with the Undo of any act.
-    pub fn set_value(&mut self, key: &str, instance: Option<&str>, value: i64, from: &view::Asker) {
-        self.act(
-            Act::Set {
-                key,
-                instance,
-                value,
-            },
-            from,
-        );
-    }
-
-    /// A notice's `Roll <table>`: for the next name when the table names its rolls.
-    pub fn roll_notice(&mut self, drawn: &Notice, table: &str, from: &view::Asker) {
-        self.act(
-            Act::Roll {
-                drawn,
-                table,
-                typed: None,
-            },
-            from,
-        );
-    }
-
-    /// `Done`: the ticked proposed changes and the notice's end, as one act.
-    pub fn done(&mut self, drawn: &Notice, ticked: &[bool], from: &view::Asker) {
-        self.act(Act::Done { drawn, ticked }, from);
-    }
-
-    /// `Dismiss`: the notice ends, and nothing is applied.
-    pub fn dismiss(&mut self, drawn: &Notice, from: &view::Asker) {
-        self.act(Act::Dismiss { drawn }, from);
-    }
-
-    /// `Dismiss all` on a day mark's row: each of its open days ends, as one act, and nothing is
-    /// applied. The days must be the ones the row showed.
-    pub fn dismiss_all(&mut self, drawn: &Notice, from: &view::Asker) {
-        self.act(Act::DismissAll { drawn }, from);
-    }
-
-    /// `Undo: <label>`: these entries, exactly as the line named them, leave the ledger. When a
-    /// later entry about a notice would then count for nothing, it writes nothing and names it.
-    pub fn undo(&mut self, expected: &[Entry], from: &view::Asker) {
-        let today = self.today.clone();
-        let failed = crate::design::results::FailedAct::NotUndone {
-            act: named(&label(&self.rules, &self.ledger, expected)),
+            Err(Fault::NotRead(error)) => format!("{} cannot be read: {error}", ledger::FILE),
+            Err(Fault::Refused(cause)) => view::refusal(cause),
+            Err(Fault::NotSaved(error)) => format!("{} was not saved: {error}", ledger::FILE),
         };
-        self.commit_played(from, failed, |rules, ledger, session| {
-            undo_op(rules, &today, ledger, session, expected)
+        if changed {
+            self.rules = rules;
+            self.baseline = None;
+        }
+        self.read_disk();
+        Err(why)
+    }
+
+    /// One act on `object`, called `name` when it is refused. Its result keeps the Undo.
+    fn act(&mut self, from: &AskedIn, object: String, name: &str, act: Act<'_>) -> bool {
+        self.pressed_in = from.clone();
+        let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
+        let entries = match self
+            .commit(|rules, ledger, today| act.build(rules, ledger, today, session, next_id))
+        {
+            Ok(Op::Append(entries)) => entries,
+            Ok(_) => return true,
+            Err(why) => {
+                let words = format!("Nothing was recorded for {name}. {why}");
+                self.acts.refuse(words);
+                return false;
+            }
+        };
+        let label = label(&self.rules, &self.ledger, &entries);
+        let words = view::result_words(&self.rules, &self.ledger, &self.state, &entries);
+        let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
+        let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
+        let raised = self.state.due.iter().find(|notice| {
+            let change = notice.id.change();
+            entries.iter().any(|entry| change == Some(&entry.id))
+        });
+        let raised = raised.map(|notice| notice.id.clone());
+        let undo = format!("Undo: {label}");
+        self.acts.done(object, &words, undo, move |trackers| {
+            trackers
+                .commit(|rules, ledger, today| removal(rules, today, ledger, &entries))
+                .map(|_| ())
+        });
+        if let Some(notice) = raised {
+            self.acts.offer("Show notice", move |trackers| {
+                trackers.wants_notice = Some(notice.clone());
+            });
+        }
+        self.acts.offer("Add to Timeline", move |trackers| {
+            trackers.wants_timeline = Some((title.clone(), words.clone()));
+        });
+        true
+    }
+
+    pub fn added_to_timeline(&mut self, event: String, title: &str, ticket: ResultOrder) {
+        let (shown, undone) = (event.clone(), event.clone());
+        self.acts.done(
+            event,
+            format!("Added “{title}” to the Timeline."),
+            format!("Undo add {title}"),
+            move |trackers| {
+                trackers.wants_undo_add = Some((undone.clone(), ticket));
+                Ok(())
+            },
+        );
+        self.acts.offer("Show event", move |trackers| {
+            trackers.wants_event = Some(shown.clone());
         });
     }
 
-    /// What a press in view `from` carries now, at the DM's event: the view, and the campaign
-    /// and session played ([`view::Asker`]).
-    pub fn asker(&self, from: view::AskedIn) -> view::Asker {
-        view::Asker {
-            from,
-            owner: self.played_owner(),
+    fn press(&mut self, action: &ActionRef, asked: Option<i64>, from: &AskedIn) -> bool {
+        let object = view::line_object(&action.tracker, action.line.as_deref());
+        let act = Act::Press {
+            key: &action.tracker,
+            instance: action.line.as_deref(),
+            action: action.quick(),
+            asked,
+        };
+        self.act(from, object, &action.label, act)
+    }
+
+    /// An action that asks for an amount opens its field in view `from`. Any other is done now.
+    pub fn press_quick(&mut self, action: &ActionRef, from: &AskedIn) {
+        let def = self.rules.def(&action.tracker);
+        let quick = def.and_then(|def| find_quick(def, action.quick()).ok());
+        if quick.is_some_and(Quick::asks) {
+            self.ask(Asked::Amount(action.clone()), String::new(), from);
+        } else {
+            self.press(action, None, from);
         }
+    }
+
+    pub fn ask_value(&mut self, line: TrackerLine, shown: i64, from: &AskedIn) {
+        self.ask(Asked::Value(line), shown.to_string(), from);
+    }
+
+    fn ask(&mut self, asked: Asked, typed: String, from: &AskedIn) {
+        self.focus_asking = true;
+        self.asking = Some(Asking {
+            asked,
+            original: typed.clone(),
+            typed,
+            invalid: false,
+            from: from.clone(),
+        });
+    }
+
+    pub fn asking(&self, from: &AskedIn) -> Option<&Asking> {
+        self.asking.as_ref().filter(|asking| asking.from == *from)
+    }
+
+    /// Whether the field in view `from` takes the keyboard in this frame.
+    pub fn take_focus_asking(&mut self, from: &AskedIn) -> bool {
+        self.asking(from).is_some() && std::mem::take(&mut self.focus_asking)
+    }
+
+    pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
+        if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
+            words.clone_into(&mut asking.typed);
+            asking.invalid = false;
+        }
+    }
+
+    /// Leaving the field closes it only while nothing was typed.
+    pub fn blur_asking(&mut self, from: &AskedIn) {
+        if self
+            .asking(from)
+            .is_some_and(|asking| !asking.invalid && asking.typed == asking.original)
+        {
+            self.asking = None;
+        }
+    }
+
+    /// Enter applies the number, and keeps the field when nothing was recorded. Escape closes it.
+    pub fn end_asking(&mut self, from: &AskedIn, enter: bool) {
+        let Some(mut asking) = self.asking.take_if(|asking| asking.from == *from) else {
+            return;
+        };
+        if !enter {
+            return;
+        }
+        let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
+        let done = match (&asking.asked, amount) {
+            (_, None) => false,
+            (Asked::Amount(action), amount) => self.press(action, amount, from),
+            (Asked::Value(line), Some(value)) => {
+                let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
+                let name = place_name(&self.rules, key, instance);
+                let act = Act::Set {
+                    key,
+                    instance,
+                    value,
+                };
+                self.act(from, view::line_object(key, instance), &name, act)
+            }
+        };
+        if !done {
+            asking.invalid = amount.is_none();
+            self.focus_asking = true;
+            self.asking = Some(asking);
+        }
+    }
+
+    /// These tiles left the screen: a field open in one of them ends.
+    pub fn tiles_hidden(&mut self, left: &dyn Fn(&str, &str) -> bool) {
+        self.asking.take_if(
+            |asking| matches!(&asking.from, AskedIn::Tile { grid, tile } if left(grid, tile)),
+        );
+    }
+
+    fn act_on(&mut self, drawn: &Notice, from: &AskedIn, act: Act<'_>) -> bool {
+        let name = drawn.name(&self.rules);
+        self.act(from, view::notice_id(&drawn.id), &name, act)
+    }
+
+    pub fn press_done(&mut self, drawn: &Notice, ticks: &[Tick], from: &AskedIn) {
+        let ticked: Vec<bool> = ticks.iter().map(|tick| self.ticked(tick)).collect();
+        let ticked = &ticked;
+        self.act_on(drawn, from, Act::Done { drawn, ticked });
+    }
+
+    pub fn press_dismiss(&mut self, drawn: &Notice, from: &AskedIn) {
+        self.act_on(drawn, from, Act::Dismiss { drawn });
+    }
+
+    /// End all open days of a day mark.
+    pub fn dismiss_all(&mut self, drawn: &Notice, from: &AskedIn) {
+        self.act_on(drawn, from, Act::DismissAll { drawn });
+    }
+
+    /// Roll a notice's table, or take the typed die. A wrong typed die rolls nothing.
+    pub fn roll(&mut self, drawn: &Notice, roll: &DueRoll, automatic: bool, from: &AskedIn) {
+        let words = self.typed_roll(&roll.key).trim().to_owned();
+        let typed = roll.number(&words);
+        if typed.is_none() && (!automatic || !words.is_empty()) {
+            return;
+        }
+        let (_, table, count) = &roll.key;
+        let object = format!("{} {table} {count}", view::notice_id(&drawn.id));
+        let name = roll.label.clone();
+        if self.act(
+            from,
+            object,
+            &name,
+            Act::Roll {
+                drawn,
+                table,
+                typed,
+            },
+        ) {
+            self.rolls.remove(&roll.key);
+        }
+    }
+
+    pub fn typed_roll(&self, key: &RollKey) -> &str {
+        self.rolls.get(key).map_or("", String::as_str)
+    }
+
+    pub fn type_roll(&mut self, key: &RollKey, words: &str) {
+        self.rolls.insert(key.clone(), words.to_owned());
+    }
+
+    /// A proposed change is ticked until the DM unticks it.
+    pub fn ticked(&self, tick: &Tick) -> bool {
+        !self.unticked.contains(tick)
+    }
+
+    pub fn set_ticked(&mut self, tick: &Tick, on: bool) {
+        if on {
+            self.unticked.remove(tick);
+        } else {
+            self.unticked.insert(tick.clone());
+        }
+    }
+
+    /// The unticked changes of the open notices survive a close.
+    pub fn recover(&mut self, drafts: &mut Drafts) {
+        if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {
+            return;
+        }
+        let (draft, saved) =
+            drafts.claim::<HashSet<Tick>>(&self.draft_editor, Kind::TRACKER_CHOICES);
+        self.unticked.extend(saved.into_iter().flatten());
+        let open = |(notice, _): &&Tick| !self.ended.contains(notice);
+        let open: HashSet<&Tick> = self.unticked.iter().filter(open).collect();
+        draft.changes(drafts, !open.is_empty(), || open);
     }
 }
 
-#[cfg(feature = "test-support")]
-#[path = "trackers/test_support.rs"]
-mod test_support;
+/// Take `entries` out of the ledger, only while it holds them as written, with nothing later that
+/// needs them.
+fn removal(
+    rules: &Rules,
+    today: &Today,
+    ledger: &Ledger,
+    entries: &[Entry],
+) -> Result<Op, Refused> {
+    let held = with_dependents(ledger, &entries[0]);
+    if held != entries {
+        let later = held.iter().find(|entry| !entries.contains(entry));
+        return Err(match later {
+            Some(later) if entries.iter().all(|entry| held.contains(entry)) => {
+                Refused::DependsOn(label(rules, ledger, std::slice::from_ref(later)))
+            }
+            _ => Refused::LedgerChanged,
+        });
+    }
+    let op = Op::Remove(held);
+    match orphaned(rules, today, ledger, &ledger.apply(&op)?) {
+        Some(name) => Err(Refused::DependsOn(name)),
+        None => Ok(op),
+    }
+}

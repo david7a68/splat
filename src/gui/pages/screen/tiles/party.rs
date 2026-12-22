@@ -333,8 +333,12 @@ pub(super) fn press(
     press: crate::design::outcome::Press<tile::TileAct>,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let tile::TileAct::Rest(pressed) = press.id {
-        crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
+    match press.id {
+        #[cfg(test)]
+        tile::TileAct::Undo => {}
+        tile::TileAct::Rest(pressed) => {
+            crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
+        }
     }
 }
 

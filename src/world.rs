@@ -4457,8 +4457,6 @@ pub enum FooterAct {
     Undo,
     /// The page result's Undo: the World page's store.
     Page,
-    /// `Undo remove` of a row of a tracker's history: the trackers own it.
-    Trackers,
     /// `Copy text` of a Log line whose entry is gone, by its notice.
     GoneCopy(u64),
     /// The close icon of that notice: its typed words go, with an Undo (ruling R3).
@@ -4478,18 +4476,6 @@ pub enum FooterAct {
     UndoThread,
     /// `Edit in Obsidian` of the file the error names.
     OpenEditor(std::path::PathBuf),
-}
-
-/// Trackers can draw in Lookup and in a note's reader without giving those screens its state.
-pub trait TrackerUi {
-    fn history_footer<'f>(
-        &self,
-        note: Uuid,
-        frame: &'f design::outcome::PaneFrame,
-        messages: &mut design::outcome::Messages<'f, FooterAct>,
-    );
-    /// The last Remove's Undo, by the press's ticket (M-S0.4).
-    fn undo_remove(&mut self, ticket: Option<design::results::Ticket>);
 }
 
 /// Whose a World note's kept result is: the campaign whose folder holds the note, and the

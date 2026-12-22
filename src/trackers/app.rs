@@ -4,10 +4,6 @@ use uuid::Uuid;
 
 pub use splat_trackers::trackers::*;
 
-#[path = "reader.rs"]
-mod reader;
-pub(super) use reader::Reader;
-
 pub fn clock(book: &Book) -> Clock<'_> {
     Clock {
         changes: book.changes(),

@@ -1,5 +1,3 @@
-//! SQLite FTS5 for cached entry text. Transient lists and cached entries
-//! share the spelling dictionary, including adjacent transpositions.
 use crate::matching::{Rank, Typed, words};
 use fst::{IntoStreamer, Set, SetBuilder, Streamer};
 use levenshtein_automata::LevenshteinAutomatonBuilder as Builder;
@@ -77,8 +75,6 @@ pub fn remove(db: &Connection, id: i64) -> Result<()> {
 
 type Dictionary = Arc<Set<Vec<u8>>>;
 
-/// The vocabulary at open, plus at most one smaller dictionary per power of
-/// two added words. A single edit never needs to reread the original index.
 #[derive(Clone, Default)]
 pub struct Vocabulary {
     sets: Vec<Dictionary>,

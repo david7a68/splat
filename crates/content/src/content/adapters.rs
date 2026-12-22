@@ -1,6 +1,3 @@
-//! The rule contracts the engine implements. Only Rust code can add to this list, so content can
-//! never claim support for itself. A contract's generated `engine_gaps` name what it requires. An
-//! open gap is a required contract that is not on this list.
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -34,11 +31,6 @@ pub const SUBCLASSES: [&str; 12] = [
     "wizard_wizard_subclass_evoker",
 ];
 
-/// Every contract `crate::character::build` handles in full. A contract that needs anything more
-/// stays open, even when the build reads part of it:
-/// - Class notes also specify inventory changes and tool choices.
-/// - Ability Score Improvement and Epic Boon also specify feat grants and their effects.
-/// - Wizard Subclass also specifies copying spells into a spellbook.
 pub fn implemented() -> &'static BTreeSet<String> {
     static IMPLEMENTED: OnceLock<BTreeSet<String>> = OnceLock::new();
     IMPLEMENTED.get_or_init(|| {

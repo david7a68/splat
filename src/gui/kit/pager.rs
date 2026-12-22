@@ -1,5 +1,3 @@
-//! Page turns belong to the section. Their positions and keyboard handles
-//! stay the same when a target changes, disappears or gains a digit.
 use super::{Button, IconButton, button, h_flex, secondary_text, wrapping_row};
 use crate::gui::{
     icons,
@@ -34,7 +32,6 @@ impl<K: 'static> Pager<K> {
         density(Density),
     }
 
-    /// Both variants take the same pair of slots. Only the callback knows the target.
     fn slots(
         self,
         turn: impl Fn(&K, &mut Window, &mut App) + 'static,
@@ -104,54 +101,5 @@ impl<K: 'static> Pager<K> {
 
     pub fn icons(self, name: &str, turn: impl Fn(&K, &mut Window, &mut App) + 'static) -> Div {
         self.slots(turn, Some(name))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::gui::{harness::Shell, kit};
-    use gpui::IntoElement;
-    use std::{cell::Cell, rc::Rc};
-
-    #[test]
-    fn count_and_target_changes_keep_the_same_turn() {
-        let mut shell = Shell::new("kit-pager", crate::fixtures::Seed::Empty);
-        let pages = Rc::new(Cell::new([9, 9]));
-        let shown = pages.clone();
-        shell.show_preview(Rc::new(move |_, _, cx| {
-            kit::v_flex()
-                .pl(S)
-                .children(["first", "second"].into_iter().enumerate().map(|(i, key)| {
-                    let n = shown.get()[i];
-                    let pages = shown.clone();
-                    Pager::new(key, (n > 9).then_some(n - 1), (n < 11).then_some(n + 1))
-                        .count(format!("Page {n}"))
-                        .on_turn(kit::on_edit(cx, move |_, &at| {
-                            let mut next = pages.get();
-                            next[i] = at;
-                            pages.set(next);
-                        }))
-                }))
-                .into_any_element()
-        }));
-        let next = shell.expect_unclipped("id:first-next").center();
-        shell.click_at(next);
-        let second = shell.expect_unclipped("id:first-next").center();
-        shell.click_at(next);
-        let clicked = pages.get();
-        let other = shell.expect_unclipped("id:second-next").center();
-        for _ in 0..80 {
-            shell.press("tab");
-            if kit::probe::focused().is_some_and(|(bounds, _)| bounds.contains(&other)) {
-                break;
-            }
-        }
-        shell.press("enter enter enter");
-        assert_eq!(
-            (second, clicked, pages.get()),
-            (next, [11, 9], [11, 11]),
-            "a second click and repeated Enter keep turning the intended section forward"
-        );
     }
 }

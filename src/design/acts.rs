@@ -3,6 +3,9 @@ use super::ResultOrder;
 use std::rc::Rc;
 
 type UndoFn<W> = Rc<dyn Fn(&mut W) -> Result<(), String>>;
+type OfferFn<W> = Rc<dyn Fn(&mut W)>;
+/// The one line for an act that did nothing.
+const REFUSED: &str = "\0refused";
 
 /// The last act on one object.
 pub struct Act<W> {
@@ -14,6 +17,8 @@ pub struct Act<W> {
     pub undo: Option<String>,
     /// Why the last press of Undo did nothing.
     pub refused: Option<String>,
+    /// More buttons beside Undo, by label.
+    pub offers: Vec<(String, OfferFn<W>)>,
     run: Option<UndoFn<W>>,
 }
 
@@ -49,6 +54,7 @@ impl<W> Acts<W> {
         );
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this store issues the order")]
     fn push(
         &mut self,
         object: String,
@@ -57,20 +63,39 @@ impl<W> Acts<W> {
         run: Option<UndoFn<W>>,
     ) {
         self.changed(&object);
+        self.changed(REFUSED);
         self.0.push(Act {
             id: ResultOrder::issue(),
             object,
             words,
             undo,
             refused: None,
+            offers: Vec::new(),
             run,
         });
+    }
+
+    /// An act that did nothing, and why. It ends at the next act, and leaves every result and
+    /// its Undo as they are.
+    pub fn refuse(&mut self, why: impl Into<String>) {
+        self.say(REFUSED, why);
+    }
+
+    /// One more button on the newest result.
+    pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
+        if let Some(act) = self.0.last_mut() {
+            act.offers.push((label.into(), Rc::new(run)));
+        }
     }
 
     /// The object changed by other means: its result ends.
     pub fn changed(&mut self, object: impl ToString) {
         let object = object.to_string();
         self.0.retain(|act| act.object != object);
+    }
+
+    pub fn is_refusal(act: &Act<W>) -> bool {
+        act.object == REFUSED
     }
 
     pub fn dismiss(&mut self, id: ResultOrder) {
@@ -156,9 +181,14 @@ mod tests {
             Some("Ash is back already.")
         );
         world.names.clear();
+        world.acts.refuse("Bell needs a name.");
+        assert!(Acts::is_refusal(world.acts.newest_first().next().unwrap()));
+        assert!(world.acts.of("Bell").unwrap().undo.is_some());
         undo(&mut world, |world| &mut world.acts, ash);
         assert_eq!(world.names, ["Ash"]);
         assert!(world.acts.of("Ash").is_none() && world.acts.of("Bell").is_some());
+        world.acts.say("Bell", "Bell rang.");
+        assert_eq!(world.acts.newest_first().count(), 1);
         world.acts.changed("Bell");
         assert!(world.acts.is_empty());
     }

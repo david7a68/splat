@@ -5,14 +5,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The coarsest file time a folder may keep (some file systems keep two seconds). A file read
-/// less than this after its last change is read again at the next scan, so a change in the
-/// same tick as that read, with the same length, is never kept as the older read.
+/// The coarsest file time of a file system. A file read less than this after its last change is
+/// read again at the next scan.
 const TICK: Duration = Duration::from_secs(2);
 
-/// What a stat of a file says. Its length, its modification time, and (where the system keeps
-/// it) the time its inode changed, which a sync tool that sets the modification time back
-/// cannot set: a write changes it.
+/// What a stat of a file says. A sync tool can set the modification time back, but not the time
+/// its inode changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     len: u64,
@@ -39,8 +37,7 @@ impl Stamp {
         }
     }
 
-    /// Whether a read at `now` is past the file's last change by a tick: the stamp then names
-    /// those bytes.
+    /// Whether the stamp names the bytes that a read at `now` found.
     pub fn settled(&self, now: SystemTime) -> bool {
         [self.modified, self.changed]
             .into_iter()

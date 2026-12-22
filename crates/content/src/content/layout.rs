@@ -1,40 +1,22 @@
-//! Schema 2 building blocks, shared with later format phases. `Document::section`
-//! finds a heading outside code; `Section::table` matches its header; `Table::row`
-//! matches the first cell without case or emphasis. Cells carry original byte
-//! ranges and line numbers. `replace_cell` changes value bytes, then checks the
-//! complete table model. `replace_value` checks a caller's complete parsed model.
-//! These functions return text only: callers retain their baseline-checked writer.
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::Value;
 use std::ops::Range;
 
-/// One fault in a note, at its source line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Flag {
     pub line: usize,
-    /// The whole sentence a reader shows, line first: `Line 19: Hit Points “about twenty” was not
-    /// read. Start with a number, such as 22 (4d8 + 4).` A saved run keeps the whole sentence.
     pub message: String,
-    /// What the flag is about, so a screen can find or repair it without reading the words.
     #[serde(default, skip_serializing_if = "FlagKind::is_unsaved")]
     pub kind: FlagKind,
-    /// What is wrong, without the line or the help, for a summary that names the line its own
-    /// way. Not saved: empty in a flag read back from a saved run.
     #[serde(skip)]
     cause: String,
-    /// How to write the value, for the editor. Not saved.
     #[serde(skip)]
     help: String,
-    /// The sentence with a long unread value cut to its start and end. None when the value is
-    /// short enough to show whole. Not saved.
     #[serde(skip)]
     short: Option<String>,
 }
 
-/// Two flags are the same fault when they say the same words about the same line. The cause and
-/// the help are parts of those words.
 impl PartialEq for Flag {
     fn eq(&self, other: &Self) -> bool {
         self.line == other.line && self.message == other.message && self.kind == other.kind
@@ -43,7 +25,6 @@ impl PartialEq for Flag {
 
 impl Eq for Flag {}
 
-/// A fault found before it has a line: what is wrong, and how to write it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
     pub cause: String,
@@ -68,7 +49,6 @@ impl From<&str> for Fault {
     }
 }
 
-/// The cause and the help in one string, for a caller that shows the fault as it is.
 impl From<Fault> for String {
     fn from(fault: Fault) -> Self {
         words(&fault.cause, &fault.help)
@@ -84,11 +64,6 @@ fn words(cause: &str, help: &str) -> String {
     }
 }
 
-/// R36: a fault's cause is a sentence of its own where it follows its place (`Line 13: Not in
-/// this campaign’s packages.`, `Cinder Wolf · line 13: …`, `Names.md: The name table …`): it
-/// starts with a capital. This is the one home of that rule; every form that puts a cause after
-/// a place calls it, so no caller capitalizes its own cause. The word `line` after a name is
-/// the place's, not the cause's, and stays as it is.
 pub fn cause_words(cause: &str) -> String {
     let cause = cause.trim_start();
     let mut chars = cause.chars();
@@ -98,28 +73,21 @@ pub fn cause_words(cause: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What a flag is about. Code that looks for a flag matches its kind, never its words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlagKind {
     #[default]
     Plain,
-    /// A `Rule choices` row of a campaign that names no single rule. Rules and runs repairs it.
     RuleChoice,
-    /// A `Rule choices` row without a readable id. Reading the row by its rule name replaces it.
     RuleChoiceId,
-    /// A value that was not read, so the note uses no value for it.
     // These kinds come from the note on each read. A run only saves their message and line.
     #[serde(skip)]
     Unread(Field),
-    /// A roster or member link that names no single creature. Resolving links makes it again.
     #[serde(skip)]
     CreatureNotFound,
-    /// A printed XP or PB that is not the challenge's own. The printed value is used.
     #[serde(skip)]
     PrintedValueUsed,
 }
 
-/// The value of an [`FlagKind::Unread`] flag, where a screen looks for that one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Status,
@@ -127,11 +95,9 @@ pub enum Field {
     Until,
     PartOf,
     Tags,
-    /// Index in formats::WORLD_FIELDS. Unread flags are never persisted.
     World(usize),
     HitPoints,
     Rarity,
-    /// `splat_requires`: what the note requires is unknown (`required_references`).
     Requires,
     Other,
 }
@@ -151,7 +117,6 @@ impl Flag {
         Self::fault(kind, line, cause.into())
     }
 
-    /// The one place that writes a flag's sentence: `Line <line>: <cause> <help>`.
     pub fn fault(kind: FlagKind, line: usize, fault: Fault) -> Self {
         Self {
             line,
@@ -163,8 +128,6 @@ impl Flag {
         }
     }
 
-    /// `<value> “<text>” was not read.` with its help, the one form for a value the note cannot
-    /// use.
     pub fn unread(field: Field, line: usize, label: &str, text: &str, help: &str) -> Self {
         let mut flag = Self::fault(
             FlagKind::Unread(field),
@@ -183,27 +146,18 @@ impl Flag {
         flag
     }
 
-    /// The sentence a warning shows: `message`, with an unread value longer than
-    /// [`super::formats::SHORT_VALUE`] characters cut to its start and end around `…`. The line
-    /// number already says where to look; `message` keeps the value whole for a hover.
     pub fn short_message(&self) -> &str {
         self.short.as_deref().unwrap_or(&self.message)
     }
 
-    /// What is wrong, without the line or the help. None for a flag read back from a saved run:
-    /// it has only its sentence, so a screen shows that sentence and adds no line.
     pub fn cause(&self) -> Option<&str> {
         (!self.cause.is_empty()).then_some(self.cause.as_str())
     }
 
-    /// How to write the value, apart from the cause, for a screen that shows them apart. Empty
-    /// for a flag read back from a saved run.
     pub fn help(&self) -> &str {
         &self.help
     }
 
-    /// The cause and the help without the line, for a screen that names the line its own way.
-    /// None for a flag read back from a saved run, as for [`Flag::cause`].
     pub fn words(&self) -> Option<String> {
         self.cause().map(|cause| words(cause, &self.help))
     }
@@ -222,7 +176,6 @@ fn bare_label(value: &str) -> &str {
         .trim()
 }
 
-/// `label(a) == label(b)` without allocating for the usual ASCII labels.
 pub fn same_label(a: &str, b: &str) -> bool {
     same_bare(bare_label(a), bare_label(b))
 }
@@ -240,6 +193,7 @@ pub struct Document<'a> {
 }
 
 pub struct Section<'a> {
+    pub(super) heading: Range<usize>,
     text: &'a str,
     range: Range<usize>,
 }
@@ -264,6 +218,7 @@ impl<'a> Document<'a> {
 
     pub fn table(&self, headers: &[&str]) -> Option<Table> {
         Section {
+            heading: 0..0,
             text: self.text,
             range: 0..self.text.len(),
         }
@@ -279,41 +234,38 @@ impl<'a> Document<'a> {
         name: &str,
         required: Option<pulldown_cmark::HeadingLevel>,
     ) -> Option<Section<'a>> {
-        let mut heading = None;
-        let mut words = String::new();
-        let mut found = None;
-        for (event, range) in offset_events(self.text, Options::ENABLE_TABLES) {
-            match event {
-                Event::Start(Tag::Heading { level, .. }) => {
-                    if let Some((depth, start)) = found
-                        && level <= depth
-                    {
-                        return Some(Section {
-                            text: self.text,
-                            range: start..range.start,
-                        });
-                    }
-                    heading = Some((level, range.end));
-                    words.clear();
-                }
-                Event::Text(word) | Event::Code(word) if heading.is_some() => words.push_str(&word),
-                Event::End(TagEnd::Heading(_)) => {
-                    if same_label(&words, name)
-                        && found.is_none()
-                        && required
-                            .is_none_or(|level| heading.is_some_and(|(actual, _)| actual == level))
-                    {
-                        found = heading;
-                    }
-                    heading = None;
-                }
-                _ => {}
+        let mut stream = offset_events(self.text, Options::ENABLE_TABLES);
+        while let Some((event, heading)) = stream.next() {
+            let Event::Start(Tag::Heading { level, .. }) = event else {
+                continue;
+            };
+            if required.is_some_and(|depth| depth != level) {
+                continue;
             }
+            let mut words = String::new();
+            for (part, _) in stream.by_ref() {
+                match part {
+                    Event::Text(word) | Event::Code(word) => words.push_str(&word),
+                    Event::End(TagEnd::Heading(_)) => break,
+                    _ => (),
+                }
+            }
+            if !same_label(&words, name) {
+                continue;
+            }
+            let end = stream
+                .find_map(|(event, r)| {
+                    matches!(event,Event::Start(Tag::Heading{level:depth,..})if depth<=level)
+                        .then_some(r.start)
+                })
+                .unwrap_or(self.text.len());
+            return Some(Section {
+                text: self.text,
+                range: heading.end..end,
+                heading,
+            });
         }
-        found.map(|(_, start)| Section {
-            text: self.text,
-            range: start..self.text.len(),
-        })
+        None
     }
 }
 
@@ -360,7 +312,6 @@ impl Section<'_> {
     }
 }
 
-/// `offset` and `number` place `line` in the document: its byte offset and line number.
 fn cells(offset: usize, number: usize, line: &str) -> Vec<Cell> {
     let line = line.trim_end_matches(['\r', '\n']);
     let mut boundaries = Vec::new();
@@ -417,7 +368,6 @@ fn next_line(text: &str, from: usize) -> usize {
 }
 
 impl Cell {
-    /// The complete source line, including its terminator if present.
     pub(super) fn line_range(&self, text: &str) -> Range<usize> {
         let at = self.range.start;
         text[..at].rfind('\n').map_or(0, |end| end + 1)..next_line(text, at)
@@ -425,7 +375,6 @@ impl Cell {
 }
 
 impl Table {
-    /// Source lines for the heading row and its separator.
     pub(super) fn header_range(&self, text: &str) -> Range<usize> {
         let line = self.header[0].line_range(text);
         line.start..next_line(text, line.end)
@@ -442,7 +391,6 @@ impl Table {
         self.row_any(&[name])
     }
 
-    /// The first row in table order that matches any of the names.
     pub(super) fn row_any(&self, names: &[&str]) -> Option<&[Cell]> {
         self.rows
             .iter()
@@ -453,7 +401,6 @@ impl Table {
             .map(Vec::as_slice)
     }
 
-    /// A bad or duplicate row stays in the document. The first row alone is read.
     pub fn read<T>(
         &self,
         name: &str,
@@ -464,7 +411,6 @@ impl Table {
         self.read_any(&[name], column, flags, parse)
     }
 
-    /// `read` for a row with other names: any of `names` matches, and messages use the first.
     pub fn read_any<T>(
         &self,
         names: &[&str],
@@ -508,80 +454,25 @@ impl Table {
     }
 }
 
-pub fn replace_cell(
-    text: &str,
-    section: &str,
-    headers: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-) -> Result<String, String> {
-    replace_cell_at_level(text, section, headers, name, column, value, None)
+pub(super) fn apply(text: &mut String, mut patches: Vec<(std::ops::Range<usize>, String)>) {
+    patches.sort_by_key(|(range, _)| range.start);
+    for (range, value) in patches.into_iter().rev() {
+        text.replace_range(range, &value);
+    }
 }
 
-pub fn replace_cell_at_level(
-    text: &str,
-    section: &str,
-    headers: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-    level: Option<pulldown_cmark::HeadingLevel>,
-) -> Result<String, String> {
-    let table = Document::new(text)
-        .section_at_level(section, level)
-        .and_then(|s| s.table(headers))
-        .ok_or("Table not found")?;
-    let row = table
-        .rows
-        .iter()
-        .position(|row| row.first().is_some_and(|c| same_label(&c.value, name)))
-        .ok_or("Row not found")?;
-    let cell = table.rows[row].get(column).ok_or("Cell not found")?;
-    let model = |table: &Table| {
-        table
-            .rows
-            .iter()
-            .map(|row| row.iter().map(|c| c.value.clone()).collect::<Vec<_>>())
-            .collect::<Vec<_>>()
-    };
-    let mut expected = model(&table);
-    expected[row][column] = value.into();
-    let mut after = text.to_owned();
-    after.replace_range(cell.range.clone(), value);
-    let checked = Document::new(&after)
-        .section_at_level(section, level)
-        .and_then(|s| s.table(headers))
-        .ok_or("Edit changed the table layout")?;
-    if model(&checked) != expected || value.contains(['\n', '\r']) {
+pub(super) fn replacement(value: &str) -> Result<String, String> {
+    if value.contains(['\n', '\r']) {
         return Err("Edit changed another cell".into());
     }
-    Ok(after)
+    let escaped = value.replace('|', "\\|");
+    let row = cells(0, 0, &format!("|{escaped}|end|"));
+    if row.len() != 2 || row[0].value != value || row[1].value != "end" {
+        return Err("Edit changed another cell".into());
+    }
+    Ok(escaped)
 }
 
-pub fn replace_value(
-    text: &str,
-    range: Range<usize>,
-    value: &str,
-    path: &[&str],
-    expected: Value,
-    parse: impl Fn(&str) -> Result<Value, String>,
-) -> Result<String, String> {
-    let mut model = parse(text)?;
-    let mut target = &mut model;
-    for part in path {
-        target = target.get_mut(*part).ok_or("Value not found")?;
-    }
-    *target = expected;
-    let mut after = text.to_owned();
-    after.replace_range(range, value);
-    if parse(&after)? != model {
-        return Err("Edit changed another value".into());
-    }
-    Ok(after)
-}
-
-/// Original line spans outside fenced and indented code blocks.
 pub fn content_lines(text: &str) -> Vec<Cell> {
     let code: Vec<_> = offset_events(text, Options::ENABLE_TABLES)
         .filter_map(|(event, range)| {

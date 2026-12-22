@@ -5,10 +5,9 @@
 //! applies the changes the DM ticked in Trackers. `Dismiss` is inside its row or in the row menu
 //! in a narrow tile. Delete does the same while the row has the keyboard. Both go
 //! through the trackers' own presses (`Trackers::press_done`, `press_dismiss`), so their result
-//! and its Undo are the trackers' one kept result, in the shared footer while the newest act is
-//! on a notice (`super::trackers_footer`). With nothing due: `Nothing is due`.
+//! and its Undo are the trackers' own, in the shared footer. With nothing due: `Nothing is due`.
 //!
-//! **Cost.** The list, its rows' identities and the result's owner are worked out once for each
+//! **Cost.** The list and its rows' identities are worked out once for each
 //! trackers revision (`Kept`); a frame with no change works out nothing, and only the rows in
 //! view are built.
 use super::super::tile::{
@@ -19,7 +18,7 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{Asker, DueRow};
+use crate::trackers::view::{AskedIn, DueRow};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, px};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -46,26 +45,6 @@ pub(crate) struct DueList {
     list: RowList,
     layouts: Vec<Layout>,
     warning: Option<&'static str>,
-    owns_newest: bool,
-}
-
-pub(super) fn owns_newest(
-    root: &mut SplatRoot,
-    key: &crate::screen::TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let trackers = &root.app.trackers;
-    root.pages
-        .screen
-        .tab(key, cx)
-        .kind
-        .due
-        .list
-        .get(trackers.revision())
-        .map_or_else(
-            || trackers.newest_on() == Some(crate::trackers::view::ActOn::Notice),
-            |list| list.owns_newest,
-        )
 }
 
 /// A notice's reference as a row's key.
@@ -77,7 +56,7 @@ fn row_key(notice: &NoticeRef) -> String {
 }
 
 fn parts(row: &DueRow, narrow: bool) -> RowParts {
-    let checks = !row.parts.checks.is_empty();
+    let checks = !row.checks.is_empty();
     let group = row.notice.days.len() > 1;
     RowParts {
         act: true,
@@ -103,7 +82,7 @@ fn list(
         memo.forget();
     }
     memo.get_or(revision, || {
-        let rows = crate::trackers::view::due_rows(trackers);
+        let rows = trackers.due_rows.clone();
         let warning = match (
             trackers.state.clock_not_read.is_some(),
             trackers.due_incomplete(),
@@ -136,14 +115,12 @@ fn list(
                 )
             },
         )));
-        let owns_newest = trackers.newest_on() == Some(crate::trackers::view::ActOn::Notice);
         Arc::new(DueList {
             rows,
             room: size,
             list,
             layouts,
             warning,
-            owns_newest,
         })
     })
     .clone()
@@ -192,17 +169,10 @@ impl Layout {
         let free = if below {
             width
         } else {
-            width - control(window, &due.parts.finish).max(control(window, "Review")) - aside
+            width - control(window, &due.finish).max(control(window, "Review")) - aside
         };
         let ty = Type::Body;
-        let words = &due.parts.words;
-        let run = gpui::TextRun {
-            len: words.len(),
-            font: ty.font(),
-            color: colors().text,
-            ..Default::default()
-        };
-        let wrapped = kit::measure::lines(words, ty, &[run], free, window);
+        let wrapped = crate::gui::pages::trackers::measure::lines(window, ty, &due.words, free);
         let mut layout = Self {
             below,
             width,
@@ -211,8 +181,8 @@ impl Layout {
             lines: 1,
             summary: false,
         };
-        layout.summary = !due.parts.checks.is_empty()
-            && room.body_height >= layout.height() + Type::Small.line_px();
+        layout.summary =
+            !due.checks.is_empty() && room.body_height >= layout.height() + Type::Small.line_px();
         let spare = (room.body_height - layout.height()).max(px(0.));
         let available = 1 + (f32::from(spare) / f32::from(ty.line_px())) as usize;
         layout.lines = wrapped.min(available);
@@ -227,9 +197,9 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    if let Some(fault) = super::trackers_fault(&root.app.trackers) {
+    if let Some(fault) = root.app.trackers.fault() {
         return View::body(Body::Missing {
-            words: fault,
+            words: fault.into(),
             next: Some(super::TRACKERS_REPAIR.into()),
         });
     }
@@ -240,8 +210,7 @@ pub(super) fn view(
             action: None,
         });
     }
-    // Each press carries the owner the rows were drawn for (`trackers::view::Asker`).
-    let from = root.app.trackers.asker(super::asked_in(&room.key));
+    let from = super::asked_in(&room.key);
     let revision = root.app.trackers.revision();
     View::body(tile::rows(
         root,
@@ -288,7 +257,7 @@ pub(super) fn view(
 fn row(
     trackers: &crate::trackers::Trackers,
     due: &DueRow,
-    from: &Asker,
+    from: &AskedIn,
     controls: &RowControls,
     revision: Revision,
     layout: Layout,
@@ -296,11 +265,10 @@ fn row(
 ) -> RowContent {
     let c = colors();
     let controls_shown = parts(due, layout.below);
-    let parts = &due.parts;
     // Ticks can change without a new ledger revision. Read them when drawing
     // the visible row, just as Done does when pressed.
     let mut selected = Vec::new();
-    for (change, tick) in parts.checks.iter().zip(&parts.ticks) {
+    for (change, tick) in &due.checks {
         if trackers.ticked(tick) {
             selected.push(change.as_str());
         }
@@ -314,7 +282,7 @@ fn row(
     };
     let full = format!("Done applies {all}");
     let fits = |words: &str| kit::measure::width(window, Type::Small, words) <= free;
-    let changes = (layout.summary && !parts.checks.is_empty()).then(|| {
+    let changes = (layout.summary && !due.checks.is_empty()).then(|| {
         if fits(&full) {
             full.clone()
         } else {
@@ -323,8 +291,8 @@ fn row(
     });
     // Never apply changes that the DM cannot read in this row.
     let review = (!selected.is_empty() && (!layout.summary || !fits(&all)))
-        || (layout.below && control(&parts.finish) + aside + control("Open") > layout.width);
-    let label = if review { "Review" } else { &parts.finish };
+        || (layout.below && control(&due.finish) + aside + control("Open") > layout.width);
+    let label = if review { "Review" } else { &due.finish };
     let notice = due.notice.id.clone();
     let open: tile::RowAct = Rc::new(move |root, _, cx| {
         if root.app.trackers.revision() == revision {
@@ -354,23 +322,22 @@ fn row(
         .child(kit::text::lines(
             Type::Body,
             c.text,
-            parts.words.clone(),
+            due.words.clone(),
             layout.lines,
         ))
         .when_some(changes, |content, changes| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
         })
         .children(read);
-    let (done, ticks) = (due.notice.clone(), parts.ticks.clone());
+    let done = due.notice.clone();
+    let ticks: Vec<_> = due.checks.iter().map(|(_, tick)| tick.clone()).collect();
     let dismissed = due.notice.clone();
     let (done_in, dismissed_in) = (from.clone(), from.clone());
     let dismiss: tile::RowAct = Rc::new(move |root, _, cx| {
-        root.app
-            .trackers
-            .press_dismiss(&dismissed, dismissed_in.clone());
+        root.app.trackers.press_dismiss(&dismissed, &dismissed_in);
         cx.notify();
     });
-    let checks = !parts.checks.is_empty();
+    let checks = !due.checks.is_empty();
     let menu = controls_shown.menu.then(|| {
         let mut choices = Vec::new();
         if checks {
@@ -381,17 +348,14 @@ fn row(
                 act: dismiss.clone(),
             });
         }
-        if let Some(label) = &parts.dismiss_series {
+        if let Some(label) = &due.dismiss_series {
             let (all, by) = (due.notice.clone(), from.clone());
             choices.push(tile::MenuChoice {
                 label: label.clone(),
                 blocked: None,
                 rule_before: false,
                 act: Rc::new(move |root, _, cx| {
-                    root.app.trackers.press_in_view(
-                        crate::trackers::view::Act::DismissAll(all.clone()),
-                        by.clone(),
-                    );
+                    root.app.trackers.dismiss_all(&all, &by);
                     cx.notify();
                 }),
             });
@@ -404,11 +368,11 @@ fn row(
     let asides = (controls_shown.asides > 0)
         .then(|| Aside {
             control: if menu.is_some() {
-                tile::AsideControl::More(parts.short.clone())
+                tile::AsideControl::More(due.short.clone())
             } else {
                 tile::AsideControl::Text {
                     label: "Dismiss",
-                    name: format!("Dismiss {} without applying changes", parts.short),
+                    name: format!("Dismiss {} without applying changes", due.short),
                 }
             },
             key: checks.then_some("delete"),
@@ -418,11 +382,11 @@ fn row(
         .into_iter()
         .collect();
     RowContent {
-        name: format!("Open in Trackers: {}", parts.short),
-        hover: Some(if parts.checks.is_empty() {
-            parts.words.clone()
+        name: format!("Open in Trackers: {}", due.short),
+        hover: Some(if due.checks.is_empty() {
+            due.words.clone()
         } else {
-            format!("{}\n{full}", parts.words)
+            format!("{}\n{full}", due.words)
         }),
         content: content.into_any_element(),
         act: open.clone(),
@@ -432,15 +396,15 @@ fn row(
             icon: None,
             hint: None,
             name: if review {
-                format!("Review in Trackers: {}", parts.short)
+                format!("Review in Trackers: {}", due.short)
             } else {
-                parts.done_name.clone()
+                format!("Done: {}", due.short)
             },
             act: if review {
                 open
             } else {
                 Rc::new(move |root, _, cx| {
-                    root.app.trackers.press_done(&done, &ticks, done_in.clone());
+                    root.app.trackers.press_done(&done, &ticks, &done_in);
                     cx.notify();
                 })
             },

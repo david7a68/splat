@@ -9601,8 +9601,8 @@ mod tests {
         // loot and the downed guard's, as Copy loot words them. The guard has no XP that Splat
         // knows, so it is named, and no amount is counted for it; what stood is not counted.
         let path = run.path().unwrap();
-        assert!(loot::rewards(path, campaign, Uuid::new_v4()).is_err());
-        let rewards = loot::rewards(path, campaign, run.id()).unwrap();
+        assert!(loot::checked_rewards(path, campaign, Uuid::new_v4(), None).is_err());
+        let rewards = loot::checked_rewards(path, campaign, run.id(), None).unwrap();
         assert_eq!(
             rewards.loot,
             [

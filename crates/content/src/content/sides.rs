@@ -31,7 +31,6 @@ pub fn custom(name: &str) -> bool {
     !name.trim().is_empty() && Role::builtin(name).is_none()
 }
 
-/// Only a declaration by this side towards the party counts.
 pub fn encounter(sides: &Mapping, name: &str) -> Role {
     Role::builtin(name).unwrap_or_else(|| {
         let hostile = sides
@@ -54,7 +53,6 @@ fn declaration(hostile: bool) -> Value {
     side.into()
 }
 
-/// Register a roster side once. A group supplies the default only for a new name.
 pub fn include(sides: &mut Mapping, name: &str, group: &Sides) {
     let name = name.trim();
     if name.is_empty() || sides.contains_key(name) {
@@ -67,7 +65,6 @@ pub fn include(sides: &mut Mapping, name: &str, group: &Sides) {
     }
 }
 
-/// Change only the edge to the party. Keep the other targets and any extra fields.
 pub fn set(sides: &mut Mapping, name: &str, hostile: bool) {
     if !custom(name) {
         return;
@@ -89,8 +86,6 @@ pub fn set(sides: &mut Mapping, name: &str, hostile: bool) {
     }
 }
 
-/// A group or a run needs only the direction towards the party. A run remembers even
-/// hostile sides, so a later group cannot change the side that earlier arrivals joined.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Sides(BTreeMap<String, Role>);
