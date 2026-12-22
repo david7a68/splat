@@ -404,67 +404,27 @@ impl ContentEdits {
                 .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
-    fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
-        self.files
-            .iter()
-            .zip(self.act.files())
-            .map(|((root, path), change)| {
-                (
-                    root.as_path(),
-                    path.as_str(),
-                    change.before.as_str(),
-                    change.after.as_str(),
-                )
-            })
-    }
-
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
         if self.act.superseded() {
             return Err(UNDO_ENDED_REASON.as_str().to_owned());
         }
-        Ok(self
-            .entries()
-            .map(|(root, path, before, after)| {
-                (
-                    root.to_owned(),
-                    path.to_owned(),
-                    after.to_owned(),
-                    before.to_owned(),
-                )
-            })
-            .collect())
+        let files = self.files.iter().zip(self.act.files());
+        let inverse = files.map(|((root, path), change)| {
+            let (before, after) = (change.before.clone(), change.after.clone());
+            (root.clone(), path.clone(), after, before)
+        });
+        Ok(inverse.collect())
     }
 
-    /// Give the notes of one folder new identities, and point their links at the new ones.
-    /// Each copy comes with the text the page showed.
-    pub fn new_identities(copies: &[(DuplicateCopy, String)]) -> Result<Self, String> {
-        let folder = &copies.first().ok_or("No entries were selected.")?.0.key;
-        let entries = copies
-            .iter()
-            .map(|(copy, before)| {
-                if copy.key != *folder {
-                    return Err(copy.changed());
-                }
-                Ok((
-                    copy,
-                    before,
-                    copy.entry(before)?,
-                    crate::hermetic::new_uuid(),
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
-        let mut files = Vec::new();
-        for (copy, before, _, id) in &entries {
-            let after = redirects.apply(&new_note_identity(before, &copy.path, *id)?)?;
-            files.push((
-                folder.root.clone(),
-                copy.path.clone(),
-                (*before).clone(),
-                after,
-            ));
-        }
-        Self::write(files)
+    /// Give a note a new identity, and point its own links at it. `seen` is the text the page
+    /// showed.
+    pub fn new_identity(copy: &DuplicateCopy, seen: &str) -> Result<Self, String> {
+        let entry = copy.entry(seen)?;
+        let id = crate::hermetic::new_uuid();
+        let after = new_note_identity(seen, &copy.path, id)?;
+        let after = Redirects::new([(&entry, id)]).apply(&after)?;
+        let (root, path) = (copy.key.root.clone(), copy.path.clone());
+        Self::write(vec![(root, path, seen.to_owned(), after)])
     }
 
     pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
@@ -3067,26 +3027,8 @@ mod tests {
                 })
                 .collect(),
         );
-        let copy = |loaded: &crate::library::Loaded, at: usize| {
-            let note = &loaded.notes[at];
-            (DuplicateCopy::library(note).unwrap(), note.text.to_string())
-        };
-        let copies = [0, 1].map(|at| copy(&shown, at));
-        let mut other = campaign.clone();
-        other.id = Uuid::new_v4();
-        let foreign = crate::library::Loaded::fixture(vec![crate::library::Note::from_entry(
-            Entry::parse("Rule.md", &rule).unwrap(),
-            rule.clone(),
-            crate::library::Owner::Campaign(other),
-        )]);
-        let mixed = [copies[0].clone(), copy(&foreign, 0)];
-        assert!(
-            ContentEdits::new_identities(&mixed).is_err_and(|why| why.contains("Rule.md"))
-                && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
-                && fs::read_to_string(&second).unwrap() == rule,
-            "A folder repair cannot combine two registrations at one path"
-        );
-        let repair = || ContentEdits::new_identities(&copies);
+        let copy = DuplicateCopy::library(&shown.notes[1]).unwrap();
+        let repair = || ContentEdits::new_identity(&copy, &rule);
         for other in [
             note_text("Other", "rule", None),
             patch_fields(&rule, &[("splat_key", Some("test:corrected".into()))]).unwrap(),
@@ -3094,42 +3036,23 @@ mod tests {
             fs::write(&second, &other).unwrap();
             assert!(
                 repair().is_err_and(|why| why.contains("Rule.md"))
-                    && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
                     && fs::read_to_string(&second).unwrap() == other,
-                "duplicate-folder-replaced: check the second file before writing the first"
+                "a file that is not the one on screen stays"
             );
         }
         fs::write(&second, &rule).unwrap();
         let edits = repair().unwrap();
-        let (entries, errors) = content::read_directory(temp.path()).unwrap();
-        assert!(errors.is_empty());
-        let new = entries.iter().find(|entry| entry.name == "Wolf").unwrap();
-        let rule_entry = entries.iter().find(|entry| entry.name == "Rule").unwrap();
-        assert_ne!(new.id, old.id);
-        assert_eq!(
-            content::required_references(rule_entry).or_stop().unwrap(),
-            vec![Reference::Id(new.id)]
+        let repaired = fs::read_to_string(&second).unwrap();
+        assert_ne!(
+            note_id(&repaired).unwrap(),
+            Entry::parse("Rule.md", &rule).unwrap().id
         );
-        let repaired_wolf = fs::read_to_string(temp.path().join("Wolf.md")).unwrap();
-        fs::write(temp.path().join("Rule.md"), "Later edit").unwrap();
-        assert!(
-            edits.undo().unwrap_err().contains("Rule.md"),
-            "Name the second file in the original batch"
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
-            repaired_wolf
-        );
-        fs::write(temp.path().join("Rule.md"), &edits.act.files()[1].after).unwrap();
+        fs::write(&second, "Later edit").unwrap();
+        assert!(edits.undo().unwrap_err().contains("Rule.md"));
+        assert_eq!(fs::read_to_string(&second).unwrap(), "Later edit");
+        fs::write(&second, &repaired).unwrap();
         edits.undo().unwrap();
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
-            wolf
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Rule.md")).unwrap(),
-            rule
-        );
+        assert_eq!(fs::read_to_string(&second).unwrap(), rule);
     }
 
     #[test]

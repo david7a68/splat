@@ -16,7 +16,10 @@ pub(super) const SEARCH_HINT: &str = "Search name or text…";
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement + use<> {
     let campaigns = &root.app.campaigns;
     let (choices, group) = root.app.library.scope_choices(campaigns);
-    let chosen = Some(root.app.library.view.scope);
+    let scope = root.app.library.view.scope;
+    // Without a campaign, "Available here" is every source.
+    let known = choices.iter().any(|(choice, _)| *choice == scope);
+    let chosen = Some(if known { scope } else { Scope::All });
     kit::Dropdown::keyed("library-scope", "What the Library shows", choices, chosen)
         .group_at(group)
         .trigger_label(Scope::Uses, scope_name(campaigns, Scope::Uses))
@@ -285,14 +288,10 @@ fn empty_list(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         return kit::empty_state(icons::LIBRARY, title, help, Some(new)).into_any_element();
     }
     let (words, wider) = library.empty_words(&root.app.campaigns);
-    let all = wider.then(|| {
-        let all = kit::Button::quiet("library-search-everything", "Search all sources");
-        let all = all
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.library.view.scope = Scope::All;
-            }));
-        kit::button::line([all])
+    let all = wider.map(|label| {
+        let all = kit::Button::quiet("library-search-everything", label);
+        let all = all.density(Density::Read);
+        kit::button::line([all.on_click(kit::clicked(cx, |root| root.app.library.search_wider()))])
     });
     kit::v_flex()
         .items_start()

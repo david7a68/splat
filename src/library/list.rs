@@ -322,20 +322,32 @@ impl Library {
     }
 
     /// The words of a list without rows, and whether other sources can have a match.
-    pub fn empty_words(&self, campaigns: &Campaigns) -> (String, bool) {
+    /// Why no row shows, and the wider search that the page offers.
+    pub fn empty_words(&self, campaigns: &Campaigns) -> (String, Option<&'static str>) {
         let (view, scope) = (&self.view, self.view.scope);
-        let wider = scope != Scope::All;
+        let wider = match view.searching() && view.section != Section::All {
+            _ if scope != Scope::All => Some("Search all sources"),
+            true => Some("Search all kinds"),
+            false => None,
+        };
         match view.facts().filter(|_| !view.filter().is_empty()) {
             Some((_, entries)) => {
-                let place = match wider {
-                    true => format!(" in {}", scope_name(campaigns, scope)),
-                    false => String::new(),
+                let place = match scope {
+                    Scope::All => String::new(),
+                    _ => format!(" in {}", scope_name(campaigns, scope)),
                 };
                 let words = format!("No {entries} match these filters{place}. Remove a filter.");
                 (words, wider)
             }
             None if view.searching() => (design::no_matches("entries"), wider),
-            None => ("No entries in this section.".into(), false),
+            None => ("No entries in this section.".into(), None),
+        }
+    }
+
+    pub fn search_wider(&mut self) {
+        match self.view.scope {
+            Scope::All => self.view.section = Section::All,
+            _ => self.view.scope = Scope::All,
         }
     }
 

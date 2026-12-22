@@ -237,7 +237,8 @@ impl Landing {
 
     /// No reader painted so far in this frame had a size it did not know.
     pub(crate) fn settled_so_far(&self) -> bool {
-        !self.0.borrow().frame.unsettled
+        let frame = &self.0.borrow().frame;
+        !frame.unsettled && !frame.incomplete
     }
 
     /// A reader of `document` in this pane was painted, with complete heights or not, and with

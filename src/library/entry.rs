@@ -959,7 +959,7 @@ impl Library {
         if !copy.key().current(campaigns) {
             return Err(copy.changed());
         }
-        let edits = ContentEdits::new_identities(std::slice::from_ref(seen))?;
+        let edits = ContentEdits::new_identity(copy, &seen.1)?;
         let key = copy.key().clone();
         let file = Path::new(copy.path()).file_name().unwrap_or_default();
         self.wrote(key.root.clone());

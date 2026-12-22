@@ -27,6 +27,8 @@ use splat_content::recovery::Editor;
 pub use splat_content_ui::library::*;
 use std::{
     cell::RefCell,
+    collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -107,6 +109,8 @@ pub struct Reading {
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
+    /// What the acts left in their files.
+    left: HashMap<String, Option<Vec<u8>>>,
     pub loaded: Option<Loaded>,
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     load_key: Option<LoadKey>,
@@ -189,12 +193,18 @@ impl Library {
         label: String,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) {
+        self.leave(&object);
         self.acts
             .done(object, words, label, move |desk: &mut World| {
                 let (library, campaigns) = desk.library();
                 library.may_undo()?;
                 undo(library, campaigns)
             });
+    }
+
+    /// Remember what an act left in its file: the result ends when the file changes.
+    fn leave(&mut self, object: &str) {
+        self.left.insert(object.to_owned(), fs::read(object).ok());
     }
 
     fn may_undo(&self) -> Result<(), String> {
@@ -214,6 +224,7 @@ impl Library {
 
     /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one.
     fn made(&mut self, object: String, made: Made, words: String, label: String) {
+        self.leave(&object);
         self.acts.done(object, words, label, move |desk: &mut World| {
             let files = made.act().files();
             let changing: Vec<_> = files.iter().map(|file| file.path.as_path()).collect();
@@ -351,6 +362,13 @@ impl Library {
                 let _ = campaigns.rename_module(module.id, name.to_owned());
             }
         }
+        self.left.retain(|object, bytes| {
+            let same = fs::read(object).ok() == *bytes;
+            if !same {
+                self.acts.changed(object);
+            }
+            same
+        });
         let open = self.open_note().map(Note::file);
         let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
