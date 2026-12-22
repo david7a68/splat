@@ -1246,7 +1246,14 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         ("lanterm", &["Lantern"]),
         ("nowhere", &[]),
     ] {
+        let before = view::entry_work_done();
         assert_eq!(find(&mut bench, words), expected, "{words}");
+        let judged = view::entry_work_done()[view::EntryWork::Scope as usize]
+            - before[view::EntryWork::Scope as usize];
+        assert_eq!(
+            judged, 0,
+            "{words}: the list already has the notes of its scope"
+        );
     }
     // The index follows a save.
     find(&mut bench, "");

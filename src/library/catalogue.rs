@@ -655,6 +655,8 @@ impl Loaded {
     }
 
     pub fn in_scope(&self, at: usize, scope: Scope) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Scope);
         let note = &self.notes[at];
         !note.is_manifest()
             && match scope {
