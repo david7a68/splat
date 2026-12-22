@@ -55,15 +55,26 @@ pub(super) fn render(
         }
         _ => None,
     };
-    let problem = settings.problem().map(|words| match account {
-        SignedOut => kit::help(words.to_owned()).into_any_element(),
-        KeyringRefused => Message::new(Tone::Warning, words.to_owned()).into_any_element(),
-        _ => Message::new(Tone::Error, words.to_owned()).into_any_element(),
-    });
-    let retry = matches!(account, RefreshFailing | KeyringRefused | RemovalFailed).then(|| {
-        Button::secondary("account-retry", "Try again")
-            .on_click(kit::clicked(cx, |r| r.app.settings.retry(&r.ctx)))
-    });
+    let retry = || {
+        let retry = Button::secondary("account-retry", "Try again");
+        retry.on_click(kit::clicked(cx, |r| r.app.settings.retry(&r.ctx)))
+    };
+    let problem = settings.problem().map(|words| words.to_owned());
+    let problem = match (account, problem) {
+        (RefreshFailing, _) => Some(kit::button::line([retry()]).into_any_element()),
+        (SignedOut, Some(words)) => Some(kit::help(words).into_any_element()),
+        (KeyringRefused, Some(words)) => Some(
+            Message::new(Tone::Warning, words)
+                .action(retry())
+                .into_any_element(),
+        ),
+        (RemovalFailed, Some(words)) => Some(
+            Message::new(Tone::Error, words)
+                .action(retry())
+                .into_any_element(),
+        ),
+        (_, words) => words.map(|words| Message::new(Tone::Error, words).into_any_element()),
+    };
     let mut column = kit::v_flex()
         .key_context(super::super::save::scope(
             super::super::save::Single::Account,
@@ -75,8 +86,7 @@ pub(super) fn render(
         .child(kit::group_heading("D&D Beyond account", 0, true))
         .child(status)
         .children(help.map(kit::help))
-        .children(problem)
-        .children(retry.map(|retry| kit::button::line([retry])));
+        .children(problem);
     if open {
         column = column.child(
             Link::new("account-sign-in-link", "Open D&D Beyond sign-in")
