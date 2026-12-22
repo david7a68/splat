@@ -379,6 +379,7 @@ impl Encounters {
         self.search.clear();
         self.row_acts.clear();
         self.acts.changed(SAVED);
+        self.take_refusal();
         self.pane = NarrowPane::Roster;
     }
 

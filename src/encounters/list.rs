@@ -448,7 +448,7 @@ impl Encounters {
                 if world.saved_runs().any_of(id) {
                     return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
                 }
-                act.undo()?;
+                act.undo_with(|_, _| Action::RemoveEncounter(&name))?;
                 if open {
                     world.show(None, None);
                 }

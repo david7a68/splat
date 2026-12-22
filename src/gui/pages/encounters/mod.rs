@@ -40,6 +40,8 @@ pub struct State {
     reveal_choice: Cell<bool>,
     /// The row form to scroll into view.
     reveal: Option<String>,
+    /// The field of a form that takes the keyboard: the row and the name of its typed words.
+    focus: Option<(String, &'static str)>,
     /// The side field that `Other…` opened.
     other_side: Option<String>,
     focus_other_side: Cell<bool>,

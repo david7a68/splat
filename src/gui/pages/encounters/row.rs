@@ -47,8 +47,18 @@ pub(super) fn lines(root: &SplatRoot, table: Table) -> Vec<RowLine> {
 }
 
 fn toggle(root: &mut SplatRoot, key: &str) {
-    root.app.encounters.toggle_row(key);
-    root.pages.encounters.reveal = Some(key.to_owned());
+    let page = &mut root.app.encounters;
+    page.toggle_row(key);
+    let state = &mut root.pages.encounters;
+    state.focus = None;
+    if page.expanded.is_some() && page.typed(key, "effect").is_some() {
+        state.focus = Some((key.to_owned(), "effect"));
+        return;
+    }
+    if page.expanded.is_some() {
+        state.focus = Some((key.to_owned(), "name"));
+    }
+    state.reveal = Some(key.to_owned());
 }
 
 /// Open the form of a row, whatever is open now.
@@ -350,6 +360,8 @@ fn form(
     let (Some(row), Some(now)) = (page.row(key).cloned(), page.changing(key)) else {
         return div();
     };
+    let focus = &mut root.pages.encounters.focus;
+    let focus = focus.take_if(|(row, _)| row == key).map(|(_, field)| field);
     let id = |part: &str| name_id(format!("changes-{part}:{key}"));
     let mut column = kit::v_flex().gap(XS).pb(S);
     if table == Table::Roster {
@@ -458,6 +470,7 @@ fn form(
             "Display name",
             name,
             hint,
+            focus == Some("name"),
             rename,
             cx,
         ))
@@ -482,7 +495,8 @@ fn form(
         column = column.child(wrong(error.clone()));
     }
     if !now.linked || !values.conditions.is_empty() {
-        column = column.child(conditions(root, key, &values.conditions, cx));
+        let focus = focus == Some("effect");
+        column = column.child(conditions(root, key, &values.conditions, focus, cx));
     }
     let owner = key.clone();
     let note = values.note.clone().unwrap_or_default();
@@ -493,7 +507,15 @@ fn form(
             .encounters
             .change(&owner, |values| values.note = note);
     };
-    column = column.child(text_row(id("Note"), "Note", note, hint.into(), write, cx));
+    column = column.child(text_row(
+        id("Note"),
+        "Note",
+        note,
+        hint.into(),
+        false,
+        write,
+        cx,
+    ));
     let loot = loot::list(root, key, &line.name, false, window, cx);
     let loot = div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot);
     column.child(loot)
@@ -508,12 +530,14 @@ fn text_row(
     label: &'static str,
     value: String,
     hint: String,
+    focus: bool,
     write: impl Fn(&mut SplatRoot, &str) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let field = kit::TextField::new(id, value)
         .name(label)
         .placeholder(hint)
+        .focus_selected(focus)
         .on_change(kit::on_edit(cx, write));
     labelled(label, div().w(px(320.0)).min_w(LABEL_WIDTH).child(field))
 }
@@ -663,7 +687,13 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
     ))
 }
 
-fn conditions(root: &SplatRoot, key: &str, chosen: &[String], cx: &mut Context<SplatRoot>) -> Div {
+fn conditions(
+    root: &SplatRoot,
+    key: &str,
+    chosen: &[String],
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let toggle = |cx: &mut Context<SplatRoot>, name: String| {
         let key = key.to_owned();
         super::press(cx, move |root| {
@@ -729,6 +759,7 @@ fn conditions(root: &SplatRoot, key: &str, chosen: &[String], cx: &mut Context<S
     let owner = key.to_owned();
     let field = kit::TextField::new(name_id(format!("changes-other-effect:{key}")), typed)
         .name("Other effect")
+        .focus(focus)
         .clearable(name_id(format!("clear-effect:{key}")), "Clear effect")
         .placeholder("Other effect…")
         .on_change(kit::on_edit(
@@ -744,13 +775,9 @@ fn conditions(root: &SplatRoot, key: &str, chosen: &[String], cx: &mut Context<S
         .blocked(waits)
         .on_click(kit::clicked(cx, add));
     let field = div().flex_1().child(field);
-    column.child(
-        kit::h_flex()
-            .gap(XS)
-            .max_w(FORM_WIDTH)
-            .child(field)
-            .child(button),
-    )
+    let line = kit::h_flex().gap(XS).max_w(FORM_WIDTH);
+    let line = line.child(field).child(button);
+    column.child(kit::reveal::revealed(line, focus.then_some(Align::Least)))
 }
 
 /// A side by menu, or typed after `Other…`. `field`: where the draft keeps the half-typed name.

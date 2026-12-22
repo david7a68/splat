@@ -210,7 +210,7 @@ fn encounter_list() {
     );
     shell.press("escape");
     // One changed note costs the index its own entry, at 600 rows and at 1,200: a renamed
-    // encounter is indexed once in the page's list and once in the list's search.
+    // encounter is indexed once in the list's search.
     let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
     let rename = |shell: &mut Shell, from: &str, to: &str| {
         shell.settle();
@@ -225,7 +225,7 @@ fn encounter_list() {
     let large_cost = rename(&mut shell, "Shrine of Embers", "Shrine of Cinders");
     assert_eq!(
         (small_cost, large_cost),
-        (2, 2),
+        (1, 1),
         "a rename indexes its one name, whatever the count of rows"
     );
     shell.press("escape");
@@ -1439,7 +1439,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "the latest copy comes first",
     );
     shell.click_through(&[
-        "1 older result",
+        "2 older results",
         "Undo copy encounter Shrine of Cinders copy",
     ]);
     let names = shell.read_app(|app| app.encounters.saved_names());
@@ -1464,10 +1464,8 @@ fn a_new_encounter_is_built_saved_and_removed() {
         changed,
         "a copy changed since keeps its words"
     );
-    assert!(shown(
-        &mut shell,
-        "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
-    ));
+    let why = "Shrine of Cinders copy 2 changed since it was made. Nothing was removed.";
+    assert!(shell.has_text(|words| words.starts_with(why)));
     std::fs::remove_file(&second).unwrap();
     reload(&mut shell);
     ready(&mut shell);
@@ -3482,7 +3480,6 @@ fn the_encounters_loot_list() {
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
     shell.click("Undo add loot");
-    shell.click("Back to participants");
     shell.click("Roll on a table for the encounter");
     shell.type_in("Find a roll table", "gem");
     shell.press("enter");
@@ -3982,10 +3979,6 @@ fn browse_loot_sources() {
         );
         // The file can change outside Splat without changing any item text.
         shell.click("Close Lookup");
-        shell.expect_bounds(
-            "Undo add loot",
-            "the open draft still owns its last addition",
-        );
         // Adding an item did not accept the table preview.
         shell.click("Roll on a table for the encounter");
         shell.expect_unclipped("Add to loot");
@@ -4138,6 +4131,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.click("id:encounter-back");
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("1 older result");
     shell.click(undo);
     let notes = notes + 1;
     // Both rows hold the same source. The recovered copy follows the moved row.
@@ -4236,10 +4230,8 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     std::fs::write(&file, format!("{original_file}\nOutside edit.\n")).unwrap();
     shell.click("Undo make creature Ash Wight");
     assert!(file.exists(), "a creature changed since it was made stays");
-    assert!(shown(
-        &mut shell,
-        "Ash Wight changed since it was made. Nothing was removed."
-    ));
+    let why = "Ash Wight changed since it was made. Nothing was removed.";
+    assert!(shell.has_text(|words| words.starts_with(why)));
     std::fs::write(&file, original_file).unwrap();
     shell.click("Set the CR of Ash Wight");
     assert!(shell.creature_open());

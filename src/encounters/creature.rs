@@ -3,6 +3,7 @@
 use super::*;
 use crate::content_workspace::{CopyPlan, CopySource};
 use crate::encounter_run::ad_hoc;
+use crate::file_batch::Action;
 use splat_content_ui::file_act::save_entry;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -462,7 +463,7 @@ impl Encounters {
                         "{name} stays. The saved roster uses it. Remove its row and save first."
                     ));
                 }
-                act.undo()?;
+                act.undo_with(|_, _| Action::RemoveEncounter(&name))?;
                 if open {
                     world.creature = None;
                 }
@@ -478,13 +479,18 @@ impl Encounters {
         let Some(form) = self.creature.take().filter(CreatureDraft::dirty) else {
             return;
         };
+        let open = |world: &Self| {
+            let draft = world.draft.as_ref().map(|draft| draft.id);
+            draft.or_else(|| world.group.as_ref().map(|group| group.id))
+        };
+        let home = open(self);
         let (words, undo) = save::discarded(form.title(), false);
         self.acts.done(CREATURE_DRAFT, words, undo, move |world| {
             if world.creature_dirty() {
                 return Err(BLOCKED_BY_CREATURE.into());
             }
-            if world.draft.is_none() && world.group.is_none() {
-                return Err("Open the encounter first.".into());
+            if open(world) != home {
+                return Err("Open the encounter that it was made for first.".into());
             }
             world.creature = Some(form.clone());
             world.pane = NarrowPane::Add;
