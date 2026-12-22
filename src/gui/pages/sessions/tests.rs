@@ -1770,7 +1770,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let mut shell = Shell::new("play-combat", Seed::Campaign);
     new_session_on_page(&mut shell, "Today");
     let today = shell.selected_session().unwrap();
-    crate::gui::pages::run::test_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
+    crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert_eq!(shell.played_session(), None);
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
     shell.update_and_notify(|root| {
@@ -1816,7 +1816,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         set_note(shell, &long_note("## What happened\n\nWait until dark."));
         assert_eq!(shell.played_session(), None);
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
-        crate::gui::pages::run::test_open::open_saved(shell, crate::fixtures::RUN);
+        crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
         assert_eq!(shell.played_session(), Some(ferry));
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click("Session");
@@ -7515,7 +7515,7 @@ fn notes_panel_beside_another_page() {
                 blank
             }
             Page::Run => {
-                crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+                crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
                 if !shell.read(|root| root.app.sessions.notes_open) {
                     shell.press("ctrl-j");
                 }
@@ -9798,7 +9798,7 @@ fn plan_fight_picker_search() {
     shell.capture("session-plan__06-group-menu__960x1080");
     let group = crate::fixtures::GROUP_GOBLINS;
     shell.click(group);
-    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     let (id, before) = shell.read_run(|run| {
         let group = run
             .groups

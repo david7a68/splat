@@ -12,7 +12,6 @@ pub struct RunPage {
     pub follows_turn: bool,
     pub record: Option<usize>,
     pub also: BTreeSet<usize>,
-    pub halved: BTreeSet<usize>,
     pub panel: Panel,
     pub effect_open: Option<String>,
     pub scroll: bool,
@@ -107,39 +106,23 @@ impl RunPage {
 
     pub(super) fn clear_targets(&mut self) {
         self.also.clear();
-        self.halved.clear();
         self.keyboard_row = None;
     }
 
     pub(super) fn attack_target(&mut self, row: usize) {
         self.select_row(row);
         self.also.clear();
-        self.halved.clear();
         self.focus = Some(FocusTarget::Amount);
     }
 
-    pub(super) fn restore_targets(
-        &mut self,
-        selected: usize,
-        also: BTreeSet<usize>,
-        halved: BTreeSet<usize>,
-    ) {
+    pub(super) fn restore_targets(&mut self, selected: usize, also: BTreeSet<usize>) {
         self.select_row(selected);
         self.also = also;
-        self.halved = halved;
     }
 
     pub(super) fn add_target(&mut self, row: usize) {
         self.follows_turn = false;
         self.also.insert(row);
-    }
-
-    pub(super) fn mark_half(&mut self, row: usize, half: bool) {
-        if half {
-            self.halved.insert(row);
-        } else {
-            self.halved.remove(&row);
-        }
     }
 
     pub(super) fn remove_target(&mut self, row: usize) -> bool {
@@ -151,7 +134,6 @@ impl RunPage {
         } else {
             self.also.remove(&row);
         }
-        self.halved.remove(&row);
         true
     }
 

@@ -5,10 +5,10 @@
 //! than giving a wrong picture.
 use crate::encounter_settings::CombatFolder;
 
-use super::test_open::{open_saved, start};
 use super::tests::{
     conflict_choice, count, current_name, index, index_in, on_run, phase, selected,
 };
+use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};

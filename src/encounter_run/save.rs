@@ -347,7 +347,7 @@ impl Run {
             && self.armed().is_none()
             && self.dock.amount.is_empty()
             && self.keyboard_mark().is_none()
-            && self.page.halved.is_empty();
+            && self.dock.shares.is_empty();
         if (turn && (forward || untouched)) || (forward && started) {
             self.follow_turn();
         }

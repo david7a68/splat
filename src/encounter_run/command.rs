@@ -28,9 +28,7 @@ pub enum Command {
     Presence(usize, bool),
     Condition(usize, String),
     RemoveCondition(usize, usize),
-    Spend(usize, usize),
-    Recharge(usize, usize),
-    Refill(usize, usize),
+    Counter(usize, usize, effect::Move<'static>),
     Concentration(usize, bool),
     Concentrate(usize, String),
     DeathSaves(usize, u8, u8),
@@ -58,6 +56,8 @@ pub enum Joins {
 }
 
 type Did = (String, String);
+
+const RECHARGE_STEP: &str = "recharge roll for ";
 
 fn initiative_label(name: &str) -> String {
     format!("initiative for {name}")
@@ -113,9 +113,8 @@ impl Run {
         let results = self.save_results(&command);
         let cast = self.cast_for_step(&command, &results);
         let damage: BTreeMap<_, _> = rolling::damage_shares(&command).into_iter().collect();
-        let mut recharged = None;
         let mut next = before.clone();
-        let (label, line) = self.stage(&mut next, command, &mut recharged)?;
+        let (label, line) = self.stage(&mut next, command)?;
         next.last_change = Some(line.clone());
         let max = |rows: &[Participant], at: usize| rows.get(at).and_then(|p| p.max_hp);
         for (&at, sync) in self.syncs.iter().filter(|(_, sync)| sync.ready()) {
@@ -129,7 +128,7 @@ impl Run {
         {
             return Err(format!("{reason} {SET_HP_FIRST}"));
         }
-        next.log.push(line);
+        next.log.push(line.clone());
         if turn {
             next.roll_results.clear();
         }
@@ -149,6 +148,7 @@ impl Run {
             self.steps.pop();
         }
         self.unsaved = joins.is_none() || self.storage.is_none();
+        let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
         let cast_done = cast.is_some();
         self.install(next);
@@ -174,14 +174,8 @@ impl Run {
             };
             format!("{name} is at\u{a0}{}.{when}", display(total))
         });
-        if let Some(roll) = recharged {
-            self.standalone = None;
-            self.recharged = Some(Recharged {
-                die: i64::from(roll.die),
-                name: roll.name,
-                words: roll.words,
-                step: self.dm_steps,
-            });
+        if rolled {
+            self.notice = Some(line);
         }
         if cast_done {
             self.end_cast();
@@ -198,12 +192,7 @@ impl Run {
         Ok(())
     }
 
-    fn stage(
-        &self,
-        next: &mut State,
-        command: Command,
-        recharged: &mut Option<effect::RechargeRoll>,
-    ) -> Result<Did, String> {
+    fn stage(&self, next: &mut State, command: Command) -> Result<Did, String> {
         use Command as C;
         let ties = self.initiative.roster_ties;
         let name = |index: usize| {
@@ -287,28 +276,20 @@ impl Run {
                 let label = format!("concentration save {word} for {}", name(index));
                 (label, next.record_conc_save(index, made)?)
             }
-            C::Recharge(index, at) => {
-                let done = effect::press(next, index, at, effect::Move::Recharge)?;
-                let label = match (&done.roll, effect(index, at)) {
-                    (None, Some(effect)) => format!("{effect} spent"),
-                    _ => format!("recharge roll for {}", name(index)),
-                };
-                *recharged = done.roll;
-                (label, done.line)
-            }
-            C::Refill(index, at) => {
+            C::Counter(index, at, press) => {
+                use effect::Move;
                 let what = effect(index, at).unwrap_or("an effect");
-                let label = format!("refill {what} on {}", name(index));
-                (
-                    label,
-                    effect::press(next, index, at, effect::Move::Refill)?.line,
-                )
-            }
-            C::Spend(index, at) => {
-                let what = effect(index, at).unwrap_or("a use");
-                let label = format!("spend {what} on {}", name(index));
-                let line = effect::press(next, index, at, effect::Move::Spend)?.line;
-                (label, format!("{}: {line}", name(index)))
+                let who = name(index);
+                let done = effect::press(next, index, at, press)?;
+                match press {
+                    Move::Spend => {
+                        let line = format!("{who}: {}", done.line);
+                        (format!("spend {what} on {who}"), line)
+                    }
+                    Move::Refill => (format!("refill {what} on {who}"), done.line),
+                    Move::Recharge if done.roll.is_none() => (format!("{what} spent"), done.line),
+                    _ => (format!("{RECHARGE_STEP}{who}"), done.line),
+                }
             }
             C::Loot(rolls) => {
                 let label = loot::describe(&rolls);

@@ -18,9 +18,9 @@ mod setup;
 mod stat_block;
 mod strip;
 #[cfg(test)]
-pub(crate) mod test_open;
-#[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+pub(crate) mod tests_open;
 
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};

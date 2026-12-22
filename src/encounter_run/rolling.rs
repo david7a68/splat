@@ -1,5 +1,6 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
-use super::dock::{Act, Amount, StandaloneRoll};
+use super::dock::{Act, Amount};
+use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Participant, Phase, Run};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
@@ -9,13 +10,6 @@ use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
 use splat::execution::dice::Random;
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum AmountSource {
-    #[default]
-    Action,
-    Typed,
-}
 
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -72,19 +66,13 @@ impl Save {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// The part of the damage that a target takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Share {
-    #[default]
-    Decide,
     Full,
+    Half,
     Zero,
     Defended(i64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(super) struct TargetSave {
-    result: Save,
-    share: Share,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -120,31 +108,26 @@ pub struct Reroll {
     save: Option<(Armed, Vec<usize>)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HitOffer {
-    pub key: String,
-    pub damage: i64,
-    reason: &'static str,
-}
-
 #[derive(Clone, Debug, Default)]
 pub(super) struct Dock {
     pub armed: Option<Armed>,
     asking: Option<Asking>,
     asked: bool,
     pub reroll: Option<Reroll>,
-    saves: BTreeMap<usize, TargetSave>,
+    saves: BTreeMap<usize, Save>,
+    pub shares: BTreeMap<usize, Share>,
     pub badges: BTreeMap<usize, Badge>,
     pub amount: String,
-    pub source: AmountSource,
+    typed: bool,
     pub refused: Option<(String, String)>,
-    pub offer: Option<HitOffer>,
+    /// The row's key and the damage that a doubtful attack deals if it hits.
+    pub offer: Option<(String, i64)>,
 }
 
 impl Dock {
     fn clear_amount(&mut self) {
         self.amount.clear();
-        self.source = AmountSource::Action;
+        self.typed = false;
     }
 
     fn aim(&mut self) {
@@ -152,30 +135,43 @@ impl Dock {
         (self.offer, self.refused) = (None, None);
     }
 
+    fn share_of(&self, row: usize) -> Option<Share> {
+        let RollLink::SaveDc { success, dc, .. } = &self.armed.as_ref()?.link else {
+            return None;
+        };
+        match (self.saves.get(&row)?.made(*dc)?, success) {
+            (false, _) => Some(Share::Full),
+            (true, OnSave::Half) => Some(Share::Half),
+            (true, OnSave::NoDamage) => Some(Share::Zero),
+            _ => None,
+        }
+    }
+
     fn forget_defended(&mut self) {
-        for save in self.saves.values_mut() {
-            if matches!(save.share, Share::Defended(_)) {
-                save.share = Share::Full;
+        let rows: Vec<usize> = self.shares.keys().copied().collect();
+        for row in rows {
+            if matches!(self.shares[&row], Share::Defended(_)) {
+                let share = self.share_of(row).unwrap_or(Share::Full);
+                self.shares.insert(row, share);
             }
         }
     }
 
     pub fn targets_changed(&mut self, fresh: bool) {
         self.refused = None;
-        if fresh || self.source != AmountSource::Typed {
+        if fresh || !self.typed {
             self.amount.clear();
         }
     }
 
-    fn fill(&mut self, total: i64, source: AmountSource) {
+    fn fill(&mut self, total: i64) {
         self.amount = total.to_string();
-        self.source = source;
-        self.offer = None;
+        (self.typed, self.offer, self.refused) = (false, None, None);
     }
 
     fn forget_save_damage(&mut self) {
         let damage = self.armed.as_mut().and_then(|armed| armed.damage.take());
-        if damage.is_some() && self.source == AmountSource::Action {
+        if damage.is_some() && !self.typed {
             self.amount.clear();
         }
     }
@@ -198,7 +194,6 @@ pub struct Cast {
     dock: Dock,
     selected: usize,
     also: BTreeSet<usize>,
-    halved: BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,24 +292,7 @@ pub(super) enum RowChoice {
     ConcSave(bool),
     ConcRoll,
     Defended(i64),
-    Counter(Counter, Condition),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Counter {
-    Spend,
-    Recharge,
-    Refill,
-}
-
-impl Counter {
-    pub fn command(self, row: usize, at: usize) -> Command {
-        match self {
-            Self::Spend => Command::Spend(row, at),
-            Self::Recharge => Command::Recharge(row, at),
-            Self::Refill => Command::Refill(row, at),
-        }
-    }
+    Counter(Move<'static>, Condition),
 }
 
 fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
@@ -329,18 +307,18 @@ fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
             Some(Time::Uses { uses, left }) => {
                 if left > 0 {
                     let words = format!("{name} · Spend one use ({left} of {uses} left)");
-                    add(words, Counter::Spend);
+                    add(words, Move::Spend);
                 }
                 if left < uses {
-                    add(format!("Refill {name}"), Counter::Refill);
+                    add(format!("Refill {name}"), Move::Refill);
                 }
             }
             Some(Time::Recharge { spent: false, .. }) => {
-                add(format!("Mark {name} spent"), Counter::Recharge);
+                add(format!("Mark {name} spent"), Move::Recharge);
             }
             Some(Time::Recharge { spent: true, .. }) => {
-                add(format!("Roll the recharge of {name}"), Counter::Recharge);
-                add(format!("Mark {name} ready"), Counter::Refill);
+                add(format!("Roll the recharge of {name}"), Move::Recharge);
+                add(format!("Mark {name} ready"), Move::Refill);
             }
             _ => {}
         }
@@ -405,7 +383,7 @@ impl Run {
     }
 
     pub fn take_note_prefix(&mut self) -> String {
-        if self.dock.source != AmountSource::Typed {
+        if !self.dock.typed {
             return String::new();
         }
         std::mem::take(&mut self.dock.amount)
@@ -452,11 +430,11 @@ impl Run {
         self.dock.badges.insert(row, badge.into());
     }
 
-    pub fn hit_offer(&self) -> Option<&HitOffer> {
+    pub fn hit_offer(&self) -> Option<i64> {
         let selected = self.rows().get(self.page.selected)?;
-        self.dock.offer.as_ref().filter(|offer| {
-            self.page.also.is_empty() && self.dock.amount.is_empty() && selected.key == offer.key
-        })
+        let (key, damage) = self.dock.offer.as_ref()?;
+        let free = self.page.also.is_empty() && self.dock.amount.is_empty();
+        (free && selected.key == *key).then_some(*damage)
     }
 
     pub fn edit_amount(&mut self, words: String) {
@@ -465,7 +443,7 @@ impl Run {
         }
         self.dock.forget_defended();
         self.dock.amount = words;
-        self.dock.source = AmountSource::Typed;
+        self.dock.typed = true;
         (self.dock.refused, self.dock.offer) = (None, None);
     }
 
@@ -481,29 +459,24 @@ impl Run {
             && self.copyable_roll() == Some(total)
         {
             self.select(row);
-            self.dock.fill(total, AmountSource::Action);
+            self.dock.fill(total);
             self.page.focus = Some(FocusTarget::Amount);
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn offer_for_test(&mut self, damage: i64) {
-        self.offer(self.page.selected, damage, "Below AC");
+        self.offer(self.page.selected, damage);
     }
 
-    fn offer(&mut self, row: usize, damage: i64, reason: &'static str) {
-        let key = self.rows()[row].key.clone();
+    fn offer(&mut self, row: usize, damage: i64) {
         self.dock.amount.clear();
-        self.dock.offer = Some(HitOffer {
-            key,
-            damage,
-            reason,
-        });
+        self.dock.offer = Some((self.rows()[row].key.clone(), damage));
     }
 
     pub fn take_hit_offer(&mut self) {
-        if let Some(damage) = self.hit_offer().map(|offer| offer.damage) {
-            self.dock.fill(damage, AmountSource::Action);
+        if let Some(damage) = self.hit_offer() {
+            self.dock.fill(damage);
             self.page.focus = Some(FocusTarget::Amount);
         }
     }
@@ -567,8 +540,7 @@ impl Run {
             Command::Damage(row, _) => armed.pending_attack(*row),
             _ => false,
         };
-        let typed = self.dock.source == AmountSource::Typed;
-        let Some(armed) = self.armed().filter(|_| typed).filter(attack) else {
+        let Some(armed) = self.armed().filter(|_| self.dock.typed).filter(attack) else {
             return self.apply(command);
         };
         let cast = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
@@ -638,10 +610,7 @@ impl Run {
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, &*first.headline());
-            self.standalone = Some(StandaloneRoll::Card {
-                key,
-                roll: first.clone(),
-            });
+            self.standalone = Some((Some(key), first.clone()));
         }
         self.keep_for_reroll(actor, actor, outcome, None);
         Ok(())
@@ -675,7 +644,7 @@ impl Run {
             |random| rolls::roll("DM", &link, Mode::Normal, 0, random),
             |rolled| vec![rolled.line()],
         )?;
-        self.standalone = Some(StandaloneRoll::Dice(rolled));
+        self.standalone = Some((None, rolled));
         Ok(())
     }
 
@@ -761,7 +730,7 @@ impl Run {
             self.show_attack(kept.shown, &outcome);
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let old = kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref());
-            if let Some(StandaloneRoll::Card { key, roll }) = &mut self.standalone
+            if let Some((Some(key), roll)) = &mut self.standalone
                 && *key == self.state.participants[kept.actor].key
                 && Some(&*roll) == old
             {
@@ -901,10 +870,9 @@ impl Run {
             RowChoice::Reroll(die) => self.reroll_with_inspiration(die),
             RowChoice::Defended(damage) => {
                 if saves {
-                    self.set_share(row, self.takes_half(row), Share::Defended(damage));
+                    self.set_share(row, Share::Defended(damage));
                 } else {
-                    self.dock.fill(damage, AmountSource::Action);
-                    self.dock.refused = None;
+                    self.dock.fill(damage);
                 }
                 self.page.focus = Some(FocusTarget::Amount);
                 return;
@@ -920,7 +888,7 @@ impl Run {
             RowChoice::Counter(press, shown) => {
                 let conditions = &self.rows()[row].conditions;
                 if let Some(at) = conditions.iter().position(|c| *c == shown) {
-                    self.run_command(press.command(row, at));
+                    self.run_command(Command::Counter(row, at, press));
                 }
                 return self.follow_with_keyboard();
             }
@@ -951,7 +919,7 @@ impl Run {
                 Ok(())
             }
             RowChoice::Share(share) if saves && self.is_target(row) => {
-                self.set_share(row, false, share);
+                self.set_share(row, share);
                 Ok(())
             }
             RowChoice::Share(_) | RowChoice::Save(_) => return,
@@ -1193,25 +1161,24 @@ impl Run {
         self.aim(row);
         let armor = self.rows()[row].armor_class;
         let mut words = Vec::new();
-        let mut doubt = None;
+        let mut doubt = false;
         if let Some(first) = &outcome.first {
             words.extend(first.natural_words().map(str::to_owned));
             words.push(match armor {
                 Some(armor) => format!("{} vs AC {armor}", first.total),
                 None => format!("{} to hit", first.total),
             });
-            doubt = match (first.natural, armor) {
-                (Some(20), _) => None,
-                (Some(1), _) => Some("Natural 1"),
-                (_, None) => Some("AC unknown"),
-                (_, Some(armor)) => (first.total < armor).then_some("Below AC"),
+            doubt = match first.natural {
+                Some(20) => false,
+                Some(1) => true,
+                _ => armor.is_none_or(|armor| first.total < armor),
             };
         }
         if let Some(damage) = &outcome.damage {
             let total = damage.total.max(0);
-            if let Some(reason) = doubt {
+            if doubt {
                 words.push(format!("if it hits, {total} damage"));
-                self.offer(row, total, reason);
+                self.offer(row, total);
             } else {
                 words.push(format!("{total} damage"));
                 self.dock.amount = total.to_string();
@@ -1246,6 +1213,7 @@ impl Run {
         }
         (self.dock.refused, self.dock.offer) = (None, None);
         self.dock.saves.remove(&row);
+        self.dock.shares.remove(&row);
         self.dock.badges.remove(&row);
         self.save_targets_changed();
     }
@@ -1260,7 +1228,7 @@ impl Run {
             self.page.select_row(row);
             self.page.focus = Some(FocusTarget::Amount);
         }
-        self.dock.saves.insert(row, TargetSave::default());
+        self.dock.saves.insert(row, Save::Pending);
         (self.dock.refused, self.dock.offer) = (None, None);
         self.save_targets_changed();
     }
@@ -1310,60 +1278,45 @@ impl Run {
         }
     }
 
-    fn set_save(&mut self, row: usize, result: Save) {
-        let Some(RollLink::SaveDc { success, dc, .. }) = self.armed().map(|a| &a.link) else {
-            return;
-        };
-        let (half, share) = match (result.made(*dc), success) {
-            (Some(false), _) => (false, Share::Full),
-            (Some(true), OnSave::Half) => (true, Share::Full),
-            (Some(true), OnSave::NoDamage) => (false, Share::Zero),
-            _ => (false, Share::Decide),
-        };
-        self.resolve_save(row, TargetSave { result, share }, half);
-    }
-
-    pub(super) fn set_share(&mut self, row: usize, half: bool, share: Share) {
-        let result = self.target_save(row).result;
-        self.resolve_save(row, TargetSave { result, share }, half);
-    }
-
-    fn resolve_save(&mut self, row: usize, save: TargetSave, half: bool) {
-        self.cast_armed_spell();
-        self.dock.refused = None;
+    fn set_save(&mut self, row: usize, save: Save) {
         self.dock.saves.insert(row, save);
-        self.page.mark_half(row, half);
-        if self.has_save_amount() {
-            self.page.focus = Some(FocusTarget::Amount);
+        match self.dock.share_of(row) {
+            Some(share) => self.set_share(row, share),
+            None => {
+                self.dock.shares.remove(&row);
+                self.save_settled();
+            }
         }
     }
 
-    fn target_save(&self, row: usize) -> TargetSave {
-        self.dock.saves.get(&row).copied().unwrap_or_default()
+    pub(super) fn set_share(&mut self, row: usize, share: Share) {
+        self.dock.shares.insert(row, share);
+        if self.save_caster().is_some() {
+            self.dock.saves.entry(row).or_default();
+            self.save_settled();
+        }
+    }
+
+    fn save_settled(&mut self) {
+        self.cast_armed_spell();
+        self.dock.refused = None;
+        if self.has_save_amount() {
+            self.page.focus = Some(FocusTarget::Amount);
+        }
     }
 
     pub(super) fn has_save(&self, row: usize) -> bool {
         self.dock.saves.contains_key(&row)
     }
 
-    pub(super) fn fixed_damage(&self, row: usize) -> Option<i64> {
-        self.save_caster()?;
-        match self.target_save(row).share {
-            Share::Zero => Some(0),
-            Share::Defended(amount) => Some(amount),
-            _ => None,
-        }
-    }
-
     fn save_question(&self, row: usize) -> Option<&'static str> {
         if self.save_caster().is_none() || !self.is_target(row) {
             return None;
         }
-        let save = self.target_save(row);
-        match (save.share, save.result) {
-            (Share::Decide, Save::Pending) => Some("Save needed"),
-            (Share::Decide, _) if self.has_save_amount() => Some("Saved · choose damage"),
-            _ => None,
+        match self.dock.saves.get(&row) {
+            _ if self.dock.shares.contains_key(&row) => None,
+            None | Some(Save::Pending) => Some("Save needed"),
+            Some(_) => self.has_save_amount().then_some("Saved · choose damage"),
         }
     }
 
@@ -1400,6 +1353,11 @@ impl Run {
 
     pub fn armed_view(&self) -> Option<ArmedView> {
         let armed = self.armed()?;
+        let stop = if self.page.lookup_open || self.page.notes_open {
+            "Choose Stop to finish."
+        } else {
+            "Escape stops."
+        };
         let mut actions = Vec::new();
         let mut status = match &armed.link {
             RollLink::SaveDc { damage, .. } => {
@@ -1414,7 +1372,7 @@ impl Run {
                     actions.push((roll, ArmedAction::RollDamage));
                 }
                 if targets.is_empty() {
-                    "Click each target. Escape stops.".to_owned()
+                    format!("Click each target. {stop}")
                 } else {
                     let count = crate::design::count(targets.len(), "target", "targets");
                     let hint = if self.has_save_amount() {
@@ -1431,22 +1389,13 @@ impl Run {
                 if self.page.selected != armed.actor {
                     actions.push(("Roll for them", ArmedAction::RollForThem));
                 }
-                "Click a target, then type the player’s damage. Escape stops.".to_owned()
+                format!("Click a target, then type the player’s damage. {stop}")
             }
-            _ => {
-                "Click a target to roll against it. Enter applies Amount. Escape stops.".to_owned()
+            _ if self.hit_offer().is_some() => {
+                "If it hits, take the offered damage (I), then press Enter.".to_owned()
             }
+            _ => format!("Click a target to roll against it. {stop}"),
         };
-        if let Some(HitOffer { reason, .. }) = self.hit_offer() {
-            status = if self.page.lookup_open {
-                format!("{reason}. Choose the damage to fill Amount, then press Enter.")
-            } else {
-                format!("{reason}. If it hits, press I to fill Amount, then Enter to apply damage.")
-            };
-        }
-        if self.page.lookup_open || self.page.notes_open {
-            status = status.replace("Escape stops.", "Choose Stop to finish.");
-        }
         match self.target_mode() {
             Some(Mode::Advantage) => status.insert_str(0, "With advantage. "),
             Some(Mode::Disadvantage) => status.insert_str(0, "With disadvantage. "),
@@ -1476,7 +1425,7 @@ impl Run {
     }
 
     pub(super) fn has_save_amount(&self) -> bool {
-        let typed = self.dock.source == AmountSource::Typed && !self.dock.amount.trim().is_empty();
+        let typed = self.dock.typed && !self.dock.amount.trim().is_empty();
         let armed = self.armed().filter(|armed| armed.saves());
         armed.is_some_and(|armed| armed.damage.is_some() || typed)
     }
@@ -1542,7 +1491,7 @@ impl Run {
             return;
         };
         self.dock.forget_defended();
-        self.dock.source = AmountSource::Action;
+        self.dock.typed = false;
         for row in self.targets() {
             self.dock.badges.remove(&row);
             self.state.roll_results.remove(&row);
@@ -1564,15 +1513,15 @@ impl Run {
         let shares = shares.filter(|(row, _)| self.is_target(*row));
         shares
             .map(|(row, share)| {
-                let save = self.target_save(row);
-                let made = match save.result.made(dc) {
+                let save = self.dock.saves.get(&row);
+                let made = match save.and_then(|save| save.made(dc)) {
                     Some(true) => "Saved · ",
                     Some(false) => "Failed · ",
                     None => "",
                 };
-                let why = match save.share {
-                    Share::Defended(_) => " (defence)",
-                    _ if self.takes_half(row) => " (half)",
+                let why = match self.dock.shares.get(&row) {
+                    Some(Share::Defended(_)) => " (defence)",
+                    Some(Share::Half) => " (half)",
                     _ => "",
                 };
                 (row, format!("{made}{share} damage{why}"))
@@ -1591,7 +1540,6 @@ impl Run {
             },
             selected: self.page.selected,
             also: self.page.also.clone(),
-            halved: self.page.halved.clone(),
         }
     }
 
@@ -1629,8 +1577,7 @@ impl Run {
         }
         self.page.keyboard_row = None;
         self.dock = cast.dock;
-        self.page
-            .restore_targets(cast.selected, cast.also, cast.halved);
+        self.page.restore_targets(cast.selected, cast.also);
     }
 
     pub fn row_badge(&self, row: usize) -> Option<String> {
@@ -1706,10 +1653,8 @@ impl Run {
             }
             return defended(&p.definition, &self.dock.badges.get(&row)?.kinds);
         };
-        if self.dock.source != AmountSource::Action
-            || self.target_save(row).share == Share::Zero
-            || self.save_question(row).is_some()
-        {
+        let share = self.dock.shares.get(&row);
+        if self.dock.typed || !matches!(share, Some(Share::Full | Share::Half)) {
             return None;
         }
         let mut kinds = armed.kinds.clone();
@@ -1723,11 +1668,11 @@ impl Run {
         let RollLink::SaveDc { dc, .. } = self.armed()?.link else {
             return None;
         };
-        Some(match self.target_save(row).result {
+        Some(match self.dock.saves.get(&row)? {
             Save::Pending => return None,
             Save::Manual(true) => "Save made".into(),
             Save::Manual(false) => "Save failed".into(),
-            Save::Roll(total) if total >= dc => format!("Saved ({total})"),
+            Save::Roll(total) if *total >= dc => format!("Saved ({total})"),
             Save::Roll(total) => format!("Failed ({total})"),
         })
     }

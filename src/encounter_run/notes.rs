@@ -75,9 +75,6 @@ impl Run {
         for words in refused {
             notes.push(Note::new(Tone::Warning, words).dismiss());
         }
-        if let Some(rolled) = self.recharge_result() {
-            notes.push(Note::new(Tone::Success, &rolled.words));
-        }
         if let Some(words) = self
             .notice
             .as_ref()

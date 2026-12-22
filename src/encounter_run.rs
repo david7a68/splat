@@ -282,8 +282,8 @@ pub struct Run {
     reads_from: Option<Uuid>,
     carried: CarriedHp,
     pub rest_order: u64,
-    standalone: Option<dock::StandaloneRoll>,
-    recharged: Option<Recharged>,
+    /// The last roll with no target: of the row with this key, or of the dice field.
+    standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     typed: BTreeMap<(String, Field), String>,
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
@@ -356,14 +356,6 @@ pub(crate) fn continue_blocked(
             ContinueFault::LaterPlay => CONTINUE_LATER,
         })
 }
-#[derive(Clone)]
-pub struct Recharged {
-    die: i64,
-    name: String,
-    words: String,
-    step: usize,
-}
-
 #[derive(Clone, Debug)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
@@ -676,12 +668,6 @@ impl Run {
             .filter(|_| self.state.phase == Phase::Running)
             .find(|index| self.rows()[*index].present)
             .filter(|index| Some(*index) != self.current())
-    }
-
-    pub fn recharge_result(&self) -> Option<&Recharged> {
-        self.recharged
-            .as_ref()
-            .filter(|recharged| recharged.step == self.dm_steps)
     }
 
     pub fn roll_table(

@@ -173,8 +173,9 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .items_end()
         .child(name)
         .child(div().w(slots).flex_none().child(initiative));
-    let set =
-        |index: usize| people[index].initiative.is_some() && !Run::invalid_total(&run.total_text(index));
+    let set = |index: usize| {
+        people[index].initiative.is_some() && !Run::invalid_total(&run.total_text(index))
+    };
     let everyone_set = (0..people.len()).all(|index| !people[index].present || set(index));
     let mut rank = 0;
     let mut places = vec![(None, None); people.len()];

@@ -1,4 +1,5 @@
 //! What the run page and its keys do and say.
+use super::rolling::Share;
 use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
 use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
@@ -136,6 +137,7 @@ impl Run {
 
     pub(super) fn clear_targets(&mut self) {
         self.dock.offer = None;
+        self.dock.shares.clear();
         self.page.clear_targets();
     }
 
@@ -183,7 +185,7 @@ impl Run {
     }
 
     pub fn takes_half(&self, row: usize) -> bool {
-        self.page.halved.contains(&row)
+        self.dock.shares.get(&row) == Some(&Share::Half)
     }
 
     pub fn enter(&mut self) {
@@ -286,6 +288,7 @@ impl Run {
             if !self.page.remove_target(index) {
                 return;
             }
+            self.dock.shares.remove(&index);
         } else {
             self.page.add_target(index);
         }
@@ -329,12 +332,8 @@ impl Run {
             return;
         }
         self.dock.offer = None;
-        let half = !self.takes_half(index);
-        if self.save_caster().is_some() {
-            self.set_share(index, half, super::rolling::Share::Full);
-        } else {
-            self.page.mark_half(index, half);
-        }
+        let half = self.takes_half(index);
+        self.set_share(index, if half { Share::Full } else { Share::Half });
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -349,12 +348,12 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        let part = if self.takes_half(row) {
-            amount / 2
-        } else {
-            amount
-        };
-        self.fixed_damage(row).unwrap_or(part)
+        match self.dock.shares.get(&row) {
+            Some(Share::Half) => amount / 2,
+            Some(Share::Zero) => 0,
+            Some(Share::Defended(amount)) => *amount,
+            Some(Share::Full) | None => amount,
+        }
     }
 
     pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {

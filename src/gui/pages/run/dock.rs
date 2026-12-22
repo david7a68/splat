@@ -177,8 +177,8 @@ pub(super) fn amount_feedback(
         let status = kit::Status::new(icons::WARN, reason.to_owned(), warning);
         return Some(kit::target(kit::status(&status), reason.to_owned()).into_any_element());
     }
-    if let Some(offer) = run.hit_offer() {
-        let words = format!("{} damage if it hits", offer.damage);
+    if let Some(damage) = run.hit_offer() {
+        let words = format!("{damage} damage if it hits");
         let button = kit::Button::secondary("run-hit-offer", words)
             .density(Density::Read)
             .hint("Put the damage in Amount if it hits.")
@@ -244,12 +244,10 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             )
             .into_any_element(),
         ),
-        (None, Some((total, line, name))) => {
-            let shown = match run.recharge_result() {
-                Some(_) => "Recharge d6".to_owned(),
-                None => line.clone(),
-            };
-            let words = kit::text::one_line(Type::Small, c.muted, shown);
+        (None, Some(roll)) => {
+            let (line, total) = (roll.line(), roll.total);
+            let name = format!("Rolled {total}");
+            let words = kit::text::one_line(Type::Small, c.muted, line.clone());
             Some(
                 kit::h_flex()
                     .gap(theme::XS)

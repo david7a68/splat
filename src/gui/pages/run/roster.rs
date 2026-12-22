@@ -1,7 +1,7 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
 use super::{measure, on_run, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
-use crate::encounter_run::effect::Time;
+use crate::encounter_run::effect::{Move, Time};
 use crate::encounter_run::rolling::RowAction;
 use crate::encounter_run::view;
 use crate::encounter_run::{
@@ -558,6 +558,7 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
             }
         }
     };
+    let recharge = |row, at| Command::Counter(row, at, Move::Recharge);
     let count = match condition.time() {
         Some(Time::Rounds { left: 0, .. }) => Part {
             color: c.result.warning,
@@ -571,15 +572,12 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
         ),
         Some(Time::Uses { .. }) => count.act(
             format!("Spend one use of {name} of {who}"),
-            command(Command::Spend),
+            command(|row, at| Command::Counter(row, at, Move::Spend)),
         ),
-        Some(Time::Recharge { spent: true, .. }) => count.icon(icons::DICE).act(
-            format!("Roll the recharge of {name}"),
-            command(Command::Recharge),
-        ),
-        Some(Time::Recharge { .. }) => {
-            count.act(format!("Mark {name} spent"), command(Command::Recharge))
-        }
+        Some(Time::Recharge { spent: true, .. }) => count
+            .icon(icons::DICE)
+            .act(format!("Roll the recharge of {name}"), command(recharge)),
+        Some(Time::Recharge { .. }) => count.act(format!("Mark {name} spent"), command(recharge)),
         _ => {
             let words = count.words.clone();
             count.act(words, Run::conditions_for)

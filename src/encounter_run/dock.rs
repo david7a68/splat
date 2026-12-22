@@ -1,14 +1,5 @@
 //! Amount: what the DM types, and what it does to the targets.
-use super::{Command, FocusTarget, Panel, Recharged, Run};
-
-#[derive(Clone, Debug)]
-pub(super) enum StandaloneRoll {
-    Dice(crate::rolls::Rolled),
-    Card {
-        key: String,
-        roll: crate::rolls::Rolled,
-    },
-}
+use super::{Command, FocusTarget, Panel, Run};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -152,28 +143,14 @@ impl Run {
         })
     }
 
-    pub fn dock_roll(&self) -> Option<(i64, String, String)> {
-        if let Some(Recharged {
-            die, name, words, ..
-        }) = self.recharge_result()
-        {
-            return Some((*die, words.clone(), name.clone()));
-        }
-        let Some(StandaloneRoll::Dice(rolled)) = &self.standalone else {
-            return None;
-        };
-        Some((
-            rolled.total,
-            rolled.line(),
-            format!("Rolled {}", rolled.total),
-        ))
+    pub fn dock_roll(&self) -> Option<&crate::rolls::Rolled> {
+        let (card, roll) = self.standalone.as_ref()?;
+        card.is_none().then_some(roll)
     }
 
     pub fn card_roll(&self) -> Option<&crate::rolls::Rolled> {
-        let StandaloneRoll::Card { key, roll } = self.standalone.as_ref()? else {
-            return None;
-        };
-        (self.rows().get(self.panel_row())?.key == *key).then_some(roll)
+        let (card, roll) = self.standalone.as_ref()?;
+        (self.rows().get(self.panel_row())?.key == *card.as_ref()?).then_some(roll)
     }
 }
 

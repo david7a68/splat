@@ -102,12 +102,13 @@ pub(super) fn render(
             let Some(at) = p.conditions.iter().position(|c| c == &press.condition) else {
                 return;
             };
-            use crate::encounter_run::Command;
-            run.run_command(if press.restore {
-                Command::Refill(row, at)
+            use crate::encounter_run::{Command, effect::Move};
+            let step = if press.restore {
+                Move::Refill
             } else {
-                Command::Spend(row, at)
-            });
+                Move::Spend
+            };
+            run.run_command(Command::Counter(row, at, step));
         });
         view.combat(reading.card(&p.conditions, move |press, w, cx| change(press, w, cx)))
     } else {

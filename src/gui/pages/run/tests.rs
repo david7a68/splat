@@ -1,7 +1,7 @@
 //! The run's screenshots and interaction tests. Captures are named after the scenarios' steps
 //! (`encounter-run__04-participant-selected__1200x800`), so they pair with the reference
 //! captures.
-use super::test_open::{open_saved, start};
+use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};

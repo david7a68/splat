@@ -96,7 +96,7 @@ impl Time {
 }
 
 /// What moves an effect: an edge of someone's turn, or the DM's press.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Move<'a> {
     /// This edge of the turn of the participant with this key.
     Turn { edge: Edge, whose: &'a str },

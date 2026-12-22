@@ -6208,7 +6208,7 @@ fn list_formats_group() {
         shell.click("Bridge guards");
         shell.expect_contains("HP lots");
         list_capture(shell, size, "07-group-in-plan");
-        crate::gui::pages::run::test_open::open_saved(shell, crate::fixtures::RUN);
+        crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
         shell.click("Add to fight");
         shell.type_in("Find a group", "Bridge guards");
         shell.expect_contains("HP lots");
@@ -6291,7 +6291,7 @@ fn list_formats_roster() {
         assert_eq!(fs::read_to_string(&path).unwrap(), bad);
         shell.click("Back to encounters");
         fs::write(&path, &text).unwrap();
-        crate::gui::pages::run::test_open::start(shell, file);
+        crate::gui::pages::run::tests_open::start(shell, file);
         fs::write(&path, &bad).unwrap();
         shell.update_app(|app| {
             app.encounters

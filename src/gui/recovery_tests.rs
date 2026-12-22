@@ -4,7 +4,7 @@
     reason = "the test edits a fixture as an outside editor would"
 )]
 use super::harness::{Exit, Shell};
-use super::pages::{library::tests::loaded, run::test_open::open_saved};
+use super::pages::{library::tests::loaded, run::tests_open::open_saved};
 use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 
