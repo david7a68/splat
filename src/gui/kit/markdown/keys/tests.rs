@@ -39,6 +39,10 @@ fn keys_change_only_what_they_say() {
         (Enter, "- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
         (Enter, "Pond\n- ‸fish", Some("Pond\n\n- \n- ‸fish")),
         (Enter, "- a\n\n  b‸", Some("- a\n\n  b\n- ‸")),
+        (Enter, "7. ‸\n1. Go south", None),
+        (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n4) four")),
+        (Enter, "- - ash‸\n\n\t* fir", None),
+        (Enter, "- item\n  - ‸\n\n  tail", None),
         (Enter, "‸- one", None),
         (Enter, "plain words‸", None),
         (Enter, "- «one\n- two»", None),
@@ -59,6 +63,9 @@ fn keys_change_only_what_they_say() {
         (Strong, "***«word»***", Some("*«word»*")),
         (Strong, "a ‸b", Some("a **‸**b")),
         (Strong, "a **‸**b", Some("a ‸b")),
+        (Strong, "‸", Some("**‸**")),
+        (Emphasis, "*‸**", None),
+        (Emphasis, "Pond\n\n*‸* *", None),
         (Emphasis, "<https://x.org‸>", None),
         (Strong, "**«- **»", None),
         (Strong, "«a\n\nb»", None),
@@ -97,3 +104,4 @@ fn a_pasted_address_becomes_one_link() {
     assert_eq!(paste(words, "Gate"), None);
     assert_eq!(paste(words, "A ] in"), None);
 }
+mod oracle;

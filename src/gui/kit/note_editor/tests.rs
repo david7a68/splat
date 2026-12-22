@@ -1747,10 +1747,7 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
                 at
             }
             "other words" => {
-                let changed = words
-                    .replace("forced_trip", "ferry_roll")
-                    .replace("1d20", "1d12")
-                    .replace("1-20", "1-12");
+                let changed = words.replace("Arrival", "Ambush!");
                 pair.loaded_words(shell, &changed);
                 shell.wait(std::time::Duration::from_millis(250));
                 at
