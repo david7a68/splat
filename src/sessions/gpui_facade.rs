@@ -1036,7 +1036,7 @@ impl Sessions {
             session,
             switch_from: owner.filter(|id| *id != session),
             fight: self.running,
-            input: settings.input().map(str::to_owned),
+            input: settings.in_use().input.as_deref().map(str::to_owned),
         })
     }
 

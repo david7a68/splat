@@ -4833,11 +4833,11 @@ impl Sessions {
             live.recorder
                 .restart_after_stop(Some(crate::recording::Restart {
                     tool,
-                    input: settings.input().map(str::to_owned),
+                    input: settings.in_use().input.as_deref().map(str::to_owned),
                 }));
             return Ok(());
         }
-        self.begin_recording(session, tool, settings.input())
+        self.begin_recording(session, tool, settings.in_use().input.as_deref())
     }
 
     fn recording_session_label(&mut self, session: Uuid) -> String {
