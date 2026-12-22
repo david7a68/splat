@@ -669,7 +669,7 @@ fn a_file_with_a_fault_stops_only_itself() {
     bench.write("Torn.md", BROKEN);
     bench.write("Wolf copy.md", bench.read("Wolf.md"));
     let locked = bench.file("Locked.md");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     bench.watch();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
     let issues = bench.library.loaded.as_ref().unwrap().issues(None);
