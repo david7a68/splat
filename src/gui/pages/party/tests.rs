@@ -729,7 +729,7 @@ fn a_party_made_by_hand() {
         shell.read_app(|app| app.party.by_hand.form.is_none()),
         "Back gives the list back"
     );
-    shell.press("ctrl-k");
+    shell.press("ctrl-k escape");
     delete_by_hand(&mut shell, &file);
 }
 
