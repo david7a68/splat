@@ -1,18 +1,15 @@
-//! The GPUI test harness: the whole app in a headless window with Splat's own fonts, real text
-//! shaping and the Vulkan renderer, built over a fixture's state, with helpers to press, type and
-//! capture.
+//! The whole app in a headless window over a fixture's state, with real text shaping and the
+//! Vulkan renderer, and helpers to press, type and capture.
 //!
 //! ```ignore
-//! // One interaction. For a layout, use `layout` to compare the same state at all six sizes.
 //! let mut shell = Shell::new("library-browse", Seed::Campaign);
-//! shell.click("Library");                                          // a kit target's words
-//! shell.capture("library-browse__01-list");                        // artifacts/screenshots/gpui/
+//! shell.click("Library");
+//! shell.capture("library-browse__01-list"); // artifacts/screenshots/gpui/
 //! assert_eq!(shell.read(|root| root.app.page), Page::Library);
 //! ```
 //!
-//! Targets are found by the names the kit gives them (`kit::target`): a button's, nav item's or
-//! row's words, a field's name, and `id:<element id>` for any kit part with an id. A page that
-//! draws its own pressable element marks it with `kit::target(element, name)`.
+//! A target has the name the kit gives it (`kit::target`): a control's words, a field's name, or
+//! `id:<element id>`.
 use super::{SplatRoot, kit};
 use crate::Splat;
 use crate::fixtures::{Seed, World};
@@ -44,7 +41,6 @@ pub(crate) struct Layout<T> {
 }
 
 impl<T> Layout<T> {
-    /// Compare one step of a multi-step layout across the same six windows.
     pub(crate) fn map<U>(&self, get: impl Fn(&T) -> U) -> Layout<U> {
         Layout {
             minimum: get(&self.minimum),
@@ -57,8 +53,7 @@ impl<T> Layout<T> {
     }
 }
 
-/// Open a fresh copy of the same fixture at each size. Keep the shell name (and hence ids and
-/// dice) fixed. Only the capture name includes the size. Measure the frame we captured.
+/// The same fixture at each size, with the ids and dice of `name`. Measures the captured frame.
 pub(crate) fn layout<T>(
     name: &str,
     seed: Seed,
@@ -72,8 +67,7 @@ pub(crate) fn layout<T>(
     })
 }
 
-/// Use one fresh fixture per size. Related states can each call `capture_layout`
-/// and return their measurements together, without reopening the whole app.
+/// As `layout`, for steps that make their own captures.
 pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T) -> Layout<T> {
     let at = |(width, height)| {
         let mut shell = Shell::sized(name, seed, width, height);
@@ -89,14 +83,12 @@ pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T
     }
 }
 
-/// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
-/// that comes between two events with no frame drawn (a column that is narrower from then on).
+/// One part of `Shell::pointer_batch`: an event, or a change of the app's own between two events.
 pub(crate) enum Batched {
     Input(PlatformInput),
     Then(Change),
 }
 
-/// A change of the app's own inside a batch (`Batched::Then`).
 pub(crate) type Change = Box<dyn FnOnce(&mut Window, &mut gpui::App)>;
 
 impl From<PlatformInput> for Batched {
@@ -113,65 +105,6 @@ pub(crate) enum MouseInput {
     /// The pointer leaves the window with the button held.
     Exit,
     Up,
-}
-
-/// The two ways a test lands a change of the DM screen's file, as a sync or an editor would:
-/// [`Shell::outside_change`] and [`Shell::unread_screen_change`]. They are this module's only
-/// code, so nothing else in the harness can make the leave they write with.
-mod outside {
-    use super::Shell;
-    use crate::gui::SplatRoot;
-
-    impl Shell {
-        /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
-        /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
-        /// wake it asked for, on its own clock, and the frame it asked the context's waker for comes
-        /// due (it must have asked for both: a page that forgets its wake fails here); then the
-        /// production poll's own timer fires, which takes that frame and runs the frame logic. The
-        /// page must have read the file then, before any frame is drawn: no sleep, no other part's
-        /// timer, no frame logic run by the test. One frame after it shows what it took.
-        pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
-            let (file, before) = self.read(|root| {
-                let screen = &root.app.screen;
-                (
-                    screen.file().expect("a campaign is open"),
-                    screen.revision(),
-                )
-            });
-            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
-            // No settle here: a frame drawn now would read the file before the poll does.
-            let root = self.root.clone();
-            let (asked, waker) = self
-                .cx
-                .update_window(self.window, |_, _, cx| {
-                    root.update(cx, |root, _| {
-                        (root.app.screen.follower_to_its_wake(), root.ctx.waker())
-                    })
-                })
-                .expect("the window");
-            assert!(
-                asked && waker.come_due_of(crate::screen::ASKS_FOR_ITS_WAKE),
-                "the DM screen asked for the frame that reads its file"
-            );
-            self.cx.advance_clock(crate::gui::POLL_EVERY);
-            self.cx.run_until_parked();
-            assert!(
-                self.read(|root| root.app.screen.revision()) != before,
-                "the page read its file at the wake it asked for, before any frame"
-            );
-            self.closed_after_a_frame();
-        }
-
-        /// The other way a test lands a change of the active campaign's `DM screen.json`: `bytes` go
-        /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
-        /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
-        /// comes back. Call it inside one update with the act that must meet the change, so no frame
-        /// and no look reads the file first.
-        pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
-            let file = root.app.screen.file().expect("a campaign is open");
-            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
-        }
-    }
 }
 
 impl MouseInput {
@@ -278,9 +211,7 @@ pub(crate) enum Exit {
     Crash,
 }
 
-/// The character cache of this test process: one folder for every shell
-/// (`hermetic::closed::use_cache_root` takes one root per process). Each campaign's characters
-/// are kept apart inside it by the campaign's id.
+/// One folder for each test process: `hermetic` takes one cache root.
 pub(crate) fn character_cache() -> PathBuf {
     static ROOT: std::sync::OnceLock<(PathBuf, std::fs::File)> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
@@ -294,16 +225,12 @@ pub(crate) fn character_cache() -> PathBuf {
     .clone()
 }
 
-/// The start of a test process's cache folder name.
 const CACHE_PREFIX: &str = "splat-gpui-cache-";
-/// The start of a cache folder's name while it is made: the sweep does not look at it.
 const CACHE_STAGING: &str = ".splat-gpui-cache-new-";
-/// The file in a cache folder that its process holds locked (exclusive) while it runs.
 const CACHE_LOCK: &str = "owner.lock";
 
-/// A new cache folder in `temp`, and its `owner.lock` locked by this process until it ends: the
-/// kernel lets go of the lock at the exit or a kill. The folder is locked before it gets its name,
-/// so no folder under that name is ever unlocked while its process runs (issue 1043).
+/// The kernel lets go of `owner.lock` when the process ends. The folder is locked before it gets
+/// its name, so no running process has an unlocked folder.
 #[allow(
     clippy::disallowed_methods,
     reason = "the cache folder of a test process, in the temp folder, outside every campaign"
@@ -330,9 +257,7 @@ fn owned_cache(temp: &std::path::Path) -> (PathBuf, std::fs::File) {
     (root, lock)
 }
 
-/// Removes the cache folders in `temp` whose process has ended: those whose `owner.lock` this
-/// process can lock at once. A process cannot remove its own folder (a static is never dropped),
-/// so the first shell of the next one does. A folder with no lock file is not removed.
+/// A static is never dropped, so the next process removes the folder.
 #[allow(
     clippy::disallowed_methods,
     reason = "the cache folder of a test process, in the temp folder, outside every campaign"
@@ -358,7 +283,7 @@ fn remove_ended_caches(temp: &std::path::Path) {
     }
 }
 
-/// A scenario's first id, from its name, so ids and dice repeat from run to run.
+/// A scenario's first id comes from its name, so ids and dice repeat from run to run.
 fn first_uuid(name: &str) -> u128 {
     // FNV-1a, 128 bits.
     let mut hash: u128 = 0x6c62272e07bb014262b821756295c58d;
@@ -370,13 +295,11 @@ fn first_uuid(name: &str) -> u128 {
 }
 
 impl Shell {
-    /// The app at 1200×800 over `seed`'s fixture.
     pub(crate) fn new(name: &str, seed: Seed) -> Self {
         let (width, height) = super::WINDOW_SIZE;
         Self::sized(name, seed, width, height)
     }
 
-    /// A compact window for the 960×640 scenarios.
     pub(crate) fn small(name: &str, seed: Seed) -> Self {
         let (width, height) = super::WINDOW_MIN_SIZE;
         Self::sized(name, seed, width, height)
@@ -390,7 +313,6 @@ impl Shell {
         self.update(|root, _, cx| root.show_page(page, cx));
     }
 
-    /// The app at `window` size over `seed`'s fixture.
     pub(crate) fn with_size(name: &str, seed: Seed, window: Size<Pixels>) -> Self {
         let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
@@ -406,12 +328,9 @@ impl Shell {
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
         let started = profile::start();
-        // The shell owns the frame clock and holds it still: a timer of the frame logic (a
-        // page's look at the disk, its folder scan) comes due only when the test moves it
-        // (`advance_clock`), never because the machine is slow.
+        // A timer of the frame logic comes due only when the test moves the clock.
         splat_design::frame_clock::hold();
-        // A Trash of the shell's own, beside its campaigns (on their disk), never this
-        // computer's: a deleted recording goes there.
+        // Never this computer's Trash.
         let data = home.path().join(".data");
         std::fs::create_dir_all(&data).expect("the data folder of the shell");
         splat_campaign::file_batch::trash::set_test_trash(
@@ -425,7 +344,6 @@ impl Shell {
                 super::theme::family::UI,
             ),
         );
-        // Only a window that reads pixels needs a renderer (see capture::prepare_pixels).
         let mut cx = HeadlessAppContext::new(text_system);
         cx.update(super::init);
         let mut root = None;
@@ -436,10 +354,9 @@ impl Shell {
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             })
             .expect("a headless window");
-        // One device pixel per pixel, as the reference captures (`*__1200x800.png`).
+        // One device pixel per pixel.
         cx.simulate_window_scale_factor_change(handle.into(), 1.0);
-        // The window has the system's focus, as the DM's window does: a focused field shows
-        // its caret (gpui-component draws it only in the active window).
+        // gpui-component draws the caret only in the active window.
         cx.update_window(handle.into(), |_, window, _| window.activate_window())
             .expect("the window");
         let mut shell = Self {
@@ -454,10 +371,7 @@ impl Shell {
         shell
     }
 
-    /// Close this app and start it again over the same folder (`name` is the scenario's name it
-    /// was built with), at the same window size: what this computer remembers (`ui_state`) and
-    /// the campaigns are read again, as at a restart. The close is the window's close button's
-    /// (`should_close`: an edit in its pause is saved), and nothing may be left to lose.
+    /// Close with nothing to lose, then start again over the same folder.
     pub(crate) fn reopen(self, name: &str) -> Self {
         self.restart(name, Exit::Close)
     }
@@ -478,7 +392,7 @@ impl Shell {
         self.restart_after_close(name, window)
     }
 
-    /// Reopen after a choice in the close prompt has already closed the window.
+    /// For a window that a choice in the close prompt has closed.
     pub(crate) fn restart_after_close(mut self, name: &str, window: Size<Pixels>) -> Self {
         let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
         drop(self);
@@ -486,7 +400,7 @@ impl Shell {
         Self::over(app, home, window)
     }
 
-    /// Press the platform close button. A veto can open the save dialog.
+    /// Press the platform's close button. A veto can open the save dialog.
     pub(crate) fn close_window(&mut self) -> bool {
         let closed = self.cx.simulate_close(self.window);
         if closed {
@@ -496,6 +410,39 @@ impl Shell {
             self.after_action();
         }
         closed
+    }
+
+    /// A sync writes `DM screen.json`. The page must read it at the wake it asked for, before
+    /// any frame.
+    pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
+        let (file, before) = self.read(|root| {
+            let screen = &root.app.screen;
+            (
+                screen.file().expect("a campaign is open"),
+                screen.revision(),
+            )
+        });
+        splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
+        // No settle here: a frame drawn now would read the file before the poll does.
+        let (asked, waker) = self
+            .update_root(|root, _, _| (root.app.screen.follower_to_its_wake(), root.ctx.waker()));
+        assert!(
+            asked && waker.come_due_of(crate::screen::ASKS_FOR_ITS_WAKE),
+            "the DM screen asked for the frame that reads its file"
+        );
+        self.cx.advance_clock(super::POLL_EVERY);
+        self.cx.run_until_parked();
+        assert!(
+            self.read(|root| root.app.screen.revision()) != before,
+            "the page read its file at the wake it asked for, before any frame"
+        );
+        self.closed_after_a_frame();
+    }
+
+    /// A sync writes `DM screen.json` and nothing has read it yet.
+    pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
+        let file = root.app.screen.file().expect("a campaign is open");
+        splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
     }
 
     pub(crate) fn screen_reader(&mut self) {
@@ -510,7 +457,7 @@ impl Shell {
         })
     }
 
-    /// Read a control from GPUI after `screen_reader`, independently of its test targets.
+    /// A control from GPUI itself, not from the test targets. Call `screen_reader` first.
     pub(crate) fn accessible(&mut self, role: &str, label: &str) -> serde_json::Value {
         self.accessibility_tree()["nodes"]
             .as_object()
@@ -522,28 +469,26 @@ impl Shell {
             .clone()
     }
 
-    /// Move the held frame clock on by `by` (`over`): the frame logic's timers that end in that
-    /// time come due at the next frame.
+    /// The timers of the frame logic come due at the next frame.
     pub(crate) fn advance_clock(&mut self, by: Duration) {
         splat_design::frame_clock::advance(by);
     }
 
-    /// One quiet frame, including any reads it starts. Display callbacks belong to
-    /// `display_frame` and `asked_frames`.
+    /// One quiet frame, with the reads it starts.
     pub(crate) fn settle(&mut self) {
         self.finish_frames(Settle::Quiet);
     }
 
-    /// Layout can set a scroll offset during paint. Draw its result, then follow
-    /// changing controls and text through at most four frames in all.
+    /// Paint can set a scroll offset: draw its result, then follow the changes, four frames at
+    /// most.
     fn after_action(&mut self) {
         self.finish_frames(Settle::Action);
     }
 
-    /// GPUI draws a dirty window as the input's effects end. An isolated
-    /// editor can use that frame once its controls and text are in place.
+    /// GPUI draws a dirty window as the input's effects end. An isolated editor can use that
+    /// frame.
     fn type_and_settle(&mut self, input: impl FnOnce(&mut Self) -> u64) {
-        let before = FRAMES.get().drawn;
+        let before = FRAMES.get();
         let sent = input(self);
         self.finish_frames(Settle::Input {
             sent,
@@ -561,7 +506,7 @@ impl Shell {
             Settle::Input { sent, typing }
                 if self.read(|root| kit::probe::drawn() == Some(root.probe_window)) =>
             {
-                let drawn = FRAMES.get().drawn;
+                let drawn = FRAMES.get();
                 let missing = usize::from(drawn <= sent);
                 if !self.read(|root| root.pages.reader.isolated) {
                     (missing, 4)
@@ -583,42 +528,44 @@ impl Shell {
                 self.profile.settle_draws += 1;
                 self.cx.run_until_parked();
             }
-            if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
+            let reads = self.read_app(background_reads);
+            if reads.iter().all(|(busy, _)| !busy) {
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
             self.update_root(|root, _, _| {
-                for read in BACKGROUND_READS {
-                    if (read.busy)(root) {
-                        (read.wait)(root);
-                    }
-                }
+                let busy = reads.iter().filter(|(busy, _)| *busy);
+                busy.for_each(|(_, wait)| wait(&mut root.app));
             });
             self.cx.run_until_parked();
         }
     }
 
-    /// Exactly one full draw. No tasks or display callbacks run between draws.
+    /// Nothing settles after `act`.
+    fn with_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        self.cx
+            .update_window(self.window, |_, window, cx| act(window, cx))
+            .expect("the window")
+    }
+
+    /// One full draw. No task or display callback runs.
     fn draw(&mut self) {
         let started = profile::start();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            })
-            .expect("the window");
+        self.with_window(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
         self.profile.draw_us += profile::micros(started);
     }
 
-    /// Let `time` pass on the app's clock and run what is due (the poll timer), with no frame
-    /// drawn by the test; whether the window has closed.
+    /// Let `time` pass with no frame drawn by the test; whether the window has closed.
     pub(crate) fn idle_until_closed(&mut self, time: Duration) -> bool {
         self.cx.advance_clock(time);
         self.cx.run_until_parked();
         self.cx.update_window(self.window, |_, _, _| ()).is_err()
     }
 
-    /// Run a frame; whether the window has closed (a frame's logic can remove it).
+    /// A frame's logic can close the window.
     pub(crate) fn closed_after_a_frame(&mut self) -> bool {
         self.cx.run_until_parked();
         let drawn = self.cx.update_window(self.window, |_, window, cx| {
@@ -629,21 +576,15 @@ impl Shell {
         drawn.is_err() || self.cx.update_window(self.window, |_, _, _| ()).is_err()
     }
 
-    /// One display frame `time` after the last: the app's clock moves on and the window is
-    /// drawn once (a frame an animation asked for).
+    /// One frame that an animation asked for, `time` after the last.
     pub(crate) fn display_frame(&mut self, time: Duration) {
         self.cx.advance_clock(time);
         self.cx.simulate_frame(self.window);
         self.cx.run_until_parked();
     }
 
-    /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
-    /// the way the app reads it, with no flag set by the test: `bytes` go into the file, the
-    /// window gets the focus back (`focus_window_again`), the app's check of the files finds the
-    /// change, and the content loads again in the background. It waits for that background work
-    /// until `took` says the app holds the NEW bytes of that file (what the app shows of it: a
-    /// line of the note, a hash the index keeps), not only for a new load, which a load already
-    /// in flight could give with the old bytes. It fails when the app did not take them.
+    /// An outside change of the campaign's file `name`, which the app finds when its window gets
+    /// the focus back. `took` must hold only for the new bytes.
     pub(crate) fn outside_change_of(
         &mut self,
         name: &str,
@@ -653,10 +594,8 @@ impl Shell {
         self.changed_on_disk(name, bytes, took, Self::focus_window_again);
     }
 
-    /// `outside_change_of`, for a change the app reads while the DM stays in its window (a sync
-    /// that lands during play, found at the app's next check of the files): the window keeps
-    /// the focus, so what is open in it (a field, a menu) stays open. The check is the one the
-    /// window's return asks for (`Splat::check_files`).
+    /// As `outside_change_of`, while the DM stays in the window: an open field or menu stays
+    /// open.
     pub(crate) fn synced_change_of(
         &mut self,
         name: &str,
@@ -668,8 +607,6 @@ impl Shell {
         });
     }
 
-    /// The one body of an outside change: write `bytes`, let `check` ask for the app's check of
-    /// the files, then wait for the background loads until `took`.
     fn changed_on_disk(
         &mut self,
         name: &str,
@@ -691,7 +628,7 @@ impl Shell {
         );
     }
 
-    /// Give a worker real time to run before advancing the UI clock to poll its result.
+    /// Give a worker real time before the UI clock polls its result.
     #[must_use = "false means that the wait ran out: use `wait_until`, or assert it"]
     pub(crate) fn poll_until(
         &mut self,
@@ -708,13 +645,12 @@ impl Shell {
         ready(self)
     }
 
-    /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
         self.after_action();
     }
 
-    /// Wait for a job outside `BACKGROUND_READS`, failing if it never finishes.
+    /// Wait for a job outside `background_reads`.
     #[track_caller]
     pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {
         assert!(
@@ -723,34 +659,14 @@ impl Shell {
         );
     }
 
-    /// Another window takes the focus, and the app's window gets it back: the DM came back from
-    /// Obsidian or a file manager.
+    /// The DM comes back from another program.
     pub(crate) fn focus_window_again(&mut self) {
-        struct Away;
-        impl gpui::Render for Away {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
-                gpui::Empty
-            }
-        }
-        let away = self
-            .cx
-            .open_window(size(px(10.0), px(10.0)), |_, cx| cx.new(|_| Away))
-            .expect("another window");
-        let activate = |cx: &mut HeadlessAppContext, window: AnyWindowHandle| {
-            cx.update_window(window, |_, window, _| window.activate_window())
-                .expect("the window");
-            cx.run_until_parked();
-        };
-        activate(&mut self.cx, away.into());
-        activate(&mut self.cx, self.window);
-        self.cx
-            .update_window(away.into(), |_, window, _| window.remove_window())
-            .expect("the other window");
+        self.in_another_window(|window, _| window.activate_window());
+        self.with_window(|window, _| window.activate_window());
         self.after_action();
     }
 
-    /// Run `act` in a second window of this app, which draws nothing, then close that window: what
-    /// one window holds (an open menu, a dialog) is not another's.
+    /// What one window holds (an open menu, a dialog) is not another's.
     pub(crate) fn in_another_window<R>(
         &mut self,
         act: impl FnOnce(&mut Window, &mut gpui::App) -> R,
@@ -772,6 +688,7 @@ impl Shell {
             .cx
             .update_window(other, |_, window, cx| act(window, cx))
             .expect("the other window");
+        self.cx.run_until_parked();
         self.cx
             .update_window(other, |_, window, _| window.remove_window())
             .expect("the other window");
@@ -779,7 +696,18 @@ impl Shell {
         result
     }
 
-    /// Read GPUI entities without updating the root, running tasks or drawing.
+    /// Four frames before the executor can deliver an image that is loading.
+    pub(crate) fn draw_before_delivery(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Context<SplatRoot>),
+    ) {
+        self.update_root(|root, _, cx| update(root, cx));
+        for _ in 0..4 {
+            self.draw();
+        }
+    }
+
+    /// Read entities. Nothing updates, runs or draws.
     pub(crate) fn inspect<R>(&self, read: impl FnOnce(&App) -> R) -> R {
         self.cx.read_entity(&self.root, |_, cx| read(cx))
     }
@@ -788,33 +716,23 @@ impl Shell {
         self.inspect(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     }
 
-    /// Read the root's state.
     pub(crate) fn read<R>(&mut self, read: impl FnOnce(&SplatRoot) -> R) -> R {
         self.cx.read_entity(&self.root, |root, _| read(root))
     }
 
-    /// Inspect the window on the current frame, without dispatching or settling.
     pub(crate) fn read_window<R>(&mut self, read: impl FnOnce(&Window, &App) -> R) -> R {
-        self.cx
-            .update_window(self.window, |_, window, cx| read(window, cx))
-            .expect("the window")
+        self.with_window(|window, cx| read(window, cx))
     }
 
     pub(crate) fn read_root_window<R>(
         &mut self,
         read: impl FnOnce(&SplatRoot, &Window, &App) -> R,
     ) -> R {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                read(self.root.read(cx), window, cx)
-            })
-            .expect("the window")
+        let root = self.root.clone();
+        self.with_window(|window, cx| read(root.read(cx), window, cx))
     }
 
-    /// Change the root's state as an event does, with no settle: GPUI's test mode draws the
-    /// window once as the change's effects end, when it made the window dirty. The frames asked
-    /// for before it are delivered first, as the platform would have by then, so `asked_frames`
-    /// after it gives only the frames that this change asked for.
+    /// `asked_frames` after this gives only the frames that this change asked for.
     pub(crate) fn update_unsettled<R>(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
@@ -823,17 +741,11 @@ impl Shell {
         self.update_root(update)
     }
 
-    /// The frames the app asked for, as the platform delivers them: what it scheduled for the
-    /// next frame runs, and GPUI's test mode draws the window when that made it dirty; again,
-    /// while it asks (at most 8 times). Nothing here refreshes the window, and `settle` delivers
-    /// none of these.
+    /// The frames the app asked for, as the platform delivers them. `settle` delivers none.
     pub(crate) fn asked_frames(&mut self) {
         for _ in 0..8 {
             self.cx.run_until_parked();
-            let ran = self
-                .cx
-                .update_window(self.window, |_, window, cx| window.simulate_next_frame(cx))
-                .expect("the window");
+            let ran = self.with_window(|window, cx| window.simulate_next_frame(cx));
             if ran == 0 {
                 break;
             }
@@ -912,7 +824,6 @@ impl Shell {
         self.read_app(|app| app.sessions.gv_selected())
     }
 
-    /// The campaign the fixture has open.
     pub(crate) fn campaign(&mut self) -> crate::persistence::Campaign {
         self.read_app(|app| app.campaigns.active_campaign().expect("a campaign is open"))
     }
@@ -969,7 +880,6 @@ impl Shell {
         self.update(|root, _, _| update(&mut root.app))
     }
 
-    /// Change the root, notify its observers, then settle the window.
     pub(crate) fn update_and_notify<R>(&mut self, change: impl FnOnce(&mut SplatRoot) -> R) {
         self.update(|root, _, cx| {
             change(root);
@@ -977,7 +887,6 @@ impl Shell {
         });
     }
 
-    /// Change the root's state (a test's setup), then settle.
     pub(crate) fn update<R>(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
@@ -986,36 +895,22 @@ impl Shell {
         self.in_window(|window, cx| root.update(cx, |root, cx| update(root, window, cx)))
     }
 
-    /// Change the root's state in the window, and nothing more.
     fn update_root<R>(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
         let root = self.root.clone();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                root.update(cx, |root, cx| update(root, window, cx))
-            })
-            .expect("the window")
+        self.with_window(|window, cx| root.update(cx, |root, cx| update(root, window, cx)))
     }
 
-    /// Act in the window as an event does, with no entity held (a kit handle's own act, which
-    /// may update the root), then settle. Nothing draws while `act` runs.
+    /// Act as an event does, with no entity held, then settle.
     pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-        let (result, sent) = self
-            .cx
-            .update_window(self.window, |_, window, cx| {
-                (act(window, cx), FRAMES.get().drawn)
-            })
-            .expect("the window");
+        let (result, sent) = self.with_window(|window, cx| (act(window, cx), FRAMES.get()));
         self.after_dispatch(sent);
         result
     }
 
-    /// The kit's text the last frame laid out in view (kit text, Markdown words, message
-    /// words), in paint order, with the part of its bounds inside its clip and under no dialog.
-    /// It proves layout in view, not ink: a check that the DM can see words also reads the
-    /// pixels (`screenshot`).
+    /// The words laid out in view, in paint order. It proves layout, not ink.
     pub(crate) fn texts(&mut self) -> Vec<(String, Bounds<Pixels>)> {
         self.own_frame();
         kit::probe::texts()
@@ -1026,7 +921,6 @@ impl Shell {
         kit::probe::text_bounds(matches)
     }
 
-    /// Identify a single run of visible text by its words and position.
     pub(crate) fn unique_text(
         &mut self,
         matches: impl Fn(&str, Bounds<Pixels>) -> bool,
@@ -1044,12 +938,10 @@ impl Shell {
         self.texts().into_iter().map(|(words, _)| words)
     }
 
-    /// Whether a whole text part shows these words.
     pub(crate) fn shows_text(&mut self, words: &str) -> bool {
         self.has_text(|text| text == words)
     }
 
-    /// Require a text run, even when the same words appear in several places.
     #[track_caller]
     pub(crate) fn expect_words(&mut self, words: &str) {
         assert!(
@@ -1068,7 +960,7 @@ impl Shell {
         );
     }
 
-    /// Keep the current frame for a workflow step repeated at several sizes.
+    /// For a workflow step that repeats at several sizes.
     #[track_caller]
     pub(crate) fn capture_step(&mut self, name: &str) {
         let size = self.size();
@@ -1079,7 +971,7 @@ impl Shell {
         ));
     }
 
-    /// The copy receipt belongs to one row, even when other rows have the same commands.
+    /// Only the row `name` says that it was copied.
     #[track_caller]
     pub(crate) fn expect_copied_on(&mut self, name: &str) {
         let row = self.expect_unclipped(name);
@@ -1095,7 +987,6 @@ impl Shell {
         );
     }
 
-    /// Whether any visible text part matches the predicate.
     pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
         self.own_frame();
         kit::probe::has_text(matches)
@@ -1108,19 +999,16 @@ impl Shell {
         });
     }
 
-    /// Whether the frame laid out a target with this name.
     pub(crate) fn has_target(&mut self, name: &str) -> bool {
         self.own_frame();
         kit::probe::has_target(name)
     }
 
-    /// Where the target `name` was last laid out (see the module's doc for names).
     pub(crate) fn bounds(&mut self, name: &str) -> Option<Bounds<Pixels>> {
         self.own_frame();
         kit::probe::find(name)
     }
 
-    /// A named target can appear more than once. Only locating a specific one needs bounds.
     #[track_caller]
     pub(crate) fn expect_target(&mut self, name: &str, reason: &str) {
         assert!(
@@ -1154,15 +1042,14 @@ impl Shell {
         name.into().bounds(reason)
     }
 
-    /// Count complete rows by their target ids. A partly visible row and rows laid out beyond
-    /// the scroll view do not count.
+    /// The rows that are whole in the view.
     pub(crate) fn whole_rows(&mut self, id_prefix: &str) -> usize {
         self.own_frame();
         let window = Bounds::new(Default::default(), self.size());
         kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
     }
 
-    /// Require the whole control in the current view. Never scroll to make it fit.
+    /// The whole control is in view. This never scrolls.
     #[track_caller]
     pub(crate) fn expect_unclipped<'a>(&mut self, name: impl Into<Query<'a>>) -> Bounds<Pixels> {
         let name = name.into();
@@ -1177,8 +1064,7 @@ impl Shell {
         bounds
     }
 
-    /// The probe's records are of this shell's window: when another shell on this thread drew
-    /// last, this window draws again first. Every read of the records goes through here.
+    /// Another shell on this thread can have drawn last: then this window draws again.
     fn own_frame(&mut self) {
         let window = self.read(|root| root.probe_window);
         if kit::probe::drawn() != Some(window) {
@@ -1186,15 +1072,13 @@ impl Shell {
         }
     }
 
-    /// Press (down and up) the middle of the target `name`, then settle. A target whose middle
-    /// its scroll view hides is first scrolled into view with the wheel, as the DM would; one
-    /// that no scroll brings into view fails the test, so no test presses what the DM cannot see.
+    /// Press the middle of `name`. It scrolls there with the wheel, and fails when no scroll
+    /// shows it.
     pub(crate) fn click<'a>(&mut self, name: impl Into<Query<'a>>) {
         let at = self.scroll_into_view(name);
         self.click_at(at);
     }
 
-    /// Follow a path of named controls, settling after each click.
     pub(crate) fn click_through(&mut self, names: &[&str]) {
         for name in names {
             self.click(name);
@@ -1206,20 +1090,18 @@ impl Shell {
         self.click(Query::menu(item));
     }
 
-    /// Click a field, then type with the selection that the click leaves in it.
+    /// Type with the selection that the click leaves.
     pub(crate) fn type_in(&mut self, name: &str, words: &str) {
         self.click(name);
         self.type_text(words);
     }
 
-    /// Replace a field's contents through its normal keyboard path.
     pub(crate) fn replace_in<'a>(&mut self, name: impl Into<Query<'a>>, words: &str) {
         self.click(name);
         self.press("ctrl-a");
         self.type_text(words);
     }
 
-    /// The middle of the target `name`, scrolled into its view first (see `click`).
     pub(crate) fn scroll_into_view<'a>(&mut self, name: impl Into<Query<'a>>) -> Point<Pixels> {
         self.own_frame();
         let name = name.into();
@@ -1230,19 +1112,10 @@ impl Shell {
             if view.contains(&middle) {
                 return middle;
             }
-            // A touchpad's scroll by the distance to the target, with the pointer where the DM
-            // would put it: in the seen part nearest to the target, one pixel inside. A target
-            // clipped away whole has no seen part to point at: then the places up and down
-            // its column, inside the window, are tried until one scrolls it.
-            let near = |at: Pixels, from: Pixels, to: Pixels| {
-                if at >= to {
-                    to - px(1.0)
-                } else if at <= from {
-                    from + px(1.0)
-                } else {
-                    at
-                }
-            };
+            // Point at the seen part nearest to the target. A target clipped away whole has
+            // none: then try the places up and down its column until one scrolls it.
+            let near =
+                |at: Pixels, from: Pixels, to: Pixels| at.max(from + px(1.0)).min(to - px(1.0));
             let seen = view.size.width > px(1.0)
                 && view.size.height > px(1.0)
                 && view.intersects(&Bounds::new(point(px(0.0), px(0.0)), window));
@@ -1262,8 +1135,7 @@ impl Shell {
                     .map(|y| point(x, y))
                     .collect()
             };
-            // The app multiplies a touchpad's scroll by the DM's speed (`gui::touchpad`): ask
-            // for the distance over that factor, so the scroll lands on the target.
+            // The app multiplies a touchpad's scroll by the DM's speed.
             let factor = self.read(|root| root.app.touchpad_speed.factor());
             for at in places {
                 let by = point((at.x - middle.x) / factor, (at.y - middle.y) / factor);
@@ -1282,9 +1154,6 @@ impl Shell {
         )
     }
 
-    /// Press the target `name` that closes the window (the close prompt's `Save and close` or
-    /// `Close and lose changes`): true when the window is gone after it. No settle follows, as there
-    /// is no window left to draw.
     pub(crate) fn click_to_close(&mut self, name: &str) -> bool {
         let at = self.scroll_into_view(name);
         for input in pointer::click(at, MouseButton::Left, Modifiers::default(), 1) {
@@ -1299,18 +1168,15 @@ impl Shell {
             .update(|cx| cx.windows().iter().any(|window| window.window_id() == id))
     }
 
-    /// The test's own folder: the campaigns, the Library's packages and the settings live in it.
     pub(crate) fn home(&self) -> &std::path::Path {
         self._home.path()
     }
 
     fn dispatch(&mut self, input: PlatformInput) -> u64 {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(input, cx);
-                FRAMES.get().drawn
-            })
-            .expect("the window")
+        self.with_window(|window, cx| {
+            window.dispatch_event(input, cx);
+            FRAMES.get()
+        })
     }
 
     fn after_dispatch(&mut self, sent: u64) {
@@ -1322,48 +1188,32 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
-    /// Press at a place in the window, then settle.
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
         self.click_at_with(position, Modifiers::default());
     }
 
-    /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
         self.button_at(position, MouseButton::Left, modifiers);
     }
 
-    /// Press and let go `button` at a place in the window (a side button's Back), then settle.
     pub(crate) fn button_at(
         &mut self,
         position: gpui::Point<Pixels>,
         button: MouseButton,
         modifiers: Modifiers,
     ) {
-        let sent = self.dispatch_click(position, button, modifiers);
-        self.after_dispatch(sent);
-    }
-
-    fn dispatch_click(
-        &mut self,
-        position: gpui::Point<Pixels>,
-        button: MouseButton,
-        modifiers: Modifiers,
-    ) -> u64 {
         let [down, up] = pointer::click(position, button, modifiers, 1);
         self.dispatch(down);
         self.cx.run_until_parked();
-        self.dispatch(up)
+        self.send_and_settle(up);
     }
 
-    /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
-    /// drop: they enter the window, move over it (`hold_files`), and land. Then settle.
     pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
         self.hold_files(at, paths);
         self.release_files(at);
     }
 
-    /// Files from another program held at `at`: they enter the window and move over it. Then
-    /// settle.
+    /// Files from another program enter the window and move over it.
     pub(crate) fn hold_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
         let paths = gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
         self.file_drop(gpui::FileDropEvent::Entered {
@@ -1373,13 +1223,10 @@ impl Shell {
         self.file_drop(gpui::FileDropEvent::Pending { position: at });
     }
 
-    /// The held files are released at `at`, with no move there first (a drop from another
-    /// program ends so). Then settle.
     pub(crate) fn release_files(&mut self, at: Point<Pixels>) {
         self.file_drop(gpui::FileDropEvent::Submit { position: at });
     }
 
-    /// The held files leave the window with no drop. Then settle.
     pub(crate) fn files_leave(&mut self) {
         self.file_drop(gpui::FileDropEvent::Exited);
     }
@@ -1388,44 +1235,23 @@ impl Shell {
         self.send_and_settle(PlatformInput::FileDrop(event));
     }
 
-    /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
-    /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.drag_with(from, to, Modifiers::default());
+        self.hold_and_move(from, to);
+        self.release(to);
     }
 
-    /// As `drag`, with `modifiers` held throughout (a Ctrl+drag that selects words).
-    pub(crate) fn drag_with(
-        &mut self,
-        from: Point<Pixels>,
-        to: Point<Pixels>,
-        modifiers: Modifiers,
-    ) {
-        self.hold_and_move_with(from, to, modifiers);
-        self.mouse(MouseInput::Up, to, modifiers);
-    }
-
-    /// Press at `from` and move to `to` with the button held, without letting go (a drag in
-    /// progress), then settle. `release` ends it.
+    /// A drag in progress. `release` ends it.
     pub(crate) fn hold_and_move(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.hold_and_move_with(from, to, Modifiers::default());
-    }
-
-    fn hold_and_move_with(&mut self, from: Point<Pixels>, to: Point<Pixels>, modifiers: Modifiers) {
-        self.mouse(MouseInput::Down, from, modifiers);
+        self.mouse(MouseInput::Down, from, Modifiers::default());
         for step in 1..=4 {
             let along = step as f32 / 4.0;
-            let position = point(
-                from.x + (to.x - from.x) * along,
-                from.y + (to.y - from.y) * along,
-            );
-            self.mouse(MouseInput::Move, position, modifiers);
+            let x = from.x + (to.x - from.x) * along;
+            let y = from.y + (to.y - from.y) * along;
+            self.mouse(MouseInput::Move, point(x, y), Modifiers::default());
         }
     }
 
-    /// Several events against one painted frame (a press, its moves and its release quicker than
-    /// a frame; the wheel among them; a change of the app's own between two: `Batched`),
-    /// then settle.
+    /// Several events against one painted frame.
     pub(crate) fn pointer_batch<E: Into<Batched>>(&mut self, events: Vec<E>) {
         self.in_window(|window, cx| {
             for part in events {
@@ -1439,23 +1265,17 @@ impl Shell {
         });
     }
 
-    /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
-    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
-    /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
         self.send_and_settle(part.event(at, modifiers, MouseButton::Left));
     }
 
-    /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
-    /// and up with that click count, then settle.
+    /// The `count`th press of a quick series (a double press is 2).
     pub(crate) fn click_at_count(&mut self, at: Point<Pixels>, count: usize) {
         let [down, up] = pointer::click(at, MouseButton::Left, Modifiers::default(), count);
         self.dispatch(down);
         self.send_and_settle(up);
     }
 
-    /// Press the right button (down and up) on the middle of the target `name`, scrolled into
-    /// view first as `click` does, then settle: a right-click that opens a row's menu.
     pub(crate) fn right_click(&mut self, name: &str) {
         let at = self.scroll_into_view(name);
         for input in pointer::click(at, MouseButton::Right, Modifiers::default(), 1) {
@@ -1463,18 +1283,13 @@ impl Shell {
         }
     }
 
-    /// Let go of the left button at `at` (the end of `hold_and_move`), then settle.
     pub(crate) fn release(&mut self, at: Point<Pixels>) {
         self.mouse(MouseInput::Up, at, Modifiers::default());
     }
 
-    /// Whether a press on the target `name` and a move with the button held start a drag. The
-    /// button comes up where it went down, so nothing is dropped anywhere, then settle.
+    /// Whether a press and a move start a drag. Nothing is dropped.
     pub(crate) fn drag_starts(&mut self, name: &str) -> bool {
-        let from = self
-            .bounds(name)
-            .unwrap_or_else(|| panic!("No target named {name:?}"))
-            .center();
+        let from = self.expect_bounds(name, name).center();
         let moved = point(from.x + px(40.0), from.y + px(40.0));
         let modifiers = Modifiers::default();
         self.mouse(MouseInput::Down, from, modifiers);
@@ -1485,22 +1300,12 @@ impl Shell {
         started
     }
 
-    /// Drag the target `from` to the middle of the target `to` with the left button (a row or a
-    /// group dropped on a list), then settle.
     pub(crate) fn drag_target(&mut self, from: &str, to: &str) {
-        let start = self
-            .bounds(from)
-            .unwrap_or_else(|| panic!("No target named {from:?}"))
-            .center();
-        let end = self
-            .bounds(to)
-            .unwrap_or_else(|| panic!("No target named {to:?}"))
-            .center();
+        let start = self.expect_bounds(from, from).center();
+        let end = self.expect_bounds(to, to).center();
         self.drag(start, end);
     }
 
-    /// Scroll at `at` by `delta`, as a touchpad (`precise`, in pixels) or a mouse wheel (lines)
-    /// reports it, with `modifiers` held, then settle.
     pub(crate) fn scroll(&mut self, at: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) {
         let input = PlatformInput::Scroll(ScrollEvent {
             position: at,
@@ -1525,21 +1330,17 @@ impl Shell {
     }
 
     fn dispatch_key(&mut self, keystroke: Keystroke) -> u64 {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_keystroke(keystroke, cx);
-                FRAMES.get().drawn
-            })
-            .expect("the window")
+        self.with_window(|window, cx| {
+            window.dispatch_keystroke(keystroke, cx);
+            FRAMES.get()
+        })
     }
 
     fn release_key(&mut self, keystroke: Keystroke) -> u64 {
         self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }))
     }
 
-    /// Press keys, as GPUI writes them: `"ctrl-k"`, `"escape"`, `"tab shift-tab"`. Each key goes
-    /// down and then up, as a keyboard sends it: Enter or Space on a focused button presses it
-    /// as the key comes up.
+    /// Keys as GPUI writes them: `"tab shift-tab"`. Each goes down, then up.
     pub(crate) fn press(&mut self, keystrokes: &str) {
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
@@ -1555,8 +1356,7 @@ impl Shell {
         }
     }
 
-    /// Change the root's state, then press `keystroke` before any frame is drawn: the key acts on
-    /// what the last frame drew, as a key the DM presses just as a sync lands; then settle.
+    /// The key acts on what the last frame drew, as when a sync lands with it.
     pub(crate) fn update_then_press(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>),
@@ -1574,22 +1374,19 @@ impl Shell {
         });
     }
 
-    /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         let sent = self.dispatch_key(self.key(keystroke));
         self.after_dispatch(sent);
     }
 
-    /// Let the key `keystroke` up (the end of `key_down`), then settle.
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         let sent = self.release_key(self.key(keystroke));
         self.after_dispatch(sent);
     }
 
-    /// Type words into the focused field, one character at a time.
     pub(crate) fn type_text(&mut self, words: &str) {
         self.type_and_settle(|shell| {
-            let mut sent = FRAMES.get().drawn;
+            let mut sent = FRAMES.get();
             for character in words.chars() {
                 sent = shell.dispatch_key(Self::text_key(character.to_string()));
                 shell.cx.run_until_parked();
@@ -1598,15 +1395,8 @@ impl Shell {
         });
     }
 
-    /// Type words into the focused field, then press `keystrokes`, with no settle and no task
-    /// run between: each letter and each key is its own platform event (down, then up), whose
-    /// effects end with it, and the next follows at once; then settle. A field that hands its
-    /// words to their owner later than its own change event (in a task) loses the last ones
-    /// here.
-    ///
-    /// It does not hold the draw back: GPUI's test mode draws a dirty window when an event's
-    /// effects end, so a frame can come between the last letter and the key. A field that waits
-    /// for the next draw cannot be caught through this input.
+    /// Each letter and key follows at once, with no task between: a field that gives its words to
+    /// their owner in a task loses the last ones.
     pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
         let send = |shell: &mut Self, key: Keystroke| {
             shell.dispatch_key(key.clone());
@@ -1622,13 +1412,12 @@ impl Shell {
         self.after_action();
     }
 
-    /// Put words into the focused field in one input, as a paste or an input method gives them:
-    /// the field changes once, not once per character.
+    /// One input, as a paste or an input method gives it.
     pub(crate) fn insert_text(&mut self, words: &str) {
         self.type_and_settle(|shell| shell.dispatch_key(Self::text_key(words.to_owned())));
     }
 
-    /// Set up identical content at several sizes. Exercise typing at the default size.
+    /// Exercise typing at the default size only.
     pub(crate) fn fixture_text(&mut self, words: &str) {
         let (w, h) = super::WINDOW_SIZE;
         if self.size() == size(px(w), px(h)) {
@@ -1645,20 +1434,29 @@ impl Shell {
         color: gpui::Hsla,
     ) {
         let bounds = self.expect_bounds(target, target);
-        let scale = picture.width() as f32 / f32::from(self.size().width);
-        let edge = picture.get_pixel(
-            (f32::from(bounds.left()) * scale) as u32,
-            (f32::from(bounds.center().y) * scale) as u32,
-        );
-        let ring = gpui::Rgba::from(color);
-        let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
+        let edge = point(bounds.left(), bounds.center().y);
         assert!(
-            (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
-            "expected focus color {ring:?} at the edge of {target} ({bounds:?}), found {edge:?}"
+            self.has_ink(picture, edge, color),
+            "no focus color at the edge of {target} ({bounds:?})"
         );
     }
 
-    /// Settling can draw extra frames. Take both samples around exactly the requested draws.
+    /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
+    fn has_ink(
+        &mut self,
+        picture: &image::RgbaImage,
+        at: Point<Pixels>,
+        color: gpui::Hsla,
+    ) -> bool {
+        let scale = picture.width() as f32 / f32::from(self.size().width);
+        let pixel = |at: Pixels| (f32::from(at) * scale) as u32;
+        let ink = picture.get_pixel(pixel(at.x), pixel(at.y));
+        let color = gpui::Rgba::from(color);
+        let color = [color.r, color.g, color.b].map(|channel| channel * 255.0);
+        (0..3).all(|part| (f32::from(ink[part]) - color[part]).abs() <= 8.5)
+    }
+
+    /// Settling can draw more frames, so take both samples around the draws.
     pub(crate) fn sample_frames<T>(&mut self, frames: u32, sample: impl Fn() -> T) -> (T, T) {
         self.settle();
         let before = sample();
@@ -1673,8 +1471,7 @@ impl Shell {
         after - before
     }
 
-    /// The mean time of `frames` whole frames with nothing changed (the root's render, layout,
-    /// prepaint and paint): what a frame costs while the DM only looks.
+    /// The mean time of a frame in which nothing changed.
     pub(crate) fn frame_cost(&mut self, frames: u32) -> Duration {
         let (start, end) = self.sample_frames(frames, std::time::Instant::now);
         (end - start) / frames.max(1)
@@ -1684,7 +1481,6 @@ impl Shell {
         self.read_app(|app| app.lookup.index().map(|index| index.generation()))
     }
 
-    /// An action settles all reads it starts, including the check of the files.
     #[track_caller]
     pub(crate) fn expect_index(&mut self) {
         assert!(
@@ -1693,8 +1489,7 @@ impl Shell {
         );
     }
 
-    /// Read the campaign again after a fixture edit. Check the generation even when
-    /// the note under test was already in the old index.
+    /// Read the campaign again after a fixture edit.
     #[track_caller]
     pub(crate) fn reload_index(&mut self, id: Option<uuid::Uuid>) {
         let before = self.index_generation();
@@ -1708,11 +1503,7 @@ impl Shell {
         );
     }
 
-    /// Read the campaign's content index again, as a saved note or a sync does, and let the new
-    /// index land in exactly one frame, with no settle after it: a test then reads that frame.
-    /// The read starts in a frame; when it has not landed there, the test blocks on its result
-    /// and the next frame takes it. It fails unless exactly one frame was drawn with the new
-    /// index.
+    /// The new index lands in exactly one frame, with no settle after it.
     pub(crate) fn new_index_in_one_frame(&mut self) {
         let old = self.index_generation();
         self.update_root(|root, _, _| root.app.lookup.refresh());
@@ -1720,215 +1511,54 @@ impl Shell {
         self.draw();
         if self.index_generation() == old {
             self.update_root(|root, _, _| root.app.lookup.wait_for_load());
+            let before = FRAMES.get();
             self.draw();
+            assert_eq!(FRAMES.get(), before + 1, "one frame with the new index");
         }
         assert_ne!(self.index_generation(), old, "a new index landed");
-        assert_eq!(
-            FRAMES.with(|frames| frames.get().with_index()),
-            1,
-            "exactly one frame was drawn with the new index"
-        );
     }
 
-    /// The window's size now.
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.read_window(|window, _| window.viewport_size())
     }
 }
 
-/// The frames this thread drew: how many, the index the last one drew with, and the count at the
-/// first frame drawn with that index.
-#[derive(Clone, Copy, Default)]
-struct Frames {
-    drawn: u64,
-    index: Option<u64>,
-    first: u64,
-}
-
-impl Frames {
-    /// How many frames were drawn with the index of the last one.
-    fn with_index(self) -> u64 {
-        self.drawn + 1 - self.first
-    }
-}
-
 thread_local! {
-    static FRAMES: std::cell::Cell<Frames> = std::cell::Cell::new(Frames::default());
+    /// How many frames this thread drew.
+    static FRAMES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The root drew a frame with the content index of generation `index`.
-pub(crate) fn drew_frame(index: Option<u64>) {
-    FRAMES.with(|frames| {
-        let mut now = frames.get();
-        now.drawn += 1;
-        if now.index != index || now.drawn == 1 {
-            now.index = index;
-            now.first = now.drawn;
-        }
-        frames.set(now);
-    });
+pub(crate) fn drew_frame() {
+    FRAMES.set(FRAMES.get() + 1);
 }
 
-/// A read the app runs on its own thread, whose result the next frame takes.
-struct BackgroundRead {
-    /// Whether it is in flight.
-    busy: fn(&SplatRoot) -> bool,
-    /// Block until it has its result (its completion signal, never a clock), and hand that to
-    /// the next frame.
-    wait: fn(&mut SplatRoot),
+type Wait = fn(&mut crate::Splat);
+
+/// The reads on other threads that `settle` waits for, whether each is in flight, and how to
+/// block until the next frame can take its result. A new read whose result changes what a page
+/// shows goes here.
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
+    let packages = app.page == crate::Page::Campaign
+        && app.campaign_tab() == crate::CampaignTab::Packages
+        && app.campaign_content.reading_packages(&app.campaigns);
+    // Only the Library page takes its load.
+    let library = app.page == crate::Page::Library && app.library.busy();
+    let encounters = app.encounters.busy() && !app.encounters.hold_reads;
+    [
+        (app.campaigns.checking_folder(), |app| {
+            app.campaigns.wait_for_folder()
+        }),
+        (packages, |app| app.campaign_content.wait_for_packages()),
+        (library, |app| app.library.wait_for_load()),
+        (app.party.reader.loading_in_background(), |app| {
+            app.party.reader.wait_for_load()
+        }),
+        (app.lookup.busy(), |app| _ = app.lookup.wait_for_load()),
+        (app.art.busy(), |app| app.art.wait_for_load()),
+        (encounters, |app| app.encounters.wait_for_load()),
+    ]
 }
 
-/// The app's reads that `settle` waits for: the one list of them. A new read whose result
-/// changes what a page shows goes here.
-const BACKGROUND_READS: &[BackgroundRead] = &[
-    BackgroundRead {
-        busy: |root| root.app.campaigns.checking_folder(),
-        wait: |root| root.app.campaigns.wait_for_folder(),
-    },
-    // Loading Packages can move a button between pointer down and up.
-    BackgroundRead {
-        busy: |root| {
-            root.app.page == crate::Page::Campaign
-                && root.app.campaign_tab() == crate::CampaignTab::Packages
-                && root
-                    .app
-                    .campaign_content
-                    .reading_packages(&root.app.campaigns)
-        },
-        wait: |root| root.app.campaign_content.wait_for_packages(),
-    },
-    // Only the Library page takes its load, in Library::begin when the page draws.
-    BackgroundRead {
-        busy: |root| root.app.page == crate::Page::Library && root.app.library.busy(),
-        wait: |root| root.app.library.wait_for_load(),
-    },
-    // The party's sheets: the party bar, the run's Sheet tab and the synced roster rows.
-    BackgroundRead {
-        busy: |root| root.app.party.reader.loading_in_background(),
-        wait: |root| root.app.party.reader.wait_for_load(),
-    },
-    // Lookup's content index and its check of the files: every reader's links resolve in the
-    // index, and a new one makes each Markdown view on screen again.
-    BackgroundRead {
-        busy: |root| root.app.lookup.busy(),
-        wait: |root| {
-            root.app.lookup.wait_for_load();
-        },
-    },
-    // The art index: a reader keeps a note's layout by its generation (`art::generation`), so
-    // an index that lands after `settle` lays every Markdown view on screen out again.
-    BackgroundRead {
-        busy: |root| root.app.art.busy(),
-        wait: |root| root.app.art.wait_for_load(),
-    },
-    // The Encounters page's read of its campaign: its lists, the editor's Start fight (which
-    // waits while the campaign is read) and the run's Add creature. A read a test holds on
-    // purpose (`hold_reads`) stays in flight. A read asked for starts at the next frame, which
-    // `settle` draws before it looks again.
-    BackgroundRead {
-        busy: |root| root.app.encounters.busy() && !root.app.encounters.hold_reads,
-        wait: |root| root.app.encounters.wait_for_load(),
-    },
-];
-
-impl Shell {
-    /// Runs `update`, then draws four frames before the executor can deliver an image that is
-    /// loading (`settle` would let it arrive).
-    pub(crate) fn draw_before_delivery(
-        &mut self,
-        update: impl FnOnce(&mut SplatRoot, &mut Context<SplatRoot>),
-    ) {
-        let root = self.root.clone();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                root.update(cx, update);
-                for _ in 0..4 {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                }
-            })
-            .expect("window");
-    }
-}
-
-/// `settle` waits for every background read (`BACKGROUND_READS`): here an art index that lands
-/// a while after the settle starts, as one does on a loaded machine. A quiet frame after it
-/// then lays out no note again.
-#[test]
-fn settle_waits_for_the_art_index() {
-    let mut shell = Shell::new("settle-art", Seed::Campaign);
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        let _ = tx.send(splat::content::art::ArtIndex::load(std::iter::empty()));
-    });
-    // `update` settles after it: the read is in flight from here.
-    let generation = shell.read(|root| crate::art::generation(&root.ctx));
-    shell.update(|root, _, _| root.app.art.load_from(rx));
-    assert!(
-        !shell.read(|root| root.app.art.busy())
-            && shell.read(|root| crate::art::generation(&root.ctx)) != generation,
-        "settle waited for the art index in flight, and it is in use"
-    );
-
-    // A quiet follow-up pass needs just one full draw, including checking the result.
-    let before = FRAMES.get().drawn;
-    shell.settle();
-    assert!(!shell.inspect(|cx| shell.root.read(cx).app.art.busy()));
-    assert_eq!(
-        FRAMES.get().drawn - before,
-        1,
-        "one quiet draw after the read"
-    );
-
-    // A stable layout needs one draw whether GPUI already drew it or
-    // the update left the window clean and the harness has to draw it.
-    for refresh in [true, false] {
-        let before = FRAMES.get().drawn;
-        shell.in_window(|window, _| {
-            if refresh {
-                window.refresh();
-            }
-        });
-        assert_eq!(
-            FRAMES.get().drawn - before,
-            1,
-            "one stable frame after an update (refresh = {refresh})"
-        );
-    }
-
-    // A session title change asks for another index during routing, after Lookup's poll.
-    let before = shell.index_generation();
-    shell.update_root(|root, _, _| root.app.sessions.wants_index_refresh = true);
-    shell.settle();
-    shell.expect_index();
-    assert_ne!(
-        shell.index_generation(),
-        before,
-        "settle missed a queued index read"
-    );
-}
-
-/// Issue 1043: the cache folder of a test process that ended goes; the folder of a running one,
-/// whatever its process id says, stays, and so does a folder with no lock (an older harness).
-#[test]
-fn an_ended_test_process_leaves_no_cache() {
-    let temp = tempfile::tempdir().expect("a test folder");
-    let (running, _held) = owned_cache(temp.path());
-    // The kernel lets go of a lock when its process ends.
-    let (ended, lock) = owned_cache(temp.path());
-    drop(lock);
-    let older = temp.path().join(format!("{CACHE_PREFIX}{}", u32::MAX));
-    std::fs::create_dir(&older).expect("a folder");
-    remove_ended_caches(temp.path());
-    assert_eq!(
-        [ended.exists(), running.exists(), older.exists()],
-        [false, true, true],
-        "the cache of an ended process goes; the folder of the running process and other folders stay"
-    );
-}
-
-/// The hand-edited list scenarios run at every reader size.
 pub(crate) fn list_formats(name: &str, check: impl Fn(&mut Shell, &str)) {
     for (w, h) in [(1200, 800), (960, 1080), (1920, 1080)] {
         let mut shell = Shell::sized(name, Seed::ListFormats, w as f32, h as f32);

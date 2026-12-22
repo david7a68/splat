@@ -986,7 +986,7 @@ impl Render for SplatRoot {
         places::keyboard(self, window, cx);
         kit::focus::note_focus(window, cx);
         #[cfg(test)]
-        harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
+        harness::drew_frame();
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
         kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);

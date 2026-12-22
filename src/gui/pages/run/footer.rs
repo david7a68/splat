@@ -206,9 +206,11 @@ fn close_dialog(
     let mut recovery = Vec::new();
     if signed_out {
         let connect = kit::Button::secondary("run-close-connect", "Connect D&D Beyond");
-        recovery.push(connect.on_click(on_run(cx, |run| {
-            run.dismiss_dialog();
-            run.page.wants_sign_in = true;
+        recovery.push(connect.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.dismiss_dialog();
+            }
+            root.app.open_sign_in();
         })));
     }
     if conflict {

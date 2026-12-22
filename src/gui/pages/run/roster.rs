@@ -646,7 +646,7 @@ fn read_rule(
 ) {
     if let Some(run) = root.app.encounters.run_mut() {
         if let Some(rule) = condition_rule(run, name) {
-            run.page.wants_lookup = Some(rule);
+            let _ = root.app.open_entry_file(&rule);
             if let Some(handle) = &root.pages.lookup.panel_focus {
                 window.focus(handle, cx);
             }

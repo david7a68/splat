@@ -5,6 +5,7 @@ use super::{
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
+use splat_content_ui::requests::Ask;
 
 pub struct Note {
     pub tone: Tone,
@@ -181,12 +182,12 @@ impl Run {
                 self.page.show(super::Panel::Log);
                 self.page.wants_side_closed = true;
             }
-            Fix::Packages => self.page.wants_packages = true,
+            Fix::Packages => self.page.asks.push(Ask::Packages),
             Fix::EditGroup(id) => {
                 let mut groups = self.groups.iter().flat_map(|groups| groups.iter());
-                self.page.wants_group_editor = groups
-                    .find(|group| group.id == id)
-                    .map(|group| group.path.clone());
+                let group = groups.find(|group| group.id == id);
+                let ask = group.map(|group| Ask::RunGroup(group.path.clone()));
+                self.page.asks.extend(ask);
             }
             Fix::UseSheets => {
                 let (label, line) = if self.carried.saved {
@@ -197,7 +198,7 @@ impl Run {
                 let rows = self.back_to_sheets();
                 self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
             }
-            Fix::Read(file) => self.page.wants_lookup = Some(file),
+            Fix::Read(file) => self.page.asks.push(Ask::File(file)),
         }
     }
 
