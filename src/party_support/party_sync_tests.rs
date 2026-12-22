@@ -1,3 +1,7 @@
+#![allow(
+    clippy::field_reassign_with_default,
+    reason = "a test sets the few private fields that its case is about"
+)]
 use super::*;
 impl Reader {
     /// The party page is open on a linked campaign.

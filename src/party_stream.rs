@@ -54,9 +54,9 @@ impl Stream {
         let ctx = ctx.waker();
         thread::spawn(move || {
             let end = listen(&session, &campaign, &stop, |event| {
-                let sent = tx.send(event).map_err(|_| "The reader is gone.")?;
+                tx.send(event).map_err(|_| "The reader is gone.")?;
                 ctx.request_repaint();
-                Ok(sent)
+                Ok(())
             });
             let _ = tx.send(end.unwrap_or(Event::Closed));
             ctx.request_repaint();

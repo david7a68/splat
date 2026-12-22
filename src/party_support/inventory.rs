@@ -166,7 +166,7 @@ trait Service {
 enum Request {
     Refresh,
     Catalog,
-    Send(u64, Change),
+    Send(u64, Box<Change>),
 }
 
 enum Reply {
@@ -446,7 +446,7 @@ impl Inventory {
 
     fn accept(&mut self, reply: Result<Reply, String>) {
         let sent = match self.pending.take().map(|(task, _)| task) {
-            Some(Request::Send(_, change)) => Some(change),
+            Some(Request::Send(_, change)) => Some(*change),
             _ => None,
         };
         let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
@@ -595,7 +595,7 @@ impl Reader {
 
     fn send_change(&mut self, change: Change, session: Session, ctx: &StateContext) {
         if let Some(character) = self.inventory_character() {
-            self.request_inventory(session, ctx, Request::Send(character, change));
+            self.request_inventory(session, ctx, Request::Send(character, change.into()));
         }
     }
 
@@ -833,7 +833,7 @@ mod tests {
         let alive = Arc::new(());
         let gate = Arc::downgrade(&alive);
         shop.lose_reply = true;
-        let send = Request::Send(1, add);
+        let send = Request::Send(1, add.into());
         let reply = run(shop, send.clone(), &gate);
         inv.show();
         inv.toggle(201);
@@ -1002,7 +1002,7 @@ mod tests {
         let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
         inv.enter_catalog(None);
         shop.lose_reply = true;
-        let send = Request::Send(1, add);
+        let send = Request::Send(1, add.into());
         inv.pending = Some((send.clone(), mpsc::channel().1));
         inv.accept(run(&mut shop, send, &gate));
         assert!(
@@ -1016,13 +1016,13 @@ mod tests {
         );
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         shop.lose_reply = false;
-        let send = Request::Send(1, first);
+        let send = Request::Send(1, first.into());
         inv.pending = Some((send.clone(), mpsc::channel().1));
         inv.accept(run(&mut shop, send, &gate));
         assert_eq!(shop.writes, 1, "never replay or remove a changed stack");
         let said = &inv.acts.newest_first().next().unwrap().words;
         assert!(said.contains("changed"));
-        inv.accept(run(&mut shop, Request::Send(1, other), &gate));
+        inv.accept(run(&mut shop, Request::Send(1, other.into()), &gate));
         assert_eq!(
             inv.stack(1).unwrap().quantity,
             2,
@@ -1030,7 +1030,7 @@ mod tests {
         );
         assert_eq!(inv.stack(0).unwrap().quantity, 5);
         let remove = Change::Leave(inv.stack(0).unwrap().clone(), 0);
-        assert!(run(&mut shop, Request::Send(1, remove), &Weak::new()).is_err());
+        assert!(run(&mut shop, Request::Send(1, remove.into()), &Weak::new()).is_err());
         assert_eq!(shop.writes, 2, "a closed campaign cannot write");
     }
 }
