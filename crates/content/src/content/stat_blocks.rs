@@ -1492,16 +1492,28 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
-/// The cell with a new number. The words after the number, and after the passive score of an
-/// initiative, are the DM's.
-fn with_number(cell: &str, number_words: &str, passive: bool) -> String {
-    let end = cell.find(char::is_whitespace).unwrap_or(cell.len());
-    let words = cell[end..].trim();
-    let score = words.strip_prefix('(').filter(|_| passive);
+/// The cell with a new number. Only the old number goes, with the passive score of an initiative,
+/// or a formula. All other words are the DM's.
+fn with_number(cell: &str, new: &str, passive: bool) -> String {
+    let unsigned = cell.strip_prefix(['+', '-', '−']).unwrap_or(cell);
+    let words = unsigned.trim_start_matches(|c: char| c.is_ascii_digit());
+    if words.len() == unsigned.len() {
+        let kept = !cell.starts_with('=') && cell.contains(char::is_alphabetic);
+        return if kept {
+            format!("{new} {cell}")
+        } else {
+            new.to_owned()
+        };
+    }
+    let spaced = words.strip_prefix([',', ';', ':', '.']);
+    let words = spaced
+        .filter(|it| it.starts_with(char::is_whitespace))
+        .unwrap_or(words);
+    let score = words.trim_start().strip_prefix('(').filter(|_| passive);
     let score = score.and_then(|it| it.split_once(')'));
     let score = score.filter(|(score, _)| score.trim().parse::<i64>().is_ok());
-    let words = score.map_or(words, |(_, words)| words.trim());
-    format!("{number_words} {words}").trim_end().to_owned()
+    let words = score.map_or(words, |(_, words)| words);
+    format!("{new}{words}").trim().to_owned()
 }
 
 pub(super) fn patch(
@@ -1512,18 +1524,32 @@ pub(super) fn patch(
     let kind = &entry.kind;
     if kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
-            let before = numeric(&entry.fields, key);
-            let after = numeric(expected, key);
-            if before != after
-                && let Some(n) = after
-                && let Some(Value::String(raw)) = expected
-                    .get_mut("splat_creature")
-                    .and_then(|v| v.get_mut(prose))
-                && !raw.is_empty()
+            let Some(n) =
+                numeric(expected, key).filter(|n| numeric(&entry.fields, key) != Some(*n))
+            else {
+                continue;
+            };
+            let raw = string(expected, "splat_creature", prose);
+            let raw = if raw.is_empty() {
+                invalid_vital(entry, key)
+            } else {
+                Some(raw)
+            };
+            let text = with_number(&raw.unwrap_or_default(), &n.to_string(), false);
+            if text != n.to_string()
+                && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
             {
-                let end = raw.find(char::is_whitespace).unwrap_or(raw.len());
-                raw.replace_range(..end, &n.to_string());
+                creature.insert(prose.into(), text.into());
             }
+        }
+        let challenge = string(expected, "splat_creature", "cr_text");
+        if !challenge.is_empty()
+            && val(&entry.fields, "splat_creature", "cr_text").is_none()
+            && let Some(raw) = raw_cell(entry, CHALLENGE_NAMES)
+            && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
+        {
+            let text = with_number(&raw, &challenge, false);
+            creature.insert("cr_text".into(), text.into());
         }
     }
     let (rendered, new_extras) = section_and_extras(expected, kind)?;
@@ -1581,8 +1607,8 @@ pub(super) fn patch(
                 }
                 if let Some(cell) = cell {
                     let passive = name == "Initiative";
-                    let counts = (passive || abilities) && number(&cell.value, false).is_ok();
-                    let words = counts.then(|| with_number(&cell.value, value, passive));
+                    let words =
+                        (passive || abilities).then(|| with_number(&cell.value, value, passive));
                     let value = words.as_deref().unwrap_or(value);
                     edits.push((cell.range.clone(), layout::replacement(value)?));
                 } else if current.is_some() {
@@ -1645,6 +1671,10 @@ pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
         return None;
     }
     let (names, _, _) = NUMBER_ROWS.iter().find(|(_, stat, _)| *stat == key)?;
+    raw_cell(entry, names)
+}
+
+fn raw_cell(entry: &Entry, names: &[&str]) -> Option<String> {
     let table = stat_table(&entry.body, "creature", headers("creature"))?;
     let row = table.row_any(names)?;
     row.get(1)

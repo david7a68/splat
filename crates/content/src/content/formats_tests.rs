@@ -141,6 +141,53 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
     );
     let saved = edit(&text, "splat_stats", |s| s["max_hp"]["value"] = 23.into());
     assert_eq!(saved, text.replace("| **HP** | 22", "| **HP** | 23"));
+    // So do the words of a cell that Splat cannot read, or the note stays as it is.
+    let cells = |initiative: &str, hp: &str, challenge: &str| {
+        words(initiative, "15 | +2 | +4")
+            .replace("| **HP** | 22 (4d8 + 4) |", &format!("| **HP** | {hp} |"))
+            .replace("| Challenge |  |", &format!("| Challenge | {challenge} |"))
+    };
+    let new = "6 (XP 2300; PB +3)";
+    for (before, after) in [
+        (
+            cells("+2, with advantage", "22, (4d8 + 4)", "5, see below"),
+            Some(cells(
+                "+3 (13) with advantage",
+                "23 (4d8 + 4)",
+                &format!("{new} see below"),
+            )),
+        ),
+        (
+            cells("**+2** at night", "about 22", "Ask Sam"),
+            Some(cells(
+                "+3 (13) **+2** at night",
+                "23 about 22",
+                &format!("{new} Ask Sam"),
+            )),
+        ),
+        (
+            cells("—", "= {x: 1, x: 2}", "—"),
+            Some(cells("+3 (13)", "23", new)),
+        ),
+        (cells("+2", "22/30", "—"), None),
+    ] {
+        let entry = parse(&before);
+        let [mut stats, mut creature] =
+            ["splat_stats", "splat_creature"].map(|key| match &entry.fields[key] {
+                Value::Mapping(fields) => fields.clone(),
+                _ => unreachable!(),
+            });
+        for (key, n) in [("initiative", 3), ("max_hp", 23)] {
+            stats.insert(
+                key.into(),
+                serde_yaml_ng::from_str(&format!("value: {n}")).unwrap(),
+            );
+        }
+        creature.insert("cr_text".into(), new.into());
+        let changes = [("splat_stats", stats), ("splat_creature", creature)];
+        let changes = changes.map(|(key, fields)| (key, Some(fields.into())));
+        assert_eq!(formats::patch_model(&before, &changes).ok(), after);
+    }
     for unsafe_value in [
         "22 | extra\n| HP | 999",
         "trailing\\",
