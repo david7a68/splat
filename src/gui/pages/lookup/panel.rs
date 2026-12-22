@@ -747,6 +747,7 @@ fn creation(
         move |root, place| {
             if current(root) {
                 root.app.lookup.search_place = place;
+                root.app.lookup.create_error = None;
             }
         },
     );
