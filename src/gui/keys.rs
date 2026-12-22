@@ -1,47 +1,29 @@
-//! The app's keys and the one Keys panel (`docs/design-system.md`, Keys).
-//!
-//! [`APP_KEYS`] and [`PAGE_KEYS`] hold the common and navigation keys. GPUI binds each row's keys
-//! to its action ([`bind`]), and the bindings come from the rows only, so an app key cannot exist
-//! without its row. A page with keys of its own has its table ([`page_sections`]); the Keys panel
-//! ([`panel`]) shows the app's table and the shown page's, so the list cannot be wrong. A test
-//! refuses one keystroke in two rows that are live together on a page (`key_table::clashes`).
-//!
-//! The Keys panel opens from `Keys` beside Settings on every page.
-//! F1 opens and closes it, and Escape closes it.
+//! The app's keys and the Keys panel. GPUI binds each row's keys to its action, so a key without a
+//! row cannot exist.
+use super::{Dismiss, Save, ToggleLookup, ToggleNotes, ToggleRolls, ToggleTrackers};
 use crate::Page;
-use crate::gui::kit::key_table::{self, Bound, Section};
-use crate::gui::kit::{self, Chord, KeyRow};
-use crate::gui::theme::{Density, S, Type, TypeFace, XS, colors};
-use crate::gui::{SplatRoot, pages, places};
+use crate::gui::kit::key_table::{self, Bound, Section, bindings};
+use crate::gui::kit::{self, Chord, KeyRow, RowGesture};
+use crate::gui::theme::{Density, L, S, Type, XS, colors};
+use crate::gui::{SplatRoot, Surface, pages, places};
 use gpui::{
-    Action, AnyElement, App, Context, ElementId, IntoElement, ParentElement, Styled, Window,
-    actions, div, px,
+    Action, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, actions, div, px,
 };
 
 actions!(
     app_keys,
     [
-        /// F1: the Keys panel, open or closed.
         ToggleKeys,
-        /// Ctrl+Shift+R stops capture without moving the keyboard.
         StopRecording,
-        /// Ctrl+Q: close the window through its close path (`SplatRoot::should_close`).
         Quit,
-        /// Ctrl+,: Settings.
         OpenSettings,
-        /// Ctrl+N: open the New form on a list page.
         NewItem,
-        /// Ctrl+E: the Library entry's source.
         EntrySource,
-        /// F11: full screen, or back.
         FullScreen,
-        /// F6: the keyboard to the next pane.
         NextPane,
-        /// Shift+F6: the keyboard to the previous pane.
         PreviousPane,
-        /// Ctrl+Tab: the next tab of the row that has or heads the keyboard.
         NextTab,
-        /// Ctrl+Shift+Tab: the previous tab.
         PreviousTab,
     ]
 );
@@ -80,15 +62,11 @@ kit::key_table::actions! {
     }
 }
 
-const NEW: &[KeyRow<()>] = &[KeyRow::new((), &[Chord::Ctrl("n")], "Open the New form")];
-const SOURCE: &[KeyRow<()>] = &[KeyRow::new(
-    (),
-    &[Chord::Ctrl("e")],
-    "Switch between Read and Source",
-)];
+const NEW: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("n")], "Open the New form");
+const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
 
-/// Keep Ctrl+digit and Alt+digit for the DM screen and the run.
-const PAGE_KEYS: &[KeyRow<Page>] = &[
+/// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
+pub(crate) const PAGE_KEYS: &[KeyRow<Page>] = &[
     KeyRow::new(Page::Screen, &[Chord::CtrlAlt("1")], "Go to the DM screen"),
     KeyRow::new(Page::Encounters, &[Chord::CtrlAlt("2")], "Go to Encounters"),
     KeyRow::new(Page::Sessions, &[Chord::CtrlAlt("3")], "Go to Session"),
@@ -100,31 +78,15 @@ const PAGE_KEYS: &[KeyRow<Page>] = &[
 ];
 
 pub(super) fn page_hint(page: Page) -> Option<String> {
-    PAGE_KEYS
-        .iter()
-        .find(|row| row.action == page)
-        .map(|row| format!("{} ({})", row.words, row.keys()))
+    let row = PAGE_KEYS.iter().find(|row| row.action == page)?;
+    Some(format!("{} ({})", row.words, row.keys()))
 }
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = app_keys, no_json)]
-pub(super) struct OpenPage(Page);
+struct OpenPage(Page);
 
-pub(super) fn open_page(
-    root: &mut SplatRoot,
-    page: &OpenPage,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if !root.modal_open(window, cx) {
-        root.show_page(page.0, cx);
-        window.focus(&root.focus, cx);
-    }
-}
-
-/// The keys whose order the app's rows say (`Section::orders`): a page's own row of one is its
-/// step in that order. Escape's is `SplatRoot::take_escape`; Ctrl+Z's is `kit::undo_key` (a page
-/// that claims the key, the live run, is the place its Undo is pressed).
+/// The keys whose order the app's rows say. A page's own row of one is its step in that order.
 const ORDERED: &[Chord] = &[
     Chord::Plain("escape"),
     Chord::Ctrl("z"),
@@ -132,76 +94,67 @@ const ORDERED: &[Chord] = &[
     Chord::CtrlShift("tab"),
 ];
 
-/// Whether `event` is the app table's `key`, the one place that reads a listener's app key.
 pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
     let keys = &event.keystroke;
     let ctrl = keys.modifiers.secondary(cx);
     key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
 }
 
-/// The actions an app key's row binds, each in its key context. Back and Forward are Lookup's
-/// while the keyboard is inside it (its deeper context wins), else the window's.
+/// Lookup's deeper context wins for Back and Forward while the keyboard is inside it. A key
+/// listener (`SplatRoot::undo_key`) takes Undo, because a field's own Ctrl+Z comes first.
 fn bound(key: AppKey) -> Vec<Bound> {
-    let one = |action: Box<dyn Action>, context| vec![(action, context)];
-    match key {
-        AppKey::Keys => one(Box::new(ToggleKeys), None),
-        AppKey::Lookup => one(Box::new(super::ToggleLookup), None),
-        AppKey::Notes => one(Box::new(super::ToggleNotes), None),
-        AppKey::StopRecording => one(Box::new(StopRecording), None),
-        AppKey::Rolls => one(Box::new(super::ToggleRolls), None),
-        AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
-        AppKey::Find => one(Box::new(kit::find::Find), None),
-        AppKey::Replace => one(Box::new(kit::find::FindReplace), None),
-        AppKey::Save => one(Box::new(super::Save), Some("SplatRoot")),
-        AppKey::Back => vec![
-            (Box::new(places::Back), Some("SplatRoot")),
-            (Box::new(pages::lookup::Back), Some("Lookup")),
-        ],
-        AppKey::Forward => vec![
-            (Box::new(places::Forward), Some("SplatRoot")),
-            (Box::new(pages::lookup::Forward), Some("Lookup")),
-        ],
-        AppKey::NextPane => one(Box::new(NextPane), None),
-        AppKey::PreviousPane => one(Box::new(PreviousPane), None),
-        AppKey::NextTab => one(Box::new(NextTab), None),
-        AppKey::PreviousTab => one(Box::new(PreviousTab), None),
-        AppKey::Escape => one(Box::new(super::Dismiss), Some("SplatRoot")),
-        // A key listener, not an action (`SplatRoot::undo_key`): a field's own Ctrl+Z binding
-        // comes first, and the press needs the key's place.
-        AppKey::Undo => Vec::new(),
-        AppKey::Settings => one(Box::new(OpenSettings), None),
-        AppKey::FullScreen => one(Box::new(FullScreen), None),
-        AppKey::Quit => one(Box::new(Quit), None),
-    }
+    let (root, lookup) = (Some("SplatRoot"), Some("Lookup"));
+    let action: Box<dyn Action> = match key {
+        AppKey::Undo => return Vec::new(),
+        AppKey::Back => {
+            return vec![
+                (Box::new(places::Back), root),
+                (Box::new(pages::lookup::Back), lookup),
+            ];
+        }
+        AppKey::Forward => {
+            return vec![
+                (Box::new(places::Forward), root),
+                (Box::new(pages::lookup::Forward), lookup),
+            ];
+        }
+        AppKey::Save => return vec![(Box::new(Save), root)],
+        AppKey::Escape => return vec![(Box::new(Dismiss), root)],
+        AppKey::Keys => Box::new(ToggleKeys),
+        AppKey::Lookup => Box::new(ToggleLookup),
+        AppKey::Notes => Box::new(ToggleNotes),
+        AppKey::StopRecording => Box::new(StopRecording),
+        AppKey::Rolls => Box::new(ToggleRolls),
+        AppKey::Trackers => Box::new(ToggleTrackers),
+        AppKey::Find => Box::new(kit::find::Find),
+        AppKey::Replace => Box::new(kit::find::FindReplace),
+        AppKey::NextPane => Box::new(NextPane),
+        AppKey::PreviousPane => Box::new(PreviousPane),
+        AppKey::NextTab => Box::new(NextTab),
+        AppKey::PreviousTab => Box::new(PreviousTab),
+        AppKey::Settings => Box::new(OpenSettings),
+        AppKey::FullScreen => Box::new(FullScreen),
+        AppKey::Quit => Box::new(Quit),
+    };
+    vec![(action, None)]
 }
 
-/// Bind the app's keys and every page table whose rows are GPUI actions. Once, at `init`.
 pub(crate) fn bind(cx: &mut App) {
-    let mut all = key_table::bindings(APP_KEYS, bound, cx);
-    all.extend(key_table::bindings(
-        PAGE_KEYS,
-        |page| vec![(Box::new(OpenPage(page)), None)],
-        cx,
-    ));
-    all.extend(key_table::bindings(
-        NEW,
-        |_| vec![(Box::new(NewItem), Some("SplatRoot"))],
-        cx,
-    ));
-    all.extend(key_table::bindings(
-        SOURCE,
-        |_| vec![(Box::new(EntrySource), Some("Library"))],
-        cx,
-    ));
+    let new = |_| -> Vec<Bound> { vec![(Box::new(NewItem), Some("SplatRoot"))] };
+    let source = |_| -> Vec<Bound> { vec![(Box::new(EntrySource), Some("Library"))] };
+    let page = |page| -> Vec<Bound> { vec![(Box::new(OpenPage(page)), None)] };
+    let mut all = bindings(APP_KEYS, bound, cx);
+    all.extend(bindings(PAGE_KEYS, page, cx));
+    all.extend(bindings(&[NEW], new, cx));
+    all.extend(bindings(&[SOURCE], source, cx));
     all.extend(pages::library::bindings(cx));
     all.extend(pages::sessions::bindings(cx));
     all.extend(kit::note_editor::bindings(cx));
     cx.bind_keys(all);
 }
 
-/// The shown page's own keys, as the Keys panel shows them: none on a page whose keys are all
-/// its parts' (a list's arrows, a field's own keys).
 pub(crate) fn page_sections(page: Page) -> Vec<Section> {
+    use kit::key_list::{ORDER_KEYS, TREE_KEYS};
     let mut sections = match page {
         Page::Run => pages::run::key_sections(),
         Page::Screen => pages::screen::key_sections(),
@@ -210,18 +163,17 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
         Page::Encounters => vec![Section::in_mode(
             "In a roster or group",
             "a roster or group row has the keyboard",
-            kit::key_list::ORDER_KEYS,
+            ORDER_KEYS,
         )],
         Page::Timeline => pages::timeline::key_sections(),
-        Page::World => vec![Section::in_mode(
-            "In the Places tree",
-            "the tree has the keyboard",
-            kit::key_list::TREE_KEYS,
-        )],
+        Page::World => {
+            let when = "the tree has the keyboard";
+            vec![Section::in_mode("In the Places tree", when, TREE_KEYS)]
+        }
         Page::Party => vec![Section::in_mode(
             "In party inventory",
             "the unfiltered inventory has the keyboard",
-            kit::key_list::TREE_KEYS,
+            TREE_KEYS,
         )],
         Page::Campaign | Page::Settings => Vec::new(),
     };
@@ -229,18 +181,15 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
         sections.push(pages::canvas::key_section());
     }
     if let Some(action) = pages::new_item(page) {
-        let new = KeyRow {
-            words: action.label,
-            ..NEW[0]
-        };
+        let words = action.label;
+        let new = KeyRow { words, ..NEW };
         match page {
-            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE[0]])),
             Page::Sessions => sections[0].push(&new),
+            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE])),
             Page::Encounters => sections.push(Section::new("On Encounters", &[new])),
             Page::World => sections.push(Section::new("On World", &[new])),
             Page::Timeline => sections.push(Section::new("On Timeline", &[new])),
-            Page::Party => sections.push(Section::new("On Party", &[new])),
-            _ => unreachable!("each New command needs a page heading"),
+            _ => sections.push(Section::new("On Party", &[new])),
         }
     }
     sections
@@ -253,223 +202,120 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     panel_sections(Some(page), true)
 }
 
-/// Show the page's own keys first, then those of the app.
 fn panel_sections(page: Option<Page>, campaign_open: bool) -> Vec<Section> {
-    let mut all = page.map(page_sections).unwrap_or_default();
     let mut common = APP_KEYS.to_vec();
     if !campaign_open && let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
         row.words = NOTES_SETUP;
     }
+    let mut all = page.map(page_sections).unwrap_or_default();
     all.push(
         Section::new("On every page", &common)
             .orders(ORDERED)
             .note("With focus in Lookup, Alt+Left and Alt+Right follow Lookup’s own history."),
     );
     all.push(Section::new("Navigation", PAGE_KEYS));
-    // An object can have different commands from its neighbour. Its menu shows the
-    // actual shortcuts, including disabled commands and their reasons.
-    if matches!(
-        page,
-        Some(
-            Page::Encounters
-                | Page::Sessions
-                | Page::Timeline
-                | Page::World
-                | Page::Party
-                | Page::Campaign
-        )
-    ) {
-        use kit::RowGesture;
-        let shared: Vec<_> = kit::ROW_KEYS
-            .iter()
-            .copied()
-            .filter(|row| {
-                matches!(
-                    row.action,
-                    RowGesture::Move | RowGesture::Open | RowGesture::Menu
-                )
-            })
-            .collect();
+    let no_list = [Page::Run, Page::Screen, Page::Library, Page::Settings];
+    if page.is_some_and(|page| !no_list.contains(&page)) {
+        let shared = [RowGesture::Move, RowGesture::Open, RowGesture::Menu];
+        let rows = kit::ROW_KEYS.iter().copied();
+        let rows: Vec<_> = rows.filter(|row| shared.contains(&row.action)).collect();
         all.push(Section::in_mode(
             "In a list",
             "the list has the keyboard",
-            &shared,
+            &rows,
         ));
     }
-    // Only while a tab has the keyboard: a place of its own, as a mode is.
+    let tabs = kit::tabs::KEYS;
     all.push(Section::in_mode(
         "On a row of tabs",
         "a tab has the keyboard",
-        kit::tabs::KEYS,
+        tabs,
     ));
-    // A find bar's own keys, while it has the keyboard; its `Replace with` field (Ctrl+H, in
-    // Write) has its own Enter.
+    let find = kit::find::KEYS;
     all.push(Section::in_field(
         "In the find bar",
         "a find bar has the keyboard",
-        kit::find::KEYS,
+        find,
     ));
     all.push(Section::in_field(
         "In Replace with",
         "the find bar’s Replace with field has the keyboard",
         kit::find::REPLACE_KEYS,
     ));
-    // A note's own keys, while its words have the keyboard (Write): on every page, as the
-    // keys are bound in the editor's own key context (`kit::note_editor::bindings`), and a note
-    // editor can be on any page (Lookup, the Notes panel beside Run, a page's own note).
+    let note = kit::note_editor::KEYS;
     all.push(
-        Section::in_field(
-            "In a note",
-            "a note’s words have the keyboard",
-            kit::note_editor::KEYS,
-        )
+        Section::in_field("In a note", "a note’s words have the keyboard", note)
         .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
     );
     all
 }
 
-/// The Keys panel's layer.
-fn layer_id() -> ElementId {
-    ElementId::Name("app-keys".into())
-}
+const PANEL: &str = "app-keys";
 
-/// Whether the Keys panel is open.
 pub(crate) fn open(window: &Window, cx: &App) -> bool {
-    kit::menu::is_open(&layer_id(), window, cx)
+    kit::menu::is_open(&PANEL.into(), window, cx)
 }
 
-/// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. It opens only
-/// over the page: under the close prompt, the copy dialog, a dialog or another open layer (a
-/// run row's menu that holds a pending choice), nothing opens, and that layer stays as it is.
+/// The panel opens only over the page. Any other open layer stays as it is.
 pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
-        root.reported = None;
         root.copied_system = None;
-        root.keys_for_note = window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("NoteEditor"));
-        kit::menu::open_for_reading(layer_id(), window, cx);
+        let stack = window.context_stack();
+        root.keys_for_note = stack.iter().any(|context| context.contains("NoteEditor"));
+        kit::menu::open_for_reading(PANEL.into(), window, cx);
     }
     cx.notify();
 }
 
-/// F1 (`ToggleKeys`).
-pub(crate) fn toggle_keys(
-    root: &mut SplatRoot,
-    _: &ToggleKeys,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    toggle(root, window, cx);
-}
-
-/// Ctrl+Q takes the same close path as the window's close button.
-pub(crate) fn quit(
-    root: &mut SplatRoot,
-    _: &Quit,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if root.app.close_state != crate::CloseState::Open {
-        return;
-    }
-    if root.should_close(window, cx) {
-        window.remove_window();
-    }
-}
-
-/// F6 and Shift+F6 (`kit::pane_step`, which waits under any raised layer, the close prompt too).
-fn step_pane(
-    root: &mut SplatRoot,
-    forward: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    kit::pane_step::step(forward, &root.focus, window, cx);
-    cx.notify();
-}
-
-pub(crate) fn next_pane(
-    root: &mut SplatRoot,
-    _: &NextPane,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    step_pane(root, true, window, cx);
-}
-
-/// Ctrl+Tab or Ctrl+Shift+Tab: the row of tabs that has or heads the keyboard steps
-/// (`kit::tabs::step`). Over a raised layer, or with no such row, the key goes on: a DM screen
-/// tile's own tabs take it then.
+/// Over a raised layer, or with no row of tabs, a DM screen tile's own tabs take the key.
 pub(super) fn step_tab(forward: bool, window: &mut Window, cx: &mut App) {
     if kit::layer::raised_drawn(window, cx) || !kit::tabs::step(forward, window, cx) {
         cx.propagate();
     }
 }
 
-pub(crate) fn next_tab(
-    _: &mut SplatRoot,
-    _: &NextTab,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    step_tab(true, window, cx);
-}
-
-pub(crate) fn previous_tab(
-    _: &mut SplatRoot,
-    _: &PreviousTab,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    step_tab(false, window, cx);
-}
-
-pub(crate) fn previous_pane(
-    root: &mut SplatRoot,
-    _: &PreviousPane,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    step_pane(root, false, window, cx);
-}
-
-pub(crate) fn stop_recording(
-    root: &mut SplatRoot,
-    _: &StopRecording,
-    _: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if root.app.sessions.recording() {
-        root.app.sessions.gv_stop_recording(&root.ctx);
-        cx.notify();
+fn open_page(root: &mut SplatRoot, page: Page, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if !root.modal_open(window, cx) {
+        root.show_page(page, cx);
+        window.focus(&root.focus, cx);
     }
 }
 
-/// Ctrl+,: Settings, as the rail's `Settings` shows it.
-pub(crate) fn open_settings(
-    root: &mut SplatRoot,
-    _: &OpenSettings,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    open_page(root, &OpenPage(Page::Settings), window, cx);
+pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
+    surface
+        .on_action(cx.listener(|root, _: &ToggleKeys, window, cx| toggle(root, window, cx)))
+        .on_action(cx.listener(|root, _: &Quit, window, cx| {
+            if root.app.close_state == crate::CloseState::Open && root.should_close(window, cx) {
+                window.remove_window();
+            }
+        }))
+        .on_action(cx.listener(|root, page: &OpenPage, window, cx| {
+            open_page(root, page.0, window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &OpenSettings, window, cx| {
+            open_page(root, Page::Settings, window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &StopRecording, _, cx| {
+            if root.app.sessions.recording() {
+                root.app.sessions.gv_stop_recording(&root.ctx);
+                cx.notify();
+            }
+        }))
+        .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+        .on_action(cx.listener(|root, _: &NextPane, window, cx| {
+            kit::pane_step::step(true, &root.focus, window, cx);
+            cx.notify();
+        }))
+        .on_action(cx.listener(|root, _: &PreviousPane, window, cx| {
+            kit::pane_step::step(false, &root.focus, window, cx);
+            cx.notify();
+        }))
+        .on_action(|_: &NextTab, window, cx| step_tab(true, window, cx))
+        .on_action(|_: &PreviousTab, window, cx| step_tab(false, window, cx))
 }
 
-/// F11: full screen, or back to a window.
-pub(crate) fn full_screen(
-    _: &mut SplatRoot,
-    _: &FullScreen,
-    window: &mut Window,
-    _: &mut Context<SplatRoot>,
-) {
-    window.toggle_fullscreen();
-}
-
-/// The root draws the Keys panel at the rail's top edge, with room to open down the window.
 pub(crate) fn layer(
     root: &SplatRoot,
     window: &mut Window,
@@ -478,165 +324,96 @@ pub(crate) fn layer(
     if !open(window, cx) {
         return None;
     }
-    let id = layer_id();
     let left = root.rail_width(window, cx);
     let panel = panel(root, window.viewport_size().width - left, cx);
-    Some(
-        div()
-            .absolute()
-            .left(left)
-            // Inside the window's room (one `S` in from its edges), so the anchor is in view.
-            .top(S * 2.0)
-            .w(px(0.0))
-            .child(kit::menu::layer_for(&id, panel, window, cx))
-            .into_any_element(),
-    )
+    let id = PANEL.into();
+    let layer = kit::menu::layer_for(&id, panel, window, cx);
+    let origin = div().absolute().left(left).top(S * 2.0).w(px(0.0));
+    Some(origin.child(layer).into_any_element())
 }
 
-/// Read down the first column and then the second. Keep each group together.
 fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
-    let mut keys = panel_sections(
-        root.app.content_page(),
-        root.app.campaigns.active_id().is_some(),
-    );
-    if root.keys_for_note {
-        // The menu has focus now. Put the shortcuts for the editor it came from first.
-        if let Some(at) = keys
-            .iter()
-            .position(|section| section.heading == "In a note")
-        {
-            keys[..=at].rotate_right(1);
-        }
+    let campaign = root.app.campaigns.active_id().is_some();
+    let mut keys = panel_sections(root.app.content_page(), campaign);
+    let note = keys
+        .iter()
+        .position(|section| section.heading == "In a note");
+    if let Some(at) = note.filter(|_| root.keys_for_note) {
+        keys[..=at].rotate_right(1);
     }
-    let column = px(520.0);
-    let gap = crate::gui::theme::L;
-    let wide = room >= px(440.0) * 2.0 + gap * 3.0;
-    // Give the longer shortcut descriptions a line of their own before adding
-    // a scroll bar just for the last two buttons.
-    let column = if wide {
-        ((room - gap * 3.0) / 2.0).min(column + gap * 4.0)
+    let wide = room >= px(440.0) * 2.0 + L * 3.0;
+    let (tables, width) = if wide {
+        let column = ((room - L * 3.0) / 2.0).min(px(520.0) + L * 4.0);
+        let lines = |sections: &[Section]| -> usize {
+            sections
+                .iter()
+                .map(|section| section.lines().count() + 1)
+                .sum()
+        };
+        let uneven = |at: &usize| lines(&keys[..*at]).abs_diff(lines(&keys[*at..]));
+        let (left, right) = keys.split_at((1..keys.len()).min_by_key(uneven).unwrap_or(0));
+        let row = kit::flex_row().items_start().gap(L);
+        let row = row.child(key_table::panel(left).w(column));
+        (
+            row.child(key_table::panel(right).w(column)),
+            column * 2.0 + L,
+        )
     } else {
-        column
+        (key_table::panel(&keys).w(px(520.0)), px(520.0))
     };
-    let tables = if wide {
-        let total = keys.iter().map(|s| s.lines().count() + 1).sum::<usize>();
-        let mut left = 0;
-        let split = keys
-            .iter()
-            .enumerate()
-            .map(|(at, section)| {
-                left += section.lines().count() + 1;
-                (left.abs_diff(total - left), at + 1)
-            })
-            .min()
-            .map_or(keys.len(), |(_, at)| at);
-        kit::flex_row()
-            .items_start()
-            .gap(gap)
-            .child(key_table::panel(&keys[..split]).w(column))
-            .child(key_table::panel(&keys[split..]).w(column))
-    } else {
-        key_table::panel(&keys).w(column)
-    };
-    kit::target(
-        kit::v_flex()
-            .gap(S)
-            .p(XS)
-            .w(if wide { column * 2.0 + gap } else { column } + XS * 2.0)
-            .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(tables)
-            .child(report_section(root, "keys-report-problem", cx)),
-        "Keys panel",
-    )
-    .into_any_element()
+    let panel = kit::v_flex()
+        .gap(S)
+        .p(XS)
+        .w(width + XS * 2.0)
+        .child(kit::text(Type::Heading, colors().text, "Keys"))
+        .child(tables)
+        .child(report_section(root, "keys-report-problem", cx));
+    kit::target(panel, "Keys panel").into_any_element()
 }
 
-enum Report {
-    Issue,
-    Copy,
-}
-
-/// Opening an issue preserves the DM's clipboard. Only the separate copy action replaces it.
+/// Report a problem, and separately the system details, which replace the clipboard.
 pub(crate) fn report_section(
     root: &SplatRoot,
     id: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let action = |what| {
-        cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-            // After Tab, a key or the wheel can scroll the button out of view.
-            if let gpui::ClickEvent::Keyboard(press) = event
-                && let Some(scroll) = kit::menu::layer_scroll(window, cx)
-                && !scroll.bounds().contains(&press.bounds.center())
-            {
-                return;
-            }
-            match what {
-                Report::Issue => {
-                    cx.open_url(&issue_page());
-                    root.reported = Some(id);
-                }
-                Report::Copy => {
-                    root.copied_system = Some(kit::Copied::write(id, system_words(), window, cx));
-                }
-            }
-            cx.notify();
-        })
-    };
+    let report = kit::Button::quiet(id, "Report a problem")
+        .density(Density::Read)
+        .hint(REPORT_HINT)
+        .on_click(|_, _, cx| cx.open_url(&issue_page()));
     let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
-    let buttons = kit::button::line([
-        kit::Button::quiet(id, "Report a problem")
-            .density(Density::Read)
-            .hint(REPORT_HINT)
-            .on_click(action(Report::Issue)),
-        kit::Button::quiet(
-            ElementId::Name(format!("{id}-copy").into()),
-            "Copy system details",
-        )
+    let copy = kit::Button::quiet(format!("{id}-copy"), "Copy system details")
         .copied(copied)
         .density(Density::Read)
         .hint("Copy the Splat version and operating system to the clipboard")
-        .on_click(action(Report::Copy)),
-    ]);
-    let mut section = kit::v_flex().gap(XS).child(buttons);
-    if root.reported == Some(id) {
-        section = section.child(kit::help(format!(
-            "If no browser opened, go to {}",
-            issue_page()
-        )));
-    } else if id == "settings-report-problem" {
-        section = section.child(kit::gap(Type::Small.line_px()));
-    }
-    section.into_any_element()
+        .on_click(cx.listener(move |root, _, window, cx| {
+            root.copied_system = Some(kit::Copied::write(id, system_words(), window, cx));
+            cx.notify();
+        }));
+    let words = format!("If no browser opened, go to {}", issue_page());
+    kit::v_flex()
+        .gap(XS)
+        .child(kit::button::line([report, copy]))
+        .child(kit::help(words))
+        .into_any_element()
 }
 
-/// What `Report a problem` does.
 pub(crate) const REPORT_HINT: &str =
     "Open the issue page in your browser. Splat sends nothing and leaves the clipboard unchanged.";
 
-/// The project's page for a new issue, from the package's `repository`.
 pub(crate) fn issue_page() -> String {
-    format!(
-        "{}/issues/new",
-        env!("CARGO_PKG_REPOSITORY").trim_end_matches('/')
-    )
+    let repository = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
+    format!("{repository}/issues/new")
 }
 
-/// The words `Copy system details` puts on the clipboard.
 pub(crate) fn system_words() -> String {
-    let session = std::env::var("XDG_SESSION_TYPE")
-        .ok()
-        .filter(|session| !session.is_empty())
-        .map_or(String::new(), |session| format!(", {session}"));
-    format!(
-        "Splat {}\nSystem: {} {}{session}",
-        crate::commands::VERSION,
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    )
+    use std::env::consts::{ARCH, OS};
+    let version = crate::commands::VERSION;
+    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    format!("Splat {version}\nSystem: {OS} {ARCH} {session}")
+        .trim_end()
+        .to_owned()
 }
-
 #[cfg(test)]
 mod tests {
     use super::{key_table, sections};

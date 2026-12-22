@@ -1,37 +1,98 @@
-use super::*;
-use crate::CombatFolder;
+use super::{CloseWork, key};
+use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
-// Declare the save rows in display order. A folder has one row per destination.
-macro_rules! forms {
-    ($($before:ident),* ; $folder:ident($kind:ident); $($after:ident,)*) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub(crate) enum SettingsForm { $($before,)* $folder($kind), $($after,)* }
-
-        impl SettingsForm {
-            pub(super) fn all() -> impl Iterator<Item = Self> {
-                [$(Self::$before,)*].into_iter()
-                    .chain($kind::ALL.map(Self::$folder))
-                    .chain([$(Self::$after,)*])
-            }
-        }
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsForm {
+    Packages,
+    RunSettings,
+    SessionFolder,
+    CombatFolder(CombatFolder),
+    CampaignDetails,
+    Recording,
 }
 
-forms! {
-    Packages, RunSettings, SessionFolder;
-    CombatFolder(CombatFolder);
-    CampaignDetails, Recording,
+struct Facts {
+    /// The ids of its save row's controls: `{id}-save`, `{id}-discard`, `{id}-cancel`.
+    id: &'static str,
+    draft_word: &'static str,
+    tab: PageTab,
+    draft: Option<&'static str>,
 }
 
 impl SettingsForm {
-    pub(crate) fn for_key(key: &str) -> Option<Self> {
-        Self::all().find(
-            |form| matches!(form.protection(), Draft(name) if super::close::matches_key(name, key)),
-        )
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Packages,
+        Self::RunSettings,
+        Self::SessionFolder,
+        Self::CombatFolder(CombatFolder::Runs),
+        Self::CombatFolder(CombatFolder::Encounters),
+        Self::CombatFolder(CombatFolder::Groups),
+        Self::CampaignDetails,
+        Self::Recording,
+    ];
+
+    fn facts(self) -> Facts {
+        use PageTab::{Campaign, Settings};
+        let facts = |id, draft_word, tab, draft| Facts {
+            id,
+            draft_word,
+            tab,
+            draft,
+        };
+        let folder = |id, word| facts(id, word, Campaign(CampaignTab::Link), None);
+        match self {
+            Self::Packages => facts(
+                "content",
+                "Package selections draft",
+                Campaign(CampaignTab::Packages),
+                Some(key::PACKAGE_CHOICES),
+            ),
+            Self::RunSettings => facts(
+                "run-settings",
+                crate::encounters::RUN_SETTINGS_DRAFT,
+                Campaign(CampaignTab::RunSettings),
+                Some(key::RUN_SETTINGS),
+            ),
+            Self::SessionFolder => folder("session-folder", "Session folder draft"),
+            Self::CombatFolder(CombatFolder::Runs) => folder("run-folder", "Run folder draft"),
+            Self::CombatFolder(CombatFolder::Encounters) => {
+                folder("encounter-folder", "Encounter folder draft")
+            }
+            Self::CombatFolder(CombatFolder::Groups) => {
+                folder("group-folder", "Group folder draft")
+            }
+            Self::CampaignDetails => facts(
+                "campaign-details",
+                "Campaign details draft",
+                Settings(SettingsTab::Account),
+                None,
+            ),
+            Self::Recording => facts(
+                "recording-settings",
+                "Recording settings draft",
+                Settings(SettingsTab::Recording),
+                Some(key::RECORDING),
+            ),
+        }
     }
-    pub(super) fn destination(self, protection: Protection) -> CloseWork {
-        let tab = self.place();
-        CloseWork::new(tab.page().name(), protection, move |root| {
+
+    pub(crate) fn id(self) -> &'static str {
+        self.facts().id
+    }
+
+    pub(crate) fn draft_word(self) -> &'static str {
+        self.facts().draft_word
+    }
+
+    pub(crate) fn for_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|form| form.facts().draft == Some(key))
+    }
+
+    pub(super) fn work(self) -> CloseWork {
+        let Facts { tab, draft, .. } = self.facts();
+        CloseWork::new(tab.page().name(), draft, move |root| {
             let app = &mut root.app;
             app.open_tab(tab);
             if self == Self::Recording && app.processing.key_close_warning().is_some() {
@@ -39,58 +100,8 @@ impl SettingsForm {
                 root.pages.settings.recording.resume_key();
             }
         })
-        .link(Link::Settings(self))
     }
 
-    pub(super) fn protection(self) -> Protection {
-        match self {
-            Self::CampaignDetails | Self::SessionFolder | Self::CombatFolder(_) => Decision,
-            Self::Recording => Draft(key::RECORDING),
-            Self::Packages => Draft(key::PACKAGE_CHOICES),
-            Self::RunSettings => Draft(key::RUN_SETTINGS),
-        }
-    }
-
-    /// The ids of its save row's controls: `{id}-save`, `{id}-discard`, `{id}-cancel`.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::Packages => "content",
-            Self::RunSettings => "run-settings",
-            Self::SessionFolder => "session-folder",
-            Self::CombatFolder(CombatFolder::Runs) => "run-folder",
-            Self::CombatFolder(CombatFolder::Encounters) => "encounter-folder",
-            Self::CombatFolder(CombatFolder::Groups) => "group-folder",
-            Self::CampaignDetails => "campaign-details",
-            Self::Recording => "recording-settings",
-        }
-    }
-
-    /// The rail's words while it holds a draft.
-    pub(crate) fn draft_word(self) -> &'static str {
-        match self {
-            Self::Packages => CAMPAIGN_DRAFT,
-            Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
-            Self::SessionFolder => "Session folder draft",
-            Self::CombatFolder(CombatFolder::Runs) => "Run folder draft",
-            Self::CombatFolder(CombatFolder::Encounters) => "Encounter folder draft",
-            Self::CombatFolder(CombatFolder::Groups) => "Group folder draft",
-            Self::CampaignDetails => "Campaign details draft",
-            Self::Recording => "Recording settings draft",
-        }
-    }
-
-    /// The page and tab that hold it.
-    pub(crate) fn place(self) -> PageTab {
-        match self {
-            Self::Packages => PageTab::Campaign(CampaignTab::Packages),
-            Self::RunSettings => PageTab::Campaign(CampaignTab::RunSettings),
-            Self::SessionFolder | Self::CombatFolder(_) => PageTab::Campaign(CampaignTab::Link),
-            Self::CampaignDetails => PageTab::Settings(SettingsTab::Account),
-            Self::Recording => PageTab::Settings(SettingsTab::Recording),
-        }
-    }
-
-    /// The form holds changes that are not saved.
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
         match self {
             Self::Packages => app.campaign_content.selections_changed(),
@@ -102,14 +113,18 @@ impl SettingsForm {
         }
     }
 
-    /// The close prompt's line for its draft; `campaign` is the open campaign's name.
-    pub(super) fn close_line(self, app: &Splat, campaign: &str) -> Option<String> {
-        Some(match self {
-            Self::Packages => format!("Package selections for {campaign} have unsaved changes."),
-            Self::RunSettings => format!("Run settings for {campaign} have unsaved changes."),
-            Self::CampaignDetails | Self::SessionFolder | Self::CombatFolder(_) => return None,
-            Self::Recording if !app.processing.settings_draft() => return None,
-            Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
-        })
+    pub(super) fn close_line(self, app: &Splat) -> Option<String> {
+        let what = match self {
+            Self::Packages => "Package selections",
+            Self::RunSettings => "Run settings",
+            Self::Recording if app.processing.settings_draft() => {
+                return Some("Recording and processing settings have unsaved changes.".to_owned());
+            }
+            _ => return None,
+        };
+        let campaign = app.campaigns.active_campaign();
+        let name = campaign.map_or_else(|| "this campaign".to_owned(), |campaign| campaign.name);
+        self.unsaved(app)
+            .then(|| format!("{what} for {name} have unsaved changes."))
     }
 }

@@ -2667,7 +2667,7 @@ fn keep_a_conflict_and_unsent_sheet_together() {
     let mine = note_words(&mut shell);
     let size = shell.size();
     shell.press("ctrl-q");
-    shell.expect_unclipped("Review sheet changes");
+    shell.expect_unclipped("id:close-editor-0");
     assert!(shell.click_to_close("Close now"));
     let mut shell = shell.restart_after_close(name, size);
     shell.show_page(Page::Sessions);
@@ -2780,7 +2780,7 @@ fn party_sheet_review() {
         assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP: 57/62 HP")));
         assert!(shell.has_text(|text| text.contains(&second) && text.contains("6 temporary HP")));
         shell.capture(&format!("party-sheet-review__01-close__{w}x1080"));
-        shell.press("enter");
+        shell.click("id:close-editor-1");
         shell.expect_words("HP: 57/62 HP, 5 temporary HP");
         shell.expect_words("HP: 58/62 HP, 6 temporary HP");
         shell.expect_unclipped("Turn on Combat sync");

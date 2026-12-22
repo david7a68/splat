@@ -13,7 +13,6 @@ use std::{
 use uuid::Uuid;
 
 pub mod key {
-    pub const CANVAS: &str = "canvas";
     pub const ENCOUNTERS: &str = "encounters";
     pub const ENCOUNTER_CHOICES: &str = "encounter-choices";
     pub const ENCOUNTER_LOOT_ROLLS: &str = "encounter-loot-rolls";
