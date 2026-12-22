@@ -2363,6 +2363,35 @@ mod tests {
         assert_eq!(review(root, &enabled(&folder), &records).len(), 1);
     }
     #[test]
+    fn a_sync_copy_blocks_a_removal() {
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
+        let destinations = enabled(&folder);
+        let records = [with_words()];
+        save_sheet(campaign.path(), &none(), &records[0]);
+        let note = campaign_notes(campaign.path(), "item").remove(0);
+        // The state after an Apply that failed: the route has moved, the old note is still there.
+        let mut manifest = read_manifest(campaign.path());
+        manifest.routes.retain(|_, route| route.kind != "item");
+        let text = manifest.text(CAMPAIGN).unwrap();
+        fs::write(campaign.path().join(MANIFEST), text).unwrap();
+        save_sheet(campaign.path(), &destinations, &records[0]);
+        let reviewed = review(campaign.path(), &destinations, &records);
+        assert_eq!(reviewed[0].change, Move::Forget);
+        let copy = note.with_file_name("Wand copy.md");
+        fs::copy(&note, &copy).unwrap();
+        let now = review(campaign.path(), &destinations, &records);
+        let why = now[0].blocked.as_deref().unwrap();
+        assert!(why.starts_with("2 notes have this identity") && why.contains("Wand copy.md"));
+        let before = tree(campaign.path());
+        let applied = apply(campaign.path(), &destinations, &records, &reviewed);
+        assert_eq!(outcomes(&applied, &reviewed), [Outcome::Stale]);
+        assert_eq!(tree(campaign.path()), before);
+        fs::remove_file(copy).unwrap();
+        let applied = apply(campaign.path(), &destinations, &records, &reviewed);
+        assert_eq!(applied.done(), 1);
+        assert!(!note.exists());
+    }
+    #[test]
     fn outside_changes_stop_a_reviewed_move() {
         let (campaign, _shared, folder) = campaign_with_listed_rod();
         let root = campaign.path();
