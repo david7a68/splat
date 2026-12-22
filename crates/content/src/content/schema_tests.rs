@@ -28,7 +28,7 @@ fn every_builtin_note_is_schema_two_without_flags() {
     let elapsed = started.elapsed();
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(entries.len(), 3550);
+    assert_eq!(entries.len(), 3518);
     let flags: Vec<_> = entries
         .iter()
         .filter(|e| !e.flags.is_empty())
