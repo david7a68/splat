@@ -308,7 +308,15 @@ impl Encounters {
         Ok(read_run(summary, Rewards::from_saved(&saved)))
     }
 
+    fn is_open(&self, target: &RunTarget) -> bool {
+        self.run.as_ref().and_then(|run| run.path()) == Some(&target.path)
+    }
+
+    /// The list does not follow the saves of the open fight: only another file is checked.
     fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+        if self.is_open(target) {
+            return Ok(());
+        }
         let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
         let folder = self.run_directory(active);
         let rows = rows.unwrap_or(SavedRuns::none());
@@ -353,7 +361,7 @@ impl Encounters {
     }
 
     fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
-        if self.run.as_ref().and_then(|run| run.path()) == Some(&target.path) {
+        if self.is_open(target) {
             return Err("Close this fight before deleting its save.".into());
         }
         let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);

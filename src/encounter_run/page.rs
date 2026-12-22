@@ -1,6 +1,6 @@
 //! What the run page shows, and what it asks the app for.
 use super::{FocusTarget, Panel, Phase, RowFocus};
-use crate::lookup::EntryFile;
+use splat_content_ui::requests::Ask;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -22,13 +22,8 @@ pub struct RunPage {
     pub notes_open: bool,
     pub sheet_page: usize,
     pub group_search: String,
-    pub wants_unend: bool,
-    pub wants_lookup: Option<EntryFile>,
+    pub asks: Vec<Ask>,
     pub wants_side_closed: bool,
-    pub wants_sign_in: bool,
-    pub wants_packages: bool,
-    pub wants_new_group: bool,
-    pub wants_group_editor: Option<String>,
 }
 
 impl RunPage {

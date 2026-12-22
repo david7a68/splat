@@ -194,17 +194,13 @@ pub(super) fn plan(
         }
         if source && (builtin || table_stats.is_some()) {
             flush(&mut parts, &mut run);
-            let (facts, mut prose) = reader::source_facts(section.body);
-            if let Some(Part::Identity(identity)) = parts.first()
-                && let Some(rest) = prose.trim_start().strip_prefix(&**identity)
-                && (rest.is_empty() || rest.starts_with('\n'))
-            {
-                prose = rest.to_owned();
-            }
-            if table_stats.is_none() {
-                parts.push(Part::Facts(facts));
-            }
-            let prose = presentation::overview_markdown(&prose);
+            let shown = entry.map(reader::shown_facts).unwrap_or_default();
+            let body = presentation::without_shown(section.body, &shown);
+            let (facts, prose) = match table_stats {
+                Some(_) => (Vec::new(), body),
+                None => reader::source_facts(&body),
+            };
+            parts.push(Part::Facts(facts));
             parts.push(Part::Prose(prose_text(&prose)));
         } else {
             kit::markdown::push_section(&mut run, &section.title, section.body);

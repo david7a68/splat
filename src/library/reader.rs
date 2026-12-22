@@ -19,6 +19,20 @@ pub fn source_facts(source: &str) -> (Vec<(String, String)>, String) {
     }
 }
 
+/// The facts that the page has for an item or a spell.
+pub fn shown_facts(entry: &Entry) -> Vec<String> {
+    let item = item_summary_parts(entry).unwrap_or_default();
+    let casting = entry.fields.get("splat_spell");
+    let casts = casting.map(spell_facts).unwrap_or_default();
+    let kind = casting.and_then(super::spell_kind).map(|(_, kind)| {
+        let classes = casts.iter().find(|(label, _)| label == "Classes");
+        format!("{kind} {}", classes.map_or("", |(_, names)| names))
+    });
+    let rows = item.facts.iter().chain(&item.details).chain(&casts);
+    let rows = rows.map(|(label, value)| format!("{label} {value}"));
+    rows.chain(kind).chain([item.identity]).collect()
+}
+
 pub fn display_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -290,6 +304,12 @@ mod tests {
         assert_eq!(prose, "Range: This is a rule.");
         let custom = "Type: Trap\\\nKeep this rule.";
         assert_eq!(source_facts(custom), (Vec::new(), custom.to_owned()));
+
+        let text = crate::library::note_text("Veil", "item", None);
+        let item = Entry::parse("Veil.md", &text).unwrap();
+        let source = "Wondrous Item, Common\\\nCurse: fades at noon";
+        let kept = presentation::without_shown(source, &shown_facts(&item));
+        assert_eq!(kept, "Curse: fades at noon");
     }
 
     #[test]

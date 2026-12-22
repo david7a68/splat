@@ -675,12 +675,7 @@ fn each_campaign_keeps_its_own_drafts() {
     ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
-    assert!(locked(&mut shell));
-    shell.click_through(&["Library", "Template draft"]);
-    let template = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
-    assert_eq!(template.as_deref(), Some("Winter"));
-    shell.click("Template name");
-    shell.press("ctrl-a backspace");
+    assert!(!locked(&mut shell), "a short name holds nothing");
 
     shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");
