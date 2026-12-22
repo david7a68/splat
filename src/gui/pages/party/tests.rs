@@ -932,12 +932,6 @@ pub(crate) fn read_cantrip(shell: &mut Shell) {
     expect_cantrip(shell);
 }
 
-#[derive(Debug)]
-pub(crate) struct CantripLayout {
-    pub height: gpui::Pixels,
-    pub fireball: bool,
-}
-
 /// The imported cantrip must read the same in Party and in the linked sheet beside a fight.
 fn expect_cantrip(shell: &mut Shell) {
     let words: Vec<_> = shell.visible_words().collect();
@@ -961,16 +955,6 @@ fn expect_cantrip(shell: &mut Shell) {
         !words.iter().any(|s| s.contains("Prepared")),
         "cantrips need no preparation: {words:?}"
     );
-}
-
-pub(crate) fn cantrip_layout(shell: &mut Shell) -> CantripLayout {
-    expect_cantrip(shell);
-    let spell = shell.expect_unclipped("Ash Veil");
-    let next = shell.expect_bounds("Magic Missile", "the level one spell after the cantrips");
-    CantripLayout {
-        height: next.top() - spell.top(),
-        fireball: shell.shows_text("Fireball"),
-    }
 }
 
 #[test]

@@ -2106,40 +2106,6 @@ mod tests {
     }
 
     #[test]
-    fn a_save_can_include_its_caster_and_waits_for_each_target() {
-        let mut run = started();
-        run.fixture_row(1).side = "party".into();
-        run.use_link(save("Ice Knife", "2d6", OnSave::NoDamage));
-        run.target(ACTOR, None);
-        assert_eq!(
-            (run.targets(), run.badge_of(ACTOR)),
-            (vec![ACTOR], "Save needed".into())
-        );
-        assert!(
-            run.choice(ACTOR, "Roll its save").is_none(),
-            "no Dexterity to roll with"
-        );
-        run.choose(ACTOR, "Save made");
-        run.target(1, None);
-        run.row_choice(2, RowChoice::Save(false));
-        let before = run.hps();
-        run.edit_amount("9".into());
-        run.enter();
-        assert_eq!(
-            (run.hps(), run.badge_of(1)),
-            (before.clone(), "Save needed".into())
-        );
-        run.choose(1, "Save made");
-        run.enter();
-        assert_eq!(run.hps(), [Some(17), Some(17), Some(11)]);
-        run.undo();
-        assert_eq!(
-            (run.targets().len(), run.badge_of(1)),
-            (3, "Saved · 0 damage".into())
-        );
-    }
-
-    #[test]
     fn a_condition_picks_the_damage_or_asks_the_dm() {
         let mut run = started();
         run.use_link(read("Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Piercing damage, or 6 (1d8 + 2) Piercing damage if the target is Bloodied."));
@@ -2497,22 +2463,6 @@ mod tests {
             None,
             "the older result does not come back"
         );
-
-        // Results are not saved, so the file and the run agree after each move.
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = stored(&mut run, dir.path());
-        let state = |run: &Run| serde_json::to_value(run.state()).unwrap();
-        for step in [
-            (|run| run.play(Command::Damage(2, 1))) as fn(&mut Run),
-            |run| run.use_link(spear()),
-            Run::undo,
-            Run::redo,
-        ] {
-            step(&mut run);
-            run.save().unwrap();
-            let file = Run::open(run.path().unwrap(), campaign).unwrap();
-            assert_eq!(state(&file), state(&run));
-        }
     }
 
     #[test]

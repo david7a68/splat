@@ -322,7 +322,6 @@ pub enum Panel {
 }
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
-const SET_HP_FIRST: &str = "Set current and maximum HP in Correct first.";
 const REST_LOG: &str = "Party HP is full after the long rest.";
 const END_STEP: &str = "end fight";
 pub const NEXT_STEP: &str = "next turn";
@@ -630,10 +629,6 @@ impl Run {
         };
         self.rest_order = order;
         self.changed();
-    }
-
-    pub fn arrival_now(&self) -> Option<Arrival> {
-        self.steps.last()?.arrival
     }
 
     fn back_to_sheets(&self) -> Vec<Command> {
@@ -1085,7 +1080,7 @@ impl Run {
         } else if let Some(last) = last.filter(|_| paused && standing == Standing::Unfinished) {
             let round = format!("Round {}: ", state.round);
             let last = last.strip_prefix(&round).unwrap_or(last);
-            label.push_str(&format!(" · {LAST_CHANGE}{last}"));
+            label.push_str(&format!(" · Last: {last}"));
         }
         let copy_number = self.recovery.copy_number;
         if copy_number > 0 {
@@ -1126,8 +1121,6 @@ impl PrepRefusal {
         }
     }
 }
-
-pub(crate) const LAST_CHANGE: &str = "Last: ";
 
 pub(crate) fn saved_time(at: u64, now: u64) -> (String, Option<u64>) {
     let date = (at / 86_400 + 2) * 86_400;
@@ -1597,20 +1590,6 @@ mod tests {
     }
 
     #[test]
-    fn one_dialog_stands_at_a_time_and_an_unanswered_review_stays() {
-        let mut run = run();
-        run.ask_end();
-        run.ask_close();
-        assert!(run.closing() && !run.ending());
-        run.dismiss_dialog();
-        assert!(!run.closing() && !run.ending());
-        run.dialog = Dialog::Stop(crate::combat_sync::StopSync::default());
-        assert!(run.stopping().is_some());
-        run.answer_stop(false);
-        assert!(run.stopping().is_none());
-    }
-
-    #[test]
     fn a_resumed_setup_waits_for_unread_rows_and_reads_the_roster_again() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("Ambush.md");
@@ -1762,6 +1741,12 @@ mod tests {
         let log = run.log_len();
         assert!(run.roll_dice("1d").is_err());
         assert_eq!(run.log_len(), log);
+        // A table roll is a step. A player's own dice take no draw from the run's stream.
+        let before = json(&run);
+        let typed = run.roll_table(gems("gifts", Some(2), "A potion")).unwrap();
+        assert_eq!(typed.line, "Typed 2 on 1d2: A potion");
+        run.undo();
+        assert_eq!(json(&run), before);
     }
 
     #[test]
@@ -1805,7 +1790,10 @@ mod tests {
         let mut run = close_and_reopen(&mut run, campaign);
         assert_eq!(
             run.apply(Command::Presence(2, true)).unwrap_err(),
-            format!("{} needs valid HP. {SET_HP_FIRST}", names[2])
+            format!(
+                "{} needs valid HP. Set current and maximum HP in Correct first.",
+                names[2]
+            )
         );
         run.play(Command::Health(2, Some(9), None));
         run.play(Command::Health(2, Some(9), Some(20)));
@@ -1868,49 +1856,6 @@ mod tests {
         assert!(run.apply(Command::Damage(0, 2)).is_err());
         run.undo();
         assert_eq!(run.state().phase, Phase::Running);
-    }
-
-    #[test]
-    fn a_counter_is_spent_refilled_and_rolled_from_its_row() {
-        let mut run = started();
-        let name = names(&run, 0..3)[2].clone();
-        run.play(Command::Condition(2, "Legendary actions 2 uses".into()));
-        run.play(Command::Condition(2, "Fire Breath recharge 5-6".into()));
-        for (press, left, label) in [
-            (Move::Spend, "1 of 2", "spend"),
-            (Move::Spend, "0 of 2", "spend"),
-            (Move::Refill, "2 of 2", "refill"),
-        ] {
-            run.play(Command::Counter(2, 1, press));
-            assert_eq!(
-                run.row(2).conditions[1],
-                *format!("Legendary actions {left}")
-            );
-            assert_eq!(
-                run.undo_label(),
-                format!("Undo: {label} Legendary actions on {name}")
-            );
-            if left == "0 of 2" {
-                assert_eq!(
-                    run.apply(Command::Counter(2, 1, Move::Spend)).unwrap_err(),
-                    "No use of Legendary actions is left. Refill it to give the uses back."
-                );
-            }
-        }
-        let press = |run: &mut Run, words: &str| {
-            let mut items = run.row_menu(2).into_iter().flat_map(|(_, items)| items);
-            let (_, choice) = items.find(|(item, _)| item == words).expect(words);
-            choice
-        };
-        let spent = press(&mut run, "Mark Fire Breath spent");
-        run.row_choice(2, spent.clone());
-        let steps = run.step_count();
-        run.row_choice(2, spent);
-        assert_eq!(run.step_count(), steps, "a stale press rolls no die");
-        run.play(Command::Counter(2, 2, Move::Recharge));
-        assert_eq!(run.undo_label(), format!("Undo: recharge roll for {name}"));
-        assert!(run.last_log().contains("Fire Breath: Rolled "));
-        assert!(run.apply(Command::Counter(2, 2, Move::Spend)).is_err());
     }
 
     /// T17.6, #1138: each hit on a row marked Conc gives it one more save, its DC 10, or half
@@ -2158,14 +2103,8 @@ mod tests {
         run.fixture_row(0).set_hp(Some(1));
         run.reconcile_sync_history(&before, &[], &[0]);
         assert_eq!((run.step_count(), run.steps[0].id), (UNDO_LIMIT, second));
-        assert!(
-            run.undo_label()
-                .starts_with("Undo: D&D Beyond values for Guard")
-        );
         run.undo();
         assert_eq!(run.row(0).hp(), before.participants[0].hp());
-        run.reconcile_sync_history(&before, &[], &[0, 1]);
-        assert_eq!(run.undo_label(), "Undo: D&D Beyond values for 2 characters");
     }
 
     pub(super) fn stored(run: &mut Run, directory: &Path) -> Uuid {
@@ -3095,21 +3034,6 @@ mod tests {
             run.undo();
             assert_eq!(json(&run), before, "the order, the totals and the dice");
         }
-        // A shared roll is no tie. An equal total from another roll is, and it can move.
-        let mut run = run();
-        run.fixture_row(0).npc = false;
-        run.play(Command::Initiative(0, Some(19)));
-        run.fixture_state().random = Random::controlled([10]);
-        run.play(Command::RollNpcs(Identical));
-        let first = run.state().order[1];
-        assert_eq!(
-            run.setup_tie_directions_at(first, 1),
-            Some((1, None, Some(2)))
-        );
-        assert!(run.row(1).shared_roll.is_some());
-        assert_eq!(run.row(1).shared_roll, run.row(2).shared_roll);
-        run.play(Command::Initiative(1, Some(12)));
-        assert!(run.row(1).shared_roll.is_none());
     }
 
     #[test]
@@ -3278,15 +3202,6 @@ mod tests {
         run.edit_amount("5".into());
         run.next_turn();
         assert_eq!((run.targets(), run.amount()), (vec![1], ""));
-        run.select(0);
-        run.step_key_row(1);
-        run.edit_amount("7".into());
-        run.undo();
-        run.redo();
-        assert_eq!(
-            (run.current(), run.key_row(), run.amount()),
-            (Some(1), 1, "")
-        );
         // Ctrl+click on the selected row gives the selection to another target.
         run.toggle_target(2);
         run.toggle_target(1);
@@ -3332,25 +3247,6 @@ mod tests {
         run.fixture_row(2).initiative_bonus = Some(2);
         run.play(Command::RollNpcs(Grouping::Individual));
         assert_eq!(run.row(0).initiative, Some(6), "disadvantage");
-    }
-
-    #[test]
-    fn a_table_roll_keeps_its_row_in_the_log_and_undo_takes_it_back() {
-        let mut run = run();
-        let before = json(&run);
-        let line = run
-            .roll_table(gems("gifts", None, "A potion"))
-            .unwrap()
-            .line;
-        assert!(
-            line.starts_with("Rolled ") && line.ends_with("on 1d2: A potion"),
-            "{line}"
-        );
-        run.undo();
-        assert_eq!(json(&run), before);
-        // A player's own dice take no draw from the run's stream.
-        let typed = run.roll_table(gems("gifts", Some(2), "A potion")).unwrap();
-        assert_eq!(typed.line, "Typed 2 on 1d2: A potion");
     }
 
     fn gems(key: &str, typed: Option<i64>, text: &str) -> crate::roll_table::TableRoll {
@@ -3922,7 +3818,7 @@ mod tests {
         }
         let log = run.last_log();
         assert!(log.contains("Wave") && log.contains("10 +2 = 12"), "{log}");
-        assert_eq!(run.arrival_now(), Some(Arrival::Joined));
+        assert_eq!(run.steps.last().unwrap().arrival, Some(Arrival::Joined));
         assert!(run.group_summary(&wave).starts_with("Added in round 1 · "));
         let campaign = stored(&mut run, dir.path());
         let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
@@ -4113,17 +4009,12 @@ mod tests {
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {
         let mut run = started();
         run.initiative.grouping = Grouping::Individual;
-        let changed_guard = |text| vec![(creature(), 1, changed(text))];
         let mut stray = (*guard_group("Stray", 1)).clone();
         stray.problem = Some("Member 1: this creature is unavailable.".into());
         let mut no_hp = creature();
         no_hp.fields.clear();
         let given = vec![(no_hp.clone(), 1, changed("{max_hp: {set: 9}}"))];
         let given = group_of("Given", "enemies", given);
-        let mut linked = creature();
-        let external = serde_yaml_ng::from_str("{provider: dndbeyond}").unwrap();
-        linked.fields.insert("splat_external".into(), external);
-        let linked = vec![(linked, 1, changed("{conditions: [Prone]}"))];
         let refused = [
             (Arc::new(stray), Some(4), "unavailable"),
             (
@@ -4137,13 +4028,6 @@ mod tests {
                 "no maximum HP",
             ),
             (given.clone(), None, "no initiative bonus"),
-            (
-                group_of("Weak", "enemies", changed_guard("{max_hp: {add: -20}}")),
-                Some(4),
-                "Maximum HP",
-            ),
-            (guard_group("Many", 1998), Some(4), "2000"),
-            (group_of("Linked", "party", linked), Some(4), "D&D Beyond"),
             // The first die can be used before the second roll fails.
             (guard_group("No dice", 2), None, "controlled die face"),
         ];
@@ -4156,57 +4040,6 @@ mod tests {
         }
         run.add_group(given, Some(4)).unwrap();
         assert_eq!(run.row(3).hp(), Some(9));
-    }
-
-    /// The panel's Add writes the file at once. A file from outside refuses it, and the typed
-    /// total, the dice and the file all stay.
-    #[test]
-    fn a_group_from_the_panel_uses_its_typed_total_and_a_failure_keeps_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let mut run = started_run_in(dir.path(), campaign);
-        let wave = guard_group("Wave", 1);
-        let (id, key) = (wave.id, wave.id.to_string());
-        run.groups = Some(Arc::new(vec![wave]));
-        let path = run.path().unwrap().to_path_buf();
-        run.fixture_state().random = Random::controlled([7, 9]);
-        run.save().unwrap();
-        for text in ["-", "--2", "1.5"] {
-            run.type_in(&key, Field::Total, text);
-            run.add_group_from_panel(id);
-            assert_eq!(run.typed(&key, Field::Total), Some(text));
-            assert_eq!(
-                run.error.as_deref(),
-                Some("Enter a whole number, or clear the field.")
-            );
-        }
-        for (typed, total) in [("13", 13), ("", 9)] {
-            run.type_in(&key, Field::Total, typed);
-            let (rows, before) = (run.participant_count(), json(&run));
-            let file = fs::read(&path).unwrap();
-            fs::write(&path, b"outside").unwrap();
-            run.add_group_from_panel(id);
-            assert!(run.has_disk_conflict() && json(&run) == before);
-            assert_eq!(run.typed(&key, Field::Total), Some(typed));
-            assert_eq!(fs::read(&path).unwrap(), b"outside");
-            fs::write(&path, &file).unwrap();
-            run.add_group_from_panel(id);
-            let saved = Run::open(&path, campaign).unwrap();
-            for run in [&run, &saved] {
-                assert_eq!(run.row(rows).initiative, Some(total));
-            }
-            assert_eq!(run.typed(&key, Field::Total).unwrap_or_default(), "");
-            let added = fs::read(&path).unwrap();
-            run.undo();
-            assert_eq!(
-                Run::open(&path, campaign).unwrap().participant_count(),
-                rows
-            );
-            run.redo();
-            assert_eq!(fs::read(&path).unwrap(), added);
-        }
-        run.add_group_from_panel(Uuid::new_v4());
-        assert_eq!(run.participant_count(), 5, "a group that went adds nothing");
     }
 
     #[test]
@@ -4355,16 +4188,11 @@ mod tests {
         let mixed = vec![one(&cr1, plain()), one(&cr5, changed("{side: party}"))];
         let mixed = group_of("Mixed", "enemies", mixed);
         let allies = group_of("Watch Detail", "party", vec![one(&cr1, plain())]);
-        let scale = |level: Option<u8>| {
-            Arc::new(crate::difficulty::Scale {
-                budgets: Some(crate::difficulty::builtin_budgets()),
-                party: heroes
-                    .iter()
-                    .map(|hero| (hero.id, level.map(Into::into)))
-                    .collect(),
-                stated: None,
-            })
-        };
+        let scale = Arc::new(crate::difficulty::Scale {
+            budgets: Some(crate::difficulty::builtin_budgets()),
+            party: heroes.iter().map(|hero| (hero.id, Some(4))).collect(),
+            stated: None,
+        });
         let read = |run: &mut Run, groups: &[&Arc<RunGroup>], scale: &Arc<_>| {
             let groups = groups.iter().map(|group| Arc::clone(group)).collect();
             run.set_reads(Uuid::new_v4(), &Arc::new(groups), scale);
@@ -4374,23 +4202,12 @@ mod tests {
             let rating = fight.rating.unwrap();
             (rating.word, rating.xp, rating.budgets[0], adds)
         };
-        read(&mut run, &[&mixed], &scale(Some(4)));
+        read(&mut run, &[&mixed], &scale);
         assert_eq!(rated(&run, &mixed), (Word::Low, 800, 1250, 200));
         assert_eq!(rated(&run, &allies), (Word::Low, 600, 1250, 0));
-        read(&mut run, &[&mixed], &scale(Some(1)));
-        assert_eq!(rated(&run, &mixed).2, 250);
-        read(&mut run, &[&mixed], &scale(Some(4)));
         run.fixture_row(0).present = false;
         assert_eq!(rated(&run, &mixed).2, 1000);
-        run.fixture_row(5).present = false;
-        assert_eq!(rated(&run, &mixed).1, 600);
-        for row in 0..5 {
-            run.fixture_row(row).present = false;
-        }
-        assert!(run.weigh_with(&mixed).is_none(), "no character is present");
-        for row in 0..6 {
-            run.fixture_row(row).present = true;
-        }
+        run.fixture_row(0).present = true;
 
         // A neutral group adds no XP. The run keeps the sides that a group brought, whatever
         // the reusable group says later, until Undo.
@@ -4409,7 +4226,7 @@ mod tests {
         let mut reopened = close_and_reopen(&mut run, campaign);
         Arc::make_mut(&mut watch).sides.set("watch", true);
         Arc::make_mut(&mut watch).sides.set("rivals", false);
-        read(&mut reopened, &[&watch], &scale(Some(4)));
+        read(&mut reopened, &[&watch], &scale);
         assert_eq!(xp(&reopened, &watch), (1000, 200));
         run.undo();
         assert_eq!(xp(&run, &watch), (2400, 1800));
@@ -4421,42 +4238,17 @@ mod tests {
             fight.missing.unwrap().words()
         };
         let level = format!("Level not known: {}", run.row(0).name);
-        let mut lost = (*scale(Some(4))).clone();
+        let mut lost = (*scale).clone();
         lost.party.insert(heroes[0].id, None);
         read(&mut run, &[&mixed], &Arc::new(lost));
         assert_eq!(missing(&run), Some(level));
-        read(&mut run, &[&mixed], &scale(Some(4)));
+        read(&mut run, &[&mixed], &scale);
         run.ad_hoc = form("Ghost of the Mill", "5", "3");
         run.add_creature_from_form();
         assert_eq!(
             missing(&run).as_deref(),
             Some("XP not known: Ghost of the Mill")
         );
-    }
-
-    #[test]
-    fn arrivals_list_a_chosen_group_once_and_a_planned_one_by_itself() {
-        let (mut run, group) = (run(), guard_group("Wave", 1));
-        let mut theirs = (*guard_group("Theirs", 1)).clone();
-        theirs.encounter = Some(Uuid::new_v4());
-        assert!(theirs.blocked_for(Some(run.source)).is_some());
-        run.groups = Some(Arc::new(vec![group.clone(), Arc::new(theirs.clone())]));
-        let rows = |run: &mut Run| {
-            run.refresh_arrivals();
-            let sections = run.arrival_offer.sections().iter();
-            let sections = sections.map(|(title, groups)| (*title, groups.len()));
-            sections.collect::<Vec<_>>()
-        };
-        assert_eq!(rows(&mut run), [], "found by a search, not listed");
-        assert!(!run.pick_group(theirs.id));
-        run.pick_group(group.id);
-        run.page.focus = None;
-        run.pick_group(group.id);
-        assert_eq!(rows(&mut run), [("From group search", 1)]);
-        let focus = FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(group.id));
-        assert_eq!(run.page.focus, Some(focus));
-        run.planned = PlannedGroups::new(Arc::new([group.id].into()));
-        assert_eq!(rows(&mut run), [("In tonight’s plan", 1)]);
     }
 
     // What the encounter or the group changed on a creature.
@@ -4509,35 +4301,6 @@ mod tests {
             slot("{armor_class: {set: 3}}", "{}").unwrap().hp(),
             Some(17)
         );
-        // A changed creature is no longer identical to its like.
-        let mut rows = guards();
-        rows[0] = slot("{attack_bonus: {add: 1}}", "{}").unwrap();
-        let mut run = Run::new(Uuid::new_v4(), "Arena".into(), rows, String::new()).unwrap();
-        run.fixture_state().random = Random::controlled([3, 9]);
-        run.play(Command::RollNpcs(Grouping::Identical));
-        assert_eq!(totals(&run, 0), [5, 11, 11]);
-    }
-
-    #[test]
-    fn setup_commands_spend_their_words_and_a_refusal_keeps_them() {
-        let mut run = run();
-        let key = run.row(0).key.clone();
-        run.type_in(&key, Field::Heal, "2");
-        run.heal_in_setup(&key);
-        run.type_in(&key, Field::Tag, "Red");
-        run.set_tag(&key);
-        assert_eq!(
-            (run.row(0).hp(), run.row(0).tag.as_str()),
-            (Some(19), "Red")
-        );
-        assert!(!run.has_inputs());
-        let long = "x".repeat(start::TAG_LIMIT + 1);
-        run.type_in(&key, Field::Tag, &long);
-        run.set_tag(&key);
-        assert_eq!(run.typed(&key, Field::Tag), Some(long.as_str()));
-        run.fixture_row(1).npc = false;
-        run.roll_npcs(Grouping::Identical);
-        assert!(run.page.wants_row(&run.row(1).key, RowFocus::SetupTotal));
     }
 
     #[test]

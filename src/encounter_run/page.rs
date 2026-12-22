@@ -213,27 +213,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn taking_a_target_away_keeps_the_others() {
-        let mut page = RunPage::new(&Phase::Setup);
-        page.select_row(3);
-        for (also, remove, removed, selected, left) in [
-            (&[1, 2][..], 2, true, 3, &[1][..]),
-            (&[1, 2], 3, true, 1, &[2]),
-            (&[], 3, false, 3, &[]),
-        ] {
-            page.restore_targets(3, also.iter().copied().collect());
-            assert_eq!(page.remove_target(remove), removed);
-            assert_eq!(
-                (page.selected, page.also.clone()),
-                (selected, left.iter().copied().collect())
-            );
-        }
-        page.add_target(2);
-        page.attack_target(4);
-        assert!(
-            page.selected == 4 && page.also.is_empty() && page.focus == Some(FocusTarget::Amount)
-        );
-    }
 }

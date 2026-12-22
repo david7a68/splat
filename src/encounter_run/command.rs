@@ -126,7 +126,9 @@ impl Run {
         if next.phase != Phase::Setup
             && let Some(reason) = next.unfit_for_combat()
         {
-            return Err(format!("{reason} {SET_HP_FIRST}"));
+            return Err(format!(
+                "{reason} Set current and maximum HP in Correct first."
+            ));
         }
         next.log.push(line.clone());
         if turn {

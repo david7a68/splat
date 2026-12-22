@@ -144,7 +144,7 @@ impl Plan {
         let free = width - NAME_LEFT - scale.name * 0.7 - picture - ac - perception - hp;
         let limit = f32::from(NAME_LIMIT);
         let name = if narrow {
-            (free - 88.0).max(72.0)
+            (free - 112.0).max(72.0)
         } else if beside {
             let need = order.iter().map(|&index| {
                 let name = people[index].shown_name();
@@ -185,20 +185,10 @@ impl Plan {
                 .overflow_hidden()
                 .child(words)
         };
-        let names = if self.name < 128.0 {
-            "NAME"
-        } else {
-            "PARTICIPANTS"
-        };
         let (known, hint) = if self.aiming {
             ("HIT", "Chance to hit")
         } else {
             ("PP", "Passive Perception")
-        };
-        let states = if self.states < 100.0 {
-            "STATES"
-        } else {
-            "CONDITIONS"
         };
         kit::h_flex()
             .flex_none()
@@ -207,7 +197,7 @@ impl Plan {
             .border_color(colors().hairline)
             .child(div().w(LINE))
             .child(label(NAME_LEFT + self.slot() - 26.0, "INIT".into()))
-            .child(label(self.name, format!("{names} · {count}")))
+            .child(label(self.name, format!("NAME · {count}")))
             .child(label(self.ac, "AC".into()))
             .when(self.perception > 0.0, |row| {
                 row.child(
@@ -218,7 +208,7 @@ impl Plan {
             })
             .child(label(self.hp, "HP".into()))
             .when(self.beside, |row| {
-                row.child(label(self.states, states.into()))
+                row.child(label(self.states, "STATES".into()))
             })
     }
 
@@ -289,8 +279,12 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
         .child(bar)
 }
 
+/// A room for states that keeps only the marks of HP and concentration beside the conditions.
+const NARROW: Pixels = px(112.0);
+
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
+#[derive(Default)]
 struct Part {
     icon: gpui::SharedString,
     words: String,
@@ -302,12 +296,9 @@ struct Part {
 
 fn part(words: impl Into<String>, color: Hsla) -> Part {
     Part {
-        icon: "".into(),
         words: words.into(),
         color,
-        press: None,
-        gives: false,
-        joined: false,
+        ..Part::default()
     }
 }
 
@@ -468,14 +459,23 @@ impl States {
         let measure = |words: &str| measure::width_at(window, Type::Body, size, words);
         let dot = measure(" · ");
         let width = |part: &Part| {
-            let pressed = part.press.is_some();
-            let least = if pressed { theme::MIN_TARGET } else { px(0.0) };
+            let least = part.press.as_ref().map_or(px(0.0), |_| theme::MIN_TARGET);
             measure(&part.shown()).max(least) + dot
         };
         let sum = |parts: &[Part]| parts.iter().fold(px(0.0), |sum, part| sum + width(part));
         let mut parts = self.first;
+        if room < NARROW && !self.conditions.is_empty() {
+            let plain = parts.iter_mut().filter(|part| part.press.is_none());
+            plain.for_each(|part| part.words.clear());
+        }
         let mut free = room + dot - sum(&parts);
-        let more = measure("9 more") + dot;
+        let (plus, more) = if room < NARROW {
+            ("+", "")
+        } else {
+            ("", " more")
+        };
+        let fold = |hidden: usize| format!("{plus}{hidden}{more}");
+        let more = measure(&fold(9)).max(theme::MIN_TARGET) + dot;
         let mut hidden = 0;
         let count = self.conditions.len();
         for (at, group) in self.conditions.into_iter().enumerate() {
@@ -490,7 +490,7 @@ impl States {
             }
         }
         if hidden > 0 {
-            let part = part(format!("{hidden} more"), colors().participant.condition);
+            let part = part(fold(hidden), colors().participant.condition);
             parts.push(part.act(
                 format!("Read all conditions for {who}"),
                 Run::conditions_for,

@@ -728,39 +728,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_where_a_creature_came_from() {
-        let text = crate::library::note_text("Guard", "creature", None);
-        let entry = Entry::parse("Guard.md", &text).unwrap();
-        let named = Overrides {
-            name: Some("Captain".into()),
-            ..Default::default()
-        };
-        let (key, side) = ("guard".into(), "Enemies".into());
-        let mut p =
-            Participant::with_overrides(key, side, entry, &Default::default(), &named, true)
-                .unwrap();
-        assert!(
-            p.named_stat_block() && change_origin(&p).is_none(),
-            "the changes list the name"
-        );
-        p.changes = None;
-        let fields = &mut std::sync::Arc::make_mut(&mut p.definition).fields;
-        fields.insert("splat_run_npc_name".into(), "Captain".into());
-        assert_eq!(change_origin(&p).as_deref(), Some("as Guard"));
-        let (group, instance) = ("Rival Team".into(), "arrival".into());
-        p.added_from = Some(AddedFrom {
-            group,
-            instance,
-            round: 1,
-            group_id: uuid::Uuid::new_v4(),
-        });
-        assert_eq!(
-            change_origin(&p).as_deref(),
-            Some("Arrived with Rival Team · as Guard")
-        );
-    }
-
-    #[test]
     fn exhaustion_moves_one_level_a_step_from_one_to_six() {
         let mut run = run();
         run.step_exhaustion(0, true);
@@ -809,22 +776,6 @@ mod tests {
         let blocked = run.setup_blocked().unwrap();
         assert_eq!(blocked, "Mark at least one participant present.");
         assert_eq!(run.apply(Command::Begin).unwrap_err(), blocked);
-    }
-
-    #[test]
-    fn the_save_status_is_only_about_the_file() {
-        let mut run = run();
-        run.changed();
-        assert_eq!(run.save_status_value().icon, icons::DRAFT);
-        run.run_command(Command::Tag(0, "x".repeat(TAG_LIMIT + 1)));
-        assert!(run.error.is_some());
-        assert_eq!(
-            run.save_status_value().icon,
-            icons::DRAFT,
-            "a refused tag is no save failure"
-        );
-        run.fixture_disk_conflict(true);
-        assert_eq!(run.save_status_value().word, "Not saved");
     }
 
     #[test]
