@@ -1,2188 +1,1026 @@
-//! The encounter editor: the toolbar, title and save state, the
-//! roster column (its rows with their Changes and replacement, notes, options, loot and the
-//! encounter's own groups), Add participants or the creature made yours, and the footer. Below
-//! 760 px the roster and Add participants take turns under tabs. While the encounter's file (or
-//! one of its groups') changed on disk, the conflict takes the editor's place.
-use super::changes;
-use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, small_icon, with_page};
-use super::loot::{self, LootOwner};
-use crate::gui::kit::RowIds as _;
-use crate::gui::theme::TypeFace;
+//! The editor of an encounter or a group: its head, its columns and what stands around the rows.
+
+use super::*;
+use crate::gui::links;
 use crate::gui::theme::{
-    Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE, S,
-    SCROLL_BAR_WIDTH, Type, TypeExt, XS, XXL, colors,
+    Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE,
+    SCROLL_BAR_WIDTH, TypeFace, XXL,
 };
-use crate::gui::{SplatRoot, icons, kit};
-use crate::state_context::{Slot, StateContext};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
-use splat_encounters_ui::encounters::ResultSort;
-use splat_encounters_ui::encounters::model::DuplicateRepair;
-use splat_encounters_ui::encounters::model::{
-    AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, Roster,
-    RosterAct, RosterRow, RosterView, SaveTarget, UnusedCreature, encounter_loot_key,
-};
+use crate::state_context::Slot;
+use gpui::px;
+use splat_encounters_ui::encounters::{Fault, RowLine, Start, Table};
 
-/// What the search offers besides its results: creatures of unused packages (`Choose for this campaign`) and the
-/// repairs of copied notes.
-pub(super) type Offers<'a> = (&'a [UnusedCreature], &'a [DuplicateRepair]);
-use std::sync::Arc;
-
-/// The page's creature filter, shared by the roster and a group.
-pub(super) const FILTER: Slot<splat_content::content::creature_filter::Filter> =
-    Slot::new("creature_search_filter");
-/// Add participants' column, by the id its dragged width is saved under (`ADD_PANE`).
-pub(super) const ADD_PANE: &str = kit::edge::ADD.key();
-/// The widest Add participants takes by itself (`ADD_PANE_MAX_WIDTH`).
-pub(super) const ADD_PANE_MAX_WIDTH: Pixels = px(640.0);
-/// Below this the roster and Add participants take turns under tabs.
 pub(super) const NARROW: Pixels = px(760.0);
-/// Leave room for the writing column at 1920 px without narrowing Lookup's stat blocks.
-const LOOKUP_DEFAULT_MAX: Pixels = px(440.0);
+const COLUMN_MOST: Pixels = px(640.0);
+const LOOKUP_MOST: Pixels = px(440.0);
+pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
 
 fn beside_lookup(root: &SplatRoot) -> bool {
     root.app.page == crate::Page::Encounters
         && root.app.lookup.place() == crate::lookup::Place::Panel
         && !root.app.lookup.on_trackers()
-        && root.app.encounters.builder_open()
+        && root.app.encounters.editor_open()
 }
 
-/// Even with both side columns at their minimum, keep Lookup against the editor.
-/// The right edge stays fixed while either splitter moves.
+fn editor_limit(add_width: Pixels) -> Pixels {
+    FORM_WIDTH + LIST_MEASURE + XXL + S + SCROLL_BAR_WIDTH + add_width
+}
+
 pub(crate) fn work_limit(root: &SplatRoot) -> Option<Pixels> {
-    beside_lookup(root)
-        .then(|| super::common::editor_limit(PANEL_MIN_WIDTH) + M * 2.0 + PANEL_MIN_WIDTH)
+    beside_lookup(root).then(|| editor_limit(PANEL_MIN_WIDTH) + M * 2.0 + PANEL_MIN_WIDTH)
 }
 
-/// Both searches take the same share of the room they are given. Leave the editor
-/// enough room to show both panes. With tabs, Lookup keeps its usual width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
-    if root.app.page == crate::Page::Encounters && !root.app.encounters.builder_open() {
+    if root.app.page == crate::Page::Encounters && !root.app.encounters.editor_open() {
         let natural = px(crate::design::side_panel_width(f32::from(room)));
-        let beside_ledger = room - M * 2.0 - super::list::LEDGER_COLUMNS;
-        return Some(
-            if beside_ledger >= PANEL_MIN_WIDTH && natural > beside_ledger {
-                PANEL_MIN_WIDTH
-            } else {
-                natural
-            },
-        );
+        let beside = room - M * 2.0 - list::LEDGER_COLUMNS;
+        let tight = beside >= PANEL_MIN_WIDTH && natural > beside;
+        return Some(if tight { PANEL_MIN_WIDTH } else { natural });
     }
     let available = room - M * 2.0 - NARROW;
     (beside_lookup(root) && available >= PANEL_MIN_WIDTH)
-        .then(|| search_share(room).min(available).min(LOOKUP_DEFAULT_MAX))
+        .then(|| add_share(room).min(available).min(LOOKUP_MOST))
 }
 
-fn search_share(room: Pixels) -> Pixels {
+fn add_share(room: Pixels) -> Pixels {
     (room * 0.30).clamp(PANEL_MIN_WIDTH, READER_MEASURE).round()
 }
 
-/// Measure the editor in its actual pane, which can also be a session plan.
-pub(super) fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixels, Pixels) {
+/// Keeps the width of the page's content for the next frame.
+pub(super) fn probe(root: &SplatRoot) -> impl IntoElement + use<> {
+    let room = Rc::clone(&root.pages.encounters.room);
+    kit::on_prepaint(move |bounds, window, _| {
+        if room.replace(Some(bounds.size.width)) != Some(bounds.size.width) {
+            window.refresh();
+        }
+    })
+}
+
+/// The room of the editor, and the natural width of its add column.
+fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixels, Pixels) {
     let page = root.page_width(window, cx);
     let content = root.pages.encounters.room.get().unwrap_or(page).min(page);
-    let search = if beside_lookup(root) {
-        search_share(content)
+    let add = if beside_lookup(root) {
+        add_share(content)
     } else {
-        px(crate::design::side_panel_width(f32::from(
-            window.viewport_size().width,
-        )))
-        .min(READER_MEASURE)
+        let window = f32::from(window.viewport_size().width);
+        px(crate::design::side_panel_width(window)).min(READER_MEASURE)
     };
-    (
-        content,
-        search.min((content - PANEL_MIN_WIDTH).max(PANEL_MIN_WIDTH)),
-    )
+    let most = (content - PANEL_MIN_WIDTH).max(PANEL_MIN_WIDTH);
+    (content, add.min(most))
 }
 
-/// The encounter editor.
-pub(super) fn render(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let Some(active) = root.app.campaigns.active_campaign() else {
-        return div().into_any_element();
-    };
-    // The file (or a group's) changed on disk: the conflict in the editor's place.
-    if let Some(disk) = root.app.encounters.encounter_disk() {
-        return super::disk::view(
-            "encounter-disk",
-            &disk,
-            |root: &mut SplatRoot, keep| {
-                with_page(root, |page, ctx, active, campaigns| {
-                    page.encounter_disk_choice(ctx, active, campaigns.modules(), keep)
-                });
-            },
-            cx,
-        );
-    }
-    super::common::guard_group_choices(root);
-    let Some(view) = root.app.encounters.editor_frame(&active) else {
-        return div().into_any_element();
-    };
-    let ctx = root.ctx.clone();
-    let linked = active.dndbeyond_campaign_id.is_some();
-    let roster = root
-        .app
-        .encounters
-        .roster_view(&ctx, &root.app.party, linked);
-    let filter = filter(&ctx);
-    let add = root.app.encounters.add_view(Roster::Encounter, filter);
-    let unused = root.app.encounters.unused_creatures(&ctx);
-    let repairs = root.app.encounters.duplicate_repairs(&ctx);
-    let creature = root.app.encounters.creature_view();
-    let owned = root.app.encounters.owned_groups(&ctx);
-    let history = kit::messages::Footer::new("encounter-editor-footer", window, cx);
-    let lines = root
-        .app
-        .encounters
-        .editor_footer(&history.frame, &active.path);
-    let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
-        .then(|| root.app.encounters.filter_choices(Roster::Encounter));
-    let focus_name = root.app.encounters.take_focus_name();
-    let focus_search = root.app.encounters.take_focus_search();
-
-    let (content, natural) = widths(root, window, cx);
-    let search = kit::EdgeColumn::new(
-        kit::edge::ADD,
-        kit::edge::Side::Right,
-        natural,
-        PANEL_MIN_WIDTH..=ADD_PANE_MAX_WIDTH,
-    )
-    .page_keeps(PANEL_MIN_WIDTH);
-    let add_width = search.width(content, cx);
-    let layout = Layout::new(content, add_width, window);
-    let narrow = matches!(layout, Layout::Tabs(_));
-    let side_visible = !narrow
-        || root.app.encounters.narrow_pane()
-            == splat_encounters_ui::encounters::model::NarrowPane::Add;
-    root.pages.encounters.saves = Some(
-        if side_visible
-            && !view.reading
-            && roster.is_some()
-            && add.is_some()
-            && creature.as_ref().is_some_and(|view| view.disk.is_none())
-        {
-            super::SaveForms::WithCreature
-        } else {
-            super::SaveForms::Encounter
-        },
-    );
-    let head = head(root, &view, layout, focus_name, cx)
-        .key_context(super::super::save::scope(SaveTarget::Encounter));
-    let mut receipt = None;
-    let body: AnyElement = match (roster, add, view.reading) {
-        (Some(roster), Some(add), false) => {
-            super::common::scroll_owner(root, false, view.draft.as_u128(), narrow);
-            let roster_scroll = root.pages.encounters.roster_scroll.clone();
-            let key = encounter_loot_key(roster.loot.owner);
-            let new_group = owned
-                .as_ref()
-                .is_some_and(|groups| groups.cards.iter().any(|card| card.focus));
-            if (focus_search || new_group)
-                && let Some(state) = root.pages.encounters.loot.get_mut(&key)
-            {
-                state.close_picker();
-            }
-            let loot::LootList {
-                rows: loot,
-                picker,
-                receipt: result,
-            } = loot_block(root, key, &roster, !narrow && creature.is_none(), cx);
-            receipt = result;
-            let roster_column =
-                roster_column(root, &view, &roster, owned, (layout, loot), window, cx)
-                    .key_context(super::super::save::scope(SaveTarget::Encounter));
-            let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
-                .flush()
-                .scroll(&roster_scroll)
-                .child(roster_column);
-            let roster_pane = if narrow {
-                roster_pane
-            } else {
-                let cost = kit::target(composition(&roster, true), "Pinned difficulty");
-                let heading = match layout.writing() {
-                    Some(writing) => writing
-                        .columns(section_title("Read-aloud and notes"), cost)
-                        .pr(SCROLL_BAR_WIDTH),
-                    None => cost,
-                };
-                roster_pane.header(heading)
-            };
-            let roster_pane =
-                roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
-            let side: AnyElement = match (&creature, picker) {
-                (Some(creature), _) => super::creature::pane(root, creature, cx),
-                (_, Some(picker)) => picker.into_any_element(),
-                (None, None) => {
-                    let room = if narrow { content } else { add_width - M };
-                    let columns = results_columns(root, &add, room, window);
-                    add_column_with(
-                        &add,
-                        (&unused, &repairs),
-                        choices.as_ref(),
-                        (focus_search, !narrow, None),
-                        (root, columns),
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
-                }
-            };
-            if narrow {
-                narrow_body(root, &roster, creature.is_some(), roster_pane, side, cx)
-            } else {
-                let side = kit::target(
-                    div().size_full().child(search_pane(side)),
-                    format!("column {ADD_PANE}"),
-                );
-                panes(roster_pane, search.render(content, side, window, cx))
-            }
-        }
-        _ => reading(),
-    };
-    editor_frame(
-        ("encounter-editor", history),
-        root,
-        head,
-        body,
-        (lines, receipt),
-        add_width,
-        cx,
-    )
-}
-
-/// `Reading this campaign…` while the campaign is read.
-pub(super) fn reading() -> AnyElement {
-    kit::flex_row()
-        .gap(S)
-        .child(small_icon(icons::BUSY, colors().muted))
-        .child(kit::text(
-            Type::Body,
-            colors().muted,
-            "Reading this campaign…",
-        ))
-        .into_any_element()
-}
-
-/// The narrow editor: the roster's tab with its count, then Add participants' (or the open
-/// creature's), the roster's difficulty at the row's end, and the chosen pane under them.
-fn narrow_body(
-    root: &SplatRoot,
-    roster: &RosterView,
-    creature: bool,
-    roster_pane: AnyElement,
-    side: AnyElement,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let other = if creature {
-        "This creature"
-    } else {
-        "Add participants"
-    };
-    let mut difficulty = kit::flex_row().items_baseline().gap(XS);
-    for (words, word) in &roster.difficulty {
-        difficulty = difficulty.child(
-            div()
-                .ty(Type::Small)
-                .text_color(if *word { c.text } else { c.muted })
-                .child(words.clone()),
-        );
-    }
-    narrow_panes(
-        root,
-        ("encounter-narrow-tabs", "Roster", other),
-        roster.count,
-        (roster_pane, side),
-        Some(difficulty),
-        cx,
-    )
-}
-
-/// The page's creature filter, kept in the state context so the roster and a group share it.
-pub(super) fn filter(ctx: &StateContext) -> splat_content::content::creature_filter::Filter {
-    ctx.get(FILTER).unwrap_or_default()
-}
-
-/// Back explains a blocked return on hover and keyboard focus.
-pub(super) fn back_line(
-    id: &'static str,
-    word: &'static str,
-    name: &'static str,
-    held: Option<(&'static str, &'static str)>,
-    on_back: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> Div {
-    let link = kit::Button::quiet(id, word)
-        .icon(icons::HISTORY_BACK)
-        .name(name)
-        .blocked(held.map(|(long, _)| long))
-        .on_click(on_back);
-    kit::button::inset_toolbar(link)
-        .flex_wrap()
-        .gap_x(L)
-        .min_h(Density::Read.control())
-}
-
-/// A wide editor puts the writing beside the roster. Use the room left by the
-/// actual search pane, including a dragged width and any open side panel.
 #[derive(Clone, Copy)]
-pub(super) enum Layout {
+enum Layout {
+    /// One column at a time.
     Tabs(Pixels),
+    /// The notes under the rows.
     Stacked(Pixels),
+    /// The notes beside the rows.
     Beside(Writing),
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Writing {
+struct Writing {
     width: Pixels,
     rows: usize,
 }
 
 impl Layout {
-    pub(super) fn new(content: Pixels, search: Pixels, window: &Window) -> Self {
+    fn new(content: Pixels, add: Pixels, window: &Window) -> Self {
         if content < NARROW {
             return Self::Tabs(content);
         }
-        let room = content.min(super::common::editor_limit(search)) - search - S - SCROLL_BAR_WIDTH;
+        let room = content.min(editor_limit(add)) - add - S - SCROLL_BAR_WIDTH;
         let columns = room - XXL;
-        if columns >= READER_MEASURE + PANEL_MIN_WIDTH {
-            let writing = (columns * 0.45)
-                .min(columns - READER_MEASURE)
-                .min(FORM_WIDTH);
-            // A long note can use a quarter of the window. Short notes start smaller.
-            let rows = (window.viewport_size().height / Type::Prose.line_px() / 4.0) as usize;
-            Self::Beside(Writing {
-                width: writing,
-                rows: rows.max(10),
-            })
-        } else {
-            Self::Stacked(room)
+        if columns < READER_MEASURE + PANEL_MIN_WIDTH {
+            return Self::Stacked(room);
         }
+        let rows = window.viewport_size().height / Type::Prose.line_px() / 4.0;
+        Self::Beside(Writing {
+            width: (columns * 0.45)
+                .min(columns - READER_MEASURE)
+                .min(FORM_WIDTH),
+            rows: (rows as usize).max(10),
+        })
     }
 
-    pub(super) fn writing(self) -> Option<Writing> {
+    fn writing(self) -> Option<Writing> {
         match self {
             Self::Beside(writing) => Some(writing),
             _ => None,
         }
     }
+}
 
-    pub(super) fn header(
-        self,
-        back: Div,
-        name: kit::TextField,
-        state: Div,
-        actions: impl IntoElement,
-    ) -> Div {
-        let width = match self {
-            Self::Beside(_) => READER_MEASURE,
-            Self::Stacked(width) | Self::Tabs(width) => width,
-        };
-        let name = div().min_w_0().child(name);
-        let save = super::common::pinned_save_row(state, actions);
-        let toolbar = kit::wrapping_row()
-            .items_center()
-            .gap_x(S)
-            .gap_y(XS)
-            .child(back);
-        let head = kit::v_flex().gap(XS);
-        if matches!(self, Self::Beside(_)) {
-            head.pb(S)
-                .child(toolbar.child(name.w(width)).child(save.flex_1().min_w_0()))
-        } else {
-            // A second line for the name already separates the toolbar from the body.
-            head.pb(XS)
-                .child(toolbar.child(save.flex_1().min_w_0()))
-                .child(name.max_w(width.max(PANEL_MIN_WIDTH)))
-        }
+impl Writing {
+    fn columns(self, writing: Div, list: Div) -> Div {
+        let writing = writing
+            .w(self.width + L)
+            .flex_none()
+            .border_r(HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .pr(L - HAIRLINE_WIDTH);
+        let list = list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L);
+        kit::flex_row().w_full().child(writing).child(list)
+    }
+
+    /// The rows a note of these words takes, inside this column's limits.
+    fn rows_for(self, words: &str) -> usize {
+        let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
+        let lines = words.lines().take(self.rows);
+        let rows: usize = lines
+            .map(|line| 1 + line.chars().count() / columns.max(1))
+            .sum();
+        rows.clamp(7 + self.rows / 10, self.rows)
     }
 }
 
-pub(super) fn panes(roster: AnyElement, search: impl IntoElement) -> AnyElement {
-    kit::flex_row()
+pub(super) fn render(
+    root: &mut SplatRoot,
+    which: Roster,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let group = which == Roster::Group;
+    root.app.encounters.read_owned_groups();
+    let conflict = root.app.encounters.disk_views().into_iter().next();
+    if let Some((id, disk)) = conflict {
+        let name = if group {
+            "group-disk"
+        } else {
+            "encounter-disk"
+        };
+        let choose = move |root: &mut SplatRoot, keep| {
+            root.app.encounters.disk_choice(id, keep);
+        };
+        return creature::disk(name, &disk, choose, cx);
+    }
+    let fault = root.app.encounters.fault();
+    let (content, natural) = widths(root, window, cx);
+    let range = PANEL_MIN_WIDTH..=COLUMN_MOST;
+    let add = kit::EdgeColumn::new(kit::edge::ADD, kit::edge::Side::Right, natural, range)
+        .page_keeps(PANEL_MIN_WIDTH);
+    let add_width = add.width(content, cx);
+    let layout = Layout::new(content, add_width, window);
+    let target = if group {
+        SaveTarget::Group
+    } else {
+        SaveTarget::Encounter
+    };
+    let scope = super::super::save::scope(target);
+    let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
+    let body = if root.app.encounters.is_read() {
+        body(root, which, (layout, add), window, cx)
+    } else {
+        kit::flex_row()
+            .gap(S)
+            .child(small_icon(icons::BUSY, colors().muted))
+            .child(kit::text(
+                Type::Body,
+                colors().muted,
+                "Reading this campaign…",
+            ))
+            .into_any_element()
+    };
+    let (id, acts) = if group {
+        ("group-editor", "group-editor-footer")
+    } else {
+        ("encounter-editor", "encounter-editor-footer")
+    };
+    let undo = kit::UndoScope::new(id);
+    let page = &root.app.encounters;
+    let mut lines = Vec::new();
+    if let Some(error) = page.save_error() {
+        let words = format!("The {} was not saved. {error}", page.draft_kind());
+        lines.push(kit::Message::new(kit::Tone::Error, words).into_any_element());
+    }
+    // The bar names what stops a changed draft.
+    let said = page.encounter_dirty();
+    if let Some(fault) = fault.filter(|fault| !said && fault.tone != kit::Tone::Info) {
+        let message = kit::Message::new(fault.tone, fault.words.clone());
+        let message = row::fault_button(&fault, cx)
+            .into_iter()
+            .fold(message, kit::Message::action);
+        lines.push(message.into_any_element());
+    }
+    let notes = page.file_notes().into_iter();
+    lines.extend(notes.map(|(words, tone)| kit::Message::new(tone, words).into_any_element()));
+    lines.extend(results(acts, &undo, root, cx));
+    let probe = probe(root);
+    let head = kit::v_flex().child(head).child(kit::rule());
+    let body = div().size_full().pt(S).child(body);
+    let pane = kit::Pane::editor(id, &undo, head, body).messages(lines);
+    div()
         .size_full()
-        .child(div().flex_1().min_w_0().h_full().pr(S).child(roster))
-        .child(search)
+        .relative()
+        .child(probe)
+        .child(
+            div()
+                .size_full()
+                .max_w(editor_limit(add_width))
+                .overflow_hidden()
+                .child(pane),
+        )
         .into_any_element()
 }
 
-pub(super) fn search_pane(side: impl IntoElement) -> Div {
-    div()
-        .size_full()
-        .border_l(HAIRLINE_WIDTH)
-        .border_color(colors().hairline)
-        .pl(M - HAIRLINE_WIDTH)
-        .child(side)
-}
-
-/// Keep the roster next to search. Both columns share a scroll pane, and anonymous containers keep
-/// the text editors' identities when the notes move under the roster.
-impl Writing {
-    pub(super) fn columns(self, writing: Div, list: Div) -> Div {
-        kit::flex_row()
-            .w_full()
-            .child(
-                writing
-                    .w(self.width + L)
-                    .flex_none()
-                    .border_r(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .pr(L - HAIRLINE_WIDTH),
-            )
-            .child(list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L))
-    }
-}
-
-pub(super) fn notes_field(
-    label: Option<&'static str>,
-    editor: kit::NoteEditor,
-    writing: Option<Writing>,
-    words: &str,
-) -> Div {
-    let section = kit::v_flex().children(label.map(section_title));
-    if let Some(writing) = writing {
-        // Bound the estimate by the space we can use, even on a long pasted note.
-        let minimum = 7 + writing.rows / 10;
-        let columns = (writing.width / (Type::Prose.line_px() / 2.0)) as usize;
-        let needed = words
-            .chars()
-            .take(writing.rows * columns)
-            .fold((1, 0), |(rows, column), c| {
-                if c == '\n' {
-                    (rows + 1, 0)
-                } else if column >= columns {
-                    (rows + 1, 1)
-                } else {
-                    (rows, column + 1)
-                }
-            })
-            .0;
-        section.child(editor.rows(needed.clamp(minimum, writing.rows)))
-    } else {
-        section.mt(S).child(editor)
-    }
-}
-
-/// The writing and search headings share a baseline, with or without New creature.
-fn section_title(label: &'static str) -> Div {
-    kit::h_flex()
-        .min_h(Density::Read.control())
-        .child(kit::text(Type::Section, colors().text, label))
-}
-
-/// The toolbar, title with save state, and any note about the run.
 fn head(
-    root: &SplatRoot,
-    view: &EditorView,
+    root: &mut SplatRoot,
+    which: Roster,
     layout: Layout,
-    focus: bool,
+    fault: Option<&Fault>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
-    let back = back_line(
-        "encounter-back",
-        view.back.word,
-        view.back.name,
-        view.back.held,
-        on_page(cx, |page, ctx, active, campaigns| {
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
-        }),
-    );
-    let save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
-        .blocked(view.save_blocked.clone())
-        .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+    let focus = std::mem::take(&mut root.app.encounters.focus_name);
+    let page = &root.app.encounters;
+    let group = which == Roster::Group;
+    let (id, title, doc) = if group {
+        let doc = page.group.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        ("group", "Group name", doc)
+    } else {
+        let doc = page.draft.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        ("encounter", "Encounter name", doc)
+    };
+    let Some((key, name)) = doc else {
+        return div();
+    };
+    let words = page.head();
+    let (word, back_name) = words.back_words();
+    let back = kit::Button::quiet(name_id(format!("{id}-back")), word)
+        .icon(icons::HISTORY_BACK)
+        .name(back_name)
+        .blocked(words.held_by().map(|held| held.reason()))
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.encounters.back();
         }));
-    let start = kit::Button::secondary("encounter-start", view.start_word)
+    let name = kit::TextField::new(name_id(format!("{id}-name:{key}")), name)
+        .name(title)
+        .placeholder(title)
+        .text_type(Type::Title)
+        .focus_selected(focus)
+        .on_change(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let page = &mut root.app.encounters;
+                match page.group.as_ref().map(|open| open.id).filter(|_| group) {
+                    Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
+                    None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
+                }
+            },
+        ))
+        .on_enter(kit::on_act(cx, |root| {
+            finder::reset(root);
+            root.app.encounters.ask_focus_search();
+        }));
+    let (target, label) = if group {
+        (SaveTarget::Group, "Save group")
+    } else {
+        (SaveTarget::Encounter, "Save encounter")
+    };
+    let state = page.save_state(fault);
+    let bar = kit::SaveBar::new(id, label, &state)
+        .key(save_target(root) == Some(target))
+        .on_save(kit::clicked(cx, move |root| save(root, target)))
+        .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {
+            let page = &mut root.app.encounters;
+            if group {
+                page.discard_group()
+            } else {
+                page.discard_draft()
+            }
+        }));
+    let review = fault.filter(|_| state.changed);
+    let review = review.and_then(|fault| row::fault_button(fault, cx));
+    let start = page.start_button().filter(|_| !group);
+    let (help, running) = start
+        .as_ref()
+        .map(|start| (start.help, start.run_state.clone()))
+        .unwrap_or_default();
+    let running = running.map(|words| {
+        let status = kit::Status::new(icons::RUN, words, colors().muted);
+        kit::status(&status)
+    });
+    let actions = kit::h_flex()
+        .flex_1()
+        .min_w(PANEL_MIN_WIDTH)
+        .items_start()
+        .gap(S)
+        .children(review)
+        .child(div().flex_1().min_w_0().child(bar))
+        .children(start.map(|start| start_buttons(&start, state.changed, cx)));
+    let toolbar = kit::wrapping_row()
+        .items_center()
+        .gap_x(S)
+        .gap_y(XS)
+        .child(kit::button::inset_toolbar(back));
+    let name = div().min_w_0().child(name);
+    let head = match layout {
+        Layout::Beside(_) => {
+            let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
+            kit::v_flex().pb(S).child(toolbar)
+        }
+        Layout::Stacked(width) | Layout::Tabs(width) => kit::v_flex()
+            .gap(XS)
+            .pb(XS)
+            .child(toolbar.child(actions))
+            .child(name.max_w(width.max(PANEL_MIN_WIDTH))),
+    };
+    head.children(running).children(help.map(kit::help))
+}
+
+fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
+    let press = |cx: &mut Context<SplatRoot>, another: bool| {
+        press(cx, move |root| {
+            if let Some(active) = root.app.campaigns.active_campaign() {
+                root.app.encounters.start(another, &active);
+            }
+        })
+    };
+    let first = kit::Button::secondary("encounter-start", start.word)
         .icon(icons::RUN)
-        .reserve_label(view.start_reserve)
-        .blocked(view.start_blocked.clone())
-        .hint(view.start_hint)
-        .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            let save = page.encounter_dirty();
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
-        }));
-    let mut actions = vec![save, start];
-    if let Some(blocked) = view.start_another.clone() {
-        let label = if root.app.encounters.encounter_dirty() {
-            "Save and start another fight"
+        .reserve_label(start.reserve)
+        .blocked(start.blocked.clone())
+        .hint(start.hint)
+        .on_click(press(cx, false));
+    let another = start.another.clone().map(|blocked| {
+        let longest = "Save and start another fight";
+        let label = if changed {
+            longest
         } else {
             crate::encounters::START_ANOTHER_FIGHT
         };
-        actions.push(
-            kit::Button::quiet("encounter-start-another", label)
-                .reserve_label("Save and start another fight")
-                .blocked(blocked)
-                .on_click(on_page(cx, |page, ctx, active, campaigns| {
-                    let save = page.encounter_dirty();
-                    page.editor_head_act(
-                        ctx,
-                        active,
-                        campaigns.modules(),
-                        HeadAct::StartAnother { save },
-                    );
-                })),
-        );
-    }
-    let name = kit::TextField::new(
-        ElementId::Name(format!("encounter-name:{}", view.draft).into()),
-        view.name.clone(),
-    )
-    .name("Encounter name")
-    .placeholder("Encounter name")
-    .text_type(Type::Title)
-    .focus_selected(focus)
-    .on_change(kit::on_edit(cx, |root, words: &str| {
-        root.app.encounters.edit_draft(|draft| draft.name(words));
-    }))
-    .on_enter(kit::on_act(cx, |root: &mut SplatRoot| {
-        super::filter::reset(root);
-        root.app.encounters.ask_focus_search();
-    }));
-
-    let mut row = super::common::editor_state(root, &view.state, cx);
-    if let Some(blocked) = view.discard {
-        row = row.child(
-            kit::Button::quiet("encounter-discard", "Discard")
-                .density(Density::Read)
-                .blocked(blocked)
-                .on_click(on_page(cx, |page, ctx, active, campaigns| {
-                    page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Discard);
-                })),
-        );
-    }
-    if let Some(state) = &view.run_state {
-        row = row
-            .child(div().flex_1())
-            .child(kit::status(&kit::Status::new(
-                icons::RUN,
-                state.clone(),
-                c.muted,
-            )));
-    }
-    layout
-        .header(back, name, row, kit::button::inline_line(actions))
-        .children(view.resume_help.map(kit::help))
+        kit::Button::quiet("encounter-start-another", label)
+            .reserve_label(longest)
+            .blocked(blocked)
+            .on_click(press(cx, true))
+    });
+    kit::h_flex()
+        .flex_none()
+        .gap(S)
+        .py(XS)
+        .child(first)
+        .children(another)
 }
 
-pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
-
-/// Keep the saved order, including a party row moved between two creatures. A fault or a
-/// change to a party member stays visible even while the party is folded.
-fn party_label(rows: &[&RosterRow]) -> String {
-    let mut words = format!(
-        "Party · {}",
-        crate::design::count(rows.len(), "member", "members")
-    );
-    if let Some(levels) = rows.iter().map(|row| row.level).collect::<Option<Vec<_>>>()
-        && let (Some(low), Some(high)) = (levels.iter().min(), levels.iter().max())
-    {
-        words.push_str(&if low == high {
-            format!(" · Level {low}")
+fn body(
+    root: &mut SplatRoot,
+    which: Roster,
+    (layout, add): (Layout, kit::EdgeColumn),
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let group = which == Roster::Group;
+    let narrow = matches!(layout, Layout::Tabs(_));
+    let content = root.pages.encounters.room.get();
+    let content = content.unwrap_or_else(|| root.page_width(window, cx));
+    let form = root.app.encounters.creature_form().is_some();
+    if root.app.encounters.focus_search {
+        root.pages
+            .encounters
+            .loot
+            .values_mut()
+            .for_each(loot::State::close);
+    }
+    let picker = if form || narrow || group {
+        None
+    } else {
+        loot::picker(root, window, cx)
+    };
+    let page = &root.app.encounters;
+    let table = page.group.as_ref().filter(|_| group);
+    let table = table.map_or(Table::Roster, |open| Table::Group(open.id));
+    let count: usize = page
+        .rows(table)
+        .iter()
+        .map(|row| row.number() as usize)
+        .sum();
+    let adding = narrow && page.pane == NarrowPane::Add;
+    let rows = (!adding).then(|| {
+        let column = match table {
+            Table::Roster => roster(root, layout, window, cx),
+            Table::Group(id) => {
+                let column = members(root, id, layout.writing(), true, window, cx);
+                (column, None)
+            }
+        };
+        let (id, drop) = if group {
+            ("group-members", "group-members-drop")
         } else {
-            format!(" · Levels {low}–{high}")
-        });
+            ("encounter-roster", "encounter-roster-drop")
+        };
+        let owner = root.pages.encounters.editor.unwrap_or_default();
+        let pane = kit::Pane::new((id, owner.as_u128() as u64))
+            .flush()
+            .scroll(&root.pages.encounters.roster_scroll)
+            .child(column.0);
+        let pane = match column.1 {
+            Some(heading) => pane.header(heading),
+            None => pane,
+        };
+        finder::drop_target(drop, which, pane, cx)
+    });
+    let side = (adding || !narrow).then(|| match picker {
+        _ if form => creature::pane(root, cx),
+        Some(picker) => picker,
+        None => finder::render(root, which, narrow, window, cx),
+    });
+    if !narrow {
+        let side = div()
+            .size_full()
+            .border_l(HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .pl(M - HAIRLINE_WIDTH)
+            .children(side);
+        let side = kit::target(div().size_full().child(side), "column encounter_add");
+        return kit::flex_row()
+            .size_full()
+            .child(div().flex_1().min_w_0().h_full().pr(S).children(rows))
+            .child(add.render(content, side, window, cx))
+            .into_any_element();
     }
-    words
+    let (id, list, other) = match (group, form) {
+        (true, _) => ("group-narrow-tabs", "Members", "Add creatures"),
+        (_, true) => ("encounter-narrow-tabs", "Roster", "This creature"),
+        _ => ("encounter-narrow-tabs", "Roster", "Add participants"),
+    };
+    let list = match count {
+        0 => list.to_owned(),
+        count => format!("{list} {}", crate::design::grouped_number(count)),
+    };
+    let tabs = kit::Segmented::new(id, [list, other.to_owned()], usize::from(adding)).on_select(
+        kit::on_edit(cx, |root: &mut SplatRoot, at: &usize| {
+            let pane = if *at == 0 {
+                NarrowPane::Roster
+            } else {
+                NarrowPane::Add
+            };
+            root.app.encounters.pane = pane;
+        }),
+    );
+    let cost = cost(root).filter(|_| !group);
+    let header = kit::h_flex()
+        .gap(L)
+        .justify_between()
+        .child(tabs)
+        .children(cost);
+    kit::tabs::scope(kit::v_flex(), id)
+        .size_full()
+        .gap(XS)
+        .child(header)
+        .child(div().flex_1().min_h_0().children(rows).children(side))
+        .into_any_element()
 }
 
-fn composition(roster: &RosterView, heading_shown: bool) -> Div {
+/// The XP and the rating of the open encounter.
+fn cost(root: &SplatRoot) -> Option<Div> {
     let c = colors();
+    let difficulty = root.app.encounters.difficulty()?;
     let mut cost = kit::wrapping_row().items_baseline().gap_x(XS);
-    if heading_shown {
-        for (at, (words, word)) in roster.difficulty.iter().enumerate() {
-            let ty = if at == 0 && !roster.unknown_xp {
-                Type::NumeralLarge
-            } else if *word {
-                Type::Heading
-            } else {
-                Type::Small
-            };
-            cost = cost.child(kit::text(
-                ty,
-                if at == 0 || *word { c.text } else { c.muted },
-                words.clone(),
-            ));
-        }
+    for (at, (words, rated)) in difficulty.roster_parts()?.into_iter().enumerate() {
+        let ty = match (at, rated) {
+            (0, _) if difficulty.unknown == 0 => Type::NumeralLarge,
+            (_, true) => Type::Heading,
+            _ => Type::Small,
+        };
+        let color = if at == 0 || rated { c.text } else { c.muted };
+        cost = cost.child(kit::text(ty, color, words));
     }
-    let others = roster.rows.iter().filter(|row| !row.party());
-    let count = others.clone().map(|row| row.count as usize).sum();
-    let label = if others.clone().all(|row| row.side == "enemies") {
+    Some(cost)
+}
+
+/// The others of the roster, by count and cost.
+fn composition(root: &SplatRoot, lines: &[RowLine]) -> Div {
+    let others = || lines.iter().filter(|line| !line.party);
+    let page = &root.app.encounters;
+    let enemies = others().all(|line| {
+        let side = page.row(&line.key).map(|row| row.side.as_str());
+        side.is_none_or(|side| side == "enemies")
+    });
+    let label = if enemies {
         "Enemies"
     } else {
         "Other participants"
     };
+    let count = others().map(|line| line.count as usize).sum();
+    let difficulty = page.difficulty();
+    let budgets = difficulty.as_ref().and_then(|difficulty| {
+        let rating = difficulty.rating.as_ref()?;
+        Some(kit::secondary_text(rating.budget_line()).pb(XS))
+    });
     kit::v_flex()
-        .child(super::common::composition_heading(label, count, cost))
-        .children(
-            roster
-                .budgets
-                .as_ref()
-                .filter(|_| roster.difficulty.iter().any(|(_, rated)| *rated))
-                .map(|words| reason(words.clone()).pb(XS)),
-        )
+        .child(heading(label, count, div().children(cost(root))))
+        .children(budgets)
         .child(kit::rule())
 }
 
-/// The roster column, with one independent count and one form per saved row.
-fn roster_column(
+fn roster(
     root: &mut SplatRoot,
-    view: &EditorView,
-    roster: &RosterView,
-    owned: Option<splat_encounters_ui::encounters::model::OwnedGroups>,
-    (layout, loot): (Layout, Div),
+    layout: Layout,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Div {
-    let c = colors();
-    let mut column = kit::v_flex().w_full();
-    let party: Vec<_> = roster
-        .rows
+) -> (Div, Option<AnyElement>) {
+    let lines = row::lines(root, Table::Roster);
+    let party: Vec<_> = lines.iter().filter(|line| line.party).collect();
+    let page = &root.app.encounters;
+    let wanted = [
+        &page.row_added,
+        &page.row_focus,
+        &root.pages.encounters.reveal,
+    ];
+    if party
         .iter()
-        .filter(|row| row.party() && !row.extra_character)
-        .collect();
-    let state = &root.pages.encounters;
-    if let Some(key) = state.focus_row.as_ref().or(state.added_row.as_ref())
-        && roster.rows.iter().any(|row| row.key == *key && row.party())
+        .any(|line| wanted.contains(&&Some(line.key.clone())))
     {
         root.ctx.set(PARTY_OPEN, true);
     }
     let open = root.ctx.get(PARTY_OPEN).unwrap_or_default();
-    let pending = super::common::pending(root);
+    let mut column = kit::v_flex().w_full();
     if !party.is_empty() {
         let label = party_label(&party);
-        column = column.child(kit::button::inset_toolbar(
-            kit::Button::quiet("roster-party", label.clone())
-                .icon(kit::fold::caret(open))
-                .name(format!(
-                    "{} {label}",
-                    if open { "Collapse" } else { "Expand" }
-                ))
-                .on_click(kit::clicked(cx, move |root| {
-                    root.ctx.set(PARTY_OPEN, !open);
-                })),
-        ));
+        let act = if open { "Collapse" } else { "Expand" };
+        let fold = kit::Button::quiet("roster-party", label.clone())
+            .icon(kit::fold::caret(open))
+            .name(format!("{act} {label}"))
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                root.ctx.set(PARTY_OPEN, !open);
+            }));
+        column = column.child(kit::button::inset_toolbar(fold));
     }
-    // Let facts fill the remaining width. Only the aligned action needs measuring.
-    let key = roster_columns_key(&roster.rows);
-    let action = match root.pages.encounters.roster_columns {
-        Some((kept, action)) if kept == key => action,
-        _ => {
-            let width = measure_roster_actions(window, &roster.rows);
-            root.pages.encounters.roster_columns = Some((key, width));
-            width
+    let title = composition(root, &lines);
+    let title = kit::target(title, "Pinned difficulty").into_any_element();
+    let mut heading = None;
+    let mut pinned = None;
+    match layout {
+        Layout::Tabs(_) => heading = Some(title),
+        Layout::Stacked(_) => pinned = Some(title),
+        Layout::Beside(writing) => {
+            let notes = section_title("Read-aloud and notes");
+            let title = writing
+                .columns(notes, div().child(title))
+                .pr(SCROLL_BAR_WIDTH);
+            pinned = Some(title.into_any_element());
         }
-    };
-    let mut heading = matches!(layout, Layout::Tabs(_)).then(|| composition(roster, false));
-    for row in &roster.rows {
-        if !row.party() {
-            column = column.children(heading.take());
-        } else if !open
-            && row.missing.is_none()
-            && row.faults_before.is_empty()
-            && row.changed.is_none()
-            && !pending.as_ref().is_some_and(
-                |(target, _, _)| matches!(target, Some(ChangesOf::Row(key)) if *key == row.key),
-            )
-            && !row.open
-        {
+    }
+    let expanded = root.app.encounters.expanded.clone();
+    let count = lines.len();
+    let empty = lines.iter().all(|line| line.party);
+    for (at, line) in lines.into_iter().enumerate() {
+        let quiet = line.gone.is_none() && line.fault.is_none() && line.changed.is_none();
+        if line.party && !open && quiet && expanded.as_ref() != Some(&line.key) {
             continue;
         }
-        column = column.child(roster_row(
+        if !line.party {
+            column = column.children(heading.take());
+        }
+        column = column.child(row::row(
             root,
-            view,
-            row,
-            (action, roster.notes.owner),
+            Table::Roster,
+            &line,
+            (at, count),
             window,
             cx,
         ));
     }
-    if roster.rows.iter().all(RosterRow::party) {
+    if empty {
+        let words = "Add a creature from the search or choose a saved group.";
         column = column
             .children(heading)
-            .child(super::common::empty_roster(true).py(S));
+            .child(kit::secondary_text(words).py(S));
     }
-    for fault in &roster.faults_after {
-        column = column.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
-    }
-    let notes = super::common::notes(
-        root,
-        &roster.notes,
-        "Read-aloud and notes",
-        "What you read to the table, then your tactics. The fight shows this before the first turn.",
-        window,
-        cx,
-    )
-    .rows(3);
-    let notes = notes_field(
-        layout.writing().is_none().then_some("Read-aloud and notes"),
-        notes,
-        layout.writing(),
-        &roster.notes.snapshot.words,
-    );
-    let mut options = kit::v_flex().child(kit::group_heading("Fight options", 0, false));
-    if let Some(sync) = &roster.sync {
-        options = options.child(
-            kit::Checkbox::new(
-                "encounter-sync",
-                splat_party::combat_sync::COMBAT_SYNC,
-                sync.on,
-            )
-            .hint(sync.help)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.encounters.edit_draft(|draft| draft.toggle_sync());
-            })),
-        );
-        if let Some(line) = &sync.line {
-            let mut line_row = kit::flex_row().items_baseline().gap(S).child(
-                kit::text(Type::Small, c.text, line.clone())
-                    .min_w_0()
-                    .flex_1(),
-            );
-            if sync.connect {
-                line_row = line_row.child(
-                    kit::Link::new("encounter-connect", "Open Settings")
-                        .small()
-                        .on_click(kit::clicked(cx, |root| {
-                            root.ctx.set(crate::requests::OPEN_ACCOUNT_SETTINGS, true);
-                        })),
-                );
-            }
-            options = options.child(line_row);
+    let faults = root.app.encounters.unread_rows(Table::Roster);
+    column = column.children(unread_rows("roster", &faults, None));
+    let Some((key, words)) = root
+        .app
+        .encounters
+        .draft
+        .as_ref()
+        .map(|draft| (draft.key, draft.notes.as_str().to_owned()))
+    else {
+        return (column, pinned);
+    };
+    let placeholder = "What you read to the table, then your tactics. The fight shows this before the first turn.";
+    let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
+    let groups = owned_groups(root, window, cx);
+    let loot = if root
+        .app
+        .encounters
+        .draft
+        .as_ref()
+        .is_some_and(|draft| draft.loot_owned())
+    {
+        let beside =
+            !matches!(layout, Layout::Tabs(_)) && root.app.encounters.creature_form().is_none();
+        loot::list(root, &key.to_string(), "the encounter", beside, window, cx)
+    } else {
+        let why =
+            "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.";
+        kit::v_flex()
+            .child(kit::group_heading("Loot", 0, false))
+            .child(kit::secondary_text(why))
+    };
+    let options = options(root, cx);
+    let column = match layout {
+        Layout::Beside(writing) => {
+            let notes = notes.rows(writing.rows_for(&words));
+            let column = column.child(groups).child(loot.pt(L));
+            let column = kit::target(column, "Roster column");
+            writing.columns(kit::v_flex().child(notes).child(options), column)
         }
-    }
-    options = options.child(
-        kit::Checkbox::new(
-            "encounter-repeatable",
-            "Keep in Ready when played",
-            roster.repeatable,
-        )
-        .hint("Keep this encounter ready for another fight. History keeps each fight.")
-        .on_click(kit::clicked(cx, |root| {
-            root.app
-                .encounters
-                .edit_draft(|draft| draft.toggle_repeatable());
-        })),
-    );
-    let groups = owned.map(|owned| owned_groups(root, owned, window, cx));
-    super::common::reveal_drawn(root);
-    match layout {
-        Layout::Beside(writing) => writing.columns(
-            kit::v_flex().child(notes).child(options),
-            kit::target(column.children(groups).child(loot), "Roster column"),
-        ),
         _ => column
-            .children(groups)
-            .child(loot)
-            .child(notes)
+            .child(groups)
+            .child(loot.pt(L))
+            .child(section_title("Read-aloud and notes"))
+            .child(notes.rows(3))
             .child(options),
-    }
+    };
+    (column, pinned)
 }
 
-/// The encounter's loot (`loot_field`): its heading, then the loot list, or why the note's
-/// Loot section stays in the notes.
-fn loot_block(
-    root: &SplatRoot,
-    key: String,
-    roster: &RosterView,
-    beside: bool,
-    cx: &mut Context<SplatRoot>,
-) -> loot::LootList {
-    if !roster.loot.owned {
-        let block = kit::v_flex().child(kit::group_heading("Loot", roster.loot.lines.len(), false));
-        return loot::LootList { rows: block.child(reason(
-            "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.",
-        )), picker: None, receipt: None };
-    }
-    let list = loot::list(
-        root,
-        key,
-        "the encounter".to_owned(),
-        roster.loot.lines.clone(),
-        LootOwner::Encounter,
-        beside,
-        cx,
-    );
-    loot::LootList {
-        rows: list.rows.pt(L),
-        ..list
-    }
+fn party_label(party: &[&RowLine]) -> String {
+    let count = crate::design::count(party.len(), "member", "members");
+    let levels: Option<Vec<_>> = party.iter().map(|line| line.level).collect();
+    let range = levels.and_then(|levels| {
+        let (low, high) = (levels.iter().min().copied()?, levels.iter().max().copied()?);
+        Some(match low == high {
+            true => format!(" · Level {low}"),
+            false => format!(" · Levels {low}–{high}"),
+        })
+    });
+    format!("Party · {count}{}", range.unwrap_or_default())
 }
 
-/// Groups for this encounter (`groups::of_encounter`): each in a card of its own with its name,
-/// `Add here` and its `⋯` (Move to another encounter…, Make available to any encounter, Delete group), and its
-/// fields; then `New group for this encounter`.
-fn owned_groups(
+fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
+    let page = &root.app.encounters;
+    let mut options = kit::v_flex().child(kit::group_heading("Fight options", 0, false));
+    if let Some(sync) = page.combat_sync(&root.app.party) {
+        let help = if sync.on {
+            "The party starts with the HP and conditions on their sheets. When connected, the fight and D&D Beyond stay matched."
+        } else {
+            "The party starts from their saved copies and the starting values here. To sync a fight, select Start combat sync during the fight."
+        };
+        let label = splat_party::combat_sync::COMBAT_SYNC;
+        let tick = kit::Checkbox::new("encounter-sync", label, sync.on)
+            .hint(help)
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                let page = &mut root.app.encounters;
+                page.edit_encounter(|draft| draft.more.combat_sync ^= true);
+            }));
+        let connect = sync.connect.then(|| {
+            kit::Link::new("encounter-connect", "Open Settings")
+                .small()
+                .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                    root.ctx.set(crate::requests::OPEN_ACCOUNT_SETTINGS, true);
+                }))
+        });
+        let line = sync.line.map(|line| {
+            let words = kit::text(Type::Small, colors().text, line);
+            let words = words.min_w_0().flex_1();
+            kit::flex_row()
+                .items_baseline()
+                .gap(S)
+                .child(words)
+                .children(connect)
+        });
+        options = options.child(tick).children(line);
+    }
+    let keep = page
+        .draft
+        .as_ref()
+        .is_some_and(|draft| draft.more.repeatable);
+    let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)
+        .hint("Keep this encounter ready for another fight. History keeps each fight.")
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            let page = &mut root.app.encounters;
+            page.edit_encounter(|draft| draft.more.repeatable ^= true);
+        }));
+    options.child(keep)
+}
+
+/// The notes of the open draft with this key.
+fn notes(
     root: &mut SplatRoot,
-    owned: splat_encounters_ui::encounters::model::OwnedGroups,
+    key: Uuid,
+    label: &'static str,
+    placeholder: &'static str,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Div {
-    let c = colors();
-    let mut block = kit::v_flex().child(kit::group_heading(
-        "Groups for this encounter",
-        owned.count,
-        false,
-    ));
-    if !owned.cards.is_empty() {
-        block = block.child(kit::gap(XS));
+) -> kit::NoteEditor {
+    let page = &root.app.encounters;
+    let draft = page.draft.iter();
+    let draft = draft.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
+    let groups = page.all_groups();
+    let groups = groups.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
+    let (_, id, path, snapshot) = draft
+        .chain(groups)
+        .find(|(owner, ..)| *owner == key)
+        .expect("an open draft");
+    let file = crate::lookup::NoteFile::new(id, &path);
+    let links = links::note_links(root, cx, links::Host::Encounter(id));
+    let handles = &mut root.pages.encounters.notes;
+    let handle = handles
+        .entry(key)
+        .or_insert_with(|| kit::NoteHandle::new(placeholder, window, cx));
+    let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    kit::NoteEditor::new(name_id(format!("encounter-notes:{key}")), snapshot, links)
+        .handle(handle)
+        .name(label)
+        .document(file.clone())
+        .file(std::path::Path::new(&path))
+        .on_note_link(super::super::sessions::note::follow_link(Some(file), cx))
+        .on_edit(move |edit, base, _, cx| {
+            let answer = on_edit.update(cx, |root, cx| {
+                cx.notify();
+                root.app.encounters.edit_notes(key, |body| {
+                    Some(kit::EditAnswer {
+                        applied: Some(body.edit(base, edit)),
+                        now: body.snapshot(),
+                    })
+                })
+            });
+            answer.ok().flatten()
+        })
+        .on_step(move |back, _, cx| {
+            let answer = on_step.update(cx, |root, cx| {
+                cx.notify();
+                root.app
+                    .encounters
+                    .edit_notes(key, |body| body.step(back).then(|| body.snapshot()))
+            });
+            answer.ok().flatten()
+        })
+}
+
+// Groups.
+
+struct GroupOwners;
+
+impl kit::PickerSource<SplatRoot> for GroupOwners {
+    type Key = Uuid;
+    type Matches = Vec<(Uuid, String)>;
+    type Revision = (Option<crate::design::memo::Revision>, Option<String>);
+
+    fn revision(&self, root: &SplatRoot) -> Self::Revision {
+        let page = &root.app.encounters;
+        let open = page.draft.as_ref().map(|draft| draft.name.clone());
+        (page.plan_revision(), open)
     }
-    let moving = owned.cards.len() - owned.count;
-    for (position, card) in owned.cards.into_iter().enumerate() {
-        if position == owned.count {
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
+        root.app.encounters.owner_choices(words)
+    }
+
+    fn count(&self, found: &Self::Matches) -> usize {
+        found.len()
+    }
+
+    fn rows(
+        &self,
+        _: &SplatRoot,
+        found: &Self::Matches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        let row = |(id, label): &(Uuid, String)| kit::PickerRow {
+            key: *id,
+            words: label.clone().into(),
+            detail: None,
+        };
+        found[range].iter().map(row).collect()
+    }
+
+    fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &Uuid) -> Option<usize> {
+        found.iter().position(|(id, _)| id == key)
+    }
+}
+
+fn owner_picker(group: Uuid) -> ElementId {
+    name_id(format!("group-belongs:{group}"))
+}
+
+fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> Div {
+    let focus = root.app.encounters.focus_group.take();
+    let Some(draft) = &root.app.encounters.draft else {
+        return div();
+    };
+    let (own, target) = (draft.id, draft.add_to);
+    let groups = draft.groups.iter();
+    let groups = groups.map(|group| (group.owner() != Some(own), group.id, group.name.clone()));
+    let mut groups: Vec<_> = groups.collect();
+    groups.sort_by_key(|(moving, ..)| *moving);
+    let moving = groups.iter().filter(|(moving, ..)| *moving).count();
+    let staying = groups.len() - moving;
+    let title = kit::group_heading("Groups for this encounter", staying, false);
+    let mut block = kit::v_flex().child(title);
+    for (at, (_, id, name)) in groups.into_iter().enumerate() {
+        if at == staying {
             block = block.child(kit::group_heading("Moving on save", moving, false));
         }
-        let index = card.index;
-        let at = GroupAt::Owned(index);
-        // Move to: the card's own Belongs to picker, which searches the campaign's encounters
-        // by their index; nothing is listed here.
-        let belongs = super::group::belongs_picker(at, card.fields.id);
-        let mut items = vec![kit::MenuItem::new("Move to another encounter…").on_click(
-            move |_, window, cx| {
-                kit::picker::open(belongs.clone(), window, cx);
-            },
-        )];
-        items.push(
-            kit::MenuItem::new("Make available to any encounter").on_click(owned_act(
-                cx,
-                index,
-                OwnedAct::Move(None),
-            )),
-        );
-        items.push(
+        let adding = target == Some(id);
+        let to_any = kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.encounters.set_owner(id, None);
+        });
+        let delete = kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.encounters.delete_owned(id);
+        });
+        let items = vec![
+            kit::MenuItem::new("Move to another encounter…")
+                .on_click(move |_, window, cx| kit::picker::open(owner_picker(id), window, cx)),
+            kit::MenuItem::new("Make available to any encounter").on_click(to_any),
             kit::MenuItem::new("Delete group")
                 .rule_before()
                 .removal()
-                .on_click(owned_act(cx, index, OwnedAct::Delete)),
-        );
-        let adding = card.adding;
-        let name = kit::TextField::new(
-            ElementId::Name(format!("owned-group-name:{}", card.fields.id).into()),
-            card.name.clone(),
-        )
-        .name(format!("Group name: {}", card.name))
-        .text_type(Type::Heading)
-        .focus_selected(card.focus)
-        .on_change(kit::on_edit(cx, move |root, words: &str| {
-            root.app
-                .encounters
-                .owned_act(index, OwnedAct::Name(words.to_owned()));
-        }));
+                .on_click(delete),
+        ];
+        let field = kit::TextField::new(name_id(format!("owned-group-name:{id}")), name.clone())
+            .name(format!("Group name: {name}"))
+            .text_type(Type::Heading)
+            .focus_selected(focus == Some(id))
+            .on_change(kit::on_edit(
+                cx,
+                move |root: &mut SplatRoot, words: &str| {
+                    let page = &mut root.app.encounters;
+                    page.edit_group(id, |group| words.clone_into(&mut group.name));
+                },
+            ));
+        let add = kit::Button::quiet(name_id(format!("owned-group-add:{id}")), "Add here")
+            .icon(if adding { icons::OK } else { icons::ADD })
+            .density(Density::Read)
+            .selected(adding)
+            .name(format!("Add creatures to {name}"))
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                finder::reset(root);
+                root.app.encounters.add_here(id);
+            }));
         let top = kit::h_flex()
             .gap(S)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(crate::gui::theme::FORM_WIDTH)
-                    .child(name),
-            )
-            .child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("owned-group-add:{}", card.fields.id).into()),
-                    "Add here",
-                )
-                .icon(if adding { icons::OK } else { icons::ADD })
-                .density(Density::Read)
-                .selected(adding)
-                .name(format!("Add creatures to {}", card.name))
-                .on_click(kit::clicked(cx, move |root| {
-                    super::filter::reset(root);
-                    root.app.encounters.owned_act(index, OwnedAct::AddHere);
-                })),
-            )
+            .child(div().flex_1().min_w_0().max_w(FORM_WIDTH).child(field))
+            .child(add)
             .child(row_menu(
-                ElementId::Name(format!("owned-group-menu:{}", card.fields.id).into()),
-                &card.name,
+                name_id(format!("owned-group-menu:{id}")),
+                &name,
                 items,
             ));
-        let fields = super::group::fields(root, at, &card.fields, None, window, cx);
-        block = block
-            .child(
-                kit::v_flex()
-                    .gap(XS)
-                    .p(S + crate::gui::theme::FOCUS_WIDTH
-                        - if adding {
-                            crate::gui::theme::FOCUS_WIDTH
-                        } else {
-                            HAIRLINE_WIDTH
-                        })
-                    .rounded(crate::gui::theme::RADIUS_CONTROL)
-                    .border(if adding {
-                        crate::gui::theme::FOCUS_WIDTH
-                    } else {
-                        HAIRLINE_WIDTH
-                    })
-                    .border_color(if adding { c.accent } else { c.rule })
-                    .child(top)
-                    .child(fields)
-                    .when(card.focus, |card| {
-                        card.child(kit::reveal::reveal(kit::reveal::Align::Top))
-                    }),
-            )
-            .child(kit::gap(S));
+        let reveal = (focus == Some(id)).then(|| kit::reveal::reveal(Align::Top));
+        let card = row::card(adding)
+            .child(top)
+            .child(members(root, id, None, false, window, cx))
+            .children(reveal);
+        block = block.child(card).child(kit::gap(S));
     }
-    block.child(
-        div().flex().child(
-            kit::Button::secondary("owned-group-new", "New group for this encounter")
-                .icon(icons::ADD)
-                .density(Density::Read)
-                .hint("Save the group with this encounter. Add it during the fight.")
-                .on_click(kit::clicked(cx, |root| {
-                    super::filter::reset(root);
-                    root.app.encounters.new_owned_group();
-                })),
-        ),
-    )
-}
-
-fn owned_act(
-    cx: &mut Context<SplatRoot>,
-    index: usize,
-    act: OwnedAct,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        root.app.encounters.owned_act(index, act.clone());
-        cx.notify();
-    })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many times the roster's columns were measured (a test of `roster_columns`).
-    pub(super) static COLUMNS_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Reuse the measured action width while the same rows have the same actions.
-fn roster_columns_key(rows: &[RosterRow]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    for row in rows {
-        (
-            &row.key,
-            row.edit_word,
-            row.repair.as_ref().map(|(label, _)| *label),
-        )
-            .hash(&mut hash);
-    }
-    hash.finish()
-}
-
-fn measure_roster_actions(window: &Window, rows: &[RosterRow]) -> Pixels {
-    #[cfg(test)]
-    COLUMNS_MEASURED.with(|made| made.set(made.get() + 1));
-    // Every row reserves the widest action's slot, its action at the slot's end, so each ⋯
-    // stands at one x: `Edit` and `Replace…` end together.
-    rows.iter()
-        .map(|row| {
-            let words = row
-                .repair
-                .as_ref()
-                .map_or(row.edit_word, |(label, _)| *label);
-            kit::Button::quiet("measure", words)
-                .density(Density::Read)
-                .width(window)
-        })
-        .fold(px(0.0), Pixels::max)
-}
-
-/// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
-/// fault's mark before its words, Bloodied's mark, `XP not known · Set CR` with its mark, the
-/// change's mark and words).
-#[cfg(test)]
-pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
-    // An icon glyph in the words (the side's mark) is drawn by the icon font: it is measured
-    // in it, the words around it in the text font.
-    let small = |words: &str| {
-        let icon_glyph = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
-        let mut width = px(0.0);
-        let mut run = String::new();
-        let mut in_icon = false;
-        let mut flush = |run: &mut String, icon: bool| {
-            if !run.is_empty() {
-                width += if icon {
-                    kit::measure::icon_width(window, Type::Small, run)
-                } else {
-                    kit::measure::width(window, Type::Small, run)
-                };
-                run.clear();
-            }
-        };
-        for c in words.chars() {
-            if icon_glyph(c) != in_icon {
-                flush(&mut run, in_icon);
-                in_icon = icon_glyph(c);
-            }
-            run.push(c);
-        }
-        flush(&mut run, in_icon);
-        width
-    };
-    let icon = |glyph: &str| kit::measure::icon_width(window, Type::Small, glyph) + XS;
-    let name = kit::measure::width(window, Type::Strong, &row.title());
-    // Each part as it is drawn: its words, a dot between two, Bloodied's mark.
-    let mut line = px(0.0);
-    for (at, (words, _, bloodied)) in row.parts.iter().enumerate() {
-        if at > 0 {
-            line += small(" · ");
-        }
-        line += small(words);
-        if *bloodied {
-            line += icon(icons::BLOODIED);
-        }
-    }
-    if let Some((glyph, ..)) = &row.missing {
-        line += icon(glyph);
-    }
-    if row.set_cr.is_some() {
-        line += small(" · ") + icon(icons::WARN) + small("XP not known · Set CR");
-    }
-    if let Some(word) = &row.changed {
-        line += small(" · ") + icon(icons::CHANGED) + small(word);
-    }
-    let count = if row.party() || row.missing.is_some() {
-        px(0.0)
-    } else {
-        super::common::count_well(window) + Density::Read.control() * 2.0 + XS + S
-    };
-    name.max(line) + count + px(1.0)
-}
-
-/// One roster row: its name and second line, Edit and its menu, and while open its fields and
-/// its Changes, or a missing creature's replacement picker.
-fn roster_row(
-    root: &mut SplatRoot,
-    view: &EditorView,
-    row: &RosterRow,
-    (action_slot, owner): (Pixels, uuid::Uuid),
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let key = row.key.clone();
-    let mut block = kit::v_flex();
-    for fault in &row.faults_before {
-        block = block.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
-    }
-    let mut line = super::common::facts_line(
-        &row.parts,
-        row.missing.as_ref(),
-        row.set_cr.is_some() || row.changed.is_some(),
-    );
-    if let Some(hint) = &row.set_cr {
-        // "XP not known" with the control that fixes it, in its place on the row: one part, so
-        // a wrap never parts the mark from its words.
-        let target = key.clone();
-        line = line.child(
-            kit::flex_row()
-                .items_baseline()
-                .whitespace_nowrap()
-                .child(small_icon(icons::WARN, c.result.warning).mr(XS))
-                .child(div().text_color(c.result.warning).child("XP not known"))
-                .child(div().child(" · "))
-                .child(
-                    kit::Link::new(
-                        ElementId::Name(format!("roster-set-cr:{key}").into()),
-                        "Set CR",
-                    )
-                    .small()
-                    .name(format!("Set the CR of {}", row.name))
-                    .hint(hint.clone())
-                    .on_click(on_page(cx, move |page, _, active, _| {
-                        page.set_cr(&target, active)
-                    })),
-                ),
-        );
-    }
-    let this = ChangesOf::Row(key.clone());
-    let order = super::common::RowOrder::new(owner, row.index, this.clone(), row.open);
-    let description = order.description(
-        &row.title(),
-        line,
-        row.changed.as_deref(),
-        ElementId::Name(format!("roster-change:{key}").into()),
-        cx,
-    );
-    let facts = kit::h_flex()
-        .flex_1()
-        .min_w_0()
-        .gap(S)
-        .when(!row.party() && (row.can_repeat || row.count > 1), |facts| {
-            let count_key = row.key.clone();
-            facts.child(super::common::count_stepper(
-                ElementId::Name(format!("roster-count:{key}").into()),
-                &row.name,
-                (row.count, row.rejected_count.as_deref()),
-                row.max_count(),
-                window,
-                cx,
-                move |root, number| {
-                    root.app
-                        .encounters
-                        .edit_draft(|draft| draft.review_count(&count_key, number))
-                },
-            ))
-        })
-        .child(description);
-    let mut items = order.menu(
-        row.repair.is_none().then_some(row.edit_word),
-        row.creature,
-        row.first,
-        row.last,
-        cx,
-    );
-    if row.can_repeat {
-        items.push(kit::MenuItem::new("Duplicate").on_click(roster_act(
-            cx,
-            key.clone(),
-            RosterAct::Duplicate,
-        )));
-    }
-    if let Some(label) = row.make_yours {
-        let target = key.clone();
-        items.push(
-            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, _| {
-                page.make_yours(&target, active)
-            })),
-        );
-    }
-    items.push(kit::MenuItem::new("Remove").removal().on_click(roster_act(
-        cx,
-        key.clone(),
-        RosterAct::Remove,
-    )));
-    let action: AnyElement = match &row.repair {
-        Some((label, path)) => {
-            let repair = crate::requests::LibraryRepair::file(path.clone());
-            kit::Button::quiet(
-                ElementId::Name(format!("roster-repair:{key}").into()),
-                *label,
-            )
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, move |root| {
-                root.ctx
-                    .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone());
-            }))
-            .into_any_element()
-        }
-        None => order
-            .edit_button(
-                root,
-                ElementId::Name(format!("roster-edit:{key}").into()),
-                &key,
-                (row.edit_word, format!("{} {}", row.edit_word, row.name)),
-                window,
-                cx,
-            )
-            .into_any_element(),
-    };
-    block = block.child(
-        kit::h_flex()
-            .gap(L)
-            .min_h(Density::Scan.row())
-            .py(XS)
-            .child(kit::target(
-                facts,
-                format!("Facts of row {}", row.index + 1),
-            ))
-            .child(
-                kit::flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap(S)
-                    .child(
-                        kit::flex_row()
-                            .justify_end()
-                            .min_w(action_slot)
-                            .child(action),
-                    )
-                    .child(row_menu(
-                        ElementId::Name(format!("roster-menu:{key}").into()),
-                        &row.name,
-                        items,
-                    )),
-            ),
-    );
-    if let Some(form) = &row.form {
-        let mut fields = kit::v_flex().child(row_form(root, view, row, form, cx));
-        if let Some(changes) = root.app.encounters.changes_form(&this) {
-            fields = fields.child(changes::form(
-                root,
-                this.clone(),
-                changes,
-                Some(starting_values(&key, form, cx)),
-                cx,
-            ));
-        }
-        block = block.child(fields);
-    } else if row.open && row.missing.is_some() && row.repair.is_none() {
-        let count = root.app.encounters.missing_rows(&key);
-        let replaced = key.clone();
-        let picker = changes::replacement(
-            root,
-            &key,
-            count,
-            &row.name,
-            move |root: &mut SplatRoot, creature, all| {
-                root.app.encounters.replace_row(&replaced, creature, all);
-                root.pages.encounters.replacing.remove(&replaced);
-            },
-            cx,
-        );
-        block = block.child(super::common::revealed_form(root, &this, picker));
-    }
-    let block = super::common::row_block(root, block, &key, order, cx);
-    if row.form.is_some() {
-        super::common::revealed_form(root, &this, block)
-    } else {
-        block
-    }
-}
-
-/// An open row's fields: its side, its initiative group, its starting values.
-fn row_form(
-    root: &mut SplatRoot,
-    view: &EditorView,
-    row: &RosterRow,
-    form: &splat_encounters_ui::encounters::model::RowForm,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let key = row.key.clone();
-    let side_key = key.clone();
-    let side_row =
-        kit::h_flex()
-            .gap(S)
-            .child(changes::label("Side"))
-            .child(super::common::side_choice(
-                root,
-                (format!("roster-side:{key}"), "Side"),
-                &form.side,
-                &form.sides,
-                move |root: &mut SplatRoot, side: &str| {
-                    root.app
-                        .encounters
-                        .edit_draft(|draft| draft.side(&side_key, side));
-                },
-                cx,
-            ));
-    let group_key = key.clone();
-    let values = kit::wrapping_row()
-        .gap(S)
-        .child(changes::label("Initiative group"))
-        .child(
-            kit::TextField::new(
-                ElementId::Name(format!("roster-group:{}:{key}", view.draft).into()),
-                form.group.clone(),
-            )
-            .name("Initiative group (optional)")
-            .placeholder("Optional")
-            .width(px(120.0))
-            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                root.app
-                    .encounters
-                    .edit_draft(|draft| draft.initiative_group(&group_key, words));
-            })),
-        );
-    kit::v_flex()
-        .gap(XS)
-        .pb(S)
-        .child(side_row)
-        .children(super::common::hostility(
-            root,
-            format!("roster-side:{key}"),
-            None,
-            &form.side,
-            cx,
-        ))
-        .child(values)
-}
-
-fn starting_values(
-    key: &str,
-    form: &splat_encounters_ui::encounters::model::RowForm,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let key = key.to_owned();
-    let mut values = kit::v_flex().gap(XS);
-    for input in &form.values {
-        let (field, label, value) = (input.field, input.label, input.value);
-        let next = if value.is_some() { None } else { input.initial };
-        let toggle_key = key.clone();
-        let mut pair = kit::h_flex().gap(S).child(
-            div().w(px(120.0)).flex_none().child(
-                kit::Checkbox::new(
-                    ElementId::Name(format!("roster-value:{field}:{key}").into()),
-                    label,
-                    value.is_some(),
-                )
-                .blocked((value.is_none() && next.is_none()).then_some("Set Maximum HP first."))
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app
-                        .encounters
-                        .edit_draft(|draft| draft.value(&toggle_key, field, next.map(Ok).as_ref()));
-                })),
-            ),
-        );
-        if let Some(value) = value {
-            let value_key = key.clone();
-            // The shared stepper (0 and up): the well keeps the DM's words while they type.
-            pair = pair.child(
-                kit::Stepper::new(
-                    ElementId::Name(format!("roster-number:{field}:{key}").into()),
-                    label,
-                    value,
-                    0..=i64::MAX,
-                )
-                .well(px(64.0))
-                .review(
-                    input.rejected.as_deref(),
-                    kit::on_edit(cx, move |root, number| {
-                        root.app
-                            .encounters
-                            .edit_draft(|draft| draft.value(&value_key, field, Some(number)));
-                    }),
-                ),
-            );
-        }
-        values = values.child(pair);
-    }
-    values.child(kit::help(form.help))
-}
-
-fn roster_act(
-    cx: &mut Context<SplatRoot>,
-    key: String,
-    act: RosterAct,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        root.app.encounters.roster_act(&key, act.clone());
-        cx.notify();
-    })
-}
-
-/// Add participants' head: its heading, the party's line, the target and the search.
-pub(super) fn add_head(
-    add: &AddView,
-    (unused, repairs): Offers<'_>,
-    choices: Option<&super::filter::Choices>,
-    (focus, summary): (bool, Option<&str>),
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let c = colors();
-    let group = matches!(add.party, PartyButton::None);
-    let mut head = kit::v_flex().gap(XS);
-    if let Some(target) = &add.adding_to {
-        let mut menu = kit::MenuButton::new(
-            "add-destination",
-            kit::Button::secondary("add-destination-button", format!("Adding to {target}"))
-                .density(Density::Read)
-                .fit()
-                .icon_after(icons::DOWN)
-                .name("Choose where to add creatures"),
-        )
-        .item(
-            kit::MenuItem::new("Starting roster")
-                .checked(!add.targets.iter().any(|(_, _, selected)| *selected))
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.encounters.choose_destination(None)
-                })),
-        );
-        for (id, name, selected) in &add.targets {
-            let id = *id;
-            menu = menu.item(
-                kit::MenuItem::keyed(id.to_string(), name.clone())
-                    .checked(*selected)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.encounters.choose_destination(Some(id))
-                    })),
-            );
-        }
-        head = head.child(kit::h_flex().child(menu));
-    }
-    let name = if group {
-        "Find a creature"
-    } else {
-        "Find a creature or party member"
-    };
-    head = head.child(search(add, choices, focus, name, window, cx));
-    if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
-        head = head.child(kit::WithTooltip::with_tooltip(
-            kit::text::one_line(Type::Small, c.muted, summary.to_owned())
-                .id("group-member-summary"),
-            summary.to_owned(),
-        ));
-    }
-    for (at, repair) in repairs.iter().enumerate() {
-        head = head.child(duplicate_repair(at, repair, cx));
-    }
-    if add.close_names {
-        head = head.child(kit::secondary_text(crate::matching::CLOSE_NAMES));
-    }
-    for (at, unused) in unused.iter().enumerate() {
-        let (package, entry) = (unused.package, unused.entry);
-        head = head.child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_baseline()
-                .gap(S)
-                // The words wrap at the column's edge; they never run past it.
-                .child(kit::secondary_text(unused.words.clone()).min_w_0())
-                .child(
-                    kit::Button::quiet(
-                        ElementId::Name(format!("choose-creature:{at}").into()),
-                        "Choose for this campaign",
-                    )
-                    .density(Density::Read)
-                    .name(format!("Choose for this campaign: {}", unused.name))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.ctx
-                            .set(crate::requests::USE_PACKAGE_ENTRY, (package, entry));
-                    })),
-                ),
-        );
-    }
-    head
-}
-
-/// A copied note the search found (`duplicate_creature_results`): the warning, then each
-/// file's repair, a framed button with what it leaves under it. A press gives the file an
-/// identity of its own; the editor's footer keeps the result with its Undo.
-fn duplicate_repair(at: usize, repair: &DuplicateRepair, cx: &mut Context<SplatRoot>) -> Div {
-    let mut files = kit::v_flex().gap(XS);
-    for (position, (copy, words, help)) in repair.files.iter().enumerate() {
-        let copy = copy.clone();
-        files = files.child(
-            kit::v_flex()
-                .items_start()
-                .gap(XS)
-                .child(
-                    kit::Button::secondary(
-                        ElementId::Name(format!("separate-copy:{at}:{position}").into()),
-                        words.clone(),
-                    )
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, move |root| {
-                        if let Some(active) = root.app.campaigns.active_campaign() {
-                            root.app.encounters.separate_copy(&root.ctx, &active, &copy);
-                        }
-                    })),
-                )
-                .children(help.clone().map(kit::help)),
-        );
-    }
-    div().child(
-        kit::Message::new(kit::Tone::Warning, repair.warning.clone())
-            .small()
-            .detail(files),
-    )
-}
-
-/// The search field and the filter's words.
-pub(super) fn search(
-    add: &AddView,
-    choices: Option<&super::filter::Choices>,
-    focus: bool,
-    name: &'static str,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let results = add.results.clone();
-    let (close_names, roster) = (add.close_names, add.roster);
-    let keys = result_keys(add);
-    let field = kit::TextField::search_for(
-        "encounter-search",
-        add.search.clone(),
-        name,
-        "Find a creature by name or detail…",
-        cx,
-        |root: &mut SplatRoot, words| {
-            root.app.encounters.set_search(words);
-            root.pages.encounters.results.reset();
-        },
-    )
-    .focus_selected(focus)
-    .on_enter(kit::on_act(cx, move |root| {
-        root.app
-            .encounters
-            .add_best_match(roster, &results, close_names);
-    }));
-    let field = keys.field(
-        field.clearable("encounter-search-clear", "Clear creature search"),
-        cx,
-    );
-    let sorts = [ResultSort::Name, ResultSort::Cr, ResultSort::Recent];
-    let sort = kit::Segmented::new(
-        "encounter-result-sort",
-        [
-            if add.search.trim().is_empty() {
-                "Name"
-            } else {
-                "Best match"
-            },
-            "CR",
-            "Recent",
-        ],
-        sorts.iter().position(|sort| *sort == add.sort).unwrap_or(0),
-    )
-    .small()
-    .on_select(kit::on_edit(cx, move |root, at: &usize| {
-        root.app.encounters.set_result_sort(sorts[*at]);
-        root.pages.encounters.results.reset();
-    }));
-    kit::v_flex().gap(XS).child(field).child(
-        kit::flex_row()
-            .items_start()
-            .gap(S)
-            .child(div().flex_1().min_w_0().child(super::filter::bar(
-                &add.filter,
-                choices,
-                window,
-                cx,
-            )))
-            .child(sort),
-    )
-}
-
-/// Align Add at the right edge. Wrap below the facts when both cannot fit.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ResultColumns {
-    /// Space up to the action column, or the whole room when the actions wrap.
-    pub facts: Pixels,
-    /// Whether each row's action is on a line of its own under its facts.
-    pub wrapped: bool,
-}
-
-/// Each stat cell's width in `Small`: its widest value (`CR 1/8`, `XP 10,000`, `HP 999`, `AC 25`)
-/// and the gap after it, `M` after the challenge rating and `S` after the others
-/// (`detail_columns`).
-const STAT_CELLS: [(&str, Pixels); 4] = [
-    ("CR ", px(49.0)),
-    ("XP ", px(64.0)),
-    ("HP ", px(49.0)),
-    ("AC ", px(41.0)),
-];
-
-/// An NPC's `NPC · as Guard`, which follows the stat cells (`detail_columns`).
-fn npc_words(detail: &str) -> Option<String> {
-    let parts: Vec<&str> = detail.split(" · ").collect();
-    (detail.starts_with("NPC · as ") && parts.len() >= 2).then(|| parts[..2].join(" · "))
-}
-
-/// The width of a result's stats line without its package: the cells and an NPC's words.
-fn stats_width(window: &Window, detail: &str, hp_missing: bool) -> Pixels {
-    let small = |words: &str| kit::measure::width(window, Type::Small, words);
-    // Each cell as `stat_cells` draws it: its widest value and gap, or its words and `S` when
-    // they are longer; a status its mark, `XS` and its word.
-    let status =
-        kit::measure::icon_width(window, Type::Small, icons::WARN) + XS + small(HP_NOT_SET);
-    let cells = stat_parts(detail, hp_missing)
-        .into_iter()
-        .map(|(cell, least)| match cell {
-            StatCell::Empty => least,
-            StatCell::Words(words) => least.max(small(words) + S),
-            StatCell::HpNotSet => least.max(status),
-        })
-        .fold(px(0.0), |sum, width| sum + width);
-    let extra = if hp_missing && !detail.contains(HP_NOT_SET) {
-        status
-    } else {
-        px(0.0)
-    };
-    cells
-        + extra
-        + npc_words(detail).map_or(px(0.0), |npc| {
-            XS + kit::measure::width(window, Type::Small, &npc)
-        })
-}
-
-/// The results' columns in `room` (the column's whole width). The widest facts are measured
-/// once per ranking (kept in the page's state); whether the actions wrap follows the room.
-pub(super) fn results_columns(
-    root: &mut SplatRoot,
-    add: &AddView,
-    room: Pixels,
-    window: &mut Window,
-) -> ResultColumns {
-    // The ranking's list, while the page keeps it (`add_view`), with its length.
-    let key = (Arc::as_ptr(&add.results) as usize, add.results.len());
-    let widest = match root.pages.encounters.results_facts {
-        Some((kept, width)) if kept == key => width,
-        _ => {
-            let width = add
-                .results
-                .iter()
-                .map(|row| {
-                    // The name line holds the package after the name (`result_row`).
-                    let name = kit::measure::width(window, Type::Body, &row.name)
-                        + row.source.as_deref().map_or(px(0.0), |source| {
-                            XS + kit::measure::width(window, Type::Small, source)
-                        });
-                    let detail = match &row.unavailable {
-                        Some(why) => {
-                            kit::measure::width(window, Type::Small, why)
-                                + Type::Small.size_px()
-                                + XS
-                        }
-                        None => stats_width(window, &row.detail, row.hp_missing),
-                    };
-                    name.max(detail)
-                })
-                .fold(px(0.0), Pixels::max);
-            root.pages.encounters.results_facts = Some((key, width));
-            width
-        }
-    };
-    // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
-    // the repair button only while the ranking includes an unavailable NPC.
-    let button = kit::Button::row_add("measure").width(window);
-    let action = if add.has_unavailable {
-        button + S + open_in_world("measure").width(window)
-    } else {
-        button.max(
-            kit::measure::icon_width(window, Type::Small, icons::OK)
-                + XS
-                + kit::measure::width(window, Type::Small, "In roster"),
-        )
-    };
-    // The list keeps its focus border and scroll lane even while neither shows.
-    let room = room - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::FOCUS_WIDTH * 2.0;
-    let facts = room - L - action;
-    let wrapped = widest > facts + px(0.5);
-    ResultColumns {
-        facts: if wrapped { room.max(px(0.0)) } else { facts },
-        wrapped,
-    }
-}
-
-/// `pane` (a roster on screen: `roster`) as the place an entry dragged from a list drops onto
-/// (`kit::drag::Entry`): it takes what the roster's Add list offers (`Encounters::drop_adds`,
-/// asked during the drag; one that does not land shows no mark) and adds it by that Add
-/// (`Encounters::add_dropped`), to this roster and no other. `id` names the place for a test.
-pub(super) fn roster_drop(
-    id: &'static str,
-    roster: Roster,
-    pane: impl IntoElement,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let page = cx.entity().downgrade();
-    let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
-    kit::drag::target_with_feedback(
-        place,
-        move |entry: &kit::drag::Entry, cx: &gpui::App| {
-            page.upgrade()?
-                .read(cx)
-                .app
-                .encounters
-                .drop_adds(roster, entry)?;
-            Some(kit::drag::Mark::Into)
-        },
-        cx.listener(
-            move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-                root.app.encounters.add_dropped(roster, entry);
-                cx.notify();
-            },
-        ),
-    )
-    .into_any_element()
-}
-
-/// Add participants (or Add creatures, with the members' summary in the narrow group editor).
-pub(super) fn add_column_with(
-    add: &AddView,
-    offers: Offers<'_>,
-    choices: Option<&super::filter::Choices>,
-    (focus, heading, summary): (bool, bool, Option<&str>),
-    (root, columns): (&mut SplatRoot, ResultColumns),
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let group = matches!(add.party, PartyButton::None);
-    let mut pane = kit::v_flex().size_full().gap(XS);
-    let mut title = kit::h_flex().justify_end();
-    if heading {
-        title = title.justify_between().child(section_title(if group {
-            "Add creatures"
-        } else {
-            "Add participants"
+    let new = kit::Button::secondary("owned-group-new", "New group for this encounter")
+        .icon(icons::ADD)
+        .density(Density::Read)
+        .hint("Save the group with this encounter. Add it during the fight.")
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            finder::reset(root);
+            root.app.encounters.new_owned_group();
         }));
-    }
-    if !group {
-        title = title.child(
-            kit::Button::quiet("encounter-new-creature", "New creature…")
-                .name("New creature")
-                .icon(icons::ADD)
-                .density(Density::Read)
-                .hint("Make up a creature for this campaign, then add it")
-                .on_click(kit::clicked(cx, |root| root.app.encounters.new_creature())),
-        );
-    }
-    if heading || !group {
-        pane = pane.child(title);
-    }
-    if !group {
-        let (tabs, other) = super::filter::sources(root, &add.party, focus, cx);
-        pane = kit::tabs::scope(pane, "participant").child(div().flex().child(tabs));
-        if let Some(other) = other {
-            return pane.child(div().flex_1().min_h_0().child(other));
-        }
-    }
-    pane.child(div().flex_none().child(add_head(
-        add,
-        offers,
-        choices,
-        (focus, summary),
-        window,
-        cx,
-    )))
-    .child(kit::rule())
-    .child(div().flex_1().min_h_0().child(results(
-        add,
-        !offers.1.is_empty() || !offers.0.is_empty(),
-        (root, columns),
-        cx,
-    )))
+    block.child(div().flex().child(new))
 }
 
-/// The search's results: a virtual list of rows with its scroll bar, or the empty state.
-/// `offered`: the head already says what the search found instead (a copied note's repairs,
-/// or an unused package's creature with `Choose for this campaign`), so no empty state says nothing matched.
-pub(super) fn results(
-    add: &AddView,
-    offered: bool,
-    (root, columns): (&mut SplatRoot, ResultColumns),
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    // A copied note's repairs, or `Choose for this campaign`, are said instead: the search found it.
-    if add.results.is_empty() && offered {
-        return div().into_any_element();
-    }
-    if add.results.is_empty() {
-        let title = crate::design::no_matches!(heading "creatures");
-        let words = if add.filter.is_empty() {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Check the spelling or choose"
-            )
-        } else {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Remove a filter or choose"
-            )
-        };
-        let link = kit::Link::new("encounter-packages", "Open Campaign packages").on_click(
-            kit::clicked(cx, |root| {
-                root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-            }),
-        );
-        return kit::target(
-            kit::empty::with_link(icons::SEARCH, title, (words, link, "."), None::<AnyElement>),
-            title,
-        )
-        .into_any_element();
-    }
-    let rows: Arc<Vec<ResultRow>> = add.results.clone();
-    let status = add.has_unavailable;
-    let roster = add.roster;
-    let list = result_keys(add).fill(
-        "encounter-results",
-        "Results",
-        root,
-        kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
-            rows.get(at)
-                .map(|row| result_row(root, row, (status, columns, roster), window, cx))
-        }),
-        cx,
-    );
-    kit::v_flex()
-        .size_full()
-        .child(div().flex_1().min_h_0().child(list))
-        .into_any_element()
-}
-
-/// How many results Page Up and Page Down move by.
-const RESULTS_PAGE: usize = 8;
-
-/// The results' keys (`kit::Keys`), the same for the search field and the list: Down from the
-/// field goes into the results, and Enter adds the active result (with none active, the
-/// field's Enter adds the best match). A result is known by its creature; its menu holds Add,
-/// Open in Lookup (Ctrl+click or a middle click on the row too) and Open in World.
-fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
-    let roster = add.roster;
-    kit::Keys::new(
-        add.results.len(),
-        RESULTS_PAGE,
-        |root: &mut SplatRoot| &mut root.pages.encounters.results,
-        move |root: &mut SplatRoot, row, _, cx| {
-            let Some(results) = current_results(root, roster) else {
-                return;
-            };
-            if let Some(result) = results.get(row)
-                && !result.in_roster
-                && result.unavailable.is_none()
-            {
-                root.app.encounters.add_result(roster, result.id);
-                cx.notify();
-            }
-        },
-    )
-    .rows_with_controls(
-        move |root: &mut SplatRoot| results_index(root, roster),
-        move |root: &mut SplatRoot, id| result_commands(root, roster, id),
-    )
-}
-
-/// The result's menu also lets a DM prepare another row for different changes.
-fn result_commands(
+/// A group's side, owner, members and notes. `alone`: it has the editor for itself.
+fn members(
     root: &mut SplatRoot,
-    roster: Roster,
-    id: &str,
-) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some(row) = results_index(root, roster).row_of(id) else {
-        return Vec::new();
-    };
-    let Some(result) = current_results(root, roster).and_then(|results| results.get(row).cloned())
-    else {
-        return Vec::new();
-    };
-    let id = result.id;
-    let mut commands = Vec::new();
-    if !result.in_roster {
-        commands.push(
-            kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
-                root.app.encounters.add_result(roster, id);
-                cx.notify();
-            })
-            .blocked(result.unavailable.clone()),
-        );
-        if result.can_repeat {
-            commands.push(kit::RowCommand::menu(
-                "Add as a separate row",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.app.encounters.add_separate_row(roster, id);
-                    cx.notify();
-                },
-            ));
-        }
-    }
-    commands.push(kit::RowCommand::keyed(
-        kit::RowAction::Beside,
-        "Open in Lookup",
-        move |root: &mut SplatRoot, _, cx| {
-            root.app.encounters.peek = Some(id);
-            cx.notify();
-        },
-    ));
-    if result.unavailable.is_some() {
-        commands.push(kit::RowCommand::menu(
-            "Open in World",
-            move |root: &mut SplatRoot, _, cx| {
-                root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
-                cx.notify();
-            },
-        ));
-    }
-    commands
-}
-
-/// The search's results now (the page keeps them until the search or the roster changes).
-fn current_results(root: &mut SplatRoot, roster: Roster) -> Option<Arc<Vec<ResultRow>>> {
-    let filter = filter(&root.ctx);
-    root.app
-        .encounters
-        .add_view(roster, filter)
-        .map(|add| add.results)
-}
-
-/// The results by their creatures, built again only when the results are.
-fn results_index(root: &mut SplatRoot, roster: Roster) -> std::rc::Rc<kit::RowIndex> {
-    let results = current_results(root, roster).unwrap_or_default();
-    root.pages.encounters.results_index.of(&results, |results| {
-        results
-            .iter()
-            .map(|result| Some(result_id(result).into()))
-            .collect()
-    })
-}
-
-/// A result's id among the results: its creature, and whether it is the party's copy.
-fn result_id(result: &ResultRow) -> String {
-    format!("{}:{}", result.id, result.party)
-}
-
-fn open_in_world(id: impl Into<ElementId>) -> kit::Button {
-    kit::Button::quiet(id, "Open in World").density(Density::Read)
-}
-
-/// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
-/// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
-/// including when the actions wrap under the facts.
-fn result_row(
-    root: &SplatRoot,
-    row: &ResultRow,
-    (status, columns, roster): (bool, ResultColumns, Roster),
+    id: Uuid,
+    writing: Option<Writing>,
+    alone: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let detail: AnyElement = match &row.unavailable {
-        // The warning wraps in the two lines its row keeps; it is never cut short in one.
-        Some(why) => kit::flex_row()
-            .items_start()
-            .gap(XS)
-            .max_h(Type::Small.line_px() * 2.0)
-            .overflow_hidden()
-            .child(small_icon(icons::WARN, c.result.warning))
-            .child(div().flex_1().min_w_0().child(kit::text(
-                Type::Small,
-                c.result.warning,
-                why.clone(),
-            )))
-            .into_any_element(),
-        None => kit::flex_row()
-            .items_baseline()
-            .ty(Type::Small)
-            .text_color(c.muted)
-            .whitespace_nowrap()
-            .min_w_0()
-            .overflow_hidden()
-            .children(stat_cells(&row.detail, row.hp_missing))
-            .into_any_element(),
+) -> Div {
+    let table = Table::Group(id);
+    let page = &root.app.encounters;
+    let Some(group) = page.group(id) else {
+        return div();
     };
-    // The package follows the name, only whole: a cut name says nothing, and Read always shows
-    // it. The stats line keeps its room for CR, XP, HP and AC.
-    let source = row.source.clone().filter(|source| {
-        !columns.wrapped
-            || kit::measure::width(window, Type::Body, &row.name)
-                + XS
-                + kit::measure::width(window, Type::Small, source)
-                <= columns.facts
-    });
-    let action: AnyElement = if row.in_roster {
-        kit::status(&kit::Status::new(icons::OK, "In roster", c.muted)).into_any_element()
-    } else {
-        let (id, party) = (row.id, row.party);
-        let button_id = ElementId::Name(format!("add:{}", row.id).into());
-        let focus = kit::focus::own_handle(&button_id, window, cx);
-        let add = kit::Button::row_add(button_id)
-            .focus_handle(&focus)
-            .name(format!("Add {}", row.name))
-            .blocked(row.unavailable.clone())
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.encounters.add_result(roster, id);
-            }));
-        let add = div()
-            .id(ElementId::Name(format!("xp:{id}").into()))
-            .child(add)
-            .when(
-                roster == Roster::Encounter && !party && row.unavailable.is_none(),
-                |button| {
-                    let name = row.name.clone();
-                    let words = move |root: &SplatRoot| {
-                        root.app.encounters.starting_fight_after(id).map_or_else(
-                            || format!("Add {name} to the group"),
-                            |after| format!("After adding {name} · {after}"),
-                        )
-                    };
-                    let button = if focus.is_focused(window) && window.last_input_was_keyboard() {
-                        button.child(kit::tooltip::anchored("fight-preview", words(root).into()))
-                    } else {
-                        button
-                    };
-                    let root = cx.weak_entity();
-                    let bounds = std::rc::Rc::new(std::cell::Cell::default());
-                    let measured = bounds.clone();
-                    button
-                        .relative()
-                        .child(kit::on_prepaint(move |add, _, _| measured.set(add)))
-                        .tooltip(move |_, cx| {
-                            let words = root
-                                .upgrade()
-                                .map(|root| words(root.read(cx)))
-                                .unwrap_or_default();
-                            kit::tooltip::beside(bounds.get(), words.into(), cx)
-                        })
-                },
-            );
-        let mut action = kit::h_flex().gap(S).child(add);
-        if row.unavailable.is_some() {
-            let creature = row.id;
-            action = action.child(
-                open_in_world(ElementId::Name(format!("open-in-world:{}", row.id).into()))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.ctx
-                            .set(crate::requests::REVEAL_ENCOUNTER_NPC, creature);
-                    })),
-            );
-        }
-        action.into_any_element()
+    let (key, side, owner) = (group.key, group.more.side.clone(), group.owner());
+    let words = group.notes.as_str().to_owned();
+    let path = group.path.clone();
+    let label = |words: &'static str| {
+        div()
+            .w(px(120.0))
+            .flex_none()
+            .child(kit::secondary_text(words))
     };
-    // Never wider than the row: a long name ends in `…` at the list's edge.
-    let facts = kit::v_flex()
-        .flex_none()
-        .w(columns.facts)
-        .max_w_full()
-        .min_w_0()
-        .child(
-            kit::flex_row()
-                .items_baseline()
-                .min_w_0()
-                .child(div().flex().min_w_0().child(name_link(row, cx)))
-                .children(source.map(|source| {
-                    kit::target(
-                        div()
-                            .flex_none()
-                            .ml(XS)
-                            .ty(Type::Small)
-                            .text_color(c.muted)
-                            .whitespace_nowrap()
-                            .child(source.clone()),
-                        source,
-                    )
-                })),
-        )
-        .child(detail);
-    let row_box = div()
-        .id(ElementId::Name(format!("result:{}", row.id).into()))
-        .flex()
-        .h(result_height(status, columns.wrapped));
-    if columns.wrapped {
-        row_box
-            .flex_col()
-            .justify_center()
-            .child(facts)
-            .child(kit::flex_row().child(action))
-            .into_any_element()
-    } else {
-        row_box
-            .flex_row()
-            .items_center()
-            .gap(L)
-            // The repair slot, when present, follows Add even on rows that leave it empty.
-            .when(!status, |row| row.justify_between())
-            .child(facts)
-            .child(div().flex_none().child(action))
-            .into_any_element()
-    }
-}
-
-/// A creature's name that opens its entry in Lookup (`creature_name_link`): an object link,
-/// cut with `…`, with the creature's card.
-fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    creature_link(
-        ElementId::Name(format!("result-read:{}", row.id).into()),
-        row.name.clone(),
-        row.id,
+    let choice = row::side_choice(
+        root,
+        (
+            format!("group-side:{id}"),
+            &key.to_string(),
+            "side",
+            "Default side",
+        ),
+        &side,
+        move |root, side| {
+            let page = &mut root.app.encounters;
+            page.edit_group(id, |group| side.clone_into(&mut group.more.side));
+        },
         cx,
-    )
-    .cut()
-}
-
-pub(super) fn creature_link(
-    id: ElementId,
-    name: String,
-    peek: uuid::Uuid,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Link {
-    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(peek));
-    kit::Link::object(id, name, to).on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        root.app.encounters.peek = Some(peek);
-        cx.notify();
-    }))
-}
-
-/// A result row's height: its two lines and its Add, with room between rows; a third line while
-/// a result's warning can take two (`Row::Action { status }`); and the action's own line when
-/// the columns wrap (`row_height`).
-fn result_height(status: bool, wrapped: bool) -> Pixels {
-    let mut height = Density::Scan.row() + S;
-    if status {
-        height += Type::Small.line_px();
-    }
-    if wrapped {
-        height += Density::Read.control();
-    }
-    height
-}
-
-const HP_NOT_SET: &str = "HP not set";
-
-/// What one stat cell shows.
-enum StatCell<'a> {
-    Empty,
-    Words(&'a str),
-    HpNotSet,
-}
-
-/// A result's stat cells (`detail_columns`): CR (or a party copy's word), XP, HP and AC, each with
-/// the least width it keeps. Drawing (`stat_cells`) and fitting (`stats_width`) read them.
-fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
-    let parts: Vec<&str> = detail.split(" · ").collect();
-    let other = parts
-        .iter()
-        .find(|part| {
-            !STAT_CELLS
-                .iter()
-                .any(|(prefix, _)| part.starts_with(prefix))
-        })
-        .copied();
-    STAT_CELLS
-        .iter()
-        .map(|(prefix, width)| {
-            let part = parts
-                .iter()
-                .find(|part| part.starts_with(prefix))
-                .copied()
-                .or(other.filter(|_| *prefix == "CR "));
-            let cell = match part {
-                Some(part) if hp_missing && part.contains(HP_NOT_SET) => StatCell::HpNotSet,
-                Some(part) => StatCell::Words(part),
-                None => StatCell::Empty,
-            };
-            (cell, *width)
-        })
-        .collect()
-}
-
-/// A result's stats, each in its own cell (`detail_columns`): CR, XP, HP and AC.
-pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
-    let c = colors();
-    let mut cells = Vec::new();
-    for (part, least) in stat_parts(detail, hp_missing) {
-        // At least its widest value and gap: a longer word (a party copy's) widens it, `S`
-        // before the next cell (`stats_width` fits the same).
-        let cell = div().min_w(least).flex_none();
-        cells.push(match part {
-            StatCell::HpNotSet => cell.child(kit::status(&kit::Status::new(
-                icons::WARN,
-                HP_NOT_SET,
-                c.result.warning,
-            ))),
-            StatCell::Words(part) => {
-                let words = div().pr(S).child(part.to_owned());
-                // Tests read each cell's words where they are laid out (`Shell::texts`).
-                #[cfg(test)]
-                let words = kit::shown_text(words, part);
-                cell.child(words)
+    );
+    let mut column = kit::v_flex()
+        .gap(XS)
+        .w_full()
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(label("Default side"))
+                .child(choice),
+        )
+        .children(row::hostility(
+            root,
+            format!("group-side:{id}"),
+            table,
+            &side,
+            cx,
+        ));
+    if alone || kit::menu::is_open(&owner_picker(id), window, cx) {
+        const ANY: &str = "Any encounter";
+        let page = &root.app.encounters;
+        let name = owner.map(|owner| page.encounter_label(owner));
+        let gone = name == Some(None);
+        let shown = match name {
+            None => ANY.to_owned(),
+            Some(name) => name.unwrap_or_else(|| "Deleted encounter".into()),
+        };
+        let picker = kit::Picker::new(owner_picker(id), "Belongs to", GroupOwners, cx)
+            .chosen(shown, owner)
+            .search_name("Find an encounter")
+            .clear(ANY)
+            .density(Density::Read)
+            .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
+                let to = match pick {
+                    kit::Pick::Row(id) => Some(id),
+                    kit::Pick::Clear | kit::Pick::Create(_) => None,
+                };
+                root.app.encounters.set_owner(id, to);
+                cx.notify();
+                kit::Answer::Took
+            });
+        let picker = div().flex_1().child(picker);
+        column = column.child(
+            kit::h_flex()
+                .gap(S)
+                .child(label("Belongs to"))
+                .child(picker),
+        );
+        column = column.child(match (gone, owner) {
+            (true, _) => {
+                let words = "Its encounter was deleted, so no fight offers this group. Choose another encounter, or Any encounter.";
+                let message = kit::Message::new(kit::Tone::Warning, words);
+                message.small().into_any_element()
             }
-            StatCell::Empty => cell,
+            (_, None) => kit::help("A run of any encounter offers this group.").into_any_element(),
+            _ => kit::help("Only runs of the selected encounter offer this group.")
+                .into_any_element(),
         });
     }
-    if hp_missing && !detail.contains(HP_NOT_SET) {
-        cells.push(div().child(kit::status(&kit::Status::new(
-            icons::WARN,
-            HP_NOT_SET,
-            c.result.warning,
-        ))));
+    let lines = row::lines(root, table);
+    let count = lines.iter().map(|line| line.count as usize).sum();
+    let cost = root.app.encounters.members_heading(id);
+    let title = if alone {
+        let cost = kit::text(Type::NumeralLarge, colors().text, cost);
+        kit::v_flex().pt(S).child(heading("Members", count, cost))
+    } else {
+        kit::h_flex()
+            .gap(S)
+            .child(kit::text::group_label("Members", count))
+            .child(kit::secondary_text(cost))
+    };
+    column = column.child(title).child(kit::rule());
+    let faults = root.app.encounters.unread_rows(table);
+    if lines.is_empty() && faults.is_empty() {
+        column = column.child(kit::secondary_text("Add a creature from the search."));
     }
-    // An NPC's `NPC · as Guard` follows the cells, so the DM sees that the result is an NPC.
-    if let Some(npc) = npc_words(detail) {
-        cells.push(kit::target(div().ml(XS).child(npc.clone()), npc));
+    let active = root.app.campaigns.active_campaign();
+    let file = active.map(|active| (active.path.clone(), path));
+    column = column.children(unread_rows(&id.to_string(), &faults, file.as_ref()));
+    for (at, line) in lines.iter().enumerate() {
+        column = column.child(row::row(root, table, line, (at, lines.len()), window, cx));
     }
-    cells
+    let placeholder = "When they arrive, what they want. Markdown is fine.";
+    let editor = notes(root, key, "Group notes", placeholder, window, cx);
+    match writing {
+        Some(writing) => {
+            let editor = editor.rows(writing.rows_for(&words));
+            let notes = kit::v_flex()
+                .child(section_title("Group notes"))
+                .child(editor);
+            writing.columns(notes, kit::target(column, "Roster column"))
+        }
+        None if alone => column
+            .child(section_title("Group notes").mt(S))
+            .child(editor.rows(4)),
+        None => {
+            let title = if words.is_empty() {
+                "Add notes"
+            } else {
+                "Notes"
+            };
+            let section = kit::QuietSection::new(name_id(format!("owned-notes:{id}")), title);
+            column.child(
+                section
+                    .default_open(!words.is_empty())
+                    .child(editor.rows(4)),
+            )
+        }
+    }
 }

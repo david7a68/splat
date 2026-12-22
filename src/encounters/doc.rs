@@ -1,0 +1,726 @@
+//! One draft for an encounter or a group: its rows, its note, and the text a save writes.
+
+use super::*;
+use splat::content::{list_formats, loot};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creature: Option<EntryRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party_slot: Option<String>,
+    pub side: String,
+    #[serde(default, skip_serializing_if = "RowCount::is_one")]
+    pub count: RowCount,
+    pub controller: Value,
+    #[serde(default, skip_serializing_if = "Mapping::is_empty")]
+    pub initial: Mapping,
+    #[serde(default, skip_serializing_if = "Mapping::is_empty")]
+    pub overrides: Mapping,
+    #[serde(flatten)]
+    pub extra: Mapping,
+}
+
+fn controller(party: bool) -> Value {
+    let role = if party { "player" } else { "gm" };
+    Mapping::from_iter([
+        ("kind".into(), "manual".into()),
+        ("role".into(), role.into()),
+    ])
+    .into()
+}
+
+pub(super) fn actor_key() -> String {
+    format!("actor_{}", Uuid::new_v4().simple())
+}
+
+fn member_key() -> String {
+    format!("member_{}", Uuid::new_v4())
+}
+
+impl Row {
+    pub(super) fn slot(id: Uuid, side: &str) -> Self {
+        Self {
+            key: actor_key(),
+            creature: Some(EntryRef::id(id)),
+            party_slot: None,
+            side: side.into(),
+            count: RowCount::ONE,
+            controller: controller(row_count::is_party(side)),
+            initial: Mapping::new(),
+            overrides: Mapping::new(),
+            extra: Mapping::new(),
+        }
+    }
+
+    /// A row of a group has no side of its own: it takes the group's.
+    pub(super) fn member(id: Uuid) -> Self {
+        Self {
+            key: member_key(),
+            controller: Value::Null,
+            ..Self::slot(id, "")
+        }
+    }
+
+    pub(super) fn copy(&self) -> Self {
+        let key = if self.side.is_empty() {
+            member_key()
+        } else {
+            actor_key()
+        };
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+
+    pub fn side_now<'a>(&'a self, group: &'a str) -> &'a str {
+        let own = if self.side.is_empty() {
+            group
+        } else {
+            &self.side
+        };
+        self.overrides
+            .get("side")
+            .and_then(Value::as_str)
+            .unwrap_or(own)
+            .trim()
+    }
+
+    /// The side under the row's changes.
+    pub fn base_side<'a>(&'a self, group: &'a str) -> &'a str {
+        if self.side.is_empty() {
+            group
+        } else {
+            &self.side
+        }
+    }
+
+    pub fn number(&self) -> u64 {
+        self.count.brings(if self.side.is_empty() {
+            ""
+        } else {
+            self.side_now("")
+        })
+    }
+
+    pub(super) fn id_in(&self, catalogue: &Catalogue) -> Option<Uuid> {
+        let reference = self.creature.as_ref()?;
+        reference
+            .id
+            .or_else(|| catalogue.resolve_ref(reference).ok())
+    }
+
+    pub(super) fn entry<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Entry> {
+        let id = catalogue.resolve_ref(self.creature.as_ref()?).ok()?;
+        Some(&catalogue.entries.get(&id)?.entry)
+    }
+
+    pub(super) fn base_name(&self, snapshot: &Snapshot) -> String {
+        if let Some(entry) = self.entry(&snapshot.catalogue) {
+            return entry.name.clone();
+        }
+        let reference = self.creature.as_ref();
+        reference
+            .and_then(|reference| snapshot.known_names.get(&reference.label()).cloned())
+            .or_else(|| link_name(reference?.link.as_deref()?))
+            .unwrap_or_else(|| "Missing creature".into())
+    }
+
+    pub(super) fn name(&self, snapshot: &Snapshot) -> String {
+        changed_name(&self.overrides)
+            .map_or_else(|| self.base_name(snapshot), |name| name.trim().to_owned())
+    }
+
+    fn plain(&self) -> bool {
+        self.overrides.is_empty()
+            && self.extra.is_empty()
+            && self.initial.is_empty()
+            && self.party_slot.is_none()
+            && (self.side.is_empty()
+                || self.side == "enemies" && self.controller == controller(false))
+    }
+
+    /// Whether another of `id` can count up this row instead of a new one.
+    pub(super) fn takes_one_more(&self, id: Uuid, catalogue: &Catalogue) -> bool {
+        self.plain()
+            && self.count.brings("") < content::encounter_group::MAX_COUNT
+            && self.id_in(catalogue) == Some(id)
+    }
+}
+
+pub(super) fn changed_name(overrides: &Mapping) -> Option<&str> {
+    overrides
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty() && name.chars().count() <= overrides::MAX_NAME)
+}
+
+pub(super) fn link_name(link: &str) -> Option<String> {
+    let name = crate::sessions::plain_links(link).trim().to_owned();
+    (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
+        .then_some(name)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub sides: Mapping,
+    pub assumptions: Value,
+    pub completion: Value,
+    pub limits: Value,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub combat_sync: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub repeatable: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_true(value: &bool) -> bool {
+    *value
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self {
+            sides: list_formats::default_sides(),
+            assumptions: Value::Sequence(Vec::new()),
+            completion: Mapping::from_iter([("mode".into(), "manual".into())]).into(),
+            limits: Mapping::from_iter([
+                ("rounds".into(), 20.into()),
+                ("resolution_events".into(), 10000.into()),
+            ])
+            .into(),
+            combat_sync: true,
+            repeatable: false,
+        }
+    }
+}
+
+impl Doc<Plan> {
+    pub(super) fn include_sides(&mut self, group: &Sides) {
+        self.now.more.include_sides(&self.now.rows, group);
+    }
+}
+
+impl Plan {
+    pub(super) fn include_sides(&mut self, rows: &[Row], group: &Sides) {
+        for row in rows {
+            for name in [row.side.as_str(), row.side_now("")] {
+                sides::include(&mut self.sides, name, group);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Team {
+    pub side: String,
+    #[serde(default, skip_serializing_if = "Sides::is_empty")]
+    pub sides: Sides,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encounter: Option<EntryRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Setup {
+    pub roster: Vec<Row>,
+    #[serde(flatten)]
+    pub plan: Plan,
+    #[serde(flatten)]
+    pub extra: Mapping,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Member {
+    creature: EntryRef,
+    #[serde(default)]
+    count: RowCount,
+    #[serde(default, skip_serializing_if = "Mapping::is_empty")]
+    overrides: Mapping,
+    #[serde(flatten)]
+    extra: Mapping,
+}
+
+impl Member {
+    pub(super) fn row(self) -> Row {
+        Row {
+            key: member_key(),
+            creature: Some(self.creature),
+            party_slot: None,
+            side: String::new(),
+            count: self.count,
+            controller: Value::Null,
+            initial: Mapping::new(),
+            overrides: self.overrides,
+            extra: self.extra,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct GroupSetup {
+    #[serde(flatten)]
+    pub team: Team,
+    pub members: Vec<Member>,
+    #[serde(flatten)]
+    pub extra: Mapping,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Form<M> {
+    pub name: String,
+    pub rows: Vec<Row>,
+    pub more: M,
+    pub loot: Vec<String>,
+    pub(super) extra: Mapping,
+}
+
+pub trait Kind: Clone + PartialEq {
+    const WHAT: &'static str;
+    const FIELD: &'static str;
+    #[doc(hidden)]
+    fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error>;
+}
+
+impl Kind for Plan {
+    const WHAT: &'static str = "encounter";
+    const FIELD: &'static str = "splat_encounter";
+    fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error> {
+        serde_yaml_ng::to_value(Setup {
+            roster: form.rows.clone(),
+            plan: form.more.clone(),
+            extra: form.extra.clone(),
+        })
+    }
+}
+
+impl Kind for Team {
+    const WHAT: &'static str = "group";
+    const FIELD: &'static str = "splat_encounter_group";
+    fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error> {
+        serde_yaml_ng::to_value(GroupSetup {
+            team: form.more.clone(),
+            members: form
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    Some(Member {
+                        creature: row.creature.clone()?,
+                        count: row.count,
+                        overrides: row.overrides.clone(),
+                        extra: row.extra.clone(),
+                    })
+                })
+                .collect(),
+            extra: form.extra.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Doc<M> {
+    /// This opening of the note. A reload gets another one, so state on screen does not cross over.
+    pub key: Uuid,
+    pub id: Uuid,
+    pub path: String,
+    pub baseline: Option<String>,
+    pub source: String,
+    now: Form<M>,
+    saved: Form<M>,
+    #[serde(serialize_with = "words", deserialize_with = "note")]
+    pub notes: NoteBody,
+    saved_notes: String,
+    loot_owned: bool,
+    loot_before: Option<String>,
+    /// What the DM typed that is not a value yet, by `row:field`.
+    pub typed: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub(super) disk: disk::Conflict,
+}
+
+fn words<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(text)
+}
+fn note<'de, D: serde::Deserializer<'de>>(de: D) -> Result<NoteBody, D::Error> {
+    String::deserialize(de).map(|words| NoteBody::new(&words))
+}
+
+impl<M> std::ops::Deref for Doc<M> {
+    type Target = Form<M>;
+    fn deref(&self) -> &Form<M> {
+        &self.now
+    }
+}
+impl<M> std::ops::DerefMut for Doc<M> {
+    fn deref_mut(&mut self) -> &mut Form<M> {
+        &mut self.now
+    }
+}
+
+impl<M: Kind> Doc<M> {
+    fn new(id: Uuid, source: String, now: Form<M>, notes: &str) -> Self {
+        Self {
+            key: Uuid::new_v4(),
+            id,
+            path: format!("{id}.md"),
+            baseline: None,
+            source,
+            saved: now.clone(),
+            now,
+            notes: NoteBody::new(notes),
+            saved_notes: notes.to_owned(),
+            loot_owned: false,
+            loot_before: None,
+            typed: BTreeMap::new(),
+            disk: Default::default(),
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.baseline.is_none()
+            || self.now != self.saved
+            || self.notes.as_str() != self.saved_notes
+            || !self.typed.is_empty()
+    }
+
+    pub fn saved_form(&self) -> &Form<M> {
+        &self.saved
+    }
+
+    pub fn title(&self) -> &str {
+        self.now.name.trim()
+    }
+
+    pub fn row(&self, key: &str) -> Option<&Row> {
+        self.now.rows.iter().find(|row| row.key == key)
+    }
+
+    pub(super) fn table(&mut self) -> (&mut Vec<Row>, &mut BTreeMap<String, String>) {
+        (&mut self.now.rows, &mut self.typed)
+    }
+
+    pub fn typed(&self, row: &str, field: &str) -> Option<&str> {
+        self.typed
+            .get(&format!("{row}:{field}"))
+            .map(String::as_str)
+    }
+
+    pub(super) fn uses(&self, id: Uuid) -> bool {
+        self.now
+            .rows
+            .iter()
+            .any(|row| row.creature.as_ref().is_some_and(|r| r.id == Some(id)))
+    }
+
+    pub(super) fn text(&self, snapshot: &Snapshot) -> Result<String, String> {
+        let mut source = self.disk.text().unwrap_or(&self.source).to_owned();
+        if self.notes.as_str() != self.saved_notes || self.now.loot != self.saved.loot {
+            let prose = if self.loot_owned {
+                &loot::with(&self.notes, &self.now.loot, self.loot_before.as_deref())
+            } else {
+                self.notes.as_str()
+            };
+            source = list_formats::with_prose(&source, prose)?;
+        }
+        let setup = M::setup(&self.now).map_err(|e| e.to_string())?;
+        let text = splat::content::formats::patch_model(
+            &source,
+            &[
+                ("splat_name", Some(self.now.name.as_str().into())),
+                (M::FIELD, Some(setup)),
+            ],
+        )?;
+        list_formats::write_resolved(&text, snapshot.catalogue.links())
+    }
+
+    pub(super) fn is_saved(&mut self, text: String) {
+        self.source.clone_from(&text);
+        self.baseline = Some(text);
+        self.saved = self.now.clone();
+        self.saved_notes = self.notes.as_str().to_owned();
+        self.disk = Default::default();
+    }
+
+    /// Meet the file as it is after a restart.
+    pub(super) fn resume(&mut self, snapshot: &Snapshot) {
+        let Some((path, text)) = snapshot.own_file(self.id) else {
+            return;
+        };
+        if self.baseline.as_ref() == Some(&text) {
+            return;
+        }
+        if self.typed.is_empty() && self.text(snapshot).as_ref() == Ok(&text) {
+            path.clone_into(&mut self.path);
+            self.is_saved(text);
+        } else if self.baseline.is_none() {
+            path.clone_into(&mut self.path);
+            self.baseline = Some(self.source.clone());
+        }
+    }
+
+    pub(super) fn check_disk(&mut self, files: &disk::Files<'_>) -> Result<(), String> {
+        self.disk.check(
+            files,
+            &mut self.path,
+            self.baseline.as_deref(),
+            (M::WHAT, &self.now.name),
+        )
+    }
+
+    pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
+        self.disk.view(
+            &self.text(snapshot).unwrap_or_default(),
+            (M::WHAT, &self.now.name),
+        )
+    }
+
+    /// Keep the draft: the next save replaces the file as it is now.
+    pub(super) fn keep_mine(&mut self) -> bool {
+        let Some(change) = self.disk.accept() else {
+            return false;
+        };
+        self.path = change.path;
+        if let Some(text) = &change.text {
+            self.source.clone_from(text);
+        }
+        self.baseline = change.text;
+        true
+    }
+
+    pub(super) fn change(
+        &self,
+        campaign: &Campaign,
+        text: Option<&str>,
+    ) -> Result<crate::file_batch::Change, String> {
+        Ok(crate::file_batch::Change::text(
+            note_path(&campaign.path, &self.path)?,
+            self.baseline.as_deref(),
+            text,
+        ))
+    }
+}
+
+fn read_note(root: &std::path::Path, path: &str, kind: &str) -> Result<(String, Entry), String> {
+    let text = fs::read_to_string(note_path(root, path).map_err(|e| format!("{path}: {e}"))?)
+        .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
+    let entry = Entry::parse(path, &text).map_err(|e| format!("{path}: {e}"))?;
+    if entry.kind != kind {
+        return Err(format!("{path} holds another kind of note."));
+    }
+    Ok((text, entry))
+}
+
+fn setup_of<T: serde::de::DeserializeOwned>(entry: &Entry, field: &str) -> Result<T, String> {
+    let path = &entry.path;
+    serde_yaml_ng::from_value(entry.fields[field].clone())
+        .map_err(|e| format!("{path} needs repair in Library → Campaign only: {e}"))
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Encounter {
+    pub doc: Doc<Plan>,
+    pub groups: Vec<Doc<Team>>,
+    pub(super) deleted: Vec<(usize, Doc<Team>)>,
+    pub groups_read: bool,
+    /// The group that takes the creatures the DM adds.
+    pub add_to: Option<Uuid>,
+    #[serde(skip)]
+    pub group_faults: Vec<String>,
+}
+
+impl std::ops::Deref for Encounter {
+    type Target = Doc<Plan>;
+    fn deref(&self) -> &Doc<Plan> {
+        &self.doc
+    }
+}
+impl std::ops::DerefMut for Encounter {
+    fn deref_mut(&mut self) -> &mut Doc<Plan> {
+        &mut self.doc
+    }
+}
+
+impl Encounter {
+    fn of(id: Uuid, source: String, name: &str, setup: Setup, prose: &str) -> Self {
+        let (notes, lines, owned) = notes_and_loot(prose);
+        let form = Form {
+            name: name.into(),
+            rows: setup.roster,
+            more: setup.plan,
+            loot: lines,
+            extra: setup.extra,
+        };
+        let mut doc = Doc::new(id, source, form, &notes);
+        doc.loot_owned = owned;
+        doc.loot_before = loot::heading_after(prose);
+        Self {
+            doc,
+            groups: Vec::new(),
+            deleted: Vec::new(),
+            groups_read: true,
+            add_to: None,
+            group_faults: Vec::new(),
+        }
+    }
+
+    pub(super) fn new() -> Self {
+        let id = Uuid::new_v4();
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
+        );
+        let setup = Setup {
+            roster: Vec::new(),
+            plan: Plan::default(),
+            extra: Mapping::new(),
+        };
+        Self::of(id, source, "New encounter", setup, "")
+    }
+
+    pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
+        let (text, entry) = read_note(root, path, "encounter")?;
+        let setup = setup_of(&entry, Plan::FIELD)?;
+        let prose = list_formats::prose(&entry);
+        let mut open = Self::of(entry.id, text.clone(), &entry.name, setup, &prose);
+        open.path = path.into();
+        open.baseline = Some(text);
+        open.groups_read = false;
+        Ok(open)
+    }
+
+    pub fn loot_owned(&self) -> bool {
+        self.doc.loot_owned
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.doc.dirty()
+            || self.groups.iter().any(Doc::dirty)
+            || self
+                .deleted
+                .iter()
+                .any(|(_, group)| group.baseline.is_some())
+    }
+
+    pub(super) fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
+        self.groups_read = true;
+        for group in snapshot.groups.for_encounter(self.id) {
+            match Doc::open_group(root, &group.path, Some(snapshot)) {
+                Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
+                    self.groups.push(draft);
+                }
+                Ok(_) => self.group_faults.push(format!(
+                    "{} changed since the list was read. Reload the list to see its group.",
+                    group.path
+                )),
+                Err(error) => self.group_faults.push(error),
+            }
+        }
+    }
+
+    pub fn target(&self) -> Option<&Doc<Team>> {
+        let id = self.add_to?;
+        self.groups.iter().find(|group| group.id == id)
+    }
+}
+
+pub(super) fn notes_and_loot(prose: &str) -> (String, Vec<String>, bool) {
+    let rest = loot::without(prose);
+    if loot::only_items(prose) && !loot::has_section(&rest) {
+        (rest, loot::items(prose), true)
+    } else {
+        (prose.to_owned(), Vec::new(), false)
+    }
+}
+
+impl Doc<Team> {
+    fn of_group(id: Uuid, source: String, name: &str, setup: GroupSetup, notes: &str) -> Self {
+        let rows = setup.members.into_iter().map(Member::row).collect();
+        let form = Form {
+            name: name.into(),
+            rows,
+            more: setup.team,
+            loot: Vec::new(),
+            extra: setup.extra,
+        };
+        Self::new(id, source, form, notes)
+    }
+
+    pub(super) fn new_group(name: &str, encounter: Option<Uuid>) -> Self {
+        let id = crate::hermetic::new_uuid();
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter_group\nsplat_name: New group\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
+        );
+        let setup = GroupSetup {
+            team: Team {
+                side: "enemies".into(),
+                sides: Sides::default(),
+                encounter: encounter.map(EntryRef::id),
+            },
+            members: Vec::new(),
+            extra: Mapping::new(),
+        };
+        Self::of_group(id, source, name, setup, "")
+    }
+
+    pub(super) fn open_group(
+        root: &std::path::Path,
+        path: &str,
+        snapshot: Option<&Snapshot>,
+    ) -> Result<Self, String> {
+        let (text, mut entry) = read_note(root, path, "encounter_group")?;
+        if let Some(snapshot) = snapshot {
+            let folder = snapshot.catalogue.campaign_files.as_ref();
+            if folder
+                .and_then(|folder| folder.note(path))
+                .is_some_and(|listed| listed.id != entry.id)
+            {
+                return Err(format!(
+                    "{path} now holds a different group. Reload the list."
+                ));
+            }
+            list_formats::resolve(&mut entry, &snapshot.group_links, "");
+        }
+        let setup = setup_of(&entry, Team::FIELD)?;
+        let notes = list_formats::prose(&entry);
+        let mut group = Self::of_group(entry.id, text.clone(), &entry.name, setup, &notes);
+        group.path = path.into();
+        group.baseline = Some(text);
+        Ok(group)
+    }
+
+    /// The members the table does not hold, because their line does not parse.
+    pub fn unread(&self) -> Vec<list_formats::UnreadGroupMember> {
+        Entry::parse(&self.path, &self.source).map_or_else(
+            |_| Vec::new(),
+            |entry| list_formats::unread_group_members(&self.source, &entry.flags),
+        )
+    }
+
+    /// The line of each member in the file, while the table still is as saved.
+    pub fn lines(&self) -> Vec<usize> {
+        if self.now.rows != self.saved.rows {
+            return Vec::new();
+        }
+        Entry::parse(&self.path, &self.source).map_or_else(
+            |_| Vec::new(),
+            |entry| list_formats::group_member_lines(&self.source, &entry.flags),
+        )
+    }
+
+    pub fn owner(&self) -> Option<Uuid> {
+        self.more.encounter.as_ref()?.id
+    }
+
+    pub(super) fn belongs_to(&self, encounter: Uuid) -> bool {
+        self.owner() == Some(encounter)
+    }
+
+    pub(super) fn for_any(&self) -> bool {
+        self.more.encounter.is_none()
+    }
+}

@@ -11,7 +11,6 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, Styled, Window, div,
 };
-use std::rc::Rc;
 use theme::{Type, colors};
 
 /// Where the run's copy of a stat block comes from.
@@ -40,7 +39,7 @@ pub(super) fn render(
     }
     column = column.children(changes(p, true));
     let links = run.content.clone().map_or_else(
-        || Rc::new(NoLinks) as Rc<dyn crate::library::view::Links>,
+        || std::sync::Arc::new(NoLinks) as std::sync::Arc<dyn crate::library::view::Links>,
         entry::index_links,
     );
     let speed = p.changes.as_ref().and_then(|changes| {

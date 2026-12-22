@@ -18,6 +18,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{D20, RollLink};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A built-in entry from the 2024 definitions (`definitions/<kind>/<file>.md`).
 fn builtin(path: &str) -> Entry {
@@ -65,11 +66,11 @@ fn show_entries(
             owner: "Built-in".into(),
             folder: Some(crate::lookup::Folder::Builtin),
         };
-        let links: Rc<dyn Links> = root
+        let links: Arc<dyn Links> = root
             .app
             .lookup
             .index()
-            .map_or_else(|| Rc::new(NoLinks) as Rc<dyn Links>, index_links);
+            .map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, index_links);
         let opened = opened.clone();
         div()
             .size_full()
@@ -107,7 +108,7 @@ fn show_entries(
                                 owner: "Built-in".into(),
                                 folder: Some(crate::lookup::Folder::Builtin),
                             },
-                            Rc::new(NoLinks),
+                            Arc::new(NoLinks),
                         )
                     })),
             ))
@@ -174,10 +175,10 @@ fn creature_stat_block_and_its_dice() {
         .expect("the score stays with its sense");
     assert_eq!(score.size.height, crate::gui::theme::XL);
     let rolled_for = |shell: &mut Shell, source: &crate::rolls::RollSource, link: &RollLink| {
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, source, &[link]))
+        shell.read(|root| crate::rolls::preview_words(&root.ctx, source, &[link]))
     };
     let check = RollLink::d20(D20::Check, 6, "Strength");
-    let action = crate::rolls::plain::actions_of(&dragon.body)[0].clone();
+    let action = crate::rolls::actions_of(&dragon.body)[0].clone();
     let skill = RollLink::d20(D20::Skill, 11, "Perception");
     // An ability's number, an action's tile and a Skills dice link, each pressed in its view.
     let skills = shell.target_starting(crate::gui::harness::Query::link("Perception"));
@@ -240,7 +241,7 @@ fn creature_stat_block_and_its_dice() {
     );
     // In a run, the armed action's tile row says what to do now and offers what can follow; a
     // press on a follow-up goes to the run.
-    let armed = crate::rolls::plain::actions_of(&dragon.body)[0]
+    let armed = crate::rolls::actions_of(&dragon.body)[0]
         .1
         .link
         .clone();
@@ -702,7 +703,7 @@ fn the_reader_hides_storage_and_machine_lines() {
                         owner: "Campaign".into(),
                         folder: Some(crate::lookup::Folder::Campaign),
                     },
-                    Rc::new(NoLinks),
+                    Arc::new(NoLinks),
                 )))
                 .into_any_element()
         });
@@ -900,4 +901,23 @@ fn reader_heading_gaps() {
         gap(&mut shell, "Subclass features", "Evocation Savant"),
         under_rule
     );
+}
+
+#[test]
+fn combat_saves_distinguish_targets_from_independent_rolls() {
+    use crate::rolls::{link_label, plain};
+    let ctx = crate::state_context::StateContext::new();
+    let text = |source: &str| {
+        let chips = plain::actions_of(source);
+        let chip = &chips[0].1;
+        super::combat::action_text(&ctx, chip, link_label(&chip.link))
+    };
+    let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
+    assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
+    assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");
+    let claw = text(
+        "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.",
+    );
+    assert!(claw.contains("[+4]"), "{claw}");
+    assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
 }
