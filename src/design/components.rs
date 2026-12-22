@@ -1,10 +1,7 @@
-//! Shared UI parts. Screens compose these instead of styling widgets themselves.
-#[cfg(test)]
-use super::comparison::aligned;
+//! Words and states that several pages show in one form.
 use super::{icons, tokens::*};
 
-/// Lists keep the full line in a borrowed row. In a pane the first part
-/// can stand as a heading, with the advice below in the body.
+/// A list shows the whole line. A pane shows the first part as a heading, over the advice.
 #[macro_export]
 macro_rules! no_matches {
     (heading $things:literal) => {
@@ -27,7 +24,7 @@ pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
 }
 
-/// [`words_that_fit`] with any measure of a line's width (the GPUI text system's).
+/// The words that fit `width`, and `…` for the rest. The cut comes after no joining word.
 pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
     let mut words: Vec<_> = text.split_whitespace().collect();
     let full = words.join(" ");
@@ -49,64 +46,24 @@ pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) 
     "…".to_owned()
 }
 
-/// Temporary HP, with its mark, in every place that shows it.
 pub fn temp_hp_text(temp: i64) -> String {
     format!("{} +{temp}", icons::TEMP_HP)
 }
 
-// ------------------------------------------------------------------------------------------------
-// Reader toolbar (M2): one availability value per action gives its lock, its hover, its
-// accessible description and its painted reason.
-
-/// Why an action waits for the open draft.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DraftBlocks {
-    /// A campaign entry's draft: copying, a new entry, the package list and the campaign switch.
-    EntryInCampaign,
-    /// A package entry's draft: copying, a new entry and the package list.
-    EntryInPackage,
-}
-
-impl DraftBlocks {
-    /// The whole reason.
-    pub const fn long(self) -> &'static str {
-        match self {
-            Self::EntryInCampaign => {
-                "Save or discard to copy, add an entry, change packages or switch campaign."
-            }
-            Self::EntryInPackage => "Save or discard to copy, add an entry or change packages.",
-        }
-    }
-}
-
-/// What the add field keeps between frames. Its caller owns one for each list.
 #[derive(Clone, Debug, Default)]
 pub struct AddField {
-    /// The words typed so far.
     pub words: String,
-    /// The suggestion that Enter takes. Only arrows choose one, so Enter adds the words.
-    highlight: Option<usize>,
     /// The field takes focus on the next frame.
     pub focus: bool,
 }
 
 impl AddField {
-    /// A line was added from these words: the field is empty again.
     pub fn clear(&mut self) {
         self.words.clear();
-        self.highlight = None;
     }
 }
 
-/// One group of suggestions under the add field: its label, then each row's title, its second
-/// line and the value a choice of it gives.
-pub struct Suggestions<T> {
-    pub label: &'static str,
-    pub rows: Vec<(String, String, T)>,
-}
-
-/// A state as an icon, a word and a colour. Colour is never the only signal. A status whose
-/// icon and word differ in colour is a `KindStatus` (`design::status`).
+/// A state as an icon, a word and a colour. Colour is never the only signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status<'a> {
     pub icon: &'a str,
@@ -114,8 +71,7 @@ pub struct Status<'a> {
     pub color: Color,
 }
 
-/// The word that goes with an HP colour, as an icon, a word and a colour. Colour is never the
-/// only sign. Healthy and damaged HP need no word.
+/// Healthy and damaged HP need no word.
 pub fn hp_word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static str, Color)> {
     let c = colors();
     match hp_state(hp, max) {
@@ -162,17 +118,12 @@ impl<C> Hp<C> {
     }
 }
 
-/// A displayed current/maximum fraction. Callers supply their own unknown-value words.
 pub fn fraction(current: impl std::fmt::Display, maximum: impl std::fmt::Display) -> String {
     format!("{current}/{maximum}")
 }
 
-/// A whole number as the DM may type it, also as the app writes it ([`signed`]): `−3` (a true
-/// minus), `-3`, `+2`, `2`, with spaces around it. The one reader of typed signed numbers (a
-/// run's amounts and initiative, a tracker's Amount, World's initiative), so a DM can type what
-/// the app shows.
+/// A whole number as the DM types it or as [`signed`] writes it: `−3`, `-3`, `+2`, ` 2 `.
 pub fn parse_signed(text: &str) -> Option<i64> {
-    // `i64`'s own parse takes one `+` or `-`; the true minus becomes `-`.
     text.trim().replace('\u{2212}', "-").parse().ok()
 }
 
@@ -185,8 +136,7 @@ pub fn signed(value: i64) -> String {
     }
 }
 
-/// A count and the right word for it: `1 entry`, `2 entries`.
-/// The app's one number form: digits grouped by threes with commas (`2,310`).
+/// `2,310`
 pub fn grouped_number(n: usize) -> String {
     let digits = n.to_string();
     let mut grouped = String::new();
@@ -199,6 +149,7 @@ pub fn grouped_number(n: usize) -> String {
     grouped
 }
 
+/// `1 entry`, `2 entries`, and nothing for none.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     if n == 0 {
         return String::new();
@@ -235,44 +186,25 @@ impl Tone {
     }
 }
 
-/// Where a footer message stands in the footer's one order.
+/// A footer’s messages in their order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum FooterRank {
-    /// The answer to the DM's last act, when it failed (ruling Q-x, `Messages::answer`): it is
-    /// newer than every kept result, so it comes first.
     Answer,
-    /// A result whose Undo is live.
     Undo,
-    /// Why Save or the draft waits: Save's reason, a parse error, a disk failure.
     Reason,
-    /// Every other notice, and a result with no live Undo.
     Notice,
 }
 
-/// When the action that made a footer result was done: a later action has a larger order. Issue
-/// one with `ResultOrder::issue` when the action is done (an Undo and then the same action again
-/// issue a new one), and keep it with the result. A draw, changed words, or hiding or removing
-/// another result never issues one: the footer puts results newest first by it, so a result that
-/// gets its order at draw time would jump ahead of newer ones.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+/// When an action was done: a later one is larger. The default is older than all.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ResultOrder(u64);
 
-/// Older than every issued order: only for a field whose result does not exist yet. A result
-/// that shows holds the order its action issued.
-impl Default for ResultOrder {
-    fn default() -> Self {
-        Self(0)
-    }
-}
-
 impl ResultOrder {
-    /// A new order, later than every order issued before it in this run of the app.
-    pub fn issue() -> Self {
+    pub(crate) fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 
-    /// The order `n`, for a test that needs results in a known order without a store.
     #[cfg(any(test, feature = "test-support"))]
     pub fn numbered(n: u64) -> Self {
         Self(n)
@@ -282,19 +214,10 @@ impl ResultOrder {
 pub const RELOAD_DRAFT: &str = "Use disk version";
 pub const OVERWRITE_DRAFT: &str = "Overwrite with my draft";
 
-/// Whether the DM keeps the draft. The owner decides how to keep it
-/// (save, recreate, retry a read) and what discarding it entails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftChoice {
     Keep,
     Discard,
-}
-
-/// The same safe-first choice for a draft whose file changed on disk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DiskConflictChoice {
-    Overwrite,
-    Reload,
 }
 
 /// The width of a panel beside a page: Lookup, or the run's side panel.
@@ -302,147 +225,37 @@ pub fn side_panel_width(available: f32) -> f32 {
     (available * 0.36).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH)
 }
 
-/// Consecutive differing lines are one destination for Next difference.
-#[cfg(test)]
-pub fn comparison_changes(draft: &str, disk: &str) -> (usize, Vec<usize>) {
-    let comparison = aligned([draft, disk]);
-    (comparison.changed, comparison.groups)
+/// The heading of a group of notes by its folder: `Lore/Old/`, or the campaign folder itself.
+pub fn folder_heading(mut path: &str) -> String {
+    path = path.trim_matches('/');
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest.trim_start_matches('/');
+    }
+    match path {
+        "" | "." => "Campaign folder".to_owned(),
+        path => format!("{path}/"),
+    }
 }
 
 #[test]
-fn iter3_comparisons_count_only_actual_insertions_and_deletions() {
-    for (left, right, expected) in [
-        ("one\nremoved\ntwo\nthree", "one\ntwo\nthree", (1, vec![1])),
-        ("one\ntwo\nthree", "added\none\ntwo\nthree", (1, vec![0])),
-        (
-            "one\nold\ntwo\nthree",
-            "one\nnew\nextra\ntwo\nthree",
-            (2, vec![1]),
-        ),
-        (
-            "same\nold\nsame\nlast",
-            "same\nsame\nnew\nlast",
-            (2, vec![1, 3]),
-        ),
-        ("", "added", (1, vec![0])),
-        ("one\ntwo", "one\ntwo", (0, vec![])),
+fn counts_use_separators_and_hide_zero() {
+    let entries = [0, 1, 2108].map(|n| count(n, "entry", "entries"));
+    assert_eq!(entries, ["", "1 entry", "2,108 entries"]);
+    assert_eq!(count(1234567, "", ""), "1,234,567");
+}
+
+#[test]
+fn bloodied_is_half_or_less_and_zero_stands_alone() {
+    use HpState::*;
+    for (hp, max, state) in [
+        (None, Some(10), Unknown),
+        (Some(10), None, Unknown),
+        (Some(10), Some(10), Healthy),
+        (Some(9), Some(10), Damaged),
+        (Some(5), Some(10), Bloodied),
+        (Some(6), Some(11), Damaged),
+        (Some(0), None, Zero),
     ] {
-        assert_eq!(
-            comparison_changes(left, right),
-            expected,
-            "{left:?} vs {right:?}"
-        );
-    }
-}
-
-#[test]
-fn adjacent_draft_lines_form_one_change() {
-    assert_eq!(
-        comparison_changes("one\ntwo\nthree", "one\nx\ny"),
-        (2, vec![1])
-    );
-    assert_eq!(
-        comparison_changes("one\ntwo\nthree", "x\ntwo\ny"),
-        (2, vec![0, 2])
-    );
-}
-
-fn under_heading<'a>(count: String, mut above: impl Iterator<Item = &'a str>) -> String {
-    match above.find(|words| words.trim_start().starts_with('#')) {
-        Some(heading) => format!(
-            "{count} · Under the heading “{}”",
-            heading.trim_start_matches('#').trim()
-        ),
-        None => count,
-    }
-}
-
-impl super::comparison::Aligned {
-    /// The heading at an aligned row, with the number of differing lines.
-    pub fn summary_at(&self, line: usize) -> String {
-        let count = if self.groups.is_empty() {
-            "No lines differ".to_owned()
-        } else {
-            super::count(self.changed, "line differs", "lines differ")
-        };
-        under_heading(
-            count,
-            self.rows
-                .iter()
-                .take(line + 1)
-                .rev()
-                .filter_map(|row| row.sides[0].as_deref()),
-        )
-    }
-}
-
-/// The folder a group of notes is in: the campaign folder itself (the root), or a folder inside
-/// it. Its form is private: build it with [`FolderGroup::of_path`], which decides the root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FolderGroup<'a>(Folder<'a>);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Folder<'a> {
-    /// Notes directly in the campaign folder. No folder of that name exists, so the heading
-    /// names the place, [`FolderGroup::ROOT_NAME`], with no `/`.
-    Root,
-    /// A folder inside the campaign folder, by its path from there, with no `/` at either end
-    /// and no `./` before it. The heading shows the path with one `/` after it.
-    Inside(&'a str),
-}
-
-impl<'a> FolderGroup<'a> {
-    /// The root group's name: the campaign's folder (CONTEXT.md: a campaign has a folder for its
-    /// files).
-    pub const ROOT_NAME: &'static str = "Campaign folder";
-
-    /// The group of a folder path relative to the campaign folder, as `/`-separated names
-    /// (`Places`, `Lore/Old`). `/` at either end and `./` before it are dropped; what is left
-    /// empty, or `.`, is the root.
-    pub fn of_path(path: &'a str) -> Self {
-        let mut path = path.trim_matches('/');
-        while let Some(rest) = path.strip_prefix("./") {
-            path = rest.trim_start_matches('/');
-        }
-        if path.is_empty() || path == "." {
-            Self(Folder::Root)
-        } else {
-            Self(Folder::Inside(path))
-        }
-    }
-
-    /// The words of its heading, without the count.
-    pub fn words(self) -> String {
-        match self.0 {
-            Folder::Root => Self::ROOT_NAME.to_owned(),
-            Folder::Inside(path) => format!("{path}/"),
-        }
-    }
-}
-
-#[cfg(test)]
-// The tests draw the old message functions until Wave 3 makes them private.
-#[allow(deprecated)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_use_separators_and_hide_zero() {
-        assert_eq!(count(0, "entry", "entries"), "");
-        assert_eq!(count(1, "entry", "entries"), "1 entry");
-        assert_eq!(count(2108, "entry", "entries"), "2,108 entries");
-        assert_eq!(count(1234567, "", ""), "1,234,567");
-    }
-
-    #[test]
-    fn bloodied_is_half_or_less_and_zero_stands_alone() {
-        assert_eq!(hp_state(None, Some(10)), HpState::Unknown);
-        assert_eq!(hp_state(Some(10), None), HpState::Unknown);
-        assert_eq!(hp_state(Some(10), Some(10)), HpState::Healthy);
-        assert_eq!(hp_state(Some(9), Some(10)), HpState::Damaged);
-        assert_eq!(hp_state(Some(5), Some(10)), HpState::Bloodied);
-        assert_eq!(hp_state(Some(6), Some(11)), HpState::Damaged);
-        assert_eq!(hp_state(Some(0), Some(10)), HpState::Zero);
-        assert_eq!(hp_state(Some(0), None), HpState::Zero);
+        assert_eq!(hp_state(hp, max), state, "{hp:?} of {max:?}");
     }
 }

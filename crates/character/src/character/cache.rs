@@ -95,7 +95,7 @@ impl Cache {
     ) -> Result<impl Iterator<Item = PathBuf> + use<>, String> {
         let prefix = format!("{character}-");
         Ok(fs::read_dir(dir)
-            .map_err(|e| e.to_string())?
+            .map_err(splat_content::file_fault::on_read(dir))?
             .flatten()
             .filter_map(move |item| {
                 let file = item.file_name();

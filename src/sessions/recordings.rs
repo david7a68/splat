@@ -517,15 +517,12 @@ impl Sessions {
                 status(icons::ERROR, "Not saving audio", c.result.error)
             }
             Health::Silent => status(icons::WARN, "Recording silence", c.result.warning),
-            Health::Starting | Health::Hearing => {
-                let kind = design::StatusKind::Recording;
-                RecordingStatus {
-                    icon: kind.icon(),
-                    word: "Recording",
-                    icon_color: kind.icon_color(),
-                    word_color: kind.word_color(),
-                }
-            }
+            Health::Starting | Health::Hearing => RecordingStatus {
+                icon: icons::RECORD,
+                word: "Recording",
+                icon_color: c.recording,
+                word_color: c.text,
+            },
         })
     }
 
