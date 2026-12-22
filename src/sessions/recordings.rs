@@ -1246,6 +1246,7 @@ impl Sessions {
         if !shown.path.exists() {
             self.forget_job_of(&shown.path);
             self.processed.take_if(|done| done.recording == shown.path);
+            self.saved_at.take_if(|(_, path, _)| *path == shown.path);
         }
         match (deleted, self.selected) {
             (Err(why), _) => self.acts.refuse(why),

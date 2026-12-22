@@ -1,5 +1,4 @@
-//! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
-//! session's note in one act with its exact Undo; and an embed of a session note's heading,
+//! Carry-over: what the last session left, added to this session's note in one act with its Undo.
 use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;

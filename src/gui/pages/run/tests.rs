@@ -2216,7 +2216,10 @@ fn run_loot() {
     assert_eq!(read(), unrolled);
     shell.click("Open session note");
     assert_eq!(shell.page(), Page::Sessions);
-    assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(note.id));
+    assert_eq!(
+        shell.read_app(|app| app.sessions.gv_selected()),
+        Some(note.id)
+    );
     assert_eq!(read(), unrolled);
 }
 

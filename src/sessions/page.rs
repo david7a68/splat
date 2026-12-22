@@ -1115,6 +1115,27 @@ impl Sessions {
         draft.save();
     }
 
+    pub fn just_saved(&self) -> bool {
+        self.saved_at.is_some()
+    }
+
+    pub fn simulated_recording_input(&self) -> Option<&str> {
+        self.live.as_ref()?.recorder.simulated_input.as_deref()
+    }
+
+    pub fn gv_draft_state(&self) -> Option<&DraftState> {
+        Some(&self.draft.as_ref()?.state)
+    }
+
+    pub fn gv_note_words(&self, view: &crate::sessions::NoteView) -> Option<String> {
+        let words = self.gv_note_snapshot()?.words;
+        let start = match view {
+            crate::sessions::NoteView::Panel => crate::sessions::notes_part_start(&words),
+            _ => 0,
+        };
+        Some(words[start..].to_owned())
+    }
+
     pub fn scan_folder_now(&mut self) {
         self.last_scan = None;
     }

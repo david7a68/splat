@@ -322,6 +322,14 @@ pub(super) fn render(
         cx,
     );
     let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    let here = crate::sessions::page::Sessions::act_here;
+    footer.extend(super::acts(
+        root,
+        "session-plan-acts",
+        &plan_scope(),
+        here,
+        cx,
+    ));
     footer.extend(timeline::file_messages(root, cx));
     let session = root.app.sessions.gv_selected();
     let mine = root.app.timeline.acts_in(session).map(|act| act.id);

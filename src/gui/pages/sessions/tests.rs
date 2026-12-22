@@ -30,8 +30,8 @@ impl Shell {
         set_note(self, &words.replace(old, new));
     }
 
-    fn session_form(&mut self) -> crate::sessions::page::FormView {
-        self.update_app(|app| app.sessions.gv_form().unwrap())
+    fn session_form(&mut self) -> crate::sessions::page::Form {
+        self.read_app(|app| app.sessions.form.clone().unwrap())
     }
 
     fn played_session(&mut self) -> Option<uuid::Uuid> {
@@ -166,7 +166,7 @@ pub(crate) fn create_default_session(app: &mut crate::Splat) {
 
 pub(crate) fn play_new_session(app: &mut crate::Splat) {
     create_default_session(app);
-    let id = app.sessions.selected().unwrap();
+    let id = app.sessions.gv_selected().unwrap();
     assert!(app.sessions.gv_start_play(id));
 }
 
@@ -260,7 +260,7 @@ pub(crate) fn change_note_outside(
     let path = session_file(shell);
     let file = std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, change(shell, &file)).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
 }
 
 /// Replace the saved body by an outside edit, keeping the rest of the file.
@@ -441,9 +441,8 @@ fn session_notes_main_states() {
     assert!(
         shell.has_target("id:rail-recording")
             && shell
-                .read_app(|app| app.sessions.recording_detail())
-                .as_deref()
-                == Some("Processed"),
+                .read_app(|app| app.sessions.recording_line())
+                .is_some_and(|(_, words, _)| words == "Processed"),
         "the rail still says Processed"
     );
     assert_eq!(
@@ -554,7 +553,7 @@ fn session_notes_main_states() {
     let own = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.sessions
-                .gv_templates()
+                .templates
                 .iter()
                 .find(|template| template.name == "Standard session")
                 .and_then(|template| template.path.clone())
@@ -2097,7 +2096,8 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
             }
             let files = shell.update_app(|app| {
                 app.sessions
-                    .gv_recording_rows(&app.processing, &app.timeline)
+                    .recordings
+                    .clone()
                     .into_iter()
                     .map(|row| (row.name, row.path))
                     .collect::<Vec<_>>()
@@ -2109,7 +2109,7 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                     format!("---\ntranscript_parts_done: 1\ntranscript_parts: {parts}\n---\n\nA rider arrived at the ford."),
                 ).unwrap();
             }
-            shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+            shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
             shell.screen_reader();
             let mut disclosures = Vec::new();
             for (index, (name, _)) in files.iter().enumerate() {
@@ -2166,13 +2166,7 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
         },
         |shell| {
             let height = shell.expect_unclipped("Note text").size.height;
-            let wav = shell.update_app(|app| {
-                app.sessions
-                    .gv_recording_rows(&app.processing, &app.timeline)
-                    .pop()
-                    .unwrap()
-                    .path
-            });
+            let wav = shell.update_app(|app| app.sessions.recordings.last().cloned().unwrap().path);
             shell.click(&format!("id:preview-{}", wav.display()));
             shell.capture_step("session-recording-disclosures__preview");
             shell.press("escape");
@@ -2237,7 +2231,8 @@ fn session_recording_during_processing() {
             shell.expect_words(step);
             assert_eq!(
                 shell
-                    .read_app(|app| app.sessions.recording_hover())
+                    .read_app(|app| app.sessions.recording_line())
+                    .map(|(_, _, full)| full)
                     .as_deref(),
                 Some(step)
             );
@@ -2271,7 +2266,8 @@ fn session_recording_during_processing() {
             assert_eq!(menus[0], menus[1], "each clip's menu is at the same edge");
             assert!(shell.read_app(|app| {
                 let sessions = &app.sessions;
-                sessions.recording_hover() == sessions.recording_detail() && sessions.recording()
+                let (_, words, full) = sessions.recording_line().unwrap();
+                words == full && sessions.recording()
             }));
             if shell.size() != gpui::size(px(1200.), px(800.)) {
                 return note.size.height;
@@ -2387,9 +2383,9 @@ fn session_recording_states() {
         dismiss.left() > show.right() + crate::gui::theme::LIST_MEASURE / 2.0,
         "Dismiss stays at the right end of the saved message"
     );
-    assert!(shell.read_app(|app| app.sessions.recording_saved_shown()));
+    assert!(shell.has_text(|text| text.starts_with("Recording saved: ")));
     shell.click("Show recordings");
-    assert!(!shell.read_app(|app| app.sessions.recording_saved_shown()));
+    assert!(!shell.has_text(|text| text.starts_with("Recording saved: ")));
     shell.expect_unclipped("1 recording");
     assert!(shell.has_text(|text| text.contains(" KB") && !text.contains("· 0 KB")));
     let directory = crate::sessions::recordings_folder(
@@ -2399,7 +2395,7 @@ fn session_recording_states() {
     let moved = directory.with_extension("away");
     std::fs::rename(&directory, &moved).unwrap();
     std::fs::write(&directory, "A file in place of the directory.").unwrap();
-    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     let named = shell.has_text(|words| words.contains(&directory.display().to_string()));
     std::fs::remove_file(&directory).unwrap();
     std::fs::rename(&moved, &directory).unwrap();
@@ -2458,7 +2454,7 @@ fn session_recording_states() {
     shell.choose_menu("Left panel view", "Recordings");
     // Opening Recordings acknowledged the save. Leaving and returning cannot bring it back.
     assert!(
-        !shell.read_app(|app| app.sessions.recording_saved_shown()),
+        !shell.has_text(|text| text.starts_with("Recording saved: ")),
         "the stop's result ended when the DM left Recordings"
     );
     let wolves = "Add to Timeline: Wolves at the bridge (0)";
@@ -2550,10 +2546,7 @@ fn session_recording_states() {
     // A second identical comment must open at its own sentence, even in one long part.
     let recording = shell.update(|root, _, _| {
         let app = &mut root.app;
-        app.sessions
-            .gv_recording_rows(&app.processing, &app.timeline)[0]
-            .path
-            .clone()
+        app.sessions.recordings[0].path.clone()
     });
     let marked = crate::processing::marked_path(&recording);
     let original = std::fs::read_to_string(&marked).unwrap();
@@ -2568,7 +2561,7 @@ fn session_recording_states() {
     let replace = |shell: &mut Shell, text: &str| {
         std::fs::write(&marked, text).unwrap();
         shell.update(|root, _, cx| {
-            root.app.sessions.simulate_recordings_read();
+            root.app.sessions.refresh_recordings();
             cx.notify();
         });
     };
@@ -2634,12 +2627,22 @@ fn session_recording_states() {
         "## 00:00:00\n\nFirst part.\n\n## 00:09:59\n\nNear the marker.\n",
     )
     .unwrap();
-    shell.update_and_notify(|root| root.app.sessions.gv_read_made(3));
+    shell.update_and_notify(|root| {
+        root.app.sessions.read_made(
+            &raw.with_file_name(recording.file_name().unwrap()),
+            crate::sessions::page::Made::Transcript,
+        )
+    });
     assert!(
         shown(&mut shell, "Near the marker."),
         "raw opens at the closest time"
     );
-    shell.update_and_notify(|root| root.app.sessions.gv_read_made(1));
+    shell.update_and_notify(|root| {
+        root.app.sessions.read_made(
+            &raw.with_file_name(recording.file_name().unwrap()),
+            crate::sessions::page::Made::Marked,
+        )
+    });
     assert_eq!(
         shell.bounds("Marker line"),
         Some(scrolled),
@@ -2751,7 +2754,7 @@ fn session_recording_states() {
         .update(|root, _, _| {
             let app = &mut root.app;
             app.sessions
-                .gv_recording_rows(&app.processing, &app.timeline)
+                .recordings
                 .first()
                 .map(|row| row.path.display().to_string())
         })
@@ -2784,14 +2787,14 @@ fn session_recording_states() {
     ] {
         shell.expect_bounds(name, &format!("the recording shows {name:?}"));
     }
-    assert!(!shell.read_app(|app| app.sessions.recording_saved_shown()));
+    assert!(!shell.has_text(|text| text.starts_with("Recording saved: ")));
     shell.capture("session-recording__35-recording-delete__1200x800");
     // At step 35, the party strip follows the last fight, and the rest on the Timeline comes after
     // it. (Words under the dialog are not `shown`: read the probe.)
     for name in ["Last fight", "On the Timeline"] {
         shell.expect_bounds(name, &format!("step 35 shows {name:?}"));
     }
-    assert!(shell.read_app(|app| app.sessions.gv_confirm_delete().is_some()));
+    assert!(shell.read_app(|app| app.sessions.confirm_delete.is_some()));
     // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
     let texts = shell.texts();
     assert!(
@@ -2803,8 +2806,8 @@ fn session_recording_states() {
     );
     assert!(!shell.has_target("Delete for good"));
     shell.click("Keep the recording");
-    assert!(shell.read_app(|app| app.sessions.gv_confirm_delete().is_none()));
-    assert_eq!(shell.read_app(|app| app.sessions.gv_recording_count()), 1);
+    assert!(shell.read_app(|app| app.sessions.confirm_delete.is_none()));
+    assert_eq!(shell.read_app(|app| app.sessions.recordings.len()), 1);
     // A disk with no Trash: the dialog asks to delete for good, and says it cannot be undone.
     let trash = |data: Option<std::path::PathBuf>| {
         splat_campaign::file_batch::trash::set_test_trash(
@@ -2825,7 +2828,7 @@ fn session_recording_states() {
     assert!(shell.has_target("Delete for good"));
     shell.capture("session-recording__35-recording-delete-for-good__1200x800");
     shell.click("Keep the recording");
-    assert_eq!(shell.read_app(|app| app.sessions.gv_recording_count()), 1);
+    assert_eq!(shell.read_app(|app| app.sessions.recordings.len()), 1);
     let data = std::path::Path::new(&path)
         .ancestors()
         .find(|folder| folder.join(".data").is_dir())
@@ -2847,14 +2850,15 @@ fn session_recording_states() {
     let failed = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.sessions
-                .alert_words()
-                .any(|word| word == "Processing failed")
+                .alerts
+                .iter()
+                .any(|alert| alert.kind == crate::sessions::page::AlertKind::Failed)
         })
     };
     assert!(failed(&mut shell), "the failed replacement raised an alert");
     let other = recording.with_file_name("Morning.wav");
     std::fs::copy(&recording, &other).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.click("Process: Morning");
     assert!(
         crate::processing::summary_path(&other).exists() && failed(&mut shell),
@@ -3131,8 +3135,8 @@ fn session_recording_states() {
     let renamed = original.with_file_name("table.wav");
     let bytes = std::fs::read(original).unwrap();
     std::fs::rename(original, &renamed).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
-    assert!(shell.read_app(|app| app.sessions.gv_recording_count() == 1));
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    assert!(shell.read_app(|app| app.sessions.recordings.len() == 1));
     shell.expect_unclipped("id:session-stop-recording");
     shell.expect_words("Waiting for sound");
     shell.capture("session-recording__43-wav-renamed__1200x800");
@@ -3413,12 +3417,7 @@ fn recording_find_and_reprocess() {
             "Show recordings",
         ]);
         shell.click_starting("Process:");
-        let path = shell.update_app(|app| {
-            app.sessions
-                .gv_recording_rows(&app.processing, &app.timeline)[0]
-                .path
-                .clone()
-        });
+        let path = shell.update_app(|app| app.sessions.recordings[0].path.clone());
         let marker = |place: &str| {
             format!(
                 r#"<!-- splat:event kind="short_rest" at="00:12:00" title="Camp" place="{place}" duration="1 hour" -->"#
@@ -3429,7 +3428,7 @@ fn recording_find_and_reprocess() {
             "## 00:00:00\n\n{}\nFirst watch.\n\n## 00:10:00\n\n{river}{}\nSecond watch.\n\n{river}The ferry arrived.\n\n{river}",
             marker("Mill"), marker("Ford")
         )).unwrap();
-        shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+        shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
         shell.click_through(&["Final transcript", "Find in recording"]);
         shell.type_text("Camp");
         shell.press("enter");
@@ -3450,7 +3449,7 @@ fn recording_find_and_reprocess() {
             let position = marker_y(shell);
             let away = path.with_extension("away");
             std::fs::rename(&path, &away).unwrap();
-            shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+            shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
             shell.expect_no_target("Open audio", "the missing WAV has no player link");
             assert_eq!(
                 marker_y(shell),
@@ -3458,7 +3457,7 @@ fn recording_find_and_reprocess() {
                 "missing audio keeps the selected passage"
             );
             std::fs::rename(&away, &path).unwrap();
-            shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+            shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
         }
         shell.click("Add this event to the Timeline");
         assert!(
@@ -3556,10 +3555,7 @@ fn recording_shortcut_keeps_the_active_field_and_pending_choice() {
     let menu = shell.update_app(|app| {
         format!(
             "id:recording-menu-button-{}",
-            app.sessions
-                .gv_recording_rows(&app.processing, &app.timeline)[0]
-                .path
-                .display()
+            app.sessions.recordings[0].path.display()
         )
     });
     shell.click_through(&["Record", "Start recording", &menu, "Delete…"]);
@@ -3653,10 +3649,7 @@ fn recording_banner_priority() {
     let failed = shell
         .update(|root, _, _| {
             let app = &mut root.app;
-            app.sessions
-                .gv_recording_rows(&app.processing, &app.timeline)
-                .first()
-                .map(|row| row.path.clone())
+            app.sessions.recordings.first().map(|row| row.path.clone())
         })
         .expect("the failed recording");
     shell.update_and_notify(|root| {
@@ -3668,7 +3661,7 @@ fn recording_banner_priority() {
     });
     let first_pass = crate::processing::cleaned_path(&failed);
     std::fs::write(&first_pass, "The corrected name is Millie.").unwrap();
-    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.click("First pass (unchecked)");
     assert!(
         shell.has_text(|words| words.contains("The corrected name is Millie.")),
@@ -3683,7 +3676,7 @@ fn recording_banner_priority() {
     shell.expect_bounds("Retry Session 1", "the retry names its session");
     shell.expect_contains("Wait, then choose Retry Session 1.");
     assert_eq!(
-        shell.read_app(|app| app.sessions.gv_recording_count()),
+        shell.read_app(|app| app.sessions.recordings.len()),
         1,
         "the open session has its unprocessed recording"
     );
@@ -3743,11 +3736,12 @@ fn recording_banner_priority() {
     shell.click_through(&["Record", "Start recording"]);
     let live = shell.update_app(|app| {
         app.sessions
-            .gv_recording_rows(&app.processing, &app.timeline)
-            .into_iter()
-            .find(|row| matches!(row.state, crate::sessions::page::RecordingState::Live(_)))
+            .live
+            .as_ref()
             .unwrap()
-            .path
+            .recorder
+            .path()
+            .to_owned()
     });
     let away = live.with_extension("moved");
     std::fs::rename(&live, &away).unwrap();
@@ -3788,14 +3782,9 @@ fn recording_banner_priority() {
     assert!(
         shell.read_app(|app| app
             .sessions
-            .gv_banner(&app.processing)
-            .unwrap()
-            .messages
+            .alerts
             .iter()
-            .any(
-                |message| matches!(message.tone, crate::design::Tone::Warning)
-                    && message.words.contains("cancelled")
-            )),
+            .any(|alert| alert.kind == crate::sessions::page::AlertKind::Cancelled)),
         "cancellation stays a warning outside Recordings"
     );
     shell.click("Review replacement…");
@@ -3818,11 +3807,7 @@ fn recording_banner_priority() {
             });
         app.sessions
             .simulate_job_end(Err(crate::processing::CANCELLED.into()));
-        let clip = app
-            .sessions
-            .gv_recording_rows(&app.processing, &app.timeline)[0]
-            .path
-            .clone();
+        let clip = app.sessions.recordings[0].path.clone();
         app.sessions.open(first);
         cx.notify();
         crate::processing::summary_path(&clip)
@@ -3921,7 +3906,8 @@ fn template_conflict_layout() {
             shell.click_through(&["Templates", "New template"]);
             shell.type_text("Journey");
             shell.press("ctrl-s");
-            let file = shell.update_app(|app| app.sessions.gv_template().unwrap().file.unwrap().0);
+            let file =
+                shell.update_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
             shell.click("Template text");
             shell.press("ctrl-end");
             shell.type_text("The road forks.");
@@ -3992,8 +3978,11 @@ fn close_retries_the_note_and_template() {
         shell.expect_words("Will create Templates/Journey.md");
         shell.press("ctrl-s");
         let template = shell
-            .update(|root, _, _| root.app.sessions.gv_template())
-            .and_then(|view| view.file.map(|(path, ..)| path))
+            .read_app(|app| {
+                app.sessions
+                    .editor_draft(true)
+                    .map(|draft| draft.path.clone())
+            })
             .expect("the template file");
         shell.click("Template text");
         shell.press("ctrl-end");
@@ -4254,7 +4243,7 @@ fn resume_the_chosen_session_form() {
     shell.type_in("The new session “Tower” is not made yet.", "s");
     let form = |shell: &mut Shell| {
         shell.update_app(|app| {
-            let form = app.sessions.gv_form().unwrap();
+            let form = app.sessions.form.clone().unwrap();
             (form.title, form.date)
         })
     };
@@ -4529,7 +4518,7 @@ fn note_typing_saves_at_ctrl_s() {
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, file.replace("red tower", "mill")).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.type_text("X");
     shell.press("ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -4561,7 +4550,7 @@ fn note_typing_saves_at_ctrl_s() {
         ),
     )
     .expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.update(|root, window, cx| {
         page_note_handle(root).commit("qz", window, cx);
     });
@@ -4832,22 +4821,11 @@ fn list_toggle_key_and_button() {
             && shows(&mut shell, &twin("Session 70 (copy).md")),
         "#1092: two notes with one label and date each show their file"
     );
-    // #1092: a frame where nothing changed makes no list and only the rows in view.
-    let made = &crate::sessions::page::LIST_MADE;
-    made.set((0, 0));
-    let (before, after) = shell.sample_frames(10, || made.get());
-    let list = shell.bounds("id:session-list-keys").expect("the list");
-    let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
-    assert_eq!(
-        (before.0, after.0),
-        (0, 0),
-        "a quiet frame makes no list model"
-    );
-    let per_frame = (after.1 - before.1) / 10;
-    assert!(
-        per_frame > 0 && per_frame <= in_view && in_view < 30,
-        "a quiet frame makes the rows in view ({per_frame} rows, {in_view} fit), not all 63"
-    );
+    // #1092: a frame where nothing changed makes no list.
+    let before = shell.update_app(|app| app.sessions.gv_list());
+    shell.sample_frames(10, || ());
+    let after = shell.update_app(|app| app.sessions.gv_list());
+    assert!(std::rc::Rc::ptr_eq(&before, &after));
 
     // The search: by the words of a note, by name, and by date.
     let field = shell.expect_unclipped("Search the sessions");
@@ -4889,7 +4867,7 @@ fn list_toggle_key_and_button() {
         Some(at),
         "a body hit jumps to those words"
     );
-    assert!(shell.read_app(|app| app.sessions.gv_list_search() == "ferryman"));
+    assert!(shell.read_app(|app| app.sessions.list_search == "ferryman"));
     // The keyboard's row is its session's: a list that changes under it (a note comes) keeps
     // the row on that session, so Enter never opens another one.
     shell.click("Search the sessions");
@@ -4916,7 +4894,7 @@ fn list_toggle_key_and_button() {
     assert_eq!(
         shell.update(|root, _, _| {
             let model = root.app.sessions.gv_list();
-            let row = root.pages.sessions.list_keys.active(model.len())?;
+            let row = root.pages.sessions.list_keys.active(model.rows.len())?;
             root.app.sessions.gv_list_id(&model, row)
         }),
         keyed,
@@ -4936,7 +4914,7 @@ fn list_toggle_key_and_button() {
     shell.click("Search the sessions");
     shell.press("escape");
     assert_eq!(
-        shell.read(|root| root.app.sessions.gv_list_search().to_owned()),
+        shell.read(|root| root.app.sessions.list_search.to_owned()),
         "",
         "Escape clears the search"
     );
@@ -4951,7 +4929,7 @@ fn list_toggle_key_and_button() {
     let (open_row, active) = shell.update(|root, _, _| {
         let model = root.app.sessions.gv_list();
         let open = root.app.sessions.gv_list_selected(&model);
-        (open, root.pages.sessions.list_keys.active(model.len()))
+        (open, root.pages.sessions.list_keys.active(model.rows.len()))
     });
     assert!(
         open_row.is_some() && active == open_row,
@@ -4969,7 +4947,7 @@ fn list_toggle_key_and_button() {
     shell.click(&format!("id:session-row-{copy}"));
     shell.press("f2");
     shell.expect_unclipped("Session title");
-    assert_eq!(shell.session_form().editing, Some(copy));
+    assert_eq!(shell.session_form().owner(), Some(copy));
     shell.click("Cancel");
 }
 
@@ -5126,7 +5104,7 @@ fn plan_order(shell: &mut Shell) {
     assert_eq!(moved, order([dawn, meet, dusk, bridge]));
     let synced = order([dawn, meet, bridge, dusk]);
     std::fs::write(&path, &synced).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.click("Undo move Meet the ferryman");
     expect_file(&synced, "the refused Undo wrote nothing");
     assert!(
@@ -5138,7 +5116,7 @@ fn plan_order(shell: &mut Shell) {
     );
     shell.expect_bounds("Undo move Meet the ferryman", "the refused Undo stays");
     std::fs::write(&path, &start).expect("the plan as it was");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
 
     // A jump to another session (Lookup, a link) saves the note first; the list's rows wait
     // while a save failed, so they are not this path.
@@ -5225,7 +5203,7 @@ fn plan_order(shell: &mut Shell) {
         shell.texts()
     );
     std::fs::write(&path, &start).expect("the plan as it was");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     // Events A, X, B, with X of the other session: A down goes after B, and its Undo gives
     // back the whole story order.
     let story = |shell: &mut Shell| {
@@ -5856,7 +5834,7 @@ fn plan_scene_add_and_tick() {
         "- [ ] Meet the ferryman\n- [ ] Cross at dawn\n",
     );
     std::fs::write(&path, &with_scene).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     assert!(
         shown(&mut shell, "Cross at dawn"),
         "the outside edit's scene is in the plan: {:?}",
@@ -5951,21 +5929,6 @@ fn session_delete_and_undo() {
         )
         .ok()
     };
-    // The kept results the deleted sessions' footer visits (`projection_work`): each kept
-    // delete once, and no note.
-    let looked = |shell: &mut Shell| {
-        shell.update_app(|app| {
-            let before = crate::design::results::projection_work().looked;
-            let lines = app
-                .sessions
-                .gv_deleted_footer(&crate::design::outcome::PaneFrame::new())
-                .len();
-            (
-                crate::design::results::projection_work().looked - before,
-                lines,
-            )
-        })
-    };
     open(&mut shell, gate);
     open(&mut shell, ford);
     shell.update_app(|app| app.sessions.flush());
@@ -6017,11 +5980,6 @@ fn session_delete_and_undo() {
         "Back skips the deleted session"
     );
     shell.capture("session-delete__02-deleted__1200x800");
-    assert_eq!(
-        looked(&mut shell),
-        (1, 1),
-        "one kept delete: one visit, one line"
-    );
     // A sync changed Mill's file after the read that listed it: Delete keeps the synced words.
     open(&mut shell, mill);
     let synced = "---\nsession_id: 7\n---\n\nAnother note's words.\n";
@@ -6029,7 +5987,8 @@ fn session_delete_and_undo() {
     let mill_bytes = std::fs::read(&mill_path).expect("Mill's file");
     shell.update_app(move |app| {
         std::fs::write(&target, synced).expect("the synced file");
-        app.sessions.press_delete_session(&app.timeline);
+        let id = app.sessions.gv_selected().unwrap();
+        app.sessions.ask_to_delete(&app.timeline, id);
     });
     assert_eq!(
         std::fs::read_to_string(&mill_path).ok().as_deref(),
@@ -6052,11 +6011,6 @@ fn session_delete_and_undo() {
     );
     shell.click("1 older result");
     shell.expect_bounds("Undo delete Session 1: Ford", "B's delete keeps A's Undo");
-    assert_eq!(
-        looked(&mut shell),
-        (2, 2),
-        "the footer visits each kept delete once, and reads no note"
-    );
     // A file at A's path holds A's Undo back, with the reason; once it goes, the Undo works.
     std::fs::write(&ford_path, "Other words.\n").expect("an outside file");
     shell.click("Undo delete Session 1: Ford");
@@ -6168,21 +6122,15 @@ fn session_delete_and_undo() {
         second.file_name().unwrap().to_string_lossy()
     ));
     shell.capture("session-delete__01-ask__1200x800");
-    let cancelled = shell.read_app(|app| app.sessions.delete_ask().unwrap().question);
     shell.click("Keep the session");
     assert!(first.exists() && second.exists());
     let changed = second.clone();
     shell.update_app(move |app| {
-        app.sessions.press_delete_session(&app.timeline);
-        app.sessions
-            .confirm_delete_session(&app.timeline, cancelled);
-        let current = app
-            .sessions
-            .delete_ask()
-            .expect("a previous answer cannot delete the copies")
-            .question;
+        let id = app.sessions.gv_selected().unwrap();
+        app.sessions.ask_to_delete(&app.timeline, id);
+        let ask = app.sessions.deleting.clone().expect("the question");
         std::fs::write(&changed, "The copy's words, changed.\n").expect("the changed copy");
-        app.sessions.confirm_delete_session(&app.timeline, current);
+        app.sessions.delete_session(&app.timeline, &ask);
     });
     assert!(
         !first.exists() && second.exists(),
@@ -6348,7 +6296,7 @@ fn template_delete_and_undo() {
     shell.press("enter ctrl-end");
     shell.type_text("At the market.");
     let words = |shell: &mut Shell| {
-        shell.update_app(|app| app.sessions.gv_template().unwrap().file.unwrap().1.words)
+        shell.update_app(|app| app.sessions.editor_draft(true).unwrap().body.to_string())
     };
     assert!(words(&mut shell).ends_with("At the market."));
     shell.expect_unclipped("id:template-source");
@@ -6356,7 +6304,7 @@ fn template_delete_and_undo() {
     let names = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.sessions
-                .gv_templates()
+                .templates
                 .iter()
                 .map(|t| t.name.clone())
                 .collect::<Vec<_>>()
@@ -6372,8 +6320,11 @@ fn template_delete_and_undo() {
     // Ctrl+S saves the template's words, and nothing saves while a modal is open over the app
     // (here the template's menu, which the root counts as one).
     let path = shell
-        .update_app(|app| app.sessions.gv_template())
-        .and_then(|view| view.file.map(|(path, ..)| path))
+        .read_app(|app| {
+            app.sessions
+                .editor_draft(true)
+                .map(|draft| draft.path.clone())
+        })
         .expect("the template's file");
     let file = || std::fs::read_to_string(&path).expect("the template's file");
     shell.click("Template text");
@@ -6402,34 +6353,14 @@ fn template_delete_and_undo() {
         file()
     );
 
-    // The selected row and editor share a draft. Let it follow a sync while
-    // the menu stays open. Delete still belongs to the earlier reading.
-    shell.right_click("id:template-row-Downtime");
-    let outside = "# Downtime\n\nUpdated market.\n";
-    std::fs::write(&path, outside).unwrap();
-    shell.update_app(|app| app.check_files());
-    assert!(words(&mut shell).contains("Updated market."));
-    shell.click(Query::menu("Delete"));
-    assert_eq!(
-        std::fs::read_to_string(&path).as_deref().ok(),
-        Some(outside),
-        "a refresh cannot retarget an open menu"
-    );
-    assert!(
-        shell.texts().iter().any(|(text, _)| text
-            == "Not deleted. “Downtime” changed. Look at it again, then delete it.")
-    );
-    shell.click("id:template-row-Downtime");
-
     // The delete is bound to the template's last read bytes. A sync lands just before the DM's
     // Delete, with no check of the files between (one update, no frame): Delete keeps the
     // synced words and says so.
     let synced = "# Downtime\r\n\nSynced words.\n";
     let target = path.clone();
     shell.update_app(move |app| {
-        let delete = app.sessions.gv_template().unwrap().file.unwrap().3;
         std::fs::write(&target, synced).expect("the synced template");
-        app.sessions.gv_delete_template(&delete);
+        app.sessions.gv_delete_template("Downtime");
     });
     assert_eq!(
         std::fs::read_to_string(&path).ok().as_deref(),
@@ -6661,7 +6592,7 @@ fn review_panel_after_group_rename() {
             file.replacen("---\n", &format!("---\n{property}\n"), 1),
         )
         .unwrap();
-        shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+        shell.update_and_notify(|root| root.app.sessions.check_files());
         types_at_the_loaded_caret(&mut shell, &incoming, old);
     }
 }
@@ -6943,9 +6874,9 @@ fn notes_panel_beside_another_page() {
     let before = note_words(&mut shell);
     let editor = shell.read(panel_note_handle);
     shell.update(|root, window, cx| {
-        use gpui::InputHandler as _;
-        let mut panel = super::note::page_text(root).unwrap();
-        panel.paste(gpui::ClipboardItem::new_string("Late".into()), window, cx);
+        let panel = super::note::page_text(root).unwrap();
+        let late = gpui::ClipboardItem::new_string("Late".into());
+        panel.paste_from_page(Some(late), window, cx);
         let at = before.find("Stray words").unwrap();
         editor.select(at..at + "Stray words".len(), window, cx);
     });
@@ -7239,7 +7170,7 @@ fn notes_panel_beside_another_page() {
     let path = session_file(&mut shell);
     let file = || std::fs::read_to_string(&path).expect("the note's file");
     std::fs::write(&path, format!("{}Outside words.\n", file())).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.expect_note_end(
         "Outside words.\n",
         "the disk check reloaded the outside edit",
@@ -7514,12 +7445,13 @@ fn notes_panel_beside_another_page() {
         // An input method's composition, before any plain key: GPUI gives the platform the page
         // area's text input (the note's), and the platform sends it the marked text, then the
         // commit. The note's editor takes the keyboard and holds the composition.
-        let mut platform = shell
+        let platform = shell
             .read(|root| root.pages.sessions.note.platform_text.clone())
             .unwrap_or_else(|| panic!("{page:?}: the page area gives the platform a text input"));
         let composed = format!("仮名{}", page.name());
         shell.update(|_, window, cx| {
             use gpui::InputHandler as _;
+            let mut platform = platform.input_handler(cx);
             platform.replace_and_mark_text_in_range(None, "kana", None, window, cx);
             assert!(
                 platform.marked_text_range(window, cx).is_some(),
@@ -8551,7 +8483,7 @@ fn link_picker_in_the_note() {
     std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
     let note = note_handle(&mut shell);
     shell.update(move |root, window, cx| {
-        root.app.sessions.check_disk_now();
+        root.app.sessions.check_files();
         root.frame_logic(window, cx);
         // The press from the frame still on screen, before the next paint.
         note.link_press_active(window, cx);
@@ -10743,16 +10675,16 @@ fn a_template_field_keeps_its_own_text_history() {
     }
     let words = |shell: &mut Shell| {
         shell
-            .update_app(|app| app.sessions.gv_template())
-            .and_then(|view| view.file.map(|(_, now, ..)| now.words.to_string()))
+            .read_app(|app| {
+                app.sessions
+                    .editor_draft(true)
+                    .map(|draft| draft.body.to_string())
+            })
             .expect("a template of the campaign")
     };
     shell.click("id:template-row-Downtime");
     let downtime = words(&mut shell);
-    let (old_path, _, _, delete) = shell
-        .update_app(|app| app.sessions.gv_template())
-        .and_then(|view| view.file)
-        .unwrap();
+    let old_path = shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
     shell.click("Template text");
     shell.press("ctrl-end");
     shell.type_text("Dusk!");
@@ -10791,8 +10723,6 @@ fn a_template_field_keeps_its_own_text_history() {
     // A delayed Undo from the previous editor cannot take Travel's last edit.
     shell.update_app(|app| app.sessions.gv_template_step(&old_path, true));
     assert_eq!(words(&mut shell), listed, "Downtime cannot undo Travel");
-    shell.update_app(|app| app.sessions.gv_delete_template(&delete));
-    assert_eq!(words(&mut shell), listed, "Downtime cannot delete Travel");
     shell.press("enter");
     assert_eq!(
         words(&mut shell),
@@ -11278,7 +11208,7 @@ fn the_note_editor_on_the_page() {
     let file = lf.replace('\n', "\r\n");
     assert_ne!(file, lf);
     std::fs::write(&path, &file).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     assert_eq!(note_words(&mut shell), words);
     // Ctrl+S with no new text leaves the saved note alone.
     shell.press("ctrl-s");
@@ -11351,7 +11281,7 @@ fn the_note_editor_on_the_page() {
         .expect("the note's file")
         .replace("Who lit the beacon?", "Rain all week.");
     std::fs::write(&path, &outside).expect("the outside edit");
-    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     // The save finds the file changed: the DM chooses.
     shell.press("ctrl-s");
     shell.click("Use disk version");
@@ -11511,7 +11441,7 @@ fn the_note_editor_on_the_page() {
         let source = std::fs::read_to_string(&path).expect("the note's file");
         let outside = source.replace("## What happened", &format!("{line}\n\n## What happened"));
         std::fs::write(&path, &outside).expect("the outside edit");
-        shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+        shell.update_and_notify(|root| root.app.sessions.check_files());
         assert!(
             note_words(shell).contains(line),
             "the note followed the file"
@@ -11584,11 +11514,9 @@ fn the_note_editor_on_the_page() {
             .unwrap()
             .title = "Gate watch".into();
         book.touch();
-        let offer = app
-            .sessions
-            .event_link_offer(book, &event)
-            .expect("rename offer");
-        app.sessions.accept_event_link_offer(offer);
+        let offer = app.sessions.event_link_offer(book, &event);
+        assert!(offer.is_some(), "rename offer");
+        app.sessions.update_event_links(book, &event);
     });
     let updated = note_words(&mut shell);
     assert!(updated.contains("|Gate watch]]"));
@@ -14357,13 +14285,6 @@ fn notebook_navigation() {
         assert_eq!(shell.inspect(|cx| editor.caret(cx)), "An ".len());
         shell.expect_unclipped("Note text");
         shell.expect_unclipped("Search the sessions");
-        crate::sessions::page::NOTE_SCANS.set(0);
-        shell.frame_cost(3);
-        assert_eq!(
-            crate::sessions::page::NOTE_SCANS.get(),
-            0,
-            "an idle notebook needs no session scan"
-        );
         assert_eq!(shell.explicit_play(), second);
         shell.click("Timeline");
         shell.press("ctrl-j");

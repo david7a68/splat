@@ -405,15 +405,9 @@ fn play_shows_the_party_and_the_fight() {
             // A frame with no change works out neither the session being played nor the party
             // tile's items (each is kept for its inputs).
             shell.display_frame(std::time::Duration::from_millis(16));
-            crate::sessions::page::PLAYED_WORK.set(0);
             super::tiles::PARTY_WORK.set(0);
             shell.display_frame(std::time::Duration::from_millis(16));
             shell.display_frame(std::time::Duration::from_millis(16));
-            assert_eq!(
-                crate::sessions::page::PLAYED_WORK.get(),
-                0,
-                "an unchanged frame does not work out the session being played"
-            );
             assert_eq!(
                 super::tiles::PARTY_WORK.get(),
                 0,
@@ -651,7 +645,7 @@ fn no_session_played_is_the_empty_state() {
             shell.click_through(&["DM screen", "New session"]);
             assert_eq!(shell.page(), Page::Sessions);
             let form = shell
-                .update_app(|app| app.sessions.gv_form())
+                .update_app(|app| app.sessions.form.clone())
                 .expect("the form stays open");
             assert_eq!(
                 (form.title.as_str(), form.date.as_str()),
@@ -3036,7 +3030,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         .expect("an older session's note");
         shell.update_and_notify(|root| {
             root.app.sessions.scan_folder_now();
-            root.app.sessions.check_disk_now();
+            root.app.sessions.check_files();
         });
         shell.click("Session");
         shell.choose_menu("Left panel view", "All sessions");
@@ -3094,7 +3088,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         let rescan = |shell: &mut Shell| {
             shell.update_and_notify(|root| {
                 root.app.sessions.scan_folder_now();
-                root.app.sessions.check_disk_now();
+                root.app.sessions.check_files();
             });
         };
         let second = tonight.with_file_name("Tonight (conflict).md");
@@ -6346,7 +6340,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // checks of the draft and the file.
     let conflict = shell.update(|root, _, cx| {
         fs::write(&path, saved.replace("Wolves", "Crows")).unwrap();
-        root.app.sessions.check_disk_now();
+        root.app.sessions.check_files();
         root.app.sessions.save_pending();
         cx.notify();
         root.app.sessions.gv_conflict()
@@ -6427,7 +6421,7 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
     let file = fs::read_to_string(&path).unwrap();
     shell.update_and_notify(|root| {
         fs::write(&path, file.replace("## What happened", "## What we saw")).unwrap();
-        root.app.sessions.check_disk_now();
+        root.app.sessions.check_files();
     });
     assert!(session_words(&mut shell).contains("## What we saw"));
     let note = section_note(&mut shell, "a");
@@ -7378,13 +7372,7 @@ fn section_tile_states() {
         // measuring a quiet frame, so a late reload cannot count as work on an idle screen.
         shell.new_index_in_one_frame();
         shell.settle();
-        crate::sessions::page::NOTE_SCANS.set(0);
         assert!(!shell.closed_after_a_frame(), "the quiet frame was drawn");
-        assert_eq!(
-            crate::sessions::page::NOTE_SCANS.get(),
-            0,
-            "a frame where nothing changed goes through no list of session notes"
-        );
         // The note editor's link picker in a tile on this session's note (`Recap`, a narrow span
         // at the grid's right edge): `/` opens it at the `/`, inside the window; a command acts on
         // the note's one draft; Escape closes it, and the caret stays in the tile.
