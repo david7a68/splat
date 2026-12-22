@@ -1328,8 +1328,10 @@ impl SceneDrafts {
         if let Some(id) = session
             && let Some(words) = self.parked.remove(&id)
         {
-            let mut field = design::AddField::default();
-            field.words = words;
+            let field = design::AddField {
+                words,
+                focus: false,
+            };
             self.open = Some((design::memo::Revised::new(id), field));
         }
     }

@@ -1007,11 +1007,11 @@ fn raw_io_error(code: &[Token]) -> Vec<usize> {
                 _ => {}
             }
             let end = code[next].pair.max(next);
-            if let Some(name) = arm.filter(|name| next > name + 2) {
-                if written(&code[name + 3..=end], &code[name].text) {
-                    found.push(name);
-                    arm = None;
-                }
+            if let Some(name) = arm.filter(|name| next > name + 2)
+                && written(&code[name + 3..=end], &code[name].text)
+            {
+                found.push(name);
+                arm = None;
             }
             next = end + 1;
         }

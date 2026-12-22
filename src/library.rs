@@ -694,7 +694,7 @@ impl Library {
             file: self.open_note()?.file(),
             view: self.view.clone(),
             preview: self.opened_by == OpenedBy::Preview,
-            list: self.list_place.clone(),
+            list: self.list_place,
         })
     }
 
@@ -751,7 +751,7 @@ impl Library {
         self.show(at, OpenedBy::Link);
         self.view = place.view.clone();
         self.list_place = None;
-        self.reveal = Some(Reveal::Place(place.list.clone()));
+        self.reveal = Some(Reveal::Place(place.list));
         true
     }
 }
