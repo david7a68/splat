@@ -480,7 +480,7 @@ impl Reader {
             editor: !(self.group_error && self.group_error_unread_file),
             shared_name: index
                 .position(item.entry.id)
-                .is_some_and(|at| index.shared_folder(at).is_some()),
+                .is_some_and(|at| index.shares_name(at)),
         });
         let fault = self.group_fault.as_ref().filter(|fault| fault.id == id);
         let unread = fault
@@ -1034,7 +1034,7 @@ impl Reader {
             .map(|link| {
                 let name = index
                     .world_value_target(link)
-                    .filter(|&at| index.shared_folder(at).is_some())
+                    .filter(|&at| index.shares_name(at))
                     .map_or_else(
                         || link_name(link, "note").to_owned(),
                         |at| index.shown_name(at),
@@ -1283,7 +1283,7 @@ impl Reader {
                         |stamp| {
                             format!(
                                 "{} · {what}",
-                                plain_named_links(&stamp, &index.session_names)
+                                plain_named_links(&stamp, index.session_names())
                             )
                         },
                     )
@@ -1304,13 +1304,13 @@ impl Reader {
                 .filter(|stamp| !matches!(open.source, LogSource::Scene(_)) && **stamp != current)
                 .map(|_| match current.words() {
                     Some(stamp) => {
-                        format!("Use {}", plain_named_links(&stamp, &index.session_names))
+                        format!("Use {}", plain_named_links(&stamp, index.session_names()))
                     }
                     None => "Remove session and day".to_owned(),
                 }),
             stamp: self
                 .line_stamp_of(key)
-                .map(|stamp| format!("{}:", plain_named_links(&stamp, &index.session_names))),
+                .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),
             words: open.field.words.clone(),
             name: format!("Log line for {}", item.entry.name),
             select: open.select,
@@ -1732,7 +1732,7 @@ pub fn place_choices(index: &ContentIndex, id: Uuid) -> Vec<usize> {
 }
 
 pub fn session_names(index: &ContentIndex) -> &HashMap<String, String> {
-    index.session_names
+    index.session_names()
 }
 
 #[cfg(test)]
