@@ -709,9 +709,10 @@ fn recording_entries(
             }
         }
     }
-    let newest_first = paths.iter().rev();
-    let recordings = newest_first.map(|path| Recording::read(path, session));
-    (recordings.collect(), problem)
+    let recordings = paths.iter().map(|path| Recording::read(path, session));
+    let mut recordings: Vec<_> = recordings.collect();
+    recordings.sort_by(|a, b| b.name.cmp(&a.name));
+    (recordings, problem)
 }
 
 fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {

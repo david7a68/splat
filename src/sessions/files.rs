@@ -392,12 +392,15 @@ impl Sessions {
                         back.map_err(|refusal| refusal.words(trashed.path()))
                     });
                     sessions.refresh();
-                    back?;
-                    if let Some(scene) = scene.take() {
+                    if back.is_ok()
+                        && let Some(scene) = scene.take()
+                    {
                         sessions.scene_drafts.undo(scene);
                     }
-                    sessions.select(Some(id));
-                    Ok(())
+                    if sessions.place_of(id).is_some() {
+                        sessions.select(Some(id));
+                    }
+                    back
                 });
             }
         }

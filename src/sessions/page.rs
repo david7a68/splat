@@ -281,6 +281,7 @@ pub struct Sessions {
     saved_at: Option<(Uuid, PathBuf, f64)>,
     pub event_act: Option<design::ResultOrder>,
     pub reading: Option<Reading>,
+    pub(super) other_readings: Vec<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
     pub confirm_again: Option<processing::Replace>,

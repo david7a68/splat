@@ -810,9 +810,15 @@ impl Sessions {
                 self.saved_at = Some((session, path.clone(), crate::frame_clock::now()));
                 let words = format!("Recording saved: {}.", recording_title(&path));
                 self.acts.say(session, words);
-                self.acts.offer("Show recordings", move |sessions: &mut Self| {
-                    sessions.open_recording(session, Some(path.clone()));
-                });
+                if !self.recordings_here(session) {
+                    let saved = self.acts.newest_first().next().map(|act| act.id);
+                    self.acts.offer("Show recordings", move |sessions: &mut Self| {
+                        if let Some(saved) = saved {
+                            sessions.acts.dismiss(saved);
+                        }
+                        sessions.open_recording(session, Some(path.clone()));
+                    });
+                }
             }
             (Some(false), _) => {
                 self.acts.say(session, format!("Nothing was recorded for “{label}”."));
@@ -1130,13 +1136,27 @@ impl Sessions {
     }
 
     pub fn read_made(&mut self, path: &Path, made: Made) {
-        let time = self.reading.as_ref().and_then(|reading| {
-            part_seconds(&reading.parts[reading.part].0).filter(|_| reading.recording == path)
-        });
+        let left = self.reading.take().filter(|left| left.recording == path);
+        let time = left
+            .as_ref()
+            .and_then(|left| part_seconds(&left.parts[left.part].0));
+        match left {
+            Some(left) => {
+                self.other_readings.retain(|other| other.made != left.made);
+                self.other_readings.push(left);
+            }
+            None => self.other_readings.clear(),
+        }
         let file = made.path(path);
         let text = fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file));
         self.open_reading(path, made, text, None);
-        if let (Some(time), Some(reading)) = (time, &mut self.reading) {
+        let Some(reading) = &mut self.reading else {
+            return;
+        };
+        let kept = |other: &Reading| other.made == made && other.full_text == reading.full_text;
+        if let Some(at) = self.other_readings.iter().position(kept) {
+            *reading = self.other_readings.remove(at);
+        } else if let Some(time) = time {
             let parts = reading.parts.iter().enumerate();
             let near = parts
                 .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))

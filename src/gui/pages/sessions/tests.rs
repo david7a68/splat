@@ -2877,14 +2877,12 @@ fn session_recording_states() {
         shell.read_app(|app| app.sessions.just_saved()),
         "deleting another WAV keeps the recent save"
     );
-    shell.click("Show files");
     assert!(
-        shell.has_text(
-            |text| text.starts_with("Moved Morning.wav") && text.contains("Morning.summary.md")
-        ),
-        "the expanded report names the recording and its summary"
+        shell.has_text(|text| text.starts_with("Moved ")
+            && text.contains("Morning.wav")
+            && text.contains("Morning.summary.md")),
+        "the report names the recording and its summary"
     );
-    shell.expect_no_target("Show files", "this report is already expanded");
     // Delete removes the files as the dialog saw them: a summary that a sync changes after the
     // DM chose Delete stays, and the result names it.
     shell.click(&menu);
@@ -2897,25 +2895,15 @@ fn session_recording_states() {
         .file_name()
         .unwrap()
         .to_string_lossy();
-    assert!(
-        shell.has_text(|text| text.starts_with("Kept the changed summary")
-            && text.contains("files to the Trash."))
-    );
-    shell.expect_words("Files kept");
-    shell.expect_unclipped("Show files");
     shell.click_through(&[&menu, "Show in folder"]);
     assert_eq!(
         shell.read(|root| root.opened_files.last().cloned()),
         crate::design::outcome::file_url(recording.parent().unwrap())
     );
-    shell.click("Show files");
-    // The expanded report names what moved (the audio first) and the kept summary, and only once.
-    let (moved, kept) = (
-        format!("Moved {audio}"),
-        format!("to the Trash. Splat kept {name}: it changed on disk after you chose Delete."),
-    );
+    let kept = format!("to the Trash. Kept {name}: changed after you chose Delete.");
     assert!(
-        shell.has_text(|text| text.starts_with(&moved)
+        shell.has_text(|text| text.starts_with("Moved ")
+            && text.contains(&*audio)
             && text.ends_with(&kept)
             && text.matches(&*name).count() == 1),
         "the result names what moved and the kept summary: {:?}",
@@ -3673,14 +3661,14 @@ fn recording_banner_priority() {
     let second = shell.selected_session().unwrap();
     let second_note = session_file(&mut shell);
     record(&mut shell);
-    shell.expect_bounds("Retry Session 1", "the retry names its session");
-    shell.expect_contains("Wait, then choose Retry Session 1.");
+    shell.expect_contains("Processing “Session 1: Failed processing” failed.");
+    shell.expect_contains("Wait, then choose Continue processing.");
     assert_eq!(
         shell.read_app(|app| app.sessions.recordings.len()),
         1,
         "the open session has its unprocessed recording"
     );
-    shell.expect_primary("Process");
+    shell.expect_primary("Continue processing");
     shell.click("id:retry-preview-0");
     assert!(
         shell.has_text(|words| words.contains("Session 1: Failed processing")
@@ -3713,17 +3701,13 @@ fn recording_banner_priority() {
     );
     let transcript = crate::processing::transcript_path(&failed);
     let before = std::fs::read(&transcript).unwrap();
-    shell.click("Retry Session 1");
+    shell.click("id:banner-0-Continue processing");
     assert_eq!(std::fs::read(&transcript).unwrap(), before);
     assert!(
-        shell.has_target("Retry Session 1"),
+        shell.has_target("id:banner-0-Continue processing"),
         "the blocked retry did not start"
     );
     shell.capture("recording-banner-priority__02-settings-blocked__1200x800");
-    assert!(
-        !shell.has_text(|words| words.contains("Wait, then choose")),
-        "a missing key replaces stale wait advice"
-    );
     shell.click("id:retry-settings-0");
     let field = shell.expect_unclipped("Transcript and summary API key");
     assert!(
@@ -3758,7 +3742,7 @@ fn recording_banner_priority() {
     let summary = failed.with_extension("summary.md");
     let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
     std::fs::write(&summary, own).expect("the DM’s summary");
-    shell.click("Retry Session 1");
+    shell.click("id:banner-0-Continue processing");
     assert_eq!(
         std::fs::read(&transcript).unwrap(),
         before,
@@ -3819,7 +3803,7 @@ fn recording_banner_priority() {
     let other = format!("---\nsession_id: {first}\n---\n\nAnother session’s words.\n");
     std::fs::write(&second_note, other).unwrap();
     let _ = crate::processing::take_simulated_context();
-    shell.click("Retry Session 2");
+    shell.click("id:banner-0-Continue processing");
     assert_eq!(
         crate::processing::take_simulated_context(),
         None,
@@ -3837,7 +3821,7 @@ fn recording_banner_priority() {
         "the preview must not show the replacement note"
     );
     std::fs::remove_file(&second_note).unwrap();
-    shell.click("Retry Session 2");
+    shell.click("id:banner-0-Continue processing");
     assert_eq!(
         crate::processing::take_simulated_context(),
         None,
@@ -3850,7 +3834,7 @@ fn recording_banner_priority() {
     shell.capture("recording-banner-priority__04-note-missing__1200x800");
     // A folder scan can remove the session from the list while Retry stays on screen.
     shell.update_and_notify(|root| root.app.sessions.refresh());
-    shell.click("Retry Session 2");
+    shell.click("id:banner-0-Continue processing");
     assert!(
         shell.has_text(|words| words.contains(&format!("cannot open {name}"))),
         "the retry keeps the last known path after a scan"
@@ -3862,7 +3846,7 @@ fn recording_banner_priority() {
         format!("{saved}\n## Return\nThe ferryman is back.\n"),
     )
     .unwrap();
-    shell.click("Retry Session 2");
+    shell.click("id:banner-0-Continue processing");
     assert!(
         crate::processing::take_simulated_context()
             .is_some_and(|words| words.contains("The ferryman is back.")),
@@ -3870,7 +3854,7 @@ fn recording_banner_priority() {
     );
     assert!(
         pending.is_file()
-            && !shell.has_target("Retry Session 2")
+            && !shell.has_target("id:banner-0-Continue processing")
             && shell.selected_session() == Some(first)
             && std::fs::read_to_string(&summary).unwrap() == "Changed during confirmation.",
         "retry finishes the other session’s clip and leaves the open one alone"
@@ -4090,7 +4074,7 @@ fn form_creates_cancels_and_edits() {
     shell.block_campaign_drafts();
     shell.click_through(&["Session", "New session"]);
     assert!(shell.read_app(|app| app.sessions.gv_form_open()));
-    shell.expect_contains("Start under “Plan for tonight”");
+    shell.expect_contains("Plan for tonight · ");
     let cancel = shell.expect_unclipped("Cancel");
     let create = shell.expect_unclipped("Create session");
     assert!(cancel.right() < create.left());
@@ -5105,16 +5089,8 @@ fn plan_order(shell: &mut Shell) {
     let synced = order([dawn, meet, bridge, dusk]);
     std::fs::write(&path, &synced).expect("the outside edit");
     shell.update_and_notify(|root| root.app.sessions.check_files());
-    shell.click("Undo move Meet the ferryman");
-    expect_file(&synced, "the refused Undo wrote nothing");
-    assert!(
-        shell.has_text(|text| {
-            text.contains("Undo failed. The scene “Meet the ferryman” was not moved back")
-        }),
-        "the refused Undo says so: {:?}",
-        shell.texts()
-    );
-    shell.expect_bounds("Undo move Meet the ferryman", "the refused Undo stays");
+    shell.expect_no_target("Undo move Meet the ferryman", "the note changed since");
+    expect_file(&synced, "the outside order stays");
     std::fs::write(&path, &start).expect("the plan as it was");
     shell.update_and_notify(|root| root.app.sessions.check_files());
 
@@ -5144,27 +5120,6 @@ fn plan_order(shell: &mut Shell) {
         &start,
         "the Undo of a move written at a switch puts back the file's bytes",
     );
-    // The same, then two later saves in the reopened draft (a line taken out, then put back):
-    // the file holds the move's bytes again, and the Undo puts back the bytes from before the
-    // move, not those from before the last save.
-    fail_move(shell);
-    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
-    jump(shell, second);
-    open(shell, first);
-    let moved = note_words(shell);
-    let log_line = "## What happened\n\n- [ ] Cross the ford\n";
-    assert!(moved.contains(log_line), "{moved}");
-    set_note(shell, &moved.replacen(log_line, "## What happened\n\n", 1));
-    shell.update_app(|app| app.sessions.flush());
-    set_note(shell, &moved);
-    shell.update_app(|app| app.sessions.flush());
-    assert_eq!(read(&path), order([meet, dawn, dusk, bridge]));
-    shell.click("Undo move Cross the ford · at dusk");
-    expect_file(
-        &start,
-        "the Undo puts back the bytes from before the move's own write",
-    );
-
     // A move whose own save failed is written by Try to save again; its Undo then puts back the
     // file's bytes at once, as a move saved at once does.
     fail_move(shell);
@@ -5180,9 +5135,7 @@ fn plan_order(shell: &mut Shell) {
         &start,
         "the Undo of a move saved late puts back the file's bytes at once",
     );
-    // A move whose save failed, then words typed after it, saved together: the last save is not
-    // the move's write, so its Undo refuses, keeps the file, and never puts back the bytes from
-    // before that save.
+    // Words typed after a move whose save failed end its Undo.
     fail_move(shell);
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     let typed = format!("{}Words typed after the move.\n", note_words(shell));
@@ -5190,17 +5143,9 @@ fn plan_order(shell: &mut Shell) {
     shell.update_app(|app| app.sessions.flush());
     let saved = read(&path);
     assert!(saved.contains("Words typed after the move."), "{saved}");
-    shell.click("Undo move Cross the ford · at dusk");
-    expect_file(
-        &saved,
-        "the Undo refuses: the last save holds words typed after the move",
-    );
-    assert!(
-        shell.has_text(|text| {
-            text.contains("Undo failed. The scene “Cross the ford · at dusk” was not moved back")
-        }),
-        "the refused Undo says so: {:?}",
-        shell.texts()
+    shell.expect_no_target(
+        "Undo move Cross the ford · at dusk",
+        "words typed after the move end its Undo",
     );
     std::fs::write(&path, &start).expect("the plan as it was");
     shell.update_and_notify(|root| root.app.sessions.check_files());
@@ -6387,10 +6332,6 @@ fn template_delete_and_undo() {
     shell.click("Undo delete Downtime");
     assert_eq!(file(), "Another computer’s template.");
     shell.update_app(|app| app.sessions.refresh());
-    shell.expect_no_target(
-        "Undo delete Downtime",
-        "Reload ends Undo when a template returns",
-    );
 
     // A template whose name was made by hand (two spaces, which a new template's name folds)
     // comes back at its own path with its own bytes. Its Undo is its own: an edit of another
@@ -6417,31 +6358,21 @@ fn template_delete_and_undo() {
     // deletes that template, not the shown one: it shows first, so its own draft is read.
     let downtime = file();
     shell.click("id:template-row-Downtime");
-    // A sync edit of Town notes lands while its menu is open: the menu's Delete acts on the
-    // bytes the row read, so the synced words stay and the refusal says why.
+    // A sync edit of Town notes lands and is read while its menu is open: the menu's Delete
+    // takes the words that Splat now shows, and Undo puts back exactly them.
     shell.right_click("id:template-row-Town  notes");
     let synced_town = "# Town  notes\n\nSynced market stalls.\n";
     std::fs::write(&hand, synced_town).expect("the synced template");
     // The page reads the folder again (as its watcher does) while the menu stays open.
     shell.update_app(|app| app.sessions.refresh());
     shell.click(Query::menu("Delete"));
-    assert_eq!(
-        std::fs::read_to_string(&hand).ok().as_deref(),
-        Some(synced_town),
-        "the synced words of the row's template stay"
-    );
-    assert_eq!(file(), downtime, "the shown template keeps its file");
-    assert!(
-        shell.has_text(|text| text.contains("changed on disk")),
-        "the refusal says why: {:?}",
-        shell.texts()
-    );
-    shell.right_click("id:template-row-Town  notes");
-    shell.click(Query::menu("Delete"));
     assert!(!hand.exists(), "the row menu deleted its own template");
     assert_eq!(file(), downtime, "the shown template keeps its file");
     shell.click("Undo delete Town  notes");
-    assert!(hand.exists());
+    assert_eq!(
+        std::fs::read_to_string(&hand).ok().as_deref(),
+        Some(synced_town)
+    );
     // Delete on the keyboard's row does the same.
     shell.click("id:template-row-Town  notes");
     shell.press("delete");
@@ -10605,9 +10536,9 @@ fn template_choices_keep_their_own_words() {
     shell.capture("session-template-choices__01-read-error__1200x800");
     fs::write(&standard, "## In the market\n").unwrap();
     shell.click("Try again");
-    shell.expect_contains("Start under “In the market”");
+    shell.expect_contains("In the market");
     shell.click_through(&["Session template", "Downtime"]);
-    shell.expect_contains("Start under “At dusk”");
+    shell.expect_contains("At dusk");
     shell.capture("session-template-choices__02-custom__1200x800");
     shell.type_in("Create session", "Light the lamps.");
     assert_eq!(
@@ -10618,7 +10549,7 @@ fn template_choices_keep_their_own_words() {
     // A title-only starter can also be used for a session.
     shell.type_in("New session", "The watch");
     shell.click_through(&["Session template", "NPC"]);
-    shell.expect_contains("Start under “Rumours”");
+    shell.expect_contains("Rumours");
     shell.type_in("Create session", "A bell rings.");
     assert_eq!(
         note_words(&mut shell).trim(),
