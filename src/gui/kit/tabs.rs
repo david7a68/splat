@@ -36,39 +36,29 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     super::layer::of(window, cx).tabs.clear();
 }
 
-const SCOPE: &str = "TabScope";
-const SCOPE_ROW: &str = "tabs";
+const SCOPE: &str = "tabs";
 
 pub fn scope<E: InteractiveElement>(element: E, row: impl Into<ElementId>) -> E {
-    element.key_context(context(gpui::KeyContext::default(), row.into()))
+    scope_with(element, "", row)
 }
 
 pub fn scope_with<E: InteractiveElement>(element: E, own: &str, row: impl Into<ElementId>) -> E {
-    let own = gpui::KeyContext::parse(own).unwrap_or_default();
-    element.key_context(context(own, row.into()))
-}
-
-fn context(mut context: gpui::KeyContext, row: ElementId) -> gpui::KeyContext {
-    context.add(SCOPE);
-    context.set(SCOPE_ROW, row.to_string());
-    context
+    let mut context = gpui::KeyContext::parse(own).unwrap_or_default();
+    context.set(SCOPE, row.into().to_string());
+    element.key_context(context)
 }
 
 impl Row {
     fn step(&self, forward: bool, window: &mut Window, cx: &mut App) -> bool {
-        use super::{ListCommand, ListEffect};
-        let from = self
-            .focus
-            .iter()
-            .position(|handle| handle.is_focused(window))
-            .unwrap_or(self.chosen);
-        let command = if forward {
-            ListCommand::Down
-        } else {
-            ListCommand::Up
+        use super::ListCommand;
+        let mut tabs = self.focus.iter();
+        let from = tabs.position(|tab| tab.is_focused(window));
+        let step = match forward {
+            true => ListCommand::Down,
+            false => ListCommand::Up,
         };
-        let Some(ListEffect::Select(to)) = command.navigate(Some(from).into(), self.count, 1, true)
-        else {
+        let from = Some(from.unwrap_or(self.chosen));
+        let Some(to) = step.step(from, self.count, 1, true) else {
             return false;
         };
         if let Some(tab) = self.focus.get(to) {
@@ -86,12 +76,7 @@ impl Row {
 
 pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
     let scopes = window.context_stack();
-    let Some(id) = scopes
-        .iter()
-        .rev()
-        .find(|context| context.contains(SCOPE))
-        .and_then(|context| context.get(SCOPE_ROW))
-    else {
+    let Some(id) = scopes.iter().rev().find_map(|scope| scope.get(SCOPE)) else {
         return false;
     };
     super::layer::get(window, cx)
@@ -121,10 +106,10 @@ impl Segmented {
         options: impl IntoIterator<Item = (impl Into<SharedString>, impl Into<SharedString>)>,
         chosen: usize,
     ) -> Self {
+        let options = options.into_iter();
         Self {
             id: id.into(),
             options: options
-                .into_iter()
                 .map(|(key, words)| (key.into(), words.into()))
                 .collect(),
             chosen,
@@ -176,6 +161,12 @@ pub(crate) fn segment(
     (plain, strong): (Type, Type),
 ) -> gpui::Stateful<gpui::Div> {
     let c = colors();
+    let (ty, ink) = if chosen {
+        (strong, c.text)
+    } else {
+        (plain, c.muted)
+    };
+    // The room of the strong words, so that a choice moves nothing.
     let room = div()
         .ty(strong)
         .text_color(gpui::transparent_black())
@@ -197,24 +188,11 @@ pub(crate) fn segment(
         .role(gpui::Role::Tab)
         .aria_label(words.clone())
         .aria_selected(chosen)
-        .child(
-            div()
-                .ty(if chosen { strong } else { plain })
-                .text_color(if chosen { c.text } else { c.muted })
-                .whitespace_nowrap()
-                .child(words.clone()),
-        )
+        .child(super::text(ty, ink, words.clone()).whitespace_nowrap())
         .child(room)
         .when(chosen, |segment| {
-            segment.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(px(2.0))
-                    .right(px(2.0))
-                    .h(UNDERLINE_WIDTH)
-                    .bg(c.accent),
-            )
+            let line = div().absolute().bottom_0().left(px(2.0)).right(px(2.0));
+            segment.child(line.h(UNDERLINE_WIDTH).bg(c.accent))
         })
 }
 
@@ -248,13 +226,8 @@ impl RenderOnce for Segmented {
                 let chosen = index == self.chosen;
                 let id = id_for(key);
                 let segment = segment(id.clone(), words, chosen, self.faces());
-                let mut segment = super::focus::tab_stop(
-                    segment,
-                    &focus[index],
-                    super::focus::Ring::Border,
-                    window,
-                    cx,
-                );
+                let ring = super::focus::Ring::Border;
+                let mut segment = super::focus::tab_stop(segment, &focus[index], ring, window, cx);
                 if let Some(on_select) = self.on_select.clone().filter(|_| !chosen) {
                     segment = segment.on_click(move |_, window, cx| on_select(&index, window, cx));
                 }

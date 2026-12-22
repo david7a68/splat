@@ -67,7 +67,7 @@ pub(super) fn render(
         "run-roster-drop",
         cx,
     )
-    .child(kit::scroll::scroll_column_with("run-roster", &handle, rows));
+    .child(kit::scroll_column("run-roster", rows).tracked(&handle));
     let main = kit::v_flex()
         .relative()
         .h_full()

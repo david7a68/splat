@@ -91,6 +91,6 @@ impl TileProse {
     }
 
     pub(crate) fn heading(title: &str, first: bool) -> Div {
-        kit::heading(kit::Heading::Section(title), first)
+        kit::heading(Type::Section, title.to_owned(), first)
     }
 }

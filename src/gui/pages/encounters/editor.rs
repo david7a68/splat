@@ -1032,11 +1032,7 @@ fn members(
                 "Notes"
             };
             let section = kit::QuietSection::new(name_id(format!("owned-notes:{id}")), title);
-            column.child(
-                section
-                    .default_open(!words.is_empty())
-                    .child(editor.rows(4)),
-            )
+            column.child(section.open(!words.is_empty()).child(editor.rows(4)))
         }
     }
 }

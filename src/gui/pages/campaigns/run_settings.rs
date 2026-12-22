@@ -130,7 +130,6 @@ pub(crate) fn render(
                 1..=i64::try_from(max).unwrap_or(1),
             )
             .well(well)
-            .grouped()
             .blocked(closed)
             .review(
                 form.rejected(field),

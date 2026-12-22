@@ -24,14 +24,9 @@ fn keys(
         .and_then(|row| sessions.gv_list_id(model, row))
         .map(|id| id.to_string());
     let sessions = &root.app.sessions;
-    let (index, _) = root.pages.sessions.list_index.made(model.made, || {
-        (0..model.rows.len())
-            .map(|row| {
-                sessions
-                    .gv_list_id(model, row)
-                    .map(|id| id.to_string().into())
-            })
-            .collect()
+    let index = root.pages.sessions.list_index.of(model, |model| {
+        let ids = (0..model.rows.len()).map(|row| sessions.gv_list_id(model, row));
+        ids.map(|id| Some(id?.to_string().into())).collect()
     });
     let acted = std::rc::Rc::clone(model);
     kit::Keys::new(
@@ -51,10 +46,12 @@ fn keys(
         },
     )
     .start_at(open)
-    .row_menus(
+    .rows(
         move |_| std::rc::Rc::clone(&index),
-        |id| id.parse::<uuid::Uuid>().ok(),
         |root, id| {
+            let Ok(id) = id.parse::<uuid::Uuid>() else {
+                return Vec::new();
+            };
             let delete = root.app.sessions.delete_label(id);
             let sessions = &root.app.sessions;
             let blocked = sessions

@@ -103,8 +103,8 @@ pub(super) fn pane(
             body = body.child(title(&row.name, &row.detail));
             body = body.child(line.child(more(row, &[], cx)));
             if encounter.is_some() {
-                let heading = kit::Heading::Section("Encounter preparation");
-                body = body.child(kit::heading(heading, true));
+                let heading = "Encounter preparation";
+                body = body.child(kit::heading(theme::Type::Section, heading, true));
             }
             preview = encounter.as_deref();
         }
@@ -153,7 +153,7 @@ pub(super) fn pane(
 
 fn title(name: &str, context: &str) -> Div {
     kit::v_flex()
-        .child(kit::heading(kit::Heading::Name(name), true))
+        .child(kit::heading(theme::Type::Display, name.to_owned(), true))
         .child(kit::text(Type::Body, colors().muted, context.to_owned()))
 }
 

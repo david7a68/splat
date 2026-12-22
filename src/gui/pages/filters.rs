@@ -163,7 +163,7 @@ fn controls(
             });
             adding.into_iter().chain(removing).collect()
         });
-        field = field.search_tool(button);
+        field = field.trailing(button);
     }
     let field = match keys {
         Some(keys) => keys.field(field, cx),
@@ -284,7 +284,7 @@ impl RenderOnce for Completing {
                     filter.op.label(),
                     (Options(filter.op), view),
                     None,
-                    move |_, pick, window, cx| {
+                    move |_, pick, _, window, cx| {
                         if let kit::Pick::Row((_, value)) = pick {
                             edit.replace(parsed.complete(at, &value), window, cx);
                         }

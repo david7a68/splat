@@ -211,7 +211,7 @@ pub(super) fn view(
         stat_search = (page == 0).then(|| {
             let next = search.is_none().then(|| (place.clone(), String::new()));
             kit::IconButton::new("party-stat-search", icons::SEARCH, "Filter stat block")
-                .toggled(search.is_some())
+                .selected(search.is_some())
                 .on_click(kit::clicked(cx, move |root| {
                     let state = &mut root.pages.party;
                     state.focus_search.set(next.is_some());
@@ -306,8 +306,8 @@ fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp:
     let ac = format!("AC {}", val(record, "armor_class"));
     let row = kit::wrapping_row()
         .gap_x(S)
-        .child(kit::hp::readout(hp, max, Type::Small))
-        .children((temp > 0).then(|| kit::hp::temp(temp, Type::Small)))
+        .child(kit::hp::readout(hp, max))
+        .children((temp > 0).then(|| kit::hp::temp(temp)))
         .child(kit::secondary_text(ac))
         .child(kit::secondary_text(format!(
             "PP {pp} · Ins {insight} · DC {dc}"

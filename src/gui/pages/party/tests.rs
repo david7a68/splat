@@ -293,7 +293,7 @@ fn linked_sheet_layout() {
 }
 fn focus_ribbon(shell: &mut Shell) {
     shell.update(|root, window, cx| {
-        let list = root.pages.party.members.focus_handle(cx, true);
+        let list = root.pages.party.members.focus_handle(cx);
         window.focus(&list, cx);
     });
 }

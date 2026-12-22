@@ -256,12 +256,11 @@ pub(crate) fn render(
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
-        let side = (width * 0.27).clamp(connections_range.start, connections_range.end);
+        let size = kit::ListSize::new(kit::edge::CONNECTIONS, width * 0.27, connections_range);
         kit::ListDetail::with_aside(
             "world-reading",
             pane,
-            side,
-            connections_range,
+            size,
             kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
         )
         .into_any_element()
@@ -278,9 +277,9 @@ pub(crate) fn render(
         list,
     );
     let body = if note {
-        columns.detail(pane).into_any_element()
+        columns.detail(pane)
     } else {
-        columns.inset_detail(pane).into_any_element()
+        columns.inset_detail(pane)
     };
     page.child(div().flex_1().min_h_0().child(body))
         .children(dialog)
@@ -366,12 +365,10 @@ fn header(
         actions.push(new_menu("world-new", index.is_none(), false, cx).into());
     }
     if let (Some(fixing), Some(index)) = (fixing, index) {
-        let mut menu = kit::StatusMenu::new(
-            "world-fixing",
-            kit::Status::new(icons::WARN, fixing, c.result.warning),
-        );
-        let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), window, cx);
-        if open {
+        let id = "world-fixing";
+        let status = kit::Status::new(icons::WARN, fixing, c.result.warning);
+        let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
+        if kit::menu::is_open(&id.into(), window, cx) {
             for at in index.note_faults().listed() {
                 let id = index.items[at].entry.id;
                 menu = menu.item(
@@ -399,7 +396,7 @@ fn header(
                     .into(),
             );
         } else {
-            let mut menu = kit::StatusMenu::new(id, status);
+            let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
             if kit::menu::is_open(&id.into(), window, cx) {
                 for (path, _) in index.broken_world.iter() {
                     menu = menu
