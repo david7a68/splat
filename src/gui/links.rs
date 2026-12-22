@@ -848,8 +848,7 @@ pub(crate) fn written_link(
     shown: Option<&str>,
     context: LinkContext,
 ) -> Result<NoteLink, String> {
-    let (note, heading) = index.target_of(at);
-    write_target(index, note, heading.as_deref(), shown, context)
+    write_target(index, at, None, shown, context)
 }
 
 /// A drag or Copy link rechecks the file and heading against the current index.
@@ -860,13 +859,7 @@ pub(crate) fn written_entry_link(
     context: LinkContext,
 ) -> Result<NoteLink, String> {
     let at = index.at_entry_file(file)?;
-    write_target(
-        index,
-        index.entry_of(at),
-        file.heading.as_deref(),
-        shown,
-        context,
-    )
+    write_target(index, at, file.heading.as_deref(), shown, context)
 }
 
 fn write_target(
@@ -1003,7 +996,7 @@ impl kit::LinkSource for CampaignLinks {
             return Err(invalid());
         };
         let index = self.index().ok_or_else(invalid)?;
-        let at = index.entry_of(index.at_file(*id, path).ok_or_else(invalid)?);
+        let at = index.at_file(*id, path).ok_or_else(invalid)?;
         let base = written_link(&index, at, shown, LinkContext::Prose)?;
         let prose = with_section(base.text(), heading, LinkContext::Prose)?;
         let (to, _) = parsed(&prose).ok_or_else(invalid)?;
@@ -1664,7 +1657,7 @@ mod tests {
             let mut book = None;
             for (at, item) in index.items.iter().enumerate() {
                 let campaign = files.contains(&item.entry.path.as_str());
-                if !campaign && book.is_some() || item.is_heading() {
+                if !campaign && book.is_some() {
                     continue;
                 }
                 if !campaign {
@@ -1681,7 +1674,7 @@ mod tests {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at), None),
+                            leads_to(&index, &target, at, None),
                             "{link} reads back to {}",
                             item.entry.path
                         );
@@ -1690,7 +1683,7 @@ mod tests {
                     NoteLink::SplatOnly(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at), None),
+                            leads_to(&index, &target, at, None),
                             "{link} reads back to {} in Splat",
                             item.entry.path
                         );

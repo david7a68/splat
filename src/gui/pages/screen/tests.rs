@@ -5283,9 +5283,8 @@ fn entry_tile_search() {
         let index = app.lookup.index().unwrap();
         let mut rows: Vec<usize> = Vec::new();
         for at in index.search("goblin") {
-            let entry = index.entry_of(at);
-            if !rows.contains(&entry) {
-                rows.push(entry);
+            if !rows.contains(&at) {
+                rows.push(at);
             }
         }
         index.items[rows[1]].entry.name.clone()

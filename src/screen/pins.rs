@@ -57,10 +57,7 @@ pub fn resolve(index: &ContentIndex, reference: &Reference) -> Resolved<Found> {
 
 /// What the entry at `at` in `index` (a result, a link's target) resolves to.
 pub fn resolve_at(index: &ContentIndex, at: usize) -> Resolved<Found> {
-    resolve(
-        index,
-        &Reference::Id(index.items[index.entry_of(at)].entry.id),
-    )
+    resolve(index, &Reference::Id(index.items[at].entry.id))
 }
 
 impl PinRef {

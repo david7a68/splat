@@ -2248,7 +2248,6 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
         .search_best(&query.trim().to_lowercase(), 32)
         .0
         .into_iter()
-        .map(|at| index.entry_of(at))
         .filter(|&at| seen.insert(at) && index.folder_of(at) == crate::lookup::Folder::Campaign)
         .filter_map(|at| {
             let path = &index.items[at].entry.path;

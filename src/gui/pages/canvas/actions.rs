@@ -52,19 +52,20 @@ impl State {
 struct Matches {
     index: std::sync::Arc<ContentIndex>,
     query: Revision,
-    rows: crate::lookup::FileRows,
+    rows: Vec<usize>,
 }
 
 impl kit::RowIds for Matches {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
-        self.rows.path(&self.index, row).map(Into::into)
+        let at = *self.rows.get(row)?;
+        Some(self.index.items[at].entry.path.clone().into())
     }
 
     fn row_of(&self, path: &str) -> Option<usize> {
         let at = self
             .index
             .campaign_file(self.index.campaign.as_ref()?.id, path)?;
-        self.rows.position(&self.index, at)
+        self.rows.iter().position(|&row| row == at)
     }
 }
 
@@ -113,7 +114,7 @@ pub(super) fn render(
             if query != root.pages.canvas.actions.query.revision() {
                 return;
             }
-            let entry = &source.items[pick.rows.at(row)].entry;
+            let entry = &source.items[pick.rows[row]].entry;
             if let Some((campaign, now)) = super::super::world::world(root)
                 && now.campaign == source.campaign
                 && now.generation() == source.generation()
@@ -141,7 +142,7 @@ pub(super) fn render(
         },
     )
     .indexed(move |_| paths.clone());
-    let clear = matches.rows.unique(&index);
+    let clear = index.unique_first(&matches.rows, name.trim());
     if changed {
         // An arriving duplicate invalidates a default, but never overrides
         // a row the DM explicitly chose with the arrows.
@@ -224,7 +225,7 @@ pub(super) fn render(
             let active = rows.active(root);
             range
                 .map(|row| {
-                    let item = &index.items[matches.rows.at(row)];
+                    let item = &index.items[matches.rows[row]];
                     let entry = &item.entry;
                     let placed = matches!(
                         root.pages.canvas.mode,

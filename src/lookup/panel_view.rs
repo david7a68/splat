@@ -924,7 +924,10 @@ impl Lookup {
         file.heading = match self.target.as_ref() {
             Some(Passage::Heading(words)) => Some(words),
             Some(Passage::Section { index, words })
-                if item.outline().headings.get(*index) == Some(words) =>
+                if item
+                    .headings()
+                    .get(*index)
+                    .is_some_and(|(own, _)| own == words) =>
             {
                 Some(words)
             }
@@ -975,7 +978,7 @@ impl Lookup {
             card::Destination::Pending(link) => self.follow_pending(link, LinkVisit::default()),
             card::Destination::Object { id, path, heading } => {
                 let index = self.index.as_ref();
-                let Some(at) = index.and_then(|index| index.place(*id, path)) else {
+                let Some(at) = index.and_then(|index| index.at_file(*id, path)) else {
                     return false;
                 };
                 self.reader.show_heading(heading.clone());
@@ -1305,15 +1308,18 @@ impl Lookup {
                 Showing::Written(at) if self.reading_written == Some(at) => Hit::Written(at),
                 Showing::Entry(at) if self.reading_written.is_none() => {
                     let index = self.index.as_ref()?;
-                    let (note, heading) = index.target_of(at);
                     let Shown::Entry(file) = &row.result else {
                         return None;
                     };
-                    let headings = index.items[at].searchable_headings();
+                    let headings = index.items[at].headings();
                     match row.section {
-                        _ if self.current != Some(note) => return None,
-                        Some(n) if headings.get(n) == file.heading.as_ref() => Hit::Heading(at, n),
-                        None if file.heading == heading => Hit::Entry(at),
+                        _ if self.current != Some(at) => return None,
+                        Some(n)
+                            if headings.get(n).map(|(words, _)| words) == file.heading.as_ref() =>
+                        {
+                            Hit::Heading(at, n)
+                        }
+                        None if file.heading.is_none() => Hit::Entry(at),
                         _ => return None,
                     }
                 }
@@ -1365,12 +1371,11 @@ impl Lookup {
             Hit::Entry(at) => {
                 let excerpt = index.items[at].in_world().then(|| found.excerpt(row));
                 let passage = excerpt.flatten().and_then(|(_, passage)| passage);
-                let (at, heading) = index.target_of(at);
-                (at, heading.map(Passage::Heading).or(passage))
+                (at, passage)
             }
             Hit::Heading(at, n) => {
-                let words = index.items[at].searchable_headings()[n].clone();
-                let target = if index.items[at].unique_heading(&words) {
+                let (words, unique) = index.items[at].headings()[n].clone();
+                let target = if unique {
                     Passage::Heading(words)
                 } else {
                     Passage::Section { index: n, words }
@@ -1514,7 +1519,7 @@ impl Lookup {
             Hit::Entry(at) => {
                 let item = &index.items[at];
                 let shared = index.shared_world_names.get(&at);
-                line = shared.map(|(_, short)| short.clone()).or(line);
+                line = shared.cloned().or(line);
                 let mut detail = index.result_detail(at);
                 if found.ambiguous && item.in_world() && !item.duplicate_identity {
                     detail = format!("{} · {detail}", item.entry.path);
@@ -1530,9 +1535,9 @@ impl Lookup {
             }
             Hit::Heading(at, n) => {
                 let item = &index.items[at];
-                let title = item.searchable_headings().get(n)?.clone();
+                let (title, unique) = item.headings().get(n)?.clone();
                 let path = &item.entry.path;
-                if item.unique_heading(&title) {
+                if unique {
                     let to = index.object_at(at, Some(title.clone()));
                     (title, format!("Heading in {path}"), Some(to))
                 } else {
@@ -1571,10 +1576,8 @@ impl Lookup {
 
     /// The file that a row's acts use: none for a heading that two sections share.
     pub fn result_file(&self, row: usize) -> Option<EntryFile> {
-        let shared = matches!(self.hit(row)?, (found, Hit::Heading(at, n)) if {
-            let item = &found.source.index.items[at];
-            !item.unique_heading(&item.searchable_headings()[n])
-        });
+        let shared = matches!(self.hit(row)?, (found, Hit::Heading(at, n))
+            if !found.source.index.items[at].headings()[n].1);
         self.row_file(row).filter(|_| !shared)
     }
 
@@ -1584,7 +1587,7 @@ impl Lookup {
         match hit {
             Hit::Entry(at) => index.entry_file(at),
             Hit::Heading(at, n) => Some(EntryFile {
-                heading: Some(index.items[at].searchable_headings().get(n)?.clone()),
+                heading: Some(index.items[at].headings().get(n)?.0.clone()),
                 ..index.entry_file(at)?
             }),
             Hit::Written(_) => None,

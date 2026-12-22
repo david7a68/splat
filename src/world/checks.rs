@@ -302,12 +302,18 @@ thread_local! {
 
 /// The checks of every World page. The content index makes them with itself, on its own thread
 /// (`ContentIndex::world_checks`).
-pub fn run(index: &ContentIndex) -> Checks {
+/// With `kept`, only the words of its pages can have changed.
+pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
     let mut checks = Checks::default();
+    let read = |checks: &mut Checks, at: usize| {
+        let same = kept.filter(|(_, pages)| !pages.contains(&at));
+        let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
+        same.unwrap_or_else(|| checks.read(index, at))
+    };
     let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for &at in index.world_pages() {
         let item = &index.items[at];
-        let words = checks.read(index, at);
+        let words = read(&mut checks, at);
         checks.add_words(at, words);
         if !entry(index, item) {
             continue;
@@ -339,7 +345,7 @@ pub fn run(index: &ContentIndex) -> Checks {
     }
     for (at, item) in index.items.iter().enumerate() {
         if item.note_role() == Some(super::Role::Session) {
-            let words = checks.read(index, at);
+            let words = read(&mut checks, at);
             checks.add_words(at, words);
         }
     }

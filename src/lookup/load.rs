@@ -54,9 +54,6 @@ impl Tables {
             if item.in_world() {
                 t.world.push_back(at);
             }
-            if item.is_heading() {
-                continue;
-            }
             let add = |files: &mut Vec<usize>| {
                 if !files
                     .iter()
@@ -127,8 +124,13 @@ impl Item {
         }
     }
 
+    /// Other notes can name it, so its page lists them.
+    pub(super) fn has_mentions(&self) -> bool {
+        self.in_world() || self.note_role() == Some(Role::Session)
+    }
+
     fn indexed_body(&self) -> Option<&Entry> {
-        (self.source == Source::Entry && !self.in_world()).then_some(&self.entry)
+        (!self.is_note() && !self.in_world()).then_some(&self.entry)
     }
 }
 
@@ -162,16 +164,6 @@ fn requirements(entry: &Entry) -> Option<Vec<Reference>> {
         Requirements::Known(references) => Some(references),
         Requirements::Unknown(_) => None,
     }
-}
-
-/// The names of the headings that have items of their own.
-fn heading_items(item: &Item) -> Vec<String> {
-    if !item.is_note() {
-        return Vec::new();
-    }
-    let mut headings = world::headings(&item.entry.body);
-    headings.retain(|heading| !heading.eq_ignore_ascii_case(&item.entry.name));
-    headings
 }
 
 /// No other note can tell the two apart: the same names, place, groups, type and date.
@@ -354,7 +346,7 @@ impl ContentIndex {
             }
             for note in scan.notes {
                 errors.extend(property_fault(&note));
-                items.extend(note_items(note, &scan.images, &session_names));
+                items.push(note_item(note, &scan.images, &session_names));
             }
             images = scan.images;
         }
@@ -383,7 +375,7 @@ impl ContentIndex {
         for item in &items {
             item.spelling(&mut spelling, true);
         }
-        let generation = next_generation();
+        let generation = next_made();
         let owners = catalogue.entries.iter().map(|(id, e)| (*id, e.owner));
         let mut index = Self {
             campaign: campaign.cloned(),
@@ -424,13 +416,7 @@ impl ContentIndex {
     pub(super) fn index_words(&mut self) {
         let items = &self.items;
         self.words = matching::SearchIndex::new(items.len(), |at, add| {
-            let item = &items[at];
-            if item.searched() {
-                add(&item.lower);
-                add(&item.lower_body);
-            } else if item.note_role() == Some(Role::Session) {
-                add(&item.lower);
-            }
+            search_words(&items[at], add);
         });
         #[cfg(not(feature = "test-support"))]
         self.link_words();
@@ -456,24 +442,23 @@ impl ContentIndex {
         self.world_counts = Arc::new(counts);
     }
 
-    /// Everything one note says about another. With `pages`, only those have other mentions
-    /// than in `before`.
-    fn connect(&mut self, before: Option<&Self>, pages: Option<BTreeSet<usize>>) {
+    /// Everything one note says about another. After a move, only the words of `pages` can
+    /// lead to another note than in the index `before`.
+    fn connect(&mut self, before: Option<&Self>, pages: Option<&BTreeSet<usize>>) {
         self.shared_world_names = Arc::new(self.find_shared_world_names());
         self.mention_matcher = Arc::new(MentionMatcher::new(self));
-        match (before, pages) {
-            (Some(before), Some(pages)) => {
-                for at in pages {
-                    let old = before
-                        .items
-                        .get(at)
-                        .map(|old| before.sources_named(at, old));
-                    let ids = old.into_iter().flatten();
-                    let ids = ids.map(|(target, _)| before.items[target].entry.id);
-                    self.swap_mentions(at, ids.collect());
-                }
+        let kept = before.zip(pages);
+        if let Some((before, pages)) = kept {
+            for &at in pages {
+                let old = before.items.get(at);
+                let old = old
+                    .map(|old| before.sources_named(at, old))
+                    .unwrap_or_default();
+                let ids = old.keys().map(|&target| before.items[target].entry.id);
+                self.swap_mentions(at, ids.collect());
             }
-            _ => self.mentions = self.all_mentions(),
+        } else {
+            self.mentions = self.all_mentions();
         }
         self.inside.clear();
         self.members.clear();
@@ -514,7 +499,8 @@ impl ContentIndex {
             self.read_history(self.items[at].entry.id);
         }
         self.find_place_loops(&parents);
-        self.world_checks = Arc::new(world::checks::run(self));
+        let checks = kept.map(|(before, pages)| (&*before.world_checks, pages));
+        self.world_checks = Arc::new(world::checks::run(self, checks));
         let mut stories = world::stories::Stories::default();
         for &at in self.world_pages() {
             stories.changed(self, at);
@@ -623,7 +609,7 @@ impl ContentIndex {
     /// `None` when the change reaches further than the World notes, so all is read again.
     fn follow_in_place(&self, files: &BTreeSet<FileId>) -> Option<Self> {
         let mut next = Self {
-            generation: next_generation(),
+            generation: next_made(),
             spell_cache: Default::default(),
             loot: Default::default(),
             ..self.clone()
@@ -678,7 +664,7 @@ impl ContentIndex {
                 || known.is_some_and(|known| Some(known) != at.or(gone))
                 || (known.is_none() && self.package_owners.contains_key(&item.entry.id))
                 || old.is_some_and(|old| {
-                    old.source != item.source
+                    old.note != item.note
                         || old.entry.key != item.entry.key
                         || (old.entry.id != item.entry.id && !old.is_note())
                         || builtin(old)
@@ -721,7 +707,7 @@ impl ContentIndex {
             ..Tables::of(&next)
         });
         let pages = next.pages_that_name(self, &moved)?;
-        next.connect(Some(self), (pages.len() <= 64).then_some(pages));
+        next.connect(Some(self), Some(&pages));
         Some(next)
     }
 
@@ -788,10 +774,11 @@ impl ContentIndex {
         {
             return None;
         }
-        let linked = old.is_none_or(|old| old.in_world() || session);
+        let linked = old.is_none_or(|old| old.has_mentions());
+        let twice = |files: &Vec<usize>| files.len() > 1 && self.items[files[0]].has_mentions();
         if old.is_some_and(|old| old.duplicate_identity)
-            || (linked
-                && !(self.duplicate_world.is_empty() && self.mention_matcher.shared_ids.is_empty()))
+            || linked
+                && (!self.duplicate_world.is_empty() || self.tables.id_files.values().any(twice))
         {
             return None;
         }
@@ -820,9 +807,7 @@ impl ContentIndex {
         let text = std::fs::read_to_string(&file).ok()?;
         let stamp = before.filter(|before| world::Stamp::of(&file) == Some(*before));
         let (splat_note, problems) = splat::content::file_reading(path, &text);
-        if !problems.is_empty()
-            || old.is_some_and(|old| splat_note != (old.source == Source::Entry))
-        {
+        if !problems.is_empty() || old.is_some_and(|old| splat_note == old.is_note()) {
             return None;
         }
         let mut errors = Vec::new();
@@ -859,11 +844,8 @@ impl ContentIndex {
                 return None;
             }
             errors.extend(property_fault(&note));
-            let mut items = note_items(note, &self.images, &self.session_names);
-            let item = items.pop()?;
-            if heading_items(&item) != old.map_or(Vec::new(), |old| heading_items(old))
-                || old.is_some_and(|old| old.source != item.source)
-            {
+            let item = note_item(note, &self.images, &self.session_names);
+            if old.is_some_and(|old| old.note != item.note) {
                 return None;
             }
             item
@@ -894,11 +876,8 @@ impl ContentIndex {
             self.errors.retain(|error| !error.starts_with(&prefix));
             self.errors.extend(errors);
         }
+        self.words.replace(at, |add| search_words(&item, add));
         if item.in_world() {
-            self.words.replace(at, |add| {
-                add(&item.lower);
-                add(&item.lower_body);
-            });
             let doc = self.tables.world.binary_search(&at);
             let doc = doc.unwrap_or(self.world_facets.len());
             self.world_words.replace(doc, |add| world_words(&item, add));
@@ -930,7 +909,7 @@ impl ContentIndex {
     fn patch(&mut self, at: usize, item: Item, errors: Vec<String>) {
         let event = world::when(&item.entry).is_some();
         let before = self.sources_named(at, &self.items[at]);
-        let mut targets: Vec<usize> = before.into_iter().map(|(target, _)| target).collect();
+        let mut targets: Vec<usize> = before.into_keys().collect();
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
         self.put(at, item, errors);
         let item = self.items[at].clone();
@@ -973,7 +952,7 @@ impl ContentIndex {
     /// Replace what the page at `at` mentions. `ids` are the notes that it mentioned before.
     fn swap_mentions(&mut self, at: usize, mut ids: Vec<Uuid>) -> Vec<usize> {
         let new = self.sources_named(at, &self.items[at]);
-        let outgoing: Vec<usize> = new.iter().map(|(target, _)| *target).collect();
+        let outgoing: Vec<usize> = new.keys().copied().collect();
         ids.extend(outgoing.iter().map(|&at| self.items[at].entry.id));
         for id in ids {
             if let Some(list) = self.mentions.get_mut(&id) {
@@ -992,68 +971,39 @@ impl ContentIndex {
         outgoing
     }
 
-    fn sources_named(&self, at: usize, source: &Item) -> Vec<(usize, Vec<Mention>)> {
-        let matcher = &self.mention_matcher;
-        matcher
-            .of_source(
-                at,
-                source,
-                &self.line_destinations(source),
-                &mut HashMap::new(),
-            )
-            .into_iter()
-            .map(|(target, mentions)| (matcher.targets[target], mentions))
-            .collect()
+    fn sources_named(&self, at: usize, source: &Item) -> BTreeMap<usize, Vec<Mention>> {
+        let file = NoteFile::of(&source.entry);
+        let mut linked = Vec::new();
+        for (number, line) in source.lines.iter().enumerate() {
+            let targets = line.resolved_targets(self, &file);
+            let targets = targets.filter(|&target| self.items[target].has_mentions());
+            linked.extend(targets.map(|target| (number, target)));
+        }
+        self.mention_matcher.of_source(at, source, &linked)
     }
 
     pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {
         let mut found: imbl::HashMap<Uuid, Vec<Mention>> = Default::default();
-        let mut walked = HashMap::new();
-        let matcher = &self.mention_matcher;
         for (at, from) in self.items.iter().enumerate() {
-            let lines = self.line_destinations(from);
-            for (target, mentions) in matcher.of_source(at, from, &lines, &mut walked) {
-                let id = self.items[matcher.targets[target]].entry.id;
+            for (target, mentions) in self.sources_named(at, from) {
+                let id = self.items[target].entry.id;
                 found.entry(id).or_default().extend(mentions);
             }
         }
         found
     }
-
-    fn line_destinations(&self, from: &Item) -> Vec<(usize, usize)> {
-        if from.lines.is_empty() {
-            return Vec::new();
-        }
-        let file = NoteFile::of(&from.entry);
-        from.lines
-            .iter()
-            .enumerate()
-            .flat_map(|(number, line)| {
-                line.resolved_targets(self, &file)
-                    .map(move |at| (number, at))
-            })
-            .collect()
-    }
-
     fn compare_link_targets(&self, next: &mut Self) {
         let mut changed = HashSet::new();
         for (before, after) in [(self, &*next), (&*next, self)] {
-            let names = before.tables.link_names.keys();
-            changed.extend(
-                names
-                    .filter(|name| before.named(name).is_empty() != after.named(name).is_empty())
-                    .cloned(),
-            );
+            let none =
+                |name: &&String| before.named(name).is_empty() != after.named(name).is_empty();
+            changed.extend(before.tables.link_names.keys().filter(none).cloned());
             let keys = before.tables.by_key.keys();
-            changed.extend(
-                keys.filter(|key| !after.tables.by_key.contains_key(*key))
-                    .cloned(),
-            );
+            let gone = |key: &&String| !after.tables.by_key.contains_key(*key);
+            changed.extend(keys.filter(gone).cloned());
             let ids = before.tables.by_id.keys();
-            changed.extend(
-                ids.filter(|id| after.position(**id).is_none())
-                    .map(Uuid::to_string),
-            );
+            let gone = |id: &&Uuid| after.position(**id).is_none();
+            changed.extend(ids.filter(gone).map(Uuid::to_string));
         }
         if changed.is_empty() {
             next.link_generation = self.link_generation;

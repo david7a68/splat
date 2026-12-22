@@ -98,9 +98,8 @@ impl Search {
             let words = self.words.trim().to_lowercase();
             if !words.is_empty() {
                 for at in index.pin_candidates(&words) {
-                    let entry = index.entry_of(at);
-                    if seen.insert(index.items[entry].entry.id) {
-                        rows.push(entry);
+                    if seen.insert(index.items[at].entry.id) {
+                        rows.push(at);
                     }
                     if rows.len() > RESULTS {
                         break;
@@ -253,7 +252,7 @@ pub(super) fn view(
 
 /// A pin and the entry open in Lookup use the same facts and note words.
 pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElement {
-    let item = &index.items[index.entry_of(at)];
+    let item = &index.items[at];
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.result_destination(at))
     {
@@ -736,7 +735,9 @@ fn follow_named(
         let found = match &named {
             Named::Entry(link) => link.place_in(&index),
             Named::Note(to) => match to {
-                crate::lookup::card::Destination::Object { id, path, .. } => index.place(*id, path),
+                crate::lookup::card::Destination::Object { id, path, .. } => {
+                    index.at_file(*id, path)
+                }
                 _ => None,
             },
             Named::Bold(words) => match index.resolve_link(words, None) {
@@ -761,9 +762,7 @@ fn follow_named(
     super::super::lookup_for_link(root, tile, window, cx, |root| match named {
         Named::Entry(link) => {
             if let Some(at) = link.place_in(&index) {
-                root.app
-                    .lookup
-                    .open_id(index.items[index.entry_of(at)].entry.id);
+                root.app.lookup.open_id(index.items[at].entry.id);
             }
         }
         Named::Note(to) => {

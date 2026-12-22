@@ -3377,7 +3377,7 @@ impl FileRename {
         };
         let at = index
             .at_path(from)
-            .filter(|&at| index.items[at].entry.path == from && !index.items[at].is_heading())
+            .filter(|&at| index.items[at].entry.path == from)
             .ok_or_else(|| {
                 batch::Refusal::Changed.explain(Path::new(from), batch::Action::Rename)
             })?;
@@ -4493,7 +4493,7 @@ impl NoteOwner {
     /// The owner of `item`, a note of `campaign`'s own folder. None for what World never
     /// writes (a package's or a built-in entry, a heading).
     pub(crate) fn of(item: &Item, campaign: &Campaign) -> Option<Self> {
-        (item.is_private() && !item.is_heading()).then(|| Self {
+        item.is_private().then(|| Self {
             campaign: campaign.id,
             id: item.entry.id,
             path: item.entry.path.clone(),
@@ -5097,7 +5097,7 @@ impl Reader {
     ) {
         let positions = files
             .iter()
-            .filter_map(|file| index.place(file.id(), file.path()))
+            .filter_map(|file| index.at_file(file.id(), file.path()))
             .collect();
         self.choose_link(index, positions, words, heading);
     }

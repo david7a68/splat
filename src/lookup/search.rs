@@ -1,5 +1,8 @@
-//! One ranked search over the entries, the headings of World notes, session notes and events.
+//! One ranked search over the entries, the headings of notes, session notes and events.
+use super::filters::{Op, Query};
 use super::*;
+use creature_filter::{Facet, Filter};
+use matching::Postings;
 
 const KIND_TAGS: [&str; 5] = [
     " [action]",
@@ -119,7 +122,7 @@ impl Snapshot {
     }
 
     pub fn find(self, query: String) -> Matches {
-        let parsed = filters::Query::parse(&query);
+        let parsed = Query::parse(&query);
         let (index, text) = (&self.index, parsed.text.trim());
         let mut new_name = false;
         let hits = if parsed.filtered() {
@@ -128,13 +131,14 @@ impl Snapshot {
         } else if query.is_empty() {
             Vec::new()
         } else {
-            let entries = index.search_ranks(&query);
+            // One letter is in almost every text. It finds names and the World's own words.
+            let entries = index.ranked(&query, query.chars().nth(1).is_some());
             let notes = self.written.ranks(&Typed::new(&query));
-            let title = notes
-                .first()
-                .is_some_and(|(rank, _)| *rank == Rank::typed(0));
-            new_name = !title && !index.names_exactly(&query);
-            let entries = entries.into_iter().map(|(at, rank)| (rank, Hit::Entry(at)));
+            let title = notes.first().map(|(rank, _)| *rank);
+            new_name = title != Some(Rank::typed(0)) && !index.names_exactly(&query);
+            let entries = entries
+                .into_iter()
+                .map(|(rank, _, at)| (rank, Hit::Entry(at)));
             let notes = notes.into_iter().map(|(rank, at)| (rank, Hit::Written(at)));
             let mut found: Vec<_> = entries.chain(notes).collect();
             found.sort_by_key(|(rank, _)| *rank);
@@ -177,53 +181,18 @@ impl Matches {
     }
 }
 
-/// The World notes that a file picker lists.
-pub struct FileRows {
-    rows: Vec<usize>,
-    name: String,
-}
-
-impl FileRows {
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-    pub fn at(&self, row: usize) -> usize {
-        self.rows[row]
-    }
-    pub fn path(&self, index: &ContentIndex, row: usize) -> Option<String> {
-        let at = *self.rows.get(row)?;
-        Some(index.items[at].entry.path.clone())
-    }
-    pub fn position(&self, _: &ContentIndex, at: usize) -> Option<usize> {
-        self.rows.iter().position(|&row| row == at)
-    }
-    pub fn unique(&self, index: &ContentIndex) -> bool {
-        index.unique_first(&self.rows, &self.name)
-    }
-}
-
 impl ContentIndex {
-    pub fn world_files(&self, words: &str) -> FileRows {
-        let query = filters::Query::parse(words);
+    /// The campaign's World notes that the words find, for a file picker.
+    pub fn world_files(&self, words: &str) -> Vec<usize> {
+        let query = Query::parse(words);
         let name = query.text.trim().to_lowercase();
-        let mut rows: Vec<usize> = if query.filtered() {
-            self.filtered_hits(&query)
-        } else if name.chars().count() == 1 {
-            let mut named = self.names_starting(&name);
-            named.sort_unstable_by(|a, b| self.compare_hits(a, b));
-            named.into_iter().map(|(.., at)| at).collect()
-        } else if name.is_empty() {
-            let mut all: Vec<_> = self.world_pages().iter().copied().collect();
-            self.sort_positions(&mut all);
-            all
+        let mut rows = if !query.filtered() && name.chars().count() == 1 {
+            self.first(self.names_starting(&name), usize::MAX)
         } else {
             self.filtered_hits(&query)
         };
-        rows.retain(|&at| self.items[at].in_world() && self.items[at].is_campaign_file());
-        FileRows { rows, name }
+        rows.retain(|&at| self.items[at].in_world() && self.items[at].private);
+        rows
     }
 
     pub fn compare_items(&self, left: usize, right: usize) -> std::cmp::Ordering {
@@ -237,15 +206,91 @@ impl ContentIndex {
         positions.sort_by(|&a, &b| self.compare_items(a, b));
     }
 
-    fn filtered_hits(&self, query: &filters::Query) -> Vec<usize> {
-        let mut notes = self.filtered_notes(query, &Default::default());
+    pub fn filter_options(&self, op: Op) -> &ChoiceList<usize> {
+        &self.world_lists.filters[op as usize]
+    }
+
+    /// The one choice that a filter's value names.
+    pub fn filter_target(&self, op: Op, value: &str) -> Option<usize> {
+        if op == Op::Type {
+            let name = world::type_label(&world::WorldType::from_words(value));
+            let types = self.world_choices.get(&Facet::WorldType)?;
+            return types.binary_search_by(|(label, _)| label.cmp(&name)).ok();
+        }
+        let lower = value.trim().to_lowercase();
+        let path = lower.strip_suffix(".md");
+        let named = self.tables.link_names.get(path.unwrap_or(&lower))?;
+        let mut found = named.iter().copied().filter(|at| {
+            self.filter_options(op).place(at).is_some()
+                && (path.is_none() || self.items[*at].entry.path.to_lowercase() == lower)
+        });
+        let at = found.next()?;
+        let one = found.next().is_none() && self.files_with_id(self.items[at].entry.id).len() == 1;
+        one.then_some(at)
+    }
+
+    /// The World notes that have the words and pass every filter.
+    pub(super) fn filtered_notes(&self, query: &Query, filter: &Filter) -> Vec<usize> {
+        let mut kind = Filter::default();
+        let mut scopes: Vec<Vec<u32>> = Vec::new();
+        for clause in &query.filters {
+            let target = self.filter_target(clause.op, &clause.value);
+            let Some(at) = target.filter(|_| clause.complete()) else {
+                return Vec::new();
+            };
+            let found: Vec<usize> = match clause.op {
+                Op::Type => {
+                    let label = &self.world_choices[&Facet::WorldType][at].0;
+                    if kind.is_empty() {
+                        kind.toggle(Facet::WorldType, label);
+                    } else if !kind.is_chosen(Facet::WorldType, label) {
+                        return Vec::new();
+                    }
+                    continue;
+                }
+                Op::In => self
+                    .contents(self.items[at].entry.id, true)
+                    .into_iter()
+                    .collect(),
+                Op::Mentions => self.mentions_of(self.items[at].entry.id),
+            };
+            let world = &self.tables.world;
+            let docs = found.iter().filter_map(|at| world.binary_search(at).ok());
+            let mut docs: Vec<u32> = docs.map(|doc| doc as u32).collect();
+            docs.sort_unstable();
+            scopes.push(docs);
+        }
+        let facts = [filter, &kind].map(|filter| self.world_facts.filter_candidates(filter));
+        let scoped = scopes.iter().map(|docs| Some(Postings::one(docs)));
+        let text = query.text.trim().to_lowercase();
+        let docs = Postings::narrowest(facts.into_iter().chain(scoped), |limit| {
+            self.world_words.containing([text.as_str()], limit)
+        });
+        let docs = match docs {
+            Some(docs) => docs.into_owned(),
+            None => (0..self.tables.world.len() as u32).collect(),
+        };
+        let mut found = Vec::new();
+        for doc in docs {
+            let at = self.tables.world[doc as usize];
+            let (item, facets) = (&self.items[at], &self.world_facets[doc as usize]);
+            let mut holds = false;
+            world_words(item, &mut |words| holds |= words.contains(&text));
+            let scoped = scopes.iter().all(|scope| scope.binary_search(&doc).is_ok());
+            if holds && scoped && kind.matches(facets) && filter.matches(facets) {
+                found.push(at);
+            }
+        }
+        found
+    }
+
+    fn filtered_hits(&self, query: &Query) -> Vec<usize> {
+        let mut notes = self.filtered_notes(query, &Filter::default());
         self.sort_positions(&mut notes);
         let words = query.text.trim().to_lowercase();
         if !words.is_empty() {
-            notes.sort_by_cached_key(|&at| {
-                let name = self.items[at].name_match(&words);
-                name.map_or(u8::MAX, |(tier, _)| tier)
-            });
+            let tier = |&at: &usize| self.items[at].name_match(&words).map(|(tier, _)| tier);
+            notes.sort_by_cached_key(|at| tier(at).unwrap_or(u8::MAX));
         }
         notes
     }
@@ -254,17 +299,22 @@ impl ContentIndex {
     fn with_headings(&self, found: &[(Rank, Hit)], query: &str) -> Vec<Hit> {
         let typed = Typed::new(query);
         let exact = found.partition_point(|(rank, _)| *rank == Rank::typed(0));
-        let mut hits: Vec<Hit> = found[..exact].iter().map(|(_, hit)| *hit).collect();
+        let shown = |hit: &Hit| match hit {
+            Hit::Entry(at) => self.items[*at].searched(),
+            _ => true,
+        };
+        let names = found[..exact].iter().map(|(_, hit)| *hit);
+        let mut hits: Vec<Hit> = names.filter(shown).collect();
         for (row, &(_, hit)) in found.iter().enumerate() {
             if let Hit::Entry(at) = hit {
-                for (n, heading) in self.items[at].searchable_headings().iter().enumerate() {
+                for (n, (heading, _)) in self.items[at].headings().iter().enumerate() {
                     let rank = typed.name(&heading.to_lowercase());
                     if rank.is_some_and(|rank| !rank.typo) {
                         hits.push(Hit::Heading(at, n));
                     }
                 }
             }
-            if row >= exact {
+            if row >= exact && shown(&hit) {
                 hits.push(hit);
             }
         }
@@ -272,41 +322,34 @@ impl ContentIndex {
     }
 
     pub(crate) fn names_exactly(&self, query: &str) -> bool {
-        let named = |name: &str, fits: &dyn Fn(&Item) -> bool| {
-            let rows = self.tables.by_lower.get(name).into_iter().flatten();
-            let rows = rows.chain(self.tables.link_names.get(name).into_iter().flatten());
-            rows.into_iter().any(|&at| fits(&self.items[at]))
-        };
-        named(query, &|item| {
-            !item.is_heading()
-                && (item.lower == query || matches!(item.name_match(query), Some((0, _))))
-        }) || KIND_TAGS
-            .iter()
-            .any(|tag| named(&format!("{query}{tag}"), &|item| !item.is_heading()))
+        let named = |at: &usize| matches!(self.items[*at].name_match(query), Some((0, _)));
+        let tagged = |tag| self.tables.by_lower.contains_key(&format!("{query}{tag}"));
+        self.tables.by_lower.contains_key(query)
+            || self
+                .tables
+                .link_names
+                .get(query)
+                .is_some_and(|rows| rows.iter().any(named))
+            || KIND_TAGS.into_iter().any(tagged)
     }
 
     pub fn search(&self, query: &str) -> Vec<usize> {
-        let parsed = filters::Query::parse(query);
+        let parsed = Query::parse(query);
         if parsed.filtered() {
             return self.filtered_hits(&parsed);
         }
-        let found = self.search_ranks(&query.trim().to_lowercase());
-        found.into_iter().map(|(at, _)| at).collect()
+        let query = query.trim().to_lowercase();
+        self.searched(self.ranked(&query, query.chars().nth(1).is_some()))
     }
 
-    pub(super) fn search_ranks(&self, query: &str) -> Vec<(usize, Rank)> {
-        let typed = Typed::new(query);
-        // One letter is in almost every text. It finds names and the World's own words.
-        let bodies = match query.chars().nth(1) {
-            Some(_) => self.bodies.search(&typed),
-            None => HashMap::new(),
-        };
-        self.ranked(&typed, query, bodies)
-    }
-
+    /// The search by names and World words only.
     pub fn pin_candidates(&self, query: &str) -> Vec<usize> {
-        let found = self.ranked(&Typed::new(query), query, HashMap::new());
-        found.into_iter().map(|(at, _)| at).collect()
+        self.searched(self.ranked(query, false))
+    }
+
+    fn searched(&self, found: Vec<(Rank, Origin, usize)>) -> Vec<usize> {
+        let found = found.into_iter().map(|(.., at)| at);
+        found.filter(|&at| self.items[at].searched()).collect()
     }
 
     /// The best few names for a link, and how many notes match.
@@ -326,7 +369,11 @@ impl ContentIndex {
         (self.first(found, best), total)
     }
 
-    fn first<R: Ord>(&self, mut found: Vec<(R, Origin, usize)>, best: usize) -> Vec<usize> {
+    pub(super) fn first<R: Ord>(
+        &self,
+        mut found: Vec<(R, Origin, usize)>,
+        best: usize,
+    ) -> Vec<usize> {
         if found.len() > best {
             found.select_nth_unstable_by(best, |a, b| self.compare_hits(a, b));
             found.truncate(best);
@@ -339,35 +386,34 @@ impl ContentIndex {
     fn names_starting(&self, prefix: &str) -> Vec<(bool, Origin, usize)> {
         let starts = &self.tables.starts;
         let from = starts.partition_point(|(name, _)| name.as_str() < prefix);
-        let rows = starts[from..].iter();
-        let mut found: Vec<_> = rows
+        let mut found = BTreeMap::new();
+        for (name, at) in starts[from..]
+            .iter()
             .take_while(|(name, _)| name.starts_with(prefix))
-            .map(|(name, at)| (*at, name != prefix))
-            .collect();
-        found.sort_unstable();
-        found.dedup_by_key(|(at, _)| *at);
+        {
+            let partial = found.entry(*at).or_insert(true);
+            *partial &= name != prefix;
+        }
+        let found = found.into_iter();
         found
-            .into_iter()
             .map(|(at, partial)| (partial, self.items[at].origin(), at))
             .collect()
     }
 
-    fn ranked(
-        &self,
-        typed: &Typed,
-        query: &str,
-        mut bodies: HashMap<usize, Rank>,
-    ) -> Vec<(usize, Rank)> {
-        let mut found = self.rank(typed, query, Item::searched);
-        for (rank, _, at) in &mut found {
-            if let Some(body) = bodies.remove(at) {
-                *rank = (*rank).min(body);
+    /// Every item with the words in its name, its World words or, when `deep`, its body.
+    fn ranked(&self, query: &str, deep: bool) -> Vec<(Rank, Origin, usize)> {
+        let typed = Typed::new(query);
+        let mut found = self.rank(&typed, query, |_| true);
+        if deep {
+            let mut bodies = self.bodies.search(&typed);
+            for (rank, _, at) in &mut found {
+                *rank = bodies.remove(at).map_or(*rank, |body| body.min(*rank));
             }
+            let bodies = bodies.into_iter();
+            found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin(), at)));
         }
-        let bodies = bodies.into_iter();
-        found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin(), at)));
         found.sort_unstable_by(|a, b| self.compare_hits(a, b));
-        found.into_iter().map(|(rank, _, at)| (at, rank)).collect()
+        found
     }
 
     fn compare_hits<R: Ord>(
@@ -379,7 +425,7 @@ impl ContentIndex {
         order.then_with(|| self.compare_items(*at, *pos))
     }
 
-    fn rank(
+    pub(super) fn rank(
         &self,
         typed: &Typed,
         query: &str,
@@ -391,23 +437,18 @@ impl ContentIndex {
             candidates.sort_unstable();
             candidates.dedup();
         }
-        candidates
-            .into_iter()
-            .filter_map(|at| {
-                let item = &self.items[at];
-                if !wanted(item) {
-                    return None;
-                }
-                let name = item.name_rank(typed);
-                let section = || item.section.label().to_lowercase() == query;
-                let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-                let rank = if item.searched() || item.lower_body.contains(query) {
-                    typed.with_text(name, &item.lower_body, 7)?
-                } else {
-                    name?
-                };
-                Some((rank, item.origin(), at))
-            })
-            .collect()
+        let found = candidates.into_iter().filter(|&at| wanted(&self.items[at]));
+        let found = found.filter_map(|at| {
+            let item = &self.items[at];
+            let name = item.name_rank(typed);
+            let section = || item.section.label().to_lowercase() == query;
+            let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
+            Some((
+                typed.with_text(name, &item.lower_body, 7)?,
+                item.origin(),
+                at,
+            ))
+        });
+        found.collect()
     }
 }

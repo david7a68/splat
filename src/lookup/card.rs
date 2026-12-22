@@ -166,28 +166,16 @@ impl ContentIndex {
         }
     }
 
-    pub fn place(&self, id: Uuid, path: &str) -> Option<usize> {
-        let at = self.position(id)?;
-        if self.items[at].entry.path == path {
-            return Some(at);
-        }
-        self.files_with_id(id)
-            .iter()
-            .copied()
-            .find(|&at| self.items[at].entry.path == path)
-    }
-
     pub fn destination_of(&self, id: Uuid) -> Option<Destination> {
         Some(self.object_at(self.position(id)?, None))
     }
 
     pub fn result_destination(&self, position: usize) -> Destination {
-        let (at, heading) = self.target_of(position);
-        self.object_at(at, heading)
+        self.object_at(position, None)
     }
 
     pub fn entry_link(&self, id: Uuid, path: &str) -> Destination {
-        match self.place(id, path) {
+        match self.at_file(id, path) {
             Some(at) => self.object_at(at, None),
             _ => Destination::Nothing {
                 words: path.to_owned(),
@@ -198,7 +186,7 @@ impl ContentIndex {
     pub fn card(&self, to: &Destination) -> Option<Card> {
         match to {
             Destination::Object { id, path, .. } => {
-                let at = self.place(*id, path)?;
+                let at = self.at_file(*id, path)?;
                 Some(Card::Object(self.facts_of(&self.items[at])))
             }
             Destination::Several { .. } => Some(Card::Many),

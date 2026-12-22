@@ -5,6 +5,7 @@ use super::ContentIndex;
 use splat_content::matching::choices::{ChoiceRow, Found};
 use std::ops::Range;
 
+/// The numbers are the places in [`super::WorldLists`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     In,
