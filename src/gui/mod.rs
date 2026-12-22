@@ -208,7 +208,7 @@ impl SplatRoot {
         };
         kit::edge::restore_column_widths(saved.column_widths, cx);
         window.focus(&root.focus, cx);
-        root.pages.settings.focus_name = root.app.campaigns.all().is_empty()
+        root.app.campaigns.focus_name = root.app.campaigns.all().is_empty()
             && (root.app.page.needs_campaign() || root.app.page == Page::Settings);
         pages::init(&mut root, window, cx);
         let this = cx.entity().downgrade();
@@ -363,7 +363,7 @@ impl SplatRoot {
             .filter(|drafts| drafts.is_pending(splat_content::recovery::key::PACKAGE_CHOICES));
         let pending = pending.and_then(|drafts| drafts.campaign());
         let draft = app.campaign_content.selection_draft().or(pending);
-        app.campaigns.set_selection_draft(draft);
+        app.campaigns.selection_draft = draft;
         let activated = ctx.get(requests::WINDOW_ACTIVATED).is_some();
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
@@ -797,7 +797,7 @@ impl SplatRoot {
 
     pub(crate) fn open_account(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.app.settings_tab = SettingsTab::Account;
-        pages::settings::open_connect(self);
+        self.app.settings.focus_sign_in();
         self.show_page(Page::Settings, cx);
     }
 

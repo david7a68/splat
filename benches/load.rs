@@ -177,9 +177,8 @@ fn campaign(path: &Path) {
         }
         "packages" => {
             time("packages", || {
-                campaign_content::load_snapshot(campaign, modules)
+                campaign_content::load_snapshot(campaign, modules, &[])
             })
-            .1
             .unwrap();
         }
         "app" => time("app", || {
@@ -189,9 +188,8 @@ fn campaign(path: &Path) {
                 });
                 scope.spawn(|| {
                     time("  packages", || {
-                        campaign_content::load_snapshot(campaign, modules)
+                        campaign_content::load_snapshot(campaign, modules, &[])
                     })
-                    .1
                     .unwrap();
                 });
                 scope.spawn(|| {

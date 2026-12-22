@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 pub use splat::content::patch_fields;
-use splat::content::{self, Entry, Reference, uses::UseTarget};
+use splat::content::{self, Entry, Reference};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
@@ -268,12 +268,7 @@ impl PackageCopy {
         Ok(copy)
     }
 
-    pub(crate) fn write_campaign(
-        campaigns: &Campaigns,
-        root: &Path,
-        name: &str,
-    ) -> Result<Self, String> {
-        campaigns.check_copy_folder(root)?;
+    pub(crate) fn write_campaign(root: &Path, name: &str) -> Result<Self, String> {
         Self::write_owner(root, name, "campaign")
     }
 
@@ -368,14 +363,6 @@ impl PackageCopy {
         }
     }
 
-    pub fn on_disk(&self) -> bool {
-        self.edits.on_disk()
-    }
-
-    pub fn superseded(&self) -> bool {
-        self.edits.act().superseded()
-    }
-
     pub fn undo_with(&self, mut extra: Vec<FileEdit>) -> Result<ContentEdits, String> {
         extra.extend(self.edits.inverse_files()?);
         ContentEdits::write(extra)
@@ -467,14 +454,6 @@ pub struct ManifestWrite {
 }
 
 impl ManifestWrite {
-    pub fn act(&self) -> &FileAct<Option<String>, String> {
-        self.write.act()
-    }
-
-    pub fn on_disk(&self) -> bool {
-        self.act().changed_file().is_none()
-    }
-
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
         Self::save(&campaign.path, path, None, text)
     }
@@ -778,111 +757,6 @@ impl PackageSelection {
             .filter(|name| !name.is_empty())
             .unwrap_or("A package that is no longer on this computer")
     }
-
-    pub fn targets(&self, catalogue: &Catalogue) -> Option<Arc<[UseTarget]>> {
-        let module = catalogue
-            .modules
-            .iter()
-            .find(|module| Some(module.id) == self.package.id)?;
-        let entries: Vec<&Entry> = match &self.selection {
-            Selection::Selected { entries } => entries
-                .iter()
-                .filter_map(|entry| catalogue.resolve(&entry.reference().ok()?).ok())
-                .filter_map(|id| Some(&catalogue.entries.get(&id)?.entry))
-                .collect(),
-            Selection::All => module
-                .entries
-                .iter()
-                .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
-                .collect(),
-        };
-        let mut targets: Vec<UseTarget> = Vec::new();
-        for entry in entries {
-            let copies = catalogue.copies.get(&entry.id).into_iter().flatten();
-            let copies: Vec<&Entry> = copies
-                .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
-                .collect();
-            targets.extend(UseTarget::of_entry(entry).into_iter().filter(|target| {
-                let UseTarget::Name(name) = target else {
-                    return true;
-                };
-                let named = |copy: &&&Entry| content::links::names_of(copy).contains(name);
-                let copied = copies.iter().filter(named).map(|copy| copy.id);
-                let found: Vec<Uuid> = std::iter::once(entry.id).chain(copied).collect();
-                let origin = |id: Uuid| (id != entry.id).then_some(entry.id);
-                let own = |id: Uuid| catalogue.entries.get(&id).is_some_and(|item| item.private);
-                content::links::campaign_copies_first(found, origin, own).contains(&entry.id)
-            }));
-        }
-        targets.sort_unstable();
-        targets.dedup();
-        Some(targets.into())
-    }
-
-    /// The campaign's notes that use the package. `known`: its targets from when it was here.
-    pub fn campaign_users(
-        &self,
-        catalogue: &Catalogue,
-        files: Option<&content::Folder>,
-        known: Option<&[UseTarget]>,
-    ) -> PackageUsers {
-        let Some(files) = files else {
-            return PackageUsers {
-                partial: true,
-                ..Default::default()
-            };
-        };
-        let found = self.targets(catalogue);
-        let known = found.as_deref().or(known);
-        let listed = || match &self.selection {
-            Selection::Selected { entries } => {
-                let references = entries.iter().filter_map(|entry| entry.reference().ok());
-                references
-                    .map(|entry| UseTarget::of_reference(&entry))
-                    .collect()
-            }
-            Selection::All => Vec::new(),
-        };
-        let mut targets: Vec<UseTarget> = known.map_or_else(listed, <[UseTarget]>::to_vec);
-        targets.sort_unstable();
-        let named = |path: &str| match files.note(path) {
-            Some(entry) if targets.binary_search(&UseTarget::Id(entry.id)).is_ok() => None,
-            Some(entry) if entry.kind == "campaign" => Some((None, path.to_owned())),
-            Some(entry) => Some((Some(entry.id), entry.name.clone())),
-            None => {
-                let stem = path.trim_end_matches(".md");
-                Some((None, stem.rsplit('/').next().unwrap_or(stem).to_owned()))
-            }
-        };
-        let paths: BTreeSet<&str> = targets.iter().flat_map(|t| files.users(t)).collect();
-        let paths = paths.into_iter();
-        let listed: Vec<_> = paths
-            .filter_map(|path| Some((named(path)?, path)))
-            .collect();
-        let mut names = HashMap::<&str, usize>::new();
-        for ((_, name), _) in &listed {
-            *names.entry(name).or_default() += 1;
-        }
-        let notes = listed
-            .iter()
-            .map(|((id, name), path)| match names[name.as_str()] {
-                1 => (*id, name.clone()),
-                _ => (*id, format!("{name} · {path}")),
-            });
-        let mut notes: Vec<_> = notes.collect();
-        notes.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        let unknown = files.users(&UseTarget::Anything);
-        let mut unknown: Vec<String> = unknown
-            .filter(|path| named(path).is_some())
-            .map(str::to_owned)
-            .collect();
-        unknown.sort();
-        PackageUsers {
-            notes,
-            partial: known.is_none(),
-            unknown,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -936,19 +810,6 @@ pub struct Catalogue {
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
     copies: BTreeMap<Uuid, Vec<Uuid>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PackageUsers {
-    pub notes: Vec<(Option<Uuid>, String)>,
-    pub partial: bool,
-    pub unknown: Vec<String>,
-}
-
-impl PackageUsers {
-    pub fn none(&self) -> bool {
-        self.notes.is_empty() && !self.partial && self.unknown.is_empty()
-    }
 }
 
 #[derive(Clone)]
@@ -4228,150 +4089,9 @@ mod tests {
             serde_yaml_ng::from_str::<PackageSelection>(&text).unwrap(),
             selection
         );
-    }
-
-    #[test]
-    fn missing_package_counts_campaign_entries_once_not_individual_references() {
-        let names = |users: &PackageUsers| -> Vec<String> {
-            users.notes.iter().map(|(_, name)| name.clone()).collect()
-        };
-        let temp = tempfile::tempdir().unwrap();
-        let campaign = temp.path();
-        let write = |path: &str, text: &str| fs::write(campaign.join(path), text).unwrap();
-        let package = Uuid::new_v4();
-        let needed = Uuid::new_v4();
-        let selection = PackageSelection {
-            name: Some("Ashen Marches".into()),
-            package: EntryRef::id(package),
-            selection: Selection::Selected {
-                entries: vec![EntryRef::id(needed)],
-            },
-        };
-        for number in 0..3 {
-            let text = note_text(&format!("Entry {number}"), "rule", None);
-            let text = patch_fields(
-                &text,
-                &[(
-                    "splat_requires",
-                    Some(
-                        serde_yaml_ng::to_value(vec![EntryRef::id(needed), EntryRef::id(needed)])
-                            .unwrap(),
-                    ),
-                )],
-            )
-            .unwrap();
-            write(&format!("Entry {number}.md"), &text);
-        }
-        let files = content::read_folder(campaign).unwrap();
-        let catalogue = Catalogue::default();
-        let users = selection.campaign_users(&catalogue, Some(&files), None);
-        assert_eq!((users.notes.len(), users.partial), (3, true));
-        assert!(
-            catalogue
-                .closure(&[selection], Uuid::nil())
-                .errors
-                .iter()
-                .all(|error| !error.contains(&package.to_string()))
-        );
-        for number in 0..3 {
-            fs::remove_file(campaign.join(format!("Entry {number}.md"))).unwrap();
-        }
-
-        let mut linked = Catalogue::default();
-        let wolf_text = patch_fields(
-            &note_text("Cinder Wolf", "creature", None),
-            &[("splat_key", Some("ashen:creatures/cinder_wolf".into()))],
-        )
-        .unwrap();
-        let wolf = Entry::parse("creatures/Cinder Wolf.md", &wolf_text).unwrap();
-        let wolf_id = wolf.id;
-        linked.insert(wolf, package, false).unwrap();
-        linked.modules.push(ModuleIndex {
-            id: package,
-            name: "Ashen Marches".into(),
-            entries: vec![wolf_id],
-            private: false,
-        });
-        for (name, body) in [
-            ("Ambush", "Two [[Cinder Wolf]] wait.".to_owned()),
-            ("Den", "![[cinder wolf#Stat block]]".to_owned()),
-            ("Path", "See [[creatures/Cinder Wolf|the wolf]].".to_owned()),
-            (
-                "Pass",
-                "[[ashen:creatures/cinder_wolf|Cinder Wolf]] guards it.".to_owned(),
-            ),
-            ("Ridge", format!("[[{wolf_id}|Cinder Wolf]] howls.")),
-            ("Shrine", "A nest of [[Cinder Wolves]].".to_owned()),
-            ("Vault", "%% [[Cinder Wolf]] %%".to_owned()),
-            (
-                "Places/Keep",
-                "[The wolf](../creatures/Cinder%20Wolf.md#Bite) waits.".to_owned(),
-            ),
-            (
-                "Gate",
-                "[Wolf](<creatures/Cinder Wolf.md>) at the gate.".to_owned(),
-            ),
-            (
-                "Map",
-                "[Site](https://example.com/Cinder%20Wolf.md) ![Map](Cinder%20Wolf.png) [Out](../Cinder%20Wolf.md)"
-                    .to_owned(),
-            ),
-        ] {
-            fs::create_dir_all(campaign.join(name).parent().unwrap()).unwrap();
-            let path = format!("{name}.md");
-            let name = name.rsplit('/').next().unwrap();
-            write(
-                &path,
-                &format!("{}\n{body}\n", note_text(name, "world", None)),
-            );
-        }
-        write(
-            "Session 3.md",
-            "# Session 3\n\nThe party met a [[Cinder Wolf]].\n",
-        );
-        let files = content::read_folder(campaign).unwrap();
-        let whole = PackageSelection::all(Some("Ashen Marches".into()), package);
-        let users = whole.campaign_users(&linked, Some(&files), None);
-        assert_eq!(
-            (names(&users), users.partial),
-            (
-                [
-                    "Ambush",
-                    "Den",
-                    "Gate",
-                    "Keep",
-                    "Pass",
-                    "Path",
-                    "Ridge",
-                    "Session 3"
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-                false
-            ),
-            "every link a reader follows counts; a hidden link and another name do not"
-        );
-        let requiring = |name: &str, value: &str| {
-            let text = note_text(name, "world", None).replacen(
-                "---\n",
-                &format!("---\nsplat_requires: {value}\n"),
-                1,
-            );
-            write(&format!("{name}.md"), &text);
-        };
-        requiring("Ledger", "[12]");
-        requiring("Toll", "ashen:creatures/cinder_wolf");
-        let files = content::read_folder(campaign).unwrap();
-        let users = whole.campaign_users(&linked, Some(&files), None);
-        assert!(names(&users).contains(&"Toll".to_owned()), "{users:?}");
-        assert_eq!(users.unknown, ["Ledger.md"], "{users:?}");
-        let known = whole.targets(&linked).unwrap();
-        let gone = Catalogue::default();
-        assert_eq!(
-            whole.campaign_users(&gone, Some(&files), Some(&known)),
-            users
-        );
-        let unknown = whole.campaign_users(&gone, Some(&files), None);
-        assert!(unknown.partial && !unknown.none(), "{unknown:?}");
+        let errors = Catalogue::default()
+            .closure(&[selection], Uuid::nil())
+            .errors;
+        assert!(errors.iter().all(|error| !error.contains(&id.to_string())));
     }
 }

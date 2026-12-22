@@ -1,9 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::PathBuf,
-};
+use std::{collections::HashSet, fs, path::PathBuf};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -109,10 +105,6 @@ fn resolve_folder(path: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 impl UserData {
-    pub(crate) fn by_id(&self) -> HashMap<Uuid, &Campaign> {
-        self.campaigns.iter().map(|c| (c.id, c)).collect()
-    }
-
     /// Name and link changes belong to the manifest alone. A save of either
     /// leaves even the hand formatting of the local settings file alone.
     pub(crate) fn same_settings(&self, other: &Self) -> bool {
@@ -274,31 +266,6 @@ impl Store {
         Ok(())
     }
 
-    /// The settings file's bytes as Splat last read or wrote them (`None`: there was no file).
-    pub(crate) fn baseline(&self) -> Option<&[u8]> {
-        self.baseline.as_deref()
-    }
-
-    /// Undo of Splat's own last write: while the file still holds `written`, the bytes that
-    /// write made, it gets `before` back byte for byte (hand formatting stays). Other bytes in
-    /// the file are an outside change: they stay, and the Undo refuses with that reason.
-    pub(crate) fn put_back(&mut self, written: &[u8], before: &[u8]) -> Result<(), String> {
-        if !self.loaded || self.baseline.as_deref() != Some(written) {
-            return Err("Settings changed since then. Reload them first.".into());
-        }
-        if self.read()?.as_deref() != Some(written) {
-            return Err("Settings changed outside this window. Reload them before saving.".into());
-        }
-        let change = crate::file_batch::Change {
-            path: self.path.clone(),
-            before: Some(written.to_vec()),
-            after: Some(before.to_vec()),
-        };
-        crate::file_batch::apply(&[change])?;
-        self.baseline = Some(before.to_vec());
-        Ok(())
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self, data: &UserData) -> Result<(), String> {
         self.save_with(data, Vec::new())
@@ -391,7 +358,8 @@ mod tests {
             path: temp.path().join("module"),
         });
         store.save(&data).unwrap();
-        let saved: serde_json::Value = serde_json::from_slice(store.baseline().unwrap()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(store.baseline.as_ref().unwrap()).unwrap();
         assert_eq!(
             saved["campaigns"][0],
             serde_json::json!({"id": campaign.id, "path": campaign.path})

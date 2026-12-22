@@ -73,10 +73,10 @@ pub fn render(
             .on_click(go(cx, move |_| page))
     });
     let nav: Vec<_> = nav.collect();
-    let review = root.app.campaign_content.review_detail().map(|review| {
-        let link = kit::Link::new("rail-campaign-review", review).small();
+    let changes = root.app.campaign_content.review.available();
+    let review = (changes > 0).then(|| {
+        let link = kit::Link::new("rail-campaign-review", format!("{changes} to review")).small();
         kit::h_flex().pl(S).child(link.on_click(go(cx, |root| {
-            root.pages.campaigns.review_start = 0;
             root.app.open_tab(PageTab::Campaign(CampaignTab::Packages));
             Page::Campaign
         })))
@@ -110,7 +110,7 @@ pub fn render(
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
-    let lock = campaigns.switcher_lock(blocked).map(str::to_owned);
+    let lock = campaigns.lock(blocked).map(str::to_owned);
     let active = campaigns.active_id();
     let mut options: Vec<_> = campaigns
         .labeled_campaigns()
@@ -124,7 +124,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
     );
     options.extend(active.map(|_| (None, "Close campaign".to_owned())));
     let name = format!("Active campaign: {label}");
-    let failed = campaigns.switch_error().and(active);
+    let failed = campaigns.switch_error.as_deref().and(active);
     let mut menu = Dropdown::keyed("active-campaign", name, options, active.map(Some))
         .group_at(group)
         .when_some(failed, |menu, id| {
@@ -140,7 +140,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
             if *id != campaigns.active_id()
                 && id.is_none_or(known)
-                && campaigns.switcher_lock(root.app.blocked_switch()).is_none()
+                && campaigns.lock(root.app.blocked_switch()).is_none()
                 && root.can_leave_campaign()
             {
                 root.app.campaigns.choose(*id);
@@ -173,7 +173,7 @@ fn statuses(
     let app = &root.app;
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
-    if let Some(reason) = app.campaigns.switch_error() {
+    if let Some(reason) = app.campaigns.switch_error.as_deref() {
         let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
         let line = status_link("rail-switch-error", status)
             .hint(format!("{reason} Open Settings to review the campaigns."))
@@ -321,34 +321,26 @@ fn trackers_fault(
 /// The account's line: two rows high, so a longer status never moves the others.
 fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let app = &root.app;
-    let (account, state) = (app.settings.account(), app.settings.rail_status());
-    let out = app.settings.signed_out();
-    if account == Account::RemovalFailed || account == Account::Failed && !out {
+    let (account, state) = (app.settings.account(), app.settings.status());
+    if matches!(account, Account::RemovalFailed | Account::Failed) {
         return status_link("rail-account", Status::of(&state))
             .hint("Open Campaigns and account to see what failed and try again.")
             .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
             .into_any_element();
     }
     let hint = match account {
-        Account::Failed => "Signed out of D&D Beyond",
+        Account::SignedOut => "Signed out of D&D Beyond",
         Account::NotConnected => {
             "Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party."
         }
         Account::Connected => "Connected to D&D Beyond",
-        _ => state.word,
-    };
+        _ => app.settings.problem().unwrap_or(state.word),
+    }
+    .to_owned();
     let updating = app.party.connected() && app.party.busy();
-    let shown = match account {
-        Account::KeyringWarning => crate::design::Status {
-            word: "Connected",
-            ..state
-        },
-        _ => state,
-    };
-    let second = match (account, updating) {
-        (Account::KeyringWarning, _) => Some("Not remembered"),
-        (_, true) => Some("Updating"),
-        _ => None,
+    let second = match account {
+        Account::KeyringRefused => Some("Check sign-in"),
+        _ => updating.then_some("Updating"),
     };
     let indent = theme::ICON_SLOT - XS;
     v_flex()
@@ -356,10 +348,10 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .pl(XS)
         .role(Role::Label)
         .aria_label(state.word)
-        .aria_description(hint)
+        .aria_description(hint.clone())
         .with_tooltip(hint)
         .min_h(Type::Small.line_px() * 2.0)
-        .child(kit::status(&Status::of(&shown)))
+        .child(kit::status(&Status::of(&state)))
         .children(second.map(|words| div().pl(indent).child(secondary_text(words))))
         .into_any_element()
 }

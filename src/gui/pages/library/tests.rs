@@ -1674,8 +1674,11 @@ fn package_about() {
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
+    let open = "Open Emberfall Watch in Library";
+    shell.click(open);
+    loaded(&mut shell);
     shell.click("Replace with a basic Package.md");
-    shell.expect_campaign_content();
+    loaded(&mut shell);
     shell.expect_target("Undo write Package.md", "missing action");
     assert_ne!(read(&path), broken);
     assert_eq!(
@@ -1683,12 +1686,15 @@ fn package_about() {
         "Emberfall Watch"
     );
     assert!(
-        shell.has_text(|text| text.starts_with("Emberfall Watch: Package.md was written again.")),
-        "the campaign lays out the write's result"
+        shell.has_text(|text| text.starts_with("Package.md was written again.")),
+        "the page lays out the write's result"
     );
-    shell.capture("package-about__06-manifest-replaced-in-campaign__1200x800");
-    shell.click("Undo write Package.md");
+    shell.click("Campaign");
     shell.expect_campaign_content();
+    assert!(!shell.has_target(open));
+    shell.press("alt-left");
+    shell.click("Undo write Package.md");
+    loaded(&mut shell);
     assert_eq!(read(&path), broken);
 }
 
