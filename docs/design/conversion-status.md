@@ -19,7 +19,6 @@ for verification:
 | `pages` | Nonempty SRD page list, 1–364 |
 | `conversion_gaps` | Unresolved clause keys or extraction diagnostics |
 | `engine_gaps` | Required registered mechanic names. `content::adapters` lists the ones that the character check reads |
-| `execution_profiles` | Keys of the bounded notes in `builtin/dnd2024-mechanics` |
 | `parent_name` | Optional original heading context |
 | `line_span` / `line_spans` | One extraction address or an ordered list of disjoint addresses: `first`, `count`. Mutually exclusive |
 | `research_path` | Authored source-research record |

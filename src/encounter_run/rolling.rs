@@ -8,7 +8,7 @@ use crate::rolls::{
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
-use splat::execution::dice::Random;
+use splat::dice::Random;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]

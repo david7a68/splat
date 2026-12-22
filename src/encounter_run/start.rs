@@ -2,7 +2,7 @@
 use super::command::roll_blocks;
 use super::{Grouping, Participant, State};
 use splat::content::overrides::Base;
-use splat::execution::dice::Dice;
+use splat::dice::Dice;
 use splat_campaign::encounter_run::Phase;
 pub use splat_campaign::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
 

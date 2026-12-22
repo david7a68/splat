@@ -7,7 +7,7 @@ use crate::lookup::{Folder, NoteFile};
 pub use crate::rolls as plain;
 use crate::state_context::{Slot, StateContext};
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
-use splat::execution::dice::{Dice, Random, Roll};
+use splat::dice::{Dice, Random, Roll};
 use splat::memo::Memo;
 use std::sync::Arc;
 use uuid::Uuid;

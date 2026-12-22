@@ -32,7 +32,6 @@ pub struct Conversion {
     pub pages: Vec<u16>,
     pub engine_gaps: Vec<String>,
     pub conversion_gaps: Vec<String>,
-    pub execution_profiles: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,9 +127,6 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
         .any(|contract| !required.contains(&contract.id))
     {
         return Err("Contract implementation missing from required mechanics".into());
-    }
-    if meta.execution_profiles.iter().any(|k| !resource_key(k)) {
-        return Err("Invalid execution profile key".into());
     }
     Ok(Some(meta))
 }

@@ -1,6 +1,6 @@
 //! The roll of a marked table: what the DM typed, the press and its result, in one reader.
 use crate::state_context::{Key, Slot, StateContext};
-use splat::execution::dice::Random;
+use splat::dice::Random;
 pub use splat_campaign::roll_table::*;
 
 #[derive(Clone, Debug, PartialEq)]

@@ -2,10 +2,9 @@
 
 extern crate self as splat;
 use splat_character::character;
-use splat_content::content;
+use splat_content::{content, dice};
 use splat_content_ui::requests;
 pub use splat_design::state_context;
-use splat_execution::execution;
 
 use splat_content_ui::{
     art, auth, campaigns, content_workspace, design, file_batch, hermetic, library, lookup,

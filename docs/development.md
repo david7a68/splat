@@ -152,7 +152,6 @@ record. Use the checkout's default target directory. Test both checks with
 | `assets/spelling` | English Hunspell dictionaries from [LibreOffice](https://github.com/LibreOffice/dictionaries/tree/master/en). Keep each region’s affix file, word list and licence notice (`README_en_*.txt`) together. |
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
-| `crates/execution` | The public path to the dice in `crates/content` |
 | `crates/campaign` | Campaign data, tracker rules and ledger operations |
 | `crates/cli` | Verification tools |
 | `src/design` | Design tokens, icons, the plain-data parts (messages, acts with their Undo, the save state) and the design lint (`splat-design`) |

@@ -2,7 +2,7 @@
 use super::{Book, Check, DAY, Event, HOUR, Kind, Within, clock_words, covers, read_duration};
 use crate::design;
 use crate::roll_table::{Per, Table};
-use splat::execution::dice::Random;
+use splat::dice::Random;
 use std::collections::{BTreeMap, HashMap};
 
 const MOST_CHECKS: usize = 31;

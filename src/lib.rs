@@ -1,8 +1,7 @@
 //! The app's state and its frame logic. `gui` draws it.
 use crate::state_context::StateContext;
 pub use splat_character::{character, memo};
-pub use splat_content::content;
-pub use splat_execution::execution;
+pub use splat_content::{content, dice};
 
 extern crate self as splat;
 

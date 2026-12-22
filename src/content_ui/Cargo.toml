@@ -12,7 +12,6 @@ splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
 splat-design = { path = "../../src/design" }
-splat-execution = { path = "../../crates/execution" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive", "rc"] }
 zeroize = "1"

@@ -6700,7 +6700,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
- "splat-execution",
  "splat-library-page",
  "splat-party",
  "splat-party-page",
@@ -6836,7 +6835,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "splat-trackers",
  "sys-locale",
  "tempfile",
@@ -6878,18 +6876,10 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "splat-party",
  "splat-session-records",
  "tempfile",
  "uuid",
-]
-
-[[package]]
-name = "splat-execution"
-version = "0.1.0"
-dependencies = [
- "splat-content",
 ]
 
 [[package]]
@@ -6905,7 +6895,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6953,7 +6942,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6978,7 +6966,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
- "splat-execution",
  "splat-session-records",
  "tempfile",
  "uuid",

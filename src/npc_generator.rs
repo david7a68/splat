@@ -1,5 +1,5 @@
 use crate::roll_table::Table;
-use splat::execution::dice::Random;
+use splat::dice::Random;
 pub const ATTRIBUTES: [&str; 3] = ["Look", "Manner", "Want"];
 const NAMES: &[&str] = &[
     "Abra Quell",

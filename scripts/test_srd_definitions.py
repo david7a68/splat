@@ -5,8 +5,7 @@ import re
 import unittest
 from pathlib import Path
 import yaml
-from convert_srd import load_note
-from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, spell_definition,
+from convert_srd_definitions import (load_note, SOURCE, SOURCE_PDF, OUTPUT, spell_definition,
                                     creature_fields, equipment_tables, progression_tables)
 
 

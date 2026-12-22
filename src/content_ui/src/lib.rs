@@ -1,9 +1,8 @@
 //! World, Lookup, Library, and Campaign screens and their shared readers.
 extern crate self as splat;
 pub use splat_character::{character, memo};
-pub use splat_content::content;
+pub use splat_content::{content, dice};
 pub use splat_design::{design, frame_clock, state_context};
-pub use splat_execution::execution;
 pub mod file_act;
 pub mod file_batch {
     pub use splat_campaign::file_batch::*;
