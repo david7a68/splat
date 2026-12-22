@@ -401,23 +401,22 @@ fn menu(
 }
 
 fn markers(
-    mut column: gpui::Div,
+    column: gpui::Div,
     root: &SplatRoot,
     recording: &Recording,
     action_width: gpui::Pixels,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
     let count = recording.markers.len();
-    column = column
+    let (path, rows) = (&recording.path, recording.markers.iter());
+    column
         .child(kit::gap(S))
         .child(kit::group_heading("Events marked in this recording", count, true))
         .child(kit::secondary_text(
             "These events were suggested from the transcript. Only events you add go on the Timeline.",
-        ));
-    let path = &recording.path;
-    column = column.children(repair_timeline(root, path, &recording.markers, cx));
-    let rows = recording.markers.iter();
-    column.children(rows.map(|found| marked_event(root, path, found, true, action_width, cx)))
+        ))
+        .children(repair_timeline(root, path, &recording.markers, cx))
+        .children(rows.map(|found| marked_event(root, path, found, true, action_width, cx)))
 }
 
 fn repair_timeline(
@@ -657,38 +656,27 @@ fn reading(
     };
     let (scroll, text) = if find.is_open() {
         let scroll = &root.pages.sessions.found_recording;
-        let words = &reading.full_text;
-        (
-            scroll,
-            text("recording-search-text".into(), words, scroll)
-                .find(&find)
-                .into_any_element(),
-        )
+        let text = text("recording-search-text".into(), &reading.full_text, scroll);
+        (scroll, text.find(&find).into_any_element())
+    } else if let Some(([before, after], found)) = row.and_then(|row| reading.marked(row)) {
+        let top = opened.then_some(kit::reveal::Align::Top);
+        let line = marked_event(root, &path, found, false, action_width(width, window), cx);
+        let line = div().child(kit::reveal::revealed(line, top));
+        let text = kit::v_flex()
+            .gap(S)
+            .child(text("reading-before-marker".into(), before, scroll))
+            .child(kit::target(line, "Marker line"))
+            .children(repair_timeline(root, &path, from_ref(found), cx))
+            .child(text("reading-after-marker".into(), after, scroll));
+        (scroll, text.into_any_element())
     } else {
         let name = id(format!("reading-text-{}-{part}", made as usize));
-        let whole = || text(name, &reading.body, scroll);
-        let shown = match (
-            row.and_then(|row| reading.marked(row)),
-            &root.pages.sessions.recording_excerpt[made as usize],
-        ) {
-            (Some((marked, found)), _) => {
-                let (width, top) = (action_width(width, window), kit::reveal::Align::Top);
-                let line = marked_event(root, &path, found, false, width, cx);
-                let line = kit::reveal::revealed(line, opened.then_some(top));
-                kit::v_flex()
-                    .gap(S)
-                    .child(text("reading-before-marker".into(), &marked.before, scroll))
-                    .child(kit::target(div().child(line), "Marker line"))
-                    .children(repair_timeline(root, &path, from_ref(found), cx))
-                    .child(text("reading-after-marker".into(), &marked.after, scroll))
-                    .into_any_element()
-            }
-            (None, Some((file, excerpt))) => (whole().document(file.clone()))
-                .excerpt(Some(excerpt))
-                .into_any_element(),
-            (None, None) => whole().into_any_element(),
+        let text = text(name, &reading.body, scroll);
+        let text = match &root.pages.sessions.recording_excerpt[made as usize] {
+            Some((file, excerpt)) => text.document(file.clone()).excerpt(Some(excerpt)),
+            None => text,
         };
-        (scroll, shown)
+        (scroll, text.into_any_element())
     };
     let text = kit::v_flex()
         .relative()

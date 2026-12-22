@@ -56,15 +56,9 @@ pub struct Reading {
     pub passage: Option<std::ops::Range<usize>>,
     pub fresh: bool,
     markers: Vec<(std::ops::Range<usize>, timeline::Marker)>,
-    marked: Option<Marked>,
+    /// The marker that the DM jumped to, and the words of `body` before and after its own.
+    marked: Option<(usize, [Arc<str>; 2])>,
     places: [Option<usize>; 5],
-}
-
-/// The marker that the DM jumped to, and the words of `body` on each side of its own.
-pub struct Marked {
-    nth: usize,
-    pub before: Arc<str>,
-    pub after: Arc<str>,
 }
 
 impl Reading {
@@ -84,8 +78,7 @@ impl Reading {
     fn show_byte(&mut self, byte: usize) {
         let nth = (self.markers.iter()).position(|(words, _)| words.contains(&byte));
         let words = nth.map_or(byte..byte, |nth| self.markers[nth].0.clone());
-        let byte = words.start;
-        let Some((part, offset)) = self.part_at(byte) else {
+        let Some((part, offset)) = self.part_at(words.start) else {
             return;
         };
         self.show(part);
@@ -95,22 +88,22 @@ impl Reading {
         let first = self.body.get(at..).and_then(|rest| rest.chars().next());
         self.passage = first.map(|first| at..at + first.len_utf8());
         self.marked = nth.and_then(|nth| {
-            Some(Marked {
-                nth,
-                before: self.body.get(..at)?.into(),
-                after: self.body.get(at + words.len()..)?.into(),
-            })
+            let after = self.body.get(at + words.len()..)?;
+            Some((nth, [self.body.get(..at)?.into(), after.into()]))
         });
     }
 
     /// The event of the marker that the DM jumped to, while `row` still lists it as it is read here.
-    pub fn marked<'a>(&'a self, row: &'a Recording) -> Option<(&'a Marked, &'a Arc<Suggestion>)> {
-        let marked = self.marked.as_ref()?;
-        let (_, marker) = &self.markers[marked.nth];
+    pub fn marked<'a>(
+        &'a self,
+        row: &'a Recording,
+    ) -> Option<(&'a [Arc<str>; 2], &'a Arc<Suggestion>)> {
+        let (nth, sides) = self.marked.as_ref()?;
+        let marker = &self.markers[*nth].1;
         let found = row.markers.iter().find(|found| {
-            (found.made, found.nth) == (self.made, marked.nth) && found.source.marker == *marker
+            (found.made, found.nth) == (self.made, *nth) && found.source.marker == *marker
         })?;
-        Some((marked, found))
+        Some((sides, found))
     }
 
     fn part_at(&self, mut byte: usize) -> Option<(usize, usize)> {
