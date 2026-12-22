@@ -502,20 +502,16 @@ pub(super) fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String 
         .unwrap_or_default()
 }
 
-/// The lines of a file that Splat could not read, for the footer.
+/// The lines of a file that Splat could not read, but not the rows: the table shows them.
 pub(super) fn file_notes(path: &str, flags: &[Flag], rows: &[RosterFault]) -> Vec<(String, Tone)> {
     flags
         .iter()
-        .map(|flag| match rows.iter().find(|row| row.line == flag.line) {
-            Some(row) => (row.words(), Tone::Error),
-            None => match flag.words() {
-                Some(words) => (
-                    format!("{path}, line {}: {words}", flag.line),
-                    Tone::Warning,
-                ),
-                None => (format!("{path}: {}", flag.message), Tone::Warning),
-            },
+        .filter(|flag| !rows.iter().any(|row| row.line == flag.line))
+        .map(|flag| match flag.words() {
+            Some(words) => format!("{path}, line {}: {words}", flag.line),
+            None => format!("{path}: {}", flag.message),
         })
+        .map(|words| (words, Tone::Warning))
         .collect()
 }
 
