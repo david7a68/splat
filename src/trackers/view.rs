@@ -1,7 +1,7 @@
 //! The words of the trackers: results, refusals, the Due rows and the quick actions.
 use super::{
-    ActionRef, Amount, Change, ChangeLookup, Definition, Does, Notice, Part, Refused, Rules,
-    RulesFile, Says, State, head, mark_of, notice_name, place_name, roll_range, short_name,
+    ActionRef, Amount, Change, ChangeLookup, Definition, Does, Effect, Notice, Rules, Says, State,
+    head, mark_of, notice_name, place_name, roll_range, short_name,
 };
 use crate::design::{parse_signed, signed};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
@@ -55,48 +55,6 @@ pub fn notice_id(notice: &NoticeRef) -> String {
 pub const RULES_ROUTE: &str = "Campaign → Rules and runs";
 pub const MAKE_HOUSE_RULE: &str = "Make a house rule note";
 pub const HOUSE_RULE_HELP: &str = "A house rule note holds trackers, such as renown or a countdown. Make one with an example tracker to start.";
-
-pub(super) fn refusal(cause: Refused) -> String {
-    let note = "Check the house rule note.";
-    match cause {
-        Refused::BelowMin { tracker, min } => format!("{tracker} cannot go below {min}."),
-        Refused::EveryNameRolled => "Each name has its roll.".into(),
-        Refused::NoLine {
-            tracker,
-            line: Some(line),
-        } => format!("{tracker} has no line for {line}. {note}"),
-        Refused::UnknownTracker(key) => format!("No tracker in play has the key “{key}”. {note}"),
-        Refused::NoAmount(tracker) | Refused::BadAmount(tracker) => {
-            format!("{tracker} cannot use this amount. {note}")
-        }
-        Refused::UnknownTable(table) | Refused::TableCannotRoll(table) => {
-            format!("The roll table “{table}” cannot be rolled. {note}")
-        }
-        Refused::NoRow { table, total } => {
-            format!("The roll table “{table}” has no row for {total}. {note}")
-        }
-        Refused::NoNumber => "Type a whole number.".into(),
-        Refused::NoLine { line: None, .. }
-        | Refused::RulesChanged
-        | Refused::Changed(Part::Mark | Part::Table | Part::Name | Part::Action) => {
-            "The house rule note changed. Check it, then press again.".into()
-        }
-        Refused::Changed(Part::DayCount) => {
-            "The campaign day changed. Check the notices, then press again.".into()
-        }
-        Refused::Changed(_) | Refused::NoLongerDue | Refused::Gone(_) | Refused::LedgerChanged => {
-            "Trackers.md changed. Check the new values, then press again.".into()
-        }
-        Refused::RulesUnreadable(RulesFile::Manifest) => "Campaign.md cannot be read.".into(),
-        Refused::RulesUnreadable(RulesFile::HouseRuleNote) => {
-            "A house rule note cannot be read.".into()
-        }
-        Refused::TimelineUnreadable => {
-            "The Timeline cannot be read, so the campaign day is not known.".into()
-        }
-        Refused::DependsOn(name) => format!("Undo or delete “{name}” first."),
-    }
-}
 
 /// `"1d6: [4]"` reads as `Rolled 4 on 1d6`.
 fn rolled(text: &str) -> String {
@@ -156,7 +114,8 @@ pub(super) fn result_words(
             continue;
         };
         let (key, line) = (change.tracker.as_str(), change.instance.as_deref());
-        if let Some(after) = state.value_after(&entry.id) {
+        let effect = state.effects.get(&entry.id);
+        if let Some(Effect { value: after, .. }) = effect {
             let name = rules.def(key).map_or(key, |def| def.name.as_str());
             let line = line.map_or(String::new(), |line| format!(" for {line}"));
             words.push(format!("{name}{line} changed to {after}."));
@@ -168,8 +127,8 @@ pub(super) fn result_words(
             });
         }
         let named = |at: &i64| (short_name(rules, key, line, *at), *at);
-        raised.extend(state.raised_by(&entry.id).iter().map(named));
-        lowered.extend(state.lowered(&entry.id).iter().map(named));
+        raised.extend(effect.iter().flat_map(|did| &did.raised).map(named));
+        lowered.extend(effect.iter().flat_map(|did| &did.lowered).map(named));
     }
     let [raised, lowered] = [raised, lowered].map(told_apart);
     if !raised.is_empty() {

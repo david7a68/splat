@@ -6,6 +6,7 @@ use crate::world::UnmakeError;
 use gpui::{App, Context, Div, ElementId, ParentElement, WeakEntity, Window, div};
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::note_editor::history::BodyRevision;
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -22,6 +23,8 @@ impl State {
 }
 
 struct Draft {
+    /// The Timeline and the event in it: a copy of a campaign has the same events.
+    file: Option<PathBuf>,
     event: String,
     view: ElementId,
     handle: kit::NoteHandle,
@@ -30,6 +33,10 @@ struct Draft {
 }
 
 impl Draft {
+    fn is_of(&self, book: &Book, event: &str) -> bool {
+        self.event == event && self.file.as_deref() == book.path()
+    }
+
     fn follow(&mut self, book: &Book, words: &str) {
         if self.revision != book.revision() {
             if !self.body.same_words(words) {
@@ -53,7 +60,7 @@ pub(crate) fn check_host(
     let book = &root.app.timeline;
     let open = root.pages.timeline.notes.open.as_ref();
     let current = open.is_some_and(|draft| {
-        draft.event == id
+        draft.is_of(book, id)
             && draft.body.revision() == base
             && words_of(book, id).is_some_and(|words| draft.body.same_words(words))
     });
@@ -80,7 +87,7 @@ fn change<T>(
     let change = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
         let book = &mut root.app.timeline;
         let draft = root.pages.timeline.notes.open.as_mut()?;
-        if draft.body.key().draft() != owner {
+        if draft.body.key().draft() != owner || !draft.is_of(book, &draft.event) {
             return None;
         }
         draft.follow(book, words_of(book, &draft.event)?);
@@ -110,15 +117,16 @@ pub(crate) fn field(
         return div();
     };
     let state = &mut root.pages.timeline.notes;
-    if let Some(old) = state.open.take_if(|old| old.event != id)
+    if let Some(old) = state.open.take_if(|old| !old.is_of(book, id))
         && old.handle.has_results(window, cx)
     {
         state.kept.push(old);
     }
-    let kept = state.kept.iter().position(|old| old.event == id);
+    let kept = state.kept.iter().position(|old| old.is_of(book, id));
     let kept = kept.map(|at| state.kept.remove(at));
     let draft = state.open.get_or_insert_with(|| {
         kept.unwrap_or_else(|| Draft {
+            file: book.path().map(Into::into),
             event: id.to_owned(),
             view: key.clone(),
             handle: kit::NoteHandle::new("", window, cx),
@@ -188,7 +196,7 @@ pub(super) fn footer(
     cx: &App,
 ) -> Vec<gpui::AnyElement> {
     let open = root.pages.timeline.notes.open.as_ref();
-    let Some(draft) = open.filter(|draft| draft.event == id) else {
+    let Some(draft) = open.filter(|draft| draft.is_of(&root.app.timeline, id)) else {
         return Vec::new();
     };
     let (links, spelling) = draft.handle.result_lines(&draft.view, window, cx);

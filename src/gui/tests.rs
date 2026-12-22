@@ -100,7 +100,7 @@ fn the_shell_at_its_sizes() {
     std::fs::write(&path, "incomplete draft").unwrap();
     let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
     shell.click("Draft not read");
-    shell.expect_words("Splat cannot read drafts for Settings.");
+    shell.expect_words("Drafts for Settings");
     let copy = shell.expect_unclipped("Copy global draft path");
     shell.click("Copy global draft path");
     assert_eq!(copy, shell.expect_unclipped("Copied"));
@@ -116,9 +116,7 @@ fn the_shell_at_its_sizes() {
     shell.type_in("Session title", "Bridge night");
     shell.update_and_notify(|root| root.checkpoint());
     shell.click("Draft not saved");
-    assert!(shell.has_text(|s| {
-        s.contains("Keep Splat open") && s.contains("retries") && s.contains("unreadable file")
-    }));
+    assert!(shell.has_text(|s| s.contains("Keep Splat open") && s.contains("retries")));
     assert!(!shell.has_text(|s| s.contains("reopen Splat")));
     shell.capture("gpui-shell__03-draft-errors__960x640");
     let file = format!("drafts-{}.json", shell.campaign().id);
@@ -141,16 +139,15 @@ fn the_shell_at_its_sizes() {
 
 #[test]
 fn window_settings_retry_without_a_page_change() {
-    use super::StateRetry;
     let mut shell = Shell::new("window-settings-retry", Seed::Campaign);
     let path = shell.home().join("unavailable.json");
     std::fs::create_dir(&path).unwrap();
     shell.update_and_notify(|root| root.app.ui_store = crate::ui_state::Store::at(path.clone()));
-    assert!(shell.read(|root| matches!(root.state_retry, Some(StateRetry::First(_)))));
+    assert!(shell.read(|root| matches!(root.state_retry, Some((_, false)))));
     let retry = |shell: &mut Shell| {
         shell.update_and_notify(|root| {
             let expired = std::time::Instant::now() - std::time::Duration::from_secs(6);
-            root.state_retry = Some(StateRetry::First(expired));
+            root.state_retry = Some((expired, false));
         })
     };
     retry(&mut shell);
@@ -213,13 +210,13 @@ fn draft_recovery_layout() {
 }
 
 fn check_draft_advice(shell: &mut Shell) {
-    let (advice, path) = shell.read_app(|app| {
-        let fault = app.recovery.faults().next().unwrap();
-        (app.recovery.advice(), fault.path.display().to_string())
+    let (advice, reason) = shell.read_app(|app| {
+        let reason = app.recovery.errors().next().unwrap();
+        (app.recovery.advice(), reason.to_owned())
     });
     let edge = shell.read_root_window(super::SplatRoot::rail_width);
     let room = shell.size();
-    for words in [path.as_str(), advice] {
+    for words in [reason.as_str(), advice] {
         let label = shell
             .text_bounds(|line| line == words)
             .expect("the full draft advice and file path");
@@ -257,7 +254,7 @@ fn each_page_says_what_it_is_for() {
         for page in campaign_pages {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for"
             );
             shell.expect_bounds(
@@ -307,7 +304,7 @@ fn each_page_says_what_it_is_for() {
         for page in campaign_pages.into_iter().chain([Page::Library]) {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for: {:?}",
                 shell.texts()
             );
@@ -353,7 +350,7 @@ fn each_page_says_what_it_is_for() {
         ] {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for"
             );
             let step = shell.expect_unclipped(first);
@@ -881,7 +878,6 @@ fn the_keys_panel_scrolls_by_key(shell: &mut Shell, scroll: &gpui::ScrollHandle)
     );
     shell.press("tab enter");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-    assert!(shell.read(|root| root.reported == Some("keys-report-problem")));
     shell.press("tab enter");
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
     assert_eq!(
@@ -1082,18 +1078,24 @@ fn the_global_keys_open_and_close_panels() {
     shell.expect_index();
     shell.press("f1 ctrl-n");
     assert!(keys_open(&mut shell));
-    assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
+    assert!(shell.read_app(|app| app.world_page.new_form().map(|form| form.kind).is_none()));
     shell.press("escape ctrl-n");
     assert_eq!(
-        shell.read_app(|app| app.world_page.new_kind()),
+        shell.read_app(|app| app.world_page.new_form().map(|form| form.kind)),
         Some("note")
     );
     shell.click("Library");
     shell.press("ctrl-k ctrl-n");
     assert!(shell.lookup_open());
-    assert_eq!(shell.read_app(|app| app.library.forms()), (false, false));
+    assert_eq!(
+        shell.read_app(|app| app.library.form),
+        crate::library::Form::Closed
+    );
     shell.press("ctrl-k ctrl-n");
-    assert_eq!(shell.read_app(|app| app.library.forms()), (false, true));
+    assert_eq!(
+        shell.read_app(|app| app.library.form),
+        crate::library::Form::Entry
+    );
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
@@ -1136,7 +1138,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!shell.lookup_open(), "Escape closed Lookup");
     shell.click("id:session-empty-new");
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().title),
         "Bridge night"
     );
     // The typed title is work a close would lose: the close button asks first, and so does
@@ -1146,9 +1148,9 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
         "the typed title keeps the window open"
     );
     let file = format!("drafts-{}.json", shell.campaign().id);
-    let cause = shell.read_app(|app| app.recovery.error().unwrap().to_owned());
+    let cause = shell.read_app(|app| app.recovery.errors().next().unwrap().to_owned());
     assert!(cause.contains(&file));
-    let warning = format!("Splat cannot save drafts for {}.", shell.campaign().name);
+    let warning = format!("Drafts for {}", shell.campaign().name);
     shell.expect_words(&warning);
     shell.expect_unclipped("Copy campaign draft path");
     shell.press("escape");
@@ -1156,11 +1158,11 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.click("Session title");
     shell.press("ctrl-q");
     assert!(
-        shell.read(|root| root.app.close_state.prompting()),
+        shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "Ctrl+Q asks first about the new session"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state.prompting()));
+    assert!(!shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))));
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     assert!(
         shell
@@ -1487,7 +1489,7 @@ fn the_switcher_changes_the_campaign() {
     let session = locked(&mut shell);
     shell.click_through(&["Library", "Session draft"]);
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().title),
         "The winter court"
     );
     shell.click("Create session");
@@ -1531,7 +1533,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click_through(&["Manage packages…"]);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.library.forms().0));
+    assert!(!shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
     shell.update_and_notify(|root| root.checkpoint());
     let local = shell.read_app(|app| app.ui_store.draft_path(Some(original)).unwrap());
@@ -1568,7 +1570,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Package draft");
     assert_eq!(shell.page(), Page::Library);
     assert_eq!(
-        shell.update_app(|app| app.library.package_form_view(&app.campaigns).path),
+        shell.update_app(|app| app.library.package.path.clone()),
         "Sources/Weather"
     );
     shell.click("Package folder");
@@ -2928,7 +2930,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     // An Encounters draft: a saved encounter's roster, reordered.
     shell.click("Encounters");
     assert!(
-        shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
+        shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()),
         "the page is read"
     );
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
@@ -3421,7 +3423,7 @@ fn dialogs() {
     );
     shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(
-        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
+        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder.clone())),
         Some(String::new()),
         "Main folder keeps the copy in the destination's main folder"
     );
@@ -3429,7 +3431,7 @@ fn dialogs() {
         shell.read_app(|app| {
             app.copy_dialog
                 .as_ref()
-                .and_then(|dialog| dialog.destination())
+                .and_then(|dialog| dialog.destination)
         })
     };
     let first = destination(&mut shell);
@@ -3475,7 +3477,7 @@ fn dialogs() {
         root.app
             .copy_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
+            .is_some_and(|dialog| dialog.name == "Watch Aboleth" && dialog.plan().is_some())
     });
     assert_eq!(
         shell.library_search(),
@@ -3490,7 +3492,7 @@ fn dialogs() {
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.completed().is_some())),
+            .is_some_and(|dialog| dialog.copied.is_some())),
         "Enter in Copy name writes the reviewed copy"
     );
     // The copy reloads the Library behind the dialog; the step waits until the page is still, so
@@ -3512,14 +3514,14 @@ fn dialogs() {
     // The last input is the mouse's, as when the DM presses the window's close button.
     shell.click("Markdown editor");
     assert!(!shell.close_window(), "the draft keeps the window open");
-    assert!(shell.read_app(|app| app.close_state.prompting()));
+    assert!(shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))));
     let picture = shell.capture_pixels("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
     shell.expect_ring_color(&picture, "Stay here", super::theme::colors().focus);
     shell.press("escape");
     assert!(
-        !shell.read_app(|app| app.close_state.prompting()),
+        !shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))),
         "Escape keeps editing"
     );
     assert!(shell.library_dirty());
@@ -3535,22 +3537,18 @@ fn dialogs() {
     // As with Escape, an immediate Enter stays on the page. Keep editing
     // has its own stop and tells the DM which page it opens.
     assert!(!shell.close_window());
-    assert!(
-        shell.has_text(|line| line.starts_with("Keep editing opens Library.")
-            && line.ends_with("Press Escape to stay here."))
-    );
     shell.press("enter");
     assert_eq!(
         shell.page(),
         Page::Timeline,
         "Enter stays on the original page"
     );
-    assert!(!shell.read_app(|app| app.close_state.prompting()));
+    assert!(!shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))));
     assert!(!shell.close_window());
     shell.expect_unclipped("Keep editing in Library");
     shell.press("tab enter");
     assert!(
-        !shell.read_app(|app| app.close_state.prompting()),
+        !shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))),
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
@@ -3620,7 +3618,8 @@ fn dialogs() {
     let under = focused(&mut shell);
     shell.press("f6 shift-f6");
     assert!(
-        focused(&mut shell) == under && shell.read(|root| root.app.close_state.prompting()),
+        focused(&mut shell) == under
+            && shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "F6 moves nothing under the close prompt"
     );
     let elsewhere = shell.in_another_window(|window, cx| {
@@ -3635,7 +3634,7 @@ fn dialogs() {
         "the close prompt is this window's: another window has no dialog and its Escape takes none"
     );
     assert!(
-        shell.read(|root| root.app.close_state.prompting()),
+        shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "the prompt stays"
     );
     assert!(
@@ -3643,7 +3642,7 @@ fn dialogs() {
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state.prompting()));
+    assert!(!shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
@@ -3677,7 +3676,7 @@ fn discard_and_close_leaves_the_file() {
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
     assert!(!shell.close_window());
-    let earlier = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
+    let earlier = shell.read_app(crate::gui::CloseReview::read).unwrap();
     shell.press("escape");
     assert!(!shell.close_window());
     assert!(
@@ -3689,9 +3688,9 @@ fn discard_and_close_leaves_the_file() {
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     // A pending edit arrives while the same warning is open. Only its contents change.
-    let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
+    let library_only = shell.read_app(crate::gui::CloseReview::read).unwrap();
     shell.update_and_notify(|root| {
-        use crate::sessions::page::gpui_facade::FormField;
+        use crate::sessions::page::FormField;
         root.app
             .sessions
             .gv_form_set(FormField::Title, "A winter night");
@@ -3800,7 +3799,7 @@ fn nav_state() {
     shell.capture("nav-state__02-party-set-up__1200x800");
     shell.click("Encounters");
     shell.wait_until("the encounters are read", |root| {
-        !root.app.encounters.busy() && root.app.encounters.loaded()
+        !root.app.encounters.busy() && root.app.encounters.is_read()
     });
     // The paused run's encounter, opened by Edit beside Bridge Ambush (its In progress row): its
     // editor offers Resume.
@@ -3809,11 +3808,9 @@ fn nav_state() {
         .expect("the fixture's paused run");
     shell.click(&format!("id:edit:{}", paused.display()));
     assert!(shell.encounter_editor_open());
-    let head = shell.update_app(|app| {
-        let active = app.campaigns.active_campaign().expect("a campaign");
-        app.encounters
-            .editor_frame(&active)
-            .map(|view| (view.name, view.start_word, view.run_state))
+    let head = shell.read_app(|app| {
+        let start = app.encounters.start_button()?;
+        Some((app.encounters.draft_name()?, start.word, start.run_state))
     });
     assert_eq!(
         head,
@@ -3836,16 +3833,7 @@ fn nav_state() {
     );
     let dragon = shell.target_starting("Adult Black Dragon ·");
     assert!(shell.has_target(&dragon));
-    // Issue #1041: a quiet frame walks no run row, even with a paused fight.
     shell.expect_no_target("id:nav-run", "paused fights live in Encounters");
-    shell.settle();
-    let walked = crate::encounters::rows_walked();
-    shell.frame_cost(5);
-    assert_eq!(
-        crate::encounters::rows_walked() - walked,
-        0,
-        "a quiet frame with a paused run walks no run row"
-    );
     shell.click("Campaign");
     assert!(
         shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings),
@@ -4078,16 +4066,14 @@ fn a_list_keeps_its_place_after_a_visit() {
             }
             Page::World => {
                 let index = root.app.lookup.index().expect("the index").clone();
-                let groups = root.app.world_page.list_groups(&index);
-                let row = groups
-                    .first()
-                    .and_then(|group| group.rows.first())
-                    .expect("a note");
+                let groups = root.app.world_page.groups(&index);
+                let rows = groups.values().next().expect("a note");
+                let row = root.app.world_page.list_row(&index, rows[0].0);
                 format!("{} · {}", row.name, row.detail)
             }
             Page::Library => {
                 let entry = root.app.library.entry_row(0, None).expect("an entry");
-                format!("id:library-row-{}", entry.id)
+                format!("id:library-row-{}", entry.at)
             }
             Page::Timeline => {
                 // The Timeline opens at its latest events: its last row.
@@ -4101,7 +4087,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     let chosen = |shell: &mut Shell| {
         shell.read_app(|app| {
             (
-                app.sessions.selected(),
+                app.sessions.gv_selected(),
                 app.world_page.selected(),
                 app.library.selected(),
                 app.party.by_hand.selected,

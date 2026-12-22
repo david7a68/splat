@@ -93,7 +93,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
             "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
         );
         root.app.sessions.gv_note_set(&words);
-        let id = root.app.sessions.selected().unwrap();
+        let id = root.app.sessions.gv_selected().unwrap();
         assert!(root.app.sessions.gv_start_play(id));
         root.app.sessions.flush();
     });
@@ -303,6 +303,23 @@ fn quick_actions_amounts_and_values() {
     assert_eq!(events(&mut shell), count + 1);
     let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
     shell.expect_no_target("Add to Timeline", "the event is there");
+    // The Timeline page takes the event away, brings it back, and takes it away again.
+    for there in [false, true, false] {
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            let mut events = book.events().iter();
+            let event = events.find(|event| event.title == "Crowd loves it");
+            if let Some(event) = event.map(|event| event.id.clone()) {
+                book.remove(&event, &[]);
+            } else {
+                let act = book.acts.newest_first().next().unwrap().id;
+                book.undo(act);
+            }
+        });
+        let offered = shell.bounds("Add to Timeline").is_some();
+        assert_eq!(offered, !there);
+    }
+    shell.click("Add to Timeline");
     // The Timeline's file changed: the Undo keeps its line and says why.
     shell.update_app(|app| app.timeline.save());
     let timeline = shell.read_app(|app| app.timeline.path().unwrap().to_owned());

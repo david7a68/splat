@@ -98,7 +98,10 @@ impl NoteState {
         let (top, bottom) = (top.max(column.top()), bottom.min(column.bottom()));
         let y = position.y.min(bottom - px(0.5)).max(top);
         let position = point(position.x, y);
-        let drawn = self.probe.at(position);
+        let drawn = match self.probe.at(position) {
+            Some(at) => Some(self.now(at)?.get()),
+            None => None,
+        };
         let Some((seat, bounds)) = area else {
             return drawn.map(|at| self.hit(at));
         };
@@ -147,12 +150,19 @@ impl NoteState {
             return empty.then(|| (window.start(), mark(self.origin)));
         };
         if let Some((at, caret)) = self.probe.cell_caret(position) {
-            return Some((model.byte(at), mark(caret)));
+            return Some((self.now(at)?, mark(caret)));
         }
         let at = *model.read(&hit.at)?;
         if let Some(offset) = model.seat().and_then(|seat| seat.seat(at)) {
             let (offset, input) = (model.shown(offset), self.input.read(cx));
-
+            // The end of a wrapped row has the byte of the next row's start.
+            if hit.line_end
+                && let Some(last) = model.display()?.text[..offset].chars().next_back()
+                && let Some(last) = input.range_to_bounds(&(offset - last.len_utf8()..offset))
+            {
+                let end = point(last.left().max(last.right()), last.top());
+                return Some((at, Bounds::new(end, size(px(0.), input.line_height()?))));
+            }
             if let Some(caret) = input.range_to_bounds(&(offset..offset)) {
                 return Some((at, caret));
             }
@@ -175,12 +185,21 @@ impl Ed<'_, '_> {
         if matches!(self.pointer, Pointer::Pressed(held) if twice(held)) {
             return;
         }
-        self.end_hold();
+        if self.model.holding() {
+            self.settle();
+        }
+        if press != Press::Control {
+            self.commit();
+        }
+        self.pointer = Pointer::Idle;
         self.escape_armed = false;
         self.menu = None;
-        // The first click can open a block and move the words: a second click is on the same byte.
+        // The first click can open a block and move the words: a second click at the same place of
+        // the content is on the same byte.
+        let place = origin - self.origin;
         let again = self.last_click.take().filter(|_| event.click_count > 1);
-        let again = again.and_then(|at| self.model.read(&at).copied());
+        let again = again.filter(|(at, _)| !field::past_slop(*at, place));
+        let again = again.and_then(|(_, at)| self.model.read(&at).copied());
         let clicks = again.map_or(1, |_| event.click_count);
         let hit = match (again, press) {
             (Some(at), _) => Some(self.hit(at.get())),
@@ -237,14 +256,15 @@ impl Ed<'_, '_> {
             }
             Pointer::Dragging { grip, .. } => {
                 self.drag_to(grip, position, None);
-                self.end_hold();
+                self.settle();
                 true
             }
         }
     }
 
     fn click(&mut self, held: Held) {
-        self.last_click = Some(held.hit.at);
+        let origin = held.origin - self.origin;
+        self.last_click = Some((origin, held.hit.at));
         let place = held.clicks == 1 && !held.shift;
         let cell = self.probe.cell(held.origin);
         let in_input = self.in_open_area(held.origin, self.cx);
@@ -253,22 +273,24 @@ impl Ed<'_, '_> {
         if held.press == Press::Control || (held.press == Press::At && row) {
             return;
         }
+        let cell = cell.and_then(|(cell, at)| Some((self.now_cell(cell)?, self.now(at)?)));
         let pointer = (held.clicks == 1).then_some(held.hit);
-        self.last_click = self.dm_at(pointer, |model| {
+        let clicked = self.dm_at(pointer, |model| {
             let selection = model.read(&held.grip)?.selection;
             let at = model.carry(&held.hit.at)?;
             if !place {
                 model.set_selection(selection);
             } else if in_input && model.fresh_line().is_some() {
             } else if let Some((cell, offset)) = cell
-                && model.open_cell(cell, offset)
+                && model.open_cell(cell, offset.get())
             {
-                return Some(model.stamp(model.byte(offset)));
+                return Some(model.stamp(offset));
             } else {
                 model.set_typing_caret(selection.head);
             }
             Some(model.stamp(at))
         });
+        self.last_click = clicked.map(|at| (origin, at));
         self.reveal = None;
         self.keyboard_to_note();
     }
@@ -292,26 +314,13 @@ impl Ed<'_, '_> {
         self.cx.notify();
     }
 
-    /// Ends a selection by the pointer where it is, and opens the blocks it touches.
-    pub(super) fn end_hold(&mut self) {
-        self.pointer = Pointer::Idle;
-        if self.model.holding() {
-            self.settle();
-            self.remember_drag_folds();
-            self.keyboard_to_note();
-        }
-    }
-
     pub(super) fn cancel_pointer(&mut self) {
         self.last_click = None;
         if !self.selecting() {
             return;
         }
+        self.end_drag();
         self.pointer = Pointer::Idle;
-        if self.model.holding() {
-            self.settle();
-            self.remember_drag_folds();
-        }
         self.s.probe.let_go(self.cx);
     }
 

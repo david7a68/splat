@@ -151,9 +151,9 @@ pub(crate) fn press(
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
         super::link_card::followed(window, cx);
-        let keys = window.modifiers();
         let mut ask = click.clone();
-        ask.mode = rolls::Mode::from_held(&ask.link, keys.shift, keys.control || keys.platform);
+        let keys = window.modifiers();
+        ask.hold(keys.shift, keys.control || keys.platform);
         send(ask, control.as_ref(), window, cx);
     }
 }

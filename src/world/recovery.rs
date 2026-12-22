@@ -1,5 +1,4 @@
 //! Pending reader work is independent in World and Lookup. Both use the same store
-//! for body text, which World checkpoints once. Restoring a form never invokes its act.
 use super::{
     Adding, GoneLog, InlineDraft, JoinOwner, LogSource, Reader, edit::EditDraft, next_order,
 };
@@ -37,8 +36,6 @@ struct SavedLog {
     check: Option<LogCheck>,
 }
 
-/// A crash can follow Add before the draft file catches up. Count exact copies of
-/// this stamped line in this note's Log, so a deliberate repeat survives a restart.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct LogCheck {
     path: String,
@@ -62,7 +59,6 @@ impl LogCheck {
 }
 
 impl Reader {
-    /// An inline draft whose field vanished must not keep the campaign locked.
     fn missing_statuses(&mut self, campaign: Uuid, index: &ContentIndex) {
         let gone: Vec<_> = self
             .inline
@@ -89,7 +85,6 @@ impl Reader {
         }
     }
 
-    /// Only open drafts, by stable note id. No walk of the campaign or its index.
     pub fn recover(
         &mut self,
         drafts: &mut Drafts,
@@ -181,8 +176,6 @@ impl Reader {
         }
         if let Some(index) = index {
             self.missing_statuses(campaign, index);
-            // Keep the proposal through a missing or duplicate source without locking
-            // the campaign. A later load can make the same field available again.
             for (&(id, _), draft) in &mut self.creations {
                 draft.source = index
                     .position(id)
@@ -278,8 +271,6 @@ impl Reader {
             draft.changes(drafts, other, || work);
             return;
         }
-        // The same file slot also holds forms and log entries. Keep their
-        // existing comparison separate from the potentially long field text.
         let metadata = other.then(|| serde_json::to_value(&work)).transpose();
         let key = fields
             .iter()

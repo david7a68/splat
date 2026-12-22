@@ -8,7 +8,7 @@ use splat_content_ui::{
         view::Links,
     },
     lookup::{ContentIndex, Folder, Origin, entry_origin},
-    rolls::{Chip, tile_words},
+    rolls::{Chip, tile_detail, tile_facts},
 };
 use std::{
     env, fs,
@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Choose an empty output folder.".into());
     }
     let tile = |chip: &Chip| {
-        let (numbers, facts) = tile_words(chip);
+        let (numbers, facts) = (tile_detail(&chip.link), tile_facts(chip));
         json!({ "label": chip.label, "numbers": numbers, "facts": facts })
     };
     let mut written = 0;
@@ -81,8 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 json!({
                     "spellcasting": spellcasting,
-                    "save_dc": caster.rolls.dc,
-                    "spell_attack": caster.rolls.attack,
+                    "save_dc": caster.dc,
+                    "spell_attack": caster.attack,
                     "lines": lines,
                 })
             })

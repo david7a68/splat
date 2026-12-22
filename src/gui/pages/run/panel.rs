@@ -3,7 +3,7 @@
 use super::{arrivals, correct, on_run, on_value};
 use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
-use crate::gui::pages::party::sheet::{self as party_sheet, Reader, SpellHost, page_body};
+use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
 use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, Ask, Mode};
@@ -410,22 +410,13 @@ fn linked_sheet(
         .on_select(on_value(cx, move |run, at: &usize| {
             run.page.sheet_page = numbers[*at];
         }));
-    let reader = Reader {
-        key: "run",
-        entries: party_sheet::entries(root, record, page),
-        search: String::new(),
-        roller: Some(index),
+    let row = RunRow {
+        index,
+        live: &live,
         actions: (page == 1).then(|| {
             let spells = party_sheet::entries(root, record, 2);
             tile_list(run, index, &spells)
         }),
-    };
-    let last = if page == 2 {
-        SpellHost::Run
-            .field(root, record, false, cx)
-            .into_any_element()
-    } else {
-        kit::rule().into_any_element()
     };
     kit::tabs::scope(kit::v_flex(), "run-sheet-pages")
         .gap(theme::XS)
@@ -439,8 +430,8 @@ fn linked_sheet(
                 .child(facts),
         )
         .child(tabs)
-        .child(last)
-        .child(page_body(root, record, page, Some(&live), reader, cx))
+        .children((page != 2).then(kit::rule))
+        .child(page_body(root, record, page, Some(row), cx))
         .into_any_element()
 }
 
@@ -464,7 +455,7 @@ fn tile_list(
     };
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, chip) in chips.into_iter().enumerate() {
-        let (detail, facts) = rolls::tile_words(&chip);
+        let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at)).into());
         let style = kit::action_tile::appearance(marked);

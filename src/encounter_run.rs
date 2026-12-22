@@ -23,7 +23,7 @@ pub mod start;
 mod sync;
 #[path = "encounter_run/view.rs"]
 pub mod view;
-use crate::design::memo::Revised;
+use crate::design::memo::{Revised, Revision};
 use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
 pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
@@ -274,7 +274,7 @@ pub struct Run {
     portraits: BTreeMap<String, Option<PathBuf>>,
     portraits_read: Option<Instant>,
     pub arrival_offer: arrivals::ArrivalOffer,
-    reads_from: Option<Uuid>,
+    reads_from: Option<Revision>,
     carried: CarriedHp,
     pub rest_order: u64,
     /// The last roll with no target: of the row with this key, or of the dice field.
@@ -976,7 +976,7 @@ impl Run {
 
     pub(crate) fn set_reads(
         &mut self,
-        from: Uuid,
+        from: Revision,
         groups: &Arc<Vec<Arc<RunGroup>>>,
         scale: &Arc<crate::difficulty::Scale>,
     ) {
@@ -985,7 +985,7 @@ impl Run {
         self.scale = Some(Arc::clone(scale));
     }
 
-    pub(crate) fn reads_from(&self, revision: Uuid) -> bool {
+    pub(crate) fn reads_from(&self, revision: Revision) -> bool {
         self.reads_from == Some(revision)
     }
 
@@ -4192,7 +4192,7 @@ mod tests {
         });
         let read = |run: &mut Run, groups: &[&Arc<RunGroup>], scale: &Arc<_>| {
             let groups = groups.iter().map(|group| Arc::clone(group)).collect();
-            run.set_reads(Uuid::new_v4(), &Arc::new(groups), scale);
+            run.set_reads(Revised::new(()).revision(), &Arc::new(groups), scale);
         };
         let rated = |run: &Run, group: &RunGroup| {
             let (fight, adds) = run.weigh_with(group).unwrap();

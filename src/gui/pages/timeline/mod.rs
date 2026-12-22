@@ -399,14 +399,6 @@ fn list_footer(
     messages
 }
 
-/// An act on the session notes that link to the open event.
-#[derive(Clone)]
-enum NoteAct {
-    UndoLinks,
-    UpdateLinks,
-    UndoPlanLine,
-}
-
 fn detail_footer(
     root: &mut SplatRoot,
     id: &str,
@@ -420,39 +412,45 @@ fn detail_footer(
     let history = kit::messages::Footer::new("timeline-event-footer", window, cx);
     let frame = &history.frame;
     let mut messages = Messages::new();
-    for line in app
-        .sessions
-        .plan_line_lines(frame, frame, NoteAct::UndoPlanLine)
-    {
+    for line in app.sessions.plan_line_lines(frame, frame, ()) {
         messages.kept(line);
-    }
-    if let Some(offer) = app.sessions.shown_link_offer(&app.timeline, id) {
-        messages.outcome(offer.notice(NoteAct::UpdateLinks));
-    }
-    if let Some(line) = app.sessions.event_link_line(id, frame, NoteAct::UndoLinks) {
-        messages.kept(line);
-    }
-    if let Some(problem) = app.sessions.event_link_problem(id) {
-        let words = timeline::page::as_sentence(problem);
-        messages.outcome(crate::design::outcome::Outcome::Refused(words));
     }
     let lines = messages.into_plain();
-    let owner = id.to_owned();
-    let press = kit::messages::handler(cx, move |root, press, _, cx| {
-        let (sessions, book) = (&mut root.app.sessions, &root.app.timeline);
-        match (press.id, press.ticket) {
-            (NoteAct::UndoLinks, Some(ticket)) => sessions.undo_event_link_update(ticket),
-            (NoteAct::UndoPlanLine, Some(ticket)) => sessions.undo_plan_line(ticket),
-            (NoteAct::UpdateLinks, _) => {
-                if let Some(offer) = sessions.event_link_offer(book, &owner) {
-                    sessions.accept_event_link_offer(offer);
-                }
+    let press = kit::messages::handler(
+        cx,
+        |root, press: crate::design::outcome::Press<()>, _, cx| {
+            if let Some(ticket) = press.ticket {
+                root.app.sessions.undo_plan_line(ticket);
             }
-            _ => {}
-        }
-        cx.notify();
-    });
+            cx.notify();
+        },
+    );
+    let offer = app.sessions.event_link_offer(&app.timeline, id);
     footer.extend(kit::messages::lines(history, &scope, lines, press));
+    footer.extend(offer.map(|offer| {
+        let owner = id.to_owned();
+        let update = kit::Button::secondary("timeline-update-links", offer.label)
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                let app = &mut root.app;
+                app.sessions.update_event_links(&app.timeline, &owner);
+            }));
+        let message = kit::Message::new(kit::Tone::Info, offer.words);
+        message.action(update).into_any_element()
+    }));
+    let key = crate::sessions::page::event_key(id);
+    let sessions = &root.app.sessions;
+    let of_links = |act: &&crate::design::acts::Act<_>| {
+        act.object == key || crate::design::acts::Acts::is_refusal(act)
+    };
+    footer.extend(kit::acts(
+        "timeline-link-acts",
+        &scope,
+        sessions.acts.newest_first().filter(of_links),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    ));
     footer.extend(notes::footer(root, id, window, cx));
     footer
 }
@@ -500,15 +498,15 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let (draft, disk) = (draft.clone(), disk.clone());
     let message = kit::Message::new(
         kit::Tone::Warning,
-        "Timeline.md changed on disk. Choose the version to keep. You can undo your choice.",
+        "Timeline.md changed on disk. Choose the version to keep.",
     )
     .copy_draft("timeline-copy-draft", draft.clone())
     .draft_choices(
         ("timeline-overwrite", "Overwrite with my draft"),
         ("timeline-reload", crate::design::RELOAD_DRAFT),
-        kit::outcome::DraftRisk::ConfirmNext,
+        kit::outcome::DraftRisk::Write,
         kit::on_edit(cx, move |root, choice| match choice {
-            DraftChoice::Keep => root.app.timeline.overwrite(&draft, disk.clone()),
+            DraftChoice::Keep => root.app.timeline.overwrite(&draft, &disk),
             DraftChoice::Discard => root.app.timeline.use_disk(),
         }),
     );

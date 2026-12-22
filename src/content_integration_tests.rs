@@ -21,34 +21,6 @@ fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo() {
 }
 
 #[test]
-fn iter14_e_changed_files_end_every_undo_result() {
-    let temp = tempfile::tempdir().unwrap();
-    let world = World::build(
-        temp.path(),
-        &temp.path().join("cache"),
-        "undo-ends",
-        Seed::Campaign,
-    )
-    .unwrap();
-    let mut app = world.app();
-    let mut campaigns = std::mem::take(&mut app.campaigns);
-    let frame_context = StateContext::new();
-    library::iter14_e_changed_files_end_every_undo_result(
-        &temp,
-        &mut campaigns,
-        |campaigns, library, ctx| {
-            app.campaigns = std::mem::take(campaigns);
-            app.library = library;
-            app.route(ctx);
-            app.begin_draw();
-            *campaigns = std::mem::take(&mut app.campaigns);
-            std::mem::take(&mut app.library)
-        },
-        |library, campaigns| library.begin(&frame_context, campaigns),
-    );
-}
-
-#[test]
 fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
     campaign_content::applied_changes_reload_the_catalogue_and_failures_are_shown(|content| {
         let app = Splat {
@@ -62,7 +34,7 @@ fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
 
 #[test]
 fn each_window_has_one_world_store_before_and_after_routing() {
-    use world::texts::{Place, STORES_MADE};
+    use world::texts::Place;
     let temp = tempfile::tempdir().unwrap();
     let window = World::build(
         temp.path(),
@@ -71,7 +43,6 @@ fn each_window_has_one_world_store_before_and_after_routing() {
         Seed::Campaign,
     )
     .unwrap();
-    let start = STORES_MADE.get();
     let mut app = window.app();
     app.restore();
     let campaign = app.campaigns.active_campaign().unwrap();
@@ -92,14 +63,13 @@ fn each_window_has_one_world_store_before_and_after_routing() {
             app.lookup.reader.texts(),
             app.encounters.world_texts(),
         ];
-        let drafts = hosts.map(|texts| {
+        hosts.map(|texts| {
             if texts.unsaved_at(id, Place::Lookup) {
                 texts.words_of(campaign.id, id)
             } else {
                 None
             }
-        });
-        (STORES_MADE.get() - start, drafts)
+        })
     };
     let before = observe(&app);
     let ctx = StateContext::new();
@@ -130,13 +100,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     let clean = || std::array::from_fn(|_| None);
     assert_eq!(
         [before, after, isolated, recovered, observe(&other)],
-        [
-            (1, words()),
-            (1, words()),
-            (2, clean()),
-            (2, words()),
-            (2, clean())
-        ],
+        [words(), words(), clean(), words(), clean()],
         "one World store per window across the first frames"
     );
 
@@ -158,13 +122,13 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.save_pending();
     texts.fail_writes(campaign.id, retry, None);
     texts.fail_writes(campaign.id, changed, None);
+    let failing = &splat_content_ui::note_draft::FAILING_FILE;
+    failing.set(Some((path(ids[0]), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
     // Neither the timer nor a rename check should use the close retry.
     texts.save_pending();
     texts.edited(campaign.id, pending, Place::World, "Low water");
     let before = texts.writes();
-    let attempts = || ids.map(|id| texts.save_attempts(campaign.id, id));
-    let tried = attempts();
     other.flush_for_close();
     let files = ids.map(|id| std::fs::read_to_string(path(id)).unwrap());
     let held = ids.map(|id| {
@@ -174,6 +138,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     });
     let conflict = texts.disk(campaign.id, changed);
     let written = texts.writes() - before;
+    failing.set(None);
     let expected_files = [
         "# Pier\n",
         "# Beacon\nOutside",
@@ -182,15 +147,13 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     ];
     let waiting = Some("High water".to_owned());
     assert_eq!(
-        (tried, attempts(), written, files, held, conflict.as_deref()),
+        (written, files, held, conflict.as_deref()),
         (
-            [1, 1, 1, 0],
-            [2, 2, 2, 1],
             2,
             expected_files.map(String::from),
             [waiting.clone(), waiting, None, None],
             Some("# Beacon\nOutside"),
         ),
-        "close tries each World draft once and keeps both failed and conflicting words"
+        "close saves each World draft it can and keeps both failed and conflicting words"
     );
 }

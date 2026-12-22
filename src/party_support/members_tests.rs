@@ -1,0 +1,481 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
+use super::*;
+
+fn form(name: &str, level: &str) -> Form {
+    Form {
+        name: name.into(),
+        level: level.into(),
+        class: "Rogue".into(),
+        armor_class: "14".into(),
+        max_hp: "21".into(),
+        initiative: "+3".into(),
+        perception: "13".into(),
+        insight: "11".into(),
+        investigation: String::new(),
+        guest: true,
+    }
+}
+
+/// A new member's note reads back as a by-hand member with the form's facts; an edit
+/// changes only what the form writes and keeps the DM's words.
+#[test]
+fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
+    let (path, text) = new_note(&form("Mira Vey", "3")).unwrap();
+    assert_eq!(path, "Characters/Mira Vey.md");
+    assert!(
+        text.contains("Splat data (edit in Splat)") && !text.contains("D&D Beyond"),
+        "a hand-made note is edited in Splat: {text}"
+    );
+    let entry = Entry::parse(&path, &text).unwrap();
+    assert_eq!(
+        source(&entry, Some("123")),
+        Some(Source::ByHand { guest: true })
+    );
+    let made = read_entry(&entry).unwrap();
+    assert_eq!(
+        (
+            made.level,
+            made.class.as_str(),
+            made.armor_class,
+            made.max_hp,
+            made.initiative,
+            made.perception,
+            made.investigation
+        ),
+        (
+            Some(3),
+            "Rogue",
+            Some(14),
+            Some(21),
+            Some(3),
+            Some(13),
+            None
+        )
+    );
+    assert_eq!(Form::of(&entry), form("Mira Vey", "3"));
+    // The same note elsewhere in the campaign is not a member: the Party page reads only
+    // its folder, and the encounters agree.
+    for elsewhere in ["World/Mira Vey.md", "Retired/Characters/Mira Vey.md"] {
+        let elsewhere = Entry::parse(elsewhere, &text).unwrap();
+        assert_eq!(source(&elsewhere, None), None, "{}", elsewhere.path);
+    }
+
+    let with_words = text.replace("# Mira Vey", "# Mira Vey\n\nKeep these words.");
+    let with_words = if with_words == text {
+        format!("{text}\nKeep these words.\n")
+    } else {
+        with_words
+    };
+    let mut changed = form("Mira Vey", "4");
+    changed.guest = false;
+    changed.perception.clear();
+    let after = edited_note(&with_words, &form("Mira Vey", "3"), &changed).unwrap();
+    assert!(after.contains("Keep these words."), "{after}");
+    let entry = Entry::parse(&path, &after).unwrap();
+    assert_eq!(read_entry(&entry).unwrap().level, Some(4));
+    assert_eq!(read_entry(&entry).unwrap().perception, None);
+    assert_eq!(source(&entry, None), Some(Source::ByHand { guest: false }));
+}
+
+/// A note the DM filled in by hand: a subclass, a second class, a stat's `unit` and
+/// `includes`, comments in the properties and in the data.
+fn rich_note() -> String {
+    let (_, text) = new_note(&form("Ana", "5")).unwrap();
+    let rich = text
+        .replacen("splat_name: Ana", "splat_name: Ana # her table name", 1)
+        .replacen(
+            "- name: Rogue\n>     level: 5\n",
+            "- name: Rogue # the first class\n>     level: 3\n>     subclass: Thief\n>   - name: Wizard\n>     level: 2\n",
+            1,
+        )
+        .replacen(
+            "max_hp:\n>     value: 21\n",
+            "max_hp:\n>     value: 21\n>     includes:\n>     - constitution\n",
+            1,
+        )
+        .replacen(
+            "passive_perception:\n>     value: 13\n",
+            "passive_perception:\n>     value: 13 # with the feat\n>     unit: points\n",
+            1,
+        );
+    let entry = Entry::parse("Characters/Ana.md", &rich).unwrap();
+    assert_eq!(
+        (
+            classes(&entry).len(),
+            rich.matches(" # ").count(),
+            rich.contains("includes") && rich.contains("unit: points")
+        ),
+        (2, 3, true),
+        "the fixture holds what the form cannot show:\n{text}"
+    );
+    rich
+}
+
+/// Finding 1 of the review of PR 1110: Save changes only what the DM changed, each value in
+/// its place, and every other byte of the note stays. Two classes are shown and cannot
+/// change here.
+#[test]
+fn a_save_changes_only_what_the_dm_changed() {
+    let rich = rich_note();
+    let entry = Entry::parse("Characters/Ana.md", &rich).unwrap();
+    assert_eq!(
+        locked(&entry).as_deref(),
+        Some("Ana has 2 classes. Edit them in the note.")
+    );
+    let saved = Form::of(&entry);
+    assert_eq!(
+        (saved.class.as_str(), saved.level.as_str()),
+        ("Rogue / Wizard", "5")
+    );
+    // Guest only: one word of the note changes.
+    let mut guest = saved.clone();
+    guest.guest = false;
+    assert_eq!(
+        edited_note(&rich, &saved, &guest).as_deref(),
+        Ok(rich.replacen("guest: true", "guest: false", 1).as_str()),
+        "a Guest change keeps every other byte"
+    );
+    // A passive with its unit and comment: only its number changes.
+    let mut passive = saved.clone();
+    passive.perception = "15".into();
+    assert_eq!(
+        edited_note(&rich, &saved, &passive).as_deref(),
+        Ok(rich.replacen("value: 13 #", "value: 15 #", 1).as_str())
+    );
+    // The closing line may lack its space. The DM's code block below is not data.
+    for words in ["", "\n```\npassive_perception: mine\n```\n"] {
+        let below = format!("{}{words}", rich.replacen("\n> ```\n", "\n>```\n", 1));
+        assert_eq!(
+            edited_note(&below, &saved, &passive).as_deref(),
+            Ok(below.replacen("value: 13 #", "value: 15 #", 1).as_str())
+        );
+    }
+    // A passive the note does not have yet is added; one the DM cleared goes. The other
+    // lines stay, in their order.
+    let mut added = saved.clone();
+    added.investigation = "12".into();
+    added.insight.clear();
+    let after = edited_note(&rich, &saved, &added).unwrap();
+    let read = read_entry(&Entry::parse("Characters/Ana.md", &after).unwrap()).unwrap();
+    assert_eq!((read.investigation, read.insight), (Some(12), None));
+    let mut kept = after.lines();
+    for line in rich
+        .lines()
+        .filter(|line| !line.contains("passive_insight"))
+    {
+        if line.trim_start_matches(['>', ' ']) == "value: 11" {
+            continue;
+        }
+        assert!(
+            kept.any(|l| l == line),
+            "{line:?} stays in its place:\n{after}"
+        );
+    }
+    // The class and level wait for the note.
+    let mut class = saved.clone();
+    class.level = "6".into();
+    assert_eq!(
+        edited_note(&rich, &saved, &class),
+        Err("Ana has 2 classes. Edit them in the note.".to_owned())
+    );
+    // With one class, its name and level change in place; its subclass stays.
+    let one = rich.replacen(">   - name: Wizard\n>     level: 2\n", "", 1);
+    let entry = Entry::parse("Characters/Ana.md", &one).unwrap();
+    assert_eq!(locked(&entry), None);
+    let saved = Form::of(&entry);
+    let mut level = saved.clone();
+    level.level = "6".into();
+    level.class = "Ranger".into();
+    let after = edited_note(&one, &saved, &level).unwrap();
+    assert_eq!(
+        after,
+        one.replacen("level: 5", "level: 6", 1)
+            .replacen("level: 3\n", "level: 6\n", 1)
+            .replacen("name: Rogue #", "name: Ranger #", 1),
+        "the class row keeps its subclass and comment"
+    );
+}
+
+#[test]
+fn the_form_names_its_first_wrong_value() {
+    for (field, words, why) in [
+        (Field::Name, "", "Enter a name."),
+        (
+            Field::Level,
+            "21",
+            "Level must be a whole number from 1 to 20.",
+        ),
+        (Field::ArmorClass, "", "Enter armor class."),
+        (
+            Field::Insight,
+            "x",
+            "Passive insight must be a whole number from 1 to 50.",
+        ),
+        (
+            Field::MaxHp,
+            "10000",
+            "Maximum HP must be a whole number from 1 to 9,999.",
+        ),
+    ] {
+        let mut form = form("A", "2");
+        assert!(form.check().is_ok());
+        *FIELDS[field as usize].4(&mut form) = words.into();
+        assert_eq!(
+            form.check().err().map(|(_, words)| words).as_deref(),
+            Some(why)
+        );
+    }
+}
+/// A note that does not parse, and two copies of one member, each stop only themselves and
+/// are named; the other members stay.
+#[test]
+fn a_wrong_note_stops_only_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join(FOLDER);
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_, good) = new_note(&form("Ana", "2")).unwrap();
+    let (_, copied) = new_note(&form("Bex", "2")).unwrap();
+    std::fs::write(folder.join("Ana.md"), &good).unwrap();
+    std::fs::write(folder.join("Bex.md"), &copied).unwrap();
+    std::fs::write(folder.join("Bex (conflict).md"), &copied).unwrap();
+    let broken = good.replace("level: 2", "level: two").replace(
+        &Entry::parse("a.md", &good).unwrap().id.to_string(),
+        &Uuid::new_v4().to_string(),
+    );
+    std::fs::write(folder.join("Cal.md"), broken).unwrap();
+    // Readable, with hit points the form refuses: the reader keeps to the form's check.
+    let (_, huge) = new_note(&form("Dee", "2")).unwrap();
+    let huge = huge.replace("value: 21", "value: 1000000000000");
+    std::fs::write(folder.join("Dee.md"), huge).unwrap();
+    std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
+    let read = read(root.path());
+    assert_eq!(
+        read.members
+            .iter()
+            .map(|m| m.facts.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Ana"],
+        "only the readable member with one copy"
+    );
+    let mut faults: Vec<_> = read.faults.iter().map(|f| f.path.as_str()).collect();
+    faults.sort();
+    assert_eq!(
+        faults,
+        [
+            "Characters/Bex (conflict).md",
+            "Characters/Bex.md",
+            "Characters/Cal.md",
+            "Characters/Dee.md"
+        ]
+    );
+    let dee = read.faults.iter().find(|f| f.path == "Characters/Dee.md");
+    assert_eq!(
+        dee.map(|f| f.reason.as_str()),
+        Some("Maximum HP must be a whole number from 1 to 9,999."),
+        "the reader names the value the form would refuse"
+    );
+}
+
+fn open(root: &Path) -> ByHand {
+    let mut party = ByHand::default();
+    party.sync(Some((Uuid::from_u128(1), root.to_path_buf())));
+    party
+}
+
+fn add(party: &mut ByHand, name: &str) -> Uuid {
+    party.add();
+    for (field, words) in [
+        (Field::Name, name),
+        (Field::Level, "2"),
+        (Field::ArmorClass, "15"),
+        (Field::MaxHp, "18"),
+    ] {
+        party.edit(field, words);
+    }
+    party.save();
+    party.selected.unwrap()
+}
+
+fn undo(party: &mut ByHand, object: impl ToString) -> Option<String> {
+    let id = party.acts.of(object.to_string()).unwrap().id;
+    crate::design::acts::undo(party, |party| &mut party.acts, id);
+    party.acts.of(object)?.refused.clone()
+}
+
+fn typed(party: &ByHand, field: Field) -> String {
+    party.form.as_ref().unwrap().form.value(field)
+}
+
+#[test]
+fn a_discard_keeps_its_values_for_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let mut party = open(root.path());
+    let (ana, bex) = (add(&mut party, "Ana"), add(&mut party, "Bex"));
+    party.select(ana);
+    party.edit(Field::Level, "5x");
+    party.discard();
+    assert_eq!(typed(&party, Field::Level), "2");
+    party.select(bex);
+    party.edit(Field::Level, "9");
+    assert_eq!(undo(&mut party, ana).as_deref(), Some(SAVE_OR_DISCARD));
+    assert_eq!(typed(&party, Field::Level), "9");
+    party.discard();
+    assert_eq!(undo(&mut party, ana), None);
+    assert_eq!(
+        (typed(&party, Field::Level).as_str(), party.selected),
+        ("5x", Some(ana))
+    );
+    party.discard();
+    party.add();
+    party.edit(Field::Name, "Cal");
+    party.discard();
+    assert_eq!(typed(&party, Field::Name), "");
+    undo(&mut party, "new");
+    assert_eq!(typed(&party, Field::Name), "Cal");
+}
+
+/// The form was open when another program changed the note.
+#[test]
+fn an_outside_change_stays_until_the_dm_chooses() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("Characters/Ana.md");
+    let mut party = open(root.path());
+    let ana = add(&mut party, "Ana");
+    party.edit(Field::Level, "5");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let outside = format!(
+        "{}\nA promise to Bex.\n",
+        text.replace("value: 15", "value: 17")
+    );
+    std::fs::write(&file, &outside).unwrap();
+    party.save();
+    assert!(party.dirty() && party.save_state().unwrap().conflict);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    party.discard();
+    assert_eq!(
+        (
+            typed(&party, Field::Level).as_str(),
+            typed(&party, Field::ArmorClass).as_str()
+        ),
+        ("2", "17")
+    );
+    undo(&mut party, ana);
+    party.save();
+    assert!(
+        party.save_state().unwrap().conflict,
+        "the old edit still waits"
+    );
+    party.keep_edits();
+    party.save();
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(after, outside.replace("level: 2", "level: 5"));
+
+    // The note is gone, then unreadable, then there twice. The typed value stays each time.
+    party.edit(Field::Level, "6");
+    let copy = root.path().join("Characters/Ana (conflict).md");
+    for fault in 0..3 {
+        match fault {
+            0 => std::fs::remove_file(&file).unwrap(),
+            1 => std::fs::write(&file, "---\nsplat_party: [\n").unwrap(),
+            _ => {
+                std::fs::write(&file, &after).unwrap();
+                std::fs::write(&copy, &after).unwrap();
+            }
+        }
+        party.save();
+        assert!(party.dirty() && party.save_state().unwrap().conflict);
+        party.discard();
+        assert!(party.form.is_none());
+        undo(&mut party, ana);
+        assert_eq!(typed(&party, Field::Level), "6");
+    }
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), after);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+    // Both are gone: the DM keeps the typed values, and Save makes the note again.
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    party.save();
+    assert!(!file.exists());
+    party.keep_edits();
+    party.save();
+    assert!(!party.dirty() && file.exists());
+    assert_eq!(party.members()[0].form.level, "6");
+}
+
+/// An unfinished form survives a restart, and a finished Save retires it. A note with `\r\n`
+/// lines and a byte-order mark is not an outside change.
+#[test]
+fn a_draft_survives_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let mut drafts = recovery::Drafts::new(Some(Uuid::from_u128(1)));
+    let mut party = open(root.path());
+    let restart = |party: &mut ByHand, drafts: &mut recovery::Drafts| {
+        party.recover(drafts);
+        drafts.restart();
+        *party = open(root.path());
+        party.recover(drafts);
+    };
+    party.add();
+    party.edit(Field::Name, "Ana");
+    party.edit(Field::Level, "2x");
+    restart(&mut party, &mut drafts);
+    assert!(party.members().is_empty() && typed(&party, Field::Level) == "2x");
+    party.edit(Field::Level, "2");
+    party.edit(Field::ArmorClass, "15");
+    party.edit(Field::MaxHp, "18");
+    party.recover(&mut drafts);
+    party.save();
+    let ana = party.selected.unwrap();
+    drafts.restart();
+    party = open(root.path());
+    party.recover(&mut drafts);
+    assert!(!party.dirty() && party.selected == Some(ana));
+    let file = root.path().join("Characters/Ana.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("\u{feff}{}", text.replace('\n', "\r\n"))).unwrap();
+    party.reload();
+    party.edit(Field::Level, "3");
+    restart(&mut party, &mut drafts);
+    assert_eq!(typed(&party, Field::Level), "3");
+    party.save();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, text.replace("level: 2", "level: 3"));
+}
+
+#[test]
+fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("Characters/Ana.md");
+    let mut party = open(root.path());
+    let ana = add(&mut party, "Ana");
+    let bytes = std::fs::read(&file).unwrap();
+    let outside = [bytes.as_slice(), b"\nNew words.\n"].concat();
+    std::fs::write(&file, &outside).unwrap();
+    party.delete(ana);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        outside,
+        "the DM has not seen these words"
+    );
+    // A second note of Ana (a sync conflict): Delete removes neither.
+    let copy = root.path().join("Characters/Ana (conflict).md");
+    std::fs::write(&copy, &outside).unwrap();
+    party.delete(ana);
+    assert!(file.exists() && copy.exists());
+    std::fs::remove_file(&copy).unwrap();
+    party.reload();
+    let bex = add(&mut party, "Bex");
+    party.delete(ana);
+    assert!(!file.exists());
+    party.delete(bex);
+    std::fs::write(&file, "Other words.\n").unwrap();
+    assert!(undo(&mut party, ana).is_some());
+    assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(undo(&mut party, ana), None);
+    assert_eq!(std::fs::read(&file).unwrap(), outside);
+    assert_eq!(party.members().len(), 1, "Bex stays deleted");
+}

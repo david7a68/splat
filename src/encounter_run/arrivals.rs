@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub struct ArrivalOffer {
-    made: Option<(Option<Uuid>, Uuid, Revision)>,
+    made: Option<(Option<Revision>, Uuid, Revision)>,
     pub picks: Vec<Uuid>,
     pub choices: Arc<ChoiceList<Uuid>>,
     by_id: HashMap<Uuid, Arc<RunGroup>>,

@@ -1,5 +1,6 @@
 use crate::CombatFolder;
 use crate::gui::kit::{self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock};
+use crate::gui::pages::encounters::settings as forms;
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
@@ -116,7 +117,6 @@ fn folder(
         timeline,
         ..
     } = &mut root.app;
-    let messages_id = gpui::ElementId::Name(format!("{}-messages", form.id()).into());
     let (state, text, disabled, focus, messages) = if let Some(k) = kind {
         let Some(row) = encounters.folder_row(k, active) else {
             return block
@@ -128,37 +128,34 @@ fn folder(
                 .end()
                 .into_any_element();
         };
-        let lines = encounters.folder_lines(k, active);
-        let owner = active.clone();
-        let handler = kit::messages::handler(cx, move |r, press, _, cx| {
-            let app = &mut r.app;
-            app.encounters
-                .folder_press(k, &owner, &app.campaigns, press);
-            cx.notify();
-        });
+        let results = match k {
+            CombatFolder::Runs => "run_folder-results",
+            CombatFolder::Encounters => "encounter_folder-results",
+            CombatFolder::Groups => "group_folder-results",
+        };
+        let mut lines = forms::notes(form.id(), encounters.folder_notes(k, active), cx);
+        let acts = encounters.settings_results(Some(k));
+        lines.extend(forms::acts(results, &scope(), acts, cx));
         (
             row.state,
             encounters.folder(k).unwrap_or_default().to_owned(),
             encounters.folder_locked(k),
             k == CombatFolder::Runs && encounters.take_run_folder_focus(),
-            kit::messages::lines(messages_id, &scope(), lines, handler),
+            lines,
         )
     } else {
         let Some((state, _)) = sessions.folder_row(timeline, lock) else {
             return div().into_any_element();
         };
-        let lines = sessions.folder_lines(timeline, lock.is_some());
-        let handler = kit::messages::handler(cx, |r, press, _, cx| {
-            let app = &mut r.app;
-            app.sessions.folder_act(&app.timeline, press.id);
-            cx.notify();
-        });
+        let question = sessions.folder_question(timeline);
+        let question = question.filter(|_| lock.is_none());
+        let text = sessions.folder_text().to_owned();
         (
             state,
-            sessions.folder_text().to_owned(),
+            text,
             lock.is_some(),
             std::mem::take(&mut root.pages.campaigns.focus_session_folder),
-            kit::messages::lines(messages_id, &scope(), lines, handler),
+            session_messages(root, question, cx),
         )
     };
     let help = match kind {
@@ -243,6 +240,50 @@ fn folder(
         .child(block.field(field).save_row(save).end())
         .children(messages)
         .into_any_element()
+}
+
+/// The question before a new session folder leaves files behind, what stops it, and its result.
+fn session_messages(
+    root: &SplatRoot,
+    question: Option<String>,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    use crate::sessions::page::FolderAct;
+    let act = |id: &'static str, label: &'static str, act| {
+        kit::Button::secondary(id, label)
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                root.app.sessions.folder_act(&root.app.timeline, act)
+            }))
+    };
+    let question = question.map(|words| {
+        let without = "Save without moving";
+        kit::Message::new(kit::Tone::Warning, words)
+            .action(act(
+                "session-folder-move",
+                "Move files and save",
+                FolderAct::Move,
+            ))
+            .action(act(
+                "session-folder-keep",
+                without,
+                FolderAct::WithoutMoving,
+            ))
+    });
+    let sessions = &root.app.sessions;
+    let problem = sessions.folder_problem();
+    let problem = problem.map(|words| kit::Message::new(kit::Tone::Error, words));
+    let standing = question.into_iter().chain(problem);
+    let mut rows: Vec<_> = standing.map(IntoElement::into_any_element).collect();
+    rows.extend(kit::acts(
+        "session-folder-acts",
+        &scope(),
+        sessions.acts.of("folder"),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    ));
+    rows
 }
 
 fn dndbeyond(

@@ -130,19 +130,12 @@ pub(crate) enum MouseInput {
     Up,
 }
 
-pub(crate) use outside::OutsideWriter;
-
 /// The two ways a test lands a change of the DM screen's file, as a sync or an editor would:
 /// [`Shell::outside_change`] and [`Shell::unread_screen_change`]. They are this module's only
 /// code, so nothing else in the harness can make the leave they write with.
 mod outside {
     use super::Shell;
     use crate::gui::SplatRoot;
-
-    /// The harness's leave to change the DM screen's file as a sync or an editor would
-    /// (`screen::ScreenFile::outside_write`). Its field is private to this module, which holds
-    /// only the two ways a test lands a change of `DM screen.json`.
-    pub(crate) struct OutsideWriter(());
 
     impl Shell {
         /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
@@ -160,8 +153,7 @@ mod outside {
                     screen.revision(),
                 )
             });
-            file.outside_write(&OutsideWriter(()), bytes)
-                .expect("the DM screen file");
+            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
             // No settle here: a frame drawn now would read the file before the poll does.
             let root = self.root.clone();
             let (asked, waker) = self
@@ -189,12 +181,10 @@ mod outside {
         /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
         /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
         /// comes back. Call it inside one update with the act that must meet the change, so no frame
-        /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
-        /// ([`OutsideWriter`]).
+        /// and no look reads the file first.
         pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
             let file = root.app.screen.file().expect("a campaign is open");
-            file.outside_write(&OutsideWriter(()), bytes)
-                .expect("the DM screen file");
+            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
         }
     }
 }
@@ -906,7 +896,7 @@ impl Shell {
     }
 
     pub(crate) fn library_source_open(&mut self) -> bool {
-        self.read_app(|app| app.library.source_open())
+        self.read_app(|app| app.library.source)
     }
 
     pub(crate) fn encounter_dirty(&mut self) -> bool {
@@ -930,7 +920,7 @@ impl Shell {
     }
 
     pub(crate) fn library_search(&mut self) -> String {
-        self.read_app(|app| app.library.search_text().to_owned())
+        self.read_app(|app| app.library.view.search.clone())
     }
 
     pub(crate) fn selected_session(&mut self) -> Option<uuid::Uuid> {
@@ -1865,25 +1855,6 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
         busy: |root| root.app.lookup.busy(),
         wait: |root| {
             root.app.lookup.wait_for_load();
-        },
-    },
-    BackgroundRead {
-        busy: |root| root.app.world_page.files.checking(),
-        wait: |root| root.app.world_page.files.wait(),
-    },
-    // Removing a newly made note also checks for references off the UI thread.
-    BackgroundRead {
-        busy: |root| root.app.world_page.creations.checking(),
-        wait: |root| root.app.world_page.creations.wait(),
-    },
-    // A reader's file rename checks the files on its own thread; the frame after writes them.
-    BackgroundRead {
-        busy: |root| {
-            root.app.world_page.reader.rename_busy() || root.app.lookup.reader.rename_busy()
-        },
-        wait: |root| {
-            root.app.world_page.reader.wait_for_rename();
-            root.app.lookup.reader.wait_for_rename();
         },
     },
     // The art index: a reader keeps a note's layout by its generation (`art::generation`), so

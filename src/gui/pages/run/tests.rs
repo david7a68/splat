@@ -805,8 +805,8 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_words("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
-    whole(&mut shell, &["Close now", "Keep running"]);
-    shell.click("Review conflict");
+    whole(&mut shell, &["Close now", "Stay here"]);
+    shell.click("id:close-editor-0");
     let sync_of = |shell: &mut Shell, name: &str| {
         shell.read_run(|run| {
             run.syncs()
@@ -859,7 +859,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_words(&loss);
     shell.expect_no_target("Close now", "the slot is not saved");
-    shell.click_through(&["Review conflict", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&["id:close-editor-0", "Stop sync", "id:confirm-stop-sync"]);
     assert_eq!(sync_of(&mut shell, HERO), Some(SyncState::NotSent));
     shell.click("Pause fight");
     shell.expect_words(&loss);
@@ -915,7 +915,7 @@ fn a_linked_player_plays_from_the_sheet() {
         "Strength {}",
         crate::design::signed(check.unwrap())
     ));
-    shell.press("tab space");
+    shell.press("tab tab space");
     assert_eq!(shell.read_run(Run::log_len), lines + 2);
     let line = last_log(&mut shell);
     assert!(
@@ -954,7 +954,7 @@ fn a_linked_player_plays_from_the_sheet() {
     .unwrap();
     assert!(!shell.close_window());
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["Keep running", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&["Stay here", "Stop sync", "id:confirm-stop-sync"]);
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
     shell.expect_words(dropped);
     shell.click(HERO);

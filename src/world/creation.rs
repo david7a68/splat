@@ -1,6 +1,4 @@
 //! New and Save NPC have one result per note in this window. Both readers show it.
-//! The background reader checks links. The window still owns the ticket,
-//! the drafts and the decision to remove the file when the check comes back.
 use super::{Change, FooterAct, MadeNote, Reader, ReaderFault, ReaderResult, Stamp};
 use crate::{
     design::{
@@ -23,7 +21,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Restore a saved card where it came from, including its proposed parent.
 pub enum SavedCard {
     World(GeneratedCard),
     Lookup(GeneratedCard),
@@ -66,8 +63,6 @@ impl Creation {
         self.owner.campaign == campaign.id && self.root == campaign.path
     }
 
-    // An intervening write ends this action, even if a second write restored
-    // exactly the same bytes (notably a plain note recreated at the same path).
     fn unchanged(&self) -> Result<bool, String> {
         let path = &self.made.act.files()[0].path;
         let current = match std::fs::metadata(path) {
@@ -106,7 +101,6 @@ pub struct Creations {
 struct Checking {
     owner: Owner,
     ticket: Ticket,
-    // A relationship receipt belongs to one reader. Creation receipts are shared.
     reader: Option<u64>,
     answer: mpsc::Receiver<Result<Checked<Vec<Target>>, String>>,
 }
@@ -119,8 +113,6 @@ pub(super) struct Checked<T = Target> {
     placement: Option<super::batch::Change>,
 }
 
-// Only Markdown can supply a reference or a second copy. Reuse the World
-// scanner's visibility rule and its metadata. Order does not affect a stamp.
 fn visit_stamps(
     folder: &Path,
     skip: Option<&Path>,
@@ -155,7 +147,7 @@ fn seen(
     fresh: Option<&ContentIndex>,
 ) -> Result<HashMap<PathBuf, Stamp>, String> {
     let mut files = match fresh {
-        Some(index) => index.campaign_stamps(root).ok_or(CHANGED)?,
+        Some(index) => index.campaign_stamps(root),
         None => HashMap::new(),
     };
     let mut add = |path, stamp| {
@@ -170,8 +162,6 @@ fn seen(
     Ok(files)
 }
 
-/// A draft can belong to the new file or link to it from another file. Ask
-/// about both with the same names, paths and ids as the folder's use index.
 #[derive(Clone)]
 pub struct Target {
     pub id: Uuid,
@@ -182,7 +172,6 @@ pub struct Target {
 
 impl Target {
     pub(super) fn of(entry: &content::Entry, index: &ContentIndex) -> Self {
-        // Where links a unique name or alias. A template can supply aliases.
         let locations = ContentIndex::location_names(entry)
             .map(str::to_lowercase)
             .filter(|name| {
@@ -224,8 +213,6 @@ impl Target {
             .any(|target| self.targets.contains(target))
     }
 
-    /// Status, Log and answer drafts keep the note ID. A relative link
-    /// starts in that note's folder, even after the DM leaves the editor.
     pub fn in_entry(&self, index: Option<&ContentIndex>, id: Uuid, words: &str) -> bool {
         let path = index.and_then(|index| {
             let at = index.position(id)?;
@@ -234,7 +221,6 @@ impl Target {
         id == self.id || self.linked(path.unwrap_or_default(), words)
     }
 
-    /// A source editor can change an id or a reference before the note parses.
     pub fn source(&self, path: &str, words: &str) -> bool {
         path == self.path
             || words.contains(&self.id.to_string())
@@ -287,8 +273,6 @@ impl Target {
                 ));
             }
         }
-        // A bad field can be omitted from a readable note. Check the source
-        // for this id without making every unrelated bad field block Undo.
         let id = self.id.to_string();
         for path in folder
             .errors
@@ -363,8 +347,6 @@ impl Target {
         })
     }
 
-    /// Timeline stores locations as unmarked names. A rename only drops the
-    /// old name. The aliases of that location still work.
     pub(super) fn check_place(&self, folder: &Path, dropped: Option<&str>) -> Result<(), String> {
         if !self.locations.is_empty()
             && let Ok(text) = std::fs::read_to_string(folder.join(super::timeline::FILE))
@@ -388,8 +370,6 @@ impl AsRef<[Target]> for Target {
 }
 
 impl<T: AsRef<[Target]>> Checked<T> {
-    /// Delete, Undo create and Undo relationship all read the folders and
-    /// take their stamps once, even when a field edit made several notes.
     pub(super) fn removing(
         target: T,
         campaign: &Campaign,
@@ -408,8 +388,6 @@ impl<T: AsRef<[Target]>> Checked<T> {
         let targets = target.as_ref();
         let mut retiring: HashSet<_> = targets.iter().map(|t| t.path.as_str()).collect();
         if let Some(change) = change {
-            // Undo replaces the exact after-image. Check the restored bytes
-            // for links that would survive, even elsewhere in that same note.
             if targets
                 .iter()
                 .any(|t| t.source(&change.path, change.before()))
@@ -551,9 +529,6 @@ impl From<String> for Refusal {
 const CHANGED: &str = "A file changed during the check. Try again.";
 
 impl<T> Checked<T> {
-    /// Only at the commit of an explicit removal or restore. The file being
-    /// written is guarded by exact bytes. A note or board can acquire a
-    /// reference even after the worker answers. Check both sets of stamps.
     pub(super) fn unchanged(&mut self, root: &Path) -> Result<(), String> {
         if let Some(boards) = &self.boards
             && *boards != crate::canvas::stamps(root)?
@@ -602,7 +577,6 @@ impl Creations {
         });
     }
 
-    /// A new action ends Undo create, even if its own Undo puts back the same bytes.
     pub fn changed(&mut self, campaign: Uuid, note: Uuid) {
         self.by_note.remove(&Owner { campaign, note });
     }
@@ -763,8 +737,6 @@ impl Creations {
         });
     }
 
-    /// Consume only the pressed ticket, and only after checking the open campaign,
-    /// both readers and any work started while the folder was being read.
     pub fn poll(
         &mut self,
         active: Option<&Campaign>,

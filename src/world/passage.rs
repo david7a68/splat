@@ -1,5 +1,4 @@
 //! A deliberate jump belongs to a reader visit. Resolve it against the editor's
-//! Markdown once, when opening that visit. A caret or a scroll is not a jump.
 use super::lines::SourceLine;
 use crate::note_draft::headings::{Kind, LinkHeading, block_id_start};
 use crate::note_editor::history::Snapshot;
@@ -8,7 +7,6 @@ use std::ops::Range;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Passage {
     Heading(String),
-    /// An explicit Find selection is valid only on the words searched.
     Match {
         bytes: Range<usize>,
         stamp: u64,
@@ -16,7 +14,6 @@ pub enum Passage {
         column: usize,
     },
     Excerpt(SourceLine, Option<String>),
-    /// An outline choice refers to a specific occurrence, even with duplicate headings.
     Section {
         index: usize,
         words: String,
@@ -26,7 +23,6 @@ pub enum Passage {
 impl Passage {
     pub fn found(words: &str, bytes: Range<usize>) -> Option<Self> {
         words.get(bytes.clone())?;
-        // Window history can outlive the draft that was searched.
         let before = &words[..bytes.start];
         Some(Self::Match {
             bytes,
@@ -63,8 +59,6 @@ impl Passage {
         }
     }
 
-    /// A link's hidden destination or a comment can contain the same
-    /// word before its visible occurrence. Search this line as drawn.
     pub fn match_bytes(words: &str, bytes: Range<usize>, term: &str) -> Range<usize> {
         let map = crate::note_editor::projection::Projection::in_note(words, bytes.clone());
         let Some(hit) = crate::matching::first_found(map.text(), &[term.to_lowercase()]) else {
@@ -73,8 +67,6 @@ impl Passage {
         bytes.start + map.source(hit.start, false)..bytes.start + map.source(hit.end, true)
     }
 
-    /// The range to mark briefly. Put a caret here without selecting words
-    /// that the first typed character would replace.
     pub fn range(&self, snapshot: &Snapshot) -> Option<Range<usize>> {
         match self {
             Self::Match { bytes, stamp, .. } => {
@@ -115,8 +107,6 @@ impl Passage {
     }
 }
 
-/// A pane reopens a note at its most recent visit. Only an explicit jump
-/// creates a new visit. Back and Forward restore the one they recorded.
 #[derive(Default)]
 pub struct Visits<V = u64> {
     next: u64,

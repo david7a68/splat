@@ -1,26 +1,22 @@
 //! The Notes panel beside another page (`Sessions::notes_panel`, Ctrl+J): the note of the session
 //! being played, from its `## What happened` on, with its title, date, state and close icon.
-use super::footer;
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::PanelState;
+use crate::sessions::page::{NotesPanel, Sessions};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
-use std::rc::Rc;
 use theme::{S, Type, colors};
 
-/// The panel, with the `NoteText` of the note it drew when it drew an editable note.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<super::note::NoteText>) {
+) -> (AnyElement, Option<kit::NoteHandle>) {
     let mut text = None;
     let c = colors();
     let panel = root.app.sessions.gv_panel();
     let (title, date) = match &panel {
-        PanelState::Note { title, date } => (title.clone(), date.clone()),
+        NotesPanel::Note { title, date } => (title.clone(), date.clone()),
         _ => ("Notes".to_owned(), None),
     };
-    // A change in save state must not move the top of the note.
     let head = kit::h_flex()
         .gap(S)
         .child(
@@ -46,7 +42,7 @@ pub(super) fn render(
                 })),
         );
     let body: AnyElement = match panel {
-        PanelState::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
+        NotesPanel::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
                 kit::Button::primary("notes-panel-new", "New session")
                     .opens_form()
@@ -55,7 +51,7 @@ pub(super) fn render(
                     })),
             )
             .into_any_element(),
-        PanelState::NoCurrent => kit::Message::new(
+        NotesPanel::NoCurrent => kit::Message::new(
             kit::Tone::Info,
             "Choose Play on the Session page or Resume on the DM screen to open the note.",
         )
@@ -69,21 +65,14 @@ pub(super) fn render(
             )),
         )
         .into_any_element(),
-        PanelState::Note { .. } => {
+        NotesPanel::Note { .. } => {
             let (editor, drawn) = super::note::panel_editor(root, window, cx);
             text = drawn;
             editor
         }
     };
-    let lines = root.app.sessions.gv_panel_footer();
     let scope = kit::UndoScope::new("notes-panel");
-    let footer = footer::lines(
-        "notes-panel-footer",
-        &scope,
-        lines,
-        Rc::new(|root, press, _, _| root.app.sessions.gv_panel_press(press)),
-        cx,
-    );
+    let footer = super::acts(root, "notes-panel-acts", &scope, Sessions::act_here, cx);
     let header = kit::v_flex().child(head).child(kit::rule().my(S));
     let panel = kit::Pane::editor("notes-panel", &scope, header, body)
         .inset()

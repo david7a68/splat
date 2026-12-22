@@ -36,7 +36,7 @@ pub(super) struct Draw {
     pub spacing: Pixels,
     pub prose_measure: Option<Pixels>,
     pub table_width: Option<Pixels>,
-    pub reader: crate::roll_table::Reader,
+    pub reader: crate::state_context::Key,
 }
 
 pub(super) fn hash(value: impl Hash) -> u64 {

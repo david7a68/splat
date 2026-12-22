@@ -1,119 +1,51 @@
 //! A short task composer. The draft belongs to the entry, campaign and session together.
 use super::{SplatRoot, act, on_key, on_words};
 use crate::{
-    design::{
-        self,
-        outcome::{Messages, PaneFrame},
-    },
+    design::{Acts, acts::undo},
     gui::{kit, theme},
     lookup::{Changed, ContentIndex, Item},
     sessions::page::threads::Edit,
+    world::texts::DraftUse,
 };
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled};
 use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// Keep a note's drafts together for the reader, including those from earlier sessions.
-type Key = (Uuid, Uuid, Uuid); // campaign, entry, session
+type Key = (Uuid, Uuid, Uuid);
 
-#[derive(Clone, PartialEq, Eq)]
-struct Owner {
-    note: (Uuid, Uuid),
-    session: Uuid,
-}
-
-impl From<Key> for Owner {
-    fn from((campaign, id, session): Key) -> Self {
-        Self {
-            note: (campaign, id),
-            session,
-        }
-    }
-}
-
-design::results::result_scope!(Owner, note: (Uuid, Uuid));
-
-struct Discarded {
-    key: Key,
-    words: String,
-    label: String,
-}
-
-impl design::results::Kept for Discarded {
-    type Owner = Owner;
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Owner {
-        self.key.into()
-    }
+fn object((campaign, entry, session): Key) -> String {
+    format!("{campaign}/{entry}/{session}")
 }
 
 #[derive(Default)]
 pub(super) struct Fields {
     draft_editor: splat_content::recovery::Editor,
     drafts: BTreeMap<Key, String>,
-    discarded: design::Results<Owner, Discarded>,
-    rows: design::results::FooterIndex<(Uuid, Uuid)>,
+    pub(super) acts: Acts<Fields>,
     focus: Option<Key>,
     copied: Option<kit::Copied<Key>>,
 }
 
 impl Fields {
-    pub(super) fn messages<'f>(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, crate::world::FooterAct>,
-    ) {
-        let rows = self.rows.positions(&self.discarded, (campaign, id));
-        for shown in self.discarded.visible(frame, &rows) {
-            messages.kept(shown.outcome(frame, |draft| {
-                crate::world::discarded_outcome(
-                    &draft.label,
-                    crate::world::FooterAct::UndoThreadDraft,
-                )
-            }));
-        }
-    }
-
-    fn discard(
-        &mut self,
-        key: Key,
-        expected: &str,
-        label: String,
-    ) -> Option<design::results::Ticket> {
-        if self.drafts.get(&key)?.as_str() != expected {
-            return None;
-        }
-        let words = self.drafts.remove(&key)?;
-        Some(
-            self.discarded
-                .record_ticketed(Discarded { key, words, label }),
-        )
-    }
-
-    pub(super) fn undo_discard(
-        &mut self,
-        campaign: Uuid,
-        id: Uuid,
-        ticket: design::results::Ticket,
-    ) -> bool {
-        if let Ok((draft, ())) = self
-            .discarded
-            .undo(&ticket, &(campaign, id))
-            .apply(|draft| {
-                (!self.drafts.contains_key(&draft.key))
-                    .then_some(())
-                    .ok_or(())
-            })
-        {
-            self.drafts.insert(draft.key, draft.words);
-            self.copied = None;
-            self.focus = Some(draft.key);
-            return true;
-        }
-        false
+    fn discard(&mut self, key: Key, label: &str) {
+        let Some(words) = self.drafts.remove(&key) else {
+            return;
+        };
+        self.acts.done(
+            object(key),
+            format!("Discarded the draft of “{label}”."),
+            format!("Undo discard of {label}"),
+            move |fields: &mut Self| {
+                if fields.drafts.contains_key(&key) {
+                    return Err("Save or discard the new thread first.".into());
+                }
+                fields.drafts.insert(key, words.clone());
+                fields.copied = None;
+                fields.focus = Some(key);
+                Ok(())
+            },
+        );
     }
 
     pub(super) fn has_draft(&self, campaign: Uuid, id: Uuid) -> bool {
@@ -125,24 +57,25 @@ impl Fields {
 }
 
 impl super::State {
-    pub(super) fn thread_protects(
+    pub(super) fn thread_uses(
         &self,
         campaign: &crate::persistence::Campaign,
         sessions: &mut crate::sessions::page::Sessions,
-        target: &crate::world::creation::Target,
-    ) -> bool {
-        self.threads
-            .drafts
-            .iter()
-            .any(|(&(owner, entry, session), words)| {
-                if owner != campaign.id || words.is_empty() {
-                    return false;
+    ) -> Vec<DraftUse> {
+        let drafts = self.threads.drafts.iter();
+        let drafts =
+            drafts.filter(|((owner, ..), words)| *owner == campaign.id && !words.is_empty());
+        drafts
+            .map(|(&(_, entry, session), words)| {
+                let note = sessions.gv_note_of(session);
+                let path = note.map(|note| crate::world::indexed_path(&campaign.path, &note.path));
+                DraftUse {
+                    note: Some(entry),
+                    path: path.unwrap_or_default(),
+                    words: words.clone(),
                 }
-                let path = sessions
-                    .gv_note_of(session)
-                    .map(|note| crate::world::indexed_path(&campaign.path, &note.path));
-                entry == target.id || target.linked(path.as_deref().unwrap_or_default(), words)
             })
+            .collect()
     }
 
     pub(crate) fn thread_drafts(&self, campaign: Uuid) -> impl Iterator<Item = (Uuid, Uuid)> {
@@ -155,11 +88,10 @@ impl super::State {
     }
 
     pub(crate) fn resume_thread(root: &mut SplatRoot, key: Key, missing: bool, title: &str) {
-        let (campaign, entry, session) = key;
+        let (_, entry, session) = key;
         let Some(words) = root.pages.world.threads.drafts.get(&key) else {
             return;
         };
-        // A stale press must not switch between opening the editor and a review.
         let available = root
             .app
             .lookup
@@ -186,23 +118,21 @@ impl super::State {
                 if root.app.lookup.index()?.position(entry).is_some() {
                     return None;
                 }
-                let ticket = root
-                    .pages
-                    .world
-                    .threads
-                    .discard(key, &words, label.clone())?;
-                let ticket = std::rc::Rc::new(std::cell::RefCell::new(Some(ticket)));
-                let current = ticket.clone();
+                let threads = &mut root.pages.world.threads;
+                if threads.drafts.get(&key) != Some(&words) {
+                    return None;
+                }
+                threads.discard(key, &label);
+                let id = threads.acts.of(object(key))?.id;
+                let live = move |pages: &crate::gui::pages::States| {
+                    let act = pages.world.threads.acts.of(object(key));
+                    act.is_some_and(|act| act.id == id)
+                };
                 Some(crate::gui::DiscardedDraft::new(
+                    move |_, pages| live(pages),
                     move |_, pages| {
-                        current.borrow().as_ref().is_some_and(|ticket| {
-                            pages.world.threads.discarded.get_by(ticket).is_some()
-                        })
-                    },
-                    move |_, pages| {
-                        ticket.take().is_some_and(|ticket| {
-                            pages.world.threads.undo_discard(campaign, entry, ticket)
-                        })
+                        undo(&mut pages.world.threads, |threads| &mut threads.acts, id);
+                        !live(pages)
                     },
                 ))
             },
@@ -258,10 +188,10 @@ fn discard_thread(key: Key, words: &str, label: &str, cx: &Context<SplatRoot>) -
     kit::Button::quiet(control, "Discard")
         .name(name)
         .on_click(kit::clicked(cx, move |root| {
-            root.pages
-                .world
-                .threads
-                .discard(key, &expected, label.clone());
+            let threads = &mut root.pages.world.threads;
+            if threads.drafts.get(&key) == Some(&expected) {
+                threads.discard(key, &label);
+            }
         }))
 }
 
@@ -289,7 +219,7 @@ pub(super) fn render(
         .on_click(act(cx, move |root, _, index, _, _| {
             if let Some(page) = index.position(source) {
                 host.reader(root).show_heading(Some(heading.to_owned()));
-                host.take_nav(root, crate::world::Nav::Item(page), index);
+                host.go(root, index, page);
             } else {
                 root.app.world_page.reload.add(Changed::Everything);
             }
@@ -445,18 +375,11 @@ pub(super) fn render(
             "Add thread…",
         )
         .on_click(kit::clicked(cx, move |root| {
-            root.pages
-                .world
-                .threads
-                .discarded
-                .owner_changed(&key.into());
-            root.pages
-                .world
-                .threads
-                .drafts
-                .insert(key, format!("{link} "));
-            root.pages.world.threads.copied = None;
-            root.pages.world.threads.focus = Some(key);
+            let threads = &mut root.pages.world.threads;
+            threads.acts.changed(object(key));
+            threads.drafts.insert(key, format!("{link} "));
+            threads.copied = None;
+            threads.focus = Some(key);
         }))]));
     }
     Some(column.into_any_element())

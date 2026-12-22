@@ -64,8 +64,14 @@ impl LinkTarget {
 
 pub fn send_relative_link(ctx: &StateContext, path: String, from: Option<crate::lookup::NoteFile>) {
     use crate::lookup::card::{Destination, PendingLink};
-    let link = PendingLink::Relative { path, from };
-    send_destination(ctx, Destination::Pending(link));
+    send_destination(
+        ctx,
+        Destination::Pending(PendingLink {
+            target: path,
+            relative: true,
+            from,
+        }),
+    );
 }
 
 pub fn send_note_link(ctx: &StateContext, note: String, from: Option<crate::lookup::NoteFile>) {

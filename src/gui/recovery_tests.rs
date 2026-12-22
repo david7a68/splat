@@ -92,12 +92,12 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
         shell.replace_in("Date", date);
         shell = shell.restart(NAME, exit);
         let form = shell
-            .update_app(|app| app.sessions.gv_form())
+            .update_app(|app| app.sessions.form.clone())
             .expect("the unfinished form");
         assert_eq!(form.title, "Crossing the pass");
         assert_eq!(form.date, date);
         assert!(
-            form.creation.reason().is_some(),
+            shell.read_app(|app| app.sessions.form_ready().is_err()),
             "the invalid date still needs attention"
         );
         assert!(
@@ -111,13 +111,13 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
     shell.click("New session");
-    let form = shell.update_app(|app| app.sessions.gv_form()).unwrap();
+    let form = shell.update_app(|app| app.sessions.form.clone()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
     shell.click("Discard draft");
     shell.click("Undo discard of new session");
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().date),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().date),
         "2026-03-"
     );
     shell.click("Discard draft");
@@ -297,7 +297,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         Some(&file)
     );
     shell.press("ctrl-s");
-    assert!(shell.read_app(|app| app.library.disk_changed()));
+    assert!(shell.read_app(|app| app.library.disk.is_some()));
     assert_eq!(shell.library_draft(), draft);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
 }

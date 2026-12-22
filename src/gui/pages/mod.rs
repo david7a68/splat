@@ -84,7 +84,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     sessions::poll(root);
     settings::poll(root, window, cx);
     timeline::poll(root, window, cx);
-    root.follow_creation_undo();
+    world::poll(root);
 }
 
 /// Once per frame, after the frame logic has routed what each page and Lookup show and before
@@ -108,7 +108,6 @@ pub(crate) fn render_page(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.encounters.begin_frame();
     match root.app.page {
         Page::Screen => screen::render(root, window, cx),
         Page::Run => run::render(root, window, cx),

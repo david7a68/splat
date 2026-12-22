@@ -1,0 +1,239 @@
+//! Rests from the party tile, D&D Beyond's answers, and its rolls.
+use super::*;
+use crate::settings::Account::{Connected, NotConnected};
+use crate::timeline::Kind as Event;
+
+const FILE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "wide", "col": 0, "row": 0, "cols": 12, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "narrow", "col": 0, "row": 4, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
+const LONG: &str = "id:screen-table-4:wide-view-party-long";
+const REFUSED: &str = "This sign-in cannot edit this character on D&D Beyond.";
+
+/// Signed in to D&D Beyond with every sheet read, tonight's session in play and no fight open.
+fn resting(name: &str) -> Shell {
+    let mut shell = at(name, SIZES[1]);
+    shell.update_app(|app| app.settings.simulate(Connected));
+    shell.wait_until("the party's sheets", |root| {
+        let reader = &root.app.party.reader;
+        let mut members = reader.members.iter();
+        !reader.loading()
+            && !reader.members.is_empty()
+            && members.all(|member| reader.sheets.contains_key(&member.id))
+    });
+    new_session(&mut shell);
+    write_screen(&mut shell, FILE);
+    shell
+}
+
+fn members(shell: &mut Shell) -> Vec<(String, String)> {
+    shell.read_app(|app| {
+        let members = app.party.reader.members.iter();
+        members
+            .map(|member| (member.id.clone(), member.name.clone()))
+            .collect()
+    })
+}
+
+/// How many events of `kind` the Timeline has.
+fn count(shell: &mut Shell, kind: Event) -> usize {
+    shell.read_app(|app| {
+        let events = app.timeline.events().iter();
+        events.filter(|event| event.kind == kind).count()
+    })
+}
+
+fn rests(shell: &mut Shell) -> usize {
+    count(shell, Event::LongRest) + count(shell, Event::ShortRest)
+}
+
+/// Each sheet takes the rest on its way, but not `failing`.
+fn answer(shell: &mut Shell, failing: Option<&str>) {
+    for (id, _) in members(shell) {
+        let taken = match failing == Some(id.as_str()) {
+            true => Err(REFUSED.to_owned()),
+            false => Ok(()),
+        };
+        shell.update_app(move |app| app.simulate_rest_answer(&id, taken));
+    }
+    shell.wait(std::time::Duration::from_millis(50));
+}
+
+#[test]
+fn a_party_rest_asks_and_undo_takes_only_its_event() {
+    let mut shell = resting("screen-rests");
+    let party = members(&mut shell);
+    let sheets = party.len();
+    let (last, name) = party.last().cloned().unwrap();
+    shell.click(LONG);
+    let ask = format!(
+        "Take a long rest for the party? It goes to {sheets} sheets on D&D Beyond, which cannot undo it."
+    );
+    assert_eq!(
+        painted(&mut shell).matches(&ask).count(),
+        1,
+        "one ask for two tiles"
+    );
+    assert!(rests(&mut shell) == 0, "nothing before the answer");
+    shell.capture("screen-rests__01-ask__1920x1080");
+    shell.click("Take long rest");
+    assert_eq!(rests(&mut shell), 1);
+    let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
+    assert_eq!(
+        blocked.as_deref(),
+        Some("Wait for D&D Beyond to answer the last rest.")
+    );
+    answer(&mut shell, Some(&last));
+    let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
+    assert_eq!(painted(&mut shell).matches(&fault).count(), 1);
+    shell.capture("screen-rests__02-result__1920x1080");
+    shell.click("Dismiss this message");
+    shell.expect_absent(&fault, "the DM read it");
+    // A, an unrelated B, and Undo of A.
+    let before = count(&mut shell, Event::Day);
+    shell.update_and_notify(|root| {
+        let played = root.app.sessions.gv_played();
+        root.app.timeline.add(Event::Day, played);
+    });
+    shell.click("Undo add Long rest");
+    let now = (rests(&mut shell), count(&mut shell, Event::Day));
+    assert_eq!(now, (0, before + 1));
+    shell.expect_painted(
+        "D&D Beyond took the long rest",
+        "what the sheets said stays",
+    );
+    // The DM writes in the event: its Undo ends.
+    shell.click_through(&[LONG, "Take long rest"]);
+    answer(&mut shell, None);
+    shell.update_and_notify(|root| {
+        let timeline = &mut root.app.timeline;
+        let rest = timeline
+            .events()
+            .iter()
+            .rfind(|event| event.kind == Event::LongRest);
+        let id = rest.unwrap().id.clone();
+        timeline.edit_event(&id, |event| event.notes = "We camp.".into());
+    });
+    shell.expect_no_target("Undo add Long rest", "it would take the DM's words");
+    assert_eq!(rests(&mut shell), 1);
+}
+
+#[test]
+fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
+    let mut shell = resting("screen-rest-one");
+    let (id, name) = members(&mut shell)[0].clone();
+    shell.press("alt-1 down tab");
+    assert!(
+        !tile_has_keyboard(&mut shell, "wide"),
+        "Tab reaches the row's rests"
+    );
+    shell.press("shift-tab shift-f10");
+    shell.capture("screen-rest-one__01-menu__1920x1080");
+    shell.press("enter");
+    let ask = format!(
+        "Take a short rest for {name}? It goes to {name}’s sheet on D&D Beyond, which cannot undo it."
+    );
+    shell.expect_painted(&ask, "the ask");
+    shell.click("Cancel");
+    shell.expect_absent("Take a short rest", "Cancel");
+    let row = row_press(&mut shell, "table", "narrow", 0);
+    shell.right_click(&row);
+    shell.click(&format!("Long rest for {name}…"));
+    shell.click("Take long rest");
+    shell.update_app(move |app| app.simulate_rest_answer(&id, Ok(())));
+    shell.wait(std::time::Duration::from_millis(50));
+    shell.expect_painted(
+        &format!("D&D Beyond took the long rest for {name}."),
+        "the answer",
+    );
+    assert_eq!(rests(&mut shell), 0, "one player's rest is no event");
+    shell.expect_no_target("Undo add Long rest", "and has no Undo");
+
+    // A sheet goes between the ask and the answer: the DM sees the new list first.
+    shell.click(LONG);
+    let (unread, other) = members(&mut shell)[1].clone();
+    shell.update_app(move |app| app.party.reader.sheets.remove(&unread));
+    shell.click("Take long rest");
+    assert!(rests(&mut shell) == 0);
+    shell.expect_painted(&format!("Skip {other} on D&D Beyond."), "the new list");
+    shell.click("Cancel");
+
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.expect_painted("Rest party in Splat only", "offline");
+    shell.click(LONG);
+    assert_eq!(rests(&mut shell), 1, "no ask: nothing leaves Splat");
+    assert!(!shell.read_app(|app| app.rests.waiting()));
+    shell.click("Undo add Long rest");
+    playing(&mut shell);
+    shell.click(LONG);
+    assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
+    let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
+    assert_eq!(
+        blocked.as_deref(),
+        Some(crate::encounters::REST_BLOCKED_BY_RUN)
+    );
+}
+
+/// Rolls that arrive as the live stream sends them.
+fn rolls(shell: &mut Shell, ids: std::ops::Range<usize>, who: &str, private: bool) {
+    shell.update_and_notify(|root| {
+        for id in ids {
+            let (scope, target) = if private {
+                ("userId", "7")
+            } else {
+                ("gameId", "12")
+            };
+            let packet = serde_json::json!({ "gameId": "12", "id": id,
+                "eventType": "dice/roll/fulfilled", "messageScope": scope, "messageTarget": target,
+                "data": { "context": { "name": who }, "action": "Stealth", "rolls": [
+                    { "rollType": "check", "diceNotationStr": "1d20+4",
+                      "result": { "total": 12, "values": [8] } }] } });
+            root.app
+                .party
+                .reader
+                .simulate_message(&packet.to_string(), "12", "7");
+        }
+    });
+}
+
+#[test]
+fn beyond_rolls_show_in_their_tab_and_on_the_band() {
+    let mut shell = at("screen-beyond-rolls", crate::gui::WINDOW_MIN_SIZE);
+    shell.click("DM screen");
+    new_session(&mut shell);
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.click("tab Rolls");
+    shell.click("Open Settings");
+    assert_eq!(shell.page(), Page::Settings);
+    shell.click_through(&["DM screen", "tab What happened"]);
+    shell.update_app(|app| app.settings.simulate(Connected));
+    let unread = |shell: &mut Shell| shell.read_app(|app| app.party.reader.rolls.unread());
+    let before = shell.expect_unclipped("tab Rolls");
+    rolls(&mut shell, 1..3, "Sable", false);
+    rolls(&mut shell, 3..4, "Kestrel", true);
+    assert_eq!(unread(&mut shell), 3);
+    assert_eq!(
+        shell.expect_unclipped("tab Rolls"),
+        before,
+        "the count moves nothing"
+    );
+    shell.expect_unclipped("Private roll. Show recent D&D Beyond rolls");
+    shell.press("alt-r");
+    shell.expect_unclipped("Recent D&D Beyond rolls");
+    shell.expect_painted("Private · 1d20+4 · rolled 8", "the detail");
+    shell.capture("screen-beyond-rolls__01-history__960x640");
+    shell.press("escape");
+    rolls(&mut shell, 4..30, "Oren", false);
+    shell.click("tab Rolls");
+    assert_eq!(unread(&mut shell), 0, "the tab shows them");
+    // The reading place stays when a roll arrives. The top reads it.
+    let place = |shell: &mut Shell| tab_state(shell, "what-happened", |tab| tab.body.offset().y);
+    shell.press("alt-5 pagedown");
+    let down = place(&mut shell);
+    rolls(&mut shell, 30..31, "Sable", false);
+    assert_eq!((place(&mut shell), unread(&mut shell)), (down, 1));
+    shell.press("home");
+    assert_eq!(unread(&mut shell), 0);
+    shell.click("Arrange");
+    rolls(&mut shell, 31..32, "Iselle", false);
+    assert_eq!(unread(&mut shell), 1, "a preview reads nothing");
+}

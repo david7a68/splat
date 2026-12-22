@@ -1,14 +1,10 @@
+//! Check a tracker act against the current ledger before it writes.
 use super::*;
 use ledger::{Delta, ValueChange};
 use splat_content::dice::Random;
 
-#[derive(Clone, Copy, Debug)]
-pub struct QuickRef<'a> {
-    pub label: &'a str,
-    pub does: Option<&'a Does>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// A quick action by what it is, never by its place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRef {
     pub tracker: String,
@@ -28,19 +24,8 @@ impl ActionRef {
         }
     }
 
-    pub fn quick(&self) -> QuickRef<'_> {
-        QuickRef {
-            label: &self.label,
-            does: Some(&self.does),
-        }
-    }
-
     pub fn button_words(&self, asks: bool) -> String {
-        let mut words = self.words();
-        if asks {
-            words.push('…');
-        }
-        words
+        format!("{}{}", self.words(), if asks { "…" } else { "" })
     }
 
     pub fn words(&self) -> String {
@@ -51,26 +36,15 @@ impl ActionRef {
     }
 }
 
-impl<'a> From<&'a str> for QuickRef<'a> {
-    fn from(label: &'a str) -> Self {
-        Self { label, does: None }
-    }
+pub fn find_quick<'d>(def: &'d Definition, action: &ActionRef) -> Option<&'d Quick> {
+    let mut quick = def.quick.iter();
+    quick.find(|quick| quick.label == action.label && quick.does == action.does)
 }
 
-pub fn find_quick<'d>(def: &'d Definition, action: QuickRef<'_>) -> Result<&'d Quick, Refused> {
-    def.quick
-        .iter()
-        .find(|quick| {
-            quick.label == action.label && action.does.is_none_or(|does| *does == quick.does)
-        })
-        .ok_or(Refused::Changed(Part::Action))
-}
-
+/// `drawn` is the notice as the row that offered the act showed it.
 pub enum Act<'a> {
     Press {
-        key: &'a str,
-        instance: Option<&'a str>,
-        action: QuickRef<'a>,
+        action: &'a ActionRef,
         asked: Option<i64>,
     },
     Roll {
@@ -95,10 +69,16 @@ pub enum Act<'a> {
     },
 }
 
-#[derive(Clone, Copy)]
+const NOTE: &str = "Check the house rule note.";
+
+fn when<T>(held: Option<T>, else_words: &str) -> Result<T, String> {
+    held.ok_or_else(|| else_words.to_owned())
+}
+
 struct Record<'a> {
     rules: &'a Rules,
-    state: &'a State,
+    state: State,
+    values: HashMap<Line, i64>,
     new_id: fn() -> Uuid,
 }
 
@@ -110,148 +90,30 @@ impl Act<'_> {
         today: &Today,
         session: Option<Uuid>,
         new_id: fn() -> Uuid,
-    ) -> Result<Op, Refused> {
-        let state = &replay(rules, ledger, today);
-        let record = Record {
+    ) -> Result<Op, String> {
+        let mut record = Record {
             rules,
-            state,
+            state: replay(rules, ledger, today),
+            values: HashMap::new(),
             new_id,
         };
-        let entries = match self {
-            Act::Press {
-                key,
-                instance,
-                action,
-                asked,
-            } => press_entries(record, key, instance, action, asked)?,
-            Act::Set {
-                key,
-                instance,
-                value,
-            } => {
-                let def = rules
-                    .def(key)
-                    .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
-                if instance.is_some_and(|name| !def.per.iter().any(|word| word == name)) {
-                    return Err(Refused::Changed(Part::Name));
-                }
-                let change = Change {
-                    tracker: None,
-                    instance: None,
-                    add: None,
-                    set: Some(value),
-                };
-                let entry =
-                    change_entry(record, &mut HashMap::new(), key, instance, &change, None)?;
-                vec![Entry::new(Action::Change(entry))]
-            }
-            Act::Roll {
-                drawn,
-                table,
-                typed,
-            } => {
-                let open = open_as_drawn(state, drawn)?;
-                let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;
-                let names = mark
-                    .tables
-                    .iter()
-                    .find(|t| t.key() == table)
-                    .ok_or(Refused::Changed(Part::Table))?
-                    .names();
-                let rolled = open.rolls.iter().filter(|roll| roll.table == table).count();
-                let name = if names.is_empty() {
-                    None
-                } else {
-                    Some(names.get(rolled).ok_or(Refused::EveryNameRolled)?.clone())
-                };
-                if typed.is_some()
-                    && rolled
-                        != drawn
-                            .rolls
-                            .iter()
-                            .filter(|roll| roll.table == table)
-                            .count()
-                {
-                    return Err(Refused::Changed(Part::Notice));
-                }
-                let (_, value, row) = roll_table(rules, table, typed, new_id)?;
-                vec![Entry::new(Action::Notice {
-                    notice: open.id.clone(),
-                    act: NoticeAct::Roll(TableRoll {
-                        table: table.to_owned(),
-                        name,
-                        value,
-                        row,
-                    }),
-                })]
-            }
-            Act::Done { drawn, ticked } => {
-                let open = open_as_drawn(state, drawn)?;
-                let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;
-                if mark.changes.len() != ticked.len() {
-                    return Err(Refused::Changed(Part::Mark));
-                }
-                let why = format!("{} done", open.name(rules));
-                let changes = mark
-                    .changes
-                    .iter()
-                    .zip(ticked)
-                    .filter_map(|(change, on)| on.then_some(change));
-                let mut entries: Vec<_> = record
-                    .changes(changes, &open.key, open.instance.as_deref(), &why, None)?
-                    .into_iter()
-                    .map(Action::Change)
-                    .map(Entry::new)
-                    .collect();
-                entries.push(Entry::new(Action::Notice {
-                    notice: open.id.clone(),
-                    act: NoticeAct::Done,
-                }));
-                entries
-            }
-            Act::Dismiss { drawn } => {
-                let open = open_as_drawn(state, drawn)?;
-                vec![dismissed(open.id.clone())]
-            }
-            Act::DismissAll { drawn } => {
-                let open = open_as_drawn(state, drawn)?;
-                let NoticeRef::Day { mark, .. } = &open.id else {
-                    return Err(Refused::Changed(Part::Notice));
-                };
-                if open.days != drawn.days {
-                    return Err(Refused::Changed(Part::DayCount));
-                }
-                open.days
-                    .iter()
-                    .map(|&day| {
-                        dismissed(NoticeRef::Day {
-                            mark: mark.clone(),
-                            day,
-                        })
-                    })
-                    .collect()
-            }
-        };
-        Ok(stamp(entries, session, new_id))
+        let mut entries: Vec<Entry> = record.actions(self)?.into_iter().map(Into::into).collect();
+        let id = |kind| format!("{kind}-{}", &new_id().simple().to_string()[24..]);
+        let press = (entries.len() > 1).then(|| id("u"));
+        for entry in &mut entries {
+            entry.id = id("c");
+            entry.press.clone_from(&press);
+            entry.session = session;
+        }
+        Ok(Op::Append(entries))
     }
 }
 
-fn dismissed(id: NoticeRef) -> Entry {
-    Entry::new(Action::Notice {
-        notice: id,
-        act: NoticeAct::Dismissed,
-    })
-}
-
-fn roll_dice(dice: &str, new_id: fn() -> Uuid) -> Option<(i64, Vec<i64>)> {
+fn roll_dice(dice: &str, new_id: fn() -> Uuid) -> Option<(i64, String)> {
     let mut random = Random::seeded(new_id().as_u128() as u64);
     let roll = Dice::parse(dice).ok()?.roll(&mut random, false).ok()?;
-    Some((roll.total, roll.dice))
-}
-
-fn faces_text(dice: &str, faces: &[i64]) -> String {
-    let faces: Vec<String> = faces.iter().map(ToString::to_string).collect();
-    format!("{dice}: [{}]", faces.join(", "))
+    let faces: Vec<String> = roll.dice.iter().map(ToString::to_string).collect();
+    Some((roll.total, format!("{dice}: [{}]", faces.join(", "))))
 }
 
 pub fn roll_range(rules: &Rules, key: &str) -> Option<(i64, i64)> {
@@ -259,192 +121,197 @@ pub fn roll_range(rules: &Rules, key: &str) -> Option<(i64, i64)> {
     Dice::parse(&table.dice).ok().map(|dice| dice.range())
 }
 
-fn roll_table(
-    rules: &Rules,
-    key: &str,
-    typed: Option<i64>,
-    new_id: fn() -> Uuid,
-) -> Result<(String, i64, String), Refused> {
-    let table = rules
-        .tables
-        .as_ref()
-        .and_then(|tables| tables.table(key))
-        .ok_or_else(|| Refused::UnknownTable(key.to_owned()))?;
-    if table.fault().is_some() {
-        return Err(Refused::TableCannotRoll(key.to_owned()));
-    }
-    let (total, faces) = match typed {
-        Some(total) => {
-            let (low, high) =
-                roll_range(rules, key).ok_or_else(|| Refused::TableCannotRoll(key.to_owned()))?;
-            if !(low..=high).contains(&total) {
-                return Err(Refused::NoRow {
-                    table: key.to_owned(),
-                    total,
-                });
+impl<'a> Record<'a> {
+    fn actions(&mut self, act: Act<'_>) -> Result<Vec<Action>, String> {
+        let rules = self.rules;
+        let ended = |notice, act| Action::Notice { notice, act };
+        Ok(match act {
+            Act::Press { action, asked } => {
+                let (key, instance) = (action.tracker.as_str(), action.line.as_deref());
+                let def = self.tracker(key, instance)?;
+                let quick = when(find_quick(def, action), RULES_CHANGED)?;
+                let (changes, table) = quick.does.parts();
+                let mut done = Vec::new();
+                for change in &changes {
+                    done.push(self.change(key, instance, change, Some(&action.label), asked)?);
+                }
+                if let Some(table) = table {
+                    let (dice, _, row) = self.table(table, None)?;
+                    done[0].roll = Some(dice);
+                    done[0].row = Some(row);
+                }
+                done.into_iter().map(Action::Change).collect()
             }
-            (total, Vec::new())
-        }
-        None => roll_dice(&table.dice, new_id)
-            .ok_or_else(|| Refused::TableCannotRoll(key.to_owned()))?,
-    };
-    let row = table
-        .rows
-        .iter()
-        .find(|row| (row.min..=row.max).contains(&total))
-        .map(|row| row.text.clone())
-        .ok_or_else(|| Refused::NoRow {
-            table: key.to_owned(),
-            total,
-        })?;
-    Ok((faces_text(&table.dice, &faces), total, row))
-}
-
-fn change_entry(
-    record: Record<'_>,
-    values: &mut HashMap<(String, Option<String>), i64>,
-    key: &str,
-    instance: Option<&str>,
-    change: &Change,
-    asked: Option<i64>,
-) -> Result<ValueChange, Refused> {
-    let Record {
-        rules,
-        state,
-        new_id,
-        ..
-    } = record;
-    let target = rules
-        .def(key)
-        .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
-    let instance = instance.filter(|_| !target.per.is_empty());
-    if !target.has_line(instance) {
-        return Err(Refused::NoLine {
-            tracker: target.name.clone(),
-            line: instance.map(str::to_owned),
-        });
-    }
-    let place = (key.to_owned(), instance.map(str::to_owned));
-    let before = values
-        .get(&place)
-        .copied()
-        .unwrap_or_else(|| state.value(rules, key, instance));
-    let bad_amount = || Refused::BadAmount(target.name.clone());
-    let number = |value| i32::try_from(value).map_err(|_| bad_amount());
-    let mut roll = None;
-    let amount = match (
-        change.set,
-        change
-            .add
-            .as_ref()
-            .map(Amount::read)
-            .transpose()
-            .map_err(|_| bad_amount())?,
-    ) {
-        (Some(set), None) => Delta::Set {
-            set: number(set)?,
-            was: Some(before),
-        },
-        (None, Some(Add::Number(n))) => Delta::Add { add: number(n)? },
-        (None, Some(Add::Dice(dice))) => {
-            let (total, faces) = roll_dice(&dice, new_id).ok_or_else(bad_amount)?;
-            roll = Some(faces_text(&dice, &faces));
-            Delta::Add {
-                add: number(total)?,
+            Act::Set {
+                key,
+                instance,
+                value,
+            } => {
+                self.tracker(key, instance)?;
+                let change = Change {
+                    tracker: None,
+                    instance: None,
+                    add: None,
+                    set: Some(value),
+                };
+                vec![Action::Change(
+                    self.change(key, instance, &change, None, None)?,
+                )]
             }
-        }
-        (None, Some(Add::Ask { minus })) => {
-            let typed = asked.ok_or(Refused::NoNumber)?;
-            let value = if minus {
-                typed.checked_neg().ok_or_else(bad_amount)?
-            } else {
-                typed
-            };
-            Delta::Add {
-                add: number(value)?,
+            Act::Roll {
+                drawn,
+                table,
+                typed,
+            } => {
+                let open = self.open(drawn)?;
+                let mark = when(mark_of(rules, &open), RULES_CHANGED)?;
+                let marked = mark.tables.iter().find(|marked| marked.key() == table);
+                let names = when(marked, RULES_CHANGED)?.names();
+                let rolls = |notice: &Notice| {
+                    let rolls = notice.rolls.iter();
+                    rolls.filter(|roll| roll.table == table).count()
+                };
+                let rolled = rolls(&open);
+                if !names.is_empty() && rolled >= names.len() {
+                    return Err("Each name has its roll.".into());
+                }
+                if typed.is_some() && rolled != rolls(drawn) {
+                    return Err(LEDGER_CHANGED.into());
+                }
+                let (_, value, row) = self.table(table, typed)?;
+                let roll = TableRoll {
+                    table: table.to_owned(),
+                    name: names.get(rolled).cloned(),
+                    value,
+                    row,
+                };
+                vec![ended(open.id, NoticeAct::Roll(roll))]
             }
+            Act::Done { drawn, ticked } => {
+                let open = self.open(drawn)?;
+                let mark = when(mark_of(rules, &open), RULES_CHANGED)?;
+                if mark.changes.len() != ticked.len() {
+                    return Err(RULES_CHANGED.into());
+                }
+                let why = format!("{} done", open.name(rules));
+                let mut done = Vec::new();
+                for (change, _) in mark.changes.iter().zip(ticked).filter(|(_, on)| **on) {
+                    let instance = open.instance.as_deref();
+                    let change = self.change(&open.key, instance, change, Some(&why), None)?;
+                    done.push(Action::Change(change));
+                }
+                done.push(ended(open.id, NoticeAct::Done));
+                done
+            }
+            Act::Dismiss { drawn } => vec![ended(self.open(drawn)?.id, NoticeAct::Dismissed)],
+            Act::DismissAll { drawn } => {
+                let open = self.open(drawn)?;
+                if open.days != drawn.days {
+                    return Err(DAY_CHANGED.into());
+                }
+                let day = |&day| {
+                    let mark = open.key.clone();
+                    ended(NoticeRef::Day { mark, day }, NoticeAct::Dismissed)
+                };
+                open.days.iter().map(day).collect()
+            }
+        })
+    }
+
+    fn tracker(&self, key: &str, pressed: Option<&str>) -> Result<&'a Definition, String> {
+        let def = self.rules.def(key);
+        let def = def.ok_or_else(|| format!("No tracker in play has the key “{key}”. {NOTE}"))?;
+        let held = pressed.is_none() || def.has_line(pressed);
+        when(held.then_some(def), RULES_CHANGED)
+    }
+
+    fn open(&self, drawn: &Notice) -> Result<Notice, String> {
+        if drawn.id.change().is_none() && self.state.clock_not_read.is_some() {
+            return Err("The Timeline cannot be read, so the campaign day is not known.".into());
         }
-        _ => return Err(Refused::NoAmount(target.name.clone())),
-    };
-    let after = amount.value_after(before).ok_or_else(bad_amount)?;
-    if let Some(min) = target.min
-        && after < min
-        && after < before
-    {
-        return Err(Refused::BelowMin {
-            tracker: target.name.clone(),
-            min,
-        });
+        let same = |open: &&Notice| {
+            (&open.id, &open.key, &open.instance) == (&drawn.id, &drawn.key, &drawn.instance)
+        };
+        when(self.state.due.iter().find(same).cloned(), LEDGER_CHANGED)
     }
-    values.insert(place.clone(), after);
-    Ok(ValueChange {
-        tracker: place.0,
-        instance: place.1,
-        amount,
-        why: None,
-        roll,
-        row: None,
-    })
-}
 
-fn stamp(mut entries: Vec<Entry>, session: Option<Uuid>, new_id: fn() -> Uuid) -> Op {
-    let press = (entries.len() > 1).then(|| ledger::new_id("u", new_id()));
-    for entry in &mut entries {
-        entry.id = ledger::new_id("c", new_id());
-        entry.press = press.clone();
-        entry.session = session;
+    fn table(&self, key: &str, typed: Option<i64>) -> Result<(String, i64, String), String> {
+        let cannot = || format!("The roll table “{key}” cannot be rolled. {NOTE}");
+        let table = self.rules.tables.as_ref().and_then(|t| t.table(key));
+        let table = table
+            .filter(|table| table.fault().is_none())
+            .ok_or_else(cannot)?;
+        let (total, dice) = match typed {
+            Some(total) => (total, String::new()),
+            None => roll_dice(&table.dice, self.new_id).ok_or_else(cannot)?,
+        };
+        let (low, high) = roll_range(self.rules, key).ok_or_else(cannot)?;
+        let mut rows = table.rows.iter().filter(|_| (low..=high).contains(&total));
+        let row = rows.find(|row| (row.min..=row.max).contains(&total));
+        let row =
+            row.ok_or_else(|| format!("The roll table “{key}” has no row for {total}. {NOTE}"))?;
+        Ok((dice, total, row.text.clone()))
     }
-    Op::Append(entries)
-}
 
-impl Record<'_> {
-    fn changes<'a>(
-        self,
-        changes: impl IntoIterator<Item = &'a Change>,
+    /// It uses the pressed line unless it names another, and counts from the value left so far.
+    fn change(
+        &mut self,
         key: &str,
         instance: Option<&str>,
-        label: &str,
+        change: &Change,
+        why: Option<&str>,
         asked: Option<i64>,
-    ) -> Result<Vec<ValueChange>, Refused> {
-        let mut values = HashMap::new();
-        changes
-            .into_iter()
-            .map(|change| {
-                let target = change.tracker.as_deref().unwrap_or(key);
-                let line = change.instance.as_deref().or(instance);
-                let mut entry = change_entry(self, &mut values, target, line, change, asked)?;
-                entry.why = Some(label.to_owned());
-                Ok(entry)
-            })
-            .collect()
+    ) -> Result<ValueChange, String> {
+        let key = change.tracker.as_deref().unwrap_or(key);
+        let target = self.tracker(key, None)?;
+        let name = &target.name;
+        let instance = change.instance.as_deref().or(instance);
+        let instance = instance.filter(|_| !target.per.is_empty());
+        if !target.has_line(instance) {
+            return Err(match instance {
+                Some(line) => format!("{name} has no line for {line}. {NOTE}"),
+                None => RULES_CHANGED.into(),
+            });
+        }
+        let line = (key.to_owned(), instance.map(str::to_owned));
+        let before = self.values.get(&line).copied();
+        let before = before.unwrap_or_else(|| self.state.value(self.rules, key, instance));
+        let bad_amount = || format!("{name} cannot use this amount. {NOTE}");
+        let number = |value| i32::try_from(value).map_err(|_| bad_amount());
+        let mut roll = None;
+        let amount = if let Some(set) = change.set {
+            Delta::Set {
+                set: number(set)?,
+                was: Some(before),
+            }
+        } else {
+            let add = change.add.as_ref().and_then(|add| add.read().ok());
+            let add = match add.ok_or_else(bad_amount)? {
+                Add::Number(n) => n,
+                Add::Dice(dice) => {
+                    let (total, faces) = roll_dice(dice, self.new_id).ok_or_else(bad_amount)?;
+                    roll = Some(faces);
+                    total
+                }
+                Add::Ask { minus } => {
+                    let typed = when(asked, "Type a whole number.")?;
+                    if minus { typed.saturating_neg() } else { typed }
+                }
+            };
+            Delta::Add { add: number(add)? }
+        };
+        let after = amount.value_after(before).ok_or_else(bad_amount)?;
+        if let Some(min) = target.min.filter(|min| after < *min && after < before) {
+            return Err(format!("{name} cannot go below {min}."));
+        }
+        self.values.insert(line.clone(), after);
+        Ok(ValueChange {
+            tracker: line.0,
+            instance: line.1,
+            amount,
+            why: why.map(str::to_owned),
+            roll,
+            row: None,
+        })
     }
-}
-
-fn press_entries(
-    context: Record<'_>,
-    key: &str,
-    instance: Option<&str>,
-    action: QuickRef<'_>,
-    asked: Option<i64>,
-) -> Result<Vec<Entry>, Refused> {
-    let Record { rules, new_id, .. } = context;
-    let def = rules
-        .def(key)
-        .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
-    if instance.is_some_and(|name| !def.per.iter().any(|word| word == name)) {
-        return Err(Refused::Changed(Part::Name));
-    }
-    let quick = find_quick(def, action)?;
-    let changes = quick.does.changes();
-    let mut entries = context.changes(changes.iter(), key, instance, action.label, asked)?;
-    if let Some(table) = quick.does.table() {
-        let (dice, _, row) = roll_table(rules, table, None, new_id)?;
-        entries[0].roll = Some(dice);
-        entries[0].row = Some(row);
-    }
-    Ok(entries
-        .into_iter()
-        .map(Action::Change)
-        .map(Entry::new)
-        .collect())
 }

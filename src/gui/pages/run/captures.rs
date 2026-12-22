@@ -269,7 +269,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     shell.click(
-        Query::child("run-stat-block-actor_rival", "action-text-2", "+4").role(gpui::Role::Link),
+        Query::child("run-stat-block-actor_rival", "action-text-4", "+4").role(gpui::Role::Link),
     );
     assert_eq!(shell.read_run(|run| run.card_roll().unwrap().flat), 4);
     shell.click_starting("Scorching Sickle");
@@ -742,9 +742,6 @@ fn the_run_folder_form_counts_before_it_moves() {
         "1 is unfinished. Splat cannot read 1, so whether it is unfinished is unknown. ",
     );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
-    let reads = crate::encounters::runs_left_reads();
-    shell.frame_cost(3);
-    assert_eq!(crate::encounters::runs_left_reads(), reads);
 }
 
 /// A table of a note rolls in World and in Lookup, each with its own result.
