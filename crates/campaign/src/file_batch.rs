@@ -292,8 +292,19 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+        use rustix::{
+            fs::{CWD, RenameFlags, renameat_with},
+            io::Errno,
+        };
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            // Some network and FUSE mounts know no such rename: look first, then rename.
+            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
+                if fs::symlink_metadata(to).is_err() =>
+            {
+                fs::rename(from, to)
+            }
+            moved => Ok(moved?),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     Err(io::Error::other(format!("{from:?} cannot move to {to:?}.")))

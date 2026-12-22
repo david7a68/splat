@@ -64,7 +64,7 @@ pub(crate) fn indexed_note(
         .trim_start()
         .strip_prefix(&format!("# {}\n", note.name))
         .unwrap_or(&note.body);
-    let (body, changes) = super::rewrite_links(shown, images, names, |_| super::NOTE_LINK, true);
+    let (body, changes) = super::rewrite_links(shown, images, names, true);
     if note.role != super::Role::World {
         let editor = super::edit::editor_body(&note.body, &note.name);
         let mut changes = changes.into_iter().peekable();

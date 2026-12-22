@@ -35,7 +35,7 @@ impl Change {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
         if let (Some(id), _) = self.ids().filter(|(left, back)| left != back).unzip() {
-            texts.guard_identity(campaign.id, id)?;
+            texts.guard_identity(id)?;
             crate::canvas::check_retired_id(&campaign.path, id)?;
         }
         for made in &self.created {
@@ -148,8 +148,6 @@ struct LogDraft {
     stamp: Option<LogStamp>,
     from: Option<Uuid>,
     #[serde(skip)]
-    moved: Option<stories::Reminder>,
-    #[serde(skip)]
     select: bool,
     #[serde(skip)]
     focus: bool,
@@ -164,10 +162,8 @@ impl LogDraft {
 /// What the Log line editor shows.
 pub struct LogView {
     pub more: bool,
-    pub moved: bool,
     pub reminder: Option<String>,
     pub stamp: Option<String>,
-    pub use_current: Option<String>,
     pub words: String,
     pub name: String,
     pub select: bool,
@@ -301,6 +297,7 @@ pub struct TitleFacts {
     pub add: Option<StartFight>,
 }
 
+#[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
     watch: Watch,
@@ -345,13 +342,6 @@ pub struct NoteFacts {
     pub has_prose: bool,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl Default for Reader {
-    fn default() -> Self {
-        texts::WorldNotes::default().reader()
-    }
-}
-
 fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
 }
@@ -362,39 +352,8 @@ const TAKEN: &str = "New unsaved words are here now. Save or discard them first.
 impl Reader {
     pub fn new(texts: texts::Texts) -> Self {
         Self {
-            acts: Acts::default(),
-            watch: Watch::default(),
-            elsewhere: Vec::new(),
-            campaign: None,
-            index: None,
-            reload: Changed::Nothing,
-            nav: None,
             texts,
-            draft_editor: Default::default(),
-            showing: None,
-            fields: Vec::new(),
-            focus_field: None,
-            logs: Vec::new(),
-            links_from: None,
-            picker: None,
-            other_type: String::new(),
-            adding: None,
-            many: None,
-            place_choices_open: false,
-            passage: None,
-            focus_text: None,
-            form_focused: false,
-            compact: false,
-            facts: None,
-            asks: Vec::new(),
-            run_owner: None,
-            start_blocked: None,
-            beside_editor: false,
-            sides: None,
-            in_run: Default::default(),
-            played: None,
-            played_id: None,
-            day: None,
+            ..Default::default()
         }
     }
 
@@ -588,10 +547,6 @@ impl Reader {
         fields
             .map(|draft| (draft.note, draft.name.as_str(), draft.words.as_str()))
             .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
-    }
-
-    pub fn has_unsaved_edits(&self) -> bool {
-        self.unsaved_words().next().is_some() || self.texts.any_unsaved()
     }
 
     pub fn unsaved(&self, id: Uuid) -> bool {
@@ -818,31 +773,32 @@ impl Reader {
         }
     }
 
+    /// Ticks, answers or reopens the question on line `at`, or where that question went. The
+    /// answer is the line that changed.
     pub fn write_question(
         &self,
         campaign: &Campaign,
         item: &Item,
-        (at, moved): (usize, bool),
+        mut at: usize,
         line: &str,
         answer: &str,
         done: bool,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let entry = &item.entry;
         self.texts
             .write(campaign, &entry.path, entry.id, |before| {
-                if moved && done && checks::unique_task(before, line) != Some(at) {
-                    return Err(
-                        "The question changed or appears more than once. Check the note.".into(),
-                    );
-                }
-                checks::decide_file(before, at, line, answer, done).ok_or_else(|| {
-                    format!(
-                        "This question changed in {}. Nothing was written.",
-                        entry.name
-                    )
-                })
+                let change = |at| checks::decide_file(before, at, line, answer, done);
+                change(at)
+                    .or_else(|| {
+                        at = checks::unique_task(before, line).filter(|_| done)?;
+                        change(at)
+                    })
+                    .ok_or_else(|| {
+                        let name = &entry.name;
+                        format!("This question changed in {name}. Nothing was written.")
+                    })
             })
-            .map(drop)
+            .map(|_| at)
     }
 
     pub fn overwrite_text(&mut self, id: Uuid) {
@@ -1447,34 +1403,7 @@ impl Reader {
         Ok(())
     }
 
-    /// Takes the file's value in place of the DM's words, with an Undo.
-    pub fn reload_field(&mut self, field: InlineField) {
-        let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
-            return;
-        };
-        let draft = self.fields[at].clone();
-        let FieldState::Conflict { theirs, unread } = &draft.state else {
-            return;
-        };
-        if unread.is_some() {
-            self.fields.remove(at);
-        } else {
-            self.fields[at] = FieldDraft {
-                start: theirs.clone(),
-                words: theirs.clone(),
-                state: FieldState::Idle,
-                ..draft.clone()
-            };
-        }
-        let name = self.field_name(&draft);
-        self.acts.done(
-            draft.object(),
-            format!("Reloaded {name} from the note."),
-            format!("Undo reload {name}"),
-            move |reader| reader.put_back(&draft),
-        );
-    }
-
+    /// Saves over the value that the file holds now, after the DM saw it.
     pub fn overwrite_field(&mut self, field: InlineField) {
         let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
             return;
@@ -1483,11 +1412,11 @@ impl Reader {
         if let FieldState::Conflict { theirs, unread } = std::mem::take(&mut draft.state) {
             draft.start = theirs;
             draft.accepted = unread;
-            self.commit_field(at, false);
+            self.save_field(field);
         }
     }
 
-    /// Enter and Save.
+    /// Enter and Save. They wait while the file holds another value.
     pub fn save_field(&mut self, field: InlineField) {
         let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
             return;
@@ -1771,22 +1700,12 @@ impl Reader {
         let mut lines = self.logs.iter().filter(|log| log.note == item.entry.id);
         let open = lines.next()?;
         let named = |stamp: &str| plain_named_links(stamp, index.session_names());
-        let current = self.current_stamp();
         Some(LogView {
             more: lines.next().is_some(),
-            moved: open.moved.is_some(),
             reminder: match &open.source {
                 LogSource::Reminder(reminder) => Some(reminder.describe()),
                 _ => None,
             },
-            use_current: open
-                .stamp
-                .as_ref()
-                .filter(|stamp| !matches!(open.source, LogSource::Scene(_)) && **stamp != current)
-                .map(|_| match current.words() {
-                    Some(stamp) => format!("Use {}", named(&stamp)),
-                    None => "Remove session and day".to_owned(),
-                }),
             stamp: self
                 .stamp_of(open)
                 .map(|stamp| format!("{}:", named(&stamp))),
@@ -1811,22 +1730,6 @@ impl Reader {
         if let Some(open) = self.log() {
             open.stamp = (!words.is_empty()).then(|| open.stamp.take().unwrap_or(first));
             words.clone_into(&mut open.words);
-        }
-    }
-
-    pub fn use_current_stamp(&mut self) {
-        let now = self.current_stamp();
-        if let Some(open) = self.log() {
-            open.stamp = Some(now);
-        }
-    }
-
-    pub fn reconnect_reminder(&mut self) {
-        if let Some(open) = self.log()
-            && let Some(moved) = open.moved.take()
-        {
-            open.source = LogSource::Reminder(moved);
-            self.save_log();
         }
     }
 
@@ -1863,17 +1766,11 @@ impl Reader {
                 "Undo add Log line".to_owned(),
             )
         };
-        let mut moved = None;
         let object = self.write((&campaign, item), labels, |before| match reminder {
-            Some(reminder) => reminder.record(before, &line).inspect_err(|_| {
-                moved = reminder.unique(before).filter(|cue| cue != reminder);
-            }),
+            Some(reminder) => reminder.record(before, &line),
             None => lines::add_log(before, &line),
         });
         let Some(object) = object else {
-            if let Some(open) = self.log() {
-                open.moved = moved;
-            }
             return;
         };
         if let Some(at) = self.log_at(item.entry.id) {
@@ -2057,7 +1954,13 @@ impl Reader {
     pub fn title_facts(&self, item: &Item, index: &ContentIndex) -> TitleFacts {
         let own = self.campaign.is_some();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
-        let kind = ReaderStatus::of(item, index, own).kind_words(item, duplicate);
+        let kind = if own && has_status_row(item, index) {
+            type_label(&world_type(&item.entry))
+        } else if duplicate {
+            crate::library::presentation::subtitle(&item.entry)
+        } else {
+            item.subtitle.clone()
+        };
         let id = item.entry.id;
         let fight = || start_fight(item, index);
         TitleFacts {
@@ -2342,7 +2245,7 @@ fn field_rows(reader: Option<&Reader>, item: &Item, index: &ContentIndex) -> Vec
         let empty = words.trim().is_empty();
         let status = field == InlineField::Status;
         let shows = if status {
-            ReaderStatus::of(item, index, true) == ReaderStatus::Row
+            has_status_row(item, index)
         } else {
             unread || !empty || offered(key)
         };
