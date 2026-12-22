@@ -186,6 +186,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         let mut found = paths(index, index.search(words));
         found.push(format!("{:?}", index.search_best(words, 3).1));
         found.push(format!("names {}", index.names_exactly(words)));
+        found.extend(index.place_suggestions(words).map(str::to_owned));
         let spelled = index.spelling.contains(words);
         all.insert(format!("search {words}"), format!("{found:#?} {spelled}"));
     }
