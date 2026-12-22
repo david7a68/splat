@@ -1031,7 +1031,7 @@ impl Empty {
     /// Removes the file while it holds the bytes the check read. Whether it went.
     pub fn remove(self) -> bool {
         use splat_campaign::file_batch::remove_read;
-        matches!(remove_read(&self.path, &self.bytes), Ok(_))
+        remove_read(&self.path, &self.bytes).is_ok()
     }
 }
 
