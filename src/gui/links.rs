@@ -467,8 +467,8 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
     let item = index.items.get(at)?;
     let path = &item.entry.path;
     let link = written_link(index, at, None, LinkContext::Prose);
-    let detail = if !item.is_campaign_note() {
-        let what = item.result_detail_marked(None);
+    let detail = if !item.is_private() {
+        let what = item.result_detail(None);
         Detail::Words(format!("{SPLAT_ONLY}{what}").into())
     } else if matches!(link, Ok(NoteLink::Vault(_))) {
         Detail::Path(path.clone().into())
@@ -823,7 +823,7 @@ fn write_target(
     let name = target.split('#').next().unwrap_or_default();
     if reads(&link) {
         let link = for_context(&link, context);
-        let vault = item.is_campaign_note() && name.parse::<Uuid>().is_err();
+        let vault = item.is_private() && name.parse::<Uuid>().is_err();
         return Ok(match vault {
             true => NoteLink::Vault(link),
             false => NoteLink::SplatOnly(link),
@@ -1007,7 +1007,7 @@ impl CampaignLinks {
     pub fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
         let (tier, _) = self.name_match(at, words)?;
         let library = match Place::decode(at) {
-            Place::Note(at) => !self.index()?.items.get(at)?.is_campaign_note(),
+            Place::Note(at) => !self.index()?.items.get(at)?.is_private(),
             Place::Event(_) => false,
         };
         Some((tier, tier != 0 && library))
@@ -1018,7 +1018,7 @@ impl CampaignLinks {
             return None;
         };
         let index = self.index()?;
-        let item = index.items.get(at).filter(|item| item.is_campaign_note())?;
+        let item = index.items.get(at).filter(|item| item.is_private())?;
         Some(match &*item.entry.kind {
             "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
             _ => item.subtitle.clone(),
@@ -1218,7 +1218,7 @@ impl CampaignLinks {
     pub fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
         let index = self.index();
         index.map_or_else(Default::default, |index| {
-            index.world_lists().custom_types.clone()
+            index.world_lists.custom_types.clone()
         })
     }
 

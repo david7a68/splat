@@ -5,7 +5,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::design::signed;
 use crate::encounter_run::{Condition, effect::Time};
 use crate::gui::{icons, kit, theme};
-use crate::library::creature::{self, ABILITIES, stat};
+use crate::library::creature;
 use crate::library::spells::{SpellLine, SpellTile};
 use crate::rolls::{self, Chip, plain};
 use gpui::{
@@ -202,21 +202,6 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
                 .children(parts),
         );
     }
-    let mut table = kit::flex_row().w_full().flex_wrap();
-    let mut saves = kit::h_flex().flex_wrap().gap_x(S);
-    for ability in ABILITIES {
-        let Some(score) = stat(entry, ability) else {
-            continue;
-        };
-        let name = dice_text::ability(ability).unwrap_or(ability);
-        let cell = div().w(gpui::relative(1. / 3.)).min_w(px(92.));
-        table = table.child(cell.child(ability_check(out, ability, name, score)));
-        if let Some(save) = stat(entry, &format!("save_{ability}")) {
-            let label = format!("{} {}", ability[..3].to_uppercase(), signed(save));
-            let link = RollLink::d20(D20::Save, save, name);
-            saves = saves.child(roll(out, &format!("save-{ability}"), &label, link));
-        }
-    }
     let printed: Vec<_> = creature::vital_rows(entry)
         .into_iter()
         .map(|(label, value)| match label {
@@ -226,58 +211,18 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
         })
         .collect();
     out.push(summary);
-    out.push(table);
+    out.items.extend(stat_block::abilities(out, entry));
     let details = kit::v_flex()
         .gap(XS)
-        .child(saves)
         .children(stat_block::detail_rows(out, entry, false))
         .when(!printed.is_empty(), |details| {
             details.child(kit::fact::secondary_line("Printed", printed))
         });
     out.push(
-        kit::QuietSection::new(out.child("secondary"), "Saves, skills and details")
+        kit::QuietSection::new(out.child("secondary"), "Skills and details")
             .default_open(true)
             .child(details),
     );
-}
-
-fn ability_check(
-    out: &Out<'_>,
-    ability: &'static str,
-    name: &str,
-    score: i64,
-) -> gpui::Stateful<gpui::Div> {
-    let c = colors();
-    let bonus = (score - 10).div_euclid(2);
-    let label = format!("{name} {}", signed(bonus));
-    let link = RollLink::d20(D20::Check, bonus, name);
-    let ctx = out.ctx.as_ref();
-    let keyboard = out.keyboard(ability);
-    let focus = keyboard.focus.clone();
-    let shown = kit::h_flex()
-        .id(out.child(ability))
-        .relative()
-        .children(kit::roll_link::result(ctx, &focus))
-        .w_full()
-        .h(Density::Read.control())
-        .cursor_pointer()
-        .rounded(theme::RADIUS_CONTROL)
-        .hover(|s| s.bg(c.hover))
-        .gap(px(6.0))
-        .child(kit::text(Type::Label, c.muted, ability[..3].to_uppercase()))
-        .child(kit::text(Type::Numeral, c.text, score.to_string()))
-        .child(
-            kit::text(Type::Strong, c.turn.current, signed(bonus))
-                .border_b(theme::HAIRLINE_WIDTH)
-                .border_color(c.accent),
-        )
-        .with_tooltip(rolls::hint(&link));
-    let ask = rolls::Ask {
-        intent: rolls::Intent::Number,
-        ..rolls::Ask::action(ctx, &out.text.rolls, link, None)
-    };
-    let bound = kit::roll_link::bind(shown, out.child(ability), ask, Some(focus), ctx);
-    kit::named_target(keyboard.on(bound, &label), gpui::Role::Button, label)
 }
 
 fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {

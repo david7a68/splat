@@ -28,7 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use crate::gui::kit::markdown::OnNote;
-pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
+type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
 pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
 type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
@@ -38,13 +38,6 @@ pub struct EntryLink {
     pub id: uuid::Uuid,
     pub path: String,
     pub owner: Option<String>,
-}
-
-impl EntryLink {
-    pub fn place_in(&self, index: &ContentIndex) -> Option<usize> {
-        let at = index.position(self.id)?;
-        (index.items[at].entry.path == self.path).then_some(at)
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -64,13 +57,9 @@ impl Source {
         Self {
             path: item.entry.path.clone(),
             owner: item.owner.clone(),
-            folder: Some(index.folder_of(at)),
+            folder: Some(index.items[at].folder),
         }
     }
-}
-
-pub fn index_links(index: Arc<ContentIndex>) -> Arc<dyn Links> {
-    index
 }
 
 #[derive(IntoElement)]
@@ -134,7 +123,6 @@ pub(crate) fn pinned(
     index: Arc<ContentIndex>,
     at: usize,
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
-    open: OnOpen,
     follow: OnNote,
     bold: OnNamed,
 ) -> AnyElement {
@@ -146,12 +134,8 @@ pub(crate) fn pinned(
         );
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
-    let links = index_links(index.clone());
-    let mut view = EntryView::of_item(id, index, at, links)
-        .jump_in(scroll)
-        .find(find);
+    let mut view = EntryView::of_item(id, index, at).jump_in(scroll).find(find);
     view.layout = Layout::Tile;
-    view.on_open = Some(open);
     view.on_note = Some(follow);
     view.on_named = Some(bold);
     view.into_any_element()
@@ -187,12 +171,8 @@ impl EntryView {
         }
     }
 
-    pub fn of_item(
-        id: impl Into<ElementId>,
-        index: Arc<ContentIndex>,
-        at: usize,
-        links: Arc<dyn Links>,
-    ) -> Self {
+    pub fn of_item(id: impl Into<ElementId>, index: Arc<ContentIndex>, at: usize) -> Self {
+        let links = index.clone();
         let revision = index.items[at].revision();
         let make = move || {
             let entry = &index.items[at].entry;
@@ -589,33 +569,38 @@ impl Out<'_> {
             })
     }
 
-    fn entry_link(&self, place: usize) -> Option<EntryLink> {
-        self.links.entry(place).map(|entry| EntryLink {
+    /// Opens an entry by the host's own way, else as a link in the text.
+    fn opener(&self, place: usize) -> impl Fn(&mut Window, &mut App) + use<> {
+        let link = self.links.entry(place).map(|entry| EntryLink {
             id: entry.id,
             path: entry.path.clone(),
             owner: self.links.owner(place),
-        })
+        });
+        let (open, follow) = (self.view.on_open.clone(), self.view.on_note.clone());
+        move |window, cx| match (&link, &open, &follow) {
+            (Some(link), Some(open), _) => open(link, window, cx),
+            (Some(EntryLink { id, path, .. }), None, Some(follow)) => {
+                let (id, path, heading) = (*id, path.clone(), None);
+                follow(&Destination::Object { id, path, heading }, window, cx);
+            }
+            _ => {}
+        }
     }
 
     fn link(&self, name: String, words: String, target: usize) -> kit::Link {
-        let on_open = self.view.on_open.clone();
-        let link = self.entry_link(target);
         let keys = self.keyboard(&format!("link-{name}"));
         let ring = keys.ring.then(|| format!("{FOCUSED}{words}").into());
-        let to = link
-            .as_ref()
+        let entry = self.links.entry(target);
+        let to = entry
             .filter(|_| self.links.has_card(target))
             .and_then(|entry| {
                 let index = self.ctx.as_ref()?.get(crate::requests::LINK_INDEX)?;
                 Some(index.entry_link(entry.id, &entry.path))
             });
+        let open = self.opener(target);
         kit::Link::object(self.child(name), words, to)
             .keyboard(keys.focus, keys.reveal, ring)
-            .on_click(move |_, window, cx| {
-                if let (Some(on_open), Some(link)) = (&on_open, &link) {
-                    on_open(link, window, cx);
-                }
-            })
+            .on_click(move |_, window, cx| open(window, cx))
     }
 
     fn flags(&mut self) {

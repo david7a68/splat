@@ -220,8 +220,7 @@ impl ContentIndex {
         }
         let lower = value.trim().to_lowercase();
         let path = lower.strip_suffix(".md");
-        let named = self.tables.link_names.get(path.unwrap_or(&lower))?;
-        let mut found = named.iter().copied().filter(|at| {
+        let mut found = self.named_items(path.unwrap_or(&lower)).filter(|at| {
             self.filter_options(op).place(at).is_some()
                 && (path.is_none() || self.items[*at].entry.path.to_lowercase() == lower)
         });
@@ -319,15 +318,9 @@ impl ContentIndex {
     }
 
     pub(crate) fn names_exactly(&self, query: &str) -> bool {
-        let named = |at: &usize| matches!(self.items[*at].name_match(query), Some((0, _)));
-        let tagged = |tag| self.tables.by_lower.contains_key(&format!("{query}{tag}"));
-        self.tables.by_lower.contains_key(query)
-            || self
-                .tables
-                .link_names
-                .get(query)
-                .is_some_and(|rows| rows.iter().any(named))
-            || KIND_TAGS.into_iter().any(tagged)
+        let named = |at: usize| matches!(self.items[at].name_match(query), Some((0, _)));
+        let tagged = |tag| self.titled(&format!("{query}{tag}")).next().is_some();
+        self.named_items(query).any(named) || KIND_TAGS.into_iter().any(tagged)
     }
 
     pub fn search(&self, query: &str) -> Vec<usize> {
@@ -381,19 +374,23 @@ impl ContentIndex {
 
     /// The items with a name or alias that starts with `prefix`. An exact name is `false`.
     fn names_starting(&self, prefix: &str) -> Vec<(bool, Origin, usize)> {
-        let starts = &self.tables.starts;
-        let from = starts.partition_point(|(name, _)| name.as_str() < prefix);
+        let names = self.tables.names.range(prefix.to_owned()..);
+        let names = names.take_while(|(name, _)| name.starts_with(prefix));
         let mut found = BTreeMap::new();
-        for (name, at) in starts[from..]
-            .iter()
-            .take_while(|(name, _)| name.starts_with(prefix))
-        {
-            let partial = found.entry(*at).or_insert(true);
-            *partial &= name != prefix;
+        for (name, &at) in names.flat_map(|(name, rows)| rows.iter().map(move |at| (name, at))) {
+            let item = &self.items[at];
+            let aliases = || world::aliases(&item.entry).into_iter();
+            if item.note_role() != Some(Role::Transcript)
+                && (item.lower == *name
+                    || item.in_world() && aliases().any(|alias| alias.to_lowercase() == *name))
+            {
+                let partial = found.entry(at).or_insert(true);
+                *partial &= name != prefix;
+            }
         }
         let found = found.into_iter();
         found
-            .map(|(at, partial)| (partial, self.items[at].origin(), at))
+            .map(|(at, partial)| (partial, self.items[at].origin, at))
             .collect()
     }
 
@@ -407,7 +404,7 @@ impl ContentIndex {
                 *rank = bodies.remove(at).map_or(*rank, |body| body.min(*rank));
             }
             let bodies = bodies.into_iter();
-            found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin(), at)));
+            found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin, at)));
         }
         found.sort_unstable_by(|a, b| self.compare_hits(a, b));
         found
@@ -440,11 +437,7 @@ impl ContentIndex {
             let name = item.name_rank(typed);
             let section = || item.section.label().to_lowercase() == query;
             let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-            Some((
-                typed.with_text(name, &item.lower_body, 7)?,
-                item.origin(),
-                at,
-            ))
+            Some((typed.with_text(name, &item.lower_body, 7)?, item.origin, at))
         });
         found.collect()
     }

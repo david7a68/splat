@@ -377,7 +377,7 @@ impl WorldPage {
         {
             return;
         }
-        self.checks = Some((generation, Arc::clone(index.world_checks())));
+        self.checks = Some((generation, Arc::clone(&index.world_checks)));
         let campaign_id = campaign.id;
         let ended = self.ticks.extract_if(.., |tick| {
             let still = index.position(tick.note).is_some_and(|at| {
@@ -1010,7 +1010,7 @@ impl WorldPage {
     /// The answers whose question is not open in its note now.
     pub fn lost_answers(&self, index: &ContentIndex) -> Vec<&AnswerDraft> {
         let open = |draft: &AnswerDraft| {
-            let questions = &index.world_checks().questions;
+            let questions = &index.world_checks.questions;
             let on = index.position(draft.tick.note).map(|at| questions.on(at));
             let mut found = on.unwrap_or_default().iter();
             found.any(|found| {
@@ -1167,7 +1167,7 @@ impl WorldPage {
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
         self.at.view != View::Canvases
             && index.broken_world.is_empty()
-            && index.world_checks().requests().is_empty()
+            && index.world_checks.requests().is_empty()
             && matches!(
                 self.at.layout,
                 Layout::Places | Layout::Types | Layout::Directory(None)
@@ -1419,7 +1419,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             kept: words,
         };
     }
-    if index.shares_name(position) {
+    if index.shared_folder(position).is_some() {
         return ListRow {
             name,
             detail: joined([&*entry.path, status]),

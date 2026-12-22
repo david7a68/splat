@@ -474,7 +474,7 @@ impl Encounters {
         }
         let query = Query::parse(&words);
         index
-            .unused_creatures_kept(ctx, "encounter_creature_search", &query.words)
+            .unused_creatures(ctx, &query.words)
             .iter()
             .map(|(package, entry, name, owner)| UnusedCreature {
                 package: *package,

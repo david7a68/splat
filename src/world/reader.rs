@@ -1186,7 +1186,7 @@ impl Reader {
             .map(|link| {
                 let shared = index
                     .world_value_target(link)
-                    .filter(|&at| index.shares_name(at));
+                    .filter(|&at| index.shared_folder(at).is_some());
                 let name =
                     shared.map_or_else(|| link_name(link, "note"), |at| index.shown_name(at));
                 format!("Remove {name}")
@@ -1702,7 +1702,7 @@ impl Reader {
         }
         let mut lines = self.logs.iter().filter(|log| log.note == item.entry.id);
         let open = lines.next()?;
-        let named = |stamp: &str| plain_named_links(stamp, index.session_names());
+        let named = |stamp: &str| plain_named_links(stamp, &index.session_names);
         Some(LogView {
             more: lines.next().is_some(),
             reminder: match &open.source {

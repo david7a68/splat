@@ -12,6 +12,7 @@ const RECENT_SHOWN: usize = 5;
 const RECENT_LOOKS: usize = 50;
 pub const RESULTS_LISTED: usize = 8;
 pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
+pub const SEARCH_HINT: &str = "Search…";
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
@@ -46,7 +47,7 @@ pub struct Seen {
     query: String,
     results_open: bool,
     pub show_all: bool,
-    passage: u64,
+    pub passage: u64,
     target: Option<Passage>,
 }
 
@@ -185,7 +186,7 @@ pub struct Here {
     /// An act of the DM changed the results, so the list shows the open row.
     pub requested: bool,
     pub seen: Seen,
-    highlight: Option<usize>,
+    pub highlight: Option<usize>,
     written: Arc<design::memo::Revised<WrittenNotes>>,
     open: Showing,
     npc_shown: bool,
@@ -198,10 +199,11 @@ pub struct Here {
     tracker_focus: Option<(Uuid, String)>,
 }
 
+#[derive(Default)]
 pub struct Lookup {
     draft_editor: splat_content::recovery::Editor,
     pub open: bool,
-    host: Host,
+    pub host: Host,
     view: View,
     pub focus_search: SearchFocus,
     pub reader: Reader,
@@ -220,13 +222,6 @@ pub struct Lookup {
     pub library_draft: bool,
     pub open_world_repair: Option<String>,
     pub open_world_names: bool,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Default for Lookup {
-    fn default() -> Self {
-        Self::with_world_notes(&Default::default())
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -262,26 +257,8 @@ impl Lookup {
 impl Lookup {
     pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
         Self {
-            draft_editor: Default::default(),
-            open: false,
-            host: Default::default(),
-            view: Default::default(),
-            focus_search: Default::default(),
             reader: notes.reader(),
-            npc: None,
-            discarded: None,
-            index: None,
-            error: None,
-            campaign: None,
-            load: Default::default(),
-            here: Default::default(),
-            visits: Default::default(),
-            files_changed: false,
-            open_in_library: None,
-            open_written: None,
-            library_draft: false,
-            open_world_repair: None,
-            open_world_names: false,
+            ..Self::default()
         }
     }
 
@@ -484,10 +461,6 @@ impl Lookup {
 
     pub fn drawn(&self) -> bool {
         matches!(self.place(), Place::Panel | Place::Tile)
-    }
-
-    pub fn set_host(&mut self, host: Host) {
-        self.host = host;
     }
 
     fn show(&mut self) {
@@ -784,10 +757,6 @@ impl Lookup {
 
     fn index_campaign(&self) -> Option<Uuid> {
         Some(self.index.as_ref()?.campaign.as_ref()?.id)
-    }
-
-    pub fn passage(&self) -> u64 {
-        self.here.seen.passage
     }
 
     fn jump_to(&mut self, target: Option<Passage>) {
@@ -1281,10 +1250,6 @@ impl Lookup {
         rows_shown(self.match_count(), self.here.seen.show_all)
     }
 
-    pub fn highlighted(&self) -> Option<usize> {
-        self.here.highlight
-    }
-
     pub fn results(&self) -> Results {
         Results {
             made: self.matches().map_or(0, |found| found.made),
@@ -1434,14 +1399,6 @@ impl Lookup {
         self.npc.as_ref().map(OpenCard::current)
     }
 
-    pub fn generated_name(&self) -> Option<&str> {
-        self.generated().map(|npc| npc.name.as_str())
-    }
-
-    pub fn generated_place(&self) -> Option<&world::SuggestedPlace> {
-        self.generated_card()?.place.as_deref()
-    }
-
     pub fn generated_on_screen(&self) -> bool {
         self.showing() == Showing::Generated
     }
@@ -1449,16 +1406,8 @@ impl Lookup {
     pub fn show_generated(&mut self) {
         if self.npc.is_some() {
             self.show();
-            self.show_card();
+            self.show_now(Showing::Generated, false);
         }
-    }
-
-    pub fn show_card(&mut self) {
-        self.show_now(Showing::Generated, false);
-    }
-
-    pub fn take_generated(&mut self) -> Option<OpenCard<GeneratedCard>> {
-        self.npc.take()
     }
 
     fn hold(&mut self, card: GeneratedCard) {
@@ -1469,7 +1418,7 @@ impl Lookup {
 
     pub fn keep_generated(&mut self, card: GeneratedCard) {
         self.hold(card);
-        self.show_card();
+        self.show_now(Showing::Generated, false);
     }
 
     pub fn edit_generated(&mut self, edit: impl FnOnce(&mut GeneratedCard)) {
@@ -1536,14 +1485,6 @@ fn typed_name(typed: &str) -> String {
     let mut chars = name.chars();
     let first = chars.next().into_iter().flat_map(char::to_uppercase);
     first.chain(chars).collect()
-}
-
-pub fn search_hint(width: f32) -> &'static str {
-    if width < design::XXL * 10.0 {
-        "Search…"
-    } else {
-        "Search entries and notes…"
-    }
 }
 
 #[cfg(test)]

@@ -53,10 +53,6 @@ impl PendingLink {
 }
 
 impl Destination {
-    pub fn of_link(index: Option<&ContentIndex>, target: &str) -> Self {
-        Self::from_note(index, target, None)
-    }
-
     pub fn from_note(
         index: Option<&ContentIndex>,
         target: &str,
@@ -100,7 +96,7 @@ pub struct Facts {
 }
 
 impl ContentIndex {
-    pub(super) fn object_at(&self, at: usize, heading: Option<String>) -> Destination {
+    pub fn object_at(&self, at: usize, heading: Option<String>) -> Destination {
         let entry = &self.items[at].entry;
         Destination::Object {
             id: entry.id,
@@ -142,26 +138,17 @@ impl ContentIndex {
     }
 
     pub fn bold_name(&self, words: &str) -> Destination {
-        match self
-            .tables
-            .by_lower
-            .get(&words.to_lowercase())
-            .map(Vec::as_slice)
-        {
-            Some(&[at]) => self.object_at(at, None),
-            Some(positions) if positions.len() > 1 => self.several(positions, words, None),
-            _ => Destination::Nothing {
+        match self.titled(&words.to_lowercase()).collect::<Vec<_>>()[..] {
+            [] => Destination::Nothing {
                 words: words.to_owned(),
             },
+            [at] => self.object_at(at, None),
+            ref found => self.several(found, words, None),
         }
     }
 
     pub fn destination_of(&self, id: Uuid) -> Option<Destination> {
         Some(self.object_at(self.position(id)?, None))
-    }
-
-    pub fn result_destination(&self, at: usize) -> Destination {
-        self.object_at(at, None)
     }
 
     pub fn entry_link(&self, id: Uuid, path: &str) -> Destination {

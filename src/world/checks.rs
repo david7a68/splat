@@ -758,7 +758,7 @@ mod tests {
         );
         std::fs::write(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let checks = index.world_checks();
+        let checks = &index.world_checks;
         let name = "Places/Old Ford";
         let pages = &checks.requests()[&(Reverse(1), name.to_owned())];
         assert_eq!(pages.len(), 1);
@@ -780,7 +780,7 @@ mod tests {
         std::fs::write(&path, &markdown).unwrap();
         let updated = index.followed(&[file.to_owned()].into()).unwrap();
         assert_eq!(
-            updated.world_checks().requests["places/old ford"]
+            updated.world_checks.requests["places/old ford"]
                 .keys()
                 .copied()
                 .collect::<Vec<_>>(),
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(repair_at(&updated, &from, &markdown, name), None);
         assert!(
             !updated
-                .world_checks()
+                .world_checks
                 .requests()
                 .keys()
                 .any(|(_, name)| name == "Places/Old Ford")
@@ -804,7 +804,7 @@ mod tests {
         let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let requests = |index: &ContentIndex| {
             index
-                .world_checks()
+                .world_checks
                 .requests()
                 .iter()
                 .map(|((Reverse(count), name), sources)| {
@@ -825,7 +825,7 @@ mod tests {
         ) + "\n[route]: ../Places/Old%20Ford.md#^ford\n[guard]: ../Places/Ash.md\n";
         std::fs::write(&path, &reference).unwrap();
         let updated = updated.followed(&[file.to_owned()].into()).unwrap();
-        let checks = updated.world_checks();
+        let checks = &updated.world_checks;
         assert!(
             checks
                 .example(page, "Places/Ash")

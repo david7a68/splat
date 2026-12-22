@@ -805,7 +805,7 @@ fn reader_drags(shell: &mut Shell) {
             std::sync::Arc::make_mut(&mut run.fixture_state().participants[actor].definition);
         entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
     });
-    assert!(shell.has_target("Saves, skills and details"));
+    assert!(shell.has_target("Skills and details"));
     shell.target_starting(Query::link("Perception"));
     for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
         if label == "Dagger" {

@@ -449,7 +449,7 @@ impl Change {
             .map(|made| {
                 let at = index
                     .at_file(made.id, &made.path)
-                    .filter(|&at| index.items[at].is_campaign_file())
+                    .filter(|&at| index.items[at].is_private())
                     .ok_or_else(|| made.changed(campaign).unwrap_or_else(|| CHANGED.into()))?;
                 Ok(Target::of(&index.items[at].entry, index))
             })
@@ -606,7 +606,7 @@ impl Creations {
         index: &ContentIndex,
         reader: &Reader,
     ) {
-        let Some(campaign) = index.campaign.as_ref().filter(|_| item.is_campaign_file()) else {
+        let Some(campaign) = index.campaign.as_ref().filter(|_| item.is_private()) else {
             return;
         };
         let owner = Owner {
@@ -680,7 +680,7 @@ impl Creations {
         }
         let Some(at) = index
             .at_file(note, &creation.made.relative)
-            .filter(|&at| index.items[at].is_campaign_file())
+            .filter(|&at| index.items[at].is_private())
         else {
             slot.error =
                 Some("Splat cannot find this note. Reload from disk and try again.".into());

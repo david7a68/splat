@@ -105,7 +105,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         found
     };
     let mut all = BTreeMap::new();
-    let checks = index.world_checks();
+    let checks = &index.world_checks;
     for (at, item) in index.items.iter().enumerate() {
         if item.is_builtin() {
             continue;
@@ -163,7 +163,9 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
             format!("{words:#?}\n{lines:?}\n{near:?}\n{related:?}\n{found:?}\n{own:?}"),
         );
     }
-    let groups = index.world_groups("").into_iter();
+    let groups = index
+        .world_groups_filtered("", &Default::default())
+        .into_iter();
     let groups = groups.map(|(key, rows)| {
         let rows = rows.into_iter().map(|(at, depth)| (path(at), depth));
         (key, rows.collect::<Vec<_>>())
@@ -172,7 +174,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         "groups".into(),
         format!("{:#?}", groups.collect::<Vec<_>>()),
     );
-    all.insert("choices".into(), format!("{:?}", index.world_choices()));
+    all.insert("choices".into(), format!("{:?}", index.world_choices));
     let wanted = checks
         .requests()
         .iter()
@@ -475,7 +477,7 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
     assert_eq!((&best[..], all), (&every[..4], every.len()));
     let line = |words: &str, term: &str| {
         let at = index.search(words)[0];
-        index.match_line(at, &[term.into()])
+        Some(index.match_excerpt(at, &[term.into()])?.0)
     };
     assert!(
         line("powdered rhubarb leaf", "rhubarb")
@@ -547,7 +549,7 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
             every.extend(
                 typed
                     .with_text(name, &prose[at], 7)
-                    .map(|rank| (rank, item.origin(), at)),
+                    .map(|rank| (rank, item.origin, at)),
             );
         }
         let every = index.first(every, usize::MAX);
@@ -612,7 +614,7 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         let link = index.link_to_section(at, Some(heading));
         let mut lookup = lookup_in(index.clone(), &campaign);
         let link = link.trim_matches(['[', ']']);
-        let to = card::Destination::of_link(Some(&index), link);
+        let to = card::Destination::from_note(Some(&index), link, None);
         assert!(lookup.open_destination(&to), "{link}");
         let open = lookup.reading_file().unwrap();
         assert_eq!(
@@ -839,6 +841,8 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
             Ok(at),
             "each copy is its own file"
         );
+        assert_eq!(index.at_file(file.id, path), Some(at));
+        assert_eq!(index.at_file(file.id, "Elsewhere.md"), None);
         assert_eq!(index.duplicate_copies(&index.items[at]).unwrap().len(), 2);
         assert_eq!(paths(&index, index.mentions_of(file.id)), ["Road.md"]);
     }
@@ -868,7 +872,7 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     let next = follow(lookup.index.as_ref().unwrap(), "Gate.md");
     lookup.take_index(next);
     lookup.refresh_matches();
-    assert_eq!((lookup.match_count(), lookup.highlighted()), (1, None));
+    assert_eq!((lookup.match_count(), lookup.here.highlight), (1, None));
     lookup.press_open(None);
     let open = lookup.open_in_library.take().unwrap();
     assert_eq!(
@@ -1014,7 +1018,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     );
     let warning = "Ring is in Rung, and Rung is in Ring. Change one of them.";
     assert_eq!(index.place_loop_words(id("Ring")).as_deref(), Some(warning));
-    let groups = index.world_groups("");
+    let groups = index.world_groups_filtered("", &Default::default());
     let listed = |order: u8, name: &str| {
         let rows = &groups[&(order, name.to_owned())];
         rows.iter()
@@ -1070,7 +1074,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     for words in ["dock", "type:location dock"] {
         lookup.set_query(words);
         assert_eq!(
-            (lookup.showing(), lookup.highlighted()),
+            (lookup.showing(), lookup.here.highlight),
             (Showing::Nothing, None),
             "{words}"
         );
@@ -1126,7 +1130,7 @@ fn back_and_forward_return_to_what_was_on_screen() {
     let place = |lookup: &Lookup| match lookup.showing() {
         Showing::Entry(at) => lookup.index.as_ref().unwrap().items[at].entry.name.clone(),
         Showing::Written(at) => lookup.written_at(at).unwrap().title.clone(),
-        Showing::Generated => format!("NPC {}", lookup.generated_name().unwrap()),
+        Showing::Generated => format!("NPC {}", lookup.generated().unwrap().name),
         other => format!("{other:?}"),
     };
     let notes = || {
@@ -1313,7 +1317,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
         ..Lookup::default()
     };
     // Before the first index, only the last link opens. A search or a close ends the wait.
-    let link = |words: &str| card::Destination::of_link(None, words);
+    let link = |words: &str| card::Destination::from_note(None, words, None);
     let mut lookup = new();
     lookup.open_destination(&link("Place 1"));
     lookup.open_destination(&link("Place 2"));

@@ -84,7 +84,7 @@ fn a_search_by_keys_and_the_way_back() {
     );
     shell.press("down down down down");
     let (chosen, shown) =
-        shell.read_app(|app| (app.lookup.highlighted().unwrap(), rows(&app.lookup).len()));
+        shell.read_app(|app| (app.lookup.here.highlight.unwrap(), rows(&app.lookup).len()));
     assert_eq!(
         (chosen, shown),
         (5, count),
@@ -309,7 +309,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_no_target(UNDO_REROLL, "the Undo is used up");
     shell.click("Clear");
     assert_eq!(held(&mut shell), made, "Clear ends the search, not the NPC");
-    shell.update_app(|app| app.lookup.show_card());
+    shell.update_app(|app| app.lookup.show_generated());
     shell.click("id:lookup-discard-npc");
     assert!(shell.read(|root| root.app.lookup.generated().is_none()));
     let undo_discard = UndoStep::of(Verb::Discard, name.clone()).label();
@@ -348,7 +348,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.click(&undo_create("Qorvax Wharf"));
     assert!(!wharf.exists());
     // Save writes the NPC, and its Undo gives the card back.
-    shell.update_app(|app| app.lookup.show_card());
+    shell.update_app(|app| app.lookup.show_generated());
     shell.click("id:lookup-save-npc");
     let path = folder.join(format!("NPCs/{name}.md"));
     assert!(
@@ -517,7 +517,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     assert_eq!(held(&mut shell).attributes[2], "A boat of my own");
     let place = shell.read_app(|app| {
         let index = app.lookup.index()?;
-        app.lookup.generated_place()?.id(&index)
+        app.lookup.generated_card()?.place.as_ref()?.id(&index)
     });
     assert_eq!(place, Some(moor), "the card has its place again");
 }
@@ -553,7 +553,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
         if label == "Lookup" {
             shell.show_page(Page::Sessions);
             shell.click("Lookup");
-            shell.update_and_notify(|root| root.app.lookup.show_card());
+            shell.update_and_notify(|root| root.app.lookup.show_generated());
         }
         assert!(shell.has_text(|text| text.contains("Moor") && text.contains("Unavailable")));
         shell.click_through(&["Save NPC", "Place for new note"]);

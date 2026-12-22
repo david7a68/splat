@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
 use crate::lookup::card::Destination;
-use crate::lookup::panel_view::{RESULTS_LISTED, Results, Showing, search_hint};
+use crate::lookup::panel_view::{RESULTS_LISTED, Results, SEARCH_HINT, Showing};
 use crate::lookup::{GeneratedCard, Lookup, NoteFile, SearchFocus, WrittenIn};
 use crate::world::WorldType;
 use gpui::{
@@ -36,7 +36,7 @@ pub(crate) enum Host {
 impl Host {
     pub(crate) fn tile_rows(lookup: &Lookup, height: gpui::Pixels) -> usize {
         let room = (f32::from(height) / f32::from(RESULT_ROW * 2.0)) as usize;
-        if room < RESULTS_LISTED && lookup.highlighted().is_some() && !lookup.here.seen.show_all {
+        if room < RESULTS_LISTED && lookup.here.highlight.is_some() && !lookup.here.seen.show_all {
             1
         } else {
             room.clamp(1, RESULTS_LISTED)
@@ -175,7 +175,7 @@ pub(crate) fn view(
     } else if lookup.results_shown() {
         column = column.child(results(root, &keys, page, cx));
     } else if matches!(lookup.showing(), Showing::Entry(_) | Showing::Written(_))
-        && lookup.highlighted().is_none()
+        && lookup.here.highlight.is_none()
         && crate::lookup::filters::Query::parse(lookup.query()).filtered()
     {
         column = column.child(kit::secondary_text("Outside these results"));
@@ -199,7 +199,7 @@ pub(crate) fn view(
     column = column.children(super::super::screen::placement::section_pins(root, cx));
     if let Some(npc) = root.app.lookup.generated() {
         let show = Link::new("lookup-unsaved-show", "Show");
-        let show = show.on_click(kit::clicked(cx, |root| root.app.lookup.show_card()));
+        let show = show.on_click(kit::clicked(cx, |root| root.app.lookup.show_generated()));
         column = column.child(kit::npc_card::held_row(&npc.name, show));
     }
     let body = match root.app.lookup.showing() {
@@ -312,7 +312,7 @@ fn search_line(
         host.id("search"),
         lookup.query().to_owned(),
         crate::lookup::SEARCH_NAME,
-        search_hint(f32::from(width)),
+        SEARCH_HINT,
         cx,
         |root, words| root.app.lookup.set_query(words),
     )
@@ -357,7 +357,7 @@ pub(crate) fn open_action(
         .on_click(kit::clicked(cx, move |root| {
             let state = &root.pages.lookup;
             let written = state.written.as_ref();
-            let written = written.filter(|view| view.key.1 == root.app.lookup.passage());
+            let written = written.filter(|view| view.key.1 == root.app.lookup.here.seen.passage);
             let excerpt = state.jump.find.current_source();
             let excerpt = excerpt.or_else(|| Some(written?.first.as_ref()?.start));
             root.app.lookup.press_open(excerpt);
@@ -595,7 +595,7 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
     let state = &mut root.pages.lookup;
     if state.result_index.replace(shown) != Some(shown) || requested {
         let keys = &mut state.result_keys;
-        keys.replace_results(lookup.highlighted(), Some(&shown), requested);
+        keys.replace_results(lookup.here.highlight, Some(&shown), requested);
     }
     let rows = std::rc::Rc::new(shown);
     kit::Keys::new(
@@ -772,7 +772,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
     };
     let place = reader::creation_place(
         "lookup-generated-place",
-        lookup.generated_place(),
+        held.place.as_deref(),
         &index,
         cx,
         |root, place| {

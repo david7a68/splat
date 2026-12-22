@@ -16,7 +16,11 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
     let mut drafts = app.world_page.draft_uses();
     drafts.extend(app.world_page.reader.draft_uses());
     drafts.extend(app.lookup.reader.draft_uses());
-    drafts.extend(app.lookup.generated_place().map(|place| place.draft_use()));
+    drafts.extend(
+        app.lookup
+            .generated_card()
+            .and_then(|card| Some(card.place.as_ref()?.draft_use())),
+    );
     drafts.extend(root.pages.world.thread_uses(campaign.id));
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
@@ -43,7 +47,8 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),
         app.lookup
-            .generated_name()
+            .generated()
+            .map(|npc| npc.name.as_str())
             .or(app.lookup.discarded_name())
             .is_some(),
     ];

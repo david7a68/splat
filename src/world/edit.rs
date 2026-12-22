@@ -21,7 +21,7 @@ pub fn editable(item: &Item, index: &ContentIndex) -> bool {
 pub fn editable_text(item: &Item, index: &ContentIndex) -> bool {
     editable(item, index)
         || (item.is_world_note()
-            && item.is_campaign_file()
+            && item.is_private()
             && crate::library::note_path_rule(&item.entry.path).is_none())
 }
 

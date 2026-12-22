@@ -380,7 +380,7 @@ pub(super) fn render(
     let filter_bar = kit::FilterBar::new(
         "world-filter",
         &filter,
-        || index.world_choices(),
+        || index.world_choices.clone(),
         window,
         cx,
     )
