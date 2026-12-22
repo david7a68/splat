@@ -271,7 +271,6 @@ struct Store {
     texts: Vec<Text>,
     recent: VecDeque<Text>,
     drafts: Vec<DraftUse>,
-    used: HashSet<Uuid>,
     draw: u64,
     checked: Option<Instant>,
     writes: u64,
@@ -762,10 +761,9 @@ impl Texts {
         }
     }
 
-    /// The unsaved words outside this store, and the notes that other pages' drafts use.
-    pub fn set_drafts(&self, drafts: Vec<DraftUse>, used: HashSet<Uuid>) {
-        let mut store = self.store.borrow_mut();
-        (store.drafts, store.used) = (drafts, used);
+    /// The unsaved words of the app outside this store.
+    pub fn set_drafts(&self, drafts: Vec<DraftUse>) {
+        self.store.borrow_mut().drafts = drafts;
     }
 
     pub(super) fn writing_files<'a>(
@@ -785,8 +783,7 @@ impl Texts {
 
     pub(super) fn protects(&self, target: &super::files::Target, campaign: Uuid) -> bool {
         let store = self.store.borrow();
-        store.used.contains(&target.id)
-            || store.drafts.iter().any(|draft| target.in_draft(draft))
+        store.drafts.iter().any(|draft| target.in_draft(draft))
             || self.any_dirty(|text| {
                 text.campaign == campaign
                     && (text.id == target.id

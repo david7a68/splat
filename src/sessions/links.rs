@@ -4,6 +4,7 @@ use super::*;
 use crate::lookup::{Written, WrittenIn};
 use crate::sessions::NoteUndo;
 use crate::timeline::page::SessionLink;
+use crate::world::texts::DraftUse;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -288,29 +289,26 @@ impl Sessions {
         note.map_or_else(String::new, |note| crate::sessions::path_name(&note.path))
     }
 
-    pub fn draft_links_to(
-        &self,
-        root: &Path,
-        book: &Book,
-        target: &crate::world::creation::Target,
-    ) -> bool {
-        let path = book
-            .path()
-            .map(|path| crate::world::indexed_path(root, path));
-        let path = path.as_deref().unwrap_or(timeline::FILE);
-        let in_event = |event: &timeline::Event| {
-            book.event_unsaved(&event.id)
-                && (target.at_place(&event.place)
-                    || [&event.place, &event.title, &event.notes]
-                        .iter()
-                        .any(|words| target.linked(path, words)))
+    /// The unsaved words of the session notes and of the Timeline's events.
+    pub fn draft_uses(&self, root: &Path, book: &Book) -> Vec<DraftUse> {
+        let of = |path: &Path, words: String| DraftUse {
+            note: None,
+            path: crate::world::indexed_path(root, path),
+            words,
         };
-        let in_draft = |draft: &Draft| {
-            let path = crate::world::indexed_path(root, &draft.path);
-            draft.unsaved() && target.linked(&path, draft.body.as_str())
-        };
-        book.unsaved() && book.events().iter().any(in_event)
-            || self.draft.iter().chain(&self.template_draft).any(in_draft)
+        let drafts = self.draft.iter().chain(&self.template_draft);
+        let drafts = drafts.filter(|draft| draft.unsaved());
+        let mut uses: Vec<_> = drafts
+            .map(|draft| of(&draft.path, draft.body.as_str().to_owned()))
+            .collect();
+        let path = book.path().unwrap_or(Path::new(timeline::FILE));
+        for event in book.events() {
+            if book.event_unsaved(&event.id) {
+                uses.push(of(path, event.place.clone()));
+                uses.push(of(path, format!("{}\n{}", event.title, event.notes)));
+            }
+        }
+        uses
     }
 
     pub fn rename_links(&mut self, old: &str, new: &str) {

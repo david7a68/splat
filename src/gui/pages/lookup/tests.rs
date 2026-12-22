@@ -471,8 +471,10 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     shell.expect_contains("unsaved changes");
     shell.capture("lookup-new__03-undo-refused__960x1080");
     shell.update_app(|app| {
-        let part = crate::world::reader::Part::Log;
-        app.world_page.reader.discard_waiting(id, part)
+        let index = app.lookup.index().unwrap();
+        let reader = &mut app.world_page.reader;
+        reader.open_item(&index.items[index.position(id).unwrap()]);
+        reader.discard_log();
     });
     shell.click(&undo_create(name));
     assert!(!path.exists());

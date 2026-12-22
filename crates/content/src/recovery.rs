@@ -39,6 +39,7 @@ pub mod key {
     pub const TRACKER_CHOICES: &str = "tracker-choices";
     pub const WORLD_ANSWER: &str = "world-answer";
     pub const WORLD_ANSWERS_KEPT: &str = "world-answers-kept";
+    pub const WORLD_FORM: &str = "world-form";
     pub const WORLD_NPC: &str = "world-npc";
     pub const WORLD_READER: &str = "world-reader";
     pub const WORLD_REPAIRS: &str = "world-repairs";

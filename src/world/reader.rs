@@ -73,7 +73,6 @@ pub enum FieldState {
 pub struct FieldDraft {
     #[serde(skip)]
     campaign: Uuid,
-    #[serde(skip)]
     pub note: Uuid,
     pub field: InlineField,
     start: String,
@@ -106,7 +105,8 @@ impl FieldDraft {
     }
 }
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// The session and the day of a Log line. Without both, the line has no stamp.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct LogStamp {
     session: Option<Uuid>,
     link: Option<String>,
@@ -141,9 +141,9 @@ pub struct SceneSession {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct LogDraft {
+    id: Uuid,
     #[serde(skip)]
     campaign: Uuid,
-    #[serde(skip)]
     note: Uuid,
     name: String,
     words: String,
@@ -161,13 +161,18 @@ impl LogDraft {
     fn unsaved(&self) -> bool {
         !self.words.trim().is_empty()
     }
+
+    fn owner(&self) -> (Uuid, Uuid) {
+        (self.campaign, self.note)
+    }
 }
 
 /// What the Log line editor shows.
 pub struct LogView {
     pub more: bool,
     pub reminder: Option<String>,
-    pub stamp: Option<String>,
+    /// The stamp, and what a press on it does.
+    pub stamp: Option<(String, String)>,
     pub words: String,
     pub name: String,
     pub select: bool,
@@ -177,16 +182,16 @@ pub struct LogView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Field(InlineField),
-    Log,
+    Log(Uuid),
     Text,
 }
 
 impl Part {
-    pub fn key(self) -> &'static str {
+    pub fn key(self) -> String {
         match self {
-            Self::Field(field) => field.key(),
-            Self::Log => "log",
-            Self::Text => "text",
+            Self::Field(field) => field.key().to_owned(),
+            Self::Log(id) => format!("log-{id}"),
+            Self::Text => "text".to_owned(),
         }
     }
 }
@@ -199,12 +204,12 @@ pub struct Waiting {
     pub words: String,
 }
 
+/// The draft store keeps another form aside, so none may be read in part.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 struct Saved {
-    fields: Vec<(Uuid, FieldDraft)>,
-    logs: std::collections::BTreeMap<Uuid, LogDraft>,
-    parked: Vec<(Uuid, LogDraft)>,
+    fields: Vec<FieldDraft>,
+    logs: Vec<LogDraft>,
 }
 
 #[derive(Clone)]
@@ -387,8 +392,12 @@ impl Reader {
         }
         if let Some(index) = index {
             for draft in self.fields.iter_mut().filter(|draft| !draft.dirty()) {
-                if let Some(at) = index.position(draft.note) {
-                    draft.follow(&index.items[at].entry);
+                // An index from before a write holds the value that the write replaced.
+                if let Some(at) = index.position(draft.note)
+                    && let entry = &index.items[at].entry
+                    && index.is_current(&entry.path)
+                {
+                    draft.follow(entry);
                 }
             }
         }
@@ -495,46 +504,26 @@ impl Reader {
     ) {
         let (claim, saved) = drafts.claim::<Saved>(&self.draft_editor, key);
         let saved = saved.unwrap_or_default();
-        for (note, draft) in saved.fields {
-            if self.field_in(campaign, note, draft.field).is_none() {
-                self.fields.push(FieldDraft {
-                    campaign,
-                    note,
-                    ..draft
-                });
+        for draft in saved.fields {
+            if self.field_in(campaign, draft.note, draft.field).is_none() {
+                self.fields.push(FieldDraft { campaign, ..draft });
             }
         }
-        for (note, log) in saved.logs.into_iter().chain(saved.parked) {
-            let held = |held: &LogDraft| {
-                (held.campaign, held.note) == (campaign, note)
-                    && (&held.words, &held.source) == (&log.words, &log.source)
-            };
-            if !self.logs.iter().any(held) {
-                self.logs.push(LogDraft {
-                    campaign,
-                    note,
-                    ..log
-                });
+        for log in saved.logs {
+            if !self.logs.iter().any(|held| held.id == log.id) {
+                self.logs.push(LogDraft { campaign, ..log });
             }
         }
-        let here = |owner: Uuid| owner == campaign;
-        let fields: Vec<_> = self
-            .fields
-            .iter()
-            .filter(|draft| here(draft.campaign) && draft.dirty())
-            .map(|draft| (draft.note, draft.clone()))
-            .collect();
-        let parked: Vec<_> = self
-            .logs
-            .iter()
-            .filter(|log| here(log.campaign) && log.unsaved())
-            .map(|log| (log.note, log.clone()))
-            .collect();
-        claim.changes(drafts, !fields.is_empty() || !parked.is_empty(), || Saved {
-            fields,
-            logs: Default::default(),
-            parked,
-        });
+        let fields = self.fields.iter();
+        let fields = fields.filter(|draft| draft.campaign == campaign && draft.dirty());
+        let logs = self.logs.iter();
+        let logs = logs.filter(|log| log.campaign == campaign && log.unsaved());
+        let work = Saved {
+            fields: fields.cloned().collect(),
+            logs: logs.cloned().collect(),
+        };
+        let unsaved = !work.fields.is_empty() || !work.logs.is_empty();
+        claim.changes(drafts, unsaved, || work);
     }
 
     fn place(&self) -> texts::Place {
@@ -545,10 +534,26 @@ impl Reader {
         }
     }
 
-    /// Each field and Log line with unsaved words: its note, the note's name and the words.
+    /// The fields and Log lines of the open campaign that hold unsaved words.
+    fn dirty(
+        &self,
+    ) -> (
+        impl Iterator<Item = &FieldDraft>,
+        impl Iterator<Item = &LogDraft>,
+    ) {
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let here = move |owner| Some(owner) == campaign;
+        let fields = self.fields.iter();
+        let logs = self.logs.iter();
+        (
+            fields.filter(move |draft| here(draft.campaign) && draft.dirty()),
+            logs.filter(move |log| here(log.campaign) && log.unsaved()),
+        )
+    }
+
+    /// Each of them: its note, the note's name and the words.
     fn unsaved_words(&self) -> impl Iterator<Item = (Uuid, &str, &str)> {
-        let fields = self.fields.iter().filter(|draft| draft.dirty());
-        let logs = self.logs.iter().filter(|log| log.unsaved());
+        let (fields, logs) = self.dirty();
         fields
             .map(|draft| (draft.note, draft.name.as_str(), draft.words.as_str()))
             .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
@@ -604,36 +609,24 @@ impl Reader {
         let (Some(campaign), Some(index)) = (&self.campaign, &self.index) else {
             return Vec::new();
         };
-        let gone = |owner: Uuid, note| owner == campaign.id && index.position(note).is_none();
-        let words = |name: &str, what: String, words: &str| {
-            format!("“{name}” was deleted. {what}: “{}”", words.trim())
+        let gone = |note: &Uuid| index.position(*note).is_none();
+        let lost = |note, part, name: &str, what: String, words: &str| Waiting {
+            note,
+            part,
+            message: format!("“{name}” was deleted. {what}: “{}”", words.trim()),
+            words: words.to_owned(),
         };
-        let mut waiting: Vec<_> = self
-            .fields
-            .iter()
-            .filter(|draft| draft.dirty() && gone(draft.campaign, draft.note))
-            .map(|draft| Waiting {
-                note: draft.note,
-                part: Part::Field(draft.field),
-                message: words(
-                    &draft.name,
-                    format!("{} was not saved", draft.field.name()),
-                    &draft.words,
-                ),
-                words: draft.words.clone(),
-            })
-            .collect();
-        waiting.extend(
-            self.logs
-                .iter()
-                .filter(|log| log.unsaved() && gone(log.campaign, log.note))
-                .map(|log| Waiting {
-                    note: log.note,
-                    part: Part::Log,
-                    message: words(&log.name, "The Log line was not added".into(), &log.words),
-                    words: log.words.clone(),
-                }),
-        );
+        let (fields, logs) = self.dirty();
+        let fields = fields.filter(|draft| gone(&draft.note)).map(|draft| {
+            let (field, name) = (draft.field, &draft.name);
+            let what = format!("{} was not saved", field.name());
+            lost(draft.note, Part::Field(field), name, what, &draft.words)
+        });
+        let logs = logs.filter(|log| gone(&log.note)).map(|log| {
+            let what = "The Log line was not added".to_owned();
+            lost(log.note, Part::Log(log.id), &log.name, what, &log.words)
+        });
+        let mut waiting: Vec<_> = fields.chain(logs).collect();
         let writable = |id: Uuid| {
             index
                 .position(id)
@@ -664,7 +657,11 @@ impl Reader {
                     self.discard_draft(at);
                 }
             }
-            Part::Log => self.discard_first_log(note),
+            Part::Log(id) => {
+                if let Some(at) = self.logs.iter().position(|log| log.id == id) {
+                    self.discard_log_at(at);
+                }
+            }
             Part::Text => {
                 let Some(discarded) = self.texts.discard(campaign, note) else {
                     return;
@@ -776,34 +773,6 @@ impl Reader {
                 None
             }
         }
-    }
-
-    /// Ticks, answers or reopens the question on line `at`, or where that question went. The
-    /// answer is the line that changed.
-    pub fn write_question(
-        &self,
-        campaign: &Campaign,
-        item: &Item,
-        mut at: usize,
-        line: &str,
-        answer: &str,
-        done: bool,
-    ) -> Result<usize, String> {
-        let entry = &item.entry;
-        self.texts
-            .write(campaign, &entry.path, entry.id, |before| {
-                let change = |at| checks::decide_file(before, at, line, answer, done);
-                change(at)
-                    .or_else(|| {
-                        at = checks::unique_task(before, line).filter(|_| done)?;
-                        change(at)
-                    })
-                    .ok_or_else(|| {
-                        let name = &entry.name;
-                        format!("This question changed in {name}. Nothing was written.")
-                    })
-            })
-            .map(|_| at)
     }
 
     pub fn overwrite_text(&mut self, id: Uuid) {
@@ -1389,7 +1358,11 @@ impl Reader {
     }
 
     fn discard_draft(&mut self, at: usize) {
-        let draft = self.fields.remove(at);
+        let mut draft = self.fields.remove(at);
+        // Undo saves nothing by itself: the words wait for the next key or Save.
+        if let FieldState::Waiting(_) = draft.state {
+            draft.state = FieldState::Idle;
+        }
         let name = self.field_name(&draft);
         self.discarded(draft.object(), name, move |reader| reader.put_back(&draft));
     }
@@ -1549,12 +1522,6 @@ impl FieldDraft {
     }
 }
 
-impl LogDraft {
-    fn owner(&self) -> (Uuid, Uuid) {
-        (self.campaign, self.note)
-    }
-}
-
 /// The Log lines.
 impl Reader {
     fn log_at(&self, note: Uuid) -> Option<usize> {
@@ -1622,16 +1589,18 @@ impl Reader {
     /// Opens a line in front of the note's other lines. The same reminder opens once.
     fn start_log(&mut self, mut next: LogDraft) {
         self.links_from = None;
-        self.acts.changed(object(next.campaign, next.note, "log"));
         let same = |log: &LogDraft| {
             log.owner() == next.owner()
                 && matches!((&log.source, &next.source), (LogSource::Reminder(a), LogSource::Reminder(b)) if a.same_prompt(b))
         };
         if let Some(at) = self.logs.iter().position(same) {
             next = self.logs.remove(at);
-        } else if !next.words.is_empty() {
-            next.stamp = Some(self.first_stamp(&next.source));
-            next.select = true;
+        } else {
+            next.id = Uuid::new_v4();
+            if !next.words.is_empty() {
+                next.stamp = Some(self.first_stamp(&next.source));
+                next.select = true;
+            }
         }
         next.focus = true;
         self.put_log(next);
@@ -1679,11 +1648,26 @@ impl Reader {
         }
     }
 
-    fn stamp_of(&self, log: &LogDraft) -> Option<String> {
+    fn stamp_of(&self, log: &LogDraft) -> LogStamp {
         let stamp = log.stamp.clone();
-        stamp
-            .unwrap_or_else(|| self.first_stamp(&log.source))
-            .words()
+        stamp.unwrap_or_else(|| self.first_stamp(&log.source))
+    }
+
+    /// The stamp after a press on it: the session and day of now, and then none.
+    fn next_stamp(&self, shown: &LogStamp) -> LogStamp {
+        let now = self.current_stamp();
+        if *shown == now {
+            LogStamp::default()
+        } else {
+            now
+        }
+    }
+
+    pub fn press_stamp(&mut self) {
+        if let Some(at) = self.showing().and_then(|id| self.log_at(id)) {
+            let next = self.next_stamp(&self.stamp_of(&self.logs[at]));
+            self.logs[at].stamp = Some(next);
+        }
     }
 
     pub fn relink_log_sessions(
@@ -1717,16 +1701,26 @@ impl Reader {
         let owner = (self.campaign.as_ref()?.id, item.entry.id);
         let mut lines = self.logs.iter().filter(|log| log.owner() == owner);
         let open = lines.next()?;
-        let named = |stamp: &str| plain_named_links(stamp, &index.session_names);
+        let named = |stamp: LogStamp| {
+            let words = stamp.words()?;
+            Some(plain_named_links(&words, &index.session_names))
+        };
+        let shown = self.stamp_of(open);
+        let next = self.next_stamp(&shown);
+        let stamp = (shown != next).then(|| {
+            let next = named(next).map(|next| format!("Use {next}"));
+            (
+                named(shown).map_or("No session".to_owned(), |words| format!("{words}:")),
+                next.unwrap_or_else(|| "Remove the session and day".to_owned()),
+            )
+        });
         Some(LogView {
             more: lines.next().is_some(),
             reminder: match &open.source {
                 LogSource::Reminder(reminder) => Some(reminder.describe()),
                 _ => None,
             },
-            stamp: self
-                .stamp_of(open)
-                .map(|stamp| format!("{}:", named(&stamp))),
+            stamp,
             words: open.words.clone(),
             name: format!("Log line for {}", item.entry.name),
             select: open.select,
@@ -1765,7 +1759,7 @@ impl Reader {
         }
         let open = open.clone();
         let words = open.words.trim();
-        let line = match self.stamp_of(&open) {
+        let line = match self.stamp_of(&open).words() {
             Some(stamp) => format!("{stamp}: {words}"),
             None => words.to_owned(),
         };
@@ -1791,9 +1785,7 @@ impl Reader {
         let Some(object) = object else {
             return;
         };
-        if let Some(at) = self.log_at(item.entry.id) {
-            self.logs.remove(at);
-        }
+        self.logs.retain(|log| log.id != open.id);
         if let Some(from) = open.from {
             self.elsewhere.push((object, from));
             self.nav = Some(Nav::Show(from));
@@ -1801,24 +1793,19 @@ impl Reader {
     }
 
     pub fn discard_log(&mut self) {
-        if let Some(id) = self.showing() {
-            self.discard_first_log(id);
+        if let Some(at) = self.showing().and_then(|id| self.log_at(id)) {
+            self.discard_log_at(at);
         }
     }
 
-    fn discard_first_log(&mut self, note: Uuid) {
-        let Some(at) = self.log_at(note) else {
-            return;
-        };
-        let log = self.logs.remove(at);
+    fn discard_log_at(&mut self, at: usize) {
+        let mut log = self.logs.remove(at);
         if log.unsaved() {
-            let object = object(log.campaign, note, "log");
+            log.focus = true;
+            let part = Part::Log(log.id).key();
+            let object = object(log.campaign, log.note, &part);
             self.discarded(object, "Log line", move |reader| {
-                let focus = true;
-                reader.put_log(LogDraft {
-                    focus,
-                    ..log.clone()
-                });
+                reader.put_log(log.clone());
                 Ok(())
             });
         }

@@ -1794,10 +1794,6 @@ impl SuggestedPlace {
         texts::DraftUse::of(None, None, self.link.as_str().unwrap_or_default())
     }
 
-    pub fn uses(&self, target: &files::Target) -> bool {
-        target.field(&self.link)
-    }
-
     pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
         let at = index.position(id)?;
         let entry = &index.items[at].entry;

@@ -1582,6 +1582,19 @@ fn world_broken_note_repair() {
     shell.update_app(|app| {
         app.world_page.edit_repair(&fixed);
     });
+    // Ctrl+S makes no choice between two versions. A chosen draft that is still wrong is back
+    // in the editor, with the reason.
+    let outside = read_note(&path) + "From a sync.\n";
+    std::fs::write(&path, &outside).unwrap();
+    shell.press("ctrl-s");
+    shell.press("ctrl-s");
+    expect_disk(&path, &outside, "the DM did not choose");
+    let wrong = fixed.replace("splat_name: Broken", "splat_name: [Broken");
+    shell.update_app(|app| app.world_page.edit_repair(&wrong));
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    expect_disk(&path, &outside, "a wrong draft is not written");
+    shell.expect_bounds("Repair text", "the editor is back");
+    shell.update_app(|app| app.world_page.edit_repair(&fixed));
     let mut shell = shell.reopen("world-broken-note");
     shell.show_page(Page::World);
     assert!(!shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
@@ -2396,6 +2409,28 @@ fn a_linked_note_is_made_only_by_create() {
     });
     assert_eq!(place, Some(quay), "the chosen place reaches the file");
     assert!(shell.has_target("Change Leader"), "Creation ends the draft");
+
+    // Unsaved words in a session that link the note keep its file and its name.
+    shell.show_page(Page::Sessions);
+    crate::gui::pages::sessions::tests::fixture_session(&mut shell, "Fog");
+    let write = |shell: &mut Shell, words: &str| {
+        shell.update_app(|app| app.sessions.gv_note_set(words));
+        shell.show_page(Page::World);
+    };
+    write(&mut shell, "# Fog\n\n[[Nerava]] waits.\n");
+    shell.show_note(captain);
+    shell.click_through(&["More actions for Nerava", "Rename…"]);
+    shell.replace_in("New name", "Ada");
+    shell.click("Rename and keep alias");
+    assert!(made.exists(), "the session still names Nerava");
+    shell.press("escape");
+    shell.show_note(watch);
+    let undo = "Undo change to Leader";
+    shell.click(undo);
+    assert!(made.exists(), "nor does Undo take the note away");
+    write(&mut shell, "# Fog\n\nNo one waits.\n");
+    shell.click(undo);
+    assert!(!made.exists());
 }
 
 #[test]
@@ -3125,9 +3160,9 @@ fn a_thread_draft_belongs_to_its_note() {
         new_session_on_page(shell, name);
         let session = shell.selected_session().unwrap();
         assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
-        session_file(shell)
+        (session, session_file(shell))
     };
-    let first = play(&mut shell, "Fog");
+    let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);
     shell.click("Add thread…");
@@ -3145,27 +3180,35 @@ fn a_thread_draft_belongs_to_its_note() {
     let mut shell = shell.reopen(NAME);
     show(&mut shell, ira);
     assert!(shell.update_app(|app| app.sessions.gv_played().is_none()));
-    shell.click("Thread");
-    shell.press("enter");
-    expect_disk(
-        &first,
-        &first_words,
-        "no session is open to take the thread",
-    );
-    shell.press("ctrl-a ctrl-c");
+    shell.expect_no_target("Thread", "no session is open to take the thread");
+    shell.click("Copy my draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
-    let second = play(&mut shell, "Daybreak");
+    let (_, second) = play(&mut shell, "Daybreak");
+    show(&mut shell, ira);
+    shell.expect_contains("Unfinished thread for Session 1");
+    shell.click("Add thread…");
+    let later = "[[Ira]] sails at dawn.";
+    shell.replace_in("Thread", later);
+    shell.click("Save thread");
+    let written = read_note(&second);
+    assert!(written.contains(later) && !written.contains(thread));
+    expect_disk(&first, &first_words, "the other session stays as it was");
+    shell.update_app(|app| {
+        assert!(app.sessions.gv_end_play());
+        app.sessions.open(fog);
+        assert!(app.sessions.gv_start_play(fog));
+    });
     show(&mut shell, ira);
     shell.click("Save thread");
     shell.expect_no_target("Thread", "the thread is written");
-    assert!(read_note(&second).contains(thread));
-    expect_disk(&first, &first_words, "the other session stays as it was");
+    assert!(read_note(&first).contains(thread));
 }
 
 #[test]
 fn world_continuity() {
+    const NAME: &str = "world-continuity";
     use crate::gui::pages::sessions::tests::{fixture_session, session_file};
-    let mut shell = Shell::with_size("world-continuity", Seed::Campaign, default_size());
+    let mut shell = Shell::with_size(NAME, Seed::Campaign, default_size());
     let town = shell.flat_note(
         "Places/Bellhaven.md",
         "splat_type: location",
@@ -3265,14 +3308,31 @@ fn world_continuity() {
     shell.expect_unclipped("Open existing note");
     shell.press("enter");
     shell.expect_contains("Esen.md already exists");
+    shell.press("escape");
+    shell.expect_bounds("Unsaved note: Esen", "Escape keeps the form");
     shell.click_starting("Ira · ");
     assert!(shell.read_app(|app| app.world_page.row_selected(keeper)));
-    shell.click_through(&["New ▾", "NPC…"]);
-    shell.read_app(|app| {
-        assert_eq!(new_fields(app), ("Esen", ""));
-        assert_eq!(proposed_place(app), Some("Beacon Hall"));
-    });
-    shell.click("Cancel");
+    let mut shell = shell.reopen(NAME);
+    shell.update_app(|app| app.sessions.open(session));
+    assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
+    shell.show_page(Page::World);
+    show(&mut shell, hall);
+    let kept = |shell: &mut Shell, why: &str| {
+        shell.read_app(|app| {
+            assert_eq!(new_fields(app), ("Esen", ""), "{why}");
+            assert_eq!(proposed_place(app), Some("Beacon Hall"), "{why}");
+        });
+    };
+    shell.click("Show the new note");
+    kept(&mut shell, "after a restart");
+    show(&mut shell, hall);
+    shell.click_through(&["New ▾", "Location…"]);
+    kept(&mut shell, "New opens the form that waits");
+    shell.expect_words("Create or discard this note to start another.");
+    shell.click("Discard");
+    shell.click("Undo discard of Esen");
+    kept(&mut shell, "Undo");
+    shell.click("Discard");
     show(&mut shell, pilot);
     let complete = "Complete Ira promised Esen a chart.";
     shell.expect_bounds(complete, "the carried task on the recipient");
@@ -3539,7 +3599,11 @@ fn world_file_commands() {
 fn unfinished_answers_return_from_the_rail() {
     let name = "answer-rail";
     let mut shell = world_over(name, Seed::Campaign, default_size());
-    let id = shell.flat_note("Ira.md", "splat_type: npc", "- [ ] When?\n- [ ] Where?\n");
+    let id = shell.flat_note(
+        "Ira.md",
+        "splat_type: npc",
+        "- [ ] When?\n- [ ] Where?\n- [ ] Why?\n",
+    );
     shell.reload_index(Some(id));
     shell.click_starting("Questions ·");
     for (question, words) in [("When?", "Yesterday"), ("Where?", "By the ford")] {
@@ -3550,7 +3614,7 @@ fn unfinished_answers_return_from_the_rail() {
     shell.click("Library");
     shell.update(|root, _, _| root.checkpoint());
     let path = shell.campaign().path.join("Ira.md");
-    let outside = read_note(&path).replace("- [ ] Where?", "");
+    let outside = read_note(&path).replace("- [ ] Where?\n", "");
     std::fs::write(&path, &outside).unwrap();
     let mut shell = shell.restart(name, harness::Exit::Crash);
     shell.expect_index();
@@ -3583,4 +3647,10 @@ fn unfinished_answers_return_from_the_rail() {
         assert_eq!(shell.clipboard_text().as_deref(), Some(words));
     }
     expect_disk(&path, &outside, "resuming never submits an answer");
+    // The question of this answer is gone. The DM gives it to another one.
+    shell.click("Move answer to Where?");
+    shell.press("enter");
+    shell.click("Save answer to Why?");
+    let answered = outside.replace("- [ ] Why?", "- [x] Why? By the ford");
+    expect_disk(&path, &answered, "the answer goes where the DM moved it");
 }

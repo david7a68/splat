@@ -304,7 +304,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     };
     let page = &mut root.app.world_page;
     match page.pane(&index) {
-        Pane::Repair => page.save_repair(&campaign),
+        Pane::Repair => page.save_repair(&campaign, false),
         Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index),
         Pane::Creation => page.card_act(CardAct::Save, &campaign, &index),
         _ => {}

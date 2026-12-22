@@ -196,7 +196,11 @@ pub(crate) fn view(
     if let Some(npc) = root.app.lookup.generated() {
         let show = Link::new("lookup-unsaved-show", "Show");
         let show = show.on_click(kit::clicked(cx, |root| root.app.lookup.show_generated()));
-        column = column.child(kit::npc_card::held_row(&npc.name, show));
+        column = column.child(kit::npc_card::held_row(
+            crate::world::UNSAVED_NPC,
+            &npc.name,
+            show,
+        ));
     }
     let body = match root.app.lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),

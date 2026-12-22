@@ -26,7 +26,7 @@ impl Command {
             });
             root.pages.world.focus_rename = true;
         } else {
-            protect(root, Some(self.note.id));
+            protect(root);
             root.app.world_page.files.delete(&self.note);
         }
     }
@@ -136,7 +136,7 @@ pub(super) fn title_menu(
 }
 
 fn submit(root: &mut SplatRoot, keep_alias: bool) {
-    protect(root, None);
+    protect(root);
     root.app.world_page.files.submit_rename(keep_alias);
 }
 

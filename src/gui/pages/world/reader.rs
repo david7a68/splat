@@ -1202,7 +1202,14 @@ fn log_field(
         .pt(theme::S)
         .max_w(theme::READER_MEASURE)
         .children(reminder)
-        .children(view.stamp.map(kit::secondary_text))
+        .children(view.stamp.map(|(label, next)| {
+            let stamp = kit::Link::new(host.id("world-log-stamp"), label).small();
+            stamp
+                .hint(next)
+                .on_click(on_note(cx, host, id, |reader, _| {
+                    reader.press_stamp();
+                }))
+        }))
         .child(
             div()
                 .flex_1()
@@ -1289,7 +1296,7 @@ impl Faults {
                 );
                 let rename = act(cx, move |root, _, index, _, _| {
                     if let Some(note) = Note::of(index, id) {
-                        super::footer::protect(root, None);
+                        super::footer::protect(root);
                         root.app.world_page.files.rename_file(&note);
                     }
                 });
@@ -1380,7 +1387,7 @@ fn make_type(
             .heading(question)
             .item(kit::MenuItem::new(keep).on_click(|_, _, _| {}))
             .item(make.on_click(act(cx, move |root, _, index, _, _| {
-                super::footer::protect(root, None);
+                super::footer::protect(root);
                 if host.reader(root).showing() == Some(id) {
                     host.reader(root).make_type(&kind);
                     host.settle(root, index);

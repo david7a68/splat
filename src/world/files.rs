@@ -185,14 +185,11 @@ impl Target {
                 .is_ok_and(|entry| self.names(&uses::of_file("", "", Some(&entry))))
     }
 
-    pub fn field(&self, value: &Value) -> bool {
-        self.names(&uses::world_targets(value))
-    }
-
     pub fn in_draft(&self, draft: &texts::DraftUse) -> bool {
         draft.note == Some(self.id)
+            || self.at_place(&draft.words)
             || self.source(&draft.path, &draft.words)
-            || self.field(&draft.words.as_str().into())
+            || self.names(&uses::world_targets(&draft.words.as_str().into()))
     }
 
     /// Checks that nothing uses the note, so that its file can go. `host` is the file that goes
@@ -403,17 +400,6 @@ impl Files {
                 self.acts.changed(object);
             }
         }
-    }
-
-    /// The notes that an Undo here can remove.
-    pub fn undo_targets(&self) -> Vec<Target> {
-        let Some(index) = &self.index else {
-            return Vec::new();
-        };
-        let acts = self.acts.newest_first().filter(|act| act.undo.is_some());
-        acts.filter_map(|act| Uuid::parse_str(act.object.split_once('/')?.1).ok())
-            .filter_map(|id| Some(Target::of(&index.items[index.position(id)?].entry, index)))
-            .collect()
     }
 
     /// Whether the result of `object` shows beside the note `open`. The World page shows the

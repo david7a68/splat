@@ -924,13 +924,18 @@ impl ContentIndex {
             .campaign
             .as_ref()
             .ok_or_else(|| format!("{path} is not in a campaign."))?;
-        let file = campaign.path.join(path);
-        let before = world::Stamp::of(&file);
+        let before = self.is_current(path);
         let text = world::file_fault::read_note(&campaign.path, path)?;
-        let same = before.is_some_and(|before| {
-            world::Stamp::of(&file) == Some(before) && self.files_seen.get(&file) == Some(&before)
-        });
-        Ok(same.then_some(text))
+        Ok((before && self.is_current(path)).then_some(text))
+    }
+
+    /// Whether the index read this file of the campaign as it is now.
+    pub(crate) fn is_current(&self, path: &str) -> bool {
+        self.campaign.as_ref().is_some_and(|campaign| {
+            let file = campaign.path.join(path);
+            let now = world::Stamp::of(&file);
+            now.is_some() && now.as_ref() == self.files_seen.get(&file)
+        })
     }
 
     fn link_words(&self) -> &matching::LiteralIndex {

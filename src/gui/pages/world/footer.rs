@@ -6,10 +6,9 @@ use crate::world::texts::DraftUse;
 use gpui::{AnyElement, Context, IntoElement};
 use uuid::Uuid;
 
-/// Tells the file store which notes the unsaved words of the app use. `note` is one that the DM
-/// deletes now.
-pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
-    let Some((campaign, index)) = world(root) else {
+/// Tells the file store the unsaved words of the whole app: no file act may break a link in them.
+pub(super) fn protect(root: &mut SplatRoot) {
+    let Some((campaign, _)) = world(root) else {
         return;
     };
     let app = &mut root.app;
@@ -22,6 +21,8 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
             .and_then(|card| Some(card.place.as_ref()?.draft_use())),
     );
     drafts.extend(root.pages.world.thread_uses(campaign.id));
+    drafts.extend(app.sessions.draft_uses(&campaign.path, &app.timeline));
+    drafts.extend(app.encounters.draft_uses());
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
     {
@@ -31,19 +32,7 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
             words: app.library.draft_text().to_owned(),
         });
     }
-    let files = &mut app.world_page.files;
-    let mut targets = files.undo_targets();
-    if let Some(at) = note.and_then(|id| index.position(id)) {
-        let entry = &index.items[at].entry;
-        targets.push(crate::world::files::Target::of(entry, &index));
-    }
-    targets.retain(|target| {
-        app.sessions
-            .draft_links_to(&campaign.path, &app.timeline, target)
-            || app.encounters.draft_links_to(target)
-    });
-    let used = targets.iter().map(|target| target.id).collect();
-    app.world_notes.texts().set_drafts(drafts, used);
+    app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),
         app.lookup.npc.is_some() || !app.lookup.acts.is_empty(),
@@ -54,7 +43,7 @@ fn guard() -> Guard {
     Guard {
         blocked: None,
         allow: |root| {
-            protect(root, None);
+            protect(root);
             true
         },
     }
@@ -142,12 +131,11 @@ pub(super) fn page_acts(
     );
     if let Some((campaign, note)) = root.app.campaigns.active_id().zip(open) {
         let threads = &root.pages.world.threads;
-        let own = super::threads::object((campaign, note));
         let acts = threads.acts.newest_first();
         lines.extend(kit::acts(
             "world-thread-draft-result",
             scope,
-            acts.filter(|act| act.object == own),
+            acts.filter(|act| super::threads::Fields::is_of(&act.object, campaign, note)),
             cx,
             |root| &mut root.pages.world.threads,
             |threads| &mut threads.acts,

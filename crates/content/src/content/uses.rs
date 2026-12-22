@@ -136,23 +136,39 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         Some(Requirements::Unknown(_)) => targets.push(UseTarget::Anything),
         None => {}
     }
-    if let Some(entry) = entry
-        && let Some(world) = entry.fields.get("splat_world")
-    {
+    if let Some(entry) = entry {
         let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        targets.extend(world_references(world).flat_map(|value| world_targets_in(value, folder)));
-        // A YAML value can spell a link with escapes, invisible to the raw text scan.
-        if let Some(relationships) = world["relationships"].as_sequence() {
-            for words in relationships.iter().filter_map(Value::as_str) {
-                for (_, inside) in link_spans(words, "[[") {
-                    targets.extend(UseTarget::in_folder(inside, folder));
-                }
-            }
+        if let Some(world) = entry.fields.get("splat_world") {
+            targets
+                .extend(world_references(world).flat_map(|value| world_targets_in(value, folder)));
+        }
+        for value in entry.fields.values() {
+            property_links(value, &mut |link| {
+                targets.extend(UseTarget::in_folder(link, folder))
+            });
         }
     }
     targets.sort_unstable();
     targets.dedup();
     targets
+}
+
+/// Each link in a property. YAML reads an unquoted `[[Name]]` as a list in a list.
+pub fn property_links(value: &Value, each: &mut dyn FnMut(&str)) {
+    match value {
+        Value::String(words) => link_spans(words, "[[").for_each(|(_, link)| each(link)),
+        Value::Sequence(list) => {
+            if let [Value::Sequence(inner)] = list.as_slice()
+                && let [Value::String(link)] = inner.as_slice()
+            {
+                each(link);
+            }
+            list.iter().for_each(|value| property_links(value, each));
+        }
+        Value::Mapping(map) => map.values().for_each(|value| property_links(value, each)),
+        Value::Tagged(tagged) => property_links(&tagged.value, each),
+        _ => {}
+    }
 }
 
 pub fn link_spans<'a>(

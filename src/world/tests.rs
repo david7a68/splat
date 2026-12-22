@@ -78,7 +78,7 @@ impl Desk {
     /// Tells the texts which drafts name a note.
     fn hold(&mut self) {
         let texts = self.reader.texts().clone();
-        texts.set_drafts(self.reader.draft_uses(), HashSet::new());
+        texts.set_drafts(self.reader.draft_uses());
     }
 
     fn item(&self, path: &str) -> &Item {
@@ -402,6 +402,27 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
     assert_eq!(desk.read(HOB), with("missing") + "More.\n");
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), changed);
+
+    // Until an index has a saved value, the field shows what was saved and not the older index.
+    let mut desk = Desk::hob(&[]);
+    let old = desk.index.clone();
+    desk.reader.press_change("status");
+    for words in ["wounded", "missing"] {
+        desk.reader.set_field_text(status, words);
+        let due = desk.reader.next_field_save().unwrap();
+        desk.reader.save_fields_due(due);
+        let campaign = desk.campaign();
+        desk.reader.follow_index(Some(&campaign), Some(&old), true);
+        assert_eq!(desk.reader.field_words(status), Some(words));
+    }
+    // Words that come back after their save time wait for the next key or Save.
+    desk.reader.set_field_text(status, "gone");
+    let due = desk.reader.next_field_save().unwrap();
+    desk.reader.close_field(status);
+    desk.undo().unwrap();
+    desk.reader.save_fields_due(due);
+    assert_eq!(desk.reader.field_words(status), Some("gone"));
+    assert_eq!(desk.read(HOB), with("missing # Checked."));
 }
 
 #[test]
@@ -440,17 +461,31 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
     assert_eq!(log.unwrap().words, "Left at dawn.");
     desk.reader.discard_log();
 
-    // The note goes away: its words wait, by name, and a discard has an Undo.
+    // The note goes away: its words wait, by name and also after a crash. A discard takes only
+    // its own line, and has an Undo. Two lines with the same words are two lines.
+    desk.field(InlineField::Occupation, "guard");
+    let (campaign, note) = (desk.campaign().id, desk.item(HOB).entry.id);
+    for (day, words) in [(1, "Arrived."), (2, "Arrived."), (2, "Left.")] {
+        desk.reader.day = Some(day);
+        desk.reader.open_log(campaign, note, "Hob", words);
+    }
     fs::remove_file(desk.dir.path().join(HOB)).unwrap();
-    desk.load();
-    let waiting = desk.reader.waiting();
-    assert_eq!(waiting.len(), 1);
-    assert!(waiting[0].message.contains("“Hob” was deleted"));
-    let (note, part) = (waiting[0].note, waiting[0].part);
-    desk.reader.discard_waiting(note, part);
-    assert!(desk.reader.waiting().is_empty());
-    desk.undo().unwrap();
-    assert_eq!(desk.reader.waiting()[0].words, "gone");
+    desk.crash();
+    let shown = |desk: &Desk| {
+        let waiting = desk.reader.waiting().into_iter();
+        waiting.map(|line| line.words).collect::<Vec<_>>()
+    };
+    let all = ["gone", "guard", "Left.", "Arrived.", "Arrived."];
+    assert_eq!(shown(&desk), all);
+    for (at, line) in desk.reader.waiting().into_iter().enumerate() {
+        assert!(line.message.contains("“Hob” was deleted"));
+        desk.reader.discard_waiting(line.note, line.part);
+        let left = desk.reader.waiting();
+        assert_eq!(left.len(), 4, "{at}");
+        assert!(left.iter().all(|other| other.part != line.part), "{at}");
+        desk.undo().unwrap();
+    }
+    assert_eq!(shown(&desk).len(), 5);
 
     // The note came back with other words before the Undo: both versions stay.
     let mut desk = Desk::hob(&[]);
@@ -710,6 +745,23 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.crash();
     desk.show(HOB);
     assert!(desk.reader.log_view(desk.item(HOB), &desk.index).is_none());
+
+    // A press on the stamp takes the session and day of now, and one more press removes both.
+    desk.reader.played = Some("[[Session 2]]".into());
+    desk.reader.day = Some(3);
+    desk.reader.add_to_log();
+    desk.reader.set_log_words("Slept.");
+    desk.reader.day = Some(4);
+    for shown in ["Session 2, Day 3:", "Session 2, Day 4:", "No session"] {
+        let view = desk.reader.log_view(desk.item(HOB), &desk.index).unwrap();
+        assert_eq!(view.stamp.unwrap().0, shown);
+        if shown != "No session" {
+            desk.reader.press_stamp();
+        }
+    }
+    desk.reader.save_log();
+    let line = format!("{line}- Slept.\n");
+    assert_eq!(desk.read(HOB), hob().replace("\n## Log\n", &line));
 }
 
 #[test]
@@ -728,6 +780,7 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     let timeline = "---\ntimeline_version: 3\n---\n- Travel: **Road** ^road\n  - Check at 24h: \"16 · [[Hob]]\"\n";
     for (path, words) in [
         ("Other.md", "Meet [[Hob]].\n"),
+        ("Other.md", "---\nsource: '[[Hob]]'\n---\nAlone.\n"),
         (
             "Broken.md",
             "---\nsplat_schema: 2\nsplat_id: [\n---\n[[Hob]]\n",
@@ -739,11 +792,17 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
         refused(&mut desk, path);
         fs::remove_file(desk.dir.path().join(path)).unwrap();
     }
-    for path in ["A.md", "B.md"] {
-        desk.put(path, "[[Hob]] and [[Hob#Log]]");
-    }
+    desk.put("A.md", "[[Hob]] and [[Hob#Log]]");
+    desk.put("B.md", "---\nseen:\n- with: '[[Hob|him]]'\n---\nAlone.\n");
     desk.load();
     refused(&mut desk, "2 files");
+    let named = desk.index.mentions_of(note.id).into_iter();
+    let named = named.map(|at| desk.index.items[at].entry.path.as_str());
+    assert_eq!(
+        named.collect::<Vec<_>>(),
+        ["A.md", "B.md"],
+        "as the reader lists them"
+    );
     let offers = &desk.files.acts.newest_first().next().unwrap().offers;
     assert_eq!(offers.len(), 3, "both files and the list");
     for path in ["A.md", "B.md"] {
@@ -1005,7 +1064,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     desk.files.record(&campaign, made, None);
     let path = "NPCs/Nerava.md";
     let written = desk.read(path);
-    desk.put("Other.md", "Meet [[Nerava]].\n");
+    desk.put("Other.md", "---\nsource: '[[Nerava]]'\n---\n");
     assert!(desk.undo_file().unwrap_err().contains("Other.md"));
     fs::remove_file(desk.dir.path().join("Other.md")).unwrap();
     desk.put(path, &(written.clone() + "From Obsidian.\n"));

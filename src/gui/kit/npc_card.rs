@@ -132,20 +132,20 @@ pub(crate) fn actions(
     )
 }
 
-pub(crate) fn held_row(name: &str, show: kit::Link) -> AnyElement {
+pub(crate) fn held_row(what: &str, name: &str, show: kit::Link) -> AnyElement {
     let c = theme::colors();
     let row = kit::wrapping_row()
         .gap(theme::S)
         .pb(theme::S)
         .child(kit::status(&kit::Status::new(
             icons::DRAFT,
-            crate::world::UNSAVED_NPC,
+            what.to_owned(),
             c.document.unsaved,
         )))
         .child(kit::body_text(name.to_owned()))
         .child(kit::text(theme::Type::Body, c.muted, "·"))
         .child(show);
-    kit::target(row, format!("{}: {name}", crate::world::UNSAVED_NPC)).into_any_element()
+    kit::target(row, format!("{what}: {name}")).into_any_element()
 }
 
 pub(crate) fn npc_parts(

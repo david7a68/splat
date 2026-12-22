@@ -1,6 +1,6 @@
 //! The questions of the campaign's notes, and the things to check in them, each in one list.
 use super::{SplatRoot, act, on_key, on_words};
-use crate::gui::{kit, theme};
+use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::checks::{Checks, Findings, Found, Requested};
@@ -248,12 +248,30 @@ fn questions_head(
         .child(title("Questions"))
         .child(state)
         .child(filter);
-    for draft in page.lost_answers(index) {
+    for (draft, open) in page.lost_answers(index) {
         let owner = format!("Unfinished answer · {}", draft.tick.note_name);
+        let id = draft.id;
+        let move_to = (!open.is_empty()).then(|| {
+            let button = SharedString::from(format!("world-answer-move-{id}"));
+            let button =
+                kit::Link::new(button, format!("Move to another question {}", icons::DOWN))
+                    .small()
+                    .name(format!("Move answer to {}", draft.tick.question));
+            let menu = SharedString::from(format!("world-answer-questions-{id}"));
+            let items = open.into_iter().enumerate().map(|(at, tick)| {
+                let label = tick.question.clone();
+                kit::MenuItem::keyed(format!("{at}"), label)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.world_page.move_answer(id, &tick)
+                    }))
+            });
+            items.fold(kit::MenuButton::link(menu, button), kit::MenuButton::item)
+        });
         column = column
             .child(kit::secondary_text(owner))
             .child(kit::body_text(draft.tick.question.clone()))
             .child(answer_editor(draft, &mut None, cx))
+            .children(move_to)
             .child(kit::rule());
     }
     column.children(empty.then(|| {

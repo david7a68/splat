@@ -822,7 +822,34 @@ impl ContentIndex {
             let targets = targets.filter(|&target| self.items[target].has_mentions());
             linked.extend(targets.map(|target| (number, target)));
         }
-        self.mention_matcher.of_source(self, at, source, &linked)
+        let mut found = self.mention_matcher.of_source(self, at, source, &linked);
+        for target in self.property_targets(source).filter(|&target| target != at) {
+            let whole = Mention {
+                source: at,
+                line: None,
+            };
+            found.entry(target).or_insert_with(|| vec![whole]);
+        }
+        found
+    }
+
+    /// The notes that the properties of a note link. The World fields have lists of their own.
+    pub(crate) fn property_targets(&self, item: &Item) -> impl Iterator<Item = usize> {
+        let mut found = Vec::new();
+        if item.is_private() {
+            let file = NoteFile::of(&item.entry);
+            for (key, value) in item.entry.fields.iter() {
+                if key.as_str() != Some("splat_world") {
+                    splat::content::uses::property_links(value, &mut |link| {
+                        if let Go::Item(target, _) = self.resolve_link(link, Some(&file)) {
+                            found.push(target);
+                        }
+                    });
+                }
+            }
+        }
+        let found = found.into_iter();
+        found.filter(|&target| self.items[target].has_mentions())
     }
 
     pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {

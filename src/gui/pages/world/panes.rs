@@ -8,8 +8,7 @@ use crate::persistence::Campaign;
 use crate::world::page::{CardAct, Layout, NewForm, Pane};
 use crate::world::{SuggestedPlace, WorldType};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use uuid::Uuid;
 
@@ -20,7 +19,10 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let held = root.app.world_page.held_name().map(str::to_owned);
+    let page = &root.app.world_page;
+    let npc = page.held_name().map(str::to_owned);
+    let form = page.held_form().map(|form| form.title().to_owned());
+    let held = npc.is_some() || form.is_some();
     let pane = match root.app.world_page.pane(index) {
         Pane::Canvases => {
             return crate::gui::pages::canvas::render(
@@ -41,21 +43,21 @@ pub(super) fn render(
     };
     kit::v_flex()
         .size_full()
-        .when_some(held, |column, name| {
-            column
-                .child(held_row(&name, cx))
-                .child(kit::rule().mb(theme::S))
-        })
+        .children(npc.map(|name| {
+            let show = kit::Link::new("world-held-show", "Show")
+                .on_click(kit::clicked(cx, |root| root.app.world_page.open_held()));
+            kit::npc_card::held_row(crate::world::UNSAVED_NPC, &name, show)
+        }))
+        .children(form.map(|name| {
+            let show = kit::Link::new("world-held-form", "Show").name("Show the new note");
+            let show = show.on_click(kit::clicked(cx, |root| {
+                root.app.world_page.open_held_form();
+            }));
+            kit::npc_card::held_row("Unsaved note", &name, show)
+        }))
+        .children(held.then(|| kit::rule().mb(theme::S)))
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
-}
-
-fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
-    kit::npc_card::held_row(
-        name,
-        kit::Link::new("world-held-show", "Show")
-            .on_click(kit::clicked(cx, |root| root.app.world_page.open_held())),
-    )
 }
 
 fn pane(
@@ -185,16 +187,18 @@ fn new_form(
             root.app.world_page.create(campaign, index);
         })
     };
+    // Words that the DM typed stay, in the row above the pane.
     let escape = |cx: &mut Context<SplatRoot>| {
-        on_key(cx, move |root, _, _, _, _| root.app.world_page.close_form())
+        on_key(cx, move |root, _, _, _, _| root.app.world_page.leave_pane())
     };
     let create = kit::Button::primary("world-create", label)
         .key_when("Ctrl+S", shortcut)
         .on_click(act(cx, move |root, campaign, index, _, _| {
             root.app.world_page.create(campaign, index);
         }));
-    let cancel = kit::Button::quiet("world-new-cancel", "Cancel")
-        .on_click(kit::clicked(cx, |root| root.app.world_page.close_form()));
+    let cancel = if form.touched() { "Discard" } else { "Cancel" };
+    let cancel = kit::Button::quiet("world-new-cancel", cancel)
+        .on_click(kit::clicked(cx, |root| root.app.world_page.discard_form()));
     let field = |part: &str| SharedString::from(format!("world-new-{part}-{id}"));
     let name = kit::TextField::new(field("name"), form.name.clone())
         .name("Name")
@@ -405,7 +409,7 @@ fn repair(
             cx,
             |root, campaign, overwrite| {
                 if overwrite {
-                    root.app.world_page.save_repair(campaign);
+                    root.app.world_page.save_repair(campaign, true);
                 } else {
                     root.app.world_page.reload_repair();
                 }
@@ -449,7 +453,7 @@ fn repair(
     let bar = kit::SaveBar::new("world-repair", "Save repaired note", &save)
         .key(root.pages.save.on_page())
         .on_save(act(cx, |root, campaign, _, _, _| {
-            root.app.world_page.save_repair(campaign);
+            root.app.world_page.save_repair(campaign, false);
         }))
         .on_discard(kit::clicked(cx, |root| {
             root.app.world_page.reload_repair();

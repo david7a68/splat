@@ -10,7 +10,7 @@ use uuid::Uuid;
 pub(super) enum DraftId {
     EntryName(links::NameKey),
     Npc(links::Host),
-    Thread(Uuid),
+    Thread(Uuid, Uuid),
     Screen(String),
     Library(String),
 }

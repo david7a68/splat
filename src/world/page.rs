@@ -7,7 +7,7 @@ use crate::{
     persistence::Campaign,
     world::{
         self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
-        checks::{Checks, Found, decide_file, reopening},
+        checks::{self, Checks, Found, decide_file, reopening},
         file_fault::{FileFault, read_note},
         files::{Files, SavedCard, Went},
         repair::Repair,
@@ -149,25 +149,43 @@ struct GroupsKept {
 }
 
 /// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct NewForm {
     /// Tells the fields of this form from those of the form before it.
     pub id: Uuid,
-    pub kind: &'static str,
+    pub kind: String,
     pub name: String,
     pub note_type: String,
     pub place: Option<SuggestedPlace>,
+    /// The name that Splat put there.
+    #[serde(skip)]
+    given: String,
+    #[serde(skip)]
     focus_name: bool,
 }
 
 impl NewForm {
-    fn new(kind: &'static str, name: &str, place: Option<SuggestedPlace>) -> Self {
+    fn new(kind: &str, name: &str, place: Option<SuggestedPlace>) -> Self {
         Self {
             id: Uuid::new_v4(),
-            kind,
+            kind: kind.to_owned(),
             name: name.to_owned(),
             note_type: String::new(),
             place,
+            given: name.to_owned(),
             focus_name: true,
+        }
+    }
+
+    /// Whether the DM typed in it. Such a form stays until Create or Discard.
+    pub fn touched(&self) -> bool {
+        self.name != self.given || !self.note_type.is_empty()
+    }
+
+    pub fn title(&self) -> &str {
+        match self.name.trim() {
+            "" => "New note",
+            name => name,
         }
     }
 
@@ -175,7 +193,7 @@ impl NewForm {
         WorldType::from_words(if self.kind == "note" {
             &self.note_type
         } else {
-            self.kind
+            &self.kind
         })
     }
 }
@@ -185,8 +203,11 @@ impl NewForm {
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
-    at: usize,
     line: String,
+    /// Which of the note’s tasks with these words it is, and how many there are.
+    which: (usize, usize),
+    /// The line of the note that the last read or write found it on.
+    at: usize,
     pub answer: String,
     pub question: String,
     pub note_name: String,
@@ -197,6 +218,10 @@ impl Tick {
         reopening(&self.line)
     }
 
+    fn asks_the_same(&self, other: &Self) -> bool {
+        (self.note, self.which, &self.line) == (other.note, other.which, &other.line)
+    }
+
     fn object(&self) -> String {
         format!("{}/{}/{}:{}", self.campaign, self.note, self.at, self.line)
     }
@@ -205,13 +230,6 @@ impl Tick {
 pub struct AnswerDraft {
     pub id: Uuid,
     pub tick: Tick,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum SavedAnswers {
-    One(Tick),
-    All { answers: Vec<Tick> },
 }
 
 pub enum Pane {
@@ -303,20 +321,19 @@ impl WorldPage {
             self.card.as_ref().map(OpenCard::current)
         });
 
-        let (one, last) = drafts.claim::<SavedAnswers>(&self.draft_editor, Kind::WORLD_ANSWER);
-        let (claim, saved) =
-            drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWERS_KEPT);
-        let last = match last {
-            Some(SavedAnswers::One(tick)) => vec![tick],
-            Some(SavedAnswers::All { answers }) => answers,
-            None => Vec::new(),
-        };
-        for tick in saved.into_iter().flatten().chain(last) {
-            if tick.campaign == campaign.id && self.matching(&tick).is_none() {
+        let (claim, saved) = drafts.claim::<NewForm>(&self.draft_editor, Kind::WORLD_FORM);
+        self.form = self.form.take().or(saved);
+        let form = self.form.as_ref().filter(|form| form.touched());
+        claim.changes(drafts, form.is_some(), || form);
+
+        // An older form had its answers in two slots. The store keeps what they hold aside.
+        drop(drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWERS_KEPT));
+        let (claim, saved) = drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWER);
+        for tick in saved.into_iter().flatten() {
+            if self.matching(&tick).is_none() {
                 self.keep_answer(tick);
             }
         }
-        one.changes(drafts, false, || ());
         let answers = self.answers.iter().map(|draft| &draft.tick);
         let answers: Vec<_> = answers.filter(|tick| !tick.answer.is_empty()).collect();
         claim.changes(drafts, !answers.is_empty(), || answers);
@@ -380,13 +397,14 @@ impl WorldPage {
         }
         self.checks = Some((generation, Arc::clone(&index.world_checks)));
         let campaign_id = campaign.id;
+        // A note that cannot be read now ends nothing.
         let ended = self.ticks.extract_if(.., |tick| {
-            let still = index.position(tick.note).is_some_and(|at| {
-                read_note(&campaign.path, &index.items[at].entry.path).is_ok_and(|text| {
-                    decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_some()
+            tick.campaign == campaign_id
+                && index.position(tick.note).is_some_and(|at| {
+                    read_note(&campaign.path, &index.items[at].entry.path).is_ok_and(|text| {
+                        decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_none()
+                    })
                 })
-            });
-            tick.campaign == campaign_id && !still
         });
         for tick in ended {
             self.acts.changed(tick.object());
@@ -503,9 +521,10 @@ impl WorldPage {
     }
 
     /// Closes what the pane shows, and keeps each draft.
-    fn leave_pane(&mut self) {
+    pub fn leave_pane(&mut self) {
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
         self.close_repair();
+        self.form.take_if(|form| !form.touched());
         self.form_shown = false;
         self.card_shown = false;
         self.drop_refusal();
@@ -642,33 +661,37 @@ impl WorldPage {
         }
         let place = index.and_then(|index| self.place_for_new(index, self.at.note));
         let name = index.and_then(|index| self.search_name(index).map(str::to_owned));
-        match name {
-            Some(name) if kind == "note" => self.begin_named(&name, place),
-            name => {
-                self.begin_form(kind, "", place);
-                if let (Some(name), Some(form)) = (name, &mut self.form)
-                    && form.name.is_empty()
-                {
-                    form.name = name;
-                }
+        self.begin_form(kind, &name.unwrap_or_default(), place);
+    }
+
+    /// Opens a new form, or the one that the DM did not finish.
+    fn begin_form(&mut self, kind: &str, name: &str, place: Option<SuggestedPlace>) {
+        self.open_held_form();
+        match &self.form {
+            None => self.form = Some(NewForm::new(kind, name, place)),
+            Some(form) if form.kind != kind || !(name.is_empty() || form.name == name) => {
+                let why = "Create or discard this note to start another.";
+                self.acts.refuse(why);
             }
+            Some(_) => {}
         }
     }
 
-    /// Opens the form that the DM left, or a new one in its place.
-    fn begin_form(&mut self, kind: &'static str, name: &str, place: Option<SuggestedPlace>) {
+    pub fn open_held_form(&mut self) {
         self.open_view(View::Reader);
-        match &mut self.form {
-            Some(form) if form.kind == kind && (name.is_empty() || form.name == name) => {
-                form.focus_name = true;
-            }
-            form => *form = Some(NewForm::new(kind, name, place)),
+        if let Some(form) = &mut self.form {
+            form.focus_name = true;
         }
         self.form_shown = true;
     }
 
     pub fn begin_named(&mut self, name: &str, place: Option<SuggestedPlace>) {
         self.begin_form("note", name, place);
+    }
+
+    /// The form that waits, when the pane does not show it.
+    pub fn held_form(&self) -> Option<&NewForm> {
+        self.form.as_ref().filter(|_| !self.form_shown)
     }
 
     pub fn new_form(&self) -> Option<&NewForm> {
@@ -687,10 +710,32 @@ impl WorldPage {
         form.is_some_and(|form| std::mem::take(&mut form.focus_name))
     }
 
-    pub fn close_form(&mut self) {
-        self.form = None;
-        self.form_shown = false;
-        self.drop_refusal();
+    pub fn discard_form(&mut self) {
+        self.leave_pane();
+        if let Some(form) = self.form.take() {
+            self.discarded("form", form.title().to_owned(), move |page| {
+                if let Some(other) = &page.form {
+                    return Err(format!("Create or discard {} first.", other.title()));
+                }
+                page.form = Some(form.clone());
+                page.open_held_form();
+                Ok(())
+            });
+        }
+    }
+
+    fn discarded(
+        &mut self,
+        part: &str,
+        name: String,
+        undo: impl Fn(&mut Self) -> Result<(), String> + 'static,
+    ) {
+        self.acts.done(
+            self.object(part),
+            format!("Discarded the draft of “{name}”."),
+            format!("Undo discard of {name}"),
+            undo,
+        );
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
@@ -703,7 +748,7 @@ impl WorldPage {
         let (kind, place) = (form.world_type(), form.place.as_ref());
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
-                self.close_form();
+                self.form = None;
                 self.made(campaign, made, None);
             }
             Err(why) => self.acts.refuse(why),
@@ -828,20 +873,14 @@ impl WorldPage {
             return;
         };
         self.card_shown = false;
-        let name = card.npc.name.clone();
-        self.acts.done(
-            self.object("npc"),
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            move |page| {
-                if let Some(other) = page.held_npc() {
-                    return Err(format!("Save or discard {other} first."));
-                }
-                page.card = Some(OpenCard::new(card.clone()));
-                page.open_held();
-                Ok(())
-            },
-        );
+        self.discarded("npc", card.npc.name.clone(), move |page| {
+            if let Some(other) = page.held_npc() {
+                return Err(format!("Save or discard {other} first."));
+            }
+            page.card = Some(OpenCard::new(card.clone()));
+            page.open_held();
+            Ok(())
+        });
     }
 }
 
@@ -886,13 +925,14 @@ impl WorldPage {
         }
     }
 
-    pub fn save_repair(&mut self, campaign: &Campaign) {
+    /// `overwrite` is the DM’s choice of this draft over a file that changed.
+    pub fn save_repair(&mut self, campaign: &Campaign, overwrite: bool) {
         let texts = self.reader.texts().clone();
         let Some(repair) = self.open_repair_mut() else {
             return;
         };
         let (id, object) = (repair.entry_id(), format!("repair/{}", repair.path));
-        if !repair.save(&texts, campaign) {
+        if !repair.save(&texts, campaign, overwrite) {
             return;
         }
         self.acts.changed(self.object(object));
@@ -972,54 +1012,71 @@ impl WorldPage {
 
     /// The question of a line, when the DM can tick or answer it now.
     pub fn question(&self, index: &ContentIndex, found: &Found) -> Option<Tick> {
-        let (at, line) = found.open_box.clone()?;
         let item = &index.items[found.page];
-        let tick = Tick {
-            campaign: self.campaign?,
-            note: item.entry.id,
-            at,
-            line,
-            answer: String::new(),
-            question: found.words.clone(),
-            note_name: index.shown_name(found.page),
-        };
+        let tick = self.tick(index, found)?;
         let free = self.matching(&tick).is_none();
         (free && world::edit::editable_text(item, index)).then_some(tick)
     }
 
-    /// The unsaved answer of the same question: at its line, or the only one with its words.
-    fn matching(&self, tick: &Tick) -> Option<&AnswerDraft> {
-        self.answer_at(tick.note, tick.at, &tick.line)
+    fn tick(&self, index: &ContentIndex, found: &Found) -> Option<Tick> {
+        let (at, line) = found.open_box.clone()?;
+        let item = &index.items[found.page];
+        Some(Tick {
+            campaign: self.campaign?,
+            note: item.entry.id,
+            which: checks::which(&item.lines, &line, at)?,
+            line,
+            at,
+            answer: String::new(),
+            question: found.words.clone(),
+            note_name: index.shown_name(found.page),
+        })
     }
 
-    fn answer_at(&self, note: Uuid, at: usize, line: &str) -> Option<&AnswerDraft> {
-        let same = |draft: &&AnswerDraft| draft.tick.note == note && draft.tick.line == line;
-        let mut drafts = self.answers.iter().filter(same);
-        let exact = drafts.clone().find(|draft| draft.tick.at == at);
-        exact.or_else(|| drafts.next().filter(|_| drafts.next().is_none()))
+    /// The unsaved answer of a question.
+    fn matching(&self, tick: &Tick) -> Option<&AnswerDraft> {
+        let mut answers = self.answers.iter();
+        answers.find(|draft| draft.tick.asks_the_same(tick))
     }
 
     pub fn answer_for(&self, index: &ContentIndex, found: &Found) -> Option<&AnswerDraft> {
-        let (at, line) = found.open_box.as_ref()?;
-        self.answer_at(index.items[found.page].entry.id, *at, line)
+        let note = index.items[found.page].entry.id;
+        if self.answers.iter().all(|draft| draft.tick.note != note) {
+            return None;
+        }
+        self.matching(&self.tick(index, found)?)
     }
 
     pub fn has_answers(&self) -> bool {
         !self.answers.is_empty()
     }
 
-    /// The answers whose question is not open in its note now.
-    pub fn lost_answers(&self, index: &ContentIndex) -> Vec<&AnswerDraft> {
-        let open = |draft: &AnswerDraft| {
-            let questions = &index.world_checks.questions;
-            let on = index.position(draft.tick.note).map(|at| questions.on(at));
-            let mut found = on.unwrap_or_default().iter();
-            found.any(|found| {
-                self.answer_for(index, found)
-                    .is_some_and(|own| own.id == draft.id)
-            })
+    /// The answers whose question is not open in its note now, each with the questions there
+    /// that it can go to.
+    pub fn lost_answers<'a>(&'a self, index: &ContentIndex) -> Vec<(&'a AnswerDraft, Vec<Tick>)> {
+        let lost = |draft: &'a AnswerDraft| {
+            let questions = |at| index.world_checks.questions.on(at);
+            let on = index.position(draft.tick.note).map_or(&[][..], questions);
+            let mut found = on.iter().filter_map(|found| self.tick(index, found));
+            if found.any(|tick| tick.asks_the_same(&draft.tick)) {
+                return None;
+            }
+            let free = on.iter().filter_map(|found| self.question(index, found));
+            Some((draft, free.collect()))
         };
-        self.answers.iter().filter(|draft| !open(draft)).collect()
+        self.answers.iter().filter_map(lost).collect()
+    }
+
+    /// Gives an answer that lost its question to the question that the DM chose.
+    pub fn move_answer(&mut self, id: Uuid, to: &Tick) {
+        let free = self.matching(to).is_none();
+        if let Some(draft) = self.answers.iter_mut().find(|draft| draft.id == id && free) {
+            let answer = std::mem::take(&mut draft.tick.answer);
+            draft.tick = Tick {
+                answer,
+                ..to.clone()
+            };
+        }
     }
 
     fn keep_answer(&mut self, tick: Tick) -> Uuid {
@@ -1118,10 +1175,19 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
+        let entry = &item.entry;
         let (line, answer) = (&tick.line, &tick.answer);
-        tick.at = self
-            .reader
-            .write_question(campaign, item, tick.at, line, answer, done)?;
+        self.reader
+            .texts()
+            .write(campaign, &entry.path, entry.id, |before| {
+                if done && let Some(at) = checks::find_task(before, line, tick.which) {
+                    tick.at = at;
+                }
+                decide_file(before, tick.at, line, answer, done).ok_or_else(|| {
+                    let name = &entry.name;
+                    format!("This question changed in {name}. Nothing was written.")
+                })
+            })?;
         self.reload.add(index.changed_note(tick.note));
         Ok(())
     }
@@ -1175,7 +1241,7 @@ impl WorldPage {
             )
             && self.at.search.trim().is_empty()
             && self.at.filter.is_empty()
-            && !self.form_shown
+            && self.form.is_none()
             && self.card.is_none()
             && self.answers.is_empty()
             && self.acts.is_empty()
@@ -1525,4 +1591,90 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
         Layout::Places | Layout::Types => return index.world_groups_filtered(search, filter),
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
+    use super::*;
+
+    #[test]
+    fn an_answer_and_a_tick_belong_to_one_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+        let path = dir.path().join("Gate.md");
+        let read = |body: &str| {
+            let id = Uuid::from_u128(5);
+            let note = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: location\n---\n\n# Gate\n\n{body}"
+            );
+            std::fs::write(&path, note).unwrap();
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap())
+        };
+        let open = |page: &mut WorldPage, index: &Arc<ContentIndex>| {
+            page.reader.follow_index(Some(&campaign), Some(index), true);
+            page.refresh(index, &campaign);
+        };
+        let index = read("- [ ] Who?\n\n## East\n\n- [ ] Who?\n");
+        let mut page = WorldPage::default();
+        page.follow_campaign(campaign.id);
+        open(&mut page, &index);
+        for (found, words) in index.world_checks.questions.iter().zip(["Rook", "Ash"]) {
+            let tick = page.question(&index, found).unwrap();
+            let id = page.start_answer(tick).unwrap();
+            page.edit_answer(id, words);
+        }
+        page.generate(&index);
+
+        // Forms of an older Splat move aside, and what the DM writes now takes their place.
+        let mut drafts = Drafts::new(Some(campaign.id));
+        let older = Editor::default();
+        for key in [
+            Kind::WORLD_READER,
+            Kind::WORLD_NPC,
+            Kind::WORLD_ANSWERS_KEPT,
+        ] {
+            let old =
+                BTreeMap::from([("fields", vec![]), ("logs", vec![]), ("gone", vec!["Mine"])]);
+            let claim = drafts.claim::<String>(&older, key).0;
+            claim.update(&mut drafts, old);
+        }
+        drafts.restart();
+        page.recover(&mut drafts, &campaign);
+        assert_eq!(drafts.unread_forms().len(), 3);
+        drafts.restart();
+        let mut page = WorldPage::default();
+        page.recover(&mut drafts, &campaign);
+        open(&mut page, &index);
+        assert!(page.held_npc().is_some());
+        let questions = index.world_checks.questions.iter();
+        let answers = questions.map(|found| &*page.answer_for(&index, found).unwrap().tick.answer);
+        assert_eq!(answers.collect::<Vec<_>>(), ["Rook", "Ash"]);
+
+        // One of the two questions went, and no one can tell which: the DM chooses.
+        let index = read("- [ ] Who?\n- [ ] Why?\n");
+        open(&mut page, &index);
+        let lost = page.lost_answers(&index);
+        let (id, to) = (lost[1].0.id, lost[1].1[1].clone());
+        assert_eq!((lost.len(), &*to.question), (2, "Why?"));
+        page.move_answer(id, &to);
+        page.save_answer(id);
+        let text = || std::fs::read_to_string(&path).unwrap();
+        let answered = text();
+        assert!(answered.ends_with("- [ ] Who?\n- [x] Why? Ash\n"));
+
+        // An index without the note, and a note that cannot be read, end no Undo.
+        page.refresh(&ContentIndex::load(&[], None).unwrap(), &campaign);
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        std::fs::write(&path, [0xff]).unwrap();
+        open(&mut page, &index);
+        std::fs::write(&path, answered).unwrap();
+        let act = page.acts.newest_first().find(|act| act.undo.is_some());
+        let act = act.unwrap().id;
+        design::acts::undo(&mut page, |page| &mut page.acts, act);
+        assert!(text().ends_with("- [ ] Who?\n- [ ] Why?\n"));
+    }
 }

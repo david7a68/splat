@@ -360,10 +360,10 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         };
         if lines.is_empty() {
             if !said && !prompted {
-                let backlink = page
-                    .iter()
-                    .filter_map(|m| m.line)
-                    .any(|at| linked(&from.lines[at]));
+                let mut said = page.iter().filter_map(|m| m.line);
+                let own = |at| index.items[at].entry.id == item.entry.id;
+                let backlink =
+                    said.any(|at| linked(&from.lines[at])) || index.property_targets(from).any(own);
                 facts
                     .also
                     .push((source, source_name(index, item, source), backlink));

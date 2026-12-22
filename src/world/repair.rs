@@ -112,15 +112,21 @@ impl Repair {
         self.draft.replace(self.baseline.as_str())
     }
 
-    /// Saves the draft over the file that the DM saw.
-    pub fn save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
-        if refusal(campaign, &self.path, &self.draft).0.is_some() {
-            return false;
-        }
-        if let Some(disk) = self.disk.take() {
+    /// Saves the draft over the file that the DM saw. After `overwrite`, a draft that is still
+    /// wrong is back in the editor, which says why.
+    pub fn save(
+        &mut self,
+        texts: &super::texts::Texts,
+        campaign: &Campaign,
+        overwrite: bool,
+    ) -> bool {
+        if overwrite && let Some(disk) = self.disk.take() {
             self.baseline = disk;
         }
-        if !self.dirty() {
+        if self.disk.is_some() {
+            return false;
+        }
+        if refusal(campaign, &self.path, &self.draft).0.is_some() || !self.dirty() {
             return false;
         }
         match texts.repair(campaign, &self.path, &self.baseline, self.draft.as_str()) {
@@ -168,7 +174,7 @@ mod tests {
         let problem = refusal(campaign, &repair.path, &repair.draft).0;
         let problem = problem.unwrap_or_else(|| panic!("no refusal of {words}"));
         assert!(problem.contains(why), "{problem}");
-        assert!(!repair.save(&Texts::default(), campaign));
+        assert!(!repair.save(&Texts::default(), campaign, true));
         assert_eq!(repair.draft.as_str(), words);
         assert_eq!(std::fs::read(&file).ok(), before);
     }
@@ -249,14 +255,14 @@ mod tests {
         repair.set_text(&words);
 
         std::fs::remove_file(&path).unwrap();
-        assert!(!repair.save(&texts, &campaign));
+        assert!(!repair.save(&texts, &campaign, false));
         assert!(repair.failed.is_some() && !path.exists());
         assert_eq!(repair.draft.as_str(), words);
 
         let outside = format!("{BROKEN}An outside edit.\n");
         std::fs::write(&path, &outside).unwrap();
         assert!(
-            !repair.save(&texts, &campaign),
+            !repair.save(&texts, &campaign, false),
             "the DM did not see these words"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
@@ -269,13 +275,14 @@ mod tests {
         std::fs::write(&path, BROKEN).unwrap();
         repair.follow_disk(&campaign);
         assert_eq!(repair.draft.as_str(), words);
-        refused(&mut repair, &campaign, &format!("{BROKEN}More."), "Line 3");
-        assert!(repair.disk.is_some(), "a refused save is no choice");
-        repair.set_text(&words);
         assert!(
-            repair.save(&texts, &campaign),
-            "the DM chose their own words"
+            !repair.save(&texts, &campaign, false),
+            "the DM did not choose"
         );
+        refused(&mut repair, &campaign, &format!("{BROKEN}More."), "Line 3");
+        assert_eq!(repair.disk, None, "the editor shows, with the reason");
+        repair.set_text(&words);
+        assert!(repair.save(&texts, &campaign, false));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), words);
         assert!(!repair.dirty() && repair.snapshot().is_none());
     }
