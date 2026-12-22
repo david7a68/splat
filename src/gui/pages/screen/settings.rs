@@ -486,10 +486,12 @@ fn headings(
             ),
             None => (heading.clone(), colors().text, heading.clone()),
         };
-        let id = match under {
-            true => format!("screen-section-headings-menu-{heading}"),
-            false => format!("screen-section-heading-choice-{at}"),
+        let part = if under {
+            "headings-menu"
+        } else {
+            "heading-choice"
         };
+        let id = format!("screen-section-{part}-{heading}");
         let mark = || kit::text::icon(icons::OK, Type::Body, colors().text);
         let mark = (Some(at) == selected).then(mark);
         let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");

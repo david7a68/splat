@@ -334,7 +334,7 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
         let none = crate::design::no_matches("entries");
         layer = layer.child(kit::text(Type::Body, c.muted, none));
     }
-    for (at, item) in rows.into_iter().enumerate() {
+    for item in rows {
         let entry = &index.items[item].entry;
         let detail = index.result_detail(item);
         let status = match row_of(&index, tile, entry.id, search.replaces.is_some()) {
@@ -354,7 +354,7 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
         let press = on_grid(cx, &key.grid, false, move |root, window, cx| {
             take(root, &target, id, window, cx);
         });
-        let id = format!("screen-row-press-{}-{}-{at}", key.grid, key.tile);
+        let id = format!("screen-found-{}-{}", key.tile, entry.path);
         let row = kit::Row::new(ElementId::Name(id.into()), name)
             .selected(chosen == Some(entry.id))
             .height(Density::Scan.row())

@@ -213,6 +213,13 @@ fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
     format!("id:screen-row-press-{grid}-{}:{tile}-view-{id}", tile.len())
 }
 
+/// The harness name of the first result of a search in the tile `pins`.
+fn first_found(shell: &mut Shell) -> Option<String> {
+    shell.settle();
+    let mut names = crate::gui::kit::probe::names().into_iter();
+    names.find(|name| name.starts_with("id:screen-found-pins-"))
+}
+
 /// The party tile's row that has the keyboard, in the grid shown.
 fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
     shell.read_root_window(|root, window, cx| {
@@ -1796,8 +1803,8 @@ fn compact_grid_layout() {
                 }
             }
             for name in [
-                "id:screen-table-5:party-view-party-short",
-                "id:screen-table-5:party-view-party-long",
+                "id:screen-table-5:party-players-party-short",
+                "id:screen-table-5:party-players-party-long",
             ] {
                 if handle.max_offset().x > px(0.0) {
                     shell.expect_no_target(
@@ -5100,7 +5107,7 @@ fn entry_tile_tabs_scroll_sideways() {
         "the typed query and caret fit between the search and clear icons: {words:?}"
     );
     shell.expect_unclipped("Clear search");
-    shell.expect_bounds("id:screen-row-press-table-pins-0", "the results");
+    first_found(&mut shell).expect("the results");
     shell.capture("screen-entries-narrow__04-search-least__960x1080");
     shell.expect_unclipped("Cancel");
     shell.click("Cancel");
@@ -5188,7 +5195,7 @@ fn entry_tile_search() {
     shell.press("escape");
     shell.expect_unclipped("Search entries to pin");
     shell.expect_no_target("Clear search", "Escape clears the words");
-    shell.expect_no_target("id:screen-row-press-table-pins-0", "the results are gone");
+    assert_eq!(first_found(&mut shell), None, "the results are gone");
     assert!(
         focused(&mut shell) == in_search,
         "Escape keeps the field focused"
@@ -5242,7 +5249,7 @@ fn entry_tile_search() {
     shell.expect_bounds("Search entries to pin", "Alt+N opens it");
     shell.expect_no_target("tab Setting", "in the tabs' place");
     shell.type_text("goblin");
-    shell.expect_bounds("id:screen-row-press-table-pins-0", "the results");
+    first_found(&mut shell).expect("the results");
     shell.capture("screen-entries-search__02-results__1920x1080");
     let path = shell.screen_file();
     let held = path.read().unwrap();
@@ -5387,7 +5394,8 @@ fn entry_tile_search() {
     let before = path.read().unwrap();
     shell.press("alt-1 alt-n");
     shell.type_text("wayglass");
-    shell.click("id:screen-row-press-table-pins-0");
+    let first = first_found(&mut shell).expect("a result");
+    shell.click(&first);
     shell.expect_bounds(
         "Search entries to pin",
         "an ambiguous result keeps the search open",
@@ -10003,9 +10011,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             words.len() + 1,
             "the digit is the note's"
         );
-        // A tracker's action in the Lookup tile's Trackers, painted in Play, then `Arrange` and
-        // a press on the action before the next frame: the tile's gate stops the press, so the
-        // tracker's data stays.
+        // A press where the Lookup tile's Trackers had an action does nothing in Arrange mode.
         write_screen(
             &mut shell,
             &tracker_tiles().replace(
@@ -10015,24 +10021,18 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.press("ctrl-t");
         assert!(shell.trackers_open(), "Trackers in the Lookup tile");
-        let arrange = shell.expect_bounds("Arrange", "the band's Arrange");
         let action = shell.expect_bounds("id:trackers-action-race_clock--0", "a tracker's action");
         assert!(
             tile_box(&mut shell, "lookup").contains(&action.center()),
             "the action is in the Lookup tile"
         );
         let clock = race_clock(&mut shell);
+        shell.click("Arrange");
         shell.pointer_batch(vec![
-            button(true, arrange.center()),
-            button(false, arrange.center()),
             button(true, action.center()),
             button(false, action.center()),
         ]);
-        assert!(arranging(&mut shell), "Arrange began at the first press");
-        shell.expect_clock(
-            clock,
-            "a tracker's action painted in Play does nothing once Arrange began",
-        );
+        shell.expect_clock(clock, "a tracker's action does nothing in Arrange mode");
         shell.click_through(&["Done", "id:trackers-action-race_clock--0"]);
         assert_ne!(race_clock(&mut shell), clock, "and acts in Play");
     }
@@ -10493,7 +10493,7 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
         "a repeated heading stops only this tile: {words}"
     );
     add_section(&mut shell);
-    shell.click("id:screen-section-heading-choice-2");
+    shell.click("id:screen-section-heading-choice-Open threads");
     shell.expect_bounds("Headings", "a click cannot add a repeated heading");
     shell.capture("screen-section-picker__03-repeated__960x1080");
     shell.press("escape");

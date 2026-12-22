@@ -1382,9 +1382,9 @@ pub(crate) fn settings_form(
                 words.clone_into(&mut settings.path);
             }));
         form = form.child(kit::field("Note", Some(help), None, path));
-        for (at, file) in found.iter().flat_map(|found| &found.paths).enumerate() {
+        for file in found.iter().flat_map(|found| &found.paths) {
             let path = file.clone();
-            let id = format!("screen-note-option-{at}");
+            let id = format!("screen-note-option-{file}");
             let option = kit::Button::quiet(id, file.clone())
                 .density(theme::Density::Read)
                 .fit()

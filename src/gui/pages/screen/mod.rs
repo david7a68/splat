@@ -554,6 +554,8 @@ pub(crate) fn render(
             (unreadable(root, &fault, cx), None)
         }
         Some(View::Grid(shown)) => {
+            let form = &mut root.pages.screen.form;
+            form.take_if(|form| *form.field.grid() != shown.grid.id);
             let (area, band) = grid(root, shown, window, cx);
             (area, Some(band))
         }

@@ -192,7 +192,7 @@ pub(super) fn render(
             let mut drawn = Vec::new();
             for row in range {
                 let item = &index.items[matches.rows.at(row)];
-                let found = found_row(root, item, row, &name, active == Some(row));
+                let found = found_row(root, item, &name, active == Some(row));
                 drawn.push(found.bind(&rows, row, cx.weak_entity()));
             }
             drawn
@@ -204,13 +204,7 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn found_row(
-    root: &SplatRoot,
-    item: &crate::lookup::Item,
-    row: usize,
-    name: &str,
-    selected: bool,
-) -> kit::Row {
+fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected: bool) -> kit::Row {
     let entry = &item.entry;
     let placed = super::board(root).filter(|_| root.pages.canvas.adding());
     let placed = placed.is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
@@ -231,7 +225,7 @@ fn found_row(
     });
     let path = kit::text::path_line(Type::Small, colors().muted, entry.path.clone())
         .min_w_0()
-        .id(("canvas-found-path", row))
+        .id("canvas-found-path")
         .with_tooltip(entry.path.clone());
     let title = kit::h_flex()
         .min_w_0()
@@ -239,7 +233,8 @@ fn found_row(
         .child(kit::list::title(label, selected, &[]).flex_1().min_w_0())
         .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
     let detail = kit::h_flex().gap(XS).min_w_0().children(kind).child(path);
-    kit::Row::new(("canvas-found", row), words)
+    let id = format!("canvas-found-{}", entry.path);
+    kit::Row::new(gpui::ElementId::Name(id.into()), words)
         .height(Density::Glance.row() + S)
         .selected(selected)
         .child(kit::list::two_lines(title, detail))
