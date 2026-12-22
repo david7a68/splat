@@ -873,6 +873,7 @@ fn list_formats_campaign() {
     shell.click("Reload from disk");
     shell.expect_campaign_content();
     shell.expect_unclipped("Remove from this campaign");
+    shell.expect_contains("Lost Patrol needs entries that Splat cannot find.");
     for stage in ["missing", "removed"] {
         shell.click("Repair Lost Patrol in Library · line 13");
         assert!(shell.has_text(|s| s.starts_with("Line 13:") && s.contains("Replace the link")));

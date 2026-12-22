@@ -1501,7 +1501,7 @@ impl Catalogue {
                             edges.targets.insert(dep);
                         }
                         None => edges.faults.push(match self.missing_package(&reference) {
-                            Some(package) => LinkFault::Package(package.to_owned()),
+                            Some(package) => LinkFault::Package(package, reference),
                             None => LinkFault::Entry(reference),
                         }),
                     }
@@ -1524,7 +1524,7 @@ impl Catalogue {
                         result.errors.push(words.clone());
                         continue;
                     }
-                    LinkFault::Package(package) => {
+                    LinkFault::Package(package, _) => {
                         missing_packages.insert(package);
                         continue;
                     }
@@ -1578,7 +1578,7 @@ impl Catalogue {
 #[derive(Clone)]
 enum LinkFault {
     Invalid(String),
-    Package(String),
+    Package(String, Reference),
     Entry(Reference),
 }
 
@@ -1610,6 +1610,32 @@ pub struct Closure {
 }
 
 impl Closure {
+    /// Who needs an entry of a chosen package that Splat cannot find. A whole package has no
+    /// list of its entries, so the words blame no package.
+    pub fn needs_missing(&self, catalogue: &Catalogue, chosen: &Selection) -> Option<String> {
+        let (listed, what) = match chosen {
+            Selection::All => (None, "entries that Splat cannot find"),
+            Selection::Selected { entries } => {
+                let listed = entries.iter().filter_map(|entry| entry.reference().ok());
+                (Some(listed.collect::<Vec<_>>()), "its entries")
+            }
+        };
+        let gone = |fault: &LinkFault| match fault {
+            LinkFault::Invalid(_) => false,
+            LinkFault::Package(_, to) | LinkFault::Entry(to) => {
+                listed.as_ref().is_none_or(|listed| listed.contains(to))
+            }
+        };
+        let notes = self
+            .faults
+            .iter()
+            .filter(|(_, faults)| faults.iter().any(gone));
+        let names = notes.map(|(id, _)| catalogue.entries[id].entry.name.clone());
+        let names: BTreeSet<_> = names.collect();
+        let need = if names.len() == 1 { "needs" } else { "need" };
+        (!names.is_empty()).then(|| format!("{} {need} {what}.", needed_by(&names)))
+    }
+
     fn require(
         &mut self,
         id: Uuid,
