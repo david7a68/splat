@@ -546,7 +546,6 @@ impl Files {
         Target::of(entry, &index).unused(&campaign, &index, &self.texts, None, None)?;
         let text = index
             .read_as_seen(&note.path)?
-            .filter(|text| crate::lookup::text_hash(text) == note.seen)
             .ok_or_else(|| note.changed())?;
         let change = batch::Change {
             path: path.clone(),
@@ -631,9 +630,6 @@ impl Files {
             return Err(format!("{file} links to this note. Remove the link first."));
         }
         let plan = plan_move(campaign, index, at, to, retitle)?;
-        if crate::lookup::text_hash(&plan.before) != note.seen {
-            return Err(note.changed());
-        }
         if self.texts.writing_files(campaign.id, plan.edits.paths()) {
             return Err("Save or discard the unsaved text in the linked notes first.".into());
         }
@@ -953,9 +949,7 @@ impl MovedLinks<'_> {
     }
 
     fn timeline(&self, campaign: &Campaign, edits: &mut PlannedEdits) {
-        let Some(folder) = &self.index.timeline_folder else {
-            return;
-        };
+        let folder = sessions_folder(campaign, self.index);
         let file = folder.join(timeline::FILE);
         if matches!(file.try_exists(), Ok(false)) {
             return;
