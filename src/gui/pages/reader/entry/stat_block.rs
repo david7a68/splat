@@ -1,6 +1,5 @@
 //! A creature's stat block: identity, vitals, the ability table with
 //! its dice cells, the detail rows, then the rules prose with its actions as tiles and its
-//! Spellcasting lists as spell tiles.
 use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::tiles;
 use super::{Out, SpellLinks};
@@ -16,11 +15,8 @@ use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, div, prelude:
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, RollLink};
 
-/// The ability table's row height: a pointer target, as its numbers roll.
 const ABILITY_ROW: Pixels = px(24.0);
 
-/// A styled stat block's sections, worked out once (`text::EntryText`): each one's heading (none
-/// for its intro and its source text) and its rules prose.
 pub(super) fn plan(
     entry: &Entry,
     sections: &[ReadingSection<'_>],
@@ -40,14 +36,12 @@ pub(super) fn plan(
         .collect()
 }
 
-/// The rules prose that follows a styled creature's stats.
 pub(super) fn show(
     out: &mut Out<'_>,
     sections: &[(Option<gpui::SharedString>, Prose)],
     values: Option<&RunValues>,
     spells: &mut SpellLinks<'_>,
 ) {
-    // A styled stat block's first heading is Markdown's after this gap.
     out.push(kit::gap(S));
     for (heading, prose) in sections {
         if let Some(heading) = heading {
@@ -60,43 +54,31 @@ pub(super) fn show(
     }
 }
 
-/// Rules text, read once: its paragraphs and its action tiles, in the order they are drawn.
-/// `text` is one part of the entry's `body`. A tile's number is its action's place in the whole
-/// body's list, which is the list Ctrl+number arms from.
 pub(super) struct Prose {
     steps: Vec<Step>,
 }
 
-/// One step of drawing rules text.
 enum Step {
-    /// Action tiles, one row.
     Tiles(Vec<(Option<usize>, crate::rolls::Chip)>),
-    /// A paragraph as prose (`Out::prose`); its lines one by one when one is a Speed line, so a
-    /// run's own speed can stand in its place.
     Paragraph {
         prose: gpui::SharedString,
         speed: Option<Vec<SpeedLine>>,
     },
-    /// A list of spells after its Spellcasting paragraph's `words` (`SpellLinks::list`).
-    List { words: String, paragraph: String },
-    /// A paragraph that casts spells by name (`SpellLinks::casts`).
+    List {
+        words: String,
+        paragraph: String,
+    },
     Casts(String),
-    /// An action referring back to a printed Spellcasting option.
     Reuse(String),
-    /// The end of a Spellcasting paragraph and its lists (`SpellLinks::rest`).
     Rest(String),
 }
 
-/// One line of a paragraph that has a Speed line.
 enum SpeedLine {
-    /// The printed speed, after `Speed `.
     Printed(String),
     Prose(gpui::SharedString),
 }
 
 impl Prose {
-    /// The rules text `text` of an entry whose whole rules are `body`. With no `spells`, a list
-    /// of spells is prose.
     pub(super) fn new(body: &str, text: &str, spells: bool) -> Self {
         let all = plain::actions_of(body);
         let here = plain::actions_of(text);
@@ -115,7 +97,6 @@ impl Prose {
             .enumerate()
             .filter(|(_, s)| !s.is_empty())
         {
-            // A Spellcasting paragraph's lists follow it, each spell a link.
             if let Some(mut group) = spellcasting.take() {
                 if crate::library::spells::aside(paragraph) {
                     spellcasting = Some(group);
@@ -143,8 +124,6 @@ impl Prose {
                     steps.push(Step::Rest(group));
                 }
             }
-            // A paragraph with an attack, a save or damage is an action tile; its text is in
-            // hover.
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
                 tiles.push((plain::place_of(&all, chip), chip.clone()));
                 continue;
@@ -192,7 +171,6 @@ impl Prose {
     }
 }
 
-/// Draw rules text read by [`Prose::new`]: with `spells` exactly when it was read with them.
 pub(super) fn draw_prose(
     out: &mut Out<'_>,
     prose: &Prose,
@@ -230,7 +208,6 @@ pub(super) fn draw_prose(
                     && let Some(tile) = spells.resolved.listed(printed)
                 {
                     let mut tile = tile.clone();
-                    // This is a reference, not another allotment.
                     tile.occurrence = None;
                     super::combat::spells(
                         out,
@@ -256,7 +233,6 @@ pub(super) fn draw_prose(
     }
 }
 
-/// One row of action tiles, each a roll the run can arm.
 fn draw_tiles(out: &mut Out<'_>, tiles: &[(Option<usize>, crate::rolls::Chip)]) {
     let views = out
         .ctx
@@ -291,7 +267,6 @@ fn draw_tiles(out: &mut Out<'_>, tiles: &[(Option<usize>, crate::rolls::Chip)]) 
     out.push(row);
 }
 
-/// A Speed row whose run value differs from the printed one, in the changed colour.
 fn changed_speed(out: &mut Out<'_>, printed: &str, speed: &str) {
     let preview = splat_content_ui::roster::change_preview(&splat::content::overrides::Row {
         label: "Speed",
@@ -304,7 +279,6 @@ fn changed_speed(out: &mut Out<'_>, printed: &str, speed: &str) {
     out.push(row);
 }
 
-/// One cell of the ability table: numbers stand on their right edge, so a column reads down.
 fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
     let numeric = text.starts_with(|c: char| c.is_ascii_digit() || "+\u{2212}\u{2014}".contains(c));
     div()
@@ -326,7 +300,6 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// A right-aligned number in the ability table that rolls.
 fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyElement {
     let id = format!("dice-{}", link.destination());
     let keyboard = out.keyboard(&id);
@@ -344,11 +317,9 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
     kit::target(keyboard.on(number, &name), name).into_any_element()
 }
 
-/// One ability row: label, score, the modifier that rolls a check, and the save.
 fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str, saves: bool) -> AnyElement {
     let c = colors();
     let modifier = stat(entry, ability).map(|score| (score - 10).div_euclid(2));
-    // An absent override does not establish proficiency or a save total.
     let save = stat(entry, &format!("save_{ability}"));
     let [label, score, modifier_cell] = ABILITY_CELLS;
     let name = dice_text::ability(ability).unwrap_or(ability);
@@ -397,7 +368,6 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str, saves: bool) -> AnyE
         .into_any_element()
 }
 
-/// Armor class, hit points and initiative under capital labels, side by side.
 fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
     let c = colors();
     let printed = creature::vital_rows(entry);
@@ -483,7 +453,6 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
     out.push(item(line));
 }
 
-/// Identity, vitals, abilities and details: what the entry has, and no empty cells.
 pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
     if let Some(values) = values
         && out.combat.is_some()
@@ -499,9 +468,6 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
     out.push(kit::gap(S));
     vitals(out, entry, values);
     out.push(kit::gap(S));
-    // The rulebook's table: physical abilities beside mental ones, with a clear gutter between
-    // them. A creature with no saving throw has no Save column. A column too narrow for both
-    // halves puts the mental half under the physical one.
     let saves = ABILITIES
         .iter()
         .any(|ability| stat(entry, &format!("save_{ability}")).is_some());
@@ -557,9 +523,7 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
     out.push(heavy_rule());
 }
 
-/// The Skills row, each bonus a dice link whose target covers its skill's name.
 pub(super) fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
-    // Made once with the entry's words (`text::EntryText::skills`).
     match out.text.skills.clone() {
         Some(markdown) => {
             let id = out.next_id("skills");
@@ -584,13 +548,10 @@ pub(super) fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
 }
 
 impl SpellLinks<'_> {
-    /// A list of spells (`At Will: Druidcraft, Light`) after its Spellcasting paragraph: its
-    /// label, its tiles, and the spells not found.
     pub(super) fn list(&mut self, out: &mut Out<'_>, spellcasting: &str, paragraph: &str) {
         let caster = crate::library::spells::caster(self.entry, spellcasting);
         let texts = splat::content::spell_list::lines(paragraph).unwrap_or_default();
         for text in texts.iter().map(String::as_str) {
-            // Resolved with the entry, unless the reader's words differ from its body's.
             let resolved = std::sync::Arc::clone(&self.resolved);
             let fresh;
             let line = match resolved.line(text, caster, &mut self.next_list) {
@@ -621,7 +582,6 @@ impl SpellLinks<'_> {
         }
     }
 
-    /// After a paragraph that casts spells by name: their tiles.
     pub(super) fn casts(&mut self, out: &mut Out<'_>, paragraph: &str) {
         let resolved = std::sync::Arc::clone(&self.resolved);
         let fresh;
@@ -642,8 +602,6 @@ impl SpellLinks<'_> {
         }
     }
 
-    /// After a Spellcasting paragraph and its lists: the spells they name or the entry gives
-    /// that no list showed, as links.
     pub(super) fn rest(&mut self, out: &mut Out<'_>, text: &str) {
         let targets = self.resolved.unlisted(text, &self.shown, self.links);
         if targets.is_empty() {
@@ -661,7 +619,6 @@ impl SpellLinks<'_> {
         out.push(item(line));
     }
 
-    /// A line's spells as a row of tiles: each that rolls, and each that opens its spell.
     fn draw(&mut self, out: &mut Out<'_>, line: &crate::library::spells::SpellLine) {
         if out.combat.is_some() {
             super::combat::spells(out, line);
@@ -693,7 +650,6 @@ impl SpellLinks<'_> {
                         roll.label =
                             format!("{} · {}", roll.name, rolls::tile_detail(&effect.link));
                     } else {
-                        // Show the adjusted numbers once, on the roll itself.
                         view.detail = view.facts.take().unwrap_or_default();
                         roll.name.clone_from(&spell.name);
                     }
@@ -743,8 +699,6 @@ impl SpellLinks<'_> {
             &out.text.rolls,
             &chips,
         ));
-        // On the run, a concentration spell with no roll has Cast: its caster concentrates on
-        // it (`Run::concentrate_on`, as a tile that rolls does on its first roll).
         let casts: Vec<String> = out
             .ctx
             .as_ref()
@@ -764,7 +718,6 @@ impl SpellLinks<'_> {
                 .map(|(at, spell)| {
                     let ctx = ctx.clone();
                     let name = format!("Cast {spell}");
-                    // Tab reaches it with the ring, and scrolls it into view (`Out::keyboard`).
                     out.keyboard(&format!("{id}-cast-{at}"))
                         .quiet(parts::child(&id, format!("cast-{at}")), &name)
                         .density(crate::gui::theme::Density::Read)

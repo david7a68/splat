@@ -1,18 +1,14 @@
 //! The words in Lookup's search field. Only a search (`Lookup::set_query`) puts words in it,
 //! so every way into a search (the field or a link to a missing note) gets the
-//! same matches and the same handling of an empty result. Other code reads the words, or
-//! empties the field when something else opens.
 
 use super::super::{Hit, Landing, Lookup, Matches, WaitingFor, WrittenIn};
 
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
-    /// Only a result selection requests a jump. History restores its scroll.
     written_jump: Option<(WrittenIn, crate::design::memo::Revision)>,
     pub(super) create_error: Option<String>,
     pub(super) place: Option<crate::world::SuggestedPlace>,
-    /// A search or history request remains pending until its results are shown.
     pub(super) requested: bool,
     pub(in crate::lookup) state: SearchState,
 }
@@ -49,7 +45,6 @@ impl SearchWords {
         &self.text
     }
 
-    /// The field names nothing: an entry opened from elsewhere, or Clear.
     pub fn clear(&mut self) {
         self.replace("");
     }
@@ -64,8 +59,6 @@ impl std::ops::Deref for SearchWords {
 }
 
 impl Lookup {
-    /// The DM typed in the search field: the matches follow, and the best one opens while the
-    /// other answers stay in view (one search is one step on Back's trail).
     pub fn set_query(&mut self, words: &str) {
         if self.on_trackers() {
             if words.is_empty() {
@@ -93,7 +86,6 @@ impl Lookup {
         self.refresh_matches();
     }
 
-    /// A worker can supply matches, but only the current request can open one.
     pub(super) fn open_requested_match(&mut self) {
         let accept = match self.waiting_for {
             Some(WaitingFor::Search) => false,
@@ -189,8 +181,6 @@ impl Lookup {
         at: usize,
         target: Option<crate::world::Passage>,
     ) {
-        // Type-ahead is one step, including when it first finds another part
-        // of the open note. Keep the previous editor for Back.
         if !self.typed_shown && target.is_some() && self.showing() == super::Showing::Entry(at) {
             self.trail.leave(self.visit());
             self.typed_shown = true;
@@ -204,8 +194,6 @@ impl Lookup {
         }
     }
 
-    /// Display an explicit name without opening a search hit. The caller
-    /// already chose the entry or the exact link could not be resolved.
     pub(in crate::lookup) fn show_query_without_opening(&mut self, name: &str) {
         self.cancel_pending_navigation();
         self.query.replace(name);

@@ -1,6 +1,5 @@
 //! The NPC that `Generate NPC` rolled and the DM has not saved. It is the DM's unsaved work,
 //! so it is not the search's, a create's or a page's to drop: only `end`, with its reason,
-//! lets it go, and a new roll takes its place.
 
 use super::GeneratedCard;
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, Tables};
@@ -16,17 +15,12 @@ impl Card for GeneratedCard {
     }
 }
 
-/// Why the held NPC ends. These are the only ways it goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldEnd {
-    /// `Save` wrote it to the campaign.
     Saved,
-    /// `Discard` let it go.
     Discarded,
 }
 
-/// The held NPC, if any, its card's `Undo reroll`, and the NPC that `Discard` let go in a
-/// campaign, for its `Undo discard`. Navigation has no way to clear a held card's Undo.
 #[derive(Default)]
 pub struct HeldNpc(State);
 
@@ -54,7 +48,6 @@ impl HeldNpc {
         self.card().is_some()
     }
 
-    /// The DM's own name for it, before Save.
     pub fn rename(&mut self, words: &str) {
         if let State::Held(card) = &mut self.0 {
             card.edit().npc.rename(words);
@@ -67,14 +60,12 @@ impl HeldNpc {
         }
     }
 
-    /// A manual change supersedes a previous reroll of this NPC.
     pub fn edit_attribute(&mut self, at: usize, words: &str) {
         if let State::Held(card) = &mut self.0 {
             card.edit().npc.edit_attribute(at, words);
         }
     }
 
-    /// A failed roll keeps the previous card and its Undo.
     pub fn reroll(&mut self, action: Reroll, tables: Tables) -> Result<(), String> {
         match &mut self.0 {
             State::Held(card) => card.reroll(action, tables),
@@ -82,7 +73,6 @@ impl HeldNpc {
         }
     }
 
-    /// A new roll, or one the World page hands back.
     pub fn hold(&mut self, card: GeneratedCard) {
         self.0 = State::Held(OpenCard::new(card));
     }
@@ -112,7 +102,6 @@ impl HeldNpc {
         Some(card)
     }
 
-    /// Only a discard leaves the card here for Undo.
     pub fn end(&mut self, why: HeldEnd) -> Option<GeneratedCard> {
         let card = self.take_card()?.into_current();
         match why {

@@ -50,7 +50,6 @@ enum SpellPanel {
 }
 
 impl SpellPanel {
-    /// Only the selected occurrence consumes the scroll request, once.
     fn layout(&mut self, id: &str) -> (bool, bool) {
         match self {
             Self::Opening(key) if key == id => {
@@ -91,16 +90,12 @@ impl Reading {
             self.state = Rc::default();
             self.actions = None;
         }
-        // Roll text can change on each step. The headings belong to this participant's
-        // starting snapshot. Hiding them for one frame changes the scroll limit.
         if self.revision.replace(revision) != Some(revision) {
             self.state.prose.borrow_mut().clear();
             self.actions = None;
         }
     }
 
-    /// The action hint follows this snapshot and the index that resolves
-    /// its spells. A frame with no change need not compare the entry text.
     pub(crate) fn has_actions(
         &mut self,
         index: Option<super::Revision>,
@@ -414,8 +409,6 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
             .hint(label)
             .on_click(move |_, w, cx| change(&press, w, cx))
     };
-    // A second press on an empty allowance must never restore it by accident.
-    // Keep both targets the same size as the pips empty and fill.
     let pips = (0..uses.min(9))
         .map(|i| if i < left { "●" } else { "○" })
         .collect::<String>();
@@ -545,8 +538,6 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
     }
 }
 
-/// One printed damage group, rolled independently of targeting. Its own
-/// press chooses this variant even when it is conditional in an attack.
 fn damage_link(name: &str, part: &dice_text::DamagePart) -> RollLink {
     let mut part = part.clone();
     part.when = None;
@@ -557,8 +548,6 @@ fn damage_link(name: &str, part: &dice_text::DamagePart) -> RollLink {
     }
 }
 
-/// Damage links in the source carry the whole sentence. Each underlined
-/// expression in combat rolls only its part, with the actor's changes.
 fn action_text(
     ctx: &crate::state_context::StateContext,
     chip: &Chip,
@@ -574,8 +563,6 @@ fn action_text(
         prose.push_str(&chip.text[end..span.range.start]);
         let shown = &chip.text[span.range.clone()];
         end = span.range.end;
-        // A DC is a threshold, never a roll. The title already targets the
-        // main save. Give a different save its own explicit targeting link.
         if matches!(span.link, RollLink::SaveDc { .. }) {
             prose.push_str(shown);
             if span.link != chip.link {
@@ -633,8 +620,6 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
 }
 
-/// A spell is identified by its place in the printed list. The same spell
-/// can have two different allowances or cast levels in a single stat block.
 pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
     let state = out.combat.as_ref().unwrap().state.clone();
     let group = out.next_id("spell-line").to_string();
@@ -704,7 +689,6 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
             .when(name != spell.name, |label| {
                 kit::target(label, spell.name.clone())
             });
-        // When expanded the same rules are already directly under the control.
         let label = if expanded {
             keys.on(label, &spell.name).into_any_element()
         } else {
@@ -756,8 +740,6 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
         }
         grid = grid.child(choice);
     }
-    // Keep a short group's use counters in view. A long list would push the
-    // rules out of a short window, so scroll straight to the opened panel.
     let one_row = line.tiles.len() <= 2;
     let show_row = one_row && open.as_ref().is_some_and(|(_, _, reveal)| *reveal);
     let show_title = show_row && shared.is_some() && !line.label.is_empty();

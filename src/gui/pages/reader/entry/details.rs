@@ -1,11 +1,5 @@
 //! The common reading layout of entries that are not styled stat blocks: an item's summary, a spell's or an encounter's facts, the source
 //! text's labelled facts and prose, each section under its heading; and a class's core traits
-//! and features.
-//!
-//! [`plan`] works out what the layout shows once per revision of the entry (`text::EntryText`);
-//! [`draw`] draws it on each frame. The plain sections that follow one another are one
-//! Markdown document with their headings in it (`SectionLook::Entry`): one placement and one Tab
-//! order for all of them, so a note of many sections builds only the rows near the view.
 use super::Out;
 use super::parts::{detail, fact, facts, identity, item};
 use super::stat_block::{self, Prose};
@@ -17,28 +11,18 @@ use crate::library::{class, creature, reader};
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div, px};
 use splat::content::Entry;
 
-/// One part of the common layout, as worked out once (`plan`).
 pub(super) enum Part {
-    /// The Library can put the rest of this entry beside the first column.
     NextColumn,
     Gap(gpui::Pixels),
     Identity(SharedString),
-    /// A table of facts (`parts::facts`).
     Facts(Vec<(String, String)>),
-    /// One labelled detail row.
     Detail(String, SharedString),
-    /// The source text's labelled facts, one row each, then `M`.
     SourceFacts(Vec<(String, String)>),
-    /// A heading outside a document (where a typed jump lands by its mark).
     Heading(SharedString),
-    /// Rules prose with its run-in titles (`Out::prose`).
     Prose(SharedString),
     Spell(reader::SpellDisplay),
-    /// One Markdown document (a class's equipment words, its table).
     Markdown(&'static str, SharedString),
-    /// Plain sections that follow one another, with their headings: one document.
     Sections(SharedString),
-    /// A hand-written stat block's rules text: its actions as tiles, the rest as prose.
     Rules(Prose),
 }
 
@@ -52,8 +36,6 @@ impl Part {
     }
 }
 
-/// Check the displayed documents only. A short source table may be followed
-/// by a large table of hidden values in the same file.
 pub(super) fn has_wide_table(parts: &[Part]) -> bool {
     use pulldown_cmark::{Event, Options, Tag};
     parts.iter().any(|part| {
@@ -74,9 +56,6 @@ pub(super) fn has_wide_table(parts: &[Part]) -> bool {
     })
 }
 
-/// Split only at top-level paragraph or section starts. A heading travels
-/// with its text and a table with its introduction. Reference definitions
-/// must remain in one document. Plan the split once per entry and layout.
 pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::LibraryWidth {
     use super::LibraryWidth;
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
@@ -121,8 +100,6 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
             _ => {}
         }
     }
-    // Prefer a section heading near the ideal split. If thirds leave a
-    // nearly empty column, fall back to halves before leaving the text intact.
     let n = words.len();
     let near = |target: usize, margin: usize| {
         breaks
@@ -137,7 +114,6 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
     } else {
         Part::Prose
     };
-    // Only the first column carries the spell's casting facts.
     let first = |text: &str| match &parts[at] {
         Part::Spell(spell) => Part::Spell(reader::SpellDisplay {
             description: text.trim_end().into(),
@@ -172,8 +148,6 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
     LibraryWidth::Pair
 }
 
-/// What the common layout shows of `entry`, by its `sections` (the reader's, filtered). `after_stat_head`: a stat head is drawn just above. Its gap `S` comes before the first prose,
-/// and a section heading takes none (the heading owns its space).
 pub(super) fn plan(
     entry: Option<&Entry>,
     sections: &[ReadingSection<'_>],
@@ -189,8 +163,6 @@ pub(super) fn plan(
         }
     };
     let table_stats = entry.is_some_and(|e| ["spell", "item"].contains(&e.kind.as_str()));
-    // This reader also receives already-split sections. Restore their headings before
-    // filtering, because table ownership is defined by the named section.
     let clean_body = entry.filter(|_| table_stats).map(|entry| {
         let body = sections
             .iter()
@@ -244,7 +216,6 @@ pub(super) fn plan(
     let mut spell = entry
         .and_then(Entry::spell)
         .map(|spell| reader::SpellDisplay::new(&spell, builtin));
-    // A blank or incomplete note still has its readable casting facts.
     if !sections
         .iter()
         .any(|s| splat::content::spell::is_description(&s.title))
@@ -252,7 +223,6 @@ pub(super) fn plan(
     {
         parts.push(Part::Spell(display));
     }
-    // The plain sections read so far, as one document's words: each heading in them.
     let mut run = String::new();
     let flush = |parts: &mut Vec<Part>, run: &mut String| {
         if !run.is_empty() {
@@ -315,7 +285,6 @@ pub(super) fn plan(
             }
             if let Some(index) = facts.iter().position(|(label, _)| label == "Identity") {
                 let identity_line = facts.remove(index).1;
-                // An item's is already its identity line, above.
                 if !entry.is_some_and(|e| e.fields.contains_key("splat_item")) {
                     parts.push(Part::Identity(identity_line.into()));
                 }
@@ -327,11 +296,9 @@ pub(super) fn plan(
                 &presentation::overview_markdown(&prose),
             )));
         } else {
-            // An intro has no printed heading, so the reader adds none.
             if section.title != "Overview" {
                 parts.push(Part::Heading(section.title.clone().into()));
             }
-            // A hand-written stat block's actions read as the book's do.
             if let Some(entry) = entry.filter(|entry| creature::has_stats(entry)) {
                 parts.push(Part::Rules(Prose::new(&entry.body, section.body, false)));
             } else {
@@ -343,8 +310,6 @@ pub(super) fn plan(
     parts
 }
 
-/// A class's imported core traits: their facts, the starting equipment's options, then the
-/// source after them under its own heading.
 fn core_traits(parts: &mut Vec<Part>, traits: class::CoreTraits) {
     parts.push(Part::Heading("Core traits".into()));
     parts.push(Part::Facts(traits.facts));
@@ -361,8 +326,6 @@ fn core_traits(parts: &mut Vec<Part>, traits: class::CoreTraits) {
     }
 }
 
-/// Draw the layout's `parts`. `lead_gap`: the gap before the prose, when nothing above needs
-/// none; `has_summary`: a reading's summary is above, which has its own.
 pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_gap: bool) {
     let lead = !has_summary && lead_gap;
     if lead {
@@ -422,7 +385,6 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
     }
 }
 
-/// A class's or subclass's related tables and its features by level, each a link to its entry.
 pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry, links: &dyn Links) {
     let features = class::features(entry, links);
     let related = class::related(entry, links);
@@ -471,8 +433,6 @@ pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry, links: &dyn Links
     }
 }
 
-/// An item's structured details, each under its label: nested values under section headings,
-/// plain values as detail rows.
 pub(super) fn item_details(out: &mut Out<'_>, entry: &Entry) -> Vec<gpui::AnyElement> {
     let mut sections = Vec::new();
     if let Some(item) = entry.fields.get("splat_item").and_then(|v| v.as_mapping()) {

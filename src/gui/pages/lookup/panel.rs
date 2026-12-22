@@ -1,8 +1,5 @@
 //! Lookup's panel: its title line
 //! with Back, the open action and Close; the search field; the result list; New NPC, New location
-//! and Generate NPC; the held NPC's card; then what the reader shows. The DM screen's Lookup tile
-//! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
-//! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
 use crate::gui::pages::{filters, timeline};
 use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
@@ -15,12 +12,10 @@ use gpui::{
 };
 use splat_content_ui::npc_generator::Reroll;
 
-/// A result row's height (`RESULT_ROW`): its title line and its quiet match line.
 const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 
 const GENERATED: &str = "LookupGeneratedNpc";
 
-/// The same keyboard context controls the shortcut and the hint on the card.
 pub(crate) fn generated_focused(window: &Window) -> bool {
     window
         .context_stack()
@@ -28,19 +23,13 @@ pub(crate) fn generated_focused(window: &Window) -> bool {
         .any(|context| context.contains(GENERATED))
 }
 
-/// Where Lookup's view is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
-    /// The side panel: its own title line with Back, the open action and Close, and `M` sides.
     Panel,
-    /// The DM screen's Lookup tile, under the tile's title line. `open_line`: the title line
-    /// did not hold the open action, so it stands on a line of its own above the entry.
     Tile { open_line: bool, rows: usize },
 }
 
 impl Host {
-    /// Leave at least half a short tile for the controls and the reader.
-    /// Start with the selected row. Show all expands the scrollable list.
     pub(crate) fn tile_rows(lookup: &crate::lookup::Lookup, height: gpui::Pixels) -> usize {
         let full = crate::lookup::Lookup::rows_listed();
         let room = (f32::from(height) / f32::from(RESULT_ROW * 2.0)) as usize;
@@ -52,7 +41,6 @@ impl Host {
     }
 }
 
-/// Panel and tile reserve both arrows so a history step never displaces Open.
 pub(crate) fn history_button(
     step: Step,
     tile: bool,
@@ -91,7 +79,6 @@ pub(crate) fn history_button(
         })
 }
 
-/// Lookup's view in `host`, `width` wide inside its sides.
 pub(crate) fn view(
     root: &mut SplatRoot,
     host: Host,
@@ -103,8 +90,6 @@ pub(crate) fn view(
     let owns_back = super::has_keyboard(root, window, cx);
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
-    // Opening the side panel can coincide with a grid dialog. Let the dialog
-    // keep the keys until it closes, then take the pending request.
     let focus =
         if root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some() {
             crate::lookup::SearchFocus::Keep
@@ -163,9 +148,6 @@ pub(crate) fn view(
                 },
             )),
         );
-    // Lookup opens on its last words, selected, so typing replaces them
-    // (`design::focus_and_select`). Emptying the field from the keyboard keeps what the reader
-    // shows and the held NPC; only Clear empties the reader too.
     let has_words = !lookup.query().is_empty();
     let has_entry = matches!(lookup.showing(), Showing::Entry(_) | Showing::Written(_));
     let query_words = lookup.query().to_owned();
@@ -179,8 +161,6 @@ pub(crate) fn view(
         Host::Panel => column.p(M).child(title),
         Host::Tile { .. } => column,
     };
-    // The query follows Lookup between the panel and the tile. Keyboard
-    // focus belongs to the field in just one of those views.
     let filter_host = match host {
         Host::Panel => filters::Host::Lookup,
         Host::Tile { .. } => filters::Host::Tile,
@@ -206,8 +186,6 @@ pub(crate) fn view(
         cx.notify();
     }));
     let lookup = &root.app.lookup;
-    // Keep the reader still. Find temporarily takes the search row, without
-    // changing the query, selection or results. A new Lookup request takes it back.
     let find = &root.pages.lookup.jump.find;
     if find.is_open()
         && (focus != crate::lookup::SearchFocus::Keep
@@ -241,7 +219,6 @@ pub(crate) fn view(
             cx,
         );
         if single {
-            // Leave the sole row reachable for dragging, Copy link and Add to roster.
             column.child(
                 kit::h_flex()
                     .items_start()
@@ -257,7 +234,6 @@ pub(crate) fn view(
             column.child(search)
         }
     };
-    // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
         column = column.child(
             Message::new(
@@ -306,7 +282,6 @@ pub(crate) fn view(
     {
         column = column.child(Message::new(Tone::Error, error.to_owned()));
     }
-    // The NPC that Discard let go, with its Undo, until the next roll or campaign change.
     if let Some(name) = lookup.discarded_name() {
         let step =
             crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Discard, name);
@@ -350,7 +325,6 @@ pub(crate) fn view(
         && lookup.highlighted().is_none()
         && crate::lookup::filters::Query::parse(lookup.query()).filtered()
     {
-        // The open note can leave the matches after an edit on the canvas.
         column = column.child(kit::secondary_text("Outside these results"));
     } else if !has_words && !lookup.generated_on_screen() {
         column = column.children(recent(root, window, cx));
@@ -398,7 +372,6 @@ pub(crate) fn view(
                 })
                 .pt(S)
             });
-            // A link to several notes (`Showing::Choice`): its choice is the body.
             let choices = root.app.lookup.index().and_then(|index| {
                 crate::gui::pages::world::reader::link_choices(
                     root,
@@ -421,9 +394,6 @@ pub(crate) fn view(
         .into_any_element()
 }
 
-/// The open action (`Open in Library`, `Open in World`) while the entry on show has one: in a
-/// title line with its icon and its words; on a line of its own (`own_line`) with its words
-/// alone, from the text edge.
 pub(crate) fn open_action(
     lookup: &crate::lookup::Lookup,
     own_line: bool,
@@ -465,7 +435,6 @@ pub(crate) fn open_action(
     })
 }
 
-/// The width of the open action in a title line, with its icon and its words.
 pub(crate) fn open_action_width(window: &Window, words: &'static str) -> gpui::Pixels {
     Button::quiet("lookup-open", words)
         .density(Density::Read)
@@ -473,17 +442,9 @@ pub(crate) fn open_action_width(window: &Window, words: &'static str) -> gpui::P
         .width(window)
 }
 
-/// The separator between a result row's name and the parts of its detail.
 const DETAIL_SEPARATOR: &str = " · ";
 
-/// A result row's detail, shortened by whole parts to fit after the separator; `fits` says whether
-/// words fit once the separator leads them. A fault part starts with the warning or error mark. The
-/// kind and other parts before the fault go first, from the nearest, then the parts after it. The
-/// file, which tells duplicate rows apart, stays whole while the fault shortens to whole words and
-/// then to its mark; only then is the file cut. No cut is inside a word, and a cut ends with `…`,
-/// never on a separator. With no room for a word, the row shows no detail.
 pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String {
-    // The longest whole-word cut of `text` that fits once `around` places it in the row.
     let whole_words = |text: &str, around: &dyn Fn(&str) -> String| {
         let mut words: Vec<&str> = text.split_whitespace().collect();
         while words.pop().is_some() {
@@ -512,7 +473,6 @@ pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String
         .iter()
         .rposition(|part| fault(part))
         .unwrap_or(first_fault);
-    // The order parts leave in: the nearest before the fault (not the file), then the last.
     let mut order: Vec<usize> = (1..first_fault)
         .rev()
         .filter(|&at| !fault(parts[at]))
@@ -541,7 +501,6 @@ pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String
         .filter(|part| fault(part))
         .collect::<Vec<_>>()
         .join(DETAIL_SEPARATOR);
-    // The fault's warning mark is a whole word, and it stays while any detail shows.
     let mark = faults
         .split_whitespace()
         .next()
@@ -558,8 +517,6 @@ pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String
     if fault(parts[0]) {
         return shorten(&faults, &|cut| cut.to_owned());
     }
-    // The file tells two duplicate rows apart, so it stays whole while the fault shortens to
-    // whole words. Only when the file and the mark do not fit is the file cut, last.
     let file = parts[0];
     let cut = shorten(&faults, &|cut| format!("{file}{DETAIL_SEPARATOR}{cut}"));
     if !cut.is_empty() {
@@ -576,7 +533,6 @@ pub(crate) fn fitted_detail(detail: &str, fits: &dyn Fn(&str) -> bool) -> String
     }
 }
 
-/// A result row's detail line, its fault marks in their tones (as on a Library row).
 fn detail_line(fitted: &str) -> gpui::Div {
     let c = colors();
     let mut line = kit::flex_row().items_baseline().flex_none();
@@ -602,7 +558,6 @@ fn detail_line(fitted: &str) -> gpui::Div {
     line
 }
 
-/// The result rows, `Nothing found`, and `Show all N`. `width` is the panel's content width.
 fn results(
     root: &mut SplatRoot,
     width: gpui::Pixels,
@@ -625,7 +580,6 @@ fn results(
             ),
         ));
     }
-    // The list reserves its focus border even while the search field has the keyboard.
     let room = width
         - crate::gui::theme::Density::Read.control()
         - (S + crate::gui::theme::FOCUS_WIDTH) * 2.0
@@ -634,10 +588,7 @@ fn results(
     if root.pages.lookup.fitted.0 != room_px {
         root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
     }
-    // Only the rows in view are built, so a list after `Show all` costs what five rows do.
     if count > 0 {
-        // The key list draws each row as listed, its height and its press: a press is the
-        // list's act, as Enter is (`result_keys`), and Lookup's highlight follows.
         let column = keys.list(
             "lookup_results",
             "Results",
@@ -663,8 +614,6 @@ fn results(
     list.into_any_element()
 }
 
-/// One result row, made when it comes into view: its title, and its detail fitted to `room`
-/// (measured once per row's words and room, `State::fitted`).
 fn result_row(
     root: &mut SplatRoot,
     at: usize,
@@ -676,9 +625,6 @@ fn result_row(
     let row = root.app.lookup.result_row(at)?;
     let full = format!("{} · {}", row.title, row.detail);
     let key = (row.title.clone(), row.detail.clone());
-    // A drag of an entry's row carries the entry (`kit::drag::Entry`: its folder, file and
-    // heading): into a note as its link, into an encounter as a creature. A found note's row
-    // does not drag.
     let drag = root.app.lookup.result_file(at).map(|file| {
         let label = add_target(root, &file).map_or_else(
             || row.title.clone(),
@@ -738,9 +684,6 @@ fn result_row(
     )
 }
 
-/// With no words in the field: the entries this window opened last (`Lookup::recent`, read from
-/// Back's trail), under a `Recent` label, as a key list (`kit::Keys`): Up and Down move, Enter or
-/// a press opens one. None when there is none.
 fn recent(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -773,8 +716,6 @@ fn recent(
             .into_any_element(),
         );
     }
-    // A few rows (exempt from the scale rules): the index is built with them. A row is known by
-    // its place on Back's trail (`Recent`), one per row; two rows can read the same.
     let index = std::rc::Rc::new(kit::RowIndex::new(
         recent
             .iter()
@@ -798,7 +739,6 @@ fn recent(
     .indexed(move |_| std::rc::Rc::clone(&index));
     let mut rows = Vec::new();
     for (at, row) in recent.into_iter().enumerate() {
-        // Two rows of one title each say what tells them apart.
         let detail = row.shared.then_some(row.detail);
         let name = match &detail {
             Some(detail) => format!("{} · {detail}", row.title),
@@ -845,7 +785,6 @@ fn recent(
     )
 }
 
-/// The row number is an identity only within one immutable search result.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ResultIds(crate::lookup::panel_view::Results);
 
@@ -863,10 +802,6 @@ impl kit::RowIds for ResultIds {
     }
 }
 
-/// The result list's keys (`kit::Keys`): Up and Down in the field move over the rows the list
-/// shows, and each match opens as they reach it, the list staying open; Enter on the active row
-/// reads it and closes the list, as a press does. An entry's row copies its `[[link]]` on Ctrl+C,
-/// and its menu (Shift+F10, right-click) lists it.
 fn result_keys(
     root: &mut SplatRoot,
     page: usize,
@@ -879,8 +814,6 @@ fn result_keys(
     let count = made.count;
     let index = ResultIds(made);
     let new = root.pages.lookup.result_index.replace(index) != Some(index);
-    // A result id is local to its index. Lookup restores the same address
-    // across indexes. Leave a row menu's keyboard choice alone between changes.
     if new || requested {
         root.pages.lookup.result_keys.replace_results(
             lookup.highlighted(),
@@ -922,9 +855,7 @@ fn result_keys(
     )
 }
 
-/// What a result's row does from its keys and its menu: the one list of its commands.
 fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
-    // Copy names exactly the file and heading a drag of this result carries.
     let mut commands = Vec::new();
     if let Some(event) = root.app.lookup.result_event(row)
         && let Some((owner, kind)) = event_link(root, event)
@@ -977,7 +908,6 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     if commands.is_empty() {
         commands.push(kit::RowCommand::unavailable_link());
     }
-    // Offer exactly the same file and eligibility rule as dropping the row.
     if let Some((roster, destination)) = add_target(root, &file) {
         commands.push(kit::RowCommand::menu(
             format!("Add to {}", destination.1),
@@ -1032,7 +962,6 @@ fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::mode
     }
 }
 
-/// Show the name above the creation choices and in each action's accessible name.
 fn creation(
     root: &SplatRoot,
     window: &mut Window,
@@ -1120,7 +1049,6 @@ fn creation(
             }
         },
     );
-    // Anchor the hint to the whole row so it clears all actions, even when they wrap.
     let row = kit::wrapping_row()
         .gap(S)
         .child(kit::button::flush_line(actions))
@@ -1153,7 +1081,6 @@ fn creation(
     )
 }
 
-/// The held NPC's card (`generator_card`, Lookup's form: a link to use your own names).
 fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lookup = &root.app.lookup;
     let Some(npc) = lookup.generated() else {
@@ -1249,8 +1176,6 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             .can_undo_reroll()
             .then(|| kit::clicked(cx, |root| root.app.lookup.undo_reroll_generated())),
     );
-    // Leave room for the wrapped Undo below Discard. Keep the path with the pinned
-    // buttons while table sources and fields scroll in the remaining space.
     kit::v_flex()
         .size_full()
         .gap(S)
@@ -1263,9 +1188,6 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         .into_any_element()
 }
 
-/// A found note or event (`written_reader`): its title, where it lives with its open action,
-/// the lines that have the words, then its words. Its scroll and its found lines are kept by the
-/// note (`State::written_view`), so the note keeps its place across a change of host.
 fn written(
     root: &mut SplatRoot,
     at: usize,
@@ -1341,7 +1263,6 @@ fn written(
         }
         column = column.child(kit::rule());
     }
-    // The note's words, shared: the same string on each frame until the notes are read again.
     let text = SharedString::from(note.text.clone());
     column = column.child(
         kit::markdown::Markdown::new(("lookup-written-text", at), text)

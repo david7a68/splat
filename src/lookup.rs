@@ -1,6 +1,5 @@
 //! Lookup: search and read any entry beside the current page, without navigating.
 //! It covers built-in, package and campaign-owned entries in one index (T2.3), and the
-//! campaign's plain notes, with each heading as its own result.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use self::panel_view::Showing;
 use crate::state_context::StateContext;
@@ -36,11 +35,8 @@ pub use letters::FileRows;
 #[path = "lookup/short_names.rs"]
 mod short_names;
 
-/// Result rows before `Show all`, and the most rows its list shows before it scrolls.
 const RESULTS_SHOWN: usize = 5;
 
-/// How many result rows the list shows. `Show all` takes a line as tall as a row, so one match
-/// more than `RESULTS_SHOWN` shows as a row in that room, not behind a click (round 27 FJ2).
 fn rows_shown(matches: usize, show_all: bool) -> usize {
     if show_all || matches <= RESULTS_SHOWN + 1 {
         matches
@@ -52,32 +48,24 @@ pub const RESULTS_LISTED: usize = 8;
 
 pub const SEARCH_NAME: &str = "Search everything";
 
-/// What an empty search finds, below the search field.
 pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
-/// After the help in the side panel, which Escape closes (a tile stays).
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 
-/// Where something the DM wrote lives, so that it can open there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenIn {
     Session(Uuid),
     Event(String),
 }
 
-/// Something the DM wrote, for searching beside the books: a session's note or a timeline event.
 #[derive(Clone, PartialEq)]
 pub struct Written {
     pub title: String,
     pub detail: String,
-    /// Shared: made once when the found notes are read, so a reader keeps the same words until
-    /// they are read again.
     pub text: std::sync::Arc<str>,
     pub place: WrittenIn,
 }
 
 impl Written {
-    /// The reader displays aliases and hides link targets and Markdown.
-    /// Keep line boundaries for result excerpts and the jump into a note.
     pub fn visible_words(&self) -> String {
         self.text
             .lines()
@@ -87,27 +75,22 @@ impl Written {
     }
 }
 
-/// A new number for new matches (`Matches::made`).
 pub(crate) fn next_made() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One line of the results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Hit {
     Entry(usize),
-    /// A typed World note and a heading within its current revision.
     Heading(usize, usize),
     Written(usize),
 }
 
-/// True if `name` appears in `text` as whole words, in any case.
 pub fn names_word(text: &str, name: &str) -> bool {
     names_lower_word(&text.to_lowercase(), &name.to_lowercase())
 }
 
-/// Something the DM wrote, in lower case and with its words, for search.
 #[derive(Clone)]
 struct WrittenSearch {
     title: String,
@@ -122,8 +105,6 @@ impl WrittenSearch {
         }
     }
 
-    /// How the note fits `typed`: the title, then the text, as `matching::Typed::with_text`
-    /// ranks them.
     fn rank(&self, typed: &Typed) -> Option<Rank> {
         #[cfg(any(test, feature = "test-support"))]
         RANKED.with(|ranked| ranked.set(ranked.get() + 1));
@@ -132,8 +113,6 @@ impl WrittenSearch {
     }
 }
 
-/// Each reading owns its search. Prepare large readings on a worker as
-/// soon as they arrive. A query can share the same work if it arrives early.
 #[derive(Clone, Default)]
 struct WrittenNotes {
     notes: imbl::Vector<Written>,
@@ -176,8 +155,6 @@ impl WrittenNotes {
         let typed = Typed::new(query);
         let notes = written_ranks(written, query);
         let results = merge_hits(&entries, &notes);
-        // An exact note may also contain a matching heading. List every
-        // exact title and alias before expanding any note's headings.
         let exact = entries.partition_point(|(_, rank)| *rank == Rank::typed(0))
             + notes.partition_point(|(_, rank)| *rank == Rank::typed(0));
         let mut hits = Vec::with_capacity(results.len());
@@ -206,7 +183,6 @@ struct WrittenSearches {
     notes: imbl::Vector<WrittenSearch>,
     letters: letters::Letters,
     words: matching::SearchIndex,
-    /// Title count, including two sessions with the same name.
     titles: imbl::HashMap<String, usize>,
 }
 
@@ -261,17 +237,12 @@ impl WrittenSearches {
     }
 }
 
-// Results ranked by a search (`ContentIndex::search`, the found notes' search) on this thread,
-// for a test that a search ranks the results its words can match and no other.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The items whose match line was read (`ContentIndex::match_line`), for a cost check.
     pub static MATCH_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What the DM wrote that has these words: the title, then the text, as
-/// `matching::Typed::with_text` ranks them. True marks a result found only with a typo.
 fn written_ranks(written: &WrittenSearches, query: &str) -> Vec<(usize, Rank)> {
     let typed = Typed::new(query);
     rank_candidates(written.words.candidates(&typed), |at| {
@@ -289,7 +260,6 @@ fn search_written(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> 
         .collect()
 }
 
-/// `search_written` as it ranked every note: the oracle the indexed search is held to.
 #[cfg(test)]
 fn search_written_every(written: &WrittenSearches, query: &str) -> Vec<(usize, bool)> {
     let typed = Typed::new(query);
@@ -306,7 +276,6 @@ fn search_written_every(written: &WrittenSearches, query: &str) -> Vec<(usize, b
         .collect()
 }
 
-/// Rank candidates with the caller's tie-breaker, then by their position in the index.
 fn rank_candidates<T: Ord>(
     candidates: impl IntoIterator<Item = usize>,
     mut rank: impl FnMut(usize) -> Option<(Rank, T)>,
@@ -322,8 +291,6 @@ fn rank_candidates<T: Ord>(
     found.into_iter()
 }
 
-/// Both lists already use the same ranks. Keep their own tie-breakers,
-/// giving entries priority only at an equal rank.
 fn merge_hits<R: Ord>(mut entries: &[(usize, R)], mut written: &[(usize, R)]) -> Vec<Hit> {
     let mut hits = Vec::with_capacity(entries.len() + written.len());
     while let (Some(entry), Some(note)) = (entries.first(), written.first()) {
@@ -340,18 +307,13 @@ fn merge_hits<R: Ord>(mut entries: &[(usize, R)], mut written: &[(usize, R)]) ->
     hits
 }
 
-/// Where an item came from.
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Entry,
-    /// A plain note. Session front matter names the session in other notes, so its hash
-    /// is part of the identity a single-file update must preserve.
     Note(Role, Option<u64>),
-    /// A heading in a plain note: the note, and the heading's words.
     Heading(Uuid, String),
 }
 
-/// The campaign's notes and usable entries, as the one link rule reads them (`links::leads`).
 impl splat::content::links::LinkIndex for ContentIndex {
     type At = usize;
     fn exact(&self, reference: &Reference) -> Option<usize> {
@@ -369,10 +331,6 @@ impl splat::content::links::LinkIndex for ContentIndex {
     }
 }
 
-/// The file a link is written in: its note's id and its path. The link resolver
-/// (`ContentIndex::resolve_link`) takes this, not the id alone: a sync copy is another file with
-/// the same id, and a link to a heading of its own note (`[[#Ford]]`) stays in the file it is
-/// written in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NoteFile {
     id: Uuid,
@@ -380,18 +338,15 @@ pub struct NoteFile {
 }
 
 impl NoteFile {
-    /// Session notes have a path-based Lookup identity, independent of session_id.
     pub fn session(root: &std::path::Path, file: &std::path::Path) -> Self {
         let path = world::indexed_path(root, file);
         Self::new(world::note_id(&path), &path)
     }
 
-    /// The file `entry` was read from.
     pub fn of(entry: &Entry) -> Self {
         Self::new(entry.id, &entry.path)
     }
 
-    /// The file `path` of the note `id`.
     pub fn new(id: Uuid, path: &str) -> Self {
         Self {
             id,
@@ -399,21 +354,17 @@ impl NoteFile {
         }
     }
 
-    /// The note's id.
     pub fn id(&self) -> Uuid {
         self.id
     }
 
-    /// The file's path, as the index keeps it.
     pub fn path(&self) -> &str {
         &self.path
     }
 }
 
-/// The World page's group for every dated entry.
 pub const HISTORY: &str = "History";
 
-/// The World page's list, by group, with each row's position and how deep it sits.
 pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
 struct Outline {
@@ -426,72 +377,43 @@ pub struct Item {
     lower: String,
     pub subtitle: String,
     pub owner: String,
-    /// Written for this campaign, not from a package.
     private: bool,
     pub section: presentation::Section,
     builtin: Option<BuiltinName>,
     from_sheet: bool,
     source: Source,
-    /// Duplicate World results keep their paths so the DM can choose between equal names.
     duplicate_identity: bool,
-    /// For notes and world entries, whose words can also be searched.
     lower_body: String,
-    /// Only the original prose can mention a note. A profession or tag matching
-    /// another note's name is searchable without creating a connection to it.
     mention_end: usize,
-    /// The editor's heading order, including plain notes whose hits have their own items.
     outline: std::sync::OnceLock<Box<Outline>>,
-    /// A note's or a world entry's text, one fact at a time.
     pub lines: Vec<Line>,
-    /// A world entry's whole file text as the index read it: a hash, so a check can tell
-    /// whether the file still holds the note on screen.
     source_text: Option<u64>,
     pub reminders: Vec<world::stories::Reminder>,
-    /// This item's version: new with each item made, so each load of the index. An item does
-    /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
-    /// words once is kept by this revision (`design::memo`).
     revision: design::memo::Revision,
-    /// The entry's `splat_reading`, read from its fields on the first ask (`Item::reading`),
-    /// so the title and the reader read one value and a frame reads none.
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
-    /// The note's card, made on the first ask and replaced with the item.
     card: std::sync::OnceLock<Box<card::Facts>>,
     properties: Option<Arc<world::properties::Cached>>,
 }
 
-/// A line on one page that links to another page or names it. With no line, only the page
-/// is known: the name is in words that are not a line, such as code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mention {
     pub source: usize,
     pub line: Option<usize>,
 }
 
-/// The names and link keys of every mention target, made once for a load (`find_mentions`)
-/// and kept with the index, so a changed note's mentions are read again from its text alone
-/// (`MentionMatcher::of_source`). The targets and their names do not change while it is kept:
-/// a change of a name, a path or an alias makes a new load (`ContentIndex::follow_step`).
 #[derive(Default)]
 struct MentionMatcher {
-    /// The World entries (`world`), then the session notes, by item position.
     targets: Vec<usize>,
-    /// A resolved link gives an item position. Find its slot in this matcher.
     by_position: HashMap<usize, usize>,
-    /// Which group of targets each link key stands for.
     key_group: HashMap<String, usize>,
-    /// Which group of targets each name (by its place in the matcher) stands for.
     name_group: Vec<usize>,
-    /// Equal target lists are one group, so a name and a key of the same notes (`Inn` and
-    /// `[[Inn]]`) are one walk.
     groups: Vec<Vec<usize>>,
     matcher: Option<aho_corasick::AhoCorasick>,
-    /// Ids that two targets have (a second copy of a note): their mentions share one list.
     shared_ids: HashSet<Uuid>,
 }
 
 impl MentionMatcher {
     fn new(index: &ContentIndex) -> Self {
-        // A session is a target too, so a Log line shows on the session it names.
         let sessions =
             (0..index.items.len()).filter(|&at| index.items[at].note_role() == Some(Role::Session));
         let targets: Vec<usize> = index.world.iter().copied().chain(sessions).collect();
@@ -500,8 +422,6 @@ impl MentionMatcher {
 
     fn for_targets(index: &ContentIndex, targets: Vec<usize>) -> Self {
         use aho_corasick::AhoCorasick;
-        // Which targets each link key and each name stands for, by the target's place in
-        // `targets`, each once and in order.
         let add = |to: &mut Vec<usize>, target: usize| {
             if to.last() != Some(&target) {
                 to.push(target);
@@ -570,11 +490,6 @@ impl MentionMatcher {
         }
     }
 
-    /// The mentions that the item at `source` makes, by target (its place in `targets`), each
-    /// target once and in the order the page names them: each line that names or links to the
-    /// target, in line order, or the page alone. `walked` keeps, for each group of targets, the
-    /// last text it was walked for, so a name said many times in one text walks its targets
-    /// once.
     fn of_source(
         &self,
         source: usize,
@@ -588,7 +503,6 @@ impl MentionMatcher {
         if from.mention_end == 0 && destinations.is_empty() {
             return Vec::new();
         }
-        // Every target that `text` names in whole words, or that one of `links` stands for.
         let mut texts = 0;
         let mut each_target = |text: &str, links: &[String], found: &mut dyn FnMut(usize)| {
             text_read();
@@ -610,7 +524,6 @@ impl MentionMatcher {
                 }
             }
         };
-        // The targets the page mentions, in the order it names them, and their mentions.
         let mut page: Vec<(usize, Vec<Mention>)> = Vec::new();
         let mut on_page: HashMap<usize, usize> = HashMap::new();
         each_target(
@@ -661,15 +574,11 @@ impl MentionMatcher {
     }
 }
 
-/// Counts each text that the mention scan reads, so a test can hold its cost to the size of
-/// the campaign (`find_mentions`).
 fn text_read() {
     #[cfg(test)]
     TEXTS_READ.with(|count| count.set(count.get() + 1));
 }
 
-/// Counts each item made from a file's entry or note (`entry_item`, `note_items`): a load makes
-/// one for each, and a change of one note one (`ContentIndex::followed`).
 fn item_made() {
     #[cfg(any(test, feature = "test-support"))]
     ITEMS_MADE.with(|count| count.set(count.get() + 1));
@@ -680,16 +589,13 @@ thread_local! {
     pub static ITEMS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The owner a result names for the campaign's own notes.
 const CAMPAIGN_OWNER: &str = "Campaign";
 
-/// Counts each World note a place-loop walk steps on (`find_place_loops`).
 fn place_walked() {
     #[cfg(test)]
     PLACES_WALKED.with(|count| count.set(count.get() + 1));
 }
 
-/// Counts each target that the mention scan visits for a text (`find_mentions`).
 fn target_visited() {
     #[cfg(test)]
     TARGETS_VISITED.with(|count| count.set(count.get() + 1));
@@ -702,7 +608,6 @@ thread_local! {
     static PLACES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A hash for comparing text with what the index read.
 pub(crate) fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -715,7 +620,6 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One view's `unused_creatures`, with the index load and the query it was worked out for.
 #[derive(Clone)]
 struct UnusedKept {
     generation: u64,
@@ -723,16 +627,11 @@ struct UnusedKept {
     found: Arc<Vec<(Uuid, Uuid, String, String)>>,
 }
 
-// Creature names `unused_creatures` visited on this thread, for a test that an unchanged
-// repaint visits none.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static UNUSED_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The folder a file is in, as the Library names its owner (`library::OwnerKey`): the bundled
-/// rules, a package, or the open campaign. Two packages can each hold `Creatures/Guard.md` under
-/// one id, and only the folder tells the two files apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Folder {
     Builtin,
@@ -750,10 +649,6 @@ impl From<&crate::library::OwnerKey> for Folder {
     }
 }
 
-/// One entry as a row hands it on (a drag into a note or an encounter): the file (its folder and
-/// its path there), the id the row knows it by, and the heading the row names. Never a name. The
-/// Library's row and Lookup's row each make one (`library::Note`, `ContentIndex::entry_file`);
-/// `ContentIndex::at_entry_file` finds that file again, or says why it cannot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryFile {
     pub folder: Folder,
@@ -763,8 +658,6 @@ pub struct EntryFile {
 }
 
 impl EntryFile {
-    /// A renamed entry keeps its single id. With copies, only the same file
-    /// in the same folder may take its place in the reader.
     fn position_in(&self, index: &ContentIndex) -> Option<usize> {
         index.at_entry_file(self).ok().or_else(|| {
             let at = index.position(self.id)?;
@@ -776,158 +669,86 @@ impl EntryFile {
     }
 }
 
-/// Every entry the active campaign can see, including all registered packages.
 #[derive(Default)]
 pub struct ContentIndex {
     pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
-    /// The Timeline belongs to the session folder, outside the searchable notes.
     pub(crate) timeline_folder: Option<PathBuf>,
-    /// The packages it was loaded with, so an action can read the files again (`checked`).
     modules: Vec<Module>,
     pub items: imbl::Vector<Arc<Item>>,
-    /// A heading is not a file. The same relative path may occur in several packages.
     locations: Arc<imbl::HashMap<crate::library::FileId, usize>>,
-    /// Shared by successive snapshots as long as every link has the same possible targets.
     link_generation: u64,
-    /// After a structural reload, only these link targets can have changed from missing
-    /// to present or back. Body patches keep this comparison available to late readers.
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
     package_owners: Arc<imbl::HashMap<Uuid, Uuid>>,
     by_id: Arc<imbl::HashMap<Uuid, usize>>,
     by_key: Arc<HashMap<String, usize>>,
-    /// The files that have each key and each id, one item for each file, in item order
-    /// (headings are no files). A sync conflict's copy is a second file with one key and one
-    /// id; `by_key` and `by_id` hold only the last, so only these say whether one file has it.
     key_files: Arc<HashMap<String, Vec<usize>>>,
     id_files: Arc<imbl::HashMap<Uuid, Vec<usize>>>,
     spells: Arc<Vec<usize>>,
     creatures: Arc<Vec<usize>>,
-    /// Lower-case file stems and paths in the campaign, as Obsidian finds a link's target.
     files: Arc<imbl::HashMap<String, Vec<usize>>>,
-    /// Every name a note link can use for an item, in item order: its lower-case name, file
-    /// stem and path, and its aliases. Headings are not link names.
     link_names: Arc<imbl::HashMap<String, Vec<usize>>>,
-    /// Every item by its lower-case name, in item order: a bold name opens the one item of its
-    /// words (`card::Destination::bold_name`).
     by_lower: Arc<imbl::HashMap<String, Vec<usize>>>,
-    /// Different for each index this process loads, so a cache of its answers can tell when
-    /// the index changed.
     generation: u64,
-    /// What changed from the index before this one (`changed_since`).
     change: IndexChange,
-    /// What the World notes still need (`world::checks`), made with the index on its own
-    /// thread, so a page takes them with no work in proportion to the notes.
     world_checks: Arc<world::checks::Checks>,
     pub stories: world::stories::Stories,
-    /// Creatures' Spellcasting resolved through this index. The index never changes, so it
-    /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
-    /// The campaign's images, for an embed in a note the live reader draws.
     images: Arc<world::Images>,
-    /// Plain world notes and world entries.
     world: Arc<imbl::Vector<usize>>,
     mentions: imbl::HashMap<Uuid, Vec<Mention>>,
-    /// The targets' names and keys the mentions were found by, kept so that a changed note's
-    /// mentions are found again from its own text (`replace_mentions`).
     mention_matcher: Arc<MentionMatcher>,
-    /// New names since the load. Positions stay stable as new notes join the index.
     appended: incremental::Names,
-    /// What each world entry is part of: each group's name as written, and the group when
-    /// found.
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
-    /// The world entries that are part of each entry.
     members: imbl::HashMap<Uuid, Vec<usize>>,
-    /// The world entries whose place (`In`) is each entry, in World order.
     inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
-    /// The dated entries that concern each entry, oldest first.
     history: imbl::HashMap<Uuid, Vec<usize>>,
-    /// World entries whose `In` chain leads back to themselves, each with its loop (in
-    /// `place_loops`) and its place in it. Each one's list row shows `Place loop`; its reader
-    /// shows the loop's warning (`place_loop_words`), made only when asked.
     place_loop: imbl::HashMap<Uuid, (usize, usize)>,
-    /// Each place loop's notes, in `In` order.
     place_loops: Arc<Vec<Vec<usize>>>,
-    /// The stamp of each file this index read, taken with its read (`FilesSeen`).
     files_seen: FilesSeen,
     pub errors: Vec<String>,
-    /// The loot editor's tables and items, read the first time a page asks.
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
-    /// Each World note's link problems in its list row's words, found the first time a result
-    /// row asks. Any file change makes a new index, so this starts empty again (round 26 AE2).
     link_problems: std::sync::OnceLock<imbl::HashMap<usize, String>>,
-    /// Each World note's fault, the one record its list row, the header's count and the count's
-    /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
-    /// The lists World's value pickers offer (Stat block, Place, Part of), made with the index on
-    /// the load's thread from the last load's (`WorldLists::follow`).
     world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
-    /// World notes whose name another World note also has, found once when the index loads, so
-    /// a result or a chooser names their folder without a search on each frame.
     shared_world_names: Arc<imbl::HashMap<usize, (String, String)>>,
-    /// Each session note's name as the Sessions page shows it (`sessions::Note::label`:
-    /// `Session 1: The Crossing`), by the lower-case link that opens it (`session_names`). Read
-    /// when the index loads; a file change, or a session's new number or title
-    /// (`Sessions::refresh`), makes a new index (round 28 FC8).
     session_names: Arc<HashMap<String, String>>,
-    /// The items' words, for a search (`search`): made with the items, as the index is made
-    /// again on each change of the content.
     words: matching::SearchIndex,
     short_names: short_names::ShortNames,
     letters: letters::Letters,
     body_letters: imbl::Vector<u64>,
-    /// Each campaign file's words and property values, as written (`link_texts`): a note whose
-    /// words may name a file is one look-up here, not a read of every note, for a file's rename
-    /// (`linking_candidates`).
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
     bodies: Arc<crate::body_search::Bodies>,
-    /// The items of each section, by its label in lower case: a search for a section's name
-    /// finds its items (`search`).
     sections: Arc<imbl::HashMap<String, imbl::Vector<usize>>>,
-    /// The world notes' words, made from the World list itself (`world`: a document is a place
-    /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::LiteralIndex,
-    /// The World notes' facts (type, status, tags), by their place in `world`, and the index of
-    /// them, made with `world_words`: the World filter's choices and its matches read these,
-    /// not the notes (`world_groups_filtered`, `world_choices`).
     world_facets: imbl::Vector<creature_filter::Facets>,
     world_facts: Arc<creature_filter::FactIndex>,
-    /// How many World notes have each fact's value, kept so a changed note counts out and in.
     world_counts: Arc<creature_filter::Counts>,
-    /// The World filter's choices, sorted from the counts: the open menu reads them.
     world_choices: Arc<creature_filter::Choices>,
-    /// Every item's exact names (`exact_names`), made with the search's index: whether a typed
-    /// name is new is one look-up, not a walk of the items.
     exact_names: imbl::HashMap<String, usize>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// `shown_name` calls on this (the UI) thread.
     static SHOWN_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Runs of the note-fault scan (it reads every World note's body) on this thread.
     pub(crate) static FAULT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs of the shared-name search, by campaign folder. The index loads on another thread, and
-/// scenarios run side by side, so each counts under its own folder.
 #[cfg(any(test, feature = "test-support"))]
 static SHARED_NAME_SEARCHES: std::sync::Mutex<BTreeMap<std::path::PathBuf, usize>> =
     std::sync::Mutex::new(BTreeMap::new());
 
-/// Among equal matches: the DM's own entry, then the book, then a sheet's copy.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Origin {
     Own,
     Book,
     Sheet,
 }
-// The rank is the declared order (`Ord` is derived): a reorder of the variants does not compile.
 const _: () = assert!(
     (Origin::Own as u8) < (Origin::Book as u8) && (Origin::Book as u8) < (Origin::Sheet as u8)
 );
@@ -953,27 +774,22 @@ fn origin(private: bool, from_sheet: bool) -> Origin {
 }
 
 impl Item {
-    /// This item's version (see the field): a reader keys what it makes of the item by it.
     pub fn revision(&self) -> design::memo::Revision {
         self.revision
     }
 
-    /// Plain note properties for the reader, if there are any to show.
     pub fn properties(&self) -> Option<&Arc<world::properties::Cached>> {
         self.properties
             .as_ref()
             .filter(|cached| !cached.fields.is_empty())
     }
 
-    /// The entry's reading (its `splat_reading`, when it has a valid one), read once.
     pub fn reading(&self) -> Option<&splat::content::Reading> {
         self.reading
             .get_or_init(|| self.entry.reading().ok().flatten())
             .as_ref()
     }
 
-    /// A package or campaign entry uses the reader's prose, including its summary, and
-    /// World's plain words for links and table cells. Read only up to the matching section.
     pub(crate) fn entry_match_line(
         entry: &Entry,
         reading: Option<&splat::content::Reading>,
@@ -998,8 +814,6 @@ impl Item {
         {
             return Some(line);
         }
-        // A %% comment can span headings. Keep HTML markers until the reader
-        // has used them to exclude generated tables and source data.
         let visible = crate::note_editor::comments::without_comments(&entry.body);
         let body = presentation::reading_body(Some(entry), &visible);
         let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
@@ -1033,10 +847,7 @@ impl Item {
         })
     }
 
-    /// Literal matches are the only ones a picker may accept without an explicit
-    /// choice. A title wins ties with its own aliases, never with another file.
     fn literal_name(&self, words: &str) -> Option<(u8, Option<&str>)> {
-        // A section is a search destination, never a file's name.
         if self.is_heading() {
             return None;
         }
@@ -1055,7 +866,6 @@ impl Item {
             .min_by_key(|(tier, _)| *tier)
     }
 
-    /// Tier from `matching::name_rank` and whether the match is an alias.
     pub fn name_match(&self, words: &str) -> Option<(u8, bool)> {
         self.literal_name(words)
             .map(|(tier, alias)| (tier, alias.is_some()))
@@ -1065,13 +875,9 @@ impl Item {
         self.literal_name(words)?.1
     }
 
-    /// How the name fits a search. A creature ranks in the one
-    /// creature order (M3, `Typed::creature`), as every creature search ranks it; every other
-    /// kind keeps its word tiers.
     fn name_rank(&self, typed: &Typed) -> Option<Rank> {
         let words = matching::words(&self.lower);
         if self.is_heading() {
-            // Keep headings searchable after literal names and before prose.
             typed
                 .name_with_words(&self.lower, words)
                 .map(|rank| rank.max(Rank::typed(4)))
@@ -1100,19 +906,14 @@ impl Item {
         origin(self.private, self.from_sheet)
     }
 
-    /// Non-World entries use the shared full-text index. World has its own
-    /// visible lines and source words. Loading and patching use the same split.
     fn indexed_body(&self) -> Option<&Entry> {
         (self.source == Source::Entry && !self.in_world()).then_some(&self.entry)
     }
 
-    /// The World page lists it: a plain world note or a world entry.
     fn in_world(&self) -> bool {
         self.is_world_note() || self.entry.kind == "world"
     }
 
-    /// Lookup's search finds it. What the DM wrote in a session has its own results, from the
-    /// session page (`search_written`).
     fn searched(&self) -> bool {
         !matches!(self.note_role(), Some(Role::Session | Role::Transcript))
     }
@@ -1138,8 +939,6 @@ impl Item {
         })
     }
 
-    /// Typed World notes own search rows for their headings. Plain notes
-    /// already have separate heading items.
     fn searchable_headings(&self) -> &[String] {
         if self.private && self.entry.kind == "world" {
             &self.outline().headings
@@ -1153,17 +952,14 @@ impl Item {
         self.outline().counts.get(&key) == Some(&1)
     }
 
-    /// A heading of a note, which Lookup finds as its own item: not a file.
     pub fn is_heading(&self) -> bool {
         matches!(self.source, Source::Heading(..))
     }
 
-    /// A file in the campaign's folder (not a package's, not a heading).
     pub fn is_campaign_file(&self) -> bool {
         self.private && !self.is_heading()
     }
 
-    /// The hash of this world entry's whole file text as the index read it (`text_hash`).
     pub(crate) fn source_text(&self) -> Option<u64> {
         self.source_text
     }
@@ -1180,7 +976,6 @@ impl Item {
         self.builtin.is_some()
     }
 
-    /// What a plain note is for. Nothing, for an entry or a heading.
     pub fn note_role(&self) -> Option<Role> {
         match self.source {
             Source::Note(role, _) => Some(role),
@@ -1188,7 +983,6 @@ impl Item {
         }
     }
 
-    /// What the subject is: the first paragraph of its text.
     pub fn summary(&self) -> &str {
         world::lines::summary(&self.lines)
     }
@@ -1197,7 +991,6 @@ impl Item {
         self.result_detail_marked(None)
     }
 
-    /// The source on result rows and on repeated pin names.
     pub fn source_label(&self) -> Option<&str> {
         if self.private {
             Some("Campaign")
@@ -1208,11 +1001,8 @@ impl Item {
         }
     }
 
-    /// The result detail with a fault mark (`⚠ Place not found`) before the optional summary,
-    /// so a cut detail keeps the fault longest.
     pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
         let source = self.source_label();
-        // The file is what tells two duplicate rows apart, so it comes first and is cut last.
         let subtitle = if self.duplicate_identity {
             format!("{} · {}", self.entry.path, self.subtitle)
         } else {
@@ -1222,7 +1012,6 @@ impl Item {
         if let Some(fault) = fault {
             detail = format!("{detail} · {} {fault}", design::icons::WARN);
         }
-        // A world page says what it is in its first paragraph.
         match self.summary() {
             "" => detail,
             summary => format!("{detail} · {summary}"),
@@ -1240,7 +1029,6 @@ fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
-/// The file part of a World field's wiki link. Its label is never a fallback name.
 fn world_file(raw: &str) -> Option<String> {
     let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
     Some(
@@ -1252,8 +1040,6 @@ fn world_file(raw: &str) -> Option<String> {
     )
 }
 
-/// World fields look for campaign files and aliases before package files. A plain
-/// note or an ambiguous campaign link also hides a package file of that name.
 fn world_files(catalogue: &Catalogue) -> HashMap<String, Option<Uuid>> {
     let mut campaign = HashMap::new();
     let mut packages = HashMap::new();
@@ -1290,8 +1076,6 @@ fn world_files(catalogue: &Catalogue) -> HashMap<String, Option<Uuid>> {
     packages
 }
 
-/// World entries with a Stat block, including broken links and copies. The value
-/// supplies the label to show when the selected creature cannot join the fight.
 pub fn world_stat_blocks(
     catalogue: &Catalogue,
 ) -> impl Iterator<Item = (&IndexedEntry, &serde_yaml_ng::Value, Option<Uuid>)> {
@@ -1333,10 +1117,6 @@ pub fn world_stat_blocks(
         })
 }
 
-/// Each session note's name as the Sessions page shows it (`sessions::Note::label`, round 28
-/// FC8), by the lower-case link a note uses for it: its path from the campaign root without
-/// `.md`, and its bare file stem only when no other note of the campaign (`paths`) has that
-/// stem, so a link's words and the note it opens agree.
 fn session_names<'a>(
     campaign: Option<&Campaign>,
     folder: Option<&std::path::Path>,
@@ -1368,15 +1148,11 @@ fn session_names<'a>(
     names
 }
 
-/// What changed on disk since the index was read, as the code that wrote it knows it: what the
-/// next index must take in (`Lookup::files_written`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Changed {
     #[default]
     Nothing,
-    /// Each written file, by its owner and path within that owner.
     Notes(BTreeSet<crate::library::FileId>),
-    /// A folder or a change that can affect the whole catalogue.
     Everything,
 }
 
@@ -1398,9 +1174,6 @@ impl Changed {
     }
 }
 
-/// What changed from one index to the next, for a page that keeps what it made from the index:
-/// these World notes changed since the previous generation, or the list may have moved.
-/// A page whose index is not `since` takes everything (`ContentIndex::changed_since`).
 #[derive(Clone, Debug, Default, PartialEq)]
 enum IndexChange {
     #[default]
@@ -1411,24 +1184,16 @@ enum IndexChange {
     },
 }
 
-/// The words a search and the World list find an item by: its name and its text. A load
-/// (`index_words`) and a patch (`world_note_changed`) both read an item's words here; its facts
-/// come from `world::facets`, its mentions from `MentionMatcher::of_source` and its history
-/// from `find_history`, the same for both.
 fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(&item.lower);
     add(item.lower_body.as_str());
 }
 
-/// Directory paths are searchable only in World. Keep Lookup ranking unchanged.
 fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
     note_words(item, add);
     add(&item.entry.path.to_lowercase());
 }
 
-/// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
-/// body and each key and value of its properties, in lower case. Both the initial index
-/// (`link_words`) and a patch (`follow_files`) read them here.
 fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     fn values(value: &serde_yaml_ng::Value, add: &mut dyn FnMut(&str)) {
         use serde_yaml_ng::Value;
@@ -1457,22 +1222,14 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     }
 }
 
-/// What the index does with one changed campaign file (`ContentIndex::follow_step`).
 enum FollowStep {
-    /// The file's note, made again by the load's own functions (`entry_item`, `note_items`),
-    /// and the errors the file now gives: every table follows it (`follow_files`).
     Patch {
         at: usize,
         item: Box<Item>,
         errors: Vec<String>,
-        /// The file read and its stamp, taken with the read (`FilesSeen::read`).
         seen: (PathBuf, Option<world::Stamp>),
     },
-    /// A change the tables cannot follow note by note, and why: the index is loaded again.
-    /// The reason is read by the tests, which check each case goes the way it should.
     FullLoad(#[cfg_attr(not(test), allow(dead_code))] &'static str),
-    /// A note was already parsed before we found the need to reload (for
-    /// instance, its aliases changed). Carry its properties into the scan.
     ReloadNote {
         at: usize,
         item: Box<Item>,
@@ -1482,8 +1239,6 @@ enum FollowStep {
     },
 }
 
-/// Whether a value holds a mapping with a `link`: the load resolves such a link against every
-/// entry (`list_formats::resolve`), which one changed file cannot.
 fn has_link_mapping(value: &serde_yaml_ng::Value) -> bool {
     match value {
         serde_yaml_ng::Value::Mapping(mapping) => {
@@ -1495,9 +1250,6 @@ fn has_link_mapping(value: &serde_yaml_ng::Value) -> bool {
     }
 }
 
-/// What other notes read of a World note, besides its text: its identity, its names, where it
-/// is listed and what it links to by its fields. Equal for a change the tables follow note by
-/// note (`ContentIndex::follow_step`).
 #[allow(clippy::type_complexity)]
 fn identity(
     item: &Item,
@@ -1543,7 +1295,6 @@ fn identity(
             item.duplicate_identity,
             item.in_world(),
             item.searched(),
-            // A plain note's headings are items of their own.
             item.is_note().then(|| {
                 world::headings(&item.entry.body)
                     .into_iter()
@@ -1554,19 +1305,14 @@ fn identity(
     )
 }
 
-/// What a catalogue entry's item is made from besides the entry (`entry_item`).
 struct ItemSource<'a> {
-    /// The owner's name as a result shows it (`Campaign`, a package's name).
     owner: String,
     private: bool,
     builtin: bool,
-    /// Two files claim the entry's id (a sync conflict's copy).
     duplicate_identity: bool,
     session_names: &'a HashMap<String, String>,
 }
 
-/// Search visible World text fields and tags in addition to aliases and prose.
-/// Use the same values when explaining a search result.
 fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
     let fields = entry.fields.get("splat_world");
     let words = splat::content::formats::WORLD_FIELDS
@@ -1588,13 +1334,9 @@ fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
     words.chain(tags).chain(relationships)
 }
 
-/// The item of one catalogue entry: the one way the load makes it, and the way a changed
-/// World entry's item is made again (`ContentIndex::followed`). A World entry is finished by
-/// `finish_world_entry`.
 fn entry_item(entry: Entry, from: ItemSource) -> Item {
     item_made();
     const FROM_SHEET: &str = "From a character sheet";
-    // A spell copied from a character sheet is not the book's text. It sorts after.
     let from_sheet = entry.fields.contains_key("splat_character")
         || Uuid::parse_str(
             std::path::Path::new(&entry.path)
@@ -1658,9 +1400,6 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
     }
 }
 
-/// A campaign's World entry, finished with its file: the hash of the file's whole text as it
-/// was read (`text`; None when the reading changed under the load), and its body with each
-/// short link named as the reader shows it. An embed of a note stays as written.
 fn finish_world_entry(
     item: &mut Item,
     text: Option<&str>,
@@ -1680,7 +1419,6 @@ fn finish_world_entry(
         world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
 }
 
-/// The Lookup items for one plain note: the note, then one for each heading.
 fn note_items(
     note: world::PlainNote,
     owner: &str,
@@ -1696,8 +1434,6 @@ fn note_items(
     let (body, lines) = world::lines::indexed_note(&note, images, session_names);
     let headings = world::headings(&body);
     let mut entry = world::note_entry(&note.path, &note.name, body);
-    // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
-    // World entry's do, and its aliases and tags are words the search finds.
     let mut lower_body = String::new();
     if let Some(properties) = &note.properties {
         let fields = &properties.fields;
@@ -1723,7 +1459,6 @@ fn note_items(
     main.properties = note.properties;
     let mut items = Vec::new();
     for heading in headings {
-        // A note's own title is the note.
         if heading.eq_ignore_ascii_case(&note.name) {
             continue;
         }
@@ -1773,33 +1508,25 @@ impl Item {
         }
     }
 
-    /// Is this a note of the campaign's own, read from its folder, not a package's entry?
     pub fn is_campaign_note(&self) -> bool {
         self.private
     }
 }
 
-/// The Reader marks this destination with a warning. Editors can repair it.
 pub const MISSING_LINK: &str = "splat-missing:";
 
-/// How the Reader draws one `[[link]]` (`ContentIndex::wiki_link`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WikiLink {
-    /// Plain words in its place.
     Words(String),
-    /// A link: its destination, and the words it shows when it has none of its own.
     Link { destination: String, words: String },
 }
 
 impl WikiLink {
-    /// Read the same target before and after the campaign index arrives.
     pub fn target(raw: &str) -> String {
         raw.trim_end_matches('\\').trim().replace(['<', '>'], "")
     }
 }
 
-/// Add `position` to a list of positions that are added in order, once: compares with the last
-/// one only, so a name that many notes share costs one compare per note, never a walk.
 fn push_once(positions: &mut Vec<usize>, position: usize) {
     debug_assert!(positions.last().is_none_or(|&last| last <= position));
     if positions.last() != Some(&position) {
@@ -1807,22 +1534,14 @@ fn push_once(positions: &mut Vec<usize>, position: usize) {
     }
 }
 
-/// What a relative Markdown link (`[Gate](Gate.md)`) names, by the reader's rule
-/// (`ContentIndex::relative_link`). `section` is `#` and the heading, or empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelativeLink {
-    /// The note at this place in the index.
     Note(usize, String),
-    /// A path from the note's folder (`./`, `../`) where there is no note: `shown` is the path
-    /// as placed, or as written when it leaves the campaign's folder.
     Missing(String, String),
-    /// No note at that path: the path is read as a name, as a `[[link]]` is.
     Name(String, String),
 }
 
 impl RelativeLink {
-    /// The note and heading to follow, or the path to mark as missing. An
-    /// explicit sibling that does not exist must never become a name search.
     pub fn target(self, index: &ContentIndex) -> Result<String, String> {
         match self {
             Self::Note(at, section) => {
@@ -1837,10 +1556,6 @@ impl RelativeLink {
 }
 
 impl ContentIndex {
-    /// This index as the files are now, for an action that must decide on them: the files
-    /// check (each file whose stamp differs from the one this index read, `FilesSeen`), then
-    /// a follow of what it found (`followed`), or a new load. Its work grows with the campaign,
-    /// so it runs away from the frame.
     pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
         let now = walk_stamps(&self.modules, self.campaign.as_ref());
         match self.files_changed(&self.files_seen.changed(&now)) {
@@ -1852,8 +1567,6 @@ impl ContentIndex {
         }
     }
 
-    /// Reuse the stamps already read by a fresh file check. A campaign note
-    /// that changed during the read has no stable stamp and must refuse the action.
     pub(crate) fn campaign_stamps(
         &self,
         root: &std::path::Path,
@@ -1866,9 +1579,6 @@ impl ContentIndex {
             .collect()
     }
 
-    /// Whether a note file of the campaign or the packages moved since this index read it (a
-    /// new walk of the stamps): an action decided on this index waits for another look. Away
-    /// from the frame, as the files check.
     pub(crate) fn notes_moved(&self) -> bool {
         let now = walk_stamps(&self.modules, self.campaign.as_ref());
         self.files_seen
@@ -1877,9 +1587,6 @@ impl ContentIndex {
             .any(|file| splat::content::is_note_file(file))
     }
 
-    /// The campaign file at `path`, read now, when it still holds the bytes this index read:
-    /// its stamp is the one taken with the index's read, before and after this read. `Ok(None)`
-    /// when it changed since; `Err` with the reason when it cannot be read.
     pub(crate) fn read_as_seen(&self, path: &str) -> Result<Option<String>, String> {
         let campaign = self
             .campaign
@@ -1903,9 +1610,6 @@ impl ContentIndex {
         })
     }
 
-    /// The items whose campaign file may name `needle` (in lower case) in its words or its
-    /// properties: a superset of those that hold it, found in the link words (`link_words`),
-    /// sorted, each once.
     pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
         self.link_words()
             .holding_phrase(needle)
@@ -1920,21 +1624,12 @@ impl ContentIndex {
             .collect()
     }
 
-    /// What a relative Markdown link to a note names (`Gate.md`, `Places/Gate%20House.md#Door`,
-    /// `../Gate`), as Obsidian follows it: its `%` escapes read, its path taken from the folder
-    /// of the note it is in (`from`; the campaign's root without one). A path that starts with
-    /// `./` or `../` names only that place. Any other path that names no note there is then read
-    /// from the campaign's root, and then as a name. None for a link with a scheme (`https:`,
-    /// `splat-note:`), one to a place in the same note (`#Door`), and one to a file that is not
-    /// a note (`map.png`). The reader draws it (`relative_note`) and a file rename changes it
-    /// (`world::FileRename`) by this one rule.
     pub fn relative_link(
         &self,
         destination: &str,
         from: Option<&NoteFile>,
     ) -> Option<RelativeLink> {
         let link = splat::content::links::RelativePath::of(destination)?;
-        // The folder of the note the link is in, from the campaign's root.
         let folder = from
             .and_then(|file| file.path().rsplit_once('/'))
             .map_or("", |(folder, _)| folder);
@@ -1956,15 +1651,11 @@ impl ContentIndex {
         Self::load_after(modules, campaign, None)
     }
 
-    /// `load`, after the index `before` was loaded: World's picker lists follow its lists, so
-    /// only the rows whose words or file changed are indexed again (`WorldLists::follow`).
     fn load_after(
         modules: &[Module],
         campaign: Option<&Campaign>,
         before: Option<&Self>,
     ) -> Result<Self, String> {
-        // Each file's stamp before and after every read of this load: a file that moved
-        // between them has no stamp, so the next files check follows it again (`FilesSeen`).
         let stamps_before = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
         let document =
@@ -2018,8 +1709,6 @@ impl ContentIndex {
                         .map(|entry| entry.entry.path.as_str()),
                 ),
         );
-        // The ids two files claim and each claiming file's paths, by id, made in one pass: one
-        // look for each item.
         let mut claimed: HashMap<Uuid, Vec<DuplicateCopy>> = HashMap::new();
         if let Some(campaign) = campaign {
             for entry in catalogue.duplicate_world() {
@@ -2060,15 +1749,11 @@ impl ContentIndex {
                 )
             })
             .collect();
-        // Plain notes whose properties do not parse: each opens, and its reader names the fault.
         let mut property_faults = Vec::new();
         let mut images = world::Images::default();
         if let Some(campaign) = campaign
             && let Some(scan) = scan
         {
-            // Each World entry's whole file text, as the folder reading saw it (byte order mark
-            // and line ends included), kept as a hash. It is kept only when that reading's entry
-            // is the one on screen, so a file that changed between the two readings has none.
             let folder = splat::content::read_folder(&campaign.path)?;
             let read: HashMap<&str, &splat::content::Entry> = folder
                 .entries
@@ -2101,10 +1786,7 @@ impl ContentIndex {
             }
             images = scan.images;
         }
-        // World and equally ranked Lookup matches follow the Library's number order.
-        // Keep exact names together even when numbers have leading zeroes.
         items.sort_by_cached_key(Item::name_order);
-        // A name change reloads the index. Find shared names here, once per load.
         for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
             let shared = group
                 .iter()
@@ -2136,7 +1818,6 @@ impl ContentIndex {
             images: Arc::new(images),
             ..Default::default()
         };
-        // The catalogue includes reference pages that have no Lookup row.
         index.spelling = crate::spelling::Vocabulary::builtin(
             catalogue
                 .entries
@@ -2151,8 +1832,6 @@ impl ContentIndex {
         {
             index.spelling.change(&record.entry, true, true);
         }
-        // A patch keeps each item's identity and position (`follow_step`). Build the
-        // maps once per load and share them whole with every patch.
         let by_id = Arc::make_mut(&mut index.by_id);
         let by_lower = Arc::make_mut(&mut index.by_lower);
         let by_key = Arc::make_mut(&mut index.by_key);
@@ -2171,7 +1850,6 @@ impl ContentIndex {
                 by_key.insert(key.clone(), position);
             }
             if !matches!(item.source, Source::Heading(..)) {
-                // One item for each file: a file read twice is one file.
                 let add = |files: &mut Vec<usize>| {
                     if !files
                         .iter()
@@ -2193,7 +1871,6 @@ impl ContentIndex {
             }
             let heading = matches!(item.source, Source::Heading(..));
             if !heading {
-                // The names a link opens it by: the one rule (`links::names_of`).
                 for name in splat::content::links::names_of(&item.entry) {
                     push_once(link_names.entry(name).or_default(), position);
                 }
@@ -2268,8 +1945,6 @@ impl ContentIndex {
         Ok(index)
     }
 
-    /// Resolve every relationship in memory. This is also the bounded-cost
-    /// path for a new name that changes many existing pages at once.
     fn build_connections(&mut self) {
         let index = self;
         index.inside.clear();
@@ -2284,9 +1959,6 @@ impl ContentIndex {
         let matcher = MentionMatcher::new(index);
         index.mentions = index.mentions_with(&matcher).into_iter().collect();
         index.mention_matcher = Arc::new(matcher);
-        // Relations and history are read once, so a reader does no search on each frame.
-        // Each World note's place, read once: the places inside each note and the place
-        // loops are made from these.
         let parents: Vec<Option<usize>> = index.world.iter().map(|&at| index.parent(at)).collect();
         for (&at, place) in index.world.iter().zip(&parents) {
             if let Some(place) = *place {
@@ -2337,7 +2009,6 @@ impl ContentIndex {
         index.stories = stories;
     }
 
-    /// The search's index of the items' words and sections (`search`), made once with the items.
     fn index_words(&mut self) {
         let items = &self.items;
         self.short_names = short_names::ShortNames::default();
@@ -2355,14 +2026,9 @@ impl ContentIndex {
             if item.searched() {
                 note_words(item, add);
             } else if item.note_role() == Some(Role::Session) {
-                // A session note by its name, for the link picker (`search_best`); Lookup's
-                // search leaves it out (`searched`) and finds past play its own way.
-                // A session body edit keeps that name (`follow_step`).
                 add(&item.lower);
             }
         });
-        // Only a file rename needs this index. Build it on load in the app so even the
-        // first rename reads just the candidates. Test windows can wait until first use.
         self.link_words = std::sync::OnceLock::new();
         #[cfg(not(feature = "test-support"))]
         self.link_words();
@@ -2402,8 +2068,6 @@ impl ContentIndex {
         }
     }
 
-    /// The change of the note `id`'s file, which Splat just wrote: everything when the index has
-    /// no such note (a new one) or no campaign.
     pub fn changed_note(&self, id: Uuid) -> Changed {
         match (&self.campaign, self.position(id)) {
             (Some(campaign), Some(at)) if !self.items[at].is_heading() => {
@@ -2413,7 +2077,6 @@ impl ContentIndex {
         }
     }
 
-    /// The same file identity for a change found on disk as for an edit in Splat.
     fn files_changed(&self, files: &[PathBuf]) -> Changed {
         use crate::library::OwnerKey;
         let mut changed = Changed::Nothing;
@@ -2460,8 +2123,6 @@ impl ContentIndex {
         )
     }
 
-    /// Follow a batch against the last snapshot. If any file affects other entries' identities
-    /// or the campaign's choices, rebuild once from disk for the whole batch.
     fn follow_files(&self, files: &BTreeSet<crate::library::FileId>) -> Result<Self, String> {
         use crate::library::OwnerKey;
         let mut next = self.copy_for_change();
@@ -2510,9 +2171,6 @@ impl ContentIndex {
                     } else {
                         next.replace_mentions(at, *item);
                     }
-                    // Only the file read here gets a new stamp: another file that changed
-                    // keeps its old one, so the next files check still follows it.
-                    // External session folders have their own scan, outside `walk_stamps`.
                     if std::path::Path::new(path).is_relative() {
                         next.files_seen.read(file, stamp);
                     }
@@ -2521,8 +2179,6 @@ impl ContentIndex {
                     if let FollowStep::ReloadNote { at, item, .. } = reload
                         && item.properties.is_some()
                     {
-                        // A plain note keeps its path and id. Carry its parsed properties
-                        // into the scan without changing which links the old index resolves.
                         next.items[at] = Arc::from(item);
                     }
                     return Self::load_after(&self.modules, self.campaign.as_ref(), Some(&next));
@@ -2538,9 +2194,6 @@ impl ContentIndex {
         Ok(next)
     }
 
-    /// An image Splat saved or removed (`world::attach`), at `path` from the campaign's folder:
-    /// the image table takes the file as it is now, so an embed finds it at once and no other
-    /// file is read.
     fn follow_image(&mut self, path: &str) {
         let Some(campaign) = &self.campaign else {
             return;
@@ -2552,8 +2205,6 @@ impl ContentIndex {
         }
     }
 
-    /// Start a snapshot with shared items and persistent maps. Only the branches a patch
-    /// changes are copied. Name every field so a new table must say how it follows a change.
     fn copy_for_change(&self) -> Self {
         Self {
             campaign: self.campaign.clone(),
@@ -2576,14 +2227,10 @@ impl ContentIndex {
             link_names: self.link_names.clone(),
             by_lower: self.by_lower.clone(),
             generation: next_generation(),
-            // The batch records its changed World positions after applying every edit.
             change: IndexChange::Everything,
             world_checks: Arc::clone(&self.world_checks),
             stories: self.stories.clone(),
-            // Made from the notes' names, paths and types and the creatures' owners, which a
-            // patch keeps (`identity`).
             world_lists: Arc::clone(&self.world_lists),
-            // A changed creature or spell may affect any cached resolution.
             spell_cache: crate::library::spells::SpellCache::default(),
             images: self.images.clone(),
             world: self.world.clone(),
@@ -2600,7 +2247,6 @@ impl ContentIndex {
             place_loops: self.place_loops.clone(),
             files_seen: self.files_seen.clone(),
             errors: self.errors.clone(),
-            // A roll table may be in the changed note: read again on the next ask.
             loot: std::sync::OnceLock::new(),
             link_problems: self.link_problems.clone(),
             note_faults: self.note_faults.clone(),
@@ -2624,8 +2270,6 @@ impl ContentIndex {
         }
     }
 
-    /// Reuse session storage resolved by the load. A manifest or registration change
-    /// always goes through a new load, which resolves the setting again.
     fn follow_step(&self, owner: crate::library::OwnerKey, path: &str) -> FollowStep {
         use crate::library::OwnerKey;
         use FollowStep::FullLoad;
@@ -2649,8 +2293,6 @@ impl ContentIndex {
             .timeline_folder
             .clone()
             .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
-        // An external session is indexed by absolute path. Check each component relative
-        // to its registered folder, just as for notes inside the campaign.
         let session = old.note_role() == Some(Role::Session);
         let external = session && std::path::Path::new(path).is_absolute();
         let (folder, relative) = if external {
@@ -2668,7 +2310,6 @@ impl ContentIndex {
         let Ok(file) = crate::library::note_path(folder, relative) else {
             return FullLoad("the file is no longer inside its registered folder");
         };
-        // A nested package or two registrations can put one file under two owners.
         if self
             .campaign
             .iter()
@@ -2695,7 +2336,6 @@ impl ContentIndex {
         let Ok(text) = std::fs::read_to_string(&file) else {
             return FullLoad("the file cannot be read");
         };
-        // The stamp stands for these bytes only when the file did not move while it was read.
         let stamp = before.filter(|before| world::Stamp::of(&file) == Some(*before));
         let (splat_note, problems) = splat::content::file_reading(path, &text);
         if !problems.is_empty() {
@@ -2754,7 +2394,6 @@ impl ContentIndex {
                     .map(|words| format!("{}: {words}", note.path))
                     .into_iter()
                     .collect::<Vec<_>>();
-                // The note comes after its headings, which are items of their own.
                 let mut items = note_items(note, CAMPAIGN_OWNER, &self.images, &self.session_names);
                 let Some(main) = items.pop() else {
                     return FullLoad("the note made no item");
@@ -2763,10 +2402,6 @@ impl ContentIndex {
             }
             _ => return FullLoad("the file changed between a Splat note and a plain note"),
         };
-        // The catalogue resolves requirements and references across every file: which entries
-        // the campaign may use (`usable`), and the flags of a requirement that is missing. A
-        // patch keeps both, so it follows only a note that has no requirement and whose
-        // references stay as they were.
         let references = |entry: &Entry| match splat::content::required_references(entry) {
             splat::content::Requirements::Known(references) => Some(references),
             splat::content::Requirements::Unknown(_) => None,
@@ -2794,7 +2429,6 @@ impl ContentIndex {
                 );
             }
         }
-        // A date orders the rows of events: in a history, and in the menu of notes with faults.
         if world::when(&old.entry) != world::when(&item.entry) {
             return reload(
                 item,
@@ -2820,11 +2454,6 @@ impl ContentIndex {
         }
     }
 
-    /// The World note at `at` is now `item` (its identity as before: `follow_step`), and its file
-    /// gives `errors`: every table that reads the note follows it, reading this note alone. The
-    /// one owner of "this note changed" for the search's words, the World list's words, its facts
-    /// and their counts, its mentions and the histories they make, its link problems, its fault
-    /// and its errors.
     fn world_note_changed(&mut self, at: usize, item: Item, errors: Vec<String>) {
         #[allow(
             clippy::expect_used,
@@ -2838,12 +2467,10 @@ impl ContentIndex {
     }
 
     fn patch_words(&mut self, at: usize, doc: usize, item: &Item) {
-        // The words a search and the World list find it by.
         if self.items[at].searched() {
             self.words.replace(at, |add| note_words(item, add));
         }
         self.world_words.replace(doc, |add| world_words(item, add));
-        // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
         #[allow(
             clippy::cast_possible_truncation,
@@ -2869,8 +2496,6 @@ impl ContentIndex {
     }
 
     fn finish_world_change(&mut self, at: usize, item: Item, errors: Vec<String>) {
-        // An event's date stays (`follow_step`), so the histories it is in are those of each
-        // note it names or named.
         let event = world::when(&item.entry).is_some();
         let named = self.replace_mentions(at, item);
         let mut stories = std::mem::take(&mut self.stories);
@@ -2890,8 +2515,6 @@ impl ContentIndex {
                 self.history.insert(id, history);
             }
         }
-        // Only plain notes report property errors. A package can have the same relative
-        // path as a campaign file with a read error.
         if self.items[at].is_world_note() {
             let prefix = format!("{}: ", self.items[at].entry.path);
             self.errors.retain(|error| !error.starts_with(&prefix));
@@ -2901,7 +2524,6 @@ impl ContentIndex {
     }
 
     fn patch_fault(&mut self, at: usize) {
-        // Its link problems and its fault, where they were found already.
         if self.link_problems.get().is_some() {
             let problems = world::broken_links(&self.items[at], self);
             let words = (!problems.is_empty()).then(|| world::link_problem_words(&problems));
@@ -2918,8 +2540,6 @@ impl ContentIndex {
         }
     }
 
-    /// Replace a World or session note together with its outgoing mentions. Even a change
-    /// to one word can move the lines or change the excerpt shown on another note.
     fn replace_mentions(&mut self, at: usize, item: Item) -> Vec<Uuid> {
         let before = self.sources_named(at, &self.items[at]);
         self.items[at] = Arc::new(item);
@@ -2952,8 +2572,6 @@ impl ContentIndex {
             let place = list.partition_point(|mention| mention.source < at);
             list.splice(place..place, mentions);
         }
-        // A field can change who is connected, even when the body has no links.
-        // Recheck both endpoints, without inventing a mention in either note.
         if item.entry.kind == "world" {
             let mut links = std::mem::take(&mut self.relationships);
             let changed = links.replace(self, at, &item);
@@ -2971,14 +2589,11 @@ impl ContentIndex {
         named
     }
 
-    /// Whether an item has the name `query` (trimmed, in lower case; `exact_names`).
     pub(crate) fn names_exactly(&self, query: &str) -> bool {
         name_looked_up();
         self.exact_names.contains_key(query)
     }
 
-    /// The rule of an official condition (`Poisoned`, `Exhaustion (2)`), to open beside a run.
-    /// Words the DM typed for another effect have none.
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
         let name = condition.split(" (").next()?.trim().to_lowercase();
         if !splat_campaign::encounter_run::effect::CONDITIONS
@@ -2991,8 +2606,6 @@ impl ContentIndex {
         self.by_lower.get(&wanted)?.first().copied()
     }
 
-    /// The campaign's tables for the NPC generator, from its world notes and entries. Paths
-    /// decide which comes first, so the result does not depend on how the index was built.
     pub fn npc_tables(&self) -> crate::npc_generator::Tables {
         let mut notes: Vec<(&str, &str)> = self
             .items
@@ -3004,13 +2617,10 @@ impl ContentIndex {
         crate::npc_generator::Tables::read(notes)
     }
 
-    /// The campaign's roll table with this key, ready to roll, or why there can be none.
     pub fn roll_table(&self, key: &str) -> Result<crate::roll_table::TableRoll, String> {
         self.loot_sources().roll(key)
     }
 
-    /// A World note's link problems as its list row says them (`Place not found`), or `None`.
-    /// Found for every note once per index, so a result row costs a map lookup.
     pub(crate) fn link_problem_words(&self, at: usize) -> Option<&str> {
         self.link_problems
             .get_or_init(|| {
@@ -3026,7 +2636,6 @@ impl ContentIndex {
             .map(String::as_str)
     }
 
-    /// Every World note's fault, found once per index (`world::NoteFaults`).
     pub fn note_faults(&self) -> &world::NoteFaults {
         self.note_faults.get_or_init(|| {
             #[cfg(any(test, feature = "test-support"))]
@@ -3035,14 +2644,10 @@ impl ContentIndex {
         })
     }
 
-    /// A result row's detail: what the entry is, its link fault when it has one, then its
-    /// summary. World's list row and Lookup's result say the same fault (round 26 AE2).
     pub fn result_detail(&self, at: usize) -> String {
         self.items[at].result_detail_marked(self.link_problem_words(at))
     }
 
-    /// What a loot list can name: each roll table in the campaign's own notes by its key, the
-    /// first by path, and the items this campaign can use. Read once for this index.
     pub fn loot_sources(&self) -> Arc<splat_campaign::loot::Sources> {
         self.loot
             .get_or_init(|| {
@@ -3061,8 +2666,6 @@ impl ContentIndex {
                     .filter_map(|at| {
                         let item = &self.items[at];
                         let link = self.link_to(at);
-                        // A copy or a duplicate id can redirect a link. Only offer the row
-                        // when the saved link takes the DM back to this very entry.
                         let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
                         if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
                             return None;
@@ -3085,8 +2688,6 @@ impl ContentIndex {
             .clone()
     }
 
-    /// Resolve each link once per source, even across several name matchers.
-    /// A label, an alias or a relative path can hide the destination's name.
     fn line_destinations(&self, from: &Item) -> Vec<(usize, usize)> {
         if from.lines.is_empty() {
             return Vec::new();
@@ -3102,30 +2703,11 @@ impl ContentIndex {
             .collect()
     }
 
-    /// Every line that links to or names each note, by note (`lines_about`).
-    ///
-    /// The targets are the World entries (`world`) and the session notes, in that order. A
-    /// target's link keys are its path from the campaign root without `.md` and its file stem,
-    /// both in lower case (`Item::file_keys`). A World note of kind `world` also has names: its
-    /// name and each alias, in lower case (`str::to_lowercase`), found in whole words
-    /// (`matching::whole_words_at`). Every item with a lower-case body is a source.
-    ///
-    /// A source mentions a target, never itself, when a link in its body (`world::links_in`)
-    /// equals one of the target's keys, or its body names the target. Then each of its lines
-    /// that links to a key (`Line::links_to`) or names the target (`Line::names`) is a
-    /// mention, in line order. Also include each line with a wiki or Markdown link that
-    /// resolves to the target. With no such line (the name is in code), the page alone is one.
-    /// A target's mentions run by source; two targets with one id (a second copy of a note)
-    /// share one list, in target order.
-    ///
-    /// The cost follows the text, not the number of names: one matcher holds every name, and
-    /// each body, and each line of a body that mentions something, is read once.
     #[cfg(test)]
     fn find_mentions(&self) -> HashMap<Uuid, Vec<Mention>> {
         self.mentions_with(&MentionMatcher::new(self))
     }
 
-    /// `find_mentions` with the targets' names in `matcher`.
     fn mentions_with(&self, matcher: &MentionMatcher) -> HashMap<Uuid, Vec<Mention>> {
         let mut found: Vec<Vec<Mention>> = vec![Vec::new(); matcher.targets.len()];
         let mut walked = HashMap::new();
@@ -3150,12 +2732,10 @@ impl ContentIndex {
         self.world_target(entry, "in")
     }
 
-    /// Flat World links resolve by file, then key, UUID, and unique catalogue name.
     pub(crate) fn world_target(&self, entry: &Entry, key: &str) -> Option<usize> {
         self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
     }
 
-    /// A named relationship uses a wiki link, including a copied note's UUID link.
     pub(crate) fn named_relationship_target(&self, link: &str) -> Option<usize> {
         let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
         match self.resolve_link(target, None) {
@@ -3168,7 +2748,6 @@ impl ContentIndex {
         self.residents.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// What this entry is part of: each group's name as written, and the group when found.
     pub(crate) fn groups_of(&self, entry: &Entry) -> &[(String, Option<usize>)] {
         self.groups.get(&entry.id).map_or(&[], Vec::as_slice)
     }
@@ -3185,13 +2764,10 @@ impl ContentIndex {
             .collect()
     }
 
-    /// The world entries that are part of this one, by name.
     pub fn members(&self, id: Uuid) -> &[usize] {
         self.members.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// The dated entries that concern this one, oldest first: each event that links to it,
-    /// names it, is in it or is part of it. An event with a date Splat cannot read is last.
     pub fn history_of(&self, id: Uuid) -> &[usize] {
         self.history.get(&id).map_or(&[], Vec::as_slice)
     }
@@ -3214,7 +2790,6 @@ impl ContentIndex {
         events
     }
 
-    /// Oldest first, then by name. The position makes two equal events one after the other.
     pub(crate) fn event_order(&self, at: usize) -> (std::cmp::Reverse<Option<u64>>, &str, usize) {
         let entry = &self.items[at].entry;
         (
@@ -3224,7 +2799,6 @@ impl ContentIndex {
         )
     }
 
-    /// The folder that holds most of the campaign's entries of this type.
     pub(crate) fn type_folder(&self, kind: &world::WorldType) -> Option<String> {
         self.world_lists.type_folders.preferred(kind)
     }
@@ -3235,8 +2809,6 @@ impl ContentIndex {
             .or_else(|| value.get("link").and_then(serde_yaml_ng::Value::as_str));
         if let Some(raw) = raw {
             if let Some(name) = world_file(raw) {
-                // A campaign file first; else any file of that name or path, found among the
-                // items that a link opens by it (`link_names` holds each one's file keys).
                 let matches = self.files.get(&name).cloned().unwrap_or_else(|| {
                     self.link_names
                         .get(&name)
@@ -3262,8 +2834,6 @@ impl ContentIndex {
             if let Ok(id) = Uuid::parse_str(raw) {
                 return self.by_id.get(&id).copied();
             }
-            // A heading in a note has a name too, and it is not an entry. The items of that
-            // name in lower case hold every one of that name in any ASCII case.
             let mut matches = self
                 .by_lower
                 .get(&raw.to_lowercase())
@@ -3318,8 +2888,6 @@ impl ContentIndex {
         }
     }
 
-    /// The World notes whose name another World note in another file also has. It runs once
-    /// per index; the test count is kept here.
     fn find_shared_world_names(&self) -> imbl::HashMap<usize, (String, String)> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(campaign) = &self.campaign {
@@ -3346,8 +2914,6 @@ impl ContentIndex {
         &self,
         groups: impl Iterator<Item = Vec<usize>>,
     ) -> imbl::HashMap<usize, (String, String)> {
-        // Count folder suffixes once for each shared name. If two files
-        // share even their folder, only the full file path tells them apart.
         let suffixes = |at: usize| {
             let path = self.items[at].entry.path.as_str();
             path.rsplit_once('/').into_iter().flat_map(|(folder, _)| {
@@ -3372,8 +2938,6 @@ impl ContentIndex {
                     (suffix, at)
                 })
                 .collect::<Vec<_>>();
-            // Neighbours in path order have the longest common prefixes.
-            // Keep the part that differs even in a narrow Lookup tile.
             paths.sort_unstable();
             for (n, &(path, at)) in paths.iter().enumerate() {
                 let different = paths[n.saturating_sub(1)..(n + 2).min(paths.len())]
@@ -3399,11 +2963,6 @@ impl ContentIndex {
         labels
     }
 
-    /// A World note's name as a result or a chooser shows it: with its folder when another World
-    /// note has the same name (`Watch House (Locations)`), so the two can be told apart. The
-    /// shared names are found when the index loads.
-    /// The lists World's value pickers offer, each with its name index, made once for this
-    /// index (the first time a picker opens): never at a frame or a key.
     pub fn world_lists(&self) -> &WorldLists {
         &self.world_lists
     }
@@ -3423,25 +2982,20 @@ impl ContentIndex {
         }
     }
 
-    /// Whether another World note has this note's name (found when the index loads).
     pub fn shares_name(&self, at: usize) -> bool {
         self.shared_world_names.contains_key(&at)
     }
 
-    /// More than one file can be named by these lower-case words.
     pub fn shared_link_name(&self, words: &str) -> bool {
         self.link_names
             .get(words)
             .is_some_and(|files| files.len() > 1)
     }
 
-    /// Whether this world entry's `In` chain leads back to it.
     pub fn in_place_loop(&self, id: Uuid) -> bool {
         self.place_loop.contains_key(&id)
     }
 
-    /// The warning of the place loop this note is in, from this note round the loop:
-    /// `A is in B, and B is in A. Change one of them.` Made for the one note asked about.
     pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
         let &(number, start) = self.place_loop.get(&id)?;
         #[cfg(any(test, feature = "test-support"))]
@@ -3459,10 +3013,6 @@ impl ContentIndex {
         Some(format!("{}. Change one of them.", parts.join(", and ")))
     }
 
-    /// The place loops among the World notes, from each note's place (`parents`, in `world`'s
-    /// order), in one pass: each note is walked once, as on the path of a walk or done. A walk
-    /// that comes back to a note on its own path has found a loop; one that reaches a done note
-    /// or a note with no place ends.
     fn find_place_loops(&mut self, parents: &[Option<usize>]) {
         #[derive(Clone, Copy, PartialEq)]
         enum Seen {
@@ -3470,7 +3020,6 @@ impl ContentIndex {
             OnPath(usize),
             Done,
         }
-        // A place that is not a World note ends a walk. Each item's World place, made once.
         let mut docs = vec![None; self.items.len()];
         for (doc, &at) in self.world.iter().enumerate() {
             docs[at] = Some(doc);
@@ -3509,12 +3058,10 @@ impl ContentIndex {
         }
     }
 
-    /// The items of the files that have `key`, one for each file.
     pub fn files_with_key(&self, key: &str) -> &[usize] {
         self.key_files.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The items of the files that have `id`, one for each file.
     pub fn files_with_id(&self, id: Uuid) -> &[usize] {
         self.id_files.get(&id).map_or(&[], Vec::as_slice)
     }
@@ -3527,16 +3074,10 @@ impl ContentIndex {
         .copied()
     }
 
-    /// Where a link in a note leads.
     pub fn follow(&self, target: &str, from: &Item) -> Go {
         self.resolve_link(target, Some(&NoteFile::of(&from.entry)))
     }
 
-    /// Shared Obsidian link rule for every reader. Only World notes and entries
-    /// this campaign can use are name targets. Explicit reference keys still work.
-    /// The note is chosen by the one link rule (`links::leads_to`), which the use index also
-    /// follows: a campaign copy stands for the entry it was copied from. A link to its own note
-    /// (`[[#Ford]]`) goes to the file `from` it is written in, never to another file with its id.
     pub fn resolve_link(&self, target: &str, from: Option<&NoteFile>) -> Go {
         use splat::content::links::{Leads, LinkText, leads_to};
         let target = target.split('|').next().unwrap_or(target);
@@ -3562,9 +3103,7 @@ impl ContentIndex {
                     },
                 );
         }
-        // The whole words as a note's name first (`Room #3`), else the note and its heading.
         let (leads, link) = leads_to(self, target);
-        // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
         let heading = link
             .heading
             .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
@@ -3577,18 +3116,11 @@ impl ContentIndex {
         }
     }
 
-    /// The wiki link that a note can use for a search result. A bare name is best, as
-    /// Obsidian also reads it, when it names the file and nothing else. Otherwise the link
-    /// names the item exactly and shows its name: the DM's own by path, a book's by key.
-    /// A heading is named by its link words (`headings::link_heading_words`: `Room #3` is `Room 3`),
-    /// which the Reader reads back to it; one with no such words links to its note. Of two
-    /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
         self.link_to_section(at, heading.as_deref())
     }
 
-    /// A link to the note at `at`, optionally at one of its headings.
     pub fn link_to_section(&self, at: usize, heading: Option<&str>) -> String {
         let linked = heading
             .map(crate::note_draft::headings::link_heading_words)
@@ -3623,7 +3155,6 @@ impl ContentIndex {
         format!("[[{target}{section}|{shown}]]")
     }
 
-    /// The targets counted by the Library header and kept in its reverse index.
     pub(crate) fn body_links(body: &str) -> Vec<String> {
         if !body.contains("[[") {
             return Vec::new();
@@ -3643,7 +3174,6 @@ impl ContentIndex {
             .count()
     }
 
-    /// A link from this page names nothing the campaign can open.
     pub fn link_is_missing(&self, target: &str, from: &NoteFile) -> bool {
         let page = target
             .split(['|', '#'])
@@ -3652,7 +3182,6 @@ impl ContentIndex {
             .trim()
             .trim_start_matches("../")
             .trim_end_matches(".md");
-        // The index answers first, because the books are a long list to search.
         matches!(self.resolve_link(target, Some(from)), Go::Missing(_))
             && !splat::content::builtin::entries().iter().any(|entry| {
                 entry.path.trim_end_matches(".md")
@@ -3660,8 +3189,6 @@ impl ContentIndex {
             })
     }
 
-    /// A campaign can read unchosen references. Play actions require a selected entry
-    /// or one of the entries that its notes require.
     pub(crate) fn usable_in_play(&self, item: &Item) -> bool {
         item.private
             || self
@@ -3670,14 +3197,10 @@ impl ContentIndex {
                 .is_none_or(|usable| usable.contains(&item.entry.id))
     }
 
-    /// The campaign's world notes and entries, in name order.
     pub fn world_pages(&self) -> &imbl::Vector<usize> {
         &self.world
     }
 
-    /// The items a link can name with this lower-case key, in item order. Only World notes,
-    /// session notes and entries this campaign can use are name targets. A session is one
-    /// because a world entry's Log links to the session that changed it.
     fn named(&self, key: &str) -> Vec<usize> {
         self.link_names
             .get(key)
@@ -3695,20 +3218,14 @@ impl ContentIndex {
             .collect()
     }
 
-    /// A campaign file has this name, in any folder. Obsidian then may not know which a
-    /// bare link means.
     pub fn has_file_named(&self, stem: &str) -> bool {
         self.files.contains_key(&stem.to_lowercase())
     }
 
-    /// Session notes' names by lower-case file stem (see the field).
     pub(crate) fn session_names(&self) -> &HashMap<String, String> {
         &self.session_names
     }
 
-    /// The name the app shows for an item: a session note's is its session's name, as the
-    /// Sessions page shows it (`Session 1: The Crossing`), not its file's; any other item's is
-    /// its own.
     pub(crate) fn name_of<'a>(&'a self, item: &'a Item) -> &'a str {
         if item.note_role() == Some(Role::Session)
             && let Some(name) = {
@@ -3723,11 +3240,6 @@ impl ContentIndex {
         &item.entry.name
     }
 
-    /// Which load of the index this is. See `generation` on the struct.
-    /// The World notes that changed since the index of `generation`, when this index is that
-    /// one with those notes followed (`followed`) and nothing else changed: a page that made
-    /// its rows from that index makes only these rows again. `None` means anything may have
-    /// changed.
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
         match &self.change {
             IndexChange::Notes { since, at } if *since == generation => Some(at),
@@ -3735,13 +3247,10 @@ impl ContentIndex {
         }
     }
 
-    /// What the World notes still need, made with this index (`world::checks::run`).
     pub fn world_checks(&self) -> &Arc<world::checks::Checks> {
         &self.world_checks
     }
 
-    /// Compare the two link dictionaries on the loader thread. A link with several
-    /// matches is not broken. Only presence matters to the Library header.
     fn compare_link_targets(&self, next: &mut Self) {
         let mut changed = HashSet::new();
         for (before, after) in [(self, &*next), (&*next, self)] {
@@ -3782,14 +3291,10 @@ impl ContentIndex {
         self.generation
     }
 
-    /// The image an embed's target names, as the Reader finds it (`world::Images::find`).
     pub fn image(&self, target: &str) -> world::ImageFound<'_> {
         self.images.find(target)
     }
 
-    /// The portrait of a note with `text`: the file of its first embedded image
-    /// (`world::first_image`), found as Obsidian finds it (`world::Images`). An embed that
-    /// names no image, or one that two images answer to, gives none: the initials show.
     pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {
         match self.images.find(&world::first_image(text)?) {
             world::ImageFound::Found(path) => Some(path.to_path_buf()),
@@ -3799,12 +3304,6 @@ impl ContentIndex {
         }
     }
 
-    /// How the Reader draws one `[[link]]` of a note (`target` as the parse gives it, `embed`
-    /// for `![[…]]`): a link to its note, or to `splat-missing:` when it names nothing, with the
-    /// words a link with no words of its own shows (`world::link_words`); an embedded image as
-    /// a link to its file, found as the saved rewrite finds it (`world::Images`). The one place
-    /// a `[[link]]` meets the index: it decides words and a destination, never the blocks
-    /// around it.
     pub fn wiki_link(&self, target: &str, embed: bool, from: Option<&NoteFile>) -> WikiLink {
         let target = target.trim_end_matches('\\').trim();
         if embed && world::is_image(target) {
@@ -3823,8 +3322,6 @@ impl ContentIndex {
         } else {
             crate::markdown_view::NOTE_LINK
         };
-        // Encounter and group tables can hold only a creature ID. A written alias
-        // still wins over these default words in the reader.
         let words = if let Go::Item(at, None) = resolved
             && let Ok(id) = Uuid::parse_str(&target)
             && self.items[at].entry.id == id
@@ -3841,8 +3338,6 @@ impl ContentIndex {
         }
     }
 
-    /// A destination written in a note itself: a `splat-note:` one to nothing goes to
-    /// `splat-missing:` (the Reader marks it), any other as it is.
     pub fn reader_destination<'d>(
         &self,
         destination: &'d str,
@@ -3856,10 +3351,6 @@ impl ContentIndex {
         }
     }
 
-    /// `unused_creatures` for one view, `view`, kept in the state context for that view and
-    /// worked out again only when the query or the index (its load, `generation`) changes: a
-    /// repaint of an encounter search with no match as typed ranks nothing (review of PR 450,
-    /// P2). The view's own state, never a process-wide one: GUI tests run on parallel threads.
     pub fn unused_creatures_kept(
         &self,
         ctx: &StateContext,
@@ -3885,10 +3376,6 @@ impl ContentIndex {
         found
     }
 
-    /// Creatures of packages the campaign does not use whose names the lower-case `query` finds
-    /// as typed (no typo), for the encounter search's `Use it`: the best five in the one
-    /// creature order (M3, `Typed::creature`), then by origin, as every creature list ranks
-    /// them. Ranked before the five are taken, so the exact name is never left out.
     pub fn unused_creatures(&self, query: &str) -> Vec<(Uuid, Uuid, String, String)> {
         if query.trim().is_empty() {
             return Vec::new();
@@ -3901,13 +3388,11 @@ impl ContentIndex {
             if item.private || self.usable.as_ref()?.contains(&item.entry.id) {
                 return None;
             }
-            // As typed only: a typo is not offered, so none is worked out.
             let rank = typed.creature_as_typed(&item.lower, matching::words(&item.lower))?;
             Some((rank, item.origin()))
         })
         .map(|(.., at)| &self.items[at])
         .filter_map(|item| {
-            // Owner IDs come from the loaded package manifest, kept in the index.
             self.package_owners.get(&item.entry.id).map(|&owner| {
                 (
                     owner,
@@ -3923,7 +3408,6 @@ impl ContentIndex {
 
     pub fn campaign_dependencies(&self, entry: &Entry) -> Vec<usize> {
         let mut found = Vec::new();
-        // Related entries to show: a note whose requirements are unknown shows its links only.
         if let splat::content::Requirements::Known(references) =
             splat::content::required_references(entry)
         {
@@ -3969,7 +3453,6 @@ impl ContentIndex {
         std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
     }
 
-    /// Only a unique name or alias gets a link. File names alone do not count.
     pub fn place_named(&self, lower: &str) -> Option<&Entry> {
         name_looked_up();
         let mut found = self
@@ -3982,8 +3465,6 @@ impl ContentIndex {
         found.next().is_none().then_some(entry)
     }
 
-    /// The World word index includes aliases. Suggest the first matching name of
-    /// each location, in World order, even when several names match.
     pub fn place_suggestions<'a>(&'a self, lower: &'a str) -> impl Iterator<Item = &'a str> {
         let mut docs = self.world_words.holding_phrase(lower);
         if !self.appended.is_empty() {
@@ -3996,7 +3477,6 @@ impl ContentIndex {
             })
     }
 
-    /// World entries whose place is this one, read once with the index.
     pub fn inside(&self, entry: &Entry) -> Vec<usize> {
         if entry.kind != "world" {
             return Vec::new();
@@ -4004,23 +3484,18 @@ impl ContentIndex {
         self.inside.get(&entry.id).cloned().unwrap_or_default()
     }
 
-    /// The pages that link to this one or name it, each once.
     pub fn mentions_of(&self, id: Uuid) -> Vec<usize> {
         let mut pages: Vec<usize> = self.lines_about(id).iter().map(|m| m.source).collect();
         pages.dedup();
         pages
     }
 
-    /// True when a link that names `name` can mean only the note at `at`: no other note has
-    /// that name, file name, path or alias (`link_names`).
     pub fn names_only(&self, name: &str, at: usize) -> bool {
         self.link_names
             .get(&name.trim().to_lowercase())
             .is_none_or(|positions| positions.iter().all(|&position| position == at))
     }
 
-    /// What play changed in a session: each Log line of a world entry that links to the
-    /// session's note, with the entry it is on.
     pub fn world_changes(&self, session_note: &std::path::Path) -> Vec<(usize, &Line)> {
         let Some(campaign) = &self.campaign else {
             return Vec::new();
@@ -4035,15 +3510,10 @@ impl ContentIndex {
             .collect()
     }
 
-    /// Every line on another page that links to this one or names it, by page.
     pub fn lines_about(&self, id: Uuid) -> &[Mention] {
         self.mentions.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// Creatures by name, best first in the one creature order (M3, `Typed::creature`: the exact
-    /// name, then a prefix, then anywhere, then a typo), then by origin, as Lookup and the
-    /// encounter editor list them. It ranks only the items the search's words can match
-    /// (`matching::SearchIndex::candidates`), never every creature.
     pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -4064,8 +3534,6 @@ impl ContentIndex {
         .collect()
     }
 
-    /// For lists ordered by literal name rank, only a unique best title or alias
-    /// can choose a file on the writer's behalf. Prose hits remain selectable.
     pub fn unique_first(&self, ranked: &[usize], words: &str) -> bool {
         let rank = |at: &usize| self.items[*at].name_match(words).map(|(tier, _)| tier);
         !words.is_empty()
@@ -4077,16 +3545,10 @@ impl ContentIndex {
             })
     }
 
-    /// NPCs, locations as a tree, other types, then notes by folder: those whose name or words
-    /// hold the lower-case `search`. It reads only the world notes the search's words can match
-    /// (`world_words`, the World list's own index), and no other item.
     pub fn world_groups(&self, search: &str) -> WorldGroups {
         self.world_groups_filtered(search, &creature_filter::Filter::default())
     }
 
-    /// `world_groups` of the notes that `filter` keeps too. It reads only the notes of the
-    /// narrower of the search's words (`world_words`) and the filter's narrowest fact
-    /// (`world_facts`), and no other item.
     pub fn world_groups_filtered(
         &self,
         search: &str,
@@ -4096,7 +3558,6 @@ impl ContentIndex {
         if query.filtered() {
             return self.group_notes(self.filtered_notes(&query, filter));
         }
-        // The notes read, counted as the index gives them, before any other test.
         let read = |count: usize| {
             #[cfg(any(test, feature = "test-support"))]
             RANKED.with(|ranked| ranked.set(ranked.get() + count));
@@ -4114,15 +3575,11 @@ impl ContentIndex {
         self.world_groups_of(search, filter, docs.iter().map(|&doc| doc as usize))
     }
 
-    /// `world_groups_filtered` as it read every world note: the oracle the indexed one is held
-    /// to.
     #[cfg(test)]
     fn world_groups_every(&self, search: &str, filter: &creature_filter::Filter) -> WorldGroups {
         self.world_groups_of(search, filter, 0..self.world.len())
     }
 
-    /// One drawn row, kept with its search. The reader's words explain the match. The title,
-    /// hidden data and comments never stand in for those words.
     pub fn match_line(&self, position: usize, terms: &[String]) -> Option<String> {
         self.match_excerpt(position, terms).map(|(words, _)| words)
     }
@@ -4151,7 +3608,6 @@ impl ContentIndex {
         Item::entry_match_line(&item.entry, item.reading(), terms).map(|words| (words, None))
     }
 
-    /// Keep the exact source of the displayed excerpt, including repeated paragraphs.
     pub fn world_excerpt(
         &self,
         position: usize,
@@ -4169,8 +3625,6 @@ impl ContentIndex {
             let lower = words.to_lowercase();
             terms.iter().all(|term| lower.contains(term))
         };
-        // A title already explains this hit. A stray occurrence of one
-        // search term in the body must not move the reader down the note.
         if matches(&item.entry.name) {
             return None;
         }
@@ -4187,13 +3641,10 @@ impl ContentIndex {
         self.match_excerpt(position, terms)
     }
 
-    /// The World filter's choices: each fact's values among the World notes, with how many
-    /// have each, counted once for this index and shared with the open menu.
     pub fn world_choices(&self) -> Arc<creature_filter::Choices> {
         self.world_choices.clone()
     }
 
-    /// `world_groups_filtered` of the world notes `docs` (places in `world`), in order.
     fn world_groups_of(
         &self,
         search: &str,
@@ -4247,18 +3698,13 @@ impl ContentIndex {
         groups
     }
 
-    /// The World list's group of the note at `position`: its folder for a plain note, History
-    /// for a dated entry, else its type (NPCs first, then Locations, then the rest).
     pub fn world_group_key(&self, position: usize) -> (u8, String) {
         let entry = &self.items[position].entry;
         if entry.kind != "world" {
-            // A note in the campaign folder itself has the empty path: the root group
-            // (`design::FolderGroup::of_path` names it; no folder is called `Notes`).
             let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
             return (3, folder.to_owned());
         }
         let kind = world::world_type(entry);
-        // Whatever its type, a dated entry is history, and reads in date order.
         if world::when(entry).is_some() {
             (2, HISTORY.to_owned())
         } else if kind == world::WorldType::NPC {
@@ -4270,15 +3716,11 @@ impl ContentIndex {
         }
     }
 
-    /// The World list's facts of the note at `position`, or None for a note the list does not
-    /// show.
     pub fn world_facets_of(&self, position: usize) -> Option<&creature_filter::Facets> {
         let doc = self.world.binary_search(&position).ok()?;
         self.world_facets.get(doc)
     }
 
-    /// Walk iteratively so a long chain cannot exhaust the stack. A cyclic place is a
-    /// root in the outline only. Its stored parent and its repair stay visible.
     pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
         let present: HashSet<usize> = locations.iter().copied().collect();
         let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
@@ -4305,7 +3747,6 @@ impl ContentIndex {
         self.inside.contains_key(&id)
     }
 
-    /// Direct contents or the subtree. Visit each entry once even for a loop.
     pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
         let mut found = HashSet::new();
         let mut stack = vec![place];
@@ -4320,7 +3761,6 @@ impl ContentIndex {
         found
     }
 
-    /// The note a result opens, and the heading to show, for a heading's result.
     pub fn target_of(&self, position: usize) -> (usize, Option<String>) {
         if let Source::Heading(note, heading) = &self.items[position].source
             && let Some(note) = self.position(*note)
@@ -4330,7 +3770,6 @@ impl ContentIndex {
         (position, None)
     }
 
-    /// A package can have a file at the same relative path as a campaign copy.
     pub fn duplicate_copies(&self, item: &Item) -> Option<&[DuplicateCopy]> {
         self.duplicate_world
             .get(&item.entry.path)
@@ -4342,9 +3781,6 @@ impl ContentIndex {
         self.by_id.get(&id).copied()
     }
 
-    /// The item of id `id` read from the file `path` (a heading's path, `Note.md#Heading`, for a
-    /// heading): two files can hold one id (a sync conflict's copy), and each is its own item.
-    /// O(the files of that id).
     pub fn at_file(&self, id: Uuid, path: &str) -> Option<usize> {
         let exact = |at: &usize| self.items[*at].entry.path == path;
         self.id_files
@@ -4353,8 +3789,6 @@ impl ContentIndex {
             .or_else(|| self.position(id).filter(exact))
     }
 
-    /// The folder of the item at `at`: a note of the campaign's own (and its headings) is in the
-    /// campaign; a book's entry is in its package, or the bundled rules.
     pub fn folder_of(&self, at: usize) -> Folder {
         let item = &self.items[at];
         if item.private || item.is_note() {
@@ -4368,8 +3802,6 @@ impl ContentIndex {
         }
     }
 
-    /// The entry a Lookup result at `position` hands on: its file, and for a heading's result
-    /// its note's file and the heading.
     pub fn entry_file(&self, position: usize) -> Option<EntryFile> {
         self.items.get(position)?;
         let (at, heading) = self.target_of(position);
@@ -4382,12 +3814,6 @@ impl ContentIndex {
         })
     }
 
-    /// The item of `file`: the file in that folder, or a plain note's own heading item.
-    /// For typed notes the caller passes the checked heading to `link_to_section`.
-    /// The one way a handed-on entry becomes an item, for the Library's rows and Lookup's. O(the
-    /// files of its id), or one look by path for a campaign file. Why there is none, in the DM's
-    /// words: the id is another folder's file (two packages claim it, and Splat reads the other),
-    /// the file is gone from the index, or the heading is gone from the note.
     pub fn at_entry_file(&self, file: &EntryFile) -> Result<usize, String> {
         let fits = |at: &usize| {
             self.items[*at].entry.path == file.path && self.folder_of(*at) == file.folder
@@ -4398,7 +3824,6 @@ impl ContentIndex {
             .copied()
             .chain(self.position(file.id))
             .find(fits)
-            // A campaign file whose id two files claim has an id of its path here.
             .or_else(|| {
                 (file.folder == Folder::Campaign)
                     .then(|| self.at_path(&file.path))
@@ -4429,11 +3854,9 @@ impl ContentIndex {
         let Some(heading) = &file.heading else {
             return Ok(at);
         };
-        // A typed note owns its headings. A plain note's heading has its own item.
         if self.items[at].searchable_headings().contains(heading) {
             return Ok(at);
         }
-        // A heading's item is known by its path in its note (`Note.md#Heading`).
         let path = format!("{}#{heading}", file.path);
         self.position(crate::world::note_id(&path))
             .filter(|&found| {
@@ -4443,13 +3866,10 @@ impl ContentIndex {
             .ok_or_else(|| format!("The heading “{heading}” is gone from the note."))
     }
 
-    /// The entry a result at `position` reads: itself, or for a heading's result its note.
     pub fn entry_of(&self, position: usize) -> usize {
         self.target_of(position).0
     }
 
-    /// A file action needs an exact campaign path. Link resolution can
-    /// also return a sibling that differs in case or has one more extension.
     pub fn campaign_file(&self, campaign: Uuid, path: &str) -> Option<usize> {
         self.locations
             .get(&(
@@ -4459,15 +3879,8 @@ impl ContentIndex {
             .copied()
     }
 
-    /// The campaign's note at `path` (from the campaign's root, with or without `.md`): one look
-    /// in the index's map of file names, then the paths of what it names. The note whose path is
-    /// `path` as written (or with `.md` added) exactly; else, in another case and with at most
-    /// one `.md` taken off each, only when that names one note (`NPCs/Rook.md` and
-    /// `NPCs/rook.md` are two notes: a third spelling names neither; `Gate.md` and
-    /// `Gate.md.md` are two notes too).
     pub fn at_path(&self, path: &str) -> Option<usize> {
         let written = path.trim();
-        // The map's key for the file (`file_keys`).
         let key = {
             let bare = written.trim_end_matches(".md");
             bare.rsplit('/').next().unwrap_or(bare).to_lowercase()
@@ -4495,7 +3908,6 @@ impl ContentIndex {
         }
     }
 
-    /// Lookup ranks the filtered notes by name too. World retains the group order.
     fn filtered_hits(&self, query: &filters::Query) -> Vec<usize> {
         let mut notes = self.filtered_notes(query, &Default::default());
         if !self.appended.is_empty() {
@@ -4512,11 +3924,6 @@ impl ContentIndex {
         notes
     }
 
-    /// Best first: exact name, then a prefix, then a word, then anywhere in the name, then
-    /// each word of the search in any order. Then the section's name, then a note's words. A
-    /// typo comes last: in a name, and then, last of all, in a note's words. A creature's name
-    /// ranks in the one creature order (M3: a word and anywhere are one tier); results of one
-    /// rank, of any kind, sort by origin and then by name.
     pub fn search(&self, query: &str) -> Vec<usize> {
         let parsed = filters::Query::parse(query);
         if parsed.filtered() {
@@ -4528,8 +3935,6 @@ impl ContentIndex {
             .collect()
     }
 
-    /// `search`, with true for a result found only with a typo. It ranks only the items the
-    /// search's words can match (`matching::SearchIndex`) and those of a section it names.
     #[cfg(test)]
     fn search_typos(&self, query: &str) -> Vec<(usize, bool)> {
         self.search_ranks(query)
@@ -4554,8 +3959,6 @@ impl ContentIndex {
         candidates
     }
 
-    /// Pinning and linking pick entries by their names, sections and World
-    /// text. Only the link picker also lists sessions.
     pub fn pin_candidates(&self, query: &str) -> Vec<usize> {
         let typed = Typed::new(query);
         self.ranked(&typed, query, self.candidates(&typed), HashMap::new())
@@ -4564,7 +3967,6 @@ impl ContentIndex {
             .collect()
     }
 
-    /// Rank once and sort only the best results for the note editor's link picker.
     pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
         if !self.sections.contains_key(query)
             && let Some(hits) = self.short_names.best(query, best)
@@ -4586,7 +3988,6 @@ impl ContentIndex {
         (found.into_iter().map(|(_, _, at)| at).collect(), total)
     }
 
-    /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
     #[cfg(test)]
     fn search_typos_every(&self, query: &str, prose: &[(usize, String)]) -> Vec<(usize, bool)> {
         let typed = Typed::new(query);
@@ -4600,7 +4001,6 @@ impl ContentIndex {
             .collect()
     }
 
-    /// The items of `candidates` that `typed` finds, best first.
     fn ranked(
         &self,
         typed: &Typed,
@@ -4636,7 +4036,6 @@ impl ContentIndex {
             .then_with(|| self.compare_items(at, pos))
     }
 
-    /// The items of `candidates` that `typed` finds, among those `wanted` takes, unsorted.
     fn rank(
         &self,
         typed: &Typed,
@@ -4656,7 +4055,6 @@ impl ContentIndex {
                 let name = item.name_rank(typed);
                 let section = || item.section.label().to_lowercase() == query;
                 let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-                // A session is only a name candidate for the link picker.
                 let rank = if item.searched() || item.lower_body.contains(query) {
                     typed.with_text(name, &item.lower_body, 7)?
                 } else {
@@ -4694,7 +4092,6 @@ impl view::Links for ContentIndex {
             .map(|index| (*index, &self.items[*index].entry))
             .filter(|(_, entry)| entry.name.eq_ignore_ascii_case(name));
         let (index, entry) = named.next()?;
-        // As the Library's: two copies of one spell (one id) are not chosen between by name.
         if named.any(|(_, other)| other.id == entry.id) {
             return None;
         }
@@ -4710,15 +4107,10 @@ impl view::Links for ContentIndex {
         Some(&self.spell_cache)
     }
     fn revision(&self) -> design::memo::Revision {
-        // The index never changes; its cache is new with it.
         self.spell_cache.revision()
     }
 }
 
-/// The typed words (in lower case) that name an entry: the whole name, and the name without
-/// its kind tag (`Frightened [Condition]` for `frightened`), lowercased like search words.
-/// Such a typed word names that entry, so Lookup offers no `New NPC` or `New location` of it
-/// (FK9). The index keeps them for every item (`ContentIndex::names_exactly`).
 fn exact_names(name: &str) -> [String; 2] {
     let bare = KIND_TAGS
         .iter()
@@ -4727,8 +4119,6 @@ fn exact_names(name: &str) -> [String; 2] {
     [name.to_lowercase(), bare.to_lowercase()]
 }
 
-/// The kind tags that rule glossaries put after a name. Only these: `Mara [North]` is a name
-/// of the DM's, whose words in brackets are part of it.
 const KIND_TAGS: [&str; 5] = [
     " [Action]",
     " [Area of Effect]",
@@ -4737,19 +4127,14 @@ const KIND_TAGS: [&str; 5] = [
     " [Hazard]",
 ];
 
-/// A place on Back's trail: what the reader showed (`panel_view::Showing`), by a lasting identity.
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
-    /// Back from a rule's history returns to this tracker in the overlay.
     Tracker(Uuid, String),
     Entry(EntryFile),
-    /// A session or event keeps its identity across title changes.
     Written(WrittenIn),
-    /// The held NPC's card, while the NPC is held.
     Card,
 }
 
-/// Back restores the search that opened the reference. Recent only needs the reference.
 struct Visit {
     shown: Shown,
     selected: Option<Selection>,
@@ -4757,8 +4142,6 @@ struct Visit {
     target: Option<world::Passage>,
 }
 
-/// A row number belongs to one set of matches. Keep the address of the result
-/// instead so another reading of the files can put the keyboard on the same row.
 #[derive(Clone)]
 struct Selection {
     section: Option<usize>,
@@ -4774,74 +4157,50 @@ enum ResultAddress {
     Written(WrittenIn),
 }
 
-/// One of the entries this window opened last (`Lookup::recent`), by its place on Back's trail's
-/// identity: a press opens that entry wherever it now is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recent(Shown);
 
-/// A row of the recent entries (`Lookup::recent`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecentRow {
     pub recent: Recent,
     pub title: String,
-    /// The entry's type and source, or the note's session or date.
     pub detail: String,
-    /// Another row has this title: the row shows `detail` too.
     pub shared: bool,
 }
 
-/// The most recent entries an empty Lookup lists, and how far back on the trail it looks for
-/// them: a frame reads at most this many places, however long the trail grows.
 const RECENT_SHOWN: usize = 5;
 const RECENT_LOOKS: usize = 50;
 
-/// Where a step on the trail lands, found in the current index and notes.
 enum Landing {
     Entry(usize),
     Written(usize),
     Card,
 }
 
-/// Where Lookup is drawn ([`Lookup::place`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// Nowhere: the side panel is closed and no tile shows Lookup.
     Closed,
-    /// The side panel beside the page.
     Panel,
-    /// The DM screen's Lookup tile on the grid shown. The side panel does not open there.
     Tile,
-    /// The grid shown has the Lookup tile, in Arrange mode: the tile is a stand-in, so Lookup
-    /// is drawn nowhere, and Ctrl+K and Ctrl+T do nothing. The side panel does not open there.
     Arranged,
 }
 
-/// How Lookup's search field takes the keyboard at its next draw ([`Lookup::take_focus_search`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SearchFocus {
-    /// It does not take it.
     #[default]
     Keep,
-    /// With its words selected, so typing replaces them (Ctrl+K).
     Selected,
-    /// Enter accepted the first match while it was still loading.
     Reader,
 }
 
-/// What the page leaves Lookup this frame: the one answer of `pages::screen::lookup_host`,
-/// which the shell gives Lookup once a frame (`SplatRoot::place_lookup`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Host {
-    /// No Lookup tile on the page: the side panel, open or closed.
     #[default]
     Free,
-    /// The Lookup tile of the grid shown, in Play.
     Tile,
-    /// The Lookup tile of the grid shown, in Arrange.
     Arranged,
 }
 
-/// The front view owns both history keys, even when only Back is available.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HistoryOwner {
     Trackers,
@@ -4856,20 +4215,15 @@ enum WaitingFor {
     Link(card::PendingLink, LinkVisit),
 }
 
-/// Trackers shares Lookup's host. Its return destination belongs to the
-/// opening command, regardless of which control takes the keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum View {
     #[default]
     Lookup,
-    /// A compact Run temporarily needed the panel's room.
     Interrupted,
     TrackersOverLookup,
     TrackersFromClosed,
 }
 
-/// Back from a sibling Lookup tab belongs to the entry this press opened.
-/// When the press precedes the first read, the same visit gets its id later.
 #[derive(Clone, Default)]
 pub struct LinkVisit(Arc<std::sync::OnceLock<(Uuid, u64)>>);
 
@@ -4888,75 +4242,47 @@ impl LinkVisit {
 
 pub struct Lookup {
     draft_editor: splat_content::recovery::Editor,
-    /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
-    /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
-    /// panel as before. Read where Lookup is drawn from [`Lookup::place`], never from this.
     pub open: bool,
-    /// What the page leaves Lookup. The shell sets it once a frame (`SplatRoot::place_lookup`).
     host: Host,
     query: panel_view::search_words::SearchWords,
     search_context: Option<StateContext>,
     index: Option<Arc<ContentIndex>>,
-    /// The next index, being read: a load of every file or a follow of `index` (`poll`).
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
-    /// What the next index must take in beyond `index` and the one being read: the one owner of
-    /// the next index. A write while a read runs waits here, never in a read that may have
-    /// read the file before it; `poll` starts it from the index that read lands.
     next: Changed,
     error: Option<String>,
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
     current: Option<usize>,
-    /// What the DM wrote, from the folder read and the open draft. Each change is a new revision,
-    /// which a view of a found note keys what it makes from the words by.
     written: Arc<design::memo::Revised<WrittenNotes>>,
-    /// Only one background preparation at a time, including across revisions.
     preparing_written: Option<mpsc::Receiver<()>>,
-    /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
-    /// What was on screen, by identity. A new index or a reordered session list can change positions.
     trail: Trail<Visit>,
-    /// A deliberate heading jump keeps a distinct scroll position for Back and Forward.
     passage: u64,
     visits: world::passage::Visits,
     target: Option<world::Passage>,
-    /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
     waiting_for: Option<WaitingFor>,
     focus_search: SearchFocus,
     results_open: bool,
-    /// `Show all` lists every match in place. New words return to five.
     show_all: bool,
     selected: Option<Selection>,
     highlight: Option<usize>,
-    /// An entry the DM asked to see in the Library.
     pub open_in_library: Option<panel_view::OpenEntry>,
-    /// A note or an event the DM asked to see where it lives.
     pub open_written: Option<(WrittenIn, Option<panel_view::Excerpt>)>,
-    /// A draft there means this entry cannot open there yet. Reading here still works.
     pub library_draft: bool,
     campaign: Option<Campaign>,
     pub reader: Reader,
     create_error: Option<String>,
-    /// What the generator rolled, until the DM saves it or lets it go.
     held: HeldNpc,
-    /// Whether that NPC's card is the view. An entry that opens takes its place, under the
-    /// row `<name> ✎ Unsaved NPC · Show`.
     generated_shown: bool,
     pub open_world_repair: Option<String>,
-    /// A generated NPC that `Use your own names` hands to the World page.
     pub open_world_names: bool,
-    /// A check of campaign and package files, away from the frame.
     pub files_changed: bool,
     checking: Option<mpsc::Receiver<Changed>>,
-    /// The check of the files is started (at the first poll, and again each time the window gets
-    /// the focus back: `check_files`).
     files_checked: bool,
     view: View,
-    /// One focus request, consumed either in Trackers or in the rule's reader.
     tracker_focus: Option<(Uuid, String)>,
 }
 
-/// Positions in a result belong to these two revisions, from dispatch through preview.
 #[derive(Clone)]
 struct SearchSnapshot {
     index: Arc<ContentIndex>,
@@ -4969,7 +4295,6 @@ impl SearchSnapshot {
         let before = RANKED.get();
         let parsed = filters::Query::parse(&query);
         let (hits, new_name) = if parsed.filtered() {
-            // A filter asks for World notes. Its value is never a title to create.
             let notes = self.index.filtered_hits(&parsed);
             (
                 notes.into_iter().map(Hit::Entry).collect::<Vec<_>>().into(),
@@ -4988,8 +4313,6 @@ impl SearchSnapshot {
     }
 
     fn matches(self, query: String, hits: letters::Hits, new_name: bool, text: &str) -> Matches {
-        // Exact titles and aliases come first among World notes. Count files,
-        // not headings, and respect filters that leave only one candidate.
         let text = text.trim();
         let ambiguous = self.index.shared_link_name(text)
             && hits
@@ -5025,24 +4348,16 @@ struct Matches {
     #[cfg(test)]
     ranked: usize,
     source: SearchSnapshot,
-    /// Two World notes match the exact title or alias in this result.
     ambiguous: bool,
-    /// A number of its own (`next_made`): the result list's keys know new matches by it.
     made: u64,
-    /// The text, trimmed and in lower case.
     query: String,
-    /// Its words, marked in each row (`matching::search_terms`).
     terms: Vec<String>,
     hits: letters::Hits,
-    /// Each drawn row's match line, by its place in `hits`, read the first time the row is
-    /// drawn (`ContentIndex::match_line`): new words make new matches, so it is never stale.
     lines: std::cell::RefCell<HashMap<usize, Option<Excerpt>>>,
-    /// No entry and no note has the typed name: `New NPC “…”` and `New location “…”`.
     new_name: bool,
 }
 
 impl Matches {
-    /// Row text and its destination come from one read of the indexed note.
     fn excerpt(&self, row: usize) -> Option<Excerpt> {
         let hit = self.hits.get(row)?;
         let index = &self.source.index;
@@ -5065,41 +4380,31 @@ impl Matches {
     }
 }
 
-// How many times an index was asked whether it has a typed name (`ContentIndex::names_exactly`,
-// `WrittenSearches::has_title`), on this thread: a test counts the work of a frame where it is
-// done, not where it is asked for.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static NAMES_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// The place loop warnings made (`place_loop_words`), on this thread.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static LOOP_WORDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// The items looked at to find the note a place or a group names (`world_value_target`), on
-// this thread: a test counts that a name is found among its own items, not among all.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static TARGETS_VISITED_BY_NAME: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Count one item looked at for a named place or group (`TARGETS_VISITED_BY_NAME`).
 fn named_target_visited() {
     #[cfg(any(test, feature = "test-support"))]
     TARGETS_VISITED_BY_NAME.with(|visited| visited.set(visited.get() + 1));
 }
 
-/// Count one exact-name look-up (`NAMES_LOOKED_UP`).
 fn name_looked_up() {
     #[cfg(any(test, feature = "test-support"))]
     NAMES_LOOKED_UP.with(|looked| looked.set(looked.get() + 1));
 }
 
-/// The stamp of every file of the campaign and of the registered packages (even when there is
-/// no active campaign), now.
 fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathBuf, world::Stamp> {
     let mut stamps = HashMap::new();
     for root in campaign
@@ -5112,16 +4417,10 @@ fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathB
     stamps
 }
 
-/// The stamp of each file an index read, taken together with its read: the stamp stands for
-/// the bytes the index holds, or is `None` when the file moved while it was read. The files
-/// check (`changed`) follows each file whose stamp differs, so an outside change is never
-/// hidden by a stamp of other bytes. A patch replaces only the stamps of the files it read.
 #[derive(Clone, Debug, Default)]
 struct FilesSeen(imbl::HashMap<PathBuf, Option<world::Stamp>>);
 
 impl FilesSeen {
-    /// The stamps of a load: a file keeps its stamp only when it is the same `before` and
-    /// `after` every read of the load.
     fn around(
         before: HashMap<PathBuf, world::Stamp>,
         after: &HashMap<PathBuf, world::Stamp>,
@@ -5139,13 +4438,10 @@ impl FilesSeen {
         Self(seen)
     }
 
-    /// `file` was read again, with `stamp` (`None` when it moved during the read).
     fn read(&mut self, file: PathBuf, stamp: Option<world::Stamp>) {
         self.0.insert(file, stamp);
     }
 
-    /// The files whose stamp `now` differs from the one read: changed, added, removed, or read
-    /// while they moved. In path order.
     fn changed(&self, now: &HashMap<PathBuf, world::Stamp>) -> Vec<PathBuf> {
         let mut changed: Vec<PathBuf> = self
             .0
@@ -5163,7 +4459,6 @@ impl FilesSeen {
     }
 }
 
-/// For a test without a window (`world::Reader`'s default).
 #[cfg(any(test, feature = "test-support"))]
 impl Default for Lookup {
     fn default() -> Self {
@@ -5217,13 +4512,10 @@ impl Lookup {
         }
     }
 
-    /// Until the next index lands, Recent play still shows the last snapshot.
     pub fn updating_index(&self) -> bool {
         self.pending.is_some() || self.next != Changed::Nothing
     }
 
-    /// Routing can request another read after this frame's poll. A test must also wait
-    /// for that read and for the file check requested when the window gets focus.
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
         !self.files_checked || self.next != Changed::Nothing || self.read_in_flight()
@@ -5234,10 +4526,6 @@ impl Lookup {
         self.pending.is_some() || self.checking.is_some() || self.search_pending()
     }
 
-    /// Block until the index read and the files check in flight have their results (their
-    /// completion signals, never a clock), and hand them to the next `poll`, which takes them
-    /// as it takes any. A test's wait. `false` when neither was in flight. The files check
-    /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
         if let panel_view::search_words::SearchState::Pending { answer, .. } = &mut self.query.state
@@ -5257,13 +4545,11 @@ impl Lookup {
         self.index.clone()
     }
 
-    /// Creation needs the actual type key. Distinct types can share a display label.
     pub fn custom_types(&self) -> Option<(u64, &ChoiceList<world::WorldType>)> {
         let index = self.index.as_ref()?;
         Some((index.generation(), &index.world_lists.custom_types))
     }
 
-    /// A test's read of the index that stops before it gives an answer, as a failed read does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn stop_reading(&mut self) {
         let (_, stopped) = mpsc::channel();
@@ -5271,22 +4557,15 @@ impl Lookup {
         self.index = None;
     }
 
-    /// Load or reload in the background when the active campaign or packages change.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.search_context = Some(ctx.clone());
         self.prepare_written(ctx);
         let active = campaigns.active_campaign();
-        // At the first poll, show what was written while the app was closed; when the window
-        // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
         if !self.files_checked {
-            // There is nothing to compare on the first load. A new check
-            // always replaces any older one, even after the index went away.
             self.checking = self.index.clone().map(|index| {
                 let campaign = active.clone();
                 let modules = campaigns.modules().to_vec();
                 ctx.background(move || {
-                    // Against the index on screen when the check started: a later index followed
-                    // its own writes, so a file found here again is only read once more.
                     let now = walk_stamps(&modules, campaign.as_ref());
                     index.files_changed(&index.files_seen.changed(&now))
                 })
@@ -5309,7 +4588,6 @@ impl Lookup {
             campaigns.modules().iter().map(|m| m.id).collect::<Vec<_>>(),
         );
         if self.scope.as_ref() != Some(&scope) {
-            // Another campaign or other packages: a load reads all of them.
             self.scope = Some(scope);
             self.next = Changed::Nothing;
             self.start_load(ctx, campaigns.modules().to_vec(), active.clone());
@@ -5322,14 +4600,11 @@ impl Lookup {
                     match result {
                         Ok(index) => {
                             self.current = identity.and_then(|file| file.position_in(&index));
-                            // A link's choice names places in the old index.
                             self.reader.drop_choice();
                             self.index = Some(Arc::new(index));
                             self.check_passage();
                             self.restart_search();
                             self.error = None;
-                            // A read started before New or Save may finish just as the
-                            // new read is queued. Only the latter can open the new file.
                             if matches!(self.next, Changed::Nothing) {
                                 self.finish_waiting();
                             }
@@ -5344,8 +4619,6 @@ impl Lookup {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        // What was written since: a load of everything replaces a read in flight; files
-        // follow the index that is on screen once no read is in flight.
         match std::mem::take(&mut self.next) {
             Changed::Nothing => {}
             Changed::Everything => self.start_load(ctx, campaigns.modules().to_vec(), active),
@@ -5360,23 +4633,18 @@ impl Lookup {
         self.finish_search();
     }
 
-    /// Splat wrote these files: the next index takes them in (`poll`).
     pub fn files_written(&mut self, changed: Changed) {
         self.next.add(changed);
     }
 
-    /// The window got the focus back: the next poll checks the campaign and package files, and
-    /// every page reads them again when they changed (`files_changed`).
     pub fn check_files(&mut self) {
         self.files_checked = false;
     }
 
-    /// Content on disk changed, for example after a copy: every file is read again.
     pub fn refresh(&mut self) {
         self.next.add(Changed::Everything);
     }
 
-    /// The next index from `index` and the files at `paths` (`ContentIndex::followed`).
     fn start_follow(
         &mut self,
         ctx: &StateContext,
@@ -5387,7 +4655,6 @@ impl Lookup {
     }
 
     fn start_load(&mut self, ctx: &StateContext, modules: Vec<Module>, campaign: Option<Campaign>) {
-        // The lists of the index on screen, which the new one's World picker lists follow.
         let before = self
             .index
             .as_ref()
@@ -5400,7 +4667,6 @@ impl Lookup {
         }));
     }
 
-    /// The entry on screen.
     pub fn current_id(&self) -> Option<Uuid> {
         let index = self.index.as_ref()?;
         Some(index.items.get(self.current?)?.entry.id)
@@ -5438,8 +4704,6 @@ impl Lookup {
         }
     }
 
-    /// The found notes, read again: a note being read stays open by where it lives, never by
-    /// its place in the list.
     pub fn set_written(&mut self, written: Vec<Written>) {
         let reading = self
             .reading_written
@@ -5459,8 +4723,6 @@ impl Lookup {
         self.restart_search();
     }
 
-    /// Follow changed session drafts and event words in place. Search workers
-    /// keep the previous snapshot until their pending answer is replaced.
     pub fn replace_written(&mut self, changes: Vec<Written>) -> bool {
         let Some(changes) = changes
             .into_iter()
@@ -5497,8 +4759,6 @@ impl Lookup {
         true
     }
 
-    /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
-    /// (`card::Destination::bold_name`, which its card shows too).
     pub fn open_words(&mut self, words: &str) {
         let to = self.index.as_ref().map(|index| index.bold_name(words));
         match to {
@@ -5509,8 +4769,6 @@ impl Lookup {
         }
     }
 
-    /// Where Lookup is drawn now: the one answer that the shell's side panel, the DM screen's
-    /// tile and every key that opens Lookup take.
     pub fn place(&self) -> Place {
         match (self.host, self.open) {
             (Host::Tile, _) => Place::Tile,
@@ -5520,18 +4778,14 @@ impl Lookup {
         }
     }
 
-    /// Whether Lookup is drawn now, in its tile or as the side panel.
     pub fn drawn(&self) -> bool {
         matches!(self.place(), Place::Panel | Place::Tile)
     }
 
-    /// Moving between panel and tile keeps the same version of the notes.
     pub fn set_host(&mut self, host: Host) {
         self.host = host;
     }
 
-    /// Show Lookup: in its tile, which is always shown (also after Arrange), or by opening the
-    /// side panel.
     fn show(&mut self) {
         match self.host {
             Host::Free => self.open = true,
@@ -5539,7 +4793,6 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+K and the rail both select Lookup's search, including over Trackers.
     pub fn take_keyboard(&mut self) {
         let resume = self.view == View::Interrupted;
         self.leave_trackers();
@@ -5564,8 +4817,6 @@ impl Lookup {
         }
     }
 
-    /// Ctrl+T: show Trackers, and again go back to what Lookup showed. When Lookup was closed,
-    /// the second press closes it.
     pub fn toggle_trackers(&mut self) {
         match (self.place(), self.view) {
             (Place::Arranged, _) => return,
@@ -5585,7 +4836,6 @@ impl Lookup {
         self.transition(Transition::View);
     }
 
-    /// A view change cancels navigation. Only a campaign change retires campaign data.
     fn transition(&mut self, to: Transition) {
         self.tracker_focus = None;
         match to {
@@ -5593,8 +4843,6 @@ impl Lookup {
             Transition::Campaign(campaign) => {
                 self.held.campaign_changed(campaign);
                 if self.scope.is_some() {
-                    // The old index and search worker can still have hits while the next
-                    // campaign loads. Retire both along with the session and event snapshot.
                     self.index = None;
                     self.error = None;
                     self.waiting_for = None;
@@ -5611,14 +4859,11 @@ impl Lookup {
                     self.open_in_library = None;
                     self.open_world_repair = None;
                 }
-                // A copied note in the new campaign can have the same id. Its reader must
-                // start without the previous campaign's forms.
                 self.reader.keep_log_lines();
             }
         }
     }
 
-    /// The rail's `Due N`: Trackers in view, whatever Lookup showed.
     pub fn show_trackers(&mut self) {
         if !self.on_trackers() {
             self.toggle_trackers();
@@ -5629,7 +4874,6 @@ impl Lookup {
         self.drawn() && self.tracker_view()
     }
 
-    /// Arrange previews the selected view while neither live host is drawn.
     pub fn tracker_view(&self) -> bool {
         matches!(
             self.view,
@@ -5637,7 +4881,6 @@ impl Lookup {
         )
     }
 
-    /// The DM opened something in Lookup, so the panel shows it.
     fn leave_trackers(&mut self) {
         self.view = View::Lookup;
     }
@@ -5659,20 +4902,16 @@ impl Lookup {
         self.open = false;
     }
 
-    /// Trackers' title line offers Back: an entry or a found note waits under Trackers (for a
-    /// view drawn by another UI, the GPUI port).
     pub fn trackers_hold_something(&self) -> bool {
         self.holds_something()
     }
 
-    /// Back from Trackers to what Lookup held.
     pub fn back_from_trackers(&mut self) {
         self.leave_trackers();
         self.focus_search = SearchFocus::Selected;
         self.typed_shown = false;
     }
 
-    /// Recover the card without opening Lookup over the page the DM left.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(active) = self.campaign.as_ref() else {
             return;
@@ -5700,14 +4939,10 @@ impl Lookup {
         draft.changes(drafts, self.held.card().is_some(), || self.held.card());
     }
 
-    /// The name of the NPC this panel rolled and has not saved.
     pub fn generated_name(&self) -> Option<&str> {
         self.held.get().map(|npc| npc.name.as_str())
     }
 
-    /// The rail's `Unsaved NPC` for the NPC this panel holds: Lookup opens, leaves Trackers and a
-    /// written entry it was reading, and shows the NPC's card, as its own `Show` does. (Package C,
-    /// review of PR 323, a named lead exception in D's file; it replaces D's `open_held`.)
     pub fn show_generated(&mut self) {
         if !self.held.is_held() {
             return;
@@ -5720,18 +4955,15 @@ impl Lookup {
         self.reading_written = None;
     }
 
-    /// Transfer only when World has an empty slot.
     pub fn take_generated(&mut self) -> Option<crate::npc_generator::OpenCard<GeneratedCard>> {
         self.held.take_card()
     }
 
-    /// Recover the saved draft.
     pub fn keep_generated(&mut self, card: GeneratedCard) {
         self.held.hold(card);
         self.show_now(Landing::Card);
     }
 
-    /// Open one entry from a link somewhere else in the app.
     pub fn open_note_link(&mut self, target: &str, from: Option<&NoteFile>, ctx: &StateContext) {
         let to = card::Destination::from_note(self.index.as_deref(), target, from);
         self.open_destination(&to);
@@ -5766,8 +4998,6 @@ impl Lookup {
         if let Some(index) = &self.index {
             let to = link.resolve(index);
             if let card::Destination::Nothing { words } = &to {
-                // Show suggestions without opening a loose match or moving
-                // the keyboard away from the note.
                 self.show_query_without_opening(words);
                 self.results_open = true;
             } else if self.open_destination(&to)
@@ -5784,8 +5014,6 @@ impl Lookup {
         }
     }
 
-    /// Open where a link goes (`card::Destination`, the value its card shows): its object, the
-    /// choice between several, or a Timeline event. Whether it went anywhere.
     pub fn open_destination(&mut self, to: &card::Destination) -> bool {
         match to {
             card::Destination::Pending(link) => self.follow_pending(link, LinkVisit::default()),
@@ -5824,7 +5052,6 @@ impl Lookup {
         self.query.clear();
     }
 
-    /// Open with this search, for a link to something that does not exist yet.
     pub fn search_for(&mut self, words: &str) {
         self.show();
         self.leave_trackers();
@@ -5833,7 +5060,6 @@ impl Lookup {
         self.open_results();
     }
 
-    /// Follow a tracker to its rule, even if this rule is already under Trackers.
     pub fn open_tracker_history(&mut self, note: Uuid, key: String) {
         let Some(at) = self.index.as_ref().and_then(|index| index.position(note)) else {
             return;
@@ -5856,7 +5082,6 @@ impl Lookup {
         self.show();
         self.leave_trackers();
         self.results_open = false;
-        // The field must not name something other than the entry on screen.
         self.query.clear();
         match self.index.as_ref().and_then(|index| index.position(id)) {
             Some(position) => self.navigate(position),
@@ -5864,7 +5089,6 @@ impl Lookup {
         }
     }
 
-    /// Read an editor result directly, without repeating the editor's result list.
     pub fn open_creature_result(&mut self, id: Uuid) {
         self.open_id(id);
         if let Some(item) = self
@@ -5907,7 +5131,6 @@ impl Lookup {
         self.passage
     }
 
-    /// A block link can travel to World but cannot name a pinned section.
     fn section_heading(&self) -> Option<&str> {
         let item = self.index.as_ref()?.items.get(self.current?)?;
         let words = match self.target.as_ref()? {
@@ -5922,8 +5145,6 @@ impl Lookup {
         (!words.starts_with('^') && item.unique_heading(words)).then_some(words)
     }
 
-    /// Resolve a link's spelling once per jump or revision. A removed section
-    /// leaves the file readable but cannot be handed on.
     fn check_passage(&mut self) {
         use crate::note_draft::headings::LinkHeading;
         let Some(heading) = self
@@ -5959,14 +5180,12 @@ impl Lookup {
         });
     }
 
-    /// Unlike a file identity for history, a transfer carries the selected section.
     pub fn reading_file(&self) -> Option<EntryFile> {
         let mut file = self.current_file()?;
         file.heading = self.section_heading().map(str::to_owned);
         Some(file)
     }
 
-    /// Jumping to a section can move the whole note’s actions out of view.
     pub fn reading_section(&self) -> Option<EntryFile> {
         self.section_heading()?;
         let file = self.reading_file()?;
@@ -5974,7 +5193,6 @@ impl Lookup {
             .then_some(file)
     }
 
-    /// Keep the chosen passage after the one-shot request landed in Lookup.
     pub fn passage_for(&self, id: Uuid) -> Option<world::Passage> {
         self.target
             .clone()
@@ -5986,7 +5204,6 @@ impl Lookup {
             Nav::Item(position) => {
                 self.navigate(position);
                 self.results_open = false;
-                // The field must not name something other than the entry on screen.
                 self.query.clear();
             }
             Nav::Missing(words) => self.search_for(&words),
@@ -6019,11 +5236,8 @@ impl Lookup {
         }
     }
 
-    /// Entries follow their files, sessions and events their ids, and a card its held NPC.
-    /// A missing destination drops out of history.
     fn landing_of(&self, place: &Shown) -> Option<Landing> {
         match place {
-            // Trackers is an overlay, never an entry in the reader or in Recent.
             Shown::Tracker(..) => None,
             Shown::Entry(file) => file.position_in(self.index.as_ref()?).map(Landing::Entry),
             Shown::Written(place) => self.written.at.get(place).copied().map(Landing::Written),
@@ -6031,11 +5245,6 @@ impl Lookup {
         }
     }
 
-    /// The entries and found notes this window opened last, newest first, read from Back's
-    /// trail (the one record of what Lookup showed): each place once, none that is on screen or
-    /// gone, at most `RECENT_SHOWN`. Rows of one title (a copy in two packages) each say what
-    /// tells them apart: the entry's type and source, the note's session or date. An empty
-    /// search lists them.
     pub fn recent(&self) -> Vec<RecentRow> {
         let here = self.shown();
         let mut found: Vec<RecentRow> = Vec::new();
@@ -6078,15 +5287,11 @@ impl Lookup {
         found
     }
 
-    /// A press on a recent entry: it opens, and what was on screen goes on Back's trail. From an
-    /// empty reader, the entry Back would open is that step itself, so Back goes on to the one
-    /// before it.
     pub fn open_recent(&mut self, recent: &Recent) {
         if self.shown().is_none()
             && self.trail.peek(Step::Back).map(|visit| &visit.shown) == Some(&recent.0)
         {
             self.step(Step::Back);
-            // Unlike Back, a click in Recent leaves its search field empty.
             self.query.clear();
             self.selected = None;
             self.results_open = false;
@@ -6108,7 +5313,6 @@ impl Lookup {
         }
     }
 
-    /// Only the reader can hand Back to the tab from which its link was opened.
     pub fn can_return_to_tab(&self) -> bool {
         self.history_owner() == HistoryOwner::Reader
     }
@@ -6121,7 +5325,6 @@ impl Lookup {
         }
     }
 
-    /// With nothing that way, nothing changes, so a stray press keeps a written note open.
     fn step(&mut self, step: Step) {
         if !self.can_step(step) {
             return;
@@ -6132,8 +5335,6 @@ impl Lookup {
             HistoryOwner::Reader => {}
         }
         match self.trail.peek(step).map(|visit| &visit.shown) {
-            // The rule stays under Trackers, as on Ctrl+T. Consume just the
-            // overlay step, so Forward never lists the same rule twice.
             Some(Shown::Tracker(note, key)) => {
                 self.tracker_focus = Some((*note, key.clone()));
                 let _ = self.trail.go(step, None, |_| Some(()));
@@ -6144,7 +5345,6 @@ impl Lookup {
             None => return,
             _ => {}
         }
-        // What is on screen takes the step's place, so the other way returns to it.
         let here = self.visit();
         let mut trail = std::mem::take(&mut self.trail);
         let landed = trail.go(step, here, |visit| self.landing_of(&visit.shown));
@@ -6184,7 +5384,6 @@ impl Lookup {
         })
     }
 
-    /// What is on screen, by a lasting identity, for Back's trail.
     fn shown(&self) -> Option<Shown> {
         match self.showing() {
             Showing::Generated => Some(Shown::Card),
@@ -6197,7 +5396,6 @@ impl Lookup {
         }
     }
 
-    /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
         self.passage = 0;
         self.target = None;
@@ -6230,11 +5428,6 @@ impl Lookup {
         }
     }
 
-    /// The best match of the words being typed. The first one leaves what was on screen on
-    /// Back's trail; the next keys only change the match, so one search is one step.
-    /// The grouping starts only once a match has replaced what was on screen, so the trail
-    /// holds the place the search started from (a first match that is already on screen
-    /// records nothing and starts nothing).
     fn show_typed(&mut self, landing: Landing) {
         if self.typed_shown {
             self.land(landing);
@@ -6243,8 +5436,6 @@ impl Lookup {
         }
     }
 
-    /// Show `landing` and leave what was on screen on Back's trail, unless it is the same.
-    /// Whether it was not the same.
     fn show_now(&mut self, landing: Landing) -> bool {
         self.typed_shown = false;
         let here = self.shown();
@@ -6273,10 +5464,7 @@ impl Lookup {
         changed
     }
 
-    /// What the reader shows: the one answer for the body and for the title line's open
-    /// button, so the button never acts on an entry that is not on screen (FL4).
     pub fn showing(&self) -> Showing {
-        // A link's choice is the newest thing asked for: every landing ends it (`land`).
         if !self.reader.link_choices().is_empty() {
             Showing::Choice
         } else if self.held.is_held() && self.generated_shown {
@@ -6290,9 +5478,6 @@ impl Lookup {
         }
     }
 
-    /// The entry that the title line's open button opens: the entry on screen, when it has a
-    /// page to open on. Every World note opens on World, plain notes too (FD4). A found note or
-    /// a session note has no such page; it has its own card action.
     fn open_target<'a>(&self, index: &'a ContentIndex) -> Option<&'a Item> {
         let Showing::Entry(at) = self.showing() else {
             return None;
@@ -6304,7 +5489,6 @@ impl Lookup {
             .filter(|item| !item.is_note() || item.is_world_note())
     }
 
-    /// The open action's words for the entry on show: where a press takes it.
     pub fn open_action_label(&self) -> Option<&'static str> {
         if let Showing::Written(at) = self.showing() {
             return Some(match self.written.get(at)?.place {
@@ -6323,23 +5507,18 @@ impl Lookup {
         )
     }
 
-    /// Why the open action is locked, from the one fact that locks it: an unsaved Library draft.
-    /// The lock, its hover and accessible text, and the painted line take these words.
     pub fn open_reason(&self) -> Option<String> {
         (self.library_draft && self.open_action_label() == Some("Open in Library"))
             .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
-    /// An entry or a found note, which Trackers keeps while it is in view.
     fn holds_something(&self) -> bool {
         self.showing() != Showing::Nothing || !self.query.is_empty()
     }
 }
 
-/// A generated NPC with the table facts its card shows.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedCard {
-    /// The campaign whose tables rolled it, and where it will be saved.
     pub campaign: Uuid,
     #[serde(default)]
     pub place: Option<Arc<world::SuggestedPlace>>,
@@ -6348,11 +5527,6 @@ pub struct GeneratedCard {
     pub sources: Vec<String>,
 }
 
-/// The name a New action gives the words the DM typed. It keeps every letter as typed, with
-/// one space between words. Only when the DM typed no capital at all does the first letter
-/// become one: `toll at the old mill` gives `Toll at the old mill`, and `McTavish` and
-/// `d’Arcy` stay as they are. The action's label, the note's file name and its saved name
-/// all come from this one name.
 fn typed_name(typed: &str) -> String {
     let name = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.chars().any(char::is_uppercase) {
@@ -6364,10 +5538,7 @@ fn typed_name(typed: &str) -> String {
     })
 }
 
-/// The World page's words for using the campaign's own names. The marker itself is copied, not
-/// shown, because the DM types it in another program.
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
-/// The exact line that marks a table of names, for `Copy the marker`.
 pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
 pub const BUILT_IN_NAMES: &str = "Built-in names.";
@@ -6394,7 +5565,6 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 
 #[path = "lookup/card.rs"]
 pub mod card;
-/// What Lookup moves to (`Lookup::transition`): another view, or another campaign.
 enum Transition {
     View,
     Campaign(Option<Uuid>),
@@ -6406,16 +5576,11 @@ pub mod embed;
 mod held;
 pub use held::{HeldEnd, HeldNpc};
 
-/// What World's value pickers offer (`ContentIndex::world_lists`): the campaign's World notes
-/// in index order (Part of), the same with locations first (Place), and the creatures (Stat
-/// block). Each row's key is its note's id; two of one name show their file, or a creature's
-/// owner.
 #[derive(Clone, Default)]
 pub struct WorldLists {
     filter: filtered::Options,
     type_folders: world::TypeFolders,
     pub custom_types: ChoiceList<world::WorldType>,
-    /// Template file names, read with the index so previews never read the disk on a frame.
     pub(crate) templates: imbl::OrdMap<String, String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
@@ -6425,9 +5590,6 @@ pub struct WorldLists {
 }
 
 impl WorldLists {
-    /// The lists of `index`, made from `before` (the last load's): a list whose keys are the
-    /// same sets only its changed rows (`ChoiceList::follow`), and only a list whose notes came,
-    /// went or moved is made anew.
     fn follow(before: Option<&Self>, index: &ContentIndex) -> Self {
         let row = |at: usize| {
             let entry = &index.items[at].entry;

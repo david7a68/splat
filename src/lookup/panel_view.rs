@@ -12,20 +12,15 @@ use uuid::Uuid;
 pub(crate) mod search_words;
 use search_words::SearchState;
 
-/// One result row as the panel lists it.
 pub struct ResultRow {
     pub title: String,
     pub detail: String,
-    /// The words around the match in the text, for the row's quiet second line.
     pub line: Option<String>,
-    /// The search's words, marked in the title and the line.
     pub terms: Vec<String>,
     pub selected: bool,
-    /// Where the row goes (its card, `kit::link_card`): an entry's, not a found note's.
     pub to: Option<super::card::Destination>,
 }
 
-/// A row number has meaning only in the list the DM saw.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Results {
     pub made: u64,
@@ -33,7 +28,6 @@ pub struct Results {
 }
 
 impl Results {
-    /// Click or Enter moves focus only if the row still belongs to this list.
     pub fn open(self, lookup: &mut Lookup, row: usize) -> bool {
         if row >= self.count || !self.preview(lookup, row) {
             return false;
@@ -42,7 +36,6 @@ impl Results {
         true
     }
 
-    /// Arrow keys preview a result without closing the list.
     pub fn preview(self, lookup: &mut Lookup, row: usize) -> bool {
         if self != lookup.results() || !lookup.preview_row(row) {
             return false;
@@ -56,7 +49,6 @@ impl Results {
     }
 }
 
-/// The reader's Open button belongs to the campaign and file or note it showed.
 #[derive(PartialEq)]
 pub struct ReaderTarget(Option<Uuid>, ResultAddress);
 
@@ -66,7 +58,6 @@ pub struct Excerpt {
     pub at: usize,
 }
 
-/// Find in a read-only entry can span several rendered documents.
 pub struct ReaderMatch {
     pub words: String,
     pub options: crate::matching::FindOptions,
@@ -81,34 +72,24 @@ pub struct OpenEntry {
     pub find: Option<ReaderMatch>,
 }
 
-/// What the reader part of the panel shows now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Showing {
-    /// The held NPC's card.
     Generated,
-    /// A found note or event (its index in the found notes).
     Written(usize),
-    /// An entry of the index (its position).
     Entry(usize),
-    /// The choice of a link to several notes.
     Choice,
     Nothing,
 }
 
 impl Lookup {
-    /// The words in the search field.
     pub fn query(&self) -> &str {
         &self.query
     }
 
-    /// The search field asked for the keyboard (once).
     pub fn take_focus_search(&mut self) -> super::SearchFocus {
         std::mem::take(&mut self.focus_search)
     }
 
-    /// The words found nothing: the reader shows no entry or note that they did not find. What
-    /// was on screen stays on Back's trail, as a match would leave it; the held NPC's card is not
-    /// the search's, and stays.
     pub(super) fn show_nothing_typed(&mut self) {
         if !matches!(self.showing(), Showing::Entry(_) | Showing::Written(_)) {
             return;
@@ -125,12 +106,8 @@ impl Lookup {
         self.reader.clear();
     }
 
-    /// The field's Clear: the reader empties too. A held NPC is not the search's: it stays held,
-    /// and only Save, Discard or a new Generate ends it.
     pub fn clear_search(&mut self) {
         self.cancel_pending_navigation();
-        // The entry or found note it takes off the screen goes on Back's trail, as a search's
-        // match would leave it, so Back and the recent entries keep it.
         if matches!(self.showing(), Showing::Entry(_) | Showing::Written(_)) {
             let here = self.visit();
             self.trail.leave(here);
@@ -144,8 +121,6 @@ impl Lookup {
         self.typed_shown = false;
     }
 
-    /// The matches of the words now, and whether they are a new name (worked out once per
-    /// query, index and reading of the found notes), and the trimmed lowercase query.
     pub fn refresh_matches(&mut self) -> String {
         let query = self.query.trim().to_lowercase();
         if let Some(index) = self.index.clone()
@@ -172,8 +147,6 @@ impl Lookup {
         query
     }
 
-    /// Pending hits are positions in one reading of both the index and
-    /// the written notes. Preserve the user's choice when either changes.
     pub(super) fn restart_search(&mut self) {
         let pending = self.search_pending();
         self.query.state = SearchState::Idle;
@@ -214,35 +187,31 @@ impl Lookup {
             .selected
             .as_ref()
             .filter(|row| row.query == self.query.as_str());
-        self.highlight = selected.and_then(|row| {
-            // The current reader and the selected row must agree, including
-            // after the session list or catalogue has been rebuilt.
-            match &row.result {
-                ResultAddress::Written(place) => {
-                    let at = self.reading_written?;
-                    if self.written.get(at)?.place != *place {
-                        return None;
-                    }
-                    hits.position(&found.source.index, Hit::Written(at))
+        self.highlight = selected.and_then(|row| match &row.result {
+            ResultAddress::Written(place) => {
+                let at = self.reading_written?;
+                if self.written.get(at)?.place != *place {
+                    return None;
                 }
-                ResultAddress::Entry(file) => {
-                    let index = self.index.as_ref()?;
-                    let at = file.position_in(index)?;
-                    if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
-                        return None;
-                    }
-                    let hit = match row.section {
-                        Some(n)
-                            if index.items[at].searchable_headings().get(n)
-                                == file.heading.as_ref() =>
-                        {
-                            Hit::Heading(at, n)
-                        }
-                        Some(_) => return None,
-                        None => Hit::Entry(at),
-                    };
-                    hits.position(index, hit)
+                hits.position(&found.source.index, Hit::Written(at))
+            }
+            ResultAddress::Entry(file) => {
+                let index = self.index.as_ref()?;
+                let at = file.position_in(index)?;
+                if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
+                    return None;
                 }
+                let hit = match row.section {
+                    Some(n)
+                        if index.items[at].searchable_headings().get(n)
+                            == file.heading.as_ref() =>
+                    {
+                        Hit::Heading(at, n)
+                    }
+                    Some(_) => return None,
+                    None => Hit::Entry(at),
+                };
+                hits.position(index, hit)
             }
         });
         self.show_all = selected.is_some_and(|row| row.expanded)
@@ -253,7 +222,6 @@ impl Lookup {
         self.open_requested_match();
     }
 
-    /// Save the address only once, when the DM or a new search opens a row.
     pub(super) fn remember_result(&mut self, row: usize) {
         let Some(hit) = self.query.matches().and_then(|found| found.hits.get(row)) else {
             return;
@@ -280,22 +248,18 @@ impl Lookup {
         });
     }
 
-    /// How many matches the words found.
     pub fn match_count(&self) -> usize {
         self.query.matches().map_or(0, |found| found.hits.len())
     }
 
-    /// The text search has not yet returned, even if the previous result list was closed.
     pub fn search_pending(&self) -> bool {
         matches!(self.query.state, SearchState::Pending { .. })
     }
 
-    /// The result list shows, including a completed search with no matches.
     pub fn results_shown(&self) -> bool {
         self.results_open && !self.query.trim().is_empty() && !self.search_pending()
     }
 
-    /// Even a sole entry or event can supply a link. Session prose has no row action.
     pub fn offers_results(&self) -> bool {
         let only_open = self.match_count() == 1
             && matches!(self.query.matches().and_then(|found| found.hits.get(0)),
@@ -309,12 +273,10 @@ impl Lookup {
             && (self.current.is_some() || self.reading_written.is_some())
     }
 
-    /// Once for a search or an explicit open, including a delayed answer.
     pub fn take_result_request(&mut self) -> bool {
         self.results_shown() && std::mem::take(&mut self.query.requested)
     }
 
-    /// `Show N results`.
     pub fn open_results(&mut self) {
         self.results_open = true;
         self.query.requested = true;
@@ -323,8 +285,6 @@ impl Lookup {
         }
     }
 
-    /// Accept only the query that owns the pending navigation. Until it has a
-    /// match, Enter must leave the keyboard in the field.
     pub fn accept_search(&mut self) -> bool {
         if matches!(self.waiting_for, Some(super::WaitingFor::Search)) {
             self.waiting_for = Some(super::WaitingFor::AcceptSearch);
@@ -336,7 +296,6 @@ impl Lookup {
         !self.results_shown()
     }
 
-    /// A tile stays open on Escape. Cancel the request to take focus there too.
     pub fn cancel_accept(&mut self) -> bool {
         if matches!(self.waiting_for, Some(super::WaitingFor::AcceptSearch)) {
             self.waiting_for = Some(super::WaitingFor::Search);
@@ -345,7 +304,6 @@ impl Lookup {
         false
     }
 
-    /// Enter in the field: the reader keeps the view.
     pub fn close_results(&mut self) {
         if self.match_count() == 0
             || self.highlight.is_none() && self.query.matches().is_some_and(|found| found.ambiguous)
@@ -359,14 +317,12 @@ impl Lookup {
         }
     }
 
-    /// The rows the list shows now (five, or every match after `Show all`).
     pub fn result_rows(&self) -> Vec<ResultRow> {
         (0..self.result_count())
             .filter_map(|row| self.result_row(row))
             .collect()
     }
 
-    /// How many rows the list shows now: the list builds only those in view (`result_row`).
     pub fn result_count(&self) -> usize {
         if self.index.is_none() {
             return 0;
@@ -374,7 +330,6 @@ impl Lookup {
         rows_shown(self.match_count(), self.show_all)
     }
 
-    /// One row of the list, by its place in it.
     pub fn result_row(&self, row: usize) -> Option<ResultRow> {
         if row >= self.result_count() {
             return None;
@@ -395,8 +350,6 @@ impl Lookup {
                 ResultRow {
                     title: index.name_of(&index.items[position]).to_owned(),
                     detail: {
-                        // The line under the title holds the words that matched, so the first line
-                        // drops the page's summary rather than say its words twice.
                         let item = &index.items[position];
                         let mut detail = index.result_detail(position);
                         if found.ambiguous && item.in_world() && !item.duplicate_identity {
@@ -450,22 +403,18 @@ impl Lookup {
         })
     }
 
-    /// The most rows the list shows before it scrolls.
     pub fn rows_listed() -> usize {
         RESULTS_LISTED
     }
 
-    /// The DM asked to see the full list, even in a short tile.
     pub fn all_results(&self) -> bool {
         self.show_all
     }
 
-    /// `Show all N` is there: more matches than rows.
     pub fn more_results(&self) -> bool {
         rows_shown(self.match_count(), self.show_all) < self.match_count()
     }
 
-    /// `Show all N`.
     pub fn show_all_results(&mut self) {
         self.show_all = true;
         if let Some(row) = &mut self.selected {
@@ -473,12 +422,10 @@ impl Lookup {
         }
     }
 
-    /// The row an arrow key or a press chose.
     pub fn highlighted(&self) -> Option<usize> {
         self.highlight
     }
 
-    /// Keys and actions belong to the same list, including its expansion state.
     pub fn results(&self) -> Results {
         Results {
             made: self.query.matches().map_or(0, |found| found.made),
@@ -486,13 +433,11 @@ impl Lookup {
         }
     }
 
-    /// Row `row`'s match, as the list's keys know it.
     pub fn result_id(&self, row: usize) -> Option<String> {
         let hit = self.query.matches().and_then(|found| found.hits.get(row))?;
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
-    /// A Timeline result keeps its event id across changes of order.
     pub fn result_event(&self, row: usize) -> Option<&str> {
         let found = self.query.matches()?;
         let Hit::Written(at) = found.hits.get(row)? else {
@@ -504,8 +449,6 @@ impl Lookup {
         }
     }
 
-    /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
-    /// (`ContentIndex::entry_file`). `None` for a note the DM wrote.
     pub fn result_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
         let file = self.row_file(row)?;
         if let Some(heading) = file.heading.as_deref() {
@@ -531,28 +474,23 @@ impl Lookup {
         }
     }
 
-    /// Back or Forward.
     pub fn go(&mut self, step: Step) {
         self.step(step);
     }
 
-    /// The index is still being read: none is loaded, and no read of it failed.
     pub fn reading(&self) -> bool {
         self.index.is_none() && self.error.is_none()
     }
 
-    /// Why the last read of the index failed. Retry reads it again.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
-    /// `Retry` beside a failed read: read the index again.
     pub fn retry_load(&mut self) {
         self.error = None;
         self.refresh();
     }
 
-    /// The last create's or generate's error.
     pub fn create_error(&self) -> Option<&str> {
         if self.generated_on_screen() || !self.held.is_held() && self.query.create_error.is_none() {
             self.create_error.as_deref()
@@ -561,14 +499,12 @@ impl Lookup {
         }
     }
 
-    /// World notes that cannot be read, and the first one's path.
     pub fn broken(&self) -> Option<(usize, String)> {
         let index = self.index.as_ref()?;
         let broken = &index.broken_world;
         broken.first().map(|first| (broken.len(), first.0.clone()))
     }
 
-    /// `Show` beside the broken notes: World's repair opens.
     pub fn show_broken(&mut self) {
         if let Some((_, path)) = self.broken() {
             self.open_world_repair = Some(path);
@@ -584,7 +520,6 @@ impl Lookup {
         Some(ReaderTarget(self.campaign.as_ref().map(|c| c.id), result))
     }
 
-    /// A delayed press can follow a reordered note but never another card.
     pub fn press_open(&mut self, shown: &ReaderTarget, source: Option<usize>) {
         if self.reader_target().as_ref() != Some(shown) {
             return;
@@ -630,8 +565,6 @@ impl Lookup {
         })
     }
 
-    /// The typed name, when no entry or note has it: `New NPC “…”` and `New location “…”`.
-    /// The answer `refresh_matches` worked out for the words now; none before it did.
     pub fn new_name(&self) -> Option<String> {
         self.campaign.as_ref()?;
         let found = self.query.matches()?;
@@ -639,7 +572,6 @@ impl Lookup {
             .then(|| typed_name(&self.query))
     }
 
-    /// Emptying the field keeps the last result readable. It can go on Back's trail.
     pub fn offers_generate(&self) -> bool {
         self.campaign.is_some()
             && self.index.is_some()
@@ -657,7 +589,6 @@ impl Lookup {
         self.query.place = place;
     }
 
-    /// The search words and place belong to this creation only.
     pub fn create_named(
         &mut self,
         kind: &world::WorldType,
@@ -692,7 +623,6 @@ impl Lookup {
         self.reader.focus_new_text(id);
     }
 
-    /// Generate a new NPC only while the slot is still free.
     pub fn generate(&mut self) {
         if !self.offers_generate() {
             return;
@@ -718,7 +648,6 @@ impl Lookup {
         }
     }
 
-    /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
         self.held.rename(words);
         if self
@@ -734,7 +663,6 @@ impl Lookup {
         self.held.edit_attribute(at, words);
     }
 
-    /// A reroll cannot become a new card if a search finishes between draw and click.
     pub fn reroll_generated(&mut self, action: crate::npc_generator::Reroll) {
         if self.generated_on_screen()
             && let Some(index) = &self.index
@@ -746,28 +674,23 @@ impl Lookup {
         }
     }
 
-    /// `Undo reroll` on the card.
     pub fn undo_reroll_generated(&mut self) {
         self.held.undo_reroll();
         self.create_error = None;
     }
 
-    /// The card offers `Undo reroll`.
     pub fn can_undo_reroll(&self) -> bool {
         self.generated_on_screen() && self.held.can_undo_reroll()
     }
 
-    /// The held NPC.
     pub fn generated(&self) -> Option<&crate::npc_generator::Generated> {
         self.held.get()
     }
 
-    /// The held NPC's card is the view.
     pub fn generated_on_screen(&self) -> bool {
         self.showing() == Showing::Generated
     }
 
-    /// The tables the generator rolled from, and those it could not use.
     pub fn generator_facts(&self) -> (&[String], &[crate::npc_generator::TableProblem]) {
         match self.held.card() {
             Some(card) => (&card.sources, &card.problems),
@@ -786,7 +709,6 @@ impl Lookup {
         }
     }
 
-    /// `Save` on the card.
     pub fn save_generated(&mut self, creations: &mut world::creation::Creations) {
         let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
             return;
@@ -815,7 +737,6 @@ impl Lookup {
         }
     }
 
-    /// Undo may come from World, or after the DM has opened another note or card.
     pub fn creation_undone(&mut self, id: Uuid, card: Option<super::GeneratedCard>) {
         let open = self.current_id() == Some(id);
         if open {
@@ -828,18 +749,15 @@ impl Lookup {
         self.refresh();
     }
 
-    /// `Discard` on the card. Its Undo brings the NPC back (`undo_discard_generated`).
     pub fn discard_generated(&mut self) {
         self.held.end(super::HeldEnd::Discarded);
         self.create_error = None;
     }
 
-    /// The name of the NPC that Discard let go, while its `Undo discard` stands.
     pub fn discarded_name(&self) -> Option<&str> {
         self.held.discarded().map(|npc| npc.name.as_str())
     }
 
-    /// `Undo discard of <name>`: the NPC is held again, whole, and its card is the view.
     pub fn undo_discard_generated(&mut self) {
         if self.held.undo_discard() {
             self.show_now(Landing::Card);
@@ -847,39 +765,32 @@ impl Lookup {
         }
     }
 
-    /// `Use your own names`: the NPC moves to the World page.
     pub fn generated_to_world(&mut self) {
         self.open_world_names = self.held.is_held();
         self.create_error = None;
     }
 
-    /// The row `<name> ✎ Unsaved NPC · Show`: its card comes back.
     pub fn show_card(&mut self) {
         self.show_now(Landing::Card);
     }
 
-    /// A found note, by its index.
     pub fn written_at(&self, at: usize) -> Option<&super::Written> {
         self.written.get(at)
     }
 
-    /// The revision of the found notes: a new one for each reading of them.
     pub fn written_revision(&self) -> crate::design::memo::Revision {
         self.written.revision()
     }
 
-    /// The campaign Lookup reads.
     pub fn campaign(&self) -> Option<&crate::persistence::Campaign> {
         self.campaign.as_ref()
     }
 
-    /// A link in an entry: another entry opens, or a search for a missing one.
     pub fn follow_nav(&mut self, nav: world::Nav) {
         self.follow(nav);
     }
 }
 
-/// The search field's placeholder for the panel's width.
 pub fn search_hint(width: f32) -> &'static str {
     if width < crate::design::XXL * 10.0 {
         "Search…"

@@ -1,21 +1,12 @@
 //! What an embed of a note shows (`![[Note]]`, `![[Note#Heading]]`): the one rule every reader
 //! asks. The link resolver of the content index (`ContentIndex::resolve_link`) finds the note;
-//! this module says which words show, or the named state (`Fault`) that shows in their place.
-//! Sessions' Read and the reader of World and Lookup (`kit::markdown`) both draw by it.
 use super::ContentIndex;
 use crate::world::Go;
 use std::ops::Range;
 use uuid::Uuid;
 
-/// How many embeds deep a reader shows a note's words: a note's own embeds (one), their embeds
-/// (two), and theirs (three). An embed one level deeper is drawn as a link to its note.
 pub const DEPTH: usize = 3;
 
-/// The target (a note's name or path) and the heading, if any, of words that are only an embed
-/// of a note or of a note's heading: one link (`world::each_link`), an embed, whose bytes are
-/// the whole trimmed words. An embed of a file that is not a note (an image), or of a block
-/// (`#^id`), is not one; nor are words with more than the embed (an alias's paragraph that goes
-/// on after it, a second embed).
 pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
     let line = line.trim();
     let links = crate::world::each_link(line);
@@ -39,8 +30,6 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
     .then_some((name, heading))
 }
 
-/// The editable part of an embed: its path and optional heading. Keep the
-/// surrounding marks and any alias in the file when the DM replaces it.
 pub fn reference(source: &str, line: Range<usize>) -> Option<Range<usize>> {
     let rest = source
         .get(line.clone())?
@@ -57,10 +46,6 @@ pub fn reference(source: &str, line: Range<usize>) -> Option<Range<usize>> {
     (!path.is_empty()).then_some(start..start + path.len())
 }
 
-/// The words of a note's `body` that a reader shows (`note_editor::comments::without_comments`),
-/// all of them or the part under `heading`; none when there are none. The comments come out of
-/// the whole body first, so a heading inside a comment is no heading, and no comment shows
-/// through a cut. Every embed's words come from here: the index's and the disk's.
 pub fn part(body: &str, heading: Option<&str>) -> Option<String> {
     let body = crate::note_editor::comments::without_comments(body);
     match heading {
@@ -69,20 +54,13 @@ pub fn part(body: &str, heading: Option<&str>) -> Option<String> {
     }
 }
 
-/// Why an embed of a note shows nothing: each a named state, never a silent pick.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// No note has the name.
     Missing { name: String },
-    /// The note has no such heading.
     NoSection { name: String, heading: String },
-    /// Two or more notes have the name.
     Many { name: String, count: usize },
-    /// The note embeds itself.
     Itself { name: String },
-    /// The note is already shown around this embed: an embed of an embed came back to it.
     Again { name: String },
-    /// The note's file cannot be read now (gone or unreadable since the index read it).
     Unreadable { name: String },
 }
 
@@ -121,27 +99,17 @@ impl crate::design::outcome::Fault for Fault {
     }
 }
 
-/// What an embed shows in a reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
-    /// The note's words, or its heading's, as the index read them, under the note's name.
     Note {
-        /// The embedded note's file.
         file: super::NoteFile,
         label: String,
         words: String,
     },
-    /// Nothing, and why.
     Fault(Fault),
-    /// The embed stays a link: to a Library entry (it has its own reader), to an empty note, to
-    /// something that is not a note, or one level deeper than `DEPTH`.
     Link,
 }
 
-/// What the embed `name#heading` shows in the file `from` of the note `chain.last()`, where
-/// `chain` is the notes shown around it, the outermost first (one note: an embed of the note the
-/// reader shows). The words come from the index, never from the disk. O(the embedded note's
-/// words).
 pub fn shown(
     index: &ContentIndex,
     (name, heading): (&str, Option<&str>),
@@ -178,12 +146,10 @@ pub fn shown(
                         name: name.to_owned(),
                         heading: heading.to_owned(),
                     }),
-                    // An empty note: nothing to show, and nothing wrong.
                     (None, None) => Shown::Link,
                 }
             }
         }
-        // A note's embed of its own heading.
         Go::Own(_) => fault(Fault::Itself {
             name: name.to_owned(),
         }),

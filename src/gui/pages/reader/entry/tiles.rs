@@ -1,8 +1,5 @@
 //! An entry's actions as tiles: each tile its icon, name and key number,
 //! then its numbers and where it lands; its rules text on hover. A press asks for the roll (Shift
-//! for advantage, Ctrl for disadvantage), which the run or the preview stream takes
-//! (`rolls::take_ask`); a spell's open tile opens its entry. Under the tiles, in a run, the armed
-//! action's status and what can follow it; outside a run, the last preview's result.
 use crate::gui::kit::{
     self,
     action_tile::{self, Layout, Press},
@@ -17,8 +14,6 @@ use gpui::{
 };
 use splat::content::dice_text::RollLink;
 
-/// A row of tiles and what is under them, then `S`. `chips` are the rolled tiles' actions, which
-/// say whether one of them is armed or was previewed.
 pub fn tile_row(
     id: &ElementId,
     ctx: Option<&StateContext>,
@@ -80,8 +75,6 @@ pub(super) fn with_result(
         } else if entry.sheet_id().is_none() {
             let links: Vec<&RollLink> = chips.iter().map(|chip| &chip.link).collect();
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
-                // Each total in Strong with its dice (and a run change) in hover, its name the
-                // Log's words; the natural words in Body.
                 let mut line =
                     kit::wrapping_row()
                         .gap(S)
@@ -99,8 +92,6 @@ pub(super) fn with_result(
                     line = match (part.name, part.hover) {
                         (Some(name), Some(hover)) => line.child(kit::target(
                             kit::WithTooltip::with_tooltip(
-                                // The Log's words are the total's accessible name in the
-                                // app.
                                 div()
                                     .id(ElementId::Name(format!("roll-preview-part-{at}").into()))
                                     .role(gpui::Role::Label)

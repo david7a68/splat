@@ -1,24 +1,5 @@
 //! The one entry reader: the Library, Lookup, the run's side panel and
 //! campaign entries call [`EntryView`], so an entry looks the same everywhere.
-//!
-//! ```ignore
-//! use crate::gui::pages::reader::entry::{self, EntryView};
-//! EntryView::new(("library-entry", entry.id), &entry.name, Some(&entry), &entry.body, origin, links)
-//!     .on_open(cx.listener(|root, id: &Uuid, window, cx| …))   // a related, feature or spell link
-//!     .jump_in(&state.scroll)
-//! ```
-//!
-//! It draws, in the reader's measure: line warnings, a reading's summary, a creature's stat block
-//! (identity, vitals, the ability table whose numbers roll, detail rows, rules prose with its
-//! actions as tiles and its spells), or the common layout (an item's summary, a spell's facts,
-//! the source's facts and prose, each section under its heading), a class's traits and features,
-//! a reading's related entries, and then the closed end sections: Source text, Automatic and manual rules,
-//! File and source.
-//!
-//! A pressed dice number asks for its roll in the app's state context (`rolls::take_ask`, taken
-//! by the run or the preview stream); a pressed note link goes to Lookup through the frame logic,
-//! as the Markdown view's do. A followed related, feature or spell link calls `on_open` with its
-//! entry's id, read from `links` as the view is built; the host finds the entry by it at the press.
 #![allow(
     dead_code,
     reason = "the Library, Lookup and Run pages call the entry view when their ports merge; tests call it now"
@@ -47,38 +28,27 @@ use splat::content::{Entry, Reference};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A followed link's entry, by its id (`EntryView::on_open`).
 pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
 type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
 
-/// The entry a followed link names, as the view was built: its id and its file. A host opens
-/// the entry with that id only while it is still that file (a reload moves places, and two files
-/// can claim one id), and opens nothing when it is gone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryLink {
     pub id: uuid::Uuid,
     pub path: String,
-    /// The file's owner, when the links know it (`Links::owner`).
     pub owner: Option<String>,
 }
 
 impl EntryLink {
-    /// The entry's place in `index` now, when it is still the same file.
     pub fn place_in(&self, index: &crate::lookup::ContentIndex) -> Option<usize> {
         let at = index.position(self.id)?;
         (index.items[at].entry.path == self.path).then_some(at)
     }
 }
 
-/// A pressed note link in the entry's words, with where it goes, as the reader of those words
-/// found it (`kit::markdown::OnNote`).
 pub use crate::gui::kit::markdown::OnNote;
 
-/// A pressed bold name in the entry's words, with its words.
 pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-/// Where a note link or a bold name in the entry's words goes, as its host finds it
-/// (`EntryView::destinations`).
 pub type Written = Rc<
     dyn Fn(
         &crate::markdown_view::LinkTarget,
@@ -87,12 +57,10 @@ pub type Written = Rc<
     ) -> Option<crate::lookup::card::Destination>,
 >;
 
-/// Where an entry comes from, owned.
 #[derive(Clone, Debug, Default)]
 pub struct Source {
     pub path: String,
     pub owner: String,
-    /// The file's folder. A Run snapshot belongs to its participant instead.
     pub folder: Option<Folder>,
 }
 
@@ -101,7 +69,6 @@ impl Source {
         self.folder == Some(Folder::Builtin)
     }
 
-    /// Where an index's item comes from.
     pub fn of_item(index: &ContentIndex, at: usize) -> Self {
         let item = &index.items[at];
         Self {
@@ -112,12 +79,10 @@ impl Source {
     }
 }
 
-/// The links of a content index, for an [`EntryView`].
 pub fn index_links(index: Arc<crate::lookup::ContentIndex>) -> Rc<dyn Links> {
     Rc::new(IndexLinks(index))
 }
 
-/// A content index as the reader's links.
 struct IndexLinks(Arc<crate::lookup::ContentIndex>);
 
 impl Links for IndexLinks {
@@ -147,12 +112,9 @@ impl Links for IndexLinks {
     }
 }
 
-/// An entry as the reader shows it.
 #[derive(IntoElement)]
 pub struct EntryView {
     id: ElementId,
-    /// The revisions of what the entry's words come from (one source gives its revision twice),
-    /// and what makes them into the reader's text when they are new ([`EntryText`]).
     words: (Revision, Revision),
     make: Box<dyn FnOnce() -> EntryText>,
     links: Rc<dyn Links>,
@@ -168,10 +130,8 @@ pub struct EntryView {
     destinations: Option<Written>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
-    /// The pane's find: the entry's prose marks its matches (`find`).
     find: Option<kit::FindHandle>,
     layout: Layout,
-    /// The caller's element in place of the drawn sections (`text`).
     text: Option<AnyElement>,
 }
 
@@ -183,8 +143,6 @@ enum Layout {
     Library,
 }
 
-/// Keep the scroll bar at the last reading column. Editors, wide tables
-/// and comparisons can use the entire pane.
 #[derive(Clone, Copy)]
 pub(crate) enum LibraryWidth {
     Pair,
@@ -210,7 +168,6 @@ impl LibraryWidth {
     }
 }
 
-/// A pin owns its layout. The file kind determines which controls and links it has.
 pub(crate) fn pinned(
     tile: &str,
     index: Arc<ContentIndex>,
@@ -257,11 +214,6 @@ impl Layout {
 }
 
 impl EntryView {
-    /// The entry whose words are of the versions `words` (the revisions of what they come
-    /// from: an index's item, a draft's parse, a run's step; one source gives its revision
-    /// twice); `make` reads them into the reader's text ([`EntryText::new`]) only when the view
-    /// has no text for those versions yet, so it is made once per change, not per frame. And
-    /// what its links can open (`index_links`, or `Rc::new(NoLinks)`).
     pub fn new(
         id: impl Into<ElementId>,
         words: (Revision, Revision),
@@ -291,8 +243,6 @@ impl EntryView {
         }
     }
 
-    /// The entry at place `at` of `index` (Lookup's, a DM screen tile's), its text kept by the
-    /// item's revision.
     pub fn of_item(
         id: impl Into<ElementId>,
         index: Arc<crate::lookup::ContentIndex>,
@@ -317,8 +267,6 @@ impl EntryView {
         )
     }
 
-    /// Tests: the entry `name`, its parsed `entry` and its `body`, from `source`, as the words
-    /// of version `words` (made once outside the frame).
     #[cfg(test)]
     pub(crate) fn of_words(
         id: impl Into<ElementId>,
@@ -336,21 +284,16 @@ impl EntryView {
         )
     }
 
-    /// The Library can fit several reading columns beside its lists.
     pub fn library(mut self) -> Self {
         self.layout = Layout::Library;
         self
     }
 
-    /// The caller drew a value block above the entry, and that block drew no row: the prose
-    /// starts without the reader's own gap. Line warnings keep the gap after them.
     pub fn empty_value_block(mut self, empty: bool) -> Self {
         self.empty_value_block = empty;
         self
     }
 
-    /// Values from an open run: the vitals show them, and the printed values
-    /// under them where they differ. The saved entry stays unchanged.
     pub(crate) fn combat(mut self, card: combat::Card) -> Self {
         self.combat = Some(card);
         self
@@ -361,30 +304,21 @@ impl EntryView {
         self
     }
 
-    /// The caller's element in place of the entry's drawn sections (a world entry the DM can
-    /// edit: its text editor). The line warnings above it and the related entries and closed
-    /// end sections after it stay the view's.
     pub fn text(mut self, text: impl IntoElement) -> Self {
         self.text = Some(text.into_any_element());
         self
     }
 
-    /// Only the editor fills the pane. Warnings and references keep their reading width.
     pub fn editor(mut self, editor: impl IntoElement) -> Self {
         self.layout = Layout::Editor;
         self.text(editor)
     }
 
-    /// The caller's related entries, after the entry's own content.
     pub fn related(mut self, related: impl IntoElement) -> Self {
         self.related = Some(related.into_any_element());
         self
     }
 
-    /// Where the note links and bold names in the entry's words go, for a host that follows
-    /// them by its own rule (the Library's): their cards show that value. The default is the
-    /// link index's (`ContentIndex::note_link`, `bold_name`), where Lookup opens them. An entry
-    /// link's is its links' (`Links::destination`).
     pub fn destinations(
         mut self,
         resolve: impl Fn(
@@ -398,61 +332,31 @@ impl EntryView {
         self
     }
 
-    crate::gui::kit::event_handler!(
-        /// A followed related, feature or spell link, with the entry it names: its id, read from
-        /// the links this view was drawn with. The host finds the entry by that id in its own
-        /// entries at the press, as a reload between the draw and the press moves every place
-        /// (and a gone entry opens nothing).
-        on_open(&EntryLink)
-    );
+    crate::gui::kit::event_handler!(on_open(&EntryLink));
 
-    crate::gui::kit::event_handler!(
-        /// Open a flagged value at its source line when this host can edit the entry.
-        on_fix_line(&usize)
-    );
+    crate::gui::kit::event_handler!(on_fix_line(&usize));
 
-    crate::gui::kit::event_handler!(
-        /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
-        /// the reader's routing.
-        on_note(&crate::lookup::card::Destination)
-    );
+    crate::gui::kit::event_handler!(on_note(&crate::lookup::card::Destination));
 
-    crate::gui::kit::event_handler!(
-        /// A pressed note link in the entry's own words goes to `handler` with the link's words, for
-        /// a host that resolves them by its own rule from this entry (the Library's). The reader of
-        /// an embed in the words never takes it (`kit::markdown::Markdown::on_own_note`).
-        on_own_note(&str)
-    );
+    crate::gui::kit::event_handler!(on_own_note(&str));
 
-    crate::gui::kit::event_handler!(
-        /// A pressed bold name in the entry's words goes to `handler` with its words, not to
-        /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
-        on_named(&str)
-    );
+    crate::gui::kit::event_handler!(on_named(&str));
 
-    /// The scroll column the entry is in: a control that takes the keyboard by Tab comes into
-    /// its view.
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
         self
     }
 
-    /// The pane the entry is drawn in, by its side of the pane's typed jump to a heading
-    /// (`kit::markdown::PaneJump`): only that pane's jump lands on the entry's headings.
     pub fn lands(mut self, landing: &kit::markdown::Landing) -> Self {
         self.landing = Some(landing.clone());
         self
     }
 
-    /// The pane's find marks prose, stat rows, facts and action tiles, and brings the current match into view.
     pub fn find(mut self, find: &kit::FindHandle) -> Self {
         self.find = Some(find.clone());
         self
     }
 
-    /// The entry drawn now with links the caller borrows (the Library's own notes, which it does
-    /// not share), in place of the links given to `new`.
-    /// Return the width the Library should reserve for this layout.
     pub(crate) fn render_with(
         self,
         links: &dyn Links,
@@ -465,55 +369,39 @@ impl EntryView {
     }
 }
 
-/// The app's state context, where rolls and note links are left for the frame logic.
 fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<kit::markdown::Host>()
         .map(|host| host.0.clone())
 }
 
-/// The column an entry's parts go into, in order, and what drawing them needs.
 pub(super) struct Out<'w> {
     combat: Option<combat::Card>,
     pub id: ElementId,
-    /// The entry's words, as the reader reads them (made once per version).
     pub text: &'w EntryText,
     pub window: &'w Window,
-    /// The links this view is built with: a followed link's place in them gives its entry's id
-    /// as the view is built (`Out::entry_id`).
     pub links: &'w dyn Links,
     pub ctx: Option<StateContext>,
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
     pub on_own_note: Option<OnNamed>,
     pub on_named: Option<OnNamed>,
-    /// Where the words' note links and bold names go (`EntryView::destinations`).
     pub destinations: Option<Written>,
     pub jump: Option<ScrollHandle>,
-    /// The pane's side of its typed jump to a heading (`EntryView::lands`).
     pub landing: Option<kit::markdown::Landing>,
-    /// The pane's find (`EntryView::find`).
     pub find: Option<kit::FindHandle>,
-    /// Tables may pass the measure: every other part keeps it itself.
     layout: Layout,
     items: Vec<AnyElement>,
     count: usize,
-    /// The app, for the focus handles of the view's controls (`Out::keyboard`).
     pub app: &'w App,
-    /// The view's controls' focus handles, and which of them showed the ring last frame.
     keys: Rc<std::cell::RefCell<Keys>>,
 }
 
-/// An entry view's controls' focus handles (tiles, ability numbers), by name, kept between
-/// frames; and which showed the focus ring in the last frame.
 #[derive(Default)]
 struct Keys {
     handles: std::collections::HashMap<String, gpui::FocusHandle>,
     shown: std::collections::HashMap<String, bool>,
 }
 
-/// A control's keyboard: its focus handle (a tab stop), whether it shows the ring (the keyboard
-/// is on it), and, in the frame it takes the keyboard, the reveal that brings it into the
-/// reader's view.
 pub struct Keyboard {
     find: Option<kit::FindHandle>,
     pub focus: gpui::FocusHandle,
@@ -522,8 +410,6 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// Put it on `element`: a Tab stop with the ring (`kit::focus`), carrying the reader's own
-    /// reveal, and in tests named `Focus: <name>` while it shows the ring.
     pub fn on<E>(self, element: E, name: &str) -> E
     where
         E: InteractiveElement + ParentElement + gpui::Styled,
@@ -542,15 +428,10 @@ impl Keyboard {
         }
     }
 
-    /// A quiet kit button with this keyboard, the one way an entry part makes a button (the
-    /// design lint's `reader-button`): the button keeps the focus handle, and the reveal and
-    /// the test name lie over it, so Tab to it scrolls it into view.
     pub fn quiet(self, id: impl Into<gpui::ElementId>, name: &str) -> kit::Button {
         self.quiet_named(id, name, name)
     }
 
-    /// A short label such as Cast may repeat. The keyboard and the accessible
-    /// name both identify the particular spell or counter.
     pub fn quiet_named(
         self,
         id: impl Into<gpui::ElementId>,
@@ -589,7 +470,6 @@ impl Keyboard {
 }
 
 impl Out<'_> {
-    /// The keyboard of the control `name` (see [`Keyboard`]).
     pub fn keyboard(&self, name: &str) -> Keyboard {
         let focus = self.control_focus(name);
         let mut keys = self.keys.borrow_mut();
@@ -607,7 +487,6 @@ impl Out<'_> {
         }
     }
 
-    /// A disclosure can hand focus to its first control before the panel is drawn.
     fn control_focus(&self, name: &str) -> gpui::FocusHandle {
         self.keys
             .borrow_mut()
@@ -617,7 +496,6 @@ impl Out<'_> {
             .clone()
     }
 
-    /// One scroll area and Tab order, including when a splitter forces a wrap.
     fn columns(&mut self, start: usize, splits: &[usize]) {
         let end = self.items.len();
         let mut parts = self.items.split_off(start).into_iter();
@@ -636,13 +514,11 @@ impl Out<'_> {
         self.items.push(row.into_any_element());
     }
 
-    /// Mark a stat or fact row, without moving its text or changing the control's target.
     fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
         let id = self.next_id("fact");
         kit::find::row_mark(self.find.as_ref(), &id, words)
     }
 
-    /// A part at the reader's measure.
     pub fn push(&mut self, element: impl IntoElement) {
         let element = if self.layout != Layout::Reader {
             div()
@@ -656,7 +532,6 @@ impl Out<'_> {
         self.items.push(element);
     }
 
-    /// The rule and closed reference sections belong to the whole entry.
     fn push_reference(&mut self, element: impl IntoElement) {
         if self.layout == Layout::Library {
             self.items.push(element.into_any_element());
@@ -665,20 +540,16 @@ impl Out<'_> {
         }
     }
 
-    /// Markdown or an editor that keeps its own measure.
     pub fn push_prose(&mut self, element: AnyElement) {
         self.items.push(element);
     }
 
-    /// Imported rules text with its run-in titles (made by [`prose_text`]), as a part.
     pub fn prose(&mut self, text: &SharedString) {
         let id = self.next_id("prose");
         let markdown = self.markdown(id, text);
         self.push_prose(markdown);
     }
 
-    /// Plain sections that follow one another, each under its heading, as one document
-    /// (`kit::markdown::push_section`): one placement and one Tab order for all of them.
     pub fn sections(&mut self, text: &SharedString) {
         let at_top = self.items.is_empty();
         let id = self.next_id("sections");
@@ -696,13 +567,11 @@ impl Out<'_> {
         self.push_prose(markdown);
     }
 
-    /// A new child id for the next part named `name`.
     pub fn next_id(&mut self, name: &str) -> ElementId {
         self.count += 1;
         parts::child(&self.id, format!("{name}-{}", self.count))
     }
 
-    /// A section heading (`XL` above it unless it is first), where a typed jump lands.
     pub fn heading(&mut self, title: impl Into<SharedString>) {
         self.section_heading(title, self.items.is_empty());
     }
@@ -720,12 +589,10 @@ impl Out<'_> {
         self.push(self.layout.heading(title, first));
     }
 
-    /// The id of the entry shown.
     fn document_id(&self) -> Option<uuid::Uuid> {
         self.text.document.as_ref().map(crate::lookup::NoteFile::id)
     }
 
-    /// The Reader's Markdown of this entry, of words made once with the entry's text.
     pub fn markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
         self.document_of(kit::Markdown::new(id, text.clone()))
     }
@@ -740,7 +607,6 @@ impl Out<'_> {
             )
     }
 
-    /// A Markdown document of this entry, in its reader.
     fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
         let mut markdown = self.entry_markdown(markdown);
         if let Some(handle) = &self.jump {
@@ -755,7 +621,6 @@ impl Out<'_> {
         self.layout.prose(self.notes_to_caller(markdown))
     }
 
-    /// The Reader's Markdown as compact field rows.
     pub fn compact_markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
         let markdown = self
             .entry_markdown(kit::Markdown::new(id, text.clone()).fields())
@@ -763,7 +628,6 @@ impl Out<'_> {
         self.notes_to_caller(markdown).into_any_element()
     }
 
-    /// The caller's note links, when it takes them.
     fn notes_to_caller(&self, markdown: kit::Markdown) -> kit::Markdown {
         let markdown = match self.destinations.clone() {
             Some(written) => {
@@ -787,7 +651,6 @@ impl Out<'_> {
         }
     }
 
-    /// The id of the entry at `place` in the links.
     pub fn entry_id(&self, place: usize) -> Option<EntryLink> {
         self.links.entry(place).map(|entry| EntryLink {
             id: entry.id,
@@ -796,12 +659,9 @@ impl Out<'_> {
         })
     }
 
-    /// A link that opens the entry at `target` in the links (by its id, at the press). Its card
-    /// shows where its host finds it goes (`destinations`).
     pub fn link(&self, name: String, words: String, target: usize) -> kit::Link {
         let on_open = self.on_open.clone();
         let id = self.entry_id(target);
-        // Its keyboard is the view's: on Tab it comes into the reader's view.
         let keys = self.keyboard(&format!("link-{name}"));
         let ring = keys
             .ring
@@ -823,8 +683,6 @@ impl Out<'_> {
     }
 }
 
-/// A stat block's spells: each spell its lists name is a tile under the list's label, and a line
-/// after the lists has the spells the entry gives or its words name that no list showed.
 pub(super) struct SpellLinks<'a> {
     entry: &'a Entry,
     resolved: Arc<Resolved>,
@@ -841,7 +699,6 @@ impl RenderOnce for EntryView {
     }
 }
 
-/// Rules text with its run-in titles, as `Out::prose` draws it: made once with the entry's text.
 pub(super) fn prose_text(text: &str) -> SharedString {
     crate::library::presentation::printed_prose(text).into()
 }
@@ -854,7 +711,6 @@ impl EntryView {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::Div, LibraryWidth) {
-        // The entry's words as the reader reads them, made once per version of them.
         let make = self.make;
         let layout = if three { "text-three" } else { "text" };
         let (text, width) = window
@@ -877,9 +733,6 @@ impl EntryView {
                 })
                 .clone()
             });
-        // A styled stat block's Spellcasting through the links, resolved once per version of
-        // the entry's words and of the links, kept with the text: a quiet frame resolves and
-        // compares nothing.
         let spells = match (&text.content, text.entry.as_ref()) {
             (text::Content::Styled(_), Some(entry)) => {
                 let key = (self.words.0, self.words.1, links.revision());
@@ -922,14 +775,11 @@ impl EntryView {
             items: Vec::new(),
             count: 0,
         };
-        // The gap before the prose separates it from what is above. Line warnings need it; an
-        // empty value block does not.
         let lead_gap = (!self.empty_value_block && self.layout != Layout::Tile)
             || entry.is_some_and(|entry| !entry.flags.is_empty());
         if let Some(entry) = entry
             && !entry.flags.is_empty()
         {
-            // One `L` after the kind line, also before a warning.
             out.push(kit::gap(L));
             for (at, flag) in entry.flags.iter().enumerate() {
                 let mut warning = kit::Message::new(kit::Tone::Warning, flag.message.clone());
@@ -949,7 +799,6 @@ impl EntryView {
         }
         match self.text {
             Some(caller) => {
-                // The caller's text takes the place of the sections, after the same gap.
                 if lead_gap {
                     out.push(kit::gap(L));
                 }
@@ -972,7 +821,6 @@ impl EntryView {
             out.push_reference(parts::rule());
             reference(&mut out, &text);
         }
-        // Rules text keeps its measure in a wide side panel too.
         let body = kit::v_flex()
             .w_full()
             .when(self.layout == Layout::Reader, |column| {
@@ -989,8 +837,6 @@ impl EntryView {
     }
 }
 
-/// What the entry says. `lead_gap` is false when nothing above needs a gap before the first
-/// prose.
 fn content(
     out: &mut Out<'_>,
     text: &EntryText,
@@ -1031,11 +877,8 @@ fn content(
             stat_block::show(out, sections, values, &mut spells);
         }
         (text::Content::Common { parts, .. }, _, _) => {
-            // A creature the DM wrote has no source text to style. Its numbers still lead; the
-            // reader adds no lead gap after the stat head.
             details::draw(out, parts, text.summary.is_some(), lead_gap && !has_stats);
         }
-        // `build` resolves the spells of every styled entry.
         (text::Content::Styled(_), _, _) => {}
     }
     if out.layout == Layout::Library && start < after_stats && after_stats < out.items.len() {
@@ -1049,7 +892,6 @@ fn content(
     }
 }
 
-/// A reading's related entries, each a link (or `unavailable`).
 fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dyn Links) {
     if reading.related.is_empty() {
         out.push(kit::gap(M));
@@ -1070,9 +912,6 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
     }
 }
 
-/// What is rarely wanted, closed: the source's words, what Splat applies from the entry (whether
-/// it does, its gaps, an item's fields and the data it reads), and where the entry comes from.
-/// "Automatic and manual rules" is the one name for that data, here and in the docs.
 fn reference(out: &mut Out<'_>, text: &EntryText) {
     let entry = text.entry.as_ref();
     let source = &text.source;
@@ -1104,7 +943,6 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
                 .filter_map(|gap| gap.as_str())
         };
         let open_gaps: Vec<&str> = gap_list("engine_gaps")
-            // Only built-in rules can be on the implemented list. A note cannot claim it by name.
             .filter(|gap| !source.is_builtin() || !splat::content::adapters::is_implemented(gap))
             .collect();
         let support = match status {
@@ -1122,7 +960,6 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
     let item_details = entry.map_or_else(Vec::new, |entry| details::item_details(out, entry));
     let has_item_details = !item_details.is_empty();
     applies.extend(item_details);
-    // A styled entry shows its data in its own layout; an item's data stays with its fields.
     if !styled || has_item_details {
         for (title, words) in &text.reference.technical {
             let id = out.next_id("technical");
@@ -1139,7 +976,6 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
             .children(applies);
         out.push_reference(section);
     }
-    // An unreadable file has no source or support details to report.
     let Some(entry) = entry else {
         return;
     };
@@ -1180,7 +1016,6 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
     out.push_reference(section);
 }
 
-/// Lookup has no file line, so the kind line also identifies the source.
 pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> AnyElement {
     let mut subtitle = crate::library::rule_kind(
         &item.subtitle,
@@ -1200,8 +1035,6 @@ pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> 
         .into_any_element()
 }
 
-/// Leave the warning mark to the notice, rarity to the item's identity line and
-/// a spell's level and school to its casting facts. Keep the source with the title.
 pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let subtitle = if let Some(entry) = entry {
         let rarity = entry
@@ -1250,9 +1083,6 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
 #[cfg(test)]
 mod tests;
 
-/// Tests: a frame where nothing changed does no work over an entry's words (issue 1017): it
-/// makes no text, reads no `splat_reading`, resolves no Spellcasting and compares no entry's
-/// words with a kept copy (`library::view::EntryWork`). `host` names the reader on screen, for the message.
 #[cfg(test)]
 pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
     if let Err(loud) = quiet_frame(shell, host) {
@@ -1260,11 +1090,6 @@ pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &
     }
 }
 
-/// As `assert_quiet_frame`, with the fault as the result, so a test of several hosts collects
-/// each host's before it asserts. A background result (a Library load that ends, and so sets
-/// the draft again) can land in the first measured frame: that frame's work is a change, not a
-/// quiet frame's. So when the first frame did work, a second one must do none; work done on
-/// every frame shows in both.
 #[cfg(test)]
 pub(crate) fn quiet_frame(
     shell: &mut crate::gui::harness::Shell,
@@ -1283,7 +1108,6 @@ pub(crate) fn quiet_frame(
     ))
 }
 
-/// Tests: the work over an entry's words that one frame did, when it did any.
 #[cfg(test)]
 fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<Vec<usize>> {
     let before = crate::library::view::entry_work_done();

@@ -8,9 +8,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Names added since the last full load, in batches of 1, 2, 4, ... notes.
-/// A source visits at most one matcher of each size. A move supersedes the
-/// old target even if a larger batch still contains its former name.
 #[derive(Clone, Default)]
 pub(super) struct Names {
     batches: Vec<Option<Arc<MentionMatcher>>>,
@@ -49,7 +46,6 @@ impl Names {
 
 impl Item {
     pub(super) fn exact_names(&self) -> impl Iterator<Item = String> {
-        // A section can be a search hit without naming a file.
         (!self.is_heading())
             .then(|| exact_names(&self.entry.name))
             .into_iter()
@@ -88,8 +84,6 @@ impl ContentIndex {
         positions.sort_by(|&a, &b| self.compare_items(a, b));
     }
 
-    /// The same order as WorldLists::follow. These snapshots share their
-    /// persistent vectors. A picker never owns a reference to the whole index.
     pub(super) fn choice_order(
         &self,
         places_first: bool,
@@ -127,8 +121,6 @@ impl ContentIndex {
     }
 }
 
-/// Target names whose set of matches can change and sources whose links need
-/// resolving. The usual create has one position and no other sources.
 #[derive(Default)]
 struct Touched {
     names: HashSet<String>,
@@ -153,9 +145,6 @@ impl Touched {
 }
 
 impl ContentIndex {
-    /// A new campaign file, possibly the destination of a move. If the batch
-    /// changes package ownership, dependencies, duplicate identities or the
-    /// structure of other kinds of file, discard the tentative snapshot.
     pub(super) fn follow_world_files(
         &mut self,
         files: &BTreeSet<FileId>,
@@ -164,8 +153,6 @@ impl ContentIndex {
         let campaign = self.campaign.clone()?;
         let owner = OwnerKey::Campaign(campaign.id);
         if !self.duplicate_world.is_empty() || !self.mention_matcher.shared_ids.is_empty() {
-            // A sync conflict gives each copy a temporary path id. The UUID
-            // that the files claim may have no row in by_id.
             return None;
         }
         let mut old = None;
@@ -185,8 +172,6 @@ impl ContentIndex {
                         .any(|&at| self.items[at].note_role() == Some(world::Role::Session))
                 })
             {
-                // The bare session name in other notes' text depends on the
-                // number of files with this stem, in either direction.
                 return None;
             }
             if let Some(at) = self.campaign_file(campaign.id, path) {
@@ -265,7 +250,6 @@ impl ContentIndex {
                     self.revise(at, *item);
                     touched.pages.insert(at);
                 }
-                // A changed parent or group may be the very note just made.
                 super::FollowStep::ReloadNote {
                     at,
                     item,
@@ -293,9 +277,6 @@ impl ContentIndex {
             }
         }
         let mut changed = HashSet::new();
-        // The catalogue replaces a resolved requirement with its target id.
-        // A move or a second match can invalidate that choice even when the
-        // requesting file no longer contains the target name in its fields.
         for key in &touched.names {
             touched.ids.extend(
                 previous
@@ -316,8 +297,6 @@ impl ContentIndex {
             if self.named(key).is_empty() != previous.named(key).is_empty() {
                 changed.insert(key.clone());
             }
-            // Only files which mention a changed name, id or path can have
-            // acquired or lost a link, including an unresolved request.
             touched.pages.extend(previous.world_checks.requesters(key));
             touched.pages.extend(self.link_words().holding_phrase(key));
             touched.pages.extend(
@@ -331,8 +310,6 @@ impl ContentIndex {
             let fields = &self.items[at].entry.fields;
             fields.contains_key("splat_requires") || fields.values().any(super::has_link_mapping)
         }) {
-            // Only the catalogue resolves requirements and linked fields,
-            // including a formerly missing dependency that now exists.
             return None;
         }
         if !changed.is_empty() {
@@ -361,8 +338,6 @@ impl ContentIndex {
         self.follow_connections(previous, touched.pages, touched.names)
     }
 
-    /// A file contributes exactly the same item as a scan. Registration and
-    /// stamp checks apply to plain Markdown and typed entries alike.
     fn read_world_file(&self, path: &str) -> Option<(Item, world::Stamp)> {
         let root = &self.campaign.as_ref()?.path;
         let file = crate::library::note_path(root, path).ok()?;
@@ -429,7 +404,6 @@ impl ContentIndex {
                 &self.images,
                 &self.session_names,
             );
-            // Extra plain Markdown headings have their own Lookup positions.
             if items.len() != 1 {
                 return None;
             }
@@ -607,9 +581,6 @@ impl ContentIndex {
         pages: BTreeSet<usize>,
         names: HashSet<String>,
     ) -> Option<()> {
-        // Replacing each source's requests and reverse links separately can
-        // walk one long list once per source. Bound that work for a common
-        // name. Only the relationships need rebuilding, never the files.
         const MAX_SEPARATE_EDITS: usize = 64;
         if pages.len() > MAX_SEPARATE_EDITS {
             self.build_connections();
@@ -669,8 +640,6 @@ impl ContentIndex {
         Some(())
     }
 
-    /// Only the places above a fault can change its position relative to
-    /// the other faults. Include each such ancestor once for the tree walk.
     pub(crate) fn fault_order(&self, notes: impl Iterator<Item = usize>) -> Vec<usize> {
         let faults: BTreeSet<_> = notes.collect();
         let mut rows = BTreeSet::new();

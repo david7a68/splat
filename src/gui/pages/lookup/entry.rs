@@ -1,10 +1,5 @@
 //! The entry Lookup shows: Lookup's own `world::Reader`,
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
-//! `Host::Lookup`): the title line with Edit, Start fight or Add to fight and Add to Log, the Log
-//! field, the faults and their repairs, the value rows with Change, the NPC's edit form, the
-//! entry as the reader shows every entry (stat block, facts, sections, related entries, the end
-//! sections), what other notes say, and a house rule note's tracker history. Its results and
-//! their Undo, and the history's, sit in the pane's footer, so a result never moves the text.
 use crate::design::outcome::{Messages, Press};
 use crate::gui::pages::world::reader::{Host, render_reader, session_header};
 use crate::gui::theme::S;
@@ -12,7 +7,6 @@ use crate::gui::{SplatRoot, kit};
 use crate::world::FooterAct;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
-/// The entry at `position`, in a pane whose footer holds the reader's messages.
 pub(super) fn render(
     root: &mut SplatRoot,
     position: usize,
@@ -30,7 +24,6 @@ pub(super) fn render(
         return without_campaign(root, position, cx);
     };
     let id = item.entry.id;
-    // Lookup and World share the note controls. Each reader owns its view.
     let app = &mut root.app;
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
@@ -78,7 +71,6 @@ pub(super) fn render(
         footer.extend(deleted);
         footer
     };
-    // The open action's lock, once above the entry, from the text edge (ruling R35).
     let lock = root
         .app
         .lookup
@@ -104,8 +96,6 @@ pub(super) fn render(
     session_header(pane, root, Host::Lookup, item, cx).into_any_element()
 }
 
-/// An entry read with no campaign open (a built-in spell, a package's creature): its title and
-/// kind line, then the entry as the reader shows it. Nothing can be edited or added to a fight.
 fn without_campaign(
     root: &mut SplatRoot,
     position: usize,
@@ -117,7 +107,6 @@ fn without_campaign(
     let item = &index.items[position];
     let id = item.entry.id;
     crate::gui::pages::world::reader::ask_link_heading(root, Host::Lookup, id);
-    // The entry by its id, in the index at the press.
     let open = kit::on_edit(
         cx,
         |root, link: &crate::gui::pages::reader::entry::EntryLink| {
@@ -169,8 +158,6 @@ fn without_campaign(
         .into_any_element()
 }
 
-/// With no entry on show, the words of a Log line whose entry is gone still sit in Lookup's
-/// footer with `Copy text`, until the DM dismisses them.
 pub(super) fn gone_lines(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -200,7 +187,6 @@ pub(super) fn gone_lines(
     )
 }
 
-/// A press in the reader's footer: the reader takes it after its pane; what it opens next goes to Lookup.
 fn footer_press(
     root: &mut SplatRoot,
     press: Press<FooterAct>,

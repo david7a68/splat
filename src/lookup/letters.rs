@@ -1,13 +1,10 @@
 //! The first letter can match almost every note. Keep each rank in display
 //! order at load and change time. A query joins a fixed number of shared
-//! vectors, even for Show all. Longer searches use the full text indexes.
 use super::{ContentIndex, Hit, Item, Origin, Rank, Typed, WrittenSearch};
 use crate::body_search::letters;
 use imbl::Vector;
 use std::{collections::BTreeMap, sync::LazyLock};
 
-/// At equal rank, entries precede sessions. Headings under exact names
-/// follow all the exact names, including sessions.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
     Entry(Origin),
@@ -17,8 +14,6 @@ enum Group {
 
 type Key = (Rank, Group);
 
-/// Keep the high-volume prose postings small. Within a note the matching
-/// headings precede the note, except for exact titles (a separate group).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Heading(u32),
@@ -87,8 +82,6 @@ impl Hits {
         }
     }
 
-    /// Each letter has a bounded set of ranks. Within each, use the same
-    /// ordering that maintains postings on an edit.
     pub(super) fn position(&self, index: &ContentIndex, wanted: Hit) -> Option<usize> {
         let (at, part) = match wanted {
             Hit::Entry(at) => (at, Part::Entry),
@@ -128,8 +121,6 @@ impl Hits {
     }
 }
 
-/// An initial load is already sorted. Updates use the order of the
-/// snapshot they are applied to, including names changed by a rename.
 #[derive(Clone, Copy)]
 pub(super) enum Change<'a> {
     Build,
@@ -142,7 +133,6 @@ type Groups = BTreeMap<Key, Vector<Row>>;
 #[derive(Clone, Default)]
 pub(super) struct Letters {
     hits: BTreeMap<u8, Groups>,
-    // Canvas searches files only. Paths count, headings do not get a separate row.
     files: BTreeMap<(u8, u8), Vector<usize>>,
 }
 
@@ -272,7 +262,6 @@ impl Letters {
 }
 
 impl ContentIndex {
-    /// Remove with the old order before a move. Insert once the new order is live.
     pub(super) fn change_letters(&mut self, at: usize, add: bool) {
         let mut index = std::mem::take(&mut self.letters);
         let compare = |a, b| self.compare_items(a, b);
@@ -315,8 +304,6 @@ impl Change<'_> {
     }
 }
 
-/// Campaign files in literal title rank, then natural name order. A persistent
-/// vector gives both ends of the list without cloning every matching path.
 pub struct FileRows {
     rows: Vector<usize>,
     name: String,
@@ -341,7 +328,6 @@ impl FileRows {
         self.rows[row]
     }
 
-    /// Only the requested key crosses the picker boundary.
     pub fn path(&self, index: &ContentIndex, row: usize) -> Option<String> {
         self.rows
             .get(row)

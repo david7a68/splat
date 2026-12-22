@@ -8,8 +8,6 @@ use super::{
 use crate::{matching::Postings, world};
 use splat::content::creature_filter::{Facet, Filter};
 
-/// A body edit can change what a note mentions, but not the choices. Keep
-/// these name indexes with the other World pickers across such edits.
 #[derive(Clone, Default)]
 pub(super) struct Options {
     places: ChoiceList<usize>,
@@ -85,8 +83,6 @@ impl ContentIndex {
         }
     }
 
-    /// The key of a single choice. A file path distinguishes two notes with
-    /// the same name. A sync conflict with one shared ID is still ambiguous.
     pub fn filter_target(&self, op: Op, value: &str) -> Option<usize> {
         if op == Op::Type {
             let name = world::type_label(&world::WorldType::from_words(value));
@@ -111,9 +107,6 @@ impl ContentIndex {
             .then_some(at)
     }
 
-    /// Restrict the search to the narrowest available list. The World text
-    /// and fact indexes count positions in `world`, while the reader's
-    /// relationships use item positions and may include session notes.
     pub(super) fn filtered_notes(&self, query: &Query, filter: &Filter) -> Vec<usize> {
         let mut kind = Filter::default();
         let mut scopes = Vec::new();

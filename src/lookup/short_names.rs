@@ -1,6 +1,5 @@
 //! The first letters of a link often match almost every note's prose.
 //! When titles and aliases already fill the picker, nothing in those
-//! bodies can displace them. Keep prefixes ordered when a file changes.
 use super::{Item, Origin, Role, world};
 use imbl::{HashMap, OrdSet};
 use std::sync::Arc;
