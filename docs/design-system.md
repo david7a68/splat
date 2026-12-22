@@ -1017,404 +1017,200 @@ The app does not yet meet these rules:
 
 ### General rules
 
-A whole empty page offers a first action. When several actions can start the page,
-show the most useful one first and put the others in a menu. For an empty search,
-name the missing kind and offer a next step that can change the result.
+A whole empty page offers a first action. When several actions can start the page, show the most useful one
+first and put the others in a menu. For an empty search, name the missing kind and offer a next step that can
+change the result. An empty section inside a list page has one muted line below its heading, with no zero
+count and no full empty state. Tabs and page headers omit zero counts too.
 
-All form labels use sentence-case muted `Small`. Use `Group` for group headings and `Label` capitals for compact captions and columns. A
-heading over one input is a field label. When `Group notes` or `Read-aloud and notes` starts a separate
-column, its label becomes the section heading. Both use the same `NoteEditor` builder and end at the
-column's right edge. Each draft keeps its own history. Save writes the encounter or group with its
-notes. Until then, keep the notes in the local draft. An empty
-section inside a list page has one muted line below its heading, with no zero count or full empty state.
-Tabs and page headers omit zero counts. Roster and Members use an underlined tab with a muted,
-nonzero count. Overflow tabs use a quiet caret menu without a button border; it names and underlines the
-selected page when that page is inside. Fight and Packages menus put the caret after the word. When closing could lose a draft, give `Stay here` the keyboard first.
+Form labels are muted `Small` in sentence case. Use `Group` for group headings and `Label` capitals for
+compact captions and columns. A heading over one input is a field label. When `Group notes` or `Read-aloud
+and notes` starts a separate column, its label becomes the section heading. Save writes the encounter or
+group with its notes. Until then the notes stay in the local draft.
 
-The window's close button and Ctrl+Q both save pending notes and [local drafts](#keeping-a-draft).
-Close quietly when the work is safe. Ask only about work the DM could lose or an operation that
-needs a decision, such as stopping a recording. During a package Apply, show `Closing after Apply`
-with `Stay open`. Keep the window open on Packages if Apply fails or leaves a warning.
-If a draft could not be kept, name what is at risk, including a scene waiting for Add.
-Say where `Keep editing` will open the first item
-and how to stay here. In this prompt, Enter on `Stay here` and Escape both return the
-keyboard to the previous control. Tab to `Keep editing` to open the named draft. Offer `Save and close`
-only when each item has a Save that can run now. Use each item's own save checks. After a failed
-retry, name the files saved. Show each common cause and next step once above the affected items.
-Link each editor separately when several need attention. Name the participant and field for a fight draft.
-When a direct write fails, verify that the local copy contains the current edit. Keep that copy
-automatically and let the DM resolve the conflict in the editor on the next launch. Leave the
-campaign file alone. If the copy is missing, stale or unreadable, keep the edit in the close
-prompt. Unsent sheet changes and operations that need a decision still have their own prompts.
-Reserve `Close and lose changes` for actual loss. Name each running operation that stops and
-each sheet change that stays on this computer. Closing never presses Create or Add for the DM.
+**File links.** Below a reader's title, in a footer and under a warning, `kit::OpenFile` offers `Edit in
+Obsidian` and `Show file`. The hint is the whole path, and the accessible name in a footer names the file. A
+warning names the row or the line, and the links after it name the file, so the path stands once. Splat
+checks the file when the DM presses the link. When the file is gone, a warning at the bottom of the window
+says so and names the path. Its `×` closes it, and the next file link replaces it.
 
-Keep unfinished session details, scenes, characters, packages and entries
-with their original campaign. Let the DM switch once those forms are saved locally.
-Check the latest edits before leaving. A failed write, a pending file save or an active
-operation that needs the campaign still blocks the switch.
+**Closing the window.** The close button and Ctrl+Q save pending notes and [local drafts](#keeping-a-draft)
+first. Splat then closes without a question when nothing can be lost and nothing needs a decision. Else one
+dialog lists the work:
 
-An open menu or drop-down measures its rows from the words, fonts, width and scale. A closed one measures
-no rows.
+- Each row names the object, its place and what would happen. Its link opens the editor. Advice that several
+  rows share stands once above them.
+- `Stay here` has the keyboard first. Enter on it and Escape both give the keyboard back to the control the
+  DM came from. `Keep editing` opens the first named draft, and its accessible name says where.
+- `Save and close` shows only when every row can save, by each editor's own check. After a save that failed
+  in part, the dialog names what was saved.
+- `Close and lose changes` shows, in red, only for a real loss. A running operation gives `Stop and close`
+  and says what it keeps. Otherwise the last choice is `Close now`.
+- When a file write fails, Splat checks that the local copy holds the current edit. Then the edit is safe and
+  needs no row. If the copy is missing, old or unreadable, the edit stays in the dialog.
+- Closing never presses Create or Add for the DM. Unsent sheet changes stay on this computer, and Splat asks
+  before it sends them.
+- During a package Apply, the dialog says `Closing after Apply` and offers `Stay open`. If Apply fails or
+  leaves a warning, the window stays open on Packages.
 
-**Back and Forward.** Place two adjacent 28 px square arrows beside Splat in the rail.
-Keep the background clear at rest. Give each arrow an accessible name. Hover and keyboard focus
-show the destination, right-click and Shift+F10. Show the shortcut only where it acts.
-Dim an unavailable arrow in place and explain why on hover and focus. Use this same rule
-for icon buttons and button hints throughout the app.
-Right-click an arrow or press Shift+F10 or the Menu key on it to see visits in that direction,
-nearest first. Group adjacent visits under their page. Each row keeps the page name for
-screen readers. For matching titles, show and read the folder, package, event number or
-passage within the note. Let the menu extend past the rail.
-Limit the menu to half the window height and scroll to older visits.
-Escape closes the menu without moving.
-A jump keeps skipped visits available in the other direction. A new visit clears Forward.
+**The campaign switcher.** It is two `Small` lines high in the rail, and its menu extends over the page. Each
+campaign is one line. When two names are equal, the shortest folder suffix that tells them apart joins the
+name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
-The arrows, Alt+Left and Alt+Right, and the mouse's Back and Forward buttons go back and forward
-through the places the DM visited in this window. Keep the page and its open World note, session,
-saved encounter or group, Library entry, Timeline event, Party inventory or character sheet.
-Include the chosen Campaign, Settings or Encounters tab. Following a link to a passage
-in the same World note or choosing a section or search excerpt adds a visit. Scrolling and
-moving the caret do not. Count one Lookup search as one step while the DM types. A step that would replace unsaved work waits for the DM. For events and sheets count an
-explicit open and skip arrow movement and previews. Every way to move counts (the rail, a link, a search result, `Open in …`, Start
-fight), because the window records the place it shows once a frame, not the move. A step opens its place as
-the rail and a link do: unsaved work stays, and its page says why it holds. A place whose item is gone (a
-deleted note, a closed run) is skipped with no message. The history lasts for the session of the app.
-Lookup keeps its own history. One rule decides which one a key steps: Lookup's while the keyboard is inside
-Lookup (the side panel or the DM screen's Lookup tile), else the window's. The mouse's buttons step Lookup's
-over Lookup, else the window's. At either end of Lookup's history, a side button stops there.
-The arrows beside Splat always step the window.
+- A lock shows its reason first in the menu, with the drafts to finish, and blocks the campaign choices. The
+  cause is an open fight, a recording, a running operation, a pending write, changed packages, run settings or
+  folders, or a draft whose local copy is not safe yet.
+- Unfinished session details, scenes, characters, packages and entries stay with their campaign. They let the
+  DM switch once their local copy is safe.
+- After a failed switch the current campaign stays open and its row says `Still open`. The rail says `Switch
+  failed`, gives both names in the reason, and opens Campaigns and account in Settings.
 
-World and Lookup keep separate reading positions for each campaign, note and
-passage. Back restores the scroll position and the direction of the selection.
-Each canvas card keeps its own caret too. Keep typing Undo and Redo for the last
-32 edited World notes after their editors close. All readers of one note share
-that history. Check the file again on return. A different file or changed bytes
-end the old history. Closing the window clears these positions and histories.
+**Back and Forward.** Two arrows beside Splat in the rail, Alt+Left and Alt+Right, and the mouse's side
+buttons step through the places the DM visited in this window.
+
+- A place is a page with its open World note and passage, session, saved encounter or group, run, Library
+  entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
+  that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
+  the Library is one visit while the DM types.
+- A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
+  item is gone is skipped with no message.
+- The hint names the destination, and the shortcut only where it acts. An arrow with nowhere to go is dim and
+  says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
+  their pages. When two titles are equal, the row says where each one is.
+- A jump keeps the skipped visits in the other direction. A new visit clears Forward.
+- Lookup keeps its own history. The keys step Lookup's while the keyboard is in Lookup, and the mouse's
+  buttons while the pointer is over it. The arrows in the rail always step the window's.
+
+World and Lookup keep a reading position for each campaign, note and passage, and Back restores the scroll
+position and the selection. Each canvas card keeps its own caret. The typing Undo of the last 32 edited World
+notes stays after their editors close, and all readers of one note share it. When the file holds other words
+on return, that history ends.
+
+**Searches.** Library, Lookup and encounter search rank equal names in this order: campaign entries, book and
+package entries, then character sheet copies. Every search for a creature uses one order
+(`matching::Typed::creature`): the exact name, names that start with the search, names that hold it anywhere
+(`wolf`: Wolf, then Werewolf before Winter Wolf), the typed words in any order, then a typo. A short list
+ranks every match before it takes its first ones. In the mixed results of Lookup and Library, other kinds put
+a whole word before a word that only holds the search. Matches in the text come after the names, and a
+spelling correction comes after every match as typed.
+
+While a text search runs, Library and Lookup say `Searching…` and keep the name matches available. Wait for
+the text results before showing a count or offering to widen an empty search.
+
+**The Library's columns.** The sections column shows when the page has 900 px. On a narrower page the section
+and scope pickers replace it. The list widens for longer names and paths up to 560 px, and gives its reader
+the reading measure first. The DM can move each splitter, and a saved width waits until it fits again.
 
 ### The save row
 
-`design::save_row` (`DraftState`, `SaveWord`, `SaveWeight`) decides the state word, Save's weight, why
-Save waits, Discard and the campaign-switch reason. The caller says what is true of the draft. `Ctrl+S`
-follows `DraftState::can_save` through the root's save owner (`gui::pages::save_key`). The root's `Save`
-binding is the only `Ctrl+S` binding. `design::results::STAGED` counts it.
+`design::save::Save` says what is true of a draft: whether it changed, what is wrong with it, what Save waits
+for, whether its file changed, and how the last Save went. It decides the state word, why Save waits, and
+whether Save can run. `kit::SaveBar` draws it: the state word and quiet `Discard` at the left, and Save at the
+right.
 
-Use `gui::pages::save::scope` on each form when several share a page. The form with the keyboard owns
-the shortcut and its hint, even if Save must wait. Show the reason and leave every other form alone.
-From navigation, only one visible pending form can take the key. If several are pending, focus one to save it.
-A control in Notes or Lookup never saves a form on the page behind the panel.
-Use `Button::key_when("Ctrl+S", owns)` when the shortcut follows focus. Hide the hint
-when another control owns it and keep its space so the button stays in place.
+- One set of words covers every save state (`SaveWord`): `Changed on disk`, `Cannot save yet`, `Not saved`,
+  `Saving…`, `Unsaved`, `Saved` and `No changes`. The design lint finds them elsewhere (`save-words`). A line
+  on another page that names its work keeps its subject (the rail's `Notes not saved`).
+- Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
+  change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
+  a hint.
+- `Cannot save yet` shows only for a draft with changes. A clean draft that Save can repair names the repair
+  with the warning icon, and Save is open.
+- With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
+  no Discard: the DM chooses a version.
+- Save is primary only while it can run and has the keyboard shortcut. It then owns the primary over the
+  page's other actions: while an encounter draft has changes, `Start fight` is secondary.
+- For Library Markdown and encounter, group and creature notes, `Draft only` stands under `Unsaved`, because
+  Save checks the whole object before it writes. The room for it stays.
+- A discard leaves `Discarded the draft of “X”.` with `Undo discard of X`.
+- A switch takes effect at once. Use a checkbox for a choice that takes effect with a Save or a start.
 
-The words of a save state are one set, wherever work saves (a Save, an autosave, a staged change): `Saved`,
-`Saving…` (an autosave that has not written yet), `Unsaved`, `Not saved` (the disk refused the write) and
-`Changed on disk` (the file changed under the work; also a saved run's label part).
-`SaveWord` owns them (`words`, `status`); a view that shows a save state takes its word there, and its tone may
-be its context's (a saved session note is muted). The design lint refuses those words, and the forms they
-replaced (`Notes saved`), anywhere else (`phrase-owner`). A line on another page that names its work keeps its
-subject (the rail's `Notes not saved`).
-
-For Library Markdown and encounter, group and creature notes, pair `Unsaved` with
-`Draft only`. Save checks the whole object before it writes. Keep room for both lines
-when a result replaces the status. A switch takes effect at once. Use a checkbox
-for a choice that takes effect when a draft is saved or a fight starts.
-
-A save row keeps its state and quiet `Discard` at the left and `Save` at the right. A draft that Save's own check
-refuses says `Invalid`, changed or not: validity comes before whether the text changed. An encounter draft is
-the exception: it says `Invalid` only while it has changes, because a clean one has nothing for Save to refuse, and
-its rows' warnings name the faults. Other clean rows say `No
-changes`, unless Save is enabled to repair something the file holds: then the state names the write with the warning
-icon (`Save replaces the unread choice on line 23 with these settings`; `DraftState::repairs`), with no Discard, and
-`Ctrl+S` saves exactly when the button can. When Save waits for something outside the draft (an open run, a folder
-Splat cannot read: `DraftState::waits`), or another commit takes its place (a folder move's choices:
-`DraftState::commits_elsewhere`), Save is blocked with that reason and the word stays the draft's; the campaign
-switch then says `Discard to switch campaign.`, or `Save or discard…` while the other commit can save. `No changes to save.` belongs only to blocked Save's tooltip and accessible description. An open form's draft (`DraftState::cancels`) says `Cancel` where `Discard` would stand while it has no changes, with a reason after it when something waits for the form to close (`Cancel to add a Log line.`); when something else waits for the draft too, its lock says so in the caller's sentence (`DraftState::holds`: `Save or discard to add a Log line or switch campaign.`). A form's reasons stand on the row when the widest fits there, else on a line under the row that keeps its room in every state, so the first edit moves nothing. A save row
-gives Save primary emphasis when the draft has changes it can save and the last Save did not fail.
-Otherwise Save is secondary. `design::save_row` decides this. An unsaved draft owns the primary over its own page's other actions: while an encounter
-draft has changes, `Save encounter` is primary and `Resume` or `Start fight` is secondary until the draft is saved or
-discarded.
-A draft that Save refused does not own the primary until its fault is fixed. A repair that a note was opened for
-stays through a failed Save, until a Save writes. `Apply draft` in World and `Save repaired note` in World and
-Campaign follow this. When several Campaign repairs have changes,
-only the one with the keyboard can have a primary Save. The others keep their drafts with a secondary Save. Unsaved,
-Saved and errors keep that left slot. When one cause blocks several controls, state it once at the cause: the
-save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
-never repeats the sentence.
-
-Keep the campaign switcher two `Small` lines high. For repeated names, put the shortest folder
-suffix that distinguishes each campaign before its name. Include parent folders when the last
-folder names match. Keep the full label on hover and in the accessible name. Let the open menu extend over the page. Keep menu rows one
-`Read` control high. Limit each choice to 55% of the window width and at most one and a half
-reading measures. Show the full name and path beside the menu on hover or keyboard focus. Keep every row clear.
-Check the open campaign. A lock shows the reason first and blocks campaign choices.
-Follow the campaigns with a rule, `Close campaign` when one is open and `Add campaign`. With no campaigns,
-show only `Add campaign`.
-
-A failed switch keeps the current campaign. Mark the campaign still open in the switcher.
-Show `Switch failed` below it. Name the destination and the current campaign in the reason on focus and hover. It opens Campaigns and account in Settings. Clear the failure when
-campaign settings are saved or reloaded.
-
-Package, encounter, group, repair, recovered World fields and run-settings drafts keep their campaign-switch
-reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
-says `Discard to switch campaign.`; while Save is open it says `Save or discard to switch campaign.` Reserve its height so the first edit moves no content. Run
-settings keep their full save actions on a second line at the right edge, so neither action is cut short.
-
-A quiet action that ends a line of text is 24 px high (`XL`), like a link. The Last time line
-already has a `Read` control, so `Carry over` matches it.
-
-Use `button::line` when the gutter can hold a quiet action's `S` padding. In Lookup, which
-also appears in a tile without a gutter, use `button::flush_line`.
-A back link at the start of a line is the back link of
-[Buttons and actions](#buttons-and-actions), never a quiet action with a back icon. Outside a message, such an
-action has no icon (Lookup's `Show N results`, `New NPC`, `New location` and
-`Copy the marker`), so its whole target clears every splitter without a wider gutter. Inside a message
-(an Undo or a typed message's choice), an action with an icon that starts a line
-hangs its icon into the message's own icon column, so its words start at the message's words. An Undo on its
-own line below its message keeps its target inside the message's column: it never starts left of the
-message's bar, so in Lookup, whose reader starts at its scroll area's edge, no part of it is cut. A
-choice without an icon on its own line below a result message (`Use the copy in
-encounters` below a package's registration message, and `Build an encounter` below a copied campaign's) has
-the secondary border, as the same choice beside a plain result has. It sits below the result and its Undo,
-and its border starts at the message's words. On a result, only Undo is quiet. In a
-wrapping row the kit aligns whichever action starts each line. Lookup's
-`Show all N`, `Show N results`, `New NPC`, `New location` and `Generate NPC`, Arrivals' `Show all`, and
-World's type choices, `Make <type>`, Part of's actions (`Remove <group>`, `Cancel`) and message choices
-(`Copy text`, `Cancel`) start at the text edge above them. UI text that names a thing uses curly quotation marks
-(`Processing “Nightfall” failed.`), and an apostrophe in UI text is curly too
-(`campaign’s`); file content, such as YAML, shell lines and a prompt for a model, keeps straight marks. The design
-lint (`src/design/lint.rs`) fails on a straight apostrophe inside a word in a UI string.
-A file line that follows a warning (the path, `Edit in Obsidian` and `Show file`) is that warning's action. In a
-footer it is typed: `FaultMessage::new(&fault).file(FileLine::new(root, relative).edit().show())` (or
-`Notice::file`). The part draws the path and the links from the warning's words, on one line when they fit, else
-the path on its own line and the links under it, wrapped between whole links. The path is data: drawn as it is on
-disk, never given a capital; a path wider than its line is cut in the middle (`Sessions/Ses…/Timeline.md`, a third
-from its start), with the whole path in its hover and as its accessible name. Each link is a target of at least
-`XL`, named with the relative path (`Show file: Sessions/Timeline.md`), shows the whole path in its tip on hover
-and on keyboard focus, and opens the file (no press of the pane; `file:` URLs by the platform's rules). The root
-must be absolute and the relative path plain (no root, no `..`), else the line shows the path and no link. When the file
-is gone, both links block the launch. A warning at the bottom of the window says `This file is no longer there.`
-and names the path. Each press checks again. The warning clears when the file returns, the DM closes the
-warning or another file link fails. A file that returns opens only on a new press. The file line
-stays in the footer's region, which scrolls beyond its room (a third of the pane when pinned). When several warnings name one file, the file line
-follows the last one. The warning names
-the row and the line, never the file (`Ember Cultist · line 20: The change …`, `Line 9: “Day 5” is day 1 in order. …`; the cause starts with a capital, R36); the
-file line holds the path once. The encounter editor, the run setup and Save's blocked reason build an unread roster
-row's words with one function, in the first form. Encounters, Rules and runs, Campaign, Timeline and run setup follow this. In the run
-setup, a file line that fits beside the last compact warning sits on its line after an `L` gap; otherwise it wraps
-below, at the warning's words. A reader's
-file line below its title is not a message action and keeps its place.
-A pane that can hold such an action at its text edge keeps a gutter at least `L` wide, so the target never
-reaches a column splitter. The World page's centre has an `L` left gutter for this.
-Other message actions use a secondary border. An Undo is a quiet action with the undo icon on the message
-line, or below only when it is wider than the room after the words, where its words start at the message's
-text edge. Measure the inset, the words, one gap and the action as drawn. An Undo never stands alone: its result is a short message
-that it follows (`Links now say “<name>”.` with `Undo link update`, after the offer `Change links from “<old>” to
-“<new>”.` with `Update N links`, `The first heading now says <name>.` with
-`Undo heading change`, `Encounters now use the copy.` with `Undo source change`, `The stat
-block now says Hit Points 24.` with `Undo stat change`, and `<name> is registered as a new campaign. Its D&D
-Beyond link is off.` with `Undo add campaign`). Another choice after the result, such as `Build an
-encounter`, keeps the result and its Undo. A later action on that campaign can end it. `Undo add campaign` takes back
-only that registration: settings changed since, such as a registered package, stay. On reload, a result whose Undo would rewrite files checks
-those files. If one no longer holds what the action wrote, the result and its Undo go away. A result that also
-offers another action stays, and its Undo is blocked with the reason. The change still happened, so the
-result's words keep the text colour: only Undo greys, on the message line, and the reason follows in `Small`
-muted words at the message words. An Undo that waits for an open draft keeps its
-words in the text colour too; the draft's reason is the save row's. Discard recovery is an Undo message too: info icon, bar,
-`Body` text that names the draft, and quiet `Undo discard of <name>`, which names the draft in its visible words wherever they fit and always in its accessible name. An inline creation form has a `Label` title; its order
-is in [Inline creation](#inline-creation).
-
-Several safe choices after a message share one line when they fit. Put a destructive choice at the end
-after an `L` gap, or on its own line below after an `M` gap. A message may hold one primary choice
-(`MessageChoice::Primary`, filled), the act the DM most likely takes next, where nothing else on the screen is
-primary: a recording alert's `Record again` or `Choose an input`, the record line's `Start recording`, an empty
-Notes panel's `New session…`. It stands among the safe choices in their order; the place gives the primary to one
-message, and the others say the same act bordered.
-
-While a text search runs, Library and both Lookup views show `Searching…` with the busy icon.
-Library keeps early name and fact matches available. Wait for the text results before showing
-a result count, suggesting a spelling change or offering to widen an empty search.
-Back remembers an entry opened from an early result. It keeps the previous entry with its
-own search while that entry has no row in the new results.
-
-In Library, give the results list the height below its controls. Let the rows widen so the DM can
-read longer names and paths. The default column stops at 420 px to keep the open entry near the
-results and give its tables the remaining width. The DM can move the splitter. Show the sections
-column when the page has 900 px. Keep it beside Lookup while the page still has 700 px. At
-1200 × 800 give Lookup its minimum width for this comparison. On narrower pages the section
-and scope pickers replace the column. Keep any saved column widths for when they fit again.
-
-Library, Lookup and encounter search rank equal names in this order: campaign entries, book and package
-entries, then character sheet copies. The creature searches (Lookup, Library's entry search, World's creature
-pickers, the encounter editor, the group editor, their `Choose for this campaign` buttons for unused packages, the replacement picker and
-Arrivals) rank a creature's name in one order, which one function owns
-(`matching::Typed::creature`; Arrivals' `matching::creature_tier` is its first three tiers): the exact name, then
-names that start with the search, then names that hold it anywhere, in the list's order (`wolf`: Wolf, then Werewolf
-before Winter Wolf), then the typed words in any order, then a typo. A short list ranks every match before it takes
-its first five, so the exact name is never left out. In the mixed results of Lookup and Library other kinds keep their
-word tiers (a whole word before a word that only holds the search). After the name tiers come the matches by other
-words (section in Lookup, path, section or facts in Library). Both pages then search entry text.
-The literal phrase comes first, then whole words in any order, then word prefixes. A spelling correction
-in a name comes after all matches as typed. A correction in the text comes last. Within a tier, results
-sort by origin and then by name. Creature results keep names close to stats with an `S` gap between
-results. The CR column fits `CR 1/8` plus an `M` gap. Paths shorten before file actions wrap; hover keeps the
-full path.
+**Ctrl+S.** The root holds the only binding (`save-key` in the design lint). Put
+`gui::pages::save::scope` on each form. The form with the keyboard owns the key, also when its Save must wait. With the keyboard on no form, the key saves the one form
+that has changes, and nothing when there are several. A control in Notes or Lookup never saves a form on the
+page behind it. The hint shows only where the key acts, and its room stays.
 
 ### How settings apply
 
-In Settings and on the Campaign page, a setting changes when the DM presses its form's Save or Ctrl+S.
-Until then Splat keeps a [local draft](#keeping-a-draft). The rail names it and the save row shows
-whether it is ready to save. `Discard` puts the saved settings back. A form's save row is the kit's
-`SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
-Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save session folder`), the run,
-encounter and group folders (`Save run folder`, `Save encounter folder` and `Save group folder` on Link and
-folder, each writing only its own property), a campaign's
-details (`Save details`) and Recording and processing (`Save settings`). Keep the save row and
-privacy reminder visible under the tabs. `Save settings` includes pasted API keys. The account has Connect.
-Keep API keys and sign-in cookies out of recovery files and Undo results.
-A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
-scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
-own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
+In Settings and on the Campaign page, a setting changes when the DM presses its form's Save. The forms are a
+list in [the registry](../src/unsaved/settings.rs): Packages (`Save selections`), Rules and runs (`Save run
+settings`), the session, run, encounter and group folders, a campaign's details (`Save details`), and
+Recording and processing (`Save settings`). Each `SettingsForm` gives its ids, its name, and the page and tab
+that hold it. The close dialog reads the same list.
 
-Declare each `SettingsForm` in display order in [the registry](../src/unsaved/settings.rs).
-The form gives its save row's ids, its rail words, its page and tab, whether it holds changes and its line
-for the close prompt if recovery fails. Only a `SettingsForm` can have a `SaveRow`.
-The rail and close prompt read the same registration. Keep editing opens the tab that holds the draft.
-`Discard` of the Recording form keeps the non-secret fields in one result with Undo, until the form's next edit,
-Save or Discard, or a read of its file. Its view reads only the draft. Recording and processing use the saved settings
-(`in_use`).
+- Packages, Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders and the details
+  are short, so they keep none.
+- Two settings apply at once and say so: the touchpad's scrolling speed, which the DM feels while scrolling,
+  and the D&D Beyond link, where each change has its own Undo.
+- `Save settings` includes pasted API keys. Keep API keys and sign-in cookies out of local drafts and out of
+  Undo. Discard asks first when it would lose a pasted key.
+- Recording and processing use the saved settings, never the draft.
 
-The Recording form's file (`session-processing.json`) changes outside Splat too. Save writes only over the bytes
-Splat read, and keeps the fields Splat does not know. When the file changed: fields changed on one side merge, and
-Save writes them; a field the DM and the file both changed shows the file's words in the footer, with `Keep mine` and
-`Use the file’s words`, and Save waits for the choice. A file that does not parse stays, named, and Save waits until
-it reads again or the DM chooses `Replace it with these settings`. A gone file is named, and Save waits for
-`Make it again`. If the file cannot be written, Save leaves all keys unchanged. A pasted key waits in its
-field for another try. If a merge changes the service, retire its field before retrying.
-
-For conflicting instructions, `Compare changes` aligns the two versions in one scrolling view.
-Open at the first difference. Give each side up to one reading width. Put `Keep mine` and
-`Use the file’s words` in the dialog. `Select text` opens the full read-only fields for copying.
-Tab moves between them. Escape and `Close` return to the form without choosing a version.
+Save writes the Recording settings file (`session-processing.json`) only over the bytes that Splat read, and
+keeps the fields that Splat does not know. When the file changed under unsaved settings, Splat merges nothing.
+The DM chooses `Keep mine` or `Use the file’s words`, and `Compare changes` shows both versions in one dialog.
+A file that does not parse stays as it is until it reads again or the DM chooses `Replace it with these
+settings`. A file that is gone waits for `Make it again`. When the file cannot be written, no key changes, and
+a pasted key waits in its field for another try.
 
 ## Keeping a draft
 
 Protect what the DM would have to recreate. A single scene or a carefully rolled NPC can take more work
-than a form with many fields.
+than a form with many fields. [What Splat keeps](unsaved-work.md) lists each kind of work and what the DM
+still decides.
 
-- **Writing.** Save after 2 seconds without an edit or within 10 seconds of the first unsaved edit,
-  whichever comes first. Typing again never resets the 10 seconds. Session notes, campaign
-  templates, editable World text and Timeline events save to their files. The session plan and Timeline
-  use the same timer for event edits.
-- **Work waiting for a decision.** Keep a draft on this computer, outside the campaign, even if the input
-  is incomplete or invalid. This includes instructions, source and repairs, a participant's DM note,
-  a Log line, generated NPCs and deliberate choices such as declined package moves and the order of Quick
-  actions. Keep the DM's words within the same deadlines. Save, Add, Create and Apply remain the DM's
-  actions. A search, a dice expression or an initiative correction can stay temporary. So can a short
-  value that the DM can enter again in a moment (a journey's length).
-- **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
-  write. Use quiet status text for progress and success. Keep the last confirmed status during a
-  quick write. Show `Saving draft` if a write still runs at the next one-second poll.
-  A completed rename means the file is saved. An unsuccessful directory sync leaves that status intact.
-  `Draft saved locally` in the rail means a copy is safe on this computer. Name Session or World
-  when that note editor owns the only draft. For a single settings draft, put that confirmation
-  in its link’s hint. Otherwise open a list from the receipt. Name the object and the editor,
-  including the host note of an NPC and the subject of a thread. Count the drafts within a group.
-  **Unfinished answers** opens Questions at the selected draft. Keep the local list available
-  from the write error and the locked campaign switcher. When an editor is unavailable,
-  **Review** shows the saved words. Close or Escape keeps them. Offer Copy and Discard with
-  Undo. Keep **Discarded drafts** reachable even after the last draft goes.
-  Keep all fields of a form
-  together until Save writes them to the
-  file. Its row can still say `Unsaved` or `Invalid`. Only a successful file save earns `Saved`. In the rail, `Draft not read` and `Draft not saved` open
-  a panel over the page at reading width. Name the campaign or the settings the draft protects.
-  Show the file path with the filename visible at the end. Give the full path and system error
-  on hover. `Copy path` copies the full file path and briefly says `Copied` on that row.
-  For a read error, advise keeping a copy and checking the file. Keep that advice through a
-  later write failure and after the new edit ends, until the damaged file is read or repaired.
-  For a write error, advise keeping Splat open and saving or copying the work while Splat retries.
-  If both errors occur, protect the open work first. Keep both paths available and wait for a
-  successful write before suggesting a restart. Retry window settings separately. Show a quiet
-  warning if the retry fails.
-- **Returning to work.** Link each blocking form in the rail. Include edits to a session’s title,
-  number or date, and template, scene, character, package and entry drafts.
-  Link failed Session notes and templates separately. Use the same destination as `Keep editing`.
-  A locked switcher lists the forms and files that need attention with links to resume each one.
-- **Restart.** Restore the draft to its own campaign and object when available. If the file changed,
-  keep both versions. Recovery never publishes source, appends a line, runs a command or sends a sheet
-  change. After a successful submission or discard, end only that draft. An unrelated draft stays.
+- **Files.** Session notes, campaign templates, World text, and event notes in the plan and Timeline save to
+  their files after 2 seconds without an edit, or within 10 seconds of the first unsaved edit, whichever
+  comes first. More typing never resets the 10 seconds.
+- **Work that waits for a decision.** Keep it in a draft on this computer, outside the campaign, also when it
+  is incomplete or invalid. Save, Add, Create and Apply stay the DM's actions. A search, a dice expression
+  and a short value that the DM can enter again in a moment need no draft.
+- **Restart.** A draft goes back to its own campaign and object. Recovery never saves a source, appends a
+  line, runs a command or sends a sheet change. A submit or a discard ends only that draft.
 
-`Copy my draft` copies the full draft, even when a Library file is missing or unreadable.
-To keep one change, copy it from the desired side of the comparison. Reload and paste it
-where it belongs. Copying a change leaves out the blank spaces for missing lines.
-Draft comparisons align unchanged lines before drawing. Blank rows mark actual additions
-and deletions. Highlights and line counts use these aligned rows. Adjacent changed rows form one group.
-Show `Change 1 of 3` between Previous and Next. Both wrap and move by group, even under
-a repeated heading. Hide the navigation for one group. The copy buttons use the same groups.
-Encounter and group conflict comparisons use disk layout and include outside properties and prose that
-Overwrite keeps.
+**In the rail.** One quiet status covers the local copies: `Unsaved changes`, `Saving draft` while a write
+still runs at the next check, then `Drafts saved locally`. Its menu lists each object and its editor, with a
+link to resume it. Only a successful write of the file earns `Saved`.
 
-`Discard` takes one press, with no dialog. Show it only for a dirty draft, apart from Save. Keep `Draft
-discarded` and `Undo discard` until the next edit. A later disk change also clears Undo discard. Library shows the
-discard message and Undo in the save row. For a parse error, shorten the result to `Discarded`,
-leave the full message on hover and omit the shortcut labels to make room for the correction.
-Keep the editor still as the draft changes. Returning to the editor from the close dialog restores
-its focus and cursor.
+- **Unfinished answers** opens Questions at the draft. When a draft's object or editor is not there, its row
+  opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
+  **Discarded drafts**, which stays in the menu after the last draft goes.
+- `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
+  step. The advice for open work comes first. Splat retries a failed write by itself.
+- When this version cannot read the draft of a form, Splat keeps its text in a file, and names the form and
+  the path.
+- A failed session note or template has its own line, which opens the same place as `Keep editing`.
 
-A changed file stops saving. Name the thing in the message. “Bridge Ambush changed on disk. Your draft is safe until you choose.” For an unnamed note in World repair, use “This note changed on disk.”
-Start at the message text. Give Session, World, Library, Encounters and Timeline the same order.
-Use `Copy my draft`, `Use disk version` and `Overwrite with my draft`. Explain when reload has
-Undo. Ask before an irreversible choice and put Cancel first. Reserve red for the final confirmation.
-On a missing encounter, group or encounter creature, offer removal with Undo.
-The result says `<name> removed. Its draft was discarded.` and offers `Undo remove`.
-Library offers `Try again` for an unreadable file, `Save my draft again` for a missing one,
-and names the new path for a moved file. Its note about entries that need a deleted file sits in the same
-column, above the choices. World Overwrite saves valid text; invalid text returns to the repair
-editor without a write. World Reload keeps the replaced draft for one `Undo reload` on its message line until
-the next edit. If the note changes again on disk before that edit, the held draft comes back as unsaved work and
-the choices show again: Overwrite writes only the DM's own changes over the newest file, with Undo, and Reload
-holds the draft again for `Undo reload`. A deleted note does not bring the held draft back. A run offers `Save as a new file`, then an `L` gap (16 px in all) and red `Replace the file with this fight`, a typed message's choices (`MessageChoice::Lose` for the red one): both start at the message text.
-For encounters, groups and creatures keep any warning about a duplicate identity above the actions.
-Below the choices, as World's lines do, one `Small` line for each part that differs says it in the DM's words, with a
-muted label: `Name: your draft says “…”; the file says “…”.`, `Notes: your draft adds “Ash on the water.”; the file adds
-“Written outside Splat.”`, and for a table by its heading, `Roster: the file names the same 8 rows in another form.` A
-row that holds an id is the same row whatever form its link takes. The comparison stays below.
+**A discard** takes one press and leaves a result with Undo. Show it only for a draft with changes. It asks
+first only when it would lose something that has no Undo, such as a pasted key.
 
-In prose comparisons, give each side up to `READER_MEASURE` for text. Keep matching lines
-close together on a wide screen. A source comparison uses the available width.
+**A changed file.** Saving stops, and nothing is written until the DM chooses. The warning names the thing:
+`<name> changed on disk. Your draft is safe until you choose.` Session, World, Library, Encounters and
+Timeline give the same choices:
 
-Name the session note or template in its own warning. Keep separate comparisons for the two drafts. Keep Record available because audio uses its own file.
-Keep the notebook panel and its selector in place. Pause the plan. On Session and in the
-Notes panel, keep the warning and its choices in the bottom banner through **Compare changes**.
-Keep the toggle still. Align the note’s warning and choices with the Notes panel, extending
-left when they need more room. In a conflict, limit the Session draft and comparison to
-two `LIST_MEASURE` widths and their gutter, even before Compare opens.
-Show the draft and disk text side by side in the note’s prose face.
-Use a spare column beside the editor when it holds at least `READER_MEASURE`.
-Otherwise give the comparison up to half the editor’s space. In the Notes panel
-keep the editor above the comparison so its first line stays in place.
-Typing leaves the comparison in place and marks it **Out of date**. **Refresh comparison**
-takes a fresh copy of the local draft. **Hide comparison** gives the room back to the editor.
-Wait for a choice before writing the file or opening another session.
-Show `Copy my draft` before Overwrite and Reload. Copy the whole draft's Markdown only if the
-revision still matches. Leave both versions intact and show **Copied** in the button for two seconds
-for that revision. If the comparison is out of view, keep the warning and choices in the bottom banner.
-Overwrite replaces only the template body. Properties removed outside Splat stay removed on later saves.
-If the first lines of a template or World note would read as properties, Splat puts an empty
-property block before them so they stay in the body.
-For a session note or template, show `Replaced the file with your draft.` and
-`Undo overwrite <name>` in the footer. The offer belongs to that file across visits.
-An edit to the draft or a change to the file ends it. Check the file again on Undo.
-Restore the previous file byte for byte and keep the DM's words as the local draft.
-For session notes, templates and World text, `Undo reload` restores the draft against its original file.
-When that draft still conflicts with the file, show both versions again and keep autosave paused.
+- `Copy my draft` comes first and copies the whole draft. `Use disk version` and `Overwrite with my draft`
+  follow. The message says which of the two has an Undo. A write with no Undo asks in a menu, with Cancel
+  first.
+- When the file is gone, the choices are to save the draft again or to discard it. When it moved, they name
+  the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
+  above the choices.
+- When the file changes again before the DM chooses, the press changes nothing, and the new versions show.
+- A session note, a template and World text give `Undo reload`, which puts the draft back against the file.
+  If that file still differs, both versions show again. A session note or template also gives `Undo
+  overwrite`, which puts back the exact bytes. An edit of the draft or a change of the file ends each Undo.
+- A fight whose file changed offers `Save as a new file` and, last and in red, `Replace the file with this
+  fight`.
+- Keep Record available, because audio has its own file.
 
-Library uses its editor's monospace face and line height. The editable source, its save row and a
-side-by-side draft and disk comparison take the full pane width. Built-in source and the lone draft
-of a deleted file keep a 720 px measure. Text wraps
-at word boundaries. Selected fill and a line mark show differences. Open at the first difference with two
-whole context lines above it. Show `N lines differ` and the nearest heading beside that count, such as `Under
-the heading “Recovery”`; let the sentence wrap. Missing rows stay blank with a muted hatch and the accessible name `No
-line`.
+**The comparison** (`kit::DraftComparison`) puts `Your draft` beside `In the file now`. It lines up equal lines,
+marks the lines that differ, and leaves a hatched gap, named `No line`, where one side has none. It opens at
+the first difference, with context above, and follows the draft as the DM types.
+
+- The line above says how many lines differ and under which heading. With several changes, `Change 1 of 3`
+  stands between Previous and Next. `Copy change` copies one side of the change.
+- Notes use the prose face, up to `READER_MEASURE` for each side. Sources use `Mono` and the available width.
+- In a session note, a template and World text, `Compare changes` and `Hide comparison` open and close it, and
+  the editor keeps its place below. In the encounter editor, one line for each part that differs says it in the
+  DM's words (`your draft says “…”; the file says “…”.`), and the texts are under `Compare source text`.
 
 ## The Reader
 
