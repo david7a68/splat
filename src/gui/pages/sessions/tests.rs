@@ -7630,7 +7630,7 @@ fn notes_panel_beside_another_page() {
         found = shell.read(|root| {
             let lookup = &root.app.lookup;
             (0..lookup.result_count()).find_map(|at| {
-                let file = lookup.result_file(at)?;
+                let file = lookup.result_row(at)?.file?;
                 (file.heading.as_deref() == Some("Floodgate")).then_some((at, file))
             })
         });
@@ -7658,7 +7658,7 @@ fn notes_panel_beside_another_page() {
             .read_app(|app| {
                 let lookup = &app.lookup;
                 (0..lookup.result_count()).find_map(|at| {
-                    let file = lookup.result_file(at)?;
+                    let file = lookup.result_row(at)?.file?;
                     (file.path == path
                         && file.heading.as_deref() == Some("Watchpost")
                         && lookup.result_row(at)?.detail.contains(path))
@@ -8260,17 +8260,6 @@ fn link_picker_in_the_note() {
     shell.click("Undo add “Oren Vale”");
     assert!(note_words(&mut shell).ends_with(" the smith"));
     shell.end_of_note();
-    // A heading in a note is a row too, and links to its place in that note.
-    shell.type_text(" /lin");
-    shell.press("enter");
-    shell.type_text("culture");
-    let heading = row("Culture").expect("the picker lists the heading");
-    shell.click(&heading);
-    let words = note_words(&mut shell);
-    assert!(
-        words.ends_with(" [[Verori#Culture]]"),
-        "the heading's link takes the / place: {words:?}"
-    );
     // `/` lists the commands; its letters narrow them; with only the `/`, Enter ends the line;
     // letters no command has close it, and in a word a slash is only a slash.
     shell.type_text(" /");

@@ -67,7 +67,7 @@ pub struct State {
     pinned: Option<Pinned>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
-    lookup_return: Option<(TabKey, crate::lookup::LinkVisit)>,
+    lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -480,7 +480,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && at.is_current(&root.app.lookup);
+        && root.app.lookup.entry_visit() == Some(*at);
     here.then_some(key)
 }
 
@@ -510,7 +510,8 @@ fn lookup_for_link(
     open(root);
     show_link(root);
     if switched {
-        root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.link_visit()));
+        let visit = root.app.lookup.entry_visit();
+        root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), visit));
         root.app.lookup.take_keyboard();
     }
 }
