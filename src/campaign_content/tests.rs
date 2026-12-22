@@ -80,12 +80,12 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     assert!(content.acts.of(first).is_none());
     content.recover(&mut drafts);
     drafts.finish();
-    let first_pass = drafts.writer()().unwrap();
+    let first_pass = drafts.writer()().0.unwrap();
     drafts.saved();
     content.recover(&mut drafts);
     drafts.finish();
     assert_eq!(
-        (drafts.changed(), drafts.writer()().unwrap()),
+        (drafts.changed(), drafts.writer()().0.unwrap()),
         (false, first_pass)
     );
     drafts.restart();

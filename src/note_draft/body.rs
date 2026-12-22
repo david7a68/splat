@@ -7,7 +7,7 @@ use crate::note_editor::history::{
     Applied, BodyRevision, Change, Edit, Joining, Logged, Open, Place, Placement, Snapshot, Step,
     changes_between,
 };
-use crate::note_editor::{Selection, floor_boundary, normalise_line_endings};
+use crate::note_editor::{Selection, floor_boundary, normalise_line_endings, normalised_at};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -21,6 +21,8 @@ pub struct NoteBody {
     log: Vec<Logged>,
     done: Vec<Step>,
     undone: Vec<Step>,
+    /// The steps of Redo that the last write ended: they come back when that write is cancelled.
+    ended: Vec<Step>,
     folds: FoldOwner,
     read: Read,
 }
@@ -48,6 +50,7 @@ impl NoteBody {
             log: Vec::new(),
             done: Vec::new(),
             undone: Vec::new(),
+            ended: Vec::new(),
             folds: FoldOwner::default(),
             read: Read::default(),
         }
@@ -113,7 +116,6 @@ impl NoteBody {
             changes,
             selection,
             step,
-            load: false,
         });
         self.read = Read::default();
     }
@@ -201,12 +203,14 @@ impl NoteBody {
     }
 
     fn record(&mut self, step: Step, joining: Joining) {
-        self.undone.clear();
+        let undone = std::mem::take(&mut self.undone);
+        let ended = std::mem::replace(&mut self.ended, undone);
         let undoes =
             |last: &Step| last.at == step.at && last.old == step.new && last.new == step.old;
         match joining {
             Joining::Cancel if self.done.last().is_some_and(undoes) => {
                 self.done.pop();
+                self.undone = ended;
             }
             Joining::Cancel | Joining::UndoFile => self.done.clear(),
             _ => {
@@ -233,7 +237,8 @@ impl NoteBody {
         words: impl Into<String>,
         after: Option<(Range<usize>, bool)>,
     ) -> bool {
-        let new = normalise_line_endings(&words.into()).into_owned();
+        let words = words.into();
+        let new = normalise_line_endings(&words).into_owned();
         let changes = changes_between(&self.text, &new);
         let (Some(first), Some(last)) = (changes.first(), changes.last()) else {
             return false;
@@ -241,7 +246,7 @@ impl NoteBody {
         let start = first.at;
         let tail = new.len() - (last.at + last.new);
         let after = after.map(|(range, reversed)| Placement {
-            selection: Selection::of(range, reversed).clipped(&new),
+            selection: Selection::of(range, reversed).map(|at| normalised_at(&words, at)),
             cell: false,
         });
         let step = Step {
@@ -270,9 +275,6 @@ impl NoteBody {
     pub fn loaded(&mut self, words: &str) {
         self.act(words);
         self.load = self.revision;
-        if let Some(logged) = self.log.last_mut() {
-            logged.load = true;
-        }
     }
 
     pub fn step(&mut self, back: bool) -> bool {
@@ -319,6 +321,7 @@ impl Clone for NoteBody {
             log: self.log.clone(),
             done: self.done.clone(),
             undone: self.undone.clone(),
+            ended: self.ended.clone(),
             folds: FoldOwner::default(),
             read: Read {
                 snapshot: OnceLock::new(),
@@ -371,7 +374,8 @@ mod tests {
 
     #[test]
     fn typing_on_older_words_takes_no_other_word() {
-        for (writes, now) in [(1, "Ash 0. One six."), (65, "Ash 64. One two.")] {
+        // Past the log's reach the typed words go in beside the others.
+        for (writes, now) in [(1, "Ash 0. One six."), (65, "Ash six64. One two.")] {
             let mut body = NoteBody::new("One two.");
             let old = body.revision();
             for write in 0..writes {
@@ -379,9 +383,12 @@ mod tests {
             }
             let caret = Selection::of(7..7, false);
             body.edit(old, Edit::alone(4..7, "six".into(), caret, caret));
-            // Past the log's reach the typed words go in beside the others.
-            let typed = if writes > 1 { "six" } else { "" };
-            assert_eq!(body.as_str().replacen(typed, "", 1), now);
+            assert_eq!(body.as_str(), now);
         }
+        // The caret of the app's own words stands after the same word with `\r\n` lines.
+        let mut body = NoteBody::new("");
+        body.own_words("One\r\ntwo", Some((5..8, false)));
+        let caret = body.log[0].selection.unwrap().selection;
+        assert_eq!(&body.text[caret.range()], "two");
     }
 }

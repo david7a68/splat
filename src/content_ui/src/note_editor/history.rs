@@ -43,20 +43,50 @@ impl Change {
     }
 }
 
-/// The ranges where two texts differ, by their `parts`.
-fn hunks(old: &str, new: &str, parts: fn(&str) -> Vec<&str>) -> Vec<[Range<usize>; 2]> {
-    let (a, b) = (parts(old), parts(new));
-    let end =
-        |from: usize, parts: &[&str]| from + parts.iter().map(|part| part.len()).sum::<usize>();
+/// The words, or the lines, each with the filler after it: a space or a blank line alone is the
+/// same as any other.
+fn parts(text: &str, filler: fn(char) -> bool) -> Vec<&str> {
+    let (mut before, mut start) = (false, 0);
+    let starts = text.char_indices().filter(|(_, c)| {
+        let now = filler(*c);
+        std::mem::replace(&mut before, now) && !now
+    });
+    let ends = starts.map(|(at, _)| at).chain([text.len()]);
+    ends.map(|end| &text[std::mem::replace(&mut start, end)..end])
+        .collect()
+}
+
+/// The ranges where two texts differ, by their parts.
+fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2]> {
+    let (a, b) = (parts(old, filler), parts(new, filler));
+    let keys = [&a, &b].map(|parts| {
+        let keys = parts.iter().map(|part| part.trim_end_matches(filler));
+        keys.collect::<Vec<_>>()
+    });
     let deadline = Some(Instant::now() + Duration::from_millis(100));
-    let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, deadline);
+    let myers = similar::Algorithm::Myers;
+    let ops = similar::capture_diff_slices_deadline(myers, &keys[0], &keys[1], deadline);
     let (mut was, mut now) = (0..0, 0..0);
-    let mut hunks = Vec::new();
+    let mut hunks: Vec<[Range<usize>; 2]> = Vec::new();
+    let mut step = |old: &[&str], new: &[&str]| {
+        let len = |parts: &[&str]| parts.iter().map(|part| part.len()).sum::<usize>();
+        was = was.end..was.end + len(old);
+        now = now.end..now.end + len(new);
+        match hunks.last_mut() {
+            _ if old == new => {}
+            Some([before, after]) if before.end == was.start && after.end == now.start => {
+                (before.end, after.end) = (was.end, now.end);
+            }
+            _ => hunks.push([was.clone(), now.clone()]),
+        }
+    };
     for op in ops {
-        was = was.end..end(was.end, &a[op.old_range()]);
-        now = now.end..end(now.end, &b[op.new_range()]);
-        if op.tag() != similar::DiffTag::Equal {
-            hunks.push([was.clone(), now.clone()]);
+        let (old, new) = (&a[op.old_range()], &b[op.new_range()]);
+        if op.tag() == similar::DiffTag::Equal {
+            let pairs = old.chunks(1).zip(new.chunks(1));
+            pairs.for_each(|(old, new)| step(old, new));
+        } else {
+            step(old, new);
         }
     }
     hunks
@@ -65,13 +95,9 @@ fn hunks(old: &str, new: &str, parts: fn(&str) -> Vec<&str>) -> Vec<[Range<usize
 /// The changed words of the changed lines.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     let mut changes = Vec::new();
-    for [was, now] in hunks(old, new, |text| text.split_inclusive('\n').collect()) {
+    for [was, now] in hunks(old, new, |c| c == '\n') {
         let (old, new) = (&old[was], &new[now.clone()]);
-        let words = hunks(old, new, |line| {
-            line.split_inclusive(|c: char| !c.is_alphanumeric())
-                .collect()
-        });
-        for [was, to] in words {
+        for [was, to] in hunks(old, new, |c| !c.is_alphanumeric()) {
             let (prefix, suffix) = common(&old[was.clone()], &new[to.clone()]);
             changes.push(Change {
                 at: now.start + to.start + prefix,
@@ -96,8 +122,6 @@ pub(crate) struct Logged {
     pub changes: Vec<Change>,
     pub selection: Option<Placement>,
     pub step: bool,
-    /// Words from the file: a view takes them whole, but an edit under way is carried.
-    pub load: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -130,9 +154,6 @@ pub fn path(
     }
     let first = snapshot.log.iter().position(|logged| logged.from == at)?;
     let writes = &snapshot.log[first..];
-    if writes.iter().any(|logged| logged.load) {
-        return None;
-    }
     let mut path = Vec::new();
     for logged in writes {
         path.extend(logged.changes.iter().map(|change| (*change, None)));
@@ -249,9 +270,8 @@ pub(crate) enum Open {
 
 impl Open {
     pub fn of(joining: Joining, old: &str, new: &str) -> Self {
-        let typed = matches!(joining, Joining::Continues | Joining::AfterMove)
-            && !new.contains('\n')
-            && new.len() <= TYPED_BYTES;
+        let typed =
+            matches!(joining, Joining::Continues | Joining::AfterMove) && !new.contains('\n');
         if joining == Joining::NewThought || (typed && !new.is_empty()) {
             Self::Typing(Instant::now())
         } else if typed && !old.contains('\n') {
@@ -264,8 +284,7 @@ impl Open {
 
 const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
 const WORD_BREAK_BYTES: usize = 80;
-/// A longer insert is a paste: a step of its own.
-const TYPED_BYTES: usize = 32;
+const JOINED_BYTES: usize = 128;
 
 impl Step {
     pub fn join(&mut self, next: &Self) -> bool {
@@ -276,6 +295,7 @@ impl Step {
             (Open::Typing(last), Open::Typing(now))
                 if next.old.is_empty()
                     && now.duration_since(last) < TYPING_PAUSE
+                    && self.new.len() + next.new.len() <= JOINED_BYTES
                     && (self.new.len() < WORD_BREAK_BYTES
                         || !next.new.starts_with(char::is_whitespace))
                     // The caret can be inside the mark that closes a span.

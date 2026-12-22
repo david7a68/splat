@@ -14,11 +14,13 @@ use gpui::{
     div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use splat_content_ui::note_editor::history::{self, BodyRevision, Edit, Joining, Snapshot};
+use splat_content_ui::note_editor::history::{
+    self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
+};
 use splat_content_ui::note_editor::table::Cell;
 use splat_content_ui::note_editor::{
-    BlockKind, Follow, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped,
-    Taken, Toward, ViewSelection,
+    BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
+    Toward, ViewSelection,
 };
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
@@ -46,8 +48,9 @@ pub(super) struct Goal {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reveal {
+    /// The byte's line stays this far below the column's top.
+    Keep(usize, Pixels),
     Nearest,
-    Keep(Pixels),
 }
 
 pub(super) struct Frame {
@@ -405,6 +408,55 @@ impl NoteState {
         self.input.read(cx).focus_handle(cx).is_focused(window) || self.focus.is_focused(window)
     }
 
+    /// Where a byte is in the text area.
+    pub(super) fn bounds_at(&self, at: usize, cx: &App) -> Option<Bounds<Pixels>> {
+        let model = &self.model;
+        if !model.window().holds(at) {
+            return None;
+        }
+        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        self.input.read(cx).range_to_bounds(&(at..at))
+    }
+
+    fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
+        let open = self.bounds_at(at, cx).map(|line| line.top());
+        open.or_else(|| self.probe.row_top(at))
+    }
+
+    /// What to bring into view after changes that state no selection: what waits already, else
+    /// the first line in view that they leave whole. A note at its top stays there.
+    fn hold_view(&self, changes: &[(Change, Option<Placement>)], cx: &App) -> Option<Reveal> {
+        let kept = |range| {
+            let changes = changes.iter();
+            changes.fold(range, |range, (change, _)| change.covering(range))
+        };
+        match self.reveal {
+            Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Nearest) => return self.reveal,
+            None => {}
+        }
+        let (column, source) = (self.scroll.bounds(), self.model.source());
+        let (input, area) = (self.input.read(cx), self.input.read(cx).input_bounds());
+        if self.origin.y >= column.top() {
+            return None;
+        }
+        let rows = (0..).map(|row| column.top() + Type::Prose.line_px() * row as f32);
+        let mut rows = rows.take_while(|y| *y < column.bottom());
+        rows.find_map(|y| {
+            let place = point(column.center().x, y);
+            let at = if self.hole().is_some() && area.top() <= y && y < area.bottom() {
+                self.source_byte(input.index_for_mouse_position(place).0)?
+            } else {
+                self.now(self.probe.at(place)?)?.get()
+            };
+            let start = source[..at].rfind('\n').map_or(0, |end| end + 1);
+            let line = start..source[at..].find('\n').map_or(source.len(), |end| at + end);
+            let top = self.top_of(start, cx)? - column.top();
+            let now = kept(line.clone());
+            (!line.is_empty() && now.len() == line.len()).then_some(Reveal::Keep(now.start, top))
+        })
+    }
+
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
         let head = self.model.display()?.selection.head.get();
         self.input.read(cx).range_to_bounds(&(head..head))
@@ -423,17 +475,20 @@ impl NoteState {
         if self.refit {
             self.reveal = Some(reveal);
         }
-        let Some(caret) = self.caret_line(cx).filter(|_| !self.model.holding()) else {
-            return false;
-        };
         let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
         let line = Type::Prose.line_px();
-        let (top, bottom) = (caret.top() - line, caret.bottom() + line);
-        let y = match reveal {
-            Reveal::Keep(at) => offset.y + column.top() + at - caret.top(),
-            Reveal::Nearest if top < column.top() => offset.y + column.top() - top,
-            Reveal::Nearest if bottom > column.bottom() => offset.y - (bottom - column.bottom()),
-            Reveal::Nearest => return false,
+        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
+        let caret = caret.map(|caret| (caret.top() - line, caret.bottom() + line));
+        let y = match (reveal, caret) {
+            (Reveal::Keep(at, top), _) => match self.top_of(at, cx) {
+                Some(now) => offset.y + column.top() + top - now,
+                None => return false,
+            },
+            (_, Some((top, _))) if top < column.top() => offset.y + column.top() - top,
+            (_, Some((_, bottom))) if bottom > column.bottom() => {
+                offset.y - (bottom - column.bottom())
+            }
+            _ => return false,
         };
         let y = y.clamp(-self.scroll.max_offset().y, px(0.));
         self.scroll.set_offset(point(offset.x, y));
@@ -795,13 +850,27 @@ impl Ed<'_, '_> {
         let path = self
             .cache
             .and_then(|cache| history::path(now, cache, asked));
-        self.program(|model| {
-            let how = path.as_deref().map_or(Follow::Whole, Follow::Changes);
-            model.follow(&now.words, how);
+        // Another note's words, or a file that moved: no selection goes on to them.
+        let known = path.is_some();
+        let path = path.unwrap_or_else(|| {
+            let changes = history::changes_between(self.model.source(), &now.words);
+            changes.into_iter().map(|change| (change, None)).collect()
         });
+        // Only a selection that a change states moves the view.
+        let stated = path.iter().any(|(_, stated)| stated.is_some());
+        let view = (!stated).then(|| self.hold_view(&path, self.cx));
+        self.program(|model| {
+            if let Some(selection) = model.selection().filter(|_| !known) {
+                model.set_selection(model.caret(selection.head.get()));
+            }
+            model.follow(&now.words, &path);
+        });
+        if let Some(view) = view {
+            self.reveal = view;
+        }
         self.cache = Some(now.revision);
         self.picker.follow(now);
-        if path.is_none() {
+        if !known {
             self.pointer = Pointer::Idle;
             self.last_click = None;
             self.s.probe.let_go(self.cx);
@@ -869,7 +938,8 @@ impl Ed<'_, '_> {
         }
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
-            self.reveal.get_or_insert(Reveal::Keep(top));
+            let at = self.read().caret();
+            self.reveal.get_or_insert(Reveal::Keep(at, top));
         }
         self.program(NoteModel::toggle_source);
         self.source_changed();

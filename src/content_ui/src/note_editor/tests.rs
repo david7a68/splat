@@ -50,13 +50,8 @@ impl Doc {
 
     pub fn follow(&mut self) {
         let snapshot = self.words.snapshot();
-        match path(&snapshot, self.at, Some(snapshot.revision)) {
-            Some(changes) => {
-                self.model
-                    .follow(&snapshot.words, Follow::Changes(&changes));
-            }
-            None => self.model.follow(&snapshot.words, Follow::Whole),
-        }
+        let changes = path(&snapshot, self.at, Some(snapshot.revision)).unwrap();
+        self.model.follow(&snapshot.words, &changes);
         self.at = snapshot.revision;
     }
 
@@ -235,6 +230,16 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     assert!(doc.step(true) && doc.step(true));
     assert_eq!(doc.words.as_str(), "Roadabcd\nef.\n\nWolves.\n");
     assert!(doc.step(false));
+    // A link whose file could not be made goes again, and Redo stays.
+    let ferry = doc.words.to_string();
+    let link = doc.model.pick(9..9, "[[Oak]]", LinkEdit::Insert).unwrap();
+    let cancel = LinkEdit::Cancel(link.before);
+    doc.hand(link);
+    let gone = doc.model.pick(9..16, "", cancel).unwrap();
+    doc.hand(gone);
+    assert!(doc.words.as_str() == ferry && doc.step(false));
+    assert_eq!(doc.words.as_str(), "Roadabcd\ng.\n\nWolves.\n");
+    assert!(doc.step(true));
     doc.type_words("h");
     assert!(!doc.step(false), "a new edit ends Redo");
 
@@ -262,6 +267,22 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     assert!(doc.step(true));
     assert_eq!(doc.words.as_str(), "Old");
     assert_eq!(doc.model.selection(), Some(select(0..3, true)));
+    // A step takes a word after 79 bytes, and never more than 128 bytes.
+    let words = "a".repeat(79);
+    let keys = vec!["é"; 65];
+    for (typed, first) in [
+        (vec![&*words, " y"], 81),
+        (vec![&*words, "b", " y"], 80),
+        (keys, 128),
+    ] {
+        let mut doc = Doc::new("");
+        doc.model.open();
+        typed.iter().for_each(|key| doc.type_words(key));
+        while doc.words.steps().0 > 1 {
+            doc.step(true);
+        }
+        assert_eq!(doc.words.as_str().len(), first);
+    }
 }
 
 fn hits(source: &str, word: &str) -> Vec<Range<usize>> {
@@ -381,12 +402,23 @@ fn a_selection_follows_a_write() {
         let at = old.find(words).unwrap();
         doc.model.set_selection(select(at..at + words.len(), true));
         let new = old.replace("scout", "guard").replace("red tower", "mill");
+        let again = new.replace("The", "Then the");
         doc.words.own_words(&new, None);
+        // Words from the file move it too.
+        doc.words.loaded(&again);
         doc.follow();
         let selection = doc.model.selection().unwrap();
-        assert_eq!(&new[selection.range()], now);
+        assert_eq!(&again[selection.range()], now);
         assert_eq!(selection.reversed(), !now.is_empty());
     }
+    // Only the heading is the same line. The blank lines below it are no place to go to.
+    let mut doc = Doc::new("## Recap\n\n## Plan\n\n## What happened\n\n");
+    doc.model.move_to_edge(Toward::End);
+    let new = "## What happened\n\nBells rang.\n\nGulls came.\n\nWait.";
+    doc.words.own_words(new, None);
+    doc.follow();
+    let caret = doc.model.selection().unwrap().head.get();
+    assert_eq!(&new[..caret], "## What happened\n\n");
 }
 
 #[test]
