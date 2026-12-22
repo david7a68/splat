@@ -7,9 +7,10 @@ use crate::{
     persistence::Campaign,
     world::{
         self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
-        checks::{self, Checks, Found, decide_file, reopening},
+        checks::{self, Checks, Found, put_task, reopening},
         file_fault::{FileFault, read_note},
         files::{Files, SavedCard, Went, act_parts},
+        lines::Task,
         repair::Repair,
         texts::DraftUse,
     },
@@ -198,16 +199,12 @@ impl NewForm {
     }
 }
 
-/// A question to tick, answer or open again: its line in the note as the DM saw it.
+/// A question to tick, answer or open again, by its name as the DM saw it.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
-    line: String,
-    /// Which of the note’s tasks with these words it is, and how many there are.
-    which: (usize, usize),
-    /// The line of the note that the last read or write found it on.
-    at: usize,
+    task: Task,
     pub answer: String,
     pub question: String,
     pub note_name: String,
@@ -215,15 +212,15 @@ pub struct Tick {
 
 impl Tick {
     pub fn reopening(&self) -> bool {
-        reopening(&self.line)
+        reopening(&self.task.words)
     }
 
     fn asks_the_same(&self, other: &Self) -> bool {
-        (self.note, self.which, &self.line) == (other.note, other.which, &other.line)
+        (self.note, &self.task) == (other.note, &other.task)
     }
 
     fn object(&self) -> String {
-        format!("{}/{}/{}:{}", self.campaign, self.note, self.at, self.line)
+        format!("{}/{}/{:?}", self.campaign, self.note, self.task)
     }
 }
 
@@ -292,7 +289,8 @@ pub struct WorldPage {
     open: Open,
     /// The answers that the DM writes, each under its question.
     answers: Vec<AnswerDraft>,
-    ticks: Vec<Tick>,
+    /// The questions with an Undo, each with its name since the act.
+    ticks: Vec<(Tick, Task)>,
     checks: Option<(u64, Arc<Checks>)>,
     /// Each note that cannot be read: its path, the cause and the whole words.
     broken: Vec<(String, String, String)>,
@@ -406,15 +404,16 @@ impl WorldPage {
         self.checks = Some((generation, Arc::clone(&index.world_checks)));
         let campaign_id = campaign.id;
         // A note that cannot be read now ends nothing.
-        let ended = self.ticks.extract_if(.., |tick| {
+        let ended = self.ticks.extract_if(.., |(tick, now)| {
             tick.campaign == campaign_id
                 && index.position(tick.note).is_some_and(|at| {
-                    read_note(&campaign.path, &index.items[at].entry.path).is_ok_and(|text| {
-                        decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_none()
+                    let entry = &index.items[at].entry;
+                    read_note(&campaign.path, &entry.path).is_ok_and(|text| {
+                        put_task(&text, &entry.name, now, &tick.task.words).is_none()
                     })
                 })
         });
-        for tick in ended {
+        for (tick, _) in ended {
             self.acts.changed(tick.object());
         }
         self.broken = index
@@ -1012,14 +1011,10 @@ impl WorldPage {
     }
 
     fn tick(&self, index: &ContentIndex, found: &Found) -> Option<Tick> {
-        let (at, line) = found.open_box.clone()?;
-        let item = &index.items[found.page];
         Some(Tick {
             campaign: self.campaign?,
-            note: item.entry.id,
-            which: checks::which(&item.lines, &line, at)?,
-            line,
-            at,
+            note: index.items[found.page].entry.id,
+            task: found.open_box.as_ref()?.1.clone(),
             answer: String::new(),
             question: found.words.clone(),
             note_name: index.shown_name(found.page),
@@ -1128,30 +1123,38 @@ impl WorldPage {
     }
 
     /// Ticks, answers or opens a question again in its note.
-    pub fn decide(&mut self, mut tick: Tick) -> bool {
-        if let Err(why) = self.write_tick(&mut tick, true) {
-            self.acts.refuse(why);
-            return false;
-        }
+    pub fn decide(&mut self, tick: Tick) -> bool {
+        let to = checks::answered(&tick.task.words, &tick.answer);
+        let now = match self.write_task(&tick, &tick.task, to.as_deref()) {
+            Ok(now) => now,
+            Err(why) => {
+                self.acts.refuse(why);
+                return false;
+            }
+        };
         let (done, verb) = match (tick.reopening(), tick.answer.is_empty()) {
             (true, _) => ("Reopened", "reopen"),
             (false, true) => ("Ticked", "tick"),
             (false, false) => ("Answered", "answer"),
         };
         let what = format!("“{}” in {}", tick.question, tick.note_name);
-        let undone = tick.clone();
+        let (undone, left) = (tick.clone(), now.clone());
         self.acts.done(
             tick.object(),
             format!("{done} {what}."),
             format!("Undo {verb} {what}"),
-            move |page| page.write_tick(&mut undone.clone(), false),
+            move |page| {
+                let back = Some(&*undone.task.words);
+                page.write_task(&undone, &left, back).map(drop)
+            },
         );
-        self.ticks.retain(|other| other.object() != tick.object());
-        self.ticks.push(tick);
+        self.ticks.retain(|(other, _)| !other.asks_the_same(&tick));
+        self.ticks.push((tick, now));
         true
     }
 
-    fn write_tick(&mut self, tick: &mut Tick, done: bool) -> Result<(), String> {
+    /// Gives a task of the question’s note other words. The answer is its name after that.
+    fn write_task(&mut self, tick: &Tick, task: &Task, to: Option<&str>) -> Result<Task, String> {
         let (Some(campaign), Some(index)) = (&self.reader.campaign, &self.reader.index) else {
             return Err("The campaign’s notes are still loading.".into());
         };
@@ -1168,21 +1171,20 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
-        let entry = &item.entry;
-        let (line, answer) = (&tick.line, &tick.answer);
+        let (entry, mut now) = (&item.entry, None);
         self.reader
             .texts()
             .write(campaign, &entry.path, entry.id, |before| {
-                if done && let Some(at) = checks::find_task(before, line, tick.which) {
-                    tick.at = at;
-                }
-                decide_file(before, tick.at, line, answer, done).ok_or_else(|| {
+                let put = to.and_then(|to| put_task(before, &entry.name, task, to));
+                let (after, name) = put.ok_or_else(|| {
                     let name = &entry.name;
                     format!("This question changed in {name}. Nothing was written.")
-                })
+                })?;
+                now = Some(name);
+                Ok(after)
             })?;
         self.reload.add(index.changed_note(tick.note));
-        Ok(())
+        now.ok_or_else(|| "Nothing was written.".into())
     }
 
     /// The rows above the notes: the questions and the suggestions, while there are any.
@@ -1647,12 +1649,20 @@ mod tests {
         let answers = questions.map(|found| &*page.answer_for(&index, found).unwrap().tick.answer);
         assert_eq!(answers.collect::<Vec<_>>(), ["Rook", "Ash"]);
 
-        // One of the two questions went, and no one can tell which: the DM chooses.
+        // The section of one question went, and an equal question took its line: its answer stays
+        // and goes to no other question, also before the page reads the note again.
+        let ash = page.answers[1].id;
+        let west = "- [ ] Who?\n\n## West\n\n- [ ] Who?\n";
+        read(west);
+        page.save_answer(ash);
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with(west));
+        assert!(page.acts.refusal().unwrap().contains("changed in Gate"));
+        assert_eq!(page.answers.len(), 2);
         let index = read("- [ ] Who?\n- [ ] Why?\n");
         open(&mut page, &index);
         let lost = page.lost_answers(&index);
-        let (id, to) = (lost[1].0.id, lost[1].1[1].clone());
-        assert_eq!((lost.len(), &*to.question), (2, "Why?"));
+        let (id, to) = (lost[0].0.id, lost[0].1[0].clone());
+        assert_eq!((lost.len(), &*to.question), (1, "Why?"));
         page.move_answer(id, &to);
         page.save_answer(id);
         let text = || std::fs::read_to_string(&path).unwrap();

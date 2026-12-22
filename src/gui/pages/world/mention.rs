@@ -1,15 +1,19 @@
 //! Turn one displayed mention into a link, at its source line only.
 use super::{SplatRoot, reader::Host, world};
 use crate::matching::{FindOptions, Needle};
-use crate::world::{aliases, edit, lines::SourceLine};
+use crate::world::{aliases, edit, lines::Line, lines::SourceLine};
 use gpui::Context;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use splat_content_ui::note_editor::{NoteModel, parse};
 use std::ops::Range;
 use uuid::Uuid;
 
-fn name_range(body: &str, line: SourceLine, names: &[&str]) -> Option<Range<usize>> {
-    let within = line.range(body)?;
+/// The first name in the line that the DM saw: its words, its place and the heading above it.
+fn name_range(body: &str, title: &str, seen: &Line, names: &[&str]) -> Option<Range<usize>> {
+    let lines = crate::world::lines::lines(body, title, &Default::default());
+    let mut same = lines.iter().filter(|line| line.source == seen.source);
+    let line = same.find(|line| line.heading == seen.heading)?;
+    let within = line.source.range(body)?;
     let hidden = splat_content_ui::note_editor::comments::comments(body);
     let needles: Vec<_> = names
         .iter()
@@ -87,7 +91,10 @@ pub(crate) fn link_mention(
         .link_mention(from, &item.entry.name, |body| {
             let mut names = aliases(&item.entry);
             names.push(&item.entry.name);
-            let hit = name_range(body, line, &names)
+            let mut lines = from.lines.iter();
+            let hit = lines
+                .find(|seen| seen.source == line)
+                .and_then(|seen| name_range(body, &from.entry.name, seen, &names))
                 .ok_or("The mention changed. Open the source note to check its words.")?;
             let mut model = NoteModel::new(body);
             model.set_managed(Some(crate::world::texts::managed_block));
@@ -119,9 +126,14 @@ mod tests {
     fn mentions_are_scoped_to_visible_prose_in_the_original_passage() {
         let body = "Ash guards the gate.\n\nAshfall, %%Ash%%, `Ash`, [[Home|Ash]] and ASH Hill.";
         let lines = crate::world::lines::lines(body, "Road", &Default::default());
-        let last = lines.last().unwrap().source;
-        let hit = name_range(body, last, &["Ash", "Ash Hill"]).unwrap();
+        let last = lines.last().unwrap();
+        let hit = name_range(body, "Road", last, &["Ash", "Ash Hill"]).unwrap();
         assert_eq!(&body[hit], "ASH Hill");
-        assert!(name_range(&body.replace("Hill", "Hut"), last, &["Ash"]).is_none());
+        assert!(name_range(&body.replace("Hill", "Hut"), "Road", last, &["Ash"]).is_none());
+        // The section of the mention went, and an equal line of the next one took its place.
+        let two = "## East\nAsh waits.\n## West\nAsh waits.\n";
+        let east = &crate::world::lines::lines(two, "Road", &Default::default())[1];
+        assert!(name_range(two, "Road", east, &["Ash"]).is_some());
+        assert!(name_range(&two[two.find("## West").unwrap()..], "Road", east, &["Ash"]).is_none());
     }
 }
