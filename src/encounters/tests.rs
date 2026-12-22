@@ -679,6 +679,102 @@ fn a_draft_with_a_fault_writes_nothing_and_says_where() {
 }
 
 #[test]
+fn a_new_note_takes_a_free_name_in_the_folder_of_campaign_md() {
+    let mut desk = Desk::new();
+    let (scout, active, manifest) = (desk.scout, desk.active.clone(), desk.text("Campaign.md"));
+    let folder = |desk: &mut Desk, value: &str| {
+        let fields = format!("splat_schema: 2\nsplat_group_folder: {value}");
+        desk.write(
+            "Campaign.md",
+            &manifest.replacen("splat_schema: 2", &fields, 1),
+        );
+        desk.read();
+    };
+    let taken = "Encounters/Bridge 2.md";
+    fs::create_dir(desk.dir.path().join("Encounters")).unwrap();
+    desk.write(taken, "Keep this note.");
+    folder(&mut desk, "Encounters");
+    desk.page.new_encounter();
+    desk.draft().name = "Bridge".into();
+    for _ in 0..2 {
+        desk.page.new_owned_group();
+        desk.draft().groups.last_mut().unwrap().name = "Bridge".into();
+        desk.page.add_creature(Roster::Encounter, scout, true);
+    }
+    // Groups for any encounter need names of their own, also in one save.
+    for name in ["bridge", "Élan"] {
+        for (group, name) in desk.draft().groups.iter_mut().zip([name, "élan"]) {
+            group.more.encounter = None;
+            group.name = name.into();
+        }
+        desk.refuses();
+        let words = desk.page.save_error().unwrap();
+        assert!(words.contains("needs a name of its own"), "{words}");
+        assert!(!desk.holds("Encounters/Bridge.md"));
+    }
+    let own = desk.draft().id;
+    for group in &mut desk.draft().groups {
+        group.more.encounter = Some(EntryRef::id(own));
+        group.name = "Bridge".into();
+    }
+    desk.saves();
+    let paths = desk.draft().groups.iter();
+    let paths: Vec<_> = paths.map(|group| group.path.clone()).collect();
+    assert_eq!(paths, ["Encounters/Bridge 3.md", "Encounters/Bridge 4.md"]);
+    assert_eq!(desk.text(taken), "Keep this note.");
+    // A folder that is wrong in the file is repaired with the unsaved group open.
+    folder(&mut desk, "42");
+    desk.page.new_group();
+    desk.page.group.as_mut().unwrap().name = "Relief".into();
+    desk.page.add_creature(Roster::Group, scout, true);
+    assert!(!desk.page.save_group());
+    desk.page.set_folder(CombatFolder::Groups, "Combat/Groups");
+    desk.page.save_folder(CombatFolder::Groups, &active);
+    assert!(desk.page.save_group() && desk.holds("Combat/Groups/Relief.md"));
+}
+
+#[test]
+fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
+    let mut desk = Desk::new();
+    let (active, scout) = (desk.active.clone(), desk.scout);
+    let fight = crate::world::StartFight {
+        name: "Scout".into(),
+        creature: Some(scout),
+        npc: false,
+    };
+    let start = |desk: &mut Desk| {
+        desk.page.start_fight_with(&fight, &active);
+        let run = desk.page.run.take().expect("a fight");
+        fs::remove_file(run.path().unwrap()).unwrap();
+        let names = desk.page.saved_names();
+        (run.source(), names.len())
+    };
+    let first = start(&mut desk);
+    assert_eq!(start(&mut desk), first, "the same encounter again");
+    let path = "Encounters/Fight with Scout.md";
+    desk.open(path);
+    let key = desk.keys()[0].clone();
+    desk.page.set_count(&key, &Ok(3));
+    desk.saves();
+    let three = desk.text(path);
+    let other = start(&mut desk);
+    assert!(
+        other.0 != first.0 && other.1 == 2,
+        "three scouts are another fight"
+    );
+    assert_eq!(desk.text(path), three);
+    // Unsaved work of any kind holds it, and the routes of the plan.
+    desk.page.new_group();
+    let group = desk.page.group.as_ref().unwrap().id;
+    desk.page.start_fight_with(&fight, &active);
+    assert!(!desk.page.has_run() && desk.page.take_refusal().is_some());
+    let refused = |open: PlanOpen| matches!(open, PlanOpen::Refused(_));
+    assert!(refused(desk.page.new_from_plan(None)) && refused(desk.page.new_group_in_plan()));
+    assert!(refused(desk.page.open_group_in_plan("Any.md", &active)));
+    assert_eq!(desk.page.group.as_ref().unwrap().id, group);
+}
+
+#[test]
 fn undo_puts_back_only_what_its_act_left() {
     let names = |desk: &Desk| desk.page.roster_names().unwrap();
     let mut desk = Desk::arena();
