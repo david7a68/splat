@@ -17,7 +17,7 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
     drafts.extend(app.world_page.reader.draft_uses());
     drafts.extend(app.lookup.reader.draft_uses());
     drafts.extend(app.lookup.generated_place().map(|place| place.draft_use()));
-    drafts.extend(root.pages.world.thread_uses(&campaign, &mut app.sessions));
+    drafts.extend(root.pages.world.thread_uses(campaign.id));
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
     {
@@ -141,12 +141,12 @@ pub(super) fn page_acts(
     );
     if let Some((campaign, note)) = root.app.campaigns.active_id().zip(open) {
         let threads = &root.pages.world.threads;
-        let own = format!("{campaign}/{note}/");
+        let own = super::threads::object((campaign, note));
         let acts = threads.acts.newest_first();
         lines.extend(kit::acts(
             "world-thread-draft-result",
             scope,
-            acts.filter(|act| act.object.starts_with(&own)),
+            acts.filter(|act| act.object == own),
             cx,
             |root| &mut root.pages.world.threads,
             |threads| &mut threads.acts,

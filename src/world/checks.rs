@@ -638,11 +638,9 @@ mod tests {
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
-        assert_eq!(open.page_starts(0, 1), (None, 0, Some(second)));
-        assert_eq!(open.page_starts(second, 1), (Some(first), second, None));
-        assert_eq!(open.groups_from(second).next().unwrap()[0].page, second);
         open.replace(second, Vec::new());
-        assert_eq!(open.page_starts(second, 1), (None, first, None));
+        assert_eq!((open.len(), open.groups().count()), (1, 1));
+        assert_eq!(open.iter().next().unwrap().page, first);
         let (at, line) = checks
             .questions
             .iter()
@@ -652,7 +650,7 @@ mod tests {
             .clone()
             .unwrap();
         let file = std::fs::read_to_string(dir.path().join("Places/Kabrigar.md")).unwrap();
-        let ticked = tick_file(&file, at, &line, true).unwrap();
+        let ticked = decide_file(&file, at, &line, "", true).unwrap();
         assert_eq!(
             ticked,
             file.replacen("- [ ] Who rules it now?", "- [x] Who rules it now?", 1)
@@ -667,12 +665,12 @@ mod tests {
         );
         let edited = format!("{ticked}- More words.\n");
         assert_eq!(
-            tick_file(&edited, at, &line, false).unwrap(),
+            decide_file(&edited, at, &line, "", false).unwrap(),
             format!("{file}- More words.\n")
         );
-        assert_eq!(tick_file(&file, at, &line, false), None);
+        assert_eq!(decide_file(&file, at, &line, "", false), None);
         let reworded = file.replace("Who rules it now?", "Who rules it?");
-        assert_eq!(tick_file(&reworded, at, &line, true), None);
+        assert_eq!(decide_file(&reworded, at, &line, "", true), None);
         let body = "- [ ] Who pays Rook\n  to open the gate?\n";
         let (at, question) = super::super::lines::lines(body, "Rook", &Default::default())
             .into_iter()
@@ -680,11 +678,11 @@ mod tests {
             .unwrap();
         assert_eq!(question, "- [ ] Who pays Rook\n  to open the gate?");
         assert_eq!(
-            tick_file(body, at, &question, true).as_deref(),
+            decide_file(body, at, &question, "", true).as_deref(),
             Some("- [x] Who pays Rook\n  to open the gate?\n")
         );
         let changed = body.replace("open the gate", "kill the king");
-        assert_eq!(tick_file(&changed, at, &question, true), None);
+        assert_eq!(decide_file(&changed, at, &question, "", true), None);
         let short = "- [ ] Who pays Rook";
         assert_eq!(decide_file(body, at, short, "The guild.", true), None);
         let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
@@ -725,19 +723,12 @@ mod tests {
             decide_file(&saved, at, &question, "The guild.", false),
             Some(format!("---\nname: Gate\n---\n{body}"))
         );
-        assert_eq!(checks.wanted().len(), 1);
-        assert_eq!(
-            checks
-                .wanted()
-                .next()
-                .map(|(name, n, _)| (name, n))
-                .unwrap(),
-            ("Kaun", 2)
-        );
-        assert_eq!(
-            names(checks.wanted().next().unwrap().2),
-            ["Kabrigar", "The Revolt"]
-        );
+        let wanted: Vec<_> = checks.requests().iter().collect();
+        let [((Reverse(2), words), pages)] = wanted.as_slice() else {
+            panic!("{wanted:?}")
+        };
+        assert_eq!(words, "Kaun");
+        assert_eq!(names(pages), ["Kabrigar", "The Revolt"]);
         assert_eq!(
             checks.no_summary.iter().map(name).collect::<Vec<_>>(),
             ["Painted Hall", "Rook", "Watch Post"],
@@ -773,11 +764,9 @@ mod tests {
         std::fs::write(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = index.world_checks();
-        let (name, count, pages) = checks
-            .wanted()
-            .find(|(name, _, _)| *name == "Places/Old Ford")
-            .unwrap();
-        assert_eq!((count, pages.len()), (1, 1));
+        let name = "Places/Old Ford";
+        let pages = &checks.requests()[&(Reverse(1), name.to_owned())];
+        assert_eq!(pages.len(), 1);
         let page = pages[0];
         assert_eq!(index.items[page].entry.path, file);
         let example = checks.example(page, name).unwrap();
@@ -813,21 +802,23 @@ mod tests {
         assert!(
             !updated
                 .world_checks()
-                .wanted()
-                .any(|(name, _, _)| name == "Places/Old Ford")
+                .requests()
+                .keys()
+                .any(|(_, name)| name == "Places/Old Ford")
         );
         let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let requests = |index: &ContentIndex| {
             index
                 .world_checks()
-                .wanted()
-                .map(|(name, count, sources)| {
+                .requests()
+                .iter()
+                .map(|((Reverse(count), name), sources)| {
                     let mut paths = sources
                         .iter()
                         .map(|&at| index.items[at].entry.path.clone())
                         .collect::<Vec<_>>();
                     paths.sort();
-                    (name.to_owned(), count, paths)
+                    (name.clone(), *count, paths)
                 })
                 .collect::<Vec<_>>()
         };

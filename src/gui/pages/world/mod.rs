@@ -26,6 +26,7 @@ mod threads;
 actions!(world, [Escape]);
 
 const LIST_WIDTH: f32 = 260.0;
+const DETAIL_ROOM: f32 = 430.0;
 const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 
 #[derive(Default)]
@@ -171,11 +172,14 @@ pub(crate) fn render(
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));
+    // Beside an open Lookup the list gives its room to the note first.
     let list_width = if directory {
-        (width * 0.4).min(px(LIST_RANGE.end))
+        width * 0.4
     } else {
-        (width * 0.22).clamp(px(LIST_WIDTH), px(LIST_RANGE.end))
-    };
+        (width * 0.22).max(px(LIST_WIDTH))
+    }
+    .min(width - px(DETAIL_ROOM))
+    .clamp(px(LIST_RANGE.start), px(LIST_RANGE.end));
     let size = kit::ListSize::new(
         kit::edge::WORLD,
         list_width,

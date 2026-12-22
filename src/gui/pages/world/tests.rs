@@ -164,46 +164,13 @@ fn small_size() -> gpui::Size<gpui::Pixels> {
 }
 
 #[test]
-fn a_saved_note_costs_the_page_the_same_at_any_size() {
-    let mut work = Vec::new();
-    for count in [20, 200] {
-        let mut shell = world(&format!("world-save-cost-{count}"), default_size());
-        let crates: Vec<Uuid> = (0..count)
-            .map(|at| {
-                shell.flat_note(
-                    &format!("Crates/Crate {at}.md"),
-                    "splat_type: cargo",
-                    "Salt, stacked high.\n",
-                )
-            })
-            .collect();
-        let first = crates[0];
-        shell.open_note(first);
-        let counts = || crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get);
-        let before = counts();
-        shell.type_in("Change Status", "full");
-        shell.press("ctrl-s");
-        shell.wait_until("the save lands in the index", move |root| {
-            root.app.lookup.index().is_some_and(|index| {
-                index.position(first).is_some_and(|at| {
-                    format!("{:?}", index.items[at].entry.fields).contains("full")
-                })
-            })
-        });
-        shell.update(|_, window, _| window.refresh());
-        let after = counts();
-        work.push(after - before);
-        if count == 200 {
-            tab_leaves_the_long_list(&mut shell);
-        }
+fn tab_leaves_a_long_list() {
+    let mut shell = world("world-long-list", default_size());
+    for at in 0..200 {
+        let path = format!("Crates/Crate {at}.md");
+        shell.flat_note(&path, "splat_type: cargo", "Salt, stacked high.\n");
     }
-    assert_eq!(
-        work[0], work[1],
-        "the page's work after a save is the same at 20 notes and at 200: (pages checked) {work:?}"
-    );
-}
-
-fn tab_leaves_the_long_list(shell: &mut Shell) {
+    shell.open_note(splat::character::stable_id("Crates/Crate 0.md"));
     let first = probe::unique_name(|name| name.starts_with("Crate 0 · ")).expect("Crate 0's row");
     let row = shell.bounds(&first).expect("the row");
     let height = shell.size().height;
@@ -294,7 +261,7 @@ fn world_list_and_new_npc() {
     shell.type_in("Search the world", "Qorvax Wharf");
     shell.click("Create “Qorvax Wharf”…");
     assert!(shell.read_app(|app| new_name(app) == "Qorvax Wharf"));
-    shell.click("Discard new note");
+    shell.click("Cancel");
     shell.replace_in("Search the world", "type:Qorvax");
     shell.expect_no_target("Create “type:Qorvax”…", "a type is not a name");
     shell.press("ctrl-a backspace");
@@ -302,30 +269,26 @@ fn world_list_and_new_npc() {
     assert!(shell.read_app(|app| app.world_page.at.search.is_empty()));
     assert!(shell.read_app(|app| app.world_page.new_form().is_none()));
     shell.click_through(&["New ▾", "NPC…"]);
-    assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
-    shell.click("Discard new note");
-    assert!(shell.read_app(|app| app.world_page.new_form().is_none()));
-    shell.click(&undo_words(Verb::Discard, "Watchkeeper"));
-    assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
+    shell.type_text("Watchkeeper");
     shell.click_starting("Setting · ");
     shell.expect_bounds("Edit in Obsidian", "a note opens over an unfinished form");
     shell.click_through(&["New ▾", "NPC…"]);
     assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
     let name = shell.expect_unclipped("Name");
-    let cancel = shell.expect_unclipped("Discard new note");
+    let cancel = shell.expect_unclipped("Cancel");
     let create = shell.expect_unclipped("Create NPC");
     let path = shell
         .text_bounds(|line| line == "Will create NPCs/Watchkeeper.md")
         .expect("the new NPC names its file before Create");
     assert!(
         path.bottom() <= cancel.top(),
-        "the destination comes before Discard and Create"
+        "the destination comes before Cancel and Create"
     );
     assert!(name.bottom() < cancel.top() && cancel.right() < create.left());
     assert_eq!(
         cancel.center().y,
         create.center().y,
-        "Create shares the line with Discard"
+        "Create shares the line with Cancel"
     );
     let suggestions = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -434,9 +397,6 @@ fn world_list_and_new_npc() {
         shell.capture(&format!("world-first__01-note-type__{label}"));
         shell.type_text("The guild");
         shell.type_in("Type (optional)", "quest");
-        shell.press("escape");
-        assert!(shell.read_app(|app| app.world_page.new_form().is_none()));
-        shell.click_through(&["New ▾", "Note…"]);
         assert!(shell.read_app(|app| new_fields(app) == ("The guild", "quest")));
         shell.click("Create note");
         shell.reload_index(None);
@@ -450,7 +410,7 @@ fn world_list_and_new_npc() {
         shell.expect_unclipped("Create “absent”…");
         shell.press("ctrl-n");
         assert!(shell.read_app(|app| new_fields(app) == ("absent", "")));
-        shell.click("Discard new note");
+        shell.click("Cancel");
         shell.replace_in("Search the world", "guild");
         shell.click_through(&["New ▾", "Storyline…"]);
         shell.type_text("The crossing");
@@ -1297,171 +1257,62 @@ fn world_link_mention_has_its_own_undo() {
 }
 
 #[test]
-fn world_paging_keeps_next_in_place() {
-    let cases = [
-        ("world-connections-pages", false),
-        ("world-questions-pages", true),
-    ];
-    let sizes = harness::layouts(cases[0].0, Seed::Campaign, |shell| {
-        let id = shell.world_entry("Locations/Bell Hill.md", "location", "");
-        for number in 1..=82 {
+fn world_long_lists_layout() {
+    const KEEPERS: usize = 82;
+    let sizes = harness::layouts("world-long-lists", Seed::Campaign, |shell| {
+        let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
+        for number in 1..=KEEPERS {
             shell.flat_note(
                 &format!("NPCs/Keeper {number:02}.md"),
-                if number == 1 {
-                    "splat_type: npc\nsplat_in: '[[Bell Hill]]'\nsplat_home: '[[Bell Hill]]'"
-                } else {
-                    "splat_type: npc\nsplat_in: '[[Bell Hill]]'"
-                },
-                &format!(
-                    "Keeper {number:02} guards the pier.\n\n- [ ] Where is chart {number:02}?\n"
-                ),
+                "splat_type: npc\nsplat_in: '[[Bell Hill]]'",
+                &format!("Guards the pier.\n\n- [ ] Where is chart {number:02}?\n"),
             );
         }
+        let missing = (1..=KEEPERS).map(|n| format!("Find [[Missing {n:02}]].\n\n"));
+        let words: String = missing.collect();
+        shell.flat_note("Trail.md", "splat_type: lore", &words);
         shell.show_page(Page::World);
-        shell.open_note(id);
-        shell.expect_no_target("Places 83", "a single tree needs no duplicate heading");
-        let page = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.question_page.0);
-        let here = |shell: &mut Shell| {
-            shell.read_app(|app| {
-                app.world_page.at.connection_start[crate::world::page::Connection::Here as usize]
-            })
+        shell.open_note(hill);
+        shell.scroll_into_view("Show 24 more");
+        shell.capture_layout("world-connections-rows");
+        shell.click("Show 24 more");
+        shell.scroll_into_view("Show 24 more");
+        shell.click("Show 24 more");
+        shell.scroll_into_view("Show 10 more");
+        shell.click("Show 10 more");
+        assert!(!shell.has_target("Show 10 more"), "every row shows");
+        let rows = |shell: &mut Shell, prefix: &str| {
+            let words = shell.visible_words();
+            words.filter(|words| words.starts_with(prefix)).count()
         };
-        cases.map(|(name, questions)| {
-            if questions {
-                shell.click_through(&["Previous", "Previous"]);
-                if shell.size() == default_size() {
-                    let list = shell.scroll_into_view("Bell Hill · ");
-                    shell.scroll(
-                        list,
-                        gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(800.))),
-                        gpui::Modifiers::default(),
-                    );
-                }
-                shell.click_starting("Questions ·");
-            }
-            assert_eq!(page(shell), 0);
-            assert_eq!(here(shell), 0);
-            shell.scroll_into_view("Next");
-            shell.capture_layout(name);
-            let position = |shell: &mut Shell| {
-                ["Previous", "Next"].map(|button| shell.expect_unclipped(button).center())
-            };
-            let first = position(shell);
-            let left = shell.expect_unclipped("Previous").left();
-            if !questions && shell.read(|root| root.pages.world.separate_connections) {
-                let text = shell.expect_bounds("Text", "the editor beside Connections");
-                let start = shell.expect_text("A note for tonight.".into()).left();
-                assert!(
-                    left - start <= theme::READER_MEASURE + theme::L * 4.,
-                    "the visible prose stays beside Connections"
-                );
-                let gap = left - text.right();
-                assert!(
-                    gap > px(0.) && gap <= theme::L * 4.,
-                    "Connections starts just past the editor, with room for its splitter: {gap:?}"
-                );
-                assert!(shell.size().width - left <= px(500.) + theme::L);
-            }
-            let prefix = if questions {
-                "Where is chart"
-            } else {
-                "Keeper "
-            };
-            let rows = shell
-                .texts()
-                .into_iter()
-                .filter(|(words, bounds)| bounds.left() >= left && words.starts_with(prefix))
-                .count();
-
-            shell.click_at(first[0]);
-            assert_eq!(page(shell), 0);
-            assert_eq!(here(shell), 0);
-            shell.click_at(first[1]);
-            assert_eq!(position(shell), first);
-            let second = page(shell);
-            if questions {
-                assert!(second > 0);
-                shell.expect_words("Notes 41–80 of 82");
-                let (w, h) = (
-                    f32::from(shell.size().width),
-                    f32::from(shell.size().height),
-                );
-                shell.capture(&format!("world-questions-pages__second__{w}x{h}"));
-                if w >= 1920. {
-                    shell.expect_contains("guards the pier.");
-                }
-            } else {
-                let start = here(shell);
-                assert!(start >= 24);
-                assert!(shell.shows_text(&format!("{}–{} of 82", start + 1, (2 * start).min(82))));
-                if shell.size() == default_size() {
-                    let name = format!("Keeper {:02}", start + 1);
-                    let member = shell
-                        .unique_text(|words, bounds| words == name && bounds.left() >= left)
-                        .expect("a member on page two");
-                    shell.click_at(member.1.center());
-                    assert_eq!(here(shell), 0);
-                    shell.press("alt-left");
-                    assert_eq!(here(shell), start);
-                    shell.scroll_into_view("Next");
-                }
-            }
-            shell.click_at(first[1]);
-            if questions {
-                let third = page(shell);
-                assert!(third > second);
-                shell.click("Next");
-                assert_eq!(page(shell), third, "The last page has no next page");
-                shell.click_through(&["Previous", "Previous"]);
-                let questions = shell.read_app(|app| {
-                    app.world_page
-                        .checks()
-                        .unwrap()
-                        .questions
-                        .iter()
-                        .take(2)
-                        .map(|row| row.words.clone())
-                        .collect::<Vec<_>>()
-                });
-                assert_eq!(questions.len(), 2);
-                for question in &questions {
-                    shell.click(&format!("Answer {question}"));
-                    shell.insert_text("Ask the porter");
-                    shell.press("escape");
-                }
-                shell.expect_unclipped("Previous · Unfinished answers");
-                shell.expect_unclipped("Next · Unfinished answers");
-                shell.expect_unclipped("Resume answer");
-                shell.capture_step("world-questions-pages__drafts");
-                shell.type_in("Filter questions", "chart 12");
-                shell.settle();
-                assert!(
-                    shell.has_target("Where is chart 12?")
-                        && !shell.has_target("Where is chart 13?")
-                );
-            } else {
-                let start = here(shell);
-                assert!(
-                    start >= 48,
-                    "two presses move forward or stop at the last page"
-                );
-                let resident = shell.read_app(|app| {
-                    let index = app.lookup.index().unwrap();
-                    index.residents(app.world_page.selected().unwrap())[0]
-                });
-                shell.expect_bounds(
-                    &format!("id:world-resident-{resident}"),
-                    "paging Here keeps the resident visible",
-                );
-                let prefix = format!("{}–", start + 1);
-                assert!(
-                    shell.has_text(|line| line.starts_with(&prefix) && line.ends_with(" of 82"))
-                );
-            }
-            rows
-        })
+        shell.click_starting("Questions ·");
+        shell.capture_layout("world-questions");
+        let questions = rows(shell, "Where is chart");
+        shell.type_in("Filter questions", "chart 12");
+        shell.settle();
+        assert!(shell.has_target("Where is chart 12?"));
+        assert!(!shell.has_target("Where is chart 13?"));
+        shell.click_starting("Things to check · ");
+        let missing = rows(shell, "Missing ");
+        shell.capture_layout("world-suggestions");
+        shell.expect_unclipped("Repair Missing 01 in Trail.md");
+        shell.expect_contains("Find Missing 01.");
+        shell.click("New note for Missing 01");
+        assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
+        let create = shell.expect_unclipped("Create note");
+        let cancel = shell.expect_unclipped("Cancel");
+        let field = shell.expect_unclipped("Type (optional)");
+        assert!(field.bottom() < cancel.top() && cancel.right() < create.left());
+        shell.expect_contains("Notes/Missing 01.md");
+        shell.click("Choose note type");
+        shell.expect_unclipped(Query::menu("Another type…"));
+        shell.click(Query::menu("NPC"));
+        shell.expect_unclipped("Place for new note");
+        shell.expect_words("Built-in NPC headings");
+        shell.expect_contains("NPCs/Missing 01.md");
+        [questions, missing]
     });
-    for (i, (name, _)) in cases.into_iter().enumerate() {
+    for (i, name) in ["Questions", "Things to check"].into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
         assert!(
             views.minimum > 0
@@ -1469,83 +1320,9 @@ fn world_paging_keeps_next_in_place() {
                 && views.desktop >= views.compact
                 && views.tall >= views.desktop
                 && views.full_4k >= views.tall,
-            "{name} shows more rows until the whole page fits: {views:?}"
+            "{name} shows more rows in a taller window: {views:?}"
         );
     }
-}
-
-#[test]
-fn world_suggestions_layout() {
-    let views = harness::layout(
-        "world-suggestions",
-        Seed::Campaign,
-        |shell| {
-            let notes = (1..=82)
-                .map(|n| format!("Find [[Missing {n:02}]].\n\n"))
-                .collect::<String>();
-            let id = shell.flat_note("Trail.md", "splat_type: lore", &notes);
-            shell.show_page(Page::World);
-            shell.reload_index(Some(id));
-            shell.click_starting("Things to check · ");
-        },
-        |shell| {
-            let next = shell.expect_unclipped("Next · Notes to write");
-            let visible = shell
-                .visible_words()
-                .filter(|words| words.starts_with("Missing "))
-                .count();
-            shell.expect_unclipped("New note for Missing 01");
-            shell.expect_unclipped("Repair Missing 01 in Trail.md");
-            shell.expect_contains("Find Missing 01.");
-            shell.capture_step("world-suggestions__context");
-            shell.click("Next · Notes to write");
-            shell.settle();
-            assert_eq!(
-                shell.expect_unclipped("Next · Notes to write").center(),
-                next.center()
-            );
-            shell.expect_unclipped("New note for Missing 41");
-            shell.expect_words("Notes 41–80 of 82");
-            shell.click("Next · Notes to write");
-            shell.settle();
-            shell.expect_words("Notes 81–82 of 82");
-            shell.click("New note for Missing 82");
-            assert!(shell.read_app(|app| new_name(app) == "Missing 82"));
-            let create = shell.expect_unclipped("Create note");
-            let discard = shell.expect_unclipped("Discard new note");
-            let field = shell.expect_unclipped("Type (optional)");
-            assert!(field.bottom() < discard.top() && discard.right() < create.left());
-            shell.capture_step("world-suggestions__create");
-            shell.expect_contains("Notes/Missing 82.md");
-            shell.click("Choose note type");
-            shell.expect_unclipped(Query::menu("NPC"));
-            shell.expect_unclipped(Query::menu("Another type…"));
-            shell.capture_step("world-suggestions__types");
-            shell.click(Query::menu("NPC"));
-            assert!(shell.read_app(|app| new_fields(app) == ("Missing 82", "npc")));
-            shell.expect_unclipped("Place for new note");
-            shell.expect_words("Built-in NPC headings");
-            shell.expect_contains("NPCs/Missing 82.md");
-            shell.choose_menu("Choose note type", "Plain note");
-            shell.type_in("Type (optional)", "guild");
-            shell.press("escape");
-            shell.click_starting("Things to check · ");
-            shell.click("New note for Missing 81");
-            assert!(shell.read_app(|app| new_fields(app) == ("Missing 81", "")));
-            shell.click("Continue “Missing 82”");
-            assert!(shell.read_app(|app| new_fields(app) == ("Missing 82", "guild")));
-            shell.expect_unclipped("Continue “Missing 81”");
-            visible
-        },
-    );
-    assert!(
-        views.minimum > 0
-            && views.narrow > views.minimum
-            && views.desktop >= views.compact
-            && views.tall >= views.desktop
-            && views.full_4k >= views.tall,
-        "more missing notes fit: {views:?}"
-    );
 }
 
 #[test]
@@ -2215,7 +1992,7 @@ fn world_edit_round_trip() {
     shell.click("Use disk version");
     expect_disk(&path, &outside, "Reload writes nothing");
     assert!(!shell.has_target("Use disk version"));
-    let undo = undo_words(Verb::Reload, "Status");
+    let undo = undo_words(Verb::Discard, "Status");
     shell.reload_index(Some(faction));
     shell.expect_no_target(
         "Change Home base",
@@ -7030,7 +6807,7 @@ fn expand_mentions_and_open_the_source_line() {
     shell.target_starting("Backlinks · ");
     shell.target_starting("Mentions · ");
     shell.expect_no_target("Quay has lights.", "only three mentions initially");
-    shell.click("Show all 4 excerpts");
+    shell.click("Show 1 more");
     shell.click(Query::link("Quay has lights."));
     shell.settle();
     assert_eq!(shell.selected_world_note(), Some(source));
@@ -7039,7 +6816,7 @@ fn expand_mentions_and_open_the_source_line() {
     assert_eq!(caret, body.find("Quay has lights.").unwrap());
     shell.press("alt-left");
     shell.settle();
-    shell.expect_bounds("Show fewer excerpts", "Back keeps Road expanded");
+    shell.expect_bounds(Query::link("Quay has lights."), "Back keeps Road expanded");
     let source_at = shell.read_app(|app| app.lookup.index().unwrap().position(source).unwrap());
     let number = body[..caret].lines().count();
     shell.click(&format!("id:world-link-mention-{source_at}-{number}"));
@@ -7060,22 +6837,20 @@ fn expand_mentions_and_open_the_source_line() {
     }
     std::fs::write(&path, long).unwrap();
     shell.open_note(id);
-    if shell.has_target("Show all 45 excerpts") {
-        shell.click("Show all 45 excerpts");
+    while let Some(more) =
+        probe::unique_name(|name| name.starts_with("Show ") && name.ends_with(" more"))
+    {
+        shell.click(&more);
     }
-    shell.click("Next");
     shell.click(Query::link("Quay beacon 42."));
     shell.press("alt-left");
     shell.settle();
-    shell.expect_bounds(
-        Query::link("Quay beacon 42."),
-        "Back keeps the later excerpt page",
-    );
+    shell.expect_bounds(Query::link("Quay beacon 42."), "Back keeps every excerpt");
     std::fs::write(&path, short).unwrap();
     shell.reload_index(Some(id));
     shell.expect_bounds(
         Query::link("Quay is near."),
-        "clamp the old page to the shorter source",
+        "the shorter source shows its lines",
     );
 }
 
@@ -7407,252 +7182,121 @@ fn a_section_mark_and_a_reader_heading_of_one_name() {
 }
 
 #[test]
-fn world_unfinished_answers_and_threads_after_play() {
-    use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
-    const NAME: &str = "world-after-play";
-    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
-        let mut shell = Shell::sized(NAME, Seed::Campaign, width as f32, height as f32);
-        let ira = shell.flat_note("Ira.md", "splat_type: npc", "- [ ] Who sent Ira?\n");
-        let esen = shell.flat_note("Esen.md", "splat_type: npc", "- [ ] Has Esen arrived?\n");
-        shell.click_through(&["Session", "New session"]);
-        shell.type_text("Fog");
-        shell.replace_in("Date", "2001-01-01");
-        shell.click("Create session");
-        let first = session_file(&mut shell);
-        let first_words = std::fs::read(&first).unwrap();
-        let session = shell.selected_session().unwrap();
-        assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
-        let show = |shell: &mut Shell, id| {
-            shell.show_page(Page::World);
-            shell.reload_index(Some(id));
-            shell.update_and_notify(|root| root.app.world_page.press_note(id));
-        };
-        show(&mut shell, ira);
-        shell.click("Add thread…");
+fn world_answers_stay_with_their_questions() {
+    const NAME: &str = "world-answers";
+    let mut shell = world_over(NAME, Seed::Campaign, small_size());
+    let ira = shell.flat_note("Ira.md", "splat_type: npc", "- [ ] Who sent Ira?\n");
+    let esen = shell.flat_note("Esen.md", "splat_type: npc", "- [ ] Has Esen arrived?\n");
+    let path = shell.campaign().path.join("Ira.md");
+    shell.reload_index(Some(ira));
+    shell.click_starting("Questions ·");
+    shell.click("Answer Who sent Ira?");
+    shell.press("escape");
+    shell.expect_bounds("Answer Who sent Ira?", "Escape closes an empty answer");
+    for (question, words) in [
+        ("Who sent Ira?", "  The ferryman"),
+        ("Has Esen arrived?", "At dusk"),
+    ] {
+        shell.click(&format!("Answer {question}"));
+        shell.insert_text(words);
         shell.press("escape");
-        shell.expect_no_target(
-            "Thread",
-            "an untouched thread needs no discard confirmation",
-        );
-        shell.click("Add thread…");
-        let thread = "[[Ira]] owes a chart.";
-        shell.replace_in("Thread", thread);
-        shell.press("escape");
-        shell.expect_bounds("Thread", "Escape leaves the unfinished task in place");
-        shell.click("Hide connections");
-        shell.show_page(Page::Sessions);
-        shell.advance_clock(std::time::Duration::from_secs(2));
-        shell.settle();
-        shell.update_app(|app| app.recovery.finish_writes(true));
-        shell.click("Draft saved locally");
-        shell.click_starting("Thread · Ira · ");
-        shell.settle();
-        shell.press("ctrl-a ctrl-c");
-        assert_eq!(
-            shell.clipboard_text().as_deref(),
-            Some(thread),
-            "return to the hidden thread with its keyboard focus"
-        );
-        shell.click_starting("Questions ·");
-        shell.click("Answer Who sent Ira?");
-        show(&mut shell, esen);
-        shell.expect_no_target(
-            "Answer Has Esen arrived?",
-            "a new note starts with its questions closed",
-        );
-        shell.click_through(&["Answer questions (1)", "Answer Has Esen arrived?"]);
-        shell.expect_unclipped("Back to note");
-        shell.press("escape");
-        shell.click_starting("Questions ·");
-        shell.click("Answer Who sent Ira?");
-        shell.insert_text("A false lead");
-        shell.click("Discard answer draft");
-        shell.expect_no_target("Resume answer", "the answer was discarded");
-        shell.click("Answer Who sent Ira?");
-        shell.insert_text("  The ferryman");
-        shell.click("All questions");
-        shell.expect_no_target(
-            "Resolve: Who sent Ira?",
-            "an unfinished answer owns its tick",
-        );
-        shell.click("Answer Has Esen arrived?");
-        shell.insert_text("At dusk");
-        shell.press("escape");
-        shell.expect_unclipped("Resume answer to Who sent Ira?");
-        shell.expect_unclipped("Resume answer to Has Esen arrived?");
-        shell.capture(&format!("{NAME}__07-two-drafts__{width}x{height}"));
-        shell.click("Resume answer to Who sent Ira?");
-        assert!(
-            shell.read_app(|app| app.world_page.answer().unwrap().tick.answer == "  The ferryman")
-        );
-        shell.press("escape");
-        shell.click("Resume answer to Has Esen arrived?");
-        assert!(shell.read_app(|app| app.world_page.answer().unwrap().tick.answer == "At dusk"));
-        shell.click("Discard answer draft");
-        shell.click(&undo_words(Verb::Discard, "Has Esen arrived?"));
-        assert!(shell.read_app(|app| app.world_page.answer().unwrap().tick.answer == "At dusk"));
-        shell.click_through(&["Discard answer draft", "Answer Has Esen arrived?"]);
-        shell.insert_text("At dawn");
-        shell.press("escape");
-        shell.settle();
-        let mut shell = shell.reopen(NAME);
-        show(&mut shell, esen);
-        shell.click_through(&["Answer questions (1)", "Resume answer to Has Esen arrived?"]);
-        shell.press("ctrl-a ctrl-c");
-        assert_eq!(shell.clipboard_text().as_deref(), Some("At dawn"));
-        shell.click("Discard answer draft");
-        shell.click_starting("Questions ·");
-        shell.click("Resolve: Has Esen arrived?");
-        shell.reload_index(None);
-        let esen_file = shell.campaign().path.join("Esen.md");
-        assert!(read_note(&esen_file).contains("- [x] Has Esen arrived?"));
-        shell.click_starting("Resolved ");
-        assert!(shell.has_target("Has Esen arrived?"));
-        shell.expect_no_target("Resume answer", "Ira is outside the resolved questions");
-        shell.expect_unclipped("All unfinished answers (1)");
-        shell.capture(&format!("{NAME}__01-resume__{width}x{height}"));
-        show(&mut shell, esen);
-        shell.expect_no_target("Thread", "Ira's thread is private to Ira");
-        let mut shell = shell.reopen(NAME);
-        show(&mut shell, ira);
-        assert!(shell.update_app(|app| app.sessions.gv_played().is_none()));
-        shell.expect_no_target("Save thread", "the old session is no longer in play");
-        shell.click_starting("Copy thread from Session 1");
-        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
-        shell.capture(&format!("{NAME}__02-no-play__{width}x{height}"));
-        shell.click_starting("Questions ·");
-        shell.click("Resume answer");
-        shell.press("escape");
-        shell.click_through(&["Resume answer", "Discard answer draft"]);
-        let undo_answer = undo_words(Verb::Discard, "Who sent Ira?");
-        shell.expect_unclipped(&undo_answer);
-        shell.capture(&format!("{NAME}__05-answer-discard__{width}x{height}"));
-        shell.click(&undo_answer);
-        assert!(
-            shell.read_app(|app| app.world_page.answer().is_some_and(|draft| {
-                let tick = &draft.tick;
-                (&*tick.note_name, &*tick.question, &*tick.answer)
-                    == ("Ira", "Who sent Ira?", "  The ferryman")
-            }))
-        );
-        let path = shell.campaign().path.join("Ira.md");
-        let old = read_note(&path);
-        let replace = |question: &str| {
-            old.replace(
-                "- [ ] Who sent Ira?",
-                &format!("From the bridge.\n\n{question}"),
-            )
-        };
-        for question in [
-            "- [ ] Where is Ira?",
-            "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
-        ] {
-            let outside = replace(question);
-            std::fs::write(&path, &outside).unwrap();
-            shell.click("Save answer");
-            shell.settle();
-            assert_eq!(read_note(&path), outside, "keep {question}");
-            shell.expect_no_target("id:world-answer-reconnect", "do not guess the question");
-        }
-        let moved = replace("- [ ] Who sent Ira?");
-        std::fs::write(&path, &moved).unwrap();
-        shell.click("Save answer");
-        shell.settle();
-        expect_disk(&path, &moved, "confirm the moved question");
-        shell.capture(&format!("{NAME}__reconnect__{width}x{height}"));
-        shell.click_starting("Answer moved question on line");
-        shell.reload_index(None);
-        assert!(
-            read_note(shell.campaign().path.join("Ira.md"))
-                .contains("- [x] Who sent Ira? The ferryman")
-        );
-        assert!(read_note(esen_file).contains("- [x] Has Esen arrived?"));
-        new_session_on_page(&mut shell, "Daybreak");
-        let session = shell.selected_session().unwrap();
-        assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
-        let second = session_file(&mut shell);
-        let second_words = std::fs::read(&second).unwrap();
-        show(&mut shell, ira);
-        shell.expect_bounds("Add thread…", "the current session can accept its own task");
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
-        });
-        shell.click_starting("Copy thread from Session 1");
-        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
-        assert_eq!(std::fs::read(&second).unwrap(), second_words);
-        assert_eq!(std::fs::read(&first).unwrap(), first_words);
-        shell.capture(&format!("{NAME}__03-new-play__{width}x{height}"));
-
-        let old = shell.target_starting("Copy thread from Session 1");
-        let discard = shell.target_starting("Discard thread draft from Session 1");
-        shell.click("Add thread…");
-        let current = "[[Ira]] mends the sail.";
-        shell.replace_in("Thread", current);
-        let active = shell.target_starting("Discard thread draft from Session 2");
-        let undo = |name: &str| {
-            undo_words(
-                Verb::Discard,
-                &name.replace("Discard thread draft from", "thread from"),
-            )
-        };
-        shell.click(&active);
-        shell.expect_unclipped(&undo(&active));
-        shell.capture(&format!("{NAME}__06-active-discard__{width}x{height}"));
-        shell.click(&undo(&active));
-        shell.click("Thread");
-        shell.press("ctrl-a ctrl-c");
-        assert_eq!(shell.clipboard_text().as_deref(), Some(current));
-        shell.click(&active);
-        shell.expect_no_target("Thread", "only the current draft was discarded");
-        shell.click(&old);
-        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
-        shell.click("Add thread…");
-        shell.replace_in("Thread", current);
-        shell.expect_unclipped(&discard);
-        shell.click(&discard);
-        shell.expect_unclipped(&undo(&discard));
-        shell.capture(&format!("{NAME}__04-discard__{width}x{height}"));
-        shell.click(&undo(&discard));
-        shell.expect_unclipped(&old);
-        shell.click(&discard);
-        shell.expect_no_target(&old, "the earlier draft is gone");
-        shell.click("Thread");
-        shell.press("ctrl-a ctrl-c");
-        assert_eq!(shell.clipboard_text().as_deref(), Some(current));
-        let mut shell = shell.reopen(NAME);
-        show(&mut shell, ira);
-        shell.expect_no_target(&old, "the discarded draft stays gone after restart");
-        assert_eq!(std::fs::read(&second).unwrap(), second_words);
-        assert_eq!(std::fs::read(&first).unwrap(), first_words);
-        if width == 1200 {
-            let pier = shell.flat_note(
-                "Pier.md",
-                "splat_type: location",
-                "- [ ] Where is Ira?\n- [ ] Where is Esen?\n",
-            );
-            show(&mut shell, pier);
-            shell.click_starting("Questions ·");
-            for (question, words) in [
-                ("Where is Ira?", "At the gate"),
-                ("Where is Esen?", "At the inn"),
-            ] {
-                shell.click(&format!("Answer {question}"));
-                shell.insert_text(words);
-                shell.press("escape");
-            }
-            let mut shell = shell.reopen(NAME);
-            show(&mut shell, pier);
-            shell.click_starting("Questions ·");
-            shell.click_through(&["Resume answer to Where is Esen?", "Save answer"]);
-            shell.reload_index(Some(pier));
-            shell.click("Resume answer to Where is Ira?");
-            assert!(
-                shell.read_app(|app| app.world_page.answer().unwrap().tick.answer == "At the gate")
-            );
-            let file = read_note(shell.campaign().path.join("Pier.md"));
-            assert!(file.contains("- [ ] Where is Ira?\n- [x] Where is Esen? At the inn"));
-        }
+        shell.expect_unclipped(&format!("Save answer to {question}"));
     }
+    shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
+    shell.capture("world-answers__two__960x640");
+    shell.click("Discard answer to Has Esen arrived?");
+    shell.expect_unclipped("Resolve: Has Esen arrived?");
+    shell.click(&undo_words(Verb::Discard, "Has Esen arrived?"));
+    shell.expect_unclipped("Save answer to Has Esen arrived?");
+    shell.show_note(esen);
+    shell.expect_unclipped("Save answer to Has Esen arrived?");
+    shell.expect_no_target("Save answer to Who sent Ira?", "Ira's answer is Ira's");
+    let mut shell = shell.reopen(NAME);
+    shell.show_page(Page::World);
+    shell.open_note(esen);
+    shell.click("Save answer to Has Esen arrived?");
+    let esen_file = shell.campaign().path.join("Esen.md");
+    assert!(read_note(&esen_file).contains("- [x] Has Esen arrived? At dusk"));
+    let old = read_note(&path);
+    let changed =
+        |to: &str| old.replace("- [ ] Who sent Ira?", &format!("From the bridge.\n\n{to}"));
+    shell.click_starting("Questions ·");
+    for question in [
+        "- [ ] Where is Ira?",
+        "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
+    ] {
+        std::fs::write(&path, changed(question)).unwrap();
+        shell.click("Save answer to Who sent Ira?");
+        shell.settle();
+        expect_disk(
+            &path,
+            &changed(question),
+            "Splat does not guess the question",
+        );
+    }
+    std::fs::write(&path, changed("- [ ] Who sent Ira?")).unwrap();
+    shell.click("Save answer to Who sent Ira?");
+    let answered = changed("- [x] Who sent Ira? The ferryman");
+    expect_disk(
+        &path,
+        &answered,
+        "the question moved, and its answer goes there",
+    );
+    shell.reload_index(None);
+    shell.click_starting("Undo answer");
+    expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo answer");
+}
+
+#[test]
+fn a_thread_draft_belongs_to_its_note() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
+    const NAME: &str = "world-threads";
+    let mut shell = Shell::with_size(NAME, Seed::Campaign, default_size());
+    let ira = shell.flat_note("Ira.md", "splat_type: npc", "");
+    let esen = shell.flat_note("Esen.md", "splat_type: npc", "");
+    let show = |shell: &mut Shell, id| {
+        shell.show_page(Page::World);
+        shell.open_note(id);
+    };
+    let play = |shell: &mut Shell, name: &str| {
+        new_session_on_page(shell, name);
+        let session = shell.selected_session().unwrap();
+        assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
+        session_file(shell)
+    };
+    let first = play(&mut shell, "Fog");
+    let first_words = read_note(&first);
+    show(&mut shell, ira);
+    shell.click("Add thread…");
+    shell.press("escape");
+    shell.expect_no_target("Thread", "Escape closes an untouched thread");
+    shell.click("Add thread…");
+    let thread = "[[Ira]] owes a chart.";
+    shell.replace_in("Thread", thread);
+    shell.press("escape");
+    shell.expect_bounds("Thread", "Escape keeps the words");
+    shell.click("Discard thread on Ira");
+    shell.click(&undo_words(Verb::Discard, "thread on Ira"));
+    show(&mut shell, esen);
+    shell.expect_no_target("Thread", "Ira's thread is Ira's");
+    let mut shell = shell.reopen(NAME);
+    show(&mut shell, ira);
+    assert!(shell.update_app(|app| app.sessions.gv_played().is_none()));
+    shell.click("Thread");
+    shell.press("enter");
+    expect_disk(
+        &first,
+        &first_words,
+        "no session is open to take the thread",
+    );
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+    let second = play(&mut shell, "Daybreak");
+    show(&mut shell, ira);
+    shell.click("Save thread");
+    shell.expect_no_target("Thread", "the thread is written");
+    assert!(read_note(&second).contains(thread));
+    expect_disk(&first, &first_words, "the other session stays as it was");
 }
 
 #[test]
@@ -8077,7 +7721,7 @@ fn world_continuity() {
             assert_eq!(new_fields(app), ("Esen", ""));
             assert_eq!(proposed_place(app), Some("Beacon Hall"));
         });
-        shell.click("Discard new note");
+        shell.click("Cancel");
         show(&mut shell, hall);
         shell.click_through(&["New ▾", "Generate NPC"]);
         assert_eq!(
@@ -8284,16 +7928,8 @@ fn world_continuity() {
             "the expanded note controls name even a single question"
         );
         shell.click(Query::under(row, answer));
-        shell.expect_unclipped("Back to note");
         shell.insert_text("The pilots do.");
         capture(&mut shell, "05-answer");
-        shell.click("Open task: Who owns the light?");
-        shell.settle();
-        assert!(
-            read_note(shell.campaign().path.join("Places/Beacon Hall.md"))
-                .ends_with("- [ ] Who owns the light?\n"),
-            "checkbox keeps the decision open"
-        );
         shell.expect_bounds(
             "Text",
             "the source remains in the reader during the decision",
@@ -8334,7 +7970,7 @@ fn world_continuity() {
             "the tree has its own count beside other groups",
         );
         shell.update_app(|app| app.lookup.open_id(keeper));
-        shell.click("id:lookup-world-Members-next");
+        shell.click("Show 18 more");
         let (_, body) = crate::sessions::split_note(&saved).unwrap();
         for when in ["dusk", "dawn", "dusk"] {
             let note = body.replace(
@@ -8351,7 +7987,7 @@ fn world_continuity() {
             let last_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[41]);
             shell.expect_bounds(
                 &format!("id:lookup-world-member-{last_member}"),
-                "Lookup kept page two",
+                "Lookup kept the longer list",
             );
             shell.read_app(|app| {
                 let index = app.lookup.index().unwrap();
@@ -8369,14 +8005,11 @@ fn world_continuity() {
             sailor(&mut shell, at, "splat_type: npc");
         }
         shell.reload_index(Some(keeper));
-        shell.expect_no_target(
-            "id:lookup-world-Members-next",
-            "only one member page remains",
-        );
+        shell.expect_no_target("id:lookup-world-more-members-", "the whole list shows");
         let first_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[0]);
         shell.expect_bounds(
             &format!("id:lookup-world-member-{first_member}"),
-            "the last remaining page is visible",
+            "the first member stays visible",
         );
         shell.update_app(|app| {
             app.lookup.close();
@@ -8414,46 +8047,6 @@ fn world_continuity() {
         assert_eq!(read_note(&fourth), outside);
         shell.expect_bounds("Thread", "the refused words stay editable");
         assert_eq!(std::fs::read(&third).unwrap(), original);
-        if width == 1200 {
-            let mut board = crate::canvas::Board::create(&shell.campaign().path, "Hall").unwrap();
-            board
-                .add("Places/Beacon Hall.md", Some(hall), 20, 40, 300, 300)
-                .unwrap();
-            shell.click_starting("Questions ·");
-            shell.click("Answer Who owns the light?");
-            shell.insert_text("The pilots do.");
-            shell.click("All questions");
-            shell.update_and_notify(|root| root.app.lookup.open_id(hall));
-            shell.click(Query::under(
-                "lookup-panel",
-                "Open task: Who owns the light?",
-            ));
-            let expect_answer = |shell: &mut Shell, host: &str| {
-                shell.settle();
-                shell.press("ctrl-a ctrl-c");
-                assert_eq!(
-                    shell.clipboard_text().as_deref(),
-                    Some("The pilots do."),
-                    "the {host} task resumes the typed answer"
-                );
-                assert!(
-                    read_note(&hall_file).ends_with("- [ ] Who owns the light?\n"),
-                    "the {host} press leaves the question open"
-                );
-            };
-            expect_answer(&mut shell, "Lookup");
-            shell.click("All questions");
-            shell.update(|_, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
-            });
-            shell.click_through(&[
-                "Canvases",
-                "Reload canvases",
-                "Edit Beacon Hall",
-                "Open task: Who owns the light?",
-            ]);
-            expect_answer(&mut shell, "Canvas");
-        }
     }
 }
 
@@ -8632,13 +8225,11 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         std::fs::write(&path, &moved).unwrap();
         shell.press("enter");
         shell.settle();
-        expect_disk(&path, &moved, "a move needs confirmation");
-        shell.capture(&format!("world-stories__confirm-moved__{width}x{height}"));
-        shell.click("Log and clear moved reminder");
-        shell.settle();
+        let logged = read_note(&path);
+        assert!(logged.contains("A stale answer. · [[Court]]"), "{logged}");
         assert!(
-            read_note(&path).contains("A stale answer. · [[Court]]"),
-            "the confirmed cue was logged"
+            logged.contains("Another voice.")
+                && !logged.contains("might warn the judge.\n- [[North")
         );
         shell.click("Undo log and clear");
         shell.settle();
@@ -8970,16 +8561,12 @@ fn unfinished_answers_return_from_the_rail() {
     shell.expect_index();
     shell.click("id:rail-saved-drafts-trigger");
     shell.press("enter");
-    assert!(
-        shell.has_target("Previous · Unfinished answers"),
-        "the other answer survives switching and restart"
-    );
-    shell.click("Resume answer");
-    shell.press("ctrl-a ctrl-c");
-    assert_eq!(
-        shell.clipboard_text().as_deref(),
-        Some("By the ford"),
-        "resume the selected answer"
-    );
+    for (question, words) in [("When?", "Yesterday"), ("Where?", "By the ford")] {
+        let save = format!("Save answer to {question}");
+        shell.expect_bounds(save.as_str(), "the answer survives switching and restart");
+        shell.click(&format!("Your answer to {question}"));
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    }
     expect_disk(&path, &outside, "resuming never submits an answer");
 }

@@ -249,7 +249,8 @@ mod tests {
         );
         // The campaign's index holds a note's links as Markdown links: the row's words read as
         // before, and its linked words name the note again.
-        let indexed = crate::world::with_links(linked, &Default::default());
+        let indexed =
+            crate::world::with_named_links(linked, &Default::default(), &Default::default());
         let table = &tables_in([("Road.md", indexed.as_str())])[0];
         assert_eq!(
             (table.rows[0].text.as_str(), table.linked_words(1)),

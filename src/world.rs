@@ -636,10 +636,6 @@ pub fn rename_links_with(
     (after, count)
 }
 
-pub fn with_links(body: &str, images: &Images) -> String {
-    with_named_links(body, images, &HashMap::new())
-}
-
 pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
     if !target.contains('#') {
         let link = target.trim_start_matches('/').to_lowercase();
@@ -1621,23 +1617,12 @@ pub fn create_made(
     create_placed(campaign, None, None, name, kind, details)
 }
 
-fn made_changed(made: &MadeNote) -> String {
-    batch::Refusal::Changed.words(Path::new(&made.relative))
-}
-
-pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
-    if !made_here(campaign_root, &made.relative, &made.act)? {
-        return Err(made_changed(made));
+/// Checks that a made note is still at its place, as Splat wrote it.
+pub fn made_unchanged(root: &Path, made: &MadeNote) -> Result<(), String> {
+    if note_path(root, &made.relative)? != made.act.files()[0].path {
+        return Err(batch::Refusal::Changed.words(Path::new(&made.relative)));
     }
     made.act.verify()
-}
-
-fn made_here(
-    root: &Path,
-    relative: &str,
-    act: &batch::FileAct<Option<String>, String>,
-) -> Result<bool, String> {
-    Ok(note_path(root, relative)? == act.files()[0].path)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1661,51 +1646,30 @@ impl UnmakeError {
 fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(), UnmakeError> {
     match removed {
         Ok(_) => Ok(()),
-        Err(reason) => {
-            let words = reason.words(path);
-            if matches!(reason, batch::Refusal::Changed) || reason.missing() {
-                Err(UnmakeError::Ended(words))
-            } else {
-                Err(UnmakeError::Retry(words))
-            }
+        Err(reason) if matches!(reason, batch::Refusal::Changed) || reason.missing() => {
+            Err(UnmakeError::Ended(reason.words(path)))
         }
+        Err(reason) => Err(UnmakeError::Retry(reason.words(path))),
     }
 }
 
+/// Removes a note that a link made, while it is as Splat wrote it.
 pub fn unmake(
     campaign: &Campaign,
     made: &MadeNote,
     _texts: &texts::Texts,
 ) -> Result<(), UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
-    let entry = splat::content::Entry::parse(&made.relative, made.text())
+    let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
     let mut target = files::Target::for_links(&entry);
     target.id = made.id;
     crate::canvas::check_removal(&campaign.path, &target, &boards, None)
         .map_err(UnmakeError::Retry)?;
-    unmake_checked(campaign, made, None)
-}
-
-fn unmake_checked(
-    campaign: &Campaign,
-    made: &MadeNote,
-    placement: Option<batch::Change>,
-) -> Result<(), UnmakeError> {
-    if !made_here(&campaign.path, &made.relative, &made.act).map_err(UnmakeError::Retry)? {
-        return Err(UnmakeError::Ended(made_changed(made)));
-    }
     let file = &made.act.files()[0];
-    if let Some(placement) = placement {
-        return batch::apply(&[
-            placement,
-            batch::Change {
-                path: file.path.clone(),
-                before: Some(file.after.as_bytes().to_vec()),
-                after: None,
-            },
-        ])
-        .map_err(UnmakeError::Retry);
+    if note_path(&campaign.path, &made.relative).map_err(UnmakeError::Retry)? != file.path {
+        let changed = batch::Refusal::Changed.words(Path::new(&made.relative));
+        return Err(UnmakeError::Ended(changed));
     }
     removed_creation(
         &file.path,
@@ -2358,33 +2322,12 @@ pub enum Go {
     Timeline(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReaderStatus {
-    Row,
-    KindLine,
-}
-
-impl ReaderStatus {
-    pub fn of(item: &Item, index: &ContentIndex, campaign: bool) -> Self {
-        let entry = &item.entry;
-        let set = !status(entry).trim().is_empty();
-        let row = if entry.kind != "world" || !campaign || !item.is_private() {
-            false
-        } else if index.duplicate_world.contains_key(&entry.path) {
-            set
-        } else {
-            true
-        };
-        if row { Self::Row } else { Self::KindLine }
-    }
-
-    pub(crate) fn kind_words(self, item: &Item, duplicate: bool) -> String {
-        match self {
-            Self::Row => type_label(&world_type(&item.entry)),
-            Self::KindLine if duplicate => crate::library::presentation::subtitle(&item.entry),
-            Self::KindLine => item.subtitle.clone(),
-        }
-    }
+/// Whether the note's values have a row for its status. The line under the title has it otherwise.
+fn has_status_row(item: &Item, index: &ContentIndex) -> bool {
+    let entry = &item.entry;
+    entry.kind == "world"
+        && item.is_private()
+        && (!index.duplicate_world.contains_key(&entry.path) || !status(entry).trim().is_empty())
 }
 
 pub const UNSAVED_NPC: &str = "Unsaved NPC";

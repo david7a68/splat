@@ -170,17 +170,16 @@ impl Splat {
             let index = index.as_ref()?;
             Some(index.items[index.position(id)?].entry.name.clone())
         };
-        for (entry, session) in pages.world.thread_drafts(campaign) {
+        for entry in pages.world.thread_drafts(campaign) {
             let subject = entry_name(entry);
             let missing = subject.is_none();
             let name = subject.unwrap_or_else(|| format!("Missing World note {entry}"));
-            let title = format!("Thread · {name} · {}", self.session_name(session));
+            let title = format!("Thread · {name}");
             let label = review_label(missing, &title);
             let open = move |root: &mut SplatRoot| {
-                let key = (campaign, entry, session);
-                pages::world::State::resume_thread(root, key, missing, &title);
+                pages::world::State::resume_thread(root, (campaign, entry), title.clone());
             };
-            let id = format!("{missing}-{entry}-{session}");
+            let id = format!("{missing}-{entry}");
             row("World", key::WORLD_THREADS, &id, &label, Box::new(open));
         }
         for held in pages.editor_drafts.held(campaign) {

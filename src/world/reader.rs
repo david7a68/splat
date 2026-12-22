@@ -296,6 +296,7 @@ pub struct TitleFacts {
     pub add: Option<StartFight>,
 }
 
+#[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
     watch: Watch,
@@ -344,13 +345,6 @@ pub struct NoteFacts {
     pub has_prose: bool,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl Default for Reader {
-    fn default() -> Self {
-        texts::WorldNotes::default().reader()
-    }
-}
-
 fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
 }
@@ -361,43 +355,8 @@ const TAKEN: &str = "New unsaved words are here now. Save or discard them first.
 impl Reader {
     pub fn new(texts: texts::Texts) -> Self {
         Self {
-            acts: Acts::default(),
-            watch: Watch::default(),
-            elsewhere: Vec::new(),
-            campaign: None,
-            index: None,
-            reload: Changed::Nothing,
-            nav: None,
             texts,
-            draft_editor: Default::default(),
-            showing: None,
-            fields: Vec::new(),
-            focus_field: None,
-            logs: Vec::new(),
-            links_from: None,
-            picker: None,
-            other_type: String::new(),
-            adding: None,
-            many: None,
-            place_choices_open: false,
-            passage: None,
-            focus_text: None,
-            form_focused: false,
-            compact: false,
-            facts: None,
-            join: None,
-            start_fight: None,
-            add_to_fight: None,
-            run_owner: None,
-            start_blocked: None,
-            beside_editor: false,
-            open_timeline: None,
-            sides: None,
-            in_run: Default::default(),
-            select_run: None,
-            played: None,
-            played_id: None,
-            day: None,
+            ..Default::default()
         }
     }
 
@@ -591,10 +550,6 @@ impl Reader {
         fields
             .map(|draft| (draft.note, draft.name.as_str(), draft.words.as_str()))
             .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
-    }
-
-    pub fn has_unsaved_edits(&self) -> bool {
-        self.unsaved_words().next().is_some() || self.texts.any_unsaved()
     }
 
     pub fn unsaved(&self, id: Uuid) -> bool {
@@ -1451,34 +1406,7 @@ impl Reader {
         Ok(())
     }
 
-    /// Takes the file's value in place of the DM's words, with an Undo.
-    pub fn reload_field(&mut self, field: InlineField) {
-        let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
-            return;
-        };
-        let draft = self.fields[at].clone();
-        let FieldState::Conflict { theirs, unread } = &draft.state else {
-            return;
-        };
-        if unread.is_some() {
-            self.fields.remove(at);
-        } else {
-            self.fields[at] = FieldDraft {
-                start: theirs.clone(),
-                words: theirs.clone(),
-                state: FieldState::Idle,
-                ..draft.clone()
-            };
-        }
-        let name = self.field_name(&draft);
-        self.acts.done(
-            draft.object(),
-            format!("Reloaded {name} from the note."),
-            format!("Undo reload {name}"),
-            move |reader| reader.put_back(&draft),
-        );
-    }
-
+    /// Saves over the value that the file holds now, after the DM saw it.
     pub fn overwrite_field(&mut self, field: InlineField) {
         let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
             return;
@@ -1487,11 +1415,11 @@ impl Reader {
         if let FieldState::Conflict { theirs, unread } = std::mem::take(&mut draft.state) {
             draft.start = theirs;
             draft.accepted = unread;
-            self.commit_field(at, false);
+            self.save_field(field);
         }
     }
 
-    /// Enter and Save.
+    /// Enter and Save. They wait while the file holds another value.
     pub fn save_field(&mut self, field: InlineField) {
         let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
             return;
@@ -2029,7 +1957,13 @@ impl Reader {
     pub fn title_facts(&self, item: &Item, index: &ContentIndex) -> TitleFacts {
         let own = self.campaign.is_some();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
-        let kind = ReaderStatus::of(item, index, own).kind_words(item, duplicate);
+        let kind = if own && has_status_row(item, index) {
+            type_label(&world_type(&item.entry))
+        } else if duplicate {
+            crate::library::presentation::subtitle(&item.entry)
+        } else {
+            item.subtitle.clone()
+        };
         let id = item.entry.id;
         let fight = || start_fight(item, index);
         TitleFacts {
@@ -2314,7 +2248,7 @@ fn field_rows(reader: Option<&Reader>, item: &Item, index: &ContentIndex) -> Vec
         let empty = words.trim().is_empty();
         let status = field == InlineField::Status;
         let shows = if status {
-            ReaderStatus::of(item, index, true) == ReaderStatus::Row
+            has_status_row(item, index)
         } else {
             unread || !empty || offered(key)
         };

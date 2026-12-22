@@ -177,14 +177,6 @@ impl Target {
         self.names(&uses::of_file(words, folder, None))
     }
 
-    pub fn in_entry(&self, index: Option<&ContentIndex>, id: Uuid, words: &str) -> bool {
-        let path = index.and_then(|index| {
-            let at = index.position(id)?;
-            Some(index.items[at].entry.path.as_str())
-        });
-        id == self.id || self.linked(path.unwrap_or_default(), words)
-    }
-
     pub fn source(&self, path: &str, words: &str) -> bool {
         path == self.path
             || words.contains(&self.id.to_string())
@@ -365,6 +357,7 @@ pub enum Went {
     Moved { from: Uuid, to: Uuid },
 }
 
+#[derive(Default)]
 pub struct Files {
     pub acts: Acts<Files>,
     watch: Watch,
@@ -384,18 +377,8 @@ pub struct Files {
 impl Files {
     pub fn new(texts: texts::Texts) -> Self {
         Self {
-            acts: Acts::default(),
-            watch: Watch::default(),
             texts,
-            campaign: None,
-            index: None,
-            rename: None,
-            error: None,
-            reload: Changed::Nothing,
-            went: Vec::new(),
-            show: None,
-            copy: None,
-            npc_waits: [false; 2],
+            ..Default::default()
         }
     }
 
@@ -526,7 +509,13 @@ impl Files {
         };
         let target = Target::made(made, &index)?;
         let placement = target.unused(&campaign, &index, &self.texts, None, card)?;
-        unmake_checked(&campaign, made, placement).map_err(UnmakeError::reason)
+        let file = &made.act.files()[0];
+        let removed = batch::Change {
+            path: file.path.clone(),
+            before: Some(file.after.as_bytes().to_vec()),
+            after: None,
+        };
+        batch::apply(&placement.into_iter().chain([removed]).collect::<Vec<_>>())
     }
 
     pub fn delete(&mut self, note: &Note) {
@@ -1072,6 +1061,7 @@ fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), St
         std::io::ErrorKind::AlreadyExists => exists(),
         _ => file_fault::FileFault::write(from, &error).message(),
     };
+    // Some file systems cannot rename without replacing. The target was free just now.
     let unsupported = |error: &std::io::Error| {
         error.kind() == std::io::ErrorKind::Unsupported
             || matches!(
@@ -1079,28 +1069,10 @@ fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), St
                 Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
             )
     };
-    match batch::move_new(&source, &target) {
-        Err(error) if unsupported(&error) => {}
-        moved => return moved.map_err(failed),
-    }
-    // Some file systems cannot rename without replacing: link the new name, then drop the old.
-    if let Err(error) = batch::link_new(&source, &target) {
-        return Err(
-            if unsupported(&error) || error.raw_os_error() == Some(libc::EPERM) {
-                "Splat cannot rename files safely in this folder, so nothing was moved.".into()
-            } else {
-                failed(error)
-            },
-        );
-    }
-    let seen = batch::Print::of(expected.as_bytes());
-    let Err(reason) = batch::remove_seen(&source, &seen) else {
-        return Ok(());
-    };
-    match batch::remove_seen(&target, &seen) {
-        Ok(_) => Err(reason.words(Path::new(from))),
-        Err(_) => Err(format!(
-            "Splat could remove neither {from} nor {to}. Compare the files. Delete {to} in your file manager only if both files are the same."
-        )),
-    }
+    batch::move_new(&source, &target)
+        .or_else(|error| match unsupported(&error) {
+            true => fs::rename(&source, &target),
+            false => Err(error),
+        })
+        .map_err(failed)
 }

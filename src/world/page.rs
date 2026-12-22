@@ -65,19 +65,6 @@ pub struct Scope {
     pub nested: bool,
 }
 
-/// The sections of a note's connections, each with its own page of rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Connection {
-    Linked,
-    Relationships,
-    Here,
-    Residents,
-    Members,
-    History,
-    From,
-    Also,
-}
-
 type PassageVisit = Option<Arc<Jump>>;
 
 #[derive(Debug, PartialEq)]
@@ -252,6 +239,7 @@ pub struct ListRow {
     pub kept: String,
 }
 
+#[derive(Default)]
 pub struct WorldPage {
     pub reader: Reader,
     pub files: Files,
@@ -286,42 +274,12 @@ pub struct WorldPage {
     visits: world::passage::Visits<PassageVisit>,
 }
 
-#[cfg(test)]
-impl Default for WorldPage {
-    fn default() -> Self {
-        Self::with_world_notes(&Default::default())
-    }
-}
-
 impl WorldPage {
     pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
         Self {
             reader: notes.reader(),
             files: Files::new(notes.texts().clone()),
-            acts: Default::default(),
-            at: Default::default(),
-            ask_lookup: None,
-            reload: Default::default(),
-            folds: 0,
-            widened: None,
-            deleted: None,
-            campaign: None,
-            draft_editor: Default::default(),
-            form: None,
-            form_shown: false,
-            repairs: Vec::new(),
-            repair: None,
-            repair_seen: 0,
-            card: None,
-            card_shown: false,
-            answers: Vec::new(),
-            ticks: Vec::new(),
-            checks: None,
-            broken: Vec::new(),
-            groups: None,
-            lists: Default::default(),
-            reveal: None,
-            visits: Default::default(),
+            ..Default::default()
         }
     }
 

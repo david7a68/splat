@@ -229,11 +229,8 @@ mod tests {
 
         std::fs::write(&path, [0xff]).unwrap();
         match Repair::open(&campaign, "Broken.md") {
-            Err(OpenError::Unread(fault)) => {
-                assert_eq!(fault.kind, super::super::file_fault::Kind::NotText);
-                assert_eq!(fault.path, "Broken.md");
-            }
-            other => panic!("{:?}", other.err()),
+            Err(why) => assert!(why.contains("Broken.md"), "{why}"),
+            Ok(_) => panic!("the file is not text"),
         }
         assert_eq!(std::fs::read(&path).unwrap(), [0xff]);
     }

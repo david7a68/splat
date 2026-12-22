@@ -7,7 +7,7 @@ use crate::world::checks::{Checks, Findings, Found, Requested};
 use crate::world::page::{AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, Tick, View, WorldPage};
 use crate::world::{Passage, SuggestedPlace};
 use gpui::{
-    AnyElement, Context, IntoElement, ListState, ParentElement, SharedString, Styled, Window, div,
+    AnyElement, Context, IntoElement, ListState, ParentElement, SharedString, Styled, div,
     prelude::*, px,
 };
 use std::{rc::Rc, sync::Arc};
@@ -434,9 +434,10 @@ fn answer_editor(
     let save = move |root: &mut SplatRoot| root.app.world_page.save_answer(id);
     let discard = move |root: &mut SplatRoot| root.app.world_page.discard_answer(id);
     let empty = words.is_empty();
-    let field = SharedString::from(format!("world-decision-{id}"));
-    let field = kit::TextField::new(field, words.clone())
-        .name("Your answer")
+    let part = |part: &str| SharedString::from(format!("world-answer-{part}-{id}"));
+    let named = |act: &str| format!("{act} answer to {}", draft.tick.question);
+    let field = kit::TextField::new(part("words"), words.clone())
+        .name(named("Your"))
         .placeholder("What did you decide?")
         .focus(focus)
         .on_change(on_words(cx, move |root, words| {
@@ -450,12 +451,12 @@ fn answer_editor(
             }
             window.focus(&root.focus, cx);
         }));
-    let cancel = match empty {
-        true => kit::Button::quiet("world-answer-cancel", "Cancel"),
-        false => kit::Button::quiet("world-answer-discard", "Discard").name("Discard answer draft"),
-    };
-    let cancel = cancel.on_click(kit::clicked(cx, discard));
-    let button = kit::Button::secondary("world-answer-save", "Save answer")
+    let cancel = if empty { "Cancel" } else { "Discard" };
+    let cancel = kit::Button::quiet(part("cancel"), cancel)
+        .name(named(cancel))
+        .on_click(kit::clicked(cx, discard));
+    let button = kit::Button::secondary(part("save"), "Save answer")
+        .name(named("Save"))
         .blocked(words.trim().is_empty().then_some("Type an answer first."))
         .on_click(kit::clicked(cx, save));
     kit::v_flex()
