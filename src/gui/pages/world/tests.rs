@@ -1102,12 +1102,15 @@ fn world_fields_are_written_in_place() {
         shell.type_text("Boatman");
         shell.press("enter");
         shell.type_text("Elf");
+        let indexed = kit::key_list::ROWS_INDEXED.get();
         shell.press("ctrl-s");
         let saved = read_note(&file);
         for line in ["splat_occupation: Boatman", "splat_species: Elf"] {
             assert!(saved.contains(line), "{saved}");
         }
         shell.reload_index(None);
+        let same = kit::key_list::ROWS_INDEXED.get() == indexed;
+        assert!(lookup || same, "a saved field leaves the rows of the list");
         shell.choose_menu("Add field", "Edit text fields");
         shell.replace_in("Occupation", "Pilot");
         shell.replace_in("Species", "Halflng");

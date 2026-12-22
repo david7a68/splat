@@ -80,7 +80,7 @@ type Excerpt = Option<(String, Option<Passage>)>;
 #[derive(Default)]
 struct Rows {
     all: Vec<Flat>,
-    ids: kit::RowIndex,
+    ids: Rc<kit::RowIndex>,
     terms: Vec<String>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
@@ -281,7 +281,6 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
 /// Makes the rows again after a change, and keeps the heights of the rows that stay.
 fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::PlaceKey) {
     let made = rows(root, index, &key);
-    root.pages.lists.rebuilt(place);
     let cache = &mut root.pages.world.list;
     let old = &cache.rows.all;
     let same = |(a, b): &(&Flat, &Flat)| a.same(b);
@@ -291,7 +290,13 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::Pla
     cache
         .state
         .splice(top..old.len() - end, made.len() - top - end);
-    let ids = kit::RowIndex::new(made.iter().map(Flat::id));
+    // A saved field leaves every row in its place. Then the ids of 20,000 rows stay too.
+    let ids = if top == old.len() && top == made.len() {
+        cache.rows.ids.clone()
+    } else {
+        root.pages.lists.rebuilt(place);
+        Rc::new(kit::RowIndex::new(made.iter().map(Flat::id)))
+    };
     let before = cache.key.as_ref().filter(|old| old.search == key.search);
     match before.map(|old| index.changed_since(old.generation)) {
         Some(Some(changed)) if key.search.trim().is_empty() => {
