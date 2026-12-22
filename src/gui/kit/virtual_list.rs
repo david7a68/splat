@@ -1,16 +1,3 @@
-//! Long lists that build only the rows in view (`design::BlockRegion`), in a
-//! column that keeps its scroll bar's lane as `scroll_column` does. Two forms, one per row shape:
-//!
-//! - `uniform_column`: every row has one height (Library's entries, Timeline's events). GPUI's
-//!   `uniform_list`; keep its `UniformListScrollHandle` in the page's GPUI state to move the list
-//!   from code (`handle.scroll_to_item(row, ScrollStrategy::Nearest)`).
-//! - `measured_column`: rows of their own heights (World's headings and two-line notes). GPUI's
-//!   `list`; keep its `ListState` in the page's GPUI state, and `splice` it when the rows change
-//!   (it measures each row once, as it comes into view).
-//! - `placed_rows`: rows whose heights the page has already worked out (the Run roster, which
-//!   fits every row to its room before it draws). The content of a `scroll_column_with`: the
-//!   page keeps its `ScrollHandle` and the rows' places, so it scrolls to a row and says what is
-//!   out of view from them, as for a list that builds every row.
 use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
@@ -20,7 +7,6 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement;
 use std::ops::Range;
 
-/// Bind a view's row renderer to the range GPUI lays out.
 pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
     cx: &Context<V>,
     row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<R> + 'static,
@@ -30,8 +16,6 @@ pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
     })
 }
 
-/// `count` rows of one height, each made by `rows` for the rows in view (`cx.processor(|root,
-/// range, window, cx| …)` reads the page's state). The list's element id is `id`.
 pub fn uniform_column<R: IntoElement + 'static>(
     id: impl Into<ElementId>,
     handle: &UniformListScrollHandle,
@@ -56,19 +40,11 @@ pub fn uniform_column<R: IntoElement + 'static>(
         .vertical_scrollbar(handle)
 }
 
-/// The rows of `state` (its item count), each made by `row` when it comes into view, at its own
-/// height. A frame makes and lays out only the rows in view, once each: the column takes its
-/// parent's height (`ListSizingBehavior::Auto`), so GPUI does not lay the rows out a second time
-/// to learn a height of its own.
 pub fn measured_column(
     id: impl Into<ElementId>,
     state: &ListState,
     mut row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {
-    // GPUI retries a list's prepaint when a field asks to scroll. The retry
-    // keeps the first pass's accessibility nodes, giving the field two nodes
-    // of the same id. Collect the request in its row and move the list once
-    // it has finished measuring, as a scroll column does.
     let requested = std::rc::Rc::new(std::cell::Cell::new(None));
     let collect = requested.clone();
     let rows = gpui::list(state.clone(), move |at, window, cx| {
@@ -116,10 +92,6 @@ pub fn measured_column(
         .vertical_scrollbar(state)
 }
 
-/// The rows of a `scroll_column_with` on `handle` whose tops and bottoms are `spans` (in order,
-/// from 0): only those within one view's height of the view are made, by `row` with their place
-/// in `spans`; the rest are blank space of their heights, so the column keeps its whole height
-/// and every row its place. `view` is the column's height until it has been laid out once.
 pub fn placed_rows(
     spans: &[(f32, f32)],
     handle: &ScrollHandle,
@@ -144,14 +116,12 @@ pub fn placed_rows(
         .into_any_element()
 }
 
-/// The rows of `spans` that reach into `from..to`.
 fn in_view(spans: &[(f32, f32)], from: f32, to: f32) -> Range<usize> {
     let first = spans.partition_point(|(_, bottom)| *bottom <= from);
     let last = spans.partition_point(|(top, _)| *top < to);
     first..last.max(first)
 }
 
-/// The column's own id, under the list's.
 fn column_id(id: &ElementId) -> ElementId {
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), "column".into())
 }

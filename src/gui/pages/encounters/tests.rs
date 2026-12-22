@@ -1465,7 +1465,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         changed,
         "a copy changed since keeps its words"
     );
-    let why = "Shrine of Cinders copy 2 changed since it was made. Nothing was removed.";
+    let why = "Shrine of Cinders copy 2.md changed on disk. No outside edit was replaced.";
     assert!(shell.has_text(|words| words.starts_with(why)));
     std::fs::remove_file(&second).unwrap();
     reload(&mut shell);
@@ -3304,7 +3304,7 @@ fn an_encounters_own_groups() {
         use splat_encounters_ui::encounters::{Body, RowKind, Story};
         let app = &mut root.app;
         let story = Story {
-            events: app.timeline.run_events(),
+            events: &app.timeline,
             sessions: &|| app.sessions.links(),
             planned: app.sessions.planned(),
             revision: None,
@@ -4219,7 +4219,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     std::fs::write(&file, format!("{original_file}\nOutside edit.\n")).unwrap();
     shell.click("Undo make creature Ash Wight");
     assert!(file.exists(), "a creature changed since it was made stays");
-    let why = "Ash Wight changed since it was made. Nothing was removed.";
+    let why = "Ash Wight.md changed on disk. No outside edit was replaced.";
     assert!(shell.has_text(|words| words.starts_with(why)));
     std::fs::write(&file, original_file).unwrap();
     shell.click("Set the CR of Ash Wight");
@@ -4393,7 +4393,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
     shell.click("Copy my draft");
     assert_eq!(
-        shell.clipboard_text().map(Into::into),
+        shell.clipboard_text(),
         shell.encounter_disk().map(|view| view.draft)
     );
     assert!(!shell.shows_text("In the file now"));

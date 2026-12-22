@@ -743,10 +743,9 @@ fn notes(
         .on_step(move |back, _, cx| {
             let answer = on_step.update(cx, |root, cx| {
                 cx.notify();
-                root.app.encounters.edit_notes(key, |body| {
-                    body.step(back)?;
-                    Some(body.snapshot())
-                })
+                root.app
+                    .encounters
+                    .edit_notes(key, |body| body.step(back).then(|| body.snapshot()))
             });
             answer.ok().flatten()
         })

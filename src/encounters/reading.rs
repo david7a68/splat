@@ -4,10 +4,7 @@ use super::*;
 use splat_campaign::changes::{Change, Concern, Side};
 use std::sync::mpsc;
 
-static LISTED: Concern = Concern {
-    name: "encounters: notes the list reads",
-    test: listed,
-};
+const LISTED: Concern = listed;
 
 fn listed(change: &Change<'_>) -> bool {
     [change.before, change.after]
@@ -51,8 +48,8 @@ pub(super) struct Basis {
 
 impl Basis {
     pub fn begin(campaign: &Campaign, modules: &[Module]) -> Self {
-        let own = std::iter::once((campaign.path.as_path(), &LISTED));
-        let packages = modules.iter().map(|module| (module.path.as_path(), &ANY));
+        let own = std::iter::once((campaign.path.as_path(), LISTED));
+        let packages = modules.iter().map(|module| (module.path.as_path(), ANY));
         Self {
             campaign: campaign.clone(),
             modules: modules.to_vec(),

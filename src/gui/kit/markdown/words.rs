@@ -1,320 +1,88 @@
-//! A paragraph's words and the press areas of its links: one element owns both. It measures where
-//! each link's words are laid out (`LinkBoxes`) and places a pressable, focusable target over each
-//! link (`Draw::link_target`) from that layout: no frame draws a link without its target. While
-//! the paragraph keeps the size its boxes were measured at, the targets are built in render from
-//! the kept boxes and laid out with the words, in the window's one layout pass. Only in a frame
-//! that measures the boxes (the first after a preparation or a resize) are they built from this
-//! frame's measure and laid out as a root of their own. The same measure shows a selected range
-//! (`source::tint` and `select`).
-use super::source::{Map, Recorder, SourceRange};
-use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, Styled, Window, div,
-    point, px,
-};
-use std::cell::RefCell;
+//! The visual lines of drawn words.
+use gpui::{Bounds, Pixels, Point, TextLayout, WrappedLineLayout, point, size};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
-/// Where each link's words were laid out, one box per line it takes, relative to the
-/// paragraph's top left; and the paragraph size they were measured at.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Laid {
-    pub size: Option<gpui::Size<Pixels>>,
-    pub boxes: Rc<Vec<Vec<Bounds<Pixels>>>>,
+pub(super) struct Line {
+    pub bytes: Range<usize>,
+    pub top: Pixels,
+    pub height: Pixels,
+    /// The next line goes on after a soft wrap.
+    pub wraps: bool,
+    left: Pixels,
+    base: usize,
+    layout: Arc<WrappedLineLayout>,
 }
 
-/// A paragraph's link boxes, kept between frames by its document.
-pub(super) type LinkBoxes = Rc<RefCell<Laid>>;
-
-/// Builds the targets of a paragraph's links from their boxes (one list of boxes for each link,
-/// relative to the paragraph's top left): in render from the kept boxes, or in the frame that
-/// measured them.
-pub(super) type PlaceLinks = Rc<dyn Fn(&[Vec<Bounds<Pixels>>]) -> Vec<AnyElement>>;
-
-/// Builds one link's targets from its boxes (`PlaceLinks`).
-pub(super) type PlaceLink = Rc<dyn Fn(&[Bounds<Pixels>]) -> Vec<AnyElement>>;
-
-/// A paragraph's links: their byte ranges, where to keep their boxes, and how to build their
-/// targets.
-struct Links {
-    ranges: Rc<Vec<Range<usize>>>,
-    boxes: LinkBoxes,
-    place: Option<PlaceLinks>,
-    /// The targets built in render from the kept boxes, and the paragraph size those boxes were
-    /// measured at: laid out with the words, and drawn while the paragraph keeps that size.
-    kept: Option<(gpui::Size<Pixels>, AnyElement)>,
+fn unwrapped_x(layout: &WrappedLineLayout, at: usize) -> Pixels {
+    let runs = layout.runs();
+    let run = runs.partition_point(|run| run.glyphs.last().is_none_or(|glyph| glyph.index < at));
+    let glyphs = runs.get(run).map(|run| &run.glyphs);
+    let glyph = glyphs.and_then(|all| all.get(all.partition_point(|glyph| glyph.index < at)));
+    glyph.map_or(layout.unwrapped_layout.width, |glyph| glyph.position.x)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// A test can request the glyph positions of one exact paragraph.
-    pub(crate) static GLYPHS: RefCell<Option<(String, Option<gpui::TextLayout>)>> = const { RefCell::new(None) };
-    /// How many times a linked paragraph measured its link boxes (a test reads it: an unchanged
-    /// redraw measures none).
-    pub(crate) static MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times a paragraph's words were laid out on this thread (a test reads it: what a
-    /// frame lays out).
-    pub(crate) static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many layout roots the paragraphs laid out of their own on this thread (a test reads
-    /// it: an unchanged redraw lays out none).
-    pub(crate) static ROOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// A paragraph's words and its links' targets.
-pub(super) struct Words {
-    id: ElementId,
-    styled: super::select::Label,
-    links: Option<Links>,
-    source: Option<(Recorder, SourceRange, Option<Rc<Map>>)>,
-}
-
-impl Words {
-    pub fn new(id: ElementId, styled: super::select::Label) -> Self {
-        Self {
-            id,
-            styled,
-            links: None,
-            source: None,
-        }
-    }
-
-    pub fn source(mut self, presses: Recorder, range: SourceRange, map: Option<Rc<Map>>) -> Self {
-        self.source = Some((presses, range, map));
-        self
-    }
-
-    /// Measure the boxes of the links at `ranges` into `boxes` (kept while the paragraph's size
-    /// stays), and put the targets that `place` builds from them over the words.
-    pub fn links(
-        mut self,
-        ranges: Rc<Vec<Range<usize>>>,
-        boxes: LinkBoxes,
-        place: Option<PlaceLinks>,
-    ) -> Self {
-        let kept = place.as_ref().and_then(|place| {
-            let laid = boxes.borrow();
-            let size = laid.size?;
-            Some((
-                size,
-                targets(size, place(&laid.boxes))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .into_any_element(),
-            ))
-        });
-        self.links = Some(Links {
-            ranges,
-            boxes,
-            place,
-            kept,
-        });
-        self
-    }
-}
-
-/// A paragraph's link targets over its words, `size` large.
-fn targets(size: gpui::Size<Pixels>, targets: Vec<AnyElement>) -> gpui::Div {
-    div().w(size.width).h(size.height).children(targets)
-}
-
-impl Element for Words {
-    /// The words' own layout, when the kept targets are laid out beside them.
-    type RequestLayoutState = Option<LayoutId>;
-    /// The words' bounds, and the links' targets laid out over them.
-    type PrepaintState = (Bounds<Pixels>, Option<AnyElement>);
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        #[cfg(test)]
-        LAYOUTS.with(|count| count.set(count.get() + 1));
-        let (words, ()) = self
-            .styled
-            .request_layout(global_id, inspector_id, window, cx);
-        match self.links.as_mut().and_then(|links| links.kept.as_mut()) {
-            // The kept targets are children of the paragraph in the window's layout pass.
-            Some((_, kept)) => {
-                let targets = kept.request_layout(window, cx);
-                let paragraph = window.request_layout(gpui::Style::default(), [words, targets], cx);
-                (paragraph, Some(words))
+impl Line {
+    pub fn of(text: &TextLayout) -> Vec<Self> {
+        let (origin, height) = (text.bounds().origin, text.line_height());
+        let mut lines: Vec<Self> = Vec::new();
+        let mut base = 0;
+        for layout in text.line_layouts() {
+            let wraps = layout.wrap_boundaries().iter();
+            let wraps = wraps.map(|wrap| layout.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index);
+            let mut start = 0;
+            for end in wraps.chain([layout.len()]) {
+                lines.push(Self {
+                    bytes: base + start..base + end,
+                    top: origin.y + height * lines.len() as f32,
+                    height,
+                    wraps: end < layout.len(),
+                    left: origin.x - unwrapped_x(&layout, start),
+                    base,
+                    layout: layout.clone(),
+                });
+                start = end;
             }
-            None => (words, None),
+            base += layout.len() + 1;
         }
+        lines
     }
 
-    fn prepaint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        words: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        let bounds = words.map_or(bounds, |words| window.layout_bounds(words));
-        self.styled
-            .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
-        let targets = self.prepaint_links(bounds, window, cx);
-        (bounds, targets)
+    pub fn bottom(&self) -> Pixels {
+        self.top + self.height
     }
 
-    fn paint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        (bounds, targets): &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.styled.paint(
-            global_id,
-            inspector_id,
-            *bounds,
-            &mut (),
-            &mut (),
-            window,
-            cx,
-        );
-        if let Some(targets) = targets {
-            targets.paint(window, cx);
-        }
+    pub fn x(&self, at: usize) -> Pixels {
+        self.left + unwrapped_x(&self.layout, at - self.base)
     }
-}
 
-impl Words {
-    /// Record the words' presses, and lay out the links' targets over the words at `bounds`.
-    fn prepaint_links(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        #[cfg(test)]
-        GLYPHS.with_borrow_mut(|request| {
-            if let Some((words, layout)) = request
-                && words.as_str() == self.styled.words.as_ref()
-            {
-                *layout = Some(self.styled.text.layout().clone());
-            }
-        });
-        if let Some((presses, range, map)) = &self.source {
-            let layout = self.styled.text.layout();
-            if let Some(map) = map {
-                presses.words(
-                    layout.clone(),
-                    self.styled.words.clone(),
-                    map.clone(),
-                    range.clone(),
-                );
-            } else {
-                presses.block(bounds, range.clone());
-            }
-        }
-        let Links {
-            ranges,
-            boxes: laid,
-            place,
-            kept,
-        } = self.links.as_mut()?;
-        // The kept targets are right while the paragraph keeps the size their boxes were
-        // measured at: the same words at the same size are laid out the same way.
-        if let Some((size, mut kept)) = kept.take()
-            && size == bounds.size
-        {
-            kept.prepaint(window, cx);
-            return Some(kept);
-        }
-        // Measured again only when the paragraph's size changes: a quiet frame measures nothing.
-        if laid.borrow().size != Some(bounds.size) {
-            let layout = self.styled.text.layout();
-            let measured = Laid {
-                size: Some(bounds.size),
-                boxes: Rc::new(
-                    ranges
-                        .iter()
-                        .map(|range| {
-                            line_boxes(layout, range.clone(), &self.styled.words, bounds.origin)
-                        })
-                        .collect(),
-                ),
-            };
-            #[cfg(test)]
-            MEASURES.with(|count| count.set(count.get() + 1));
-            *laid.borrow_mut() = measured;
-        }
-        // The boxes were measured in this frame: the targets come from this frame's layout of
-        // the words, so they are where the words are drawn, and they are laid out as a root of
-        // their own.
-        let boxes = laid.borrow().boxes.clone();
-        let mut targets = targets(bounds.size, place.as_ref()?(&boxes)).into_any_element();
-        #[cfg(test)]
-        ROOTS.with(|count| count.set(count.get() + 1));
-        targets.prepaint_as_root(
-            bounds.origin,
-            bounds.size.map(AvailableSpace::Definite),
-            window,
-            cx,
-        );
-        Some(targets)
+    pub fn part(&self, range: &Range<usize>) -> Option<Bounds<Pixels>> {
+        let start = range.start.max(self.bytes.start);
+        let end = range.end.min(self.bytes.end);
+        let (left, right) = (start < end).then(|| (self.x(start), self.x(end)))?;
+        let bounds = Bounds::new(point(left, self.top), size(right - left, self.height));
+        (right > left).then_some(bounds)
     }
-}
 
-/// The boxes, one per line, that the words at `range` take, relative to `origin`.
-pub(super) fn line_boxes(
-    layout: &gpui::TextLayout,
-    range: Range<usize>,
-    text: &str,
-    origin: Point<Pixels>,
-) -> Vec<Bounds<Pixels>> {
-    let line = layout.line_height();
-    let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
-    // Each character's own extent, from its start to its end. GPUI gives a wrap boundary the
-    // end of the line before it, so a character whose end lies on a later line than its start
-    // starts that later line: its box begins at the line's left edge, and the first glyph of a
-    // wrapped link's next line keeps its target.
-    let place = |at: usize| {
-        layout
-            .position_for_index(at)
-            .map(|place| point(place.x - origin.x, place.y - origin.y))
-    };
-    for (at, character) in text[range.clone()].char_indices() {
-        let start = range.start + at;
-        let (Some(from), Some(to)) = (place(start), place(start + character.len_utf8())) else {
-            continue;
+    /// The bytes where the caret can stand. The byte of a soft wrap is on the next line.
+    pub fn carets(&self, text: &str) -> impl Iterator<Item = usize> {
+        let end = self.bytes.end + usize::from(!self.wraps);
+        (self.bytes.start..end).filter(|at| text.is_char_boundary(*at))
+    }
+
+    pub fn closest(layout: &TextLayout, text: &str, position: Point<Pixels>) -> (usize, bool) {
+        let lines = Self::of(layout);
+        let below = lines.iter().position(|line| position.y < line.bottom());
+        let Some(line) = lines.get(below.unwrap_or(lines.len().saturating_sub(1))) else {
+            return (0, false);
         };
-        let (left, right, top) = if to.y > from.y + px(0.5) {
-            (px(0.0), to.x, to.y)
-        } else {
-            (from.x, to.x, from.y)
-        };
-        match boxes.last_mut() {
-            Some(last) if (last.origin.y - top).abs() < px(0.5) => {
-                let (left, right) = (last.left().min(left), last.right().max(right));
-                last.origin.x = left;
-                last.size.width = right - left;
-            }
-            _ => boxes.push(Bounds::new(
-                point(left, top),
-                gpui::size((right - left).max(px(0.0)), line),
-            )),
-        }
+        let far = |at: &usize| f32::from((line.x(*at) - position.x).abs());
+        let bytes = line.bytes.start..line.bytes.end + 1;
+        let nearest = bytes
+            .filter(|at| text.is_char_boundary(*at))
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or(line.bytes.start);
+        let left = position.x < line.x(nearest) || nearest == line.bytes.end;
+        (nearest, left && nearest > line.bytes.start)
     }
-    boxes.retain(|bounds| bounds.size.width > px(0.0));
-    boxes
 }

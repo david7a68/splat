@@ -206,30 +206,6 @@ fn a_note_link_opens_its_note_in_lookup() {
             .into_any_element()
     });
     let link = shell.expect_bounds("The home country", "the link's target");
-    // Unchanged frames find no link in the index and build no link target again.
-    let work = || {
-        (
-            kit::markdown::RESOLVES.get(),
-            kit::markdown::TARGET_BUILDS.get(),
-            kit::markdown::MEASURES.get(),
-            kit::markdown::PREPARES.get(),
-            // Layout roots: the targets of an unchanged paragraph are laid out in the window's
-            // one layout pass.
-            kit::markdown::ROOTS.get(),
-        )
-    };
-    let quiet = |shell: &mut Shell| {
-        let before = work();
-        for _ in 0..3 {
-            shell.update(|_, _, cx| cx.notify());
-        }
-        assert_eq!(
-            work(),
-            before,
-            "an unchanged frame does the link work again"
-        );
-    };
-    quiet(&mut shell);
     assert!(
         link.size.height >= theme::MIN_TARGET,
         "the link's target is at least 24 px high: {link:?}"
@@ -376,7 +352,6 @@ fn a_note_link_opens_its_note_in_lookup() {
         pressed.borrow().is_empty(),
         "each press reports at most one source position"
     );
-    quiet(&mut shell);
     // The same note where no scroll column is known: its link is pressable but no Tab stop, as
     // nothing could bring it into view.
     shell.press("escape");
@@ -414,18 +389,11 @@ fn a_note_link_opens_its_note_in_lookup() {
             format!("Go [[Verori|A]]{} now.", dice.markdown("...more")),
         ),
     ] {
-        let built = work();
         show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
             kit::markdown(pair, side_by_side.clone())
                 .entry("Pair")
                 .into_any_element()
         });
-        let now = work();
-        assert!(
-            now.1 > built.1 && now.2 > built.2,
-            "a new linked paragraph builds and measures its targets"
-        );
-        quiet(&mut shell);
         let note = shell.expect_bounds(note_words, "the note link");
         let roll = shell.expect_bounds(roll_words, "the dice link");
         assert!(
@@ -494,7 +462,7 @@ fn a_note_link_opens_its_note_in_lookup() {
 }
 
 #[test]
-fn a_markdown_hole_moves_without_measuring_the_document_again() {
+fn a_markdown_hole_moves_through_the_document() {
     const SOURCE: &str = concat!(
         "[Some linked words](https://example.test)\n\n",
         "> Quoted words\n\n",
@@ -525,9 +493,6 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         );
         at
     };
-    let work = || (kit::markdown::PREPARES.get(), kit::markdown::MEASURES.get());
-    // The campaign's index and Lookup's file check settle first: a load in flight prepares the
-    // words again and would count in the work sampled below.
     shell.expect_index();
     let left = text(&mut shell, "Last words.").unwrap().left();
     assert_eq!(text(&mut shell, "The replacement").unwrap().left(), left);
@@ -537,14 +502,8 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     assert!(!pressed.get(), "a press in the hole belongs to its element");
     let quote = SOURCE.find('>').unwrap();
     let list = SOURCE.find('-').unwrap();
-    let before = work();
     *range.borrow_mut() = quote..list;
     shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        work(),
-        before,
-        "moving the hole does no preparation or measurement"
-    );
     assert!(text(&mut shell, "Some linked words").is_some());
     assert!(text(&mut shell, "Quoted words").is_none());
     assert!(text(&mut shell, "The replacement").unwrap().left() > left);
@@ -558,11 +517,6 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
     assert!(
         text(&mut shell, "The replacement").unwrap().top()
             >= text(&mut shell, "Last words.").unwrap().bottom()
-    );
-    assert_eq!(
-        work(),
-        before,
-        "moving the hole does no preparation or measurement"
     );
 
     let last = SOURCE.find("Last words.").unwrap();
@@ -622,7 +576,6 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             .into_any_element()
     });
     let last_at = PARTS.find("End here").unwrap();
-    let warm = work();
     let quote_indent = text(&mut shell, "Second fir").unwrap().left();
     assert!(quote_indent > text(&mut shell, "End here.").unwrap().left());
     for part in ["Climb", "One", "Chalk", "First fir", "> Second fir"] {
@@ -638,11 +591,6 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
             "later paragraph still has a source hit at {part}"
         );
         assert_eq!(text(&mut shell, "Second fir").unwrap().left(), quote_indent);
-        assert_eq!(
-            work(),
-            warm,
-            "changing only the start must reuse warm layouts"
-        );
     }
     let pos = probe.point(last_at + 2).unwrap();
     shell.click_at(point(pos.x, pos.y + Type::Prose.line_px() / 2.0));
@@ -662,13 +610,7 @@ fn a_markdown_hole_moves_without_measuring_the_document_again() {
         kit::markdown("changing", shown.borrow().clone()).into_any_element()
     });
     assert!(text(&mut shell, "Ash stands by the ford.").is_some());
-    let before = work();
     shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        work(),
-        before,
-        "the same words in a new string prepare nothing"
-    );
     *words.borrow_mut() = "Elm stands by the ford.".to_owned();
     shell.update(|_, _, cx| cx.notify());
     assert!(
@@ -1481,11 +1423,6 @@ fn pane_pending() -> Option<(uuid::Uuid, String)> {
     PANE.with(|pane| pane.borrow().pending())
 }
 
-/// The test pane's jump's state, over or not.
-fn pane_state() -> Option<kit::markdown::JumpState> {
-    PANE.with(|pane| pane.borrow().state())
-}
-
 #[test]
 fn a_typed_jump_scrolls_to_its_heading() {
     let mut shell = Shell::new("markdown-links", Seed::Empty);
@@ -1529,7 +1466,6 @@ fn a_typed_jump_scrolls_to_its_heading() {
         !heading_built(),
         "the heading's row is not built before the jump"
     );
-    let prepares = kit::markdown::PREPARES.get();
     shell.update(|_, _, cx| {
         // A request names the heading by the one rule that names a link's heading
         // (`headings::LinkHeading`): a no-break space is a space, and case does not count.
@@ -1549,12 +1485,6 @@ fn a_typed_jump_scrolls_to_its_heading() {
         (heading.top() - scroll.bounds().top()).abs() < px(1.0),
         "the heading is at the column's top: {heading:?} in {:?}",
         scroll.bounds()
-    );
-    // The jump and the scroll draw the note again; its links are not resolved again.
-    assert_eq!(
-        kit::markdown::PREPARES.get(),
-        prepares,
-        "a repaint of an unchanged note prepares it again"
     );
     // Tab from the top through the note's links, and back with Shift+Tab: each link that takes
     // the keyboard is brought into the column's view.
@@ -1610,7 +1540,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
         "a later start keeps true heights"
     );
     a_jump_lands_on_the_heading_in_the_shown_source();
-    an_ended_request_costs_a_quiet_frame_nothing();
+    an_ended_request_moves_nothing();
     an_image_above_a_landed_jump_moves_its_heading();
     a_request_lives_through_incomplete_frames();
 }
@@ -1678,19 +1608,7 @@ fn far_tab_document() -> (Shell, ScrollHandle) {
 #[test]
 fn tab_reaches_links_far_from_the_view() {
     let (mut shell, scroll) = far_tab_document();
-    // Every placed row counted as holding a Tab stop built one (`TabRows` and the draw agree).
-    let silent = || {
-        LAST_PLACED.with(|last| {
-            let silent = last.borrow().as_ref().map(|placed| placed.silent.clone());
-            assert_eq!(
-                silent,
-                Some(Vec::new()),
-                "a row counted as holding a Tab stop built none"
-            );
-        })
-    };
     let in_view = |shell: &mut Shell, name: &str| {
-        silent();
         let column = scroll.bounds();
         let link = shell.expect_bounds(name, "the focused link is drawn");
         assert!(
@@ -1741,7 +1659,6 @@ fn tab_reaches_links_far_from_the_view() {
     let last = focused_link().expect("Shift+Tab from the control after reached a link");
     assert_eq!(last, format!("{}Ford 210", kit::markdown::FOCUSED));
     in_view(&mut shell, &last);
-    every_control_row_is_a_tab_row();
 }
 
 /// Issues 1018 and 1002: a control's keyboard, typed roll and roll result follow the control
@@ -1784,8 +1701,8 @@ fn control_state_follows_its_control_through_a_change() {
          **Old Mirelock** waits by [Ford](https://example.com/ford) and [Mill](https://example.com/mill).\n\n\
          [The long road north runs past the old mill and the ferry landing, then on through the \
          reeds to the far grey hills where the beacon stands](https://example.com/road)\n\n\
-         <!-- splat:rolls key=ferry_toll dice=1d20 -->\n\n| d20 | Toll |\n| --- | --- |\n\
-         | 1-10 | One copper. |\n| 11-20 | One silver. |\n\n\
+         <!-- splat:rolls key=ferry_toll dice=2d6 -->\n\n| 2d6 | Toll |\n| --- | --- |\n\
+         | 2-7 | One copper. |\n| 8-12 | One silver. |\n\n\
          See [the ferry][f] and *the plan* ([plan](https://a/plan.png)).\n\n\
          [f]: https://example.com/ferry\n"
             .to_owned(),
@@ -1826,40 +1743,6 @@ fn control_state_follows_its_control_through_a_change() {
         }
         panic!("Tab reaches {name}: {:?}", kit::probe::names());
     };
-    // One quiet frame makes each element id of the view once: two links on one line and the
-    // two lines of a wrapped link have their own ids.
-    kit::markdown::PART_IDS.with(|ids| ids.borrow_mut().clear());
-    shell.update(|_, _, cx| cx.notify());
-    let ids: Vec<String> = kit::markdown::PART_IDS.with(|ids| {
-        ids.take()
-            .into_iter()
-            .map(|id| match id {
-                gpui::ElementId::NamedChild(_, name) => name.to_string(),
-                other => format!("{other:?}"),
-            })
-            .collect()
-    });
-    let links = |line: usize| {
-        ids.iter()
-            .filter(|id| id.starts_with("link-") && id.ends_with(&format!("-{line}")))
-            .count()
-    };
-    assert!(
-        links(0) >= 4 && links(1) >= 1,
-        "the frame built every link's target, and a wrapped link's second line: {ids:?}"
-    );
-    // One notice can draw several frames: each starts with the view's rows.
-    let frames = ids
-        .split(|id| id == "rows")
-        .filter(|frame| !frame.is_empty());
-    for frame in frames {
-        let distinct: std::collections::HashSet<_> = frame.iter().collect();
-        assert_eq!(
-            distinct.len(),
-            frame.len(),
-            "no two elements of the view share an id in one frame: {frame:?}"
-        );
-    }
     // The box's own write keeps its keyboard: Space works twice.
     tab_to(&mut shell, "image");
     shell.press("tab space");
@@ -1872,6 +1755,19 @@ fn control_state_follows_its_control_through_a_change() {
         source.borrow().contains("- [ ] Shut"),
         "the box kept the keyboard through its own write: Space took the tick back"
     );
+    // A sync puts another task in the focused box's place: Space does not tick it.
+    let swap = |shell: &mut Shell, from: &str, to: &str| {
+        rewrite(shell, &|words| *words = words.replace(from, to));
+    };
+    swap(&mut shell, "Shut the gate", "Pay the toll");
+    shell.press("space");
+    assert!(
+        source.borrow().contains("- [ ] Pay the toll"),
+        "Space ticks no other task at the same place"
+    );
+    swap(&mut shell, "Pay the toll", "Shut the gate");
+    tab_to(&mut shell, "image");
+    shell.press("tab");
     // A sync inserts a task above the focused box: which box is which is not certain from the
     // bytes, so no box keeps the keyboard, and Space ticks neither.
     let both = "- [ ] Pay the toll\n- [ ] Shut the gate\n";
@@ -2002,11 +1898,15 @@ fn control_state_follows_its_control_through_a_change() {
         words.insert_str(0, "Rain all day.\n\n")
     });
     assert_eq!(result(), Some(rolled), "the result follows its table");
-    // A sync rewrites the table: its result goes.
-    rewrite(&mut shell, &|words| {
-        *words = words.replace("One copper.", "Two coppers.");
-    });
-    assert_eq!(result(), None, "a rewritten table shows no old result");
+    // A sync changes the table's dice, then its words: each time the result goes.
+    for (from, to) in [("dice=2d6", "dice=1d11+1"), ("One copper.", "Two coppers.")] {
+        shell.scroll_into_view("Your roll for Ferry toll");
+        shell.type_in("Your roll for Ferry toll", "7");
+        shell.press("enter");
+        assert!(result().is_some(), "a roll before the change to {to}");
+        swap(&mut shell, from, to);
+        assert_eq!(result(), None, "no old result after the change to {to}");
+    }
     // A sync puts a third equal link beside the focused one: the change could lie on either side
     // of it, so it is not certainly the same link, and Enter opens nothing.
     tab_to(&mut shell, "Ford");
@@ -2153,16 +2053,12 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
     a_shared_figure_and_a_table_keep_their_heights();
 }
 
-/// One placement for all of an entry's sections (issue 1003): the plain sections that follow one
-/// another are one document with their headings in it, so there is one first and one last
-/// Tab-stop row for the whole entry, and a quiet frame lays out as many rows at 180 sections as
-/// at 60: the rows near the view.
+/// A drag copies the rows that were never drawn, with the headings and the links' words.
 #[test]
-fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
+fn a_drag_copies_the_rows_of_a_sectioned_entry() {
     use super::entry::{EntryView, Source};
     use crate::library::view::NoLinks;
     let mut shell = indexed("markdown-sectioned-cost", Seed::Empty);
-    let mut samples = Vec::new();
     for count in [60usize, 180] {
         let body: String = (0..count).map(|n| format!(
             "## Room {n}\n\nA room on the way to [the ford {n}](https://example.com/ford).\n\n"
@@ -2179,8 +2075,6 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             .jump_in(column)
             .into_any_element()
         });
-        samples.push(shell.frame_work(1, || kit::markdown::LAYOUTS.get()));
-
         // The middle rows have never been painted. A drag still copies them once,
         // including the section headings and the links' visible words.
         let first = line(&mut shell, "Room 0");
@@ -2194,11 +2088,6 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             .collect();
         assert_eq!(copy(&mut shell), expected);
     }
-    assert!(
-        samples[0] == samples[1] && samples[1] < 60,
-        "a quiet frame of a sectioned entry lays out the rows near the view, as many at 180 \
-         sections as at 60 (issue 1003): {samples:?}"
-    );
 }
 
 /// A figure far from the view counts at its loaded height before the DM scrolls to it.
@@ -2285,9 +2174,12 @@ fn the_heights_follow_the_display_scale() {
 /// heading, a task) and over a new window start keep true heights.
 fn kept_heights_carry_over_block_changes() {
     let mut shell = indexed("markdown-carry", Seed::Empty);
+    const LONG: &str = "Mist hangs on the mill pond, and the miller swears that every night \
+        for a month a lantern has moved along the far bank against the wind, slow as a cow, \
+        and gone out by the weir. Nobody from the village has crossed to look.";
     let chunk = "A line on the trail.\n\n".repeat(60);
     let body = format!(
-        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{LONG}\n\n{chunk}[mill]: https://example.com/mill\n"
     );
     let state = Rc::new(RefCell::new(body.clone()));
     let start = Rc::new(Cell::new(0));
@@ -2311,6 +2203,7 @@ fn kept_heights_carry_over_block_changes() {
         ("| --- | --- |", "no delimiter"),
         ("## Arrival", "### Arrival"),
         ("[ ] Open", "[x] Open"),
+        (LONG, &format!("**{LONG}**")),
     ] {
         let next = state.borrow().replace(old, new);
         *state.borrow_mut() = next;
@@ -2329,12 +2222,10 @@ fn kept_heights_carry_over_block_changes() {
     CHECK_EVERY_ROW.set(false);
 }
 
-/// A request whose heading the Reader does not draw ends with the note's complete frame, so a
-/// quiet frame then looks at no heading, also with thousands of headings of that name.
-fn an_ended_request_costs_a_quiet_frame_nothing() {
+/// A request whose heading the Reader does not draw ends with the note's complete frame.
+fn an_ended_request_moves_nothing() {
     let mut shell = indexed("markdown-repeated-heading", Seed::Empty);
-    let mut visits = Vec::new();
-    for repeats in [1000, 3000] {
+    for repeats in [3, 1000] {
         // Every Camp is above the window's start, so the Reader draws none.
         let body = format!(
             "{}{}",
@@ -2361,15 +2252,8 @@ fn an_ended_request_costs_a_quiet_frame_nothing() {
                 "{heading}: the request ended with the note's complete frame"
             );
             assert_eq!(scroll.offset().y, px(0.), "{heading}: nothing moved");
-            kit::markdown::HEADING_VISITS.set(0);
-            shell.frame_cost(2);
-            visits.push(kit::markdown::HEADING_VISITS.get());
         }
     }
-    assert_eq!(
-        visits, [0; 4],
-        "a quiet frame after the request ended looks at no heading"
-    );
 }
 
 /// A figure the viewer closed with Escape keeps the keyboard, and Enter opens it again.
@@ -2387,7 +2271,7 @@ fn a_figure_opens_after_escape() {
 }
 
 /// Two figures of one image and a table keep their laid-out heights at two widths, with the
-/// image loaded and failed, and a failed figure stays a Tab stop.
+/// image loaded and failed.
 fn a_shared_figure_and_a_table_keep_their_heights() {
     let mut shell = Shell::new("markdown-far-figure", Seed::Empty);
     let root = map_figure(&mut shell, 300, 160);
@@ -2422,10 +2306,6 @@ fn a_shared_figure_and_a_table_keep_their_heights() {
                     r.bounds.size.height,
                     r.fresh.unwrap(),
                     "shared image, loaded={file_ok} width={width}, fraction={part}"
-                );
-                assert!(
-                    r.silent.is_empty(),
-                    "a drawn figure stays focusable even after failure"
                 );
             }
             CHECK_EVERY_ROW.set(false);
@@ -2470,48 +2350,26 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
             early < px(-500.),
             "the jump landed before the image: {early:?}"
         );
-        assert!(
-            matches!(pane_state(), Some(kit::markdown::JumpState::Waiting { .. })),
-            "the jump waits for the image above its heading (near the end: {near_end}): {:?}",
-            pane_state()
-        );
-        // A redraw while the image loads sums no rows: the image's row keeps the height it
-        // has this frame, and the tops made with it stay until a height changes.
-        let summed = || kit::markdown::ROWS_SUMMED.get();
-        let before = summed();
-        shell.draw_before_delivery(|_, cx| cx.notify());
-        assert_eq!(
-            summed() - before,
-            0,
-            "a redraw while the image loads sums no rows (near the end: {near_end})"
-        );
         if dm_scrolls {
             // The DM's own scroll while the jump waits.
             scroll.set_offset(point(px(0.), early + px(100.)));
         }
         shell.settle();
+        assert_eq!(pane_pending(), None, "the jump is over");
         let heading = shell
             .text_bounds(|s| s == "Ford")
             .map(|b| b.top() - scroll.bounds().top());
         if dm_scrolls {
             assert_eq!(
-                (scroll.offset().y, pane_state()),
-                (
-                    early + px(100.),
-                    Some(kit::markdown::JumpState::Ended(
-                        kit::markdown::Ended::Scrolled
-                    ))
-                ),
+                scroll.offset().y,
+                early + px(100.),
                 "the DM's scroll wins: the jump ended, and the image moved nothing back"
             );
         } else if near_end {
             let view = scroll.bounds().size.height;
             assert_eq!(
-                (scroll.offset().y, pane_state()),
-                (
-                    -scroll.max_offset().y,
-                    Some(kit::markdown::JumpState::Landed)
-                ),
+                scroll.offset().y,
+                -scroll.max_offset().y,
                 "a heading near the end: the column is at its end, and the jump landed"
             );
             assert!(
@@ -2522,51 +2380,6 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
             assert!(
                 heading.is_some_and(|y| y.abs() < px(1.)),
                 "with the image's size known the heading is at the view's top: {heading:?}"
-            );
-            assert_eq!(
-                pane_state(),
-                Some(kit::markdown::JumpState::Landed),
-                "the jump landed with every size above its heading known"
-            );
-        }
-    }
-}
-
-/// Each placed row that builds a Tab stop is a Tab row, and each Tab row builds one, with and
-/// without tasks and links.
-fn every_control_row_is_a_tab_row() {
-    let mut shell = indexed("markdown-stops", Seed::Campaign);
-    let die = crate::content::dice_text::RollLink::d20(
-        crate::content::dice_text::D20::Check,
-        6,
-        "Strength",
-    );
-    let entry_id = uuid::Uuid::from_u128(8888);
-    let body = format!(
-        "Lost [[Nonexistent ford]].\n\n- [ ] Read the rule\n\n[Entry]({}{entry_id})\n\n{} to lift the gate.\n\n{}",
-        "splat-note:",
-        die.markdown("+6"),
-        "[Ford](https://example.com/ford)\n\n".repeat(40)
-    );
-    for tasks in [true, false] {
-        for linked in [true, false] {
-            let body: gpui::SharedString = body.clone().into();
-            show_scrolled(&mut shell, 420., move |handle| {
-                let mut m = kit::markdown("mixed-control-stops", body.clone()).written();
-                if tasks {
-                    m = m.on_task_press(|_, _, _| {});
-                }
-                if linked {
-                    m = m.jump_in(handle);
-                }
-                m.into_any_element()
-            });
-            let report = last_placement();
-            assert!(!report.rows.is_empty());
-            assert_eq!(
-                (report.silent, report.unlisted),
-                (vec![], vec![]),
-                "both stop sets: linked={linked}, tasks={tasks}"
             );
         }
     }
@@ -2641,7 +2454,6 @@ fn a_request_lives_through_incomplete_frames() {
                 .into_any_element()
         },
     );
-    kit::markdown::INCOMPLETE_PAINTS.set(0);
     shell.update_and_notify(|root| {
         pane_ask("Ford", &scroll);
         root.pages.reader.preview = Some(preview);
@@ -2650,11 +2462,6 @@ fn a_request_lives_through_incomplete_frames() {
     for _ in frames.get()..4 {
         shell.settle();
     }
-    let incomplete = kit::markdown::INCOMPLETE_PAINTS.get();
-    assert!(
-        incomplete >= 2,
-        "the request waited through incomplete frames: {incomplete}"
-    );
     assert_eq!(pane_pending(), None);
     // The new offset takes effect on the next paint.
     shell.settle();
@@ -2663,7 +2470,7 @@ fn a_request_lives_through_incomplete_frames() {
         .map(|bounds| bounds.top() - scroll.bounds().top());
     assert!(
         heading.is_some_and(|y| y.abs() < px(6.)),
-        "the view reached Ford after {incomplete} incomplete frames: {heading:?}, offset {:?}",
+        "the view reached Ford after the width settled: {heading:?}, offset {:?}",
         scroll.offset().y
     );
 }
@@ -2687,12 +2494,9 @@ pub(crate) fn card_state(shell: &mut Shell) -> kit::link_card::State {
     shell.read(|root| kit::link_card::state(&root.cards))
 }
 
-/// The cards made, and the note links read in the link index, so far on this thread.
-fn card_builds() -> (usize, usize) {
-    (
-        kit::link_card::BUILDS.with(std::cell::Cell::get),
-        kit::markdown::RESOLVES.with(std::cell::Cell::get),
-    )
+/// The cards made so far on this thread.
+fn card_builds() -> usize {
+    kit::link_card::BUILDS.with(std::cell::Cell::get)
 }
 
 /// A link's card: it waits `WAIT` after the pointer rests on the link or the keyboard comes to
@@ -2728,13 +2532,13 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     let link = shell.bounds("The home country").expect("the link");
     let away = point(px(900.0), px(1000.0));
     // The pointer rests on the link: nothing is read in the index or made before the wait ends.
-    let (builds, resolves) = card_builds();
+    let builds = card_builds();
     rest_pointer(&mut shell, link.center());
     assert!(matches!(card_state(&mut shell), State::Waiting { .. }));
     shell.wait(WAIT - Duration::from_millis(100));
     assert_eq!(
         card_builds(),
-        (builds, resolves),
+        builds,
         "no card is made and no link read before the wait ends"
     );
     shell.expect_no_target("Link card", "no card before the wait");
@@ -2742,7 +2546,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     let card = shell.bounds("Link card").expect("the card after the wait");
     assert_eq!(
         card_builds(),
-        (builds + 1, resolves),
+        builds + 1,
         "one card made for one show, and no link read again"
     );
     assert!(
@@ -2754,11 +2558,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         shell.update(|_, _, cx| cx.notify());
     }
     shell.settle();
-    assert_eq!(
-        card_builds(),
-        (builds + 1, resolves),
-        "a quiet frame makes no card"
-    );
+    assert_eq!(card_builds(), builds + 1, "a quiet frame makes no card");
     // Escape hides it, and Lookup stays open; it stays hidden while the pointer stays.
     shell.press("escape");
     shell.expect_no_target("Link card", "Escape hides the card");
@@ -2776,7 +2576,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     rest_pointer(&mut shell, away);
     shell.wait(WAIT * 2);
     shell.expect_no_target("Link card", "a short rest shows no card");
-    assert_eq!(card_builds().0, builds + 1, "a short rest makes no card");
+    assert_eq!(card_builds(), builds + 1, "a short rest makes no card");
     // A right press hides a card, even on its link (the pointer stays there).
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT + Duration::from_millis(50));

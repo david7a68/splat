@@ -19,7 +19,7 @@ splat-content = { path = "../content" }
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# The swap of a conditional write (`file_batch`): `renameat2` with RENAME_EXCHANGE and NOREPLACE.
+# A rename that never replaces a file (`file_batch`): `renameat2` with NOREPLACE.
 # The system Trash (`file_batch::trash`): the user's id, and the local time of its records.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

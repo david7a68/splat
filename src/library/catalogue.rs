@@ -3975,4 +3975,4 @@ pub fn natural_key(name: &str) -> Vec<(String, u64)> {
     parts
 }
 
-pub static NOTE_CHANGED: Sentence = crate::sentence!(splat_campaign::file_batch::ENTRY_CHANGED);
+pub static NOTE_CHANGED: Sentence = crate::sentence!("This entry changed on disk.");

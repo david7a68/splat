@@ -1,5 +1,3 @@
-//! Campaign → Rules and runs: one save row for the initiative and inspiration choices,
-//! fight difficulty and house rules. The footer keeps the results and unread rules.
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
 use crate::gui::pages::encounters::settings;
 use crate::gui::theme::{L, S, XS, colors};
@@ -9,18 +7,13 @@ use gpui::{
 };
 use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
 use splat_encounters_ui::encounters::PartyNumber;
-
-/// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
-/// The campaign's party always takes precedence, even while a fallback is being edited.
 const WEIGH_FOR_HELP: &str =
     "If the campaign has no party, Splat rates fights for the group you save here.";
-/// A new stated party: four characters at level 1.
 const WEIGH_FOR_NEW: (u64, u64) = (4, 1);
-/// The house rules' help (`HOUSE_RULES_HELP`).
 const HOUSE_RULES_HELP: &str = "Trackers (Ctrl+T) shows the trackers of each note in play.";
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -66,7 +59,7 @@ pub(super) fn render(
             Some(form.grouping),
         )
         .blocked(closed)
-        .on_select(crate::gui::kit::on_edit(cx, |root, &mode| {
+        .on_select(kit::on_edit(cx, |root, &mode| {
             root.app.encounters.set_grouping(mode);
         })),
     ));
@@ -78,8 +71,8 @@ pub(super) fn render(
             ties,
         )
         .blocked(closed)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.encounters.set_roster_ties(!ties);
+        .on_click(kit::clicked(cx, move |r| {
+            r.app.encounters.set_roster_ties(!ties)
         })),
     );
     if let Some(choices) = form.inspiration.take() {
@@ -194,8 +187,8 @@ pub(super) fn render(
             switches = switches.child(
                 Checkbox::new(("run-house-rule", at), name, on)
                     .blocked(closed)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.encounters.set_in_play(note, !on);
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.encounters.set_in_play(note, !on)
                     })),
             );
         }

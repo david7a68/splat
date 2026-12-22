@@ -99,6 +99,9 @@ pub enum NarrowPane {
     Add,
 }
 
+/// The runs that were read, and the open one with whether it ended.
+type RunFacts = (Option<Revision>, Option<(Uuid, bool)>);
+
 pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
@@ -143,7 +146,7 @@ pub struct Encounters {
     // Fights.
     run: Option<crate::encounter_run::Run>,
     runs_known: Option<Uuid>,
-    run_facts: Revised<(Option<Revision>, Option<(Uuid, bool)>)>,
+    run_facts: Revised<RunFacts>,
     pub carry: Option<crate::encounter_run::Carry>,
     pub deleted_run: RunDeletions,
     /// An ended fight to show in History.

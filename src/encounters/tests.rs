@@ -940,7 +940,7 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     desk.page.remove_row(&picket);
     assert!(!desk.page.save_group());
     let why = "Repair flagged table rows before saving this list.";
-    assert_eq!(desk.page.save_error().as_deref(), Some(why));
+    assert_eq!(desk.page.save_error(), Some(why));
     assert_eq!(desk.text("Broken row.md"), text);
     assert!(desk.page.group.as_ref().unwrap().dirty());
 }
@@ -1300,7 +1300,18 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     assert_eq!(desk.runs().len(), 1);
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
+    // The end is not on disk yet: another fight does not take its place.
+    run.fail_next_write();
+    let other = String::from_utf8(bytes).unwrap();
+    let other = other.replace(&id.to_string(), &Uuid::new_v4().to_string());
+    fs::write(&copy, other).unwrap();
+    desk.page.open_saved_run(&copy, &active);
+    let why = desk.page.take_refusal().unwrap();
+    assert!(why.contains("The disk is full"), "{why}");
+    let run = desk.page.run_mut().unwrap();
+    assert!(run.ended() && run.id() == id);
     run.autosave();
+    fs::remove_file(&copy).unwrap();
     desk.page.close_shown_run(&active, false);
     let ended = fs::read(&path).unwrap();
     desk.page.open_saved_run(&path, &active);
@@ -1467,7 +1478,7 @@ impl Desk {
         }
         let (book, planned) = (crate::timeline::Book::default(), Default::default());
         let body = self.page.list_body(&Story {
-            events: book.run_events(),
+            events: &book,
             sessions: &Vec::new,
             planned: &planned,
             revision: None,

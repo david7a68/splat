@@ -1,42 +1,24 @@
-//! The Campaign page's tabs (state: `src/campaigns.rs`, `src/campaign_content.rs`,
-//! `src/campaign_content/`). The shell draws the page's header and tabs (`SplatRoot::campaign_page`).
 mod link;
 mod packages;
 mod run_settings;
 #[cfg(test)]
 mod tests;
-
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, Window};
-
-/// This area's GPUI-only state, kept in `root.pages.campaigns`.
+use gpui::Context;
 #[derive(Default)]
 pub struct State {
     pub(crate) focus_session_folder: bool,
-    /// Link and folder's `Technical details` is open.
     pub(crate) details_open: bool,
-    /// Packages' issue list as the DM left it, one setting for each value of flag presence
-    /// (`[without flags, with flags]`). A list not yet toggled starts open with flags, else closed;
-    /// a change of count keeps the setting.
     pub(crate) issues_open: [Option<bool>; 2],
-    /// First row of a long review. Each group fits the available height.
     pub(crate) review_start: usize,
     pub(crate) focus_repair: Option<String>,
     pub(crate) repair_editors: std::collections::HashMap<(uuid::Uuid, String), kit::EditorHandle>,
-    /// The repairs whose editor is open, by their files.
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
-    /// Packages' needed list: its scroll and its active row. A new search clears the row.
-    pub(crate) needed: crate::gui::kit::KeyList,
-    pub(crate) needed_index: kit::KeptIndex,
-    /// Packages' column of packages (and `Included automatically`): its keys (`kit::Keys`).
     pub(crate) packages: crate::gui::kit::KeyList,
-    /// A package's entries: their keys, and their index by the list they were made for.
     pub(crate) entries: crate::gui::kit::KeyList,
     pub(crate) entries_index: crate::gui::kit::KeptIndex,
 }
 
-/// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
-/// can (`Save selections`, `Save run settings`, `Save session folder`, `Save run folder`).
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     match root.app.campaign_tab() {
         crate::CampaignTab::Packages => {
@@ -83,30 +65,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
         }
     }
 }
-
-/// Campaign → Packages.
-pub(crate) fn render_packages(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::title::Reload>) {
-    packages::render(root, window, cx)
-}
-
-/// Campaign → Rules and runs (`Encounters::run_settings`).
-pub(crate) fn render_run_settings(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    run_settings::render(root, window, cx)
-}
-
-/// Campaign → Link and folder.
-pub(crate) fn render_link(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    link::render(root, window, cx)
-}
+pub(crate) use link::render as render_link;
+pub(crate) use packages::render as render_packages;
+pub(crate) use run_settings::render as render_run_settings;

@@ -27,7 +27,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     };
     let title = match form.copy_of() {
         Some(from) => format!("Copy of {from}"),
-        None if form.new() => "New creature".to_owned(),
+        None if form.is_new() => "New creature".to_owned(),
         None => "This campaign’s creature".to_owned(),
     };
     let help = match (&target, form.copy_of()) {
@@ -40,7 +40,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         (Some(CopyTo::Choose), _) => Some(
             "The original row is unavailable. Restore it or use a new row for this copy.".into(),
         ),
-        _ if form.new() => {
+        _ if form.is_new() => {
             let chosen = page.add_destinations().into_iter().find(|(.., on)| *on);
             let place = chosen.map_or_else(|| "the roster".to_owned(), |(_, name, _)| name);
             Some(format!("Save creature adds it to {place}."))

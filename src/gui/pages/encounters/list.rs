@@ -198,7 +198,7 @@ pub(super) fn render(
     let (links, planned) = (|| sessions.links(), sessions.planned());
     let timeline = &root.app.timeline;
     let story = Story {
-        events: timeline.run_events(),
+        events: timeline,
         sessions: &links,
         planned,
         revision: Some((

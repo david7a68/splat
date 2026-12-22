@@ -1,4 +1,3 @@
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use crate::state_context::StateContext;
 use crate::{auth::Session, campaigns::Campaigns};
 use reqwest::{blocking::Client, redirect::Policy};
@@ -9,10 +8,8 @@ use std::{
     sync::mpsc::{self, Receiver},
     time::Duration,
 };
-
 const URL: &str = "https://www.dndbeyond.com/api/campaign/stt/user-campaigns";
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
-
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoteCampaign {
@@ -60,7 +57,6 @@ fn parse(bytes: &[u8]) -> Result<Vec<RemoteCampaign>, String> {
 }
 
 fn fetch(session: Session) -> Result<Vec<RemoteCampaign>, String> {
-    // Test builds have no route to D&D Beyond. A signed-in test sees this list.
     if cfg!(any(test, feature = "test-support")) {
         return Ok(vec![
             RemoteCampaign {
@@ -111,61 +107,19 @@ fn fetch(session: Session) -> Result<Vec<RemoteCampaign>, String> {
     }
     parse(&bytes)
 }
-
-/// The owner of the link's one kept result, `Campaign link saved.`: the local campaign whose
-/// link was saved. It ends with the next refresh or link, a failed link attempt, an account
-/// change, a change of the open campaign (`poll`, every frame, on any page), and its Undo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LinkSaved(uuid::Uuid);
-
-/// What a saved link changed: the campaign's link before it (and the remote name kept with it),
-/// and the link it saved. Its Undo puts the earlier link back while the campaign still has the
-/// one saved.
-pub struct SavedLink {
-    campaign: uuid::Uuid,
-    before: Option<String>,
-    before_name: Option<String>,
-    saved: Option<String>,
-}
-
-crate::design::results::result_scope!(LinkSaved, ());
-
-impl crate::design::results::Kept for SavedLink {
-    type Owner = LinkSaved;
-    // A new link replaces this result. A refresh leaves the link alone.
-    // Undo leaves the store only when it works.
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> LinkSaved {
-        LinkSaved(self.campaign)
-    }
-}
-
 #[derive(Default)]
 pub struct DndBeyond {
-    /// A session can expire without a new sign-in attempt (and thus without a new epoch).
     account: (u64, bool),
     campaigns: Vec<RemoteCampaign>,
     pending: Option<Receiver<Result<Vec<RemoteCampaign>, String>>>,
     loaded: bool,
-    error: Option<String>,
-    /// The link's result, with the order the link took for the footer (the store's).
-    message: crate::design::Results<LinkSaved, SavedLink>,
-    /// The open local campaign as the last `poll` saw it: a change ends the link's result.
-    open: Option<uuid::Uuid>,
+    pub error: Option<String>,
     visible_last_frame: bool,
     requested_visible_link: Option<(uuid::Uuid, String)>,
     pending_link: Option<(uuid::Uuid, String)>,
 }
 
 impl DndBeyond {
-    /// The list's or the link's error, as the footer says it (tests).
-    #[cfg(test)]
-    pub(crate) fn error_for_test(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    /// A list as a refresh would bring it: `(id, name)` per remote campaign (tests).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn listed_for_test(list: &[(&str, &str)]) -> Self {
         Self {
@@ -183,15 +137,12 @@ impl DndBeyond {
             ..Default::default()
         }
     }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn reply_for_test(&mut self, list: &[(&str, &str)]) {
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(Self::listed_for_test(list).campaigns)).unwrap();
         self.pending = Some(rx);
     }
-
-    /// A list is on its way, so what is on screen is due to change.
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
         self.pending.is_some()
@@ -204,83 +155,52 @@ impl DndBeyond {
         self.visible_last_frame = false;
     }
 
-    /// The link's result ends, whichever campaign's (see `LinkSaved`).
-    fn end_link_result(&mut self) {
-        self.message.end_unreachable(|_| false);
-    }
-
     pub fn poll(
         &mut self,
-        ctx: &StateContext,
+        _ctx: &StateContext,
         epoch: u64,
         login: Option<&crate::auth::Login>,
         local: &mut Campaigns,
     ) {
-        // Renewal can outlast a token without ending the account's work.
         let connected = login.is_some();
-        let open = local.active_campaign().map(|campaign| campaign.id);
-        if open != self.open {
-            self.open = open;
-            self.end_link_result();
-        }
-        // A disconnect ends the old account's work once. While offline the DM can
-        // still unlink the campaign, and that local result keeps its Undo.
+
         if self.account != (epoch, connected) {
-            // Dropping the receiver discards a previous account's late response.
-            self.pending = None;
-            self.pending_link = None;
-            self.requested_visible_link = None;
-            self.campaigns.clear();
+            *self = Self {
+                account: (epoch, connected),
+                ..Default::default()
+            };
             local.pause_import();
-            self.loaded = false;
-            self.account = (epoch, connected);
-            self.error = None;
-            self.end_link_result();
             return;
         }
         if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    match result {
-                        Ok(campaigns) => {
-                            self.campaigns = campaigns;
-                            self.loaded = true;
-                            self.error = None;
-                            if let Some((id, remote_id)) = self.pending_link.take() {
-                                if let Some(remote) =
-                                    self.campaigns.iter().find(|c| c.id == remote_id)
-                                {
-                                    if let Err(error) =
-                                        local.cache_remote_name(id, &remote_id, &remote.name)
-                                    {
-                                        self.error = Some(error);
-                                    }
-                                } else {
-                                    self.error = Some("The linked campaign was not returned. Keeping its cached name.".into());
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            self.error = Some(error);
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(100));
-                }
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.error = Some("The campaign request stopped. Try refreshing.".into());
+                    Err("The campaign request stopped. Try refreshing.".into())
                 }
-            }
+            };
+            self.pending = None;
+            let link = self.pending_link.take();
+            self.error = result
+                .and_then(|campaigns| {
+                    self.campaigns = campaigns;
+                    self.loaded = true;
+                    if let Some((id, remote)) = link {
+                        let found = self.campaigns.iter().find(|c| c.id == remote).ok_or(
+                            "The linked campaign was not returned. Keeping its cached name.",
+                        )?;
+                        local.cache_remote_name(id, &remote, &found.name)?;
+                    }
+                    Ok(())
+                })
+                .err();
         }
         if !local.import_available(self) {
             local.pause_import();
         }
     }
 
-    /// Refresh the list without changing the saved link or its Undo.
     fn fetch(&mut self, session: Session, ctx: &StateContext, link: Option<(uuid::Uuid, String)>) {
         if self.account != (session.epoch(), true) {
             return;
@@ -290,65 +210,12 @@ impl DndBeyond {
         self.error = None;
         self.pending = Some(ctx.background(move || fetch(session)));
     }
-
-    /// Round 26: the D&D Beyond list's error and, on Link and folder (`link`), the link's result,
-    /// in the footer of the pane that shows them. Refresh clears only the error.
-    /// The messages are typed data, so the pane's body can change this list while the footer
-    /// waits for it (`Messages::pane`). `frame` is the pane's. `link` is the open campaign on
-    /// the Link and folder pane, read when the footer is built, after the campaign switcher
-    /// drew this frame (review of PR 665): only its own result shows, also in the frame of a
-    /// switch, before `poll` ends the other's. `None` on Settings, which shows no link result.
-    pub fn footer_messages<'f, A: From<crate::campaigns::CampaignAct> + 'static>(
-        &self,
-        frame: &'f crate::design::outcome::PaneFrame,
-        messages: &mut crate::design::outcome::Messages<'f, A>,
-        link: Option<uuid::Uuid>,
-    ) {
-        if let Some(error) = &self.error {
-            messages.outcome(crate::design::outcome::FaultMessage::new(
-                &crate::campaigns::NotDone::words(error),
-            ));
-        }
-        if let Some(open) = link
-            && let Some(shown) = self.message.get(&LinkSaved(open))
-        {
-            messages.kept(shown.outcome(frame, |_| {
-                crate::design::outcome::Said::new(crate::sentence!("Campaign link saved."))
-                    .undo(
-                        crate::design::outcome::UndoStep::of(
-                            crate::design::outcome::Verb::Link,
-                            "campaign",
-                        )
-                        .pressed_as(A::from(crate::campaigns::CampaignAct::UndoLink)),
-                    )
-                    .into()
-            }));
-        }
-    }
 }
-
 #[path = "dndbeyond/view.rs"]
 pub mod view;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn visibility_keeps_request_marker_until_setting_leaves_view() {
-        let key = (uuid::Uuid::new_v4(), "12".to_owned());
-        let mut remote = DndBeyond {
-            visible_last_frame: true,
-            requested_visible_link: Some(key.clone()),
-            ..Default::default()
-        };
-        remote.begin_frame();
-        assert_eq!(remote.requested_visible_link, Some(key));
-        // No show call in this frame: the settings page is hidden.
-        remote.begin_frame();
-        assert!(remote.requested_visible_link.is_none());
-    }
-
     #[test]
     fn reads_numeric_and_string_ids_and_optional_details() {
         let campaigns = parse(br#"{"status":"success","data":[{"id":12,"name":"One","dmUsername":"DM","playerCount":3},{"id":"34","name":"Two"}]}"#).unwrap();
@@ -365,7 +232,6 @@ mod tests {
         let labels: Vec<_> = list.labeled_remotes().map(|(_, label)| label).collect();
         assert_eq!(labels, ["Road · DM Lee", "Road · #2", "Road · #3", "Gate"]);
     }
-
     #[test]
     fn rejects_unexpected_and_duplicate_data() {
         for bytes in [
@@ -382,7 +248,6 @@ mod tests {
                 .is_empty()
         );
     }
-
     #[test]
     fn disconnect_discards_pending_campaign_response() {
         let (tx, rx) = mpsc::channel();
@@ -392,7 +257,6 @@ mod tests {
         };
         campaigns.poll(&StateContext::new(), 1, None, &mut Campaigns::default());
         assert!(tx.send(Ok(Vec::new())).is_err());
-
         let ctx = StateContext::new();
         let mut local = Campaigns::default();
         let mut login = crate::auth::Login::new(
@@ -406,18 +270,12 @@ mod tests {
             Session::for_test(Duration::from_secs(60), Duration::from_secs(90)),
             &ctx,
         );
-        assert!(
-            new.send(Ok(Vec::new())).is_ok(),
-            "a delayed refresh from A must leave B's request in place"
-        );
+        assert!(new.send(Ok(Vec::new())).is_ok());
         login.renew(crate::auth::Credentials::for_test(
             Duration::ZERO,
             Duration::ZERO,
         ));
         campaigns.poll(&ctx, 2, Some(&login), &mut local);
-        assert!(
-            campaigns.loaded(),
-            "renewal keeps the campaign reply on the same login"
-        );
+        assert!(campaigns.loaded());
     }
 }

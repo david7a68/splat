@@ -292,7 +292,7 @@ impl AdHoc {
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
         editor: &splat_content::recovery::Editor,
-        key: splat_content::recovery::Kind,
+        key: String,
         run: &super::State,
         saved: bool,
     ) {

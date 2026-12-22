@@ -178,11 +178,10 @@ fn name_id(name: impl Into<SharedString>) -> ElementId {
     ElementId::Name(name.into())
 }
 
+type Clicked = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
+
 /// `kit::clicked` for a closure that several controls call.
-fn press(
-    cx: &Context<SplatRoot>,
-    act: impl Fn(&mut SplatRoot) + 'static,
-) -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> {
+fn press(cx: &Context<SplatRoot>, act: impl Fn(&mut SplatRoot) + 'static) -> Clicked {
     Box::new(kit::clicked(cx, act))
 }
 

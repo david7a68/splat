@@ -8,6 +8,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::trackers::ledger::{self, Delta, Entry, NoticeAct, NoticeRef, Op};
 use gpui::px;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 const EXAMPLE: &str = include_str!("../../../../docs/design/world-examples/heralds-tournament.md");
 
@@ -300,9 +301,29 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
-    let undo_add = Query::under("lookup-panel", "Undo add Crowd loves it");
-    shell.click(undo_add);
-    assert_eq!(events(&mut shell), count);
+    let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
+    shell.expect_no_target("Add to Timeline", "the event is there");
+    // The Timeline's file changed: the Undo keeps its line and says why.
+    shell.update_app(|app| app.timeline.save());
+    let timeline = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let saved = fs::read(&timeline).unwrap();
+    fs::write(&timeline, "---\nbroken: [\n---\n").unwrap();
+    shell.click(undo_add());
+    assert!(shell.has_text(
+        |words| words.contains("Added “Crowd loves it” to the Timeline.")
+            && words.contains("Timeline.md")
+    ));
+    shell.capture("trackers__08-undo-add-refused__1200x800");
+    fs::write(&timeline, saved).unwrap();
+    let folder = timeline.parent().unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    shell.click(undo_add());
+    assert!(shell.has_text(|words| words.contains("The timeline was not saved. ")));
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+    shell.click(undo_add());
+    let left = fs::read_to_string(&timeline).unwrap();
+    assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
+    shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);
 }
 
@@ -340,6 +361,18 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("Undo: Cistern or Sands");
     assert!(shell.has_text(|words| words.contains("Undo or delete “Rival Track roll")));
     assert_eq!(value(&mut shell, "race_clock", None), 20);
+    // Its button shows what would go too, with the session of each change.
+    shell.click("Review delete…");
+    let what = "also removes these changes. This session: Rolled";
+    assert!(shell.has_text(|words| words.contains(what)));
+    shell.capture("trackers__05-review-delete__960x640");
+    shell.click("Delete together");
+    assert_eq!(
+        (value(&mut shell, "race_clock", None), shell.due_count()),
+        (0, 0)
+    );
+    shell.click("Undo delete Cistern or Sands: Elapsed race time +20");
+    assert_eq!(shell.due_count(), 1);
     press_in_view(&mut shell, "Done: Bell");
     assert_eq!(shell.due_count(), 0);
     shell.click("Undo: Bell done");

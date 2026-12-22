@@ -100,7 +100,7 @@ impl Runs {
 
     /// Read the folder, or after a write only the file that changed.
     pub fn read(&mut self, campaign: &Campaign, folder: Result<PathBuf, String>, how: Again<'_>) {
-        self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, &ANY)));
+        self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, ANY)));
         let read = folder.map_err(RunFolderFault::Setting).and_then(|folder| {
             let mut files = self.index.files();
             let all = self.unread.is_some() || self.rows.is_empty();

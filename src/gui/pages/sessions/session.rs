@@ -1,5 +1,6 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
+use super::super::timeline;
 use super::{NoteView, SessionKey, comparison, footer, with_plan};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -319,7 +320,18 @@ pub(super) fn render(
     })
     .unwrap_or_default();
     let scope = kit::UndoScope::new("session");
-    let footer = footer::lines(history, &scope, lines, on_session_press(), cx);
+    let mut footer = footer::lines(history, &scope, lines, on_session_press(), cx);
+    // The plan shows the results of all events of its session, and so this one.
+    let act = root.app.sessions.gv_event_act();
+    let act = act.filter(|_| !root.app.sessions.agenda_open());
+    let shown = |found: &crate::design::acts::Act<_>| Some(found.id) == act;
+    footer.extend(timeline::acts(
+        root,
+        "session-timeline-acts",
+        &scope,
+        shown,
+        cx,
+    ));
     let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }

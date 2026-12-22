@@ -1,6 +1,6 @@
 //! Whole-SRD catalogue. Structural validity and execution readiness are separate.
-use super::{Entry, builtin, resource_key};
-use include_dir::{Dir, File};
+use super::contracts::Registry;
+use super::{Entry, Yaml, builtin, resource_key};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -30,7 +30,6 @@ pub struct Conversion {
     pub source_sha256: String,
     pub source_path: String,
     pub pages: Vec<u16>,
-    /// The contracts this definition requires. `adapters` says which of them are still open.
     pub engine_gaps: Vec<String>,
     pub conversion_gaps: Vec<String>,
     pub execution_profiles: Vec<String>,
@@ -46,11 +45,7 @@ pub struct Conversion {
     pub specification_sha256: Option<String>,
 }
 
-/// Validate authored status declarations; neither status grants execution.
 pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
-    if let Some(report) = entry.fields.validated_conversion() {
-        return report.map(Some);
-    }
     let Some(value) = entry.fields.get("splat_conversion") else {
         return Ok(None);
     };
@@ -140,30 +135,27 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     Ok(Some(meta))
 }
 
-/// Original Markdown for read-only library display.
+fn files() -> &'static HashMap<&'static Path, &'static str> {
+    static FILES: OnceLock<HashMap<&Path, &str>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        builtin::files(&splat_assets::DEFINITIONS)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".md"))
+            .map(|(path, bytes)| {
+                (
+                    Path::new(path),
+                    std::str::from_utf8(bytes).expect("embedded Markdown"),
+                )
+            })
+            .collect()
+    })
+}
+
 pub fn source_file(path: &str) -> Option<&'static str> {
-    static FILES: OnceLock<HashMap<&'static Path, &'static File<'static>>> = OnceLock::new();
-    FILES
-        .get_or_init(|| {
-            let mut files = Vec::new();
-            markdown_files(&splat_assets::DEFINITIONS, &mut files);
-            files.into_iter().map(|file| (file.path(), file)).collect()
-        })
-        .get(Path::new(path.strip_prefix("definitions/")?))?
-        .contents_utf8()
+    files()
+        .get(Path::new(path.strip_prefix("definitions/")?))
+        .copied()
 }
-
-fn markdown_files<'a>(dir: &Dir<'a>, files: &mut Vec<&'a File<'a>>) {
-    files.extend(
-        dir.files()
-            .filter(|file| file.path().extension().is_some_and(|e| e == "md")),
-    );
-    for child in dir.dirs() {
-        markdown_files(child, files);
-    }
-}
-
-/// Every definition, parsed once. They are embedded, so they cannot change while the app runs.
 pub fn entries() -> Result<&'static [Entry], String> {
     static ENTRIES: OnceLock<Result<Vec<Entry>, String>> = OnceLock::new();
     ENTRIES
@@ -180,69 +172,12 @@ pub fn entries() -> Result<&'static [Entry], String> {
 }
 
 fn parse_entries() -> Result<Vec<Entry>, String> {
-    let mut files = Vec::new();
-    markdown_files(&splat_assets::DEFINITIONS, &mut files);
-    // The reports are large JSON files. Read them while the notes are parsed.
-    let (result, reports) = rayon::join(
-        || {
-            files
-                .par_iter()
-                .map(|file| {
-                    Entry::parse_embedded(
-                        &format!("definitions/{}", file.path().display()),
-                        file.contents_utf8().ok_or("Definition must be UTF-8")?,
-                    )
-                    .map_err(|e| format!("{}: {e}", file.path().display()))
-                })
-                .collect::<Result<Vec<_>, String>>()
-        },
-        || {
-            let (coverage, registry) = rayon::join(
-                || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
-                || read_registry(&splat_assets::contracts()),
-            );
-            Ok::<_, String>((
-                coverage.map_err(|e| e.to_string())?,
-                registry.map_err(|e| e.to_string())?,
-            ))
-        },
+    let (coverage, registry) = rayon::join(
+        || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
+        || serde_json::from_str::<Registry>(&splat_assets::contracts()),
     );
-    let mut result = result?;
-    result.sort_by(|a, b| a.key.cmp(&b.key));
-    let (coverage, registry) = reports?;
-    attach_reports(&mut result, coverage, registry)?;
-    Ok(result)
-}
-
-/// The registry holds thousands of nested contract shapes, and reading them is slow.
-/// Read the file once, then read each contract on its own thread.
-#[doc(hidden)]
-pub fn read_registry(text: &str) -> Result<super::contracts::Registry, serde_json::Error> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Wire<'a> {
-        format: u32,
-        #[serde(borrow)]
-        contracts: Vec<&'a serde_json::value::RawValue>,
-    }
-    let wire: Wire = serde_json::from_str(text)?;
-    Ok(super::contracts::Registry {
-        format: wire.format,
-        contracts: wire
-            .contracts
-            .into_par_iter()
-            .map(|contract| serde_json::from_str(contract.get()))
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-/// Reports are generated package data, not editable note properties.
-/// Attach only after checking identity and the mechanical fingerprint.
-fn attach_reports(
-    entries: &mut [Entry],
-    coverage: serde_json::Value,
-    registry: super::contracts::Registry,
-) -> Result<(), String> {
+    let registry = registry.map_err(|e| e.to_string())?;
+    let coverage = coverage.map_err(|e| e.to_string())?;
     if registry.format != 2 {
         return Err("Unsupported contract registry".into());
     }
@@ -264,101 +199,62 @@ fn attach_reports(
     if interfaces.len() != registry.contracts.len() {
         return Err("Duplicate contract definition".into());
     }
-    let fields = super::fields::FieldPool::default();
-    entries.par_iter_mut().try_for_each(|entry| {
-        let record = entry
-            .key
-            .as_deref()
-            .and_then(|key| records_by_key.get(key))
-            .ok_or("Definition missing coverage record")?;
-        if record["id"] != entry.id.to_string() {
-            return Err("Report identity mismatch".into());
-        }
-        let mut metadata = record.as_object().ok_or("Invalid coverage record")?.clone();
-        for key in ["key", "id", "path", "source", "sha256"] {
-            metadata.remove(key);
-        }
-        // In the same order in every build, whatever order the report file and serde_json's
-        // `preserve_order` feature (which GPUI turns on) give its keys.
-        metadata.sort_keys();
-        if entry.fields.get("splat_conversion").is_some()
-            || entry.fields.get("splat_contracts").is_some()
-        {
-            return Err("Note duplicates generated report metadata".into());
-        }
-        entry.fields.insert(
-            serde_yaml_ng::Value::String("splat_conversion".into()),
-            serde_yaml_ng::to_value(metadata).map_err(|e| e.to_string())?,
-        );
-        if let Some(contract) = entry.key.as_deref().and_then(|key| interfaces.get(key)) {
+    let mut entries = files()
+        .par_iter()
+        .map(|(path, source)| {
+            let path = format!("definitions/{}", path.display());
+            let mut entry =
+                Entry::parse_embedded(&path, source).map_err(|e| format!("{path}: {e}"))?;
+            let record = entry
+                .key
+                .as_deref()
+                .and_then(|key| records_by_key.get(key))
+                .ok_or("Definition missing coverage record")?;
+            if record["id"] != entry.id.to_string() {
+                return Err("Report identity mismatch".into());
+            }
+            let mut metadata = record.as_object().ok_or("Invalid coverage record")?.clone();
+            for key in ["key", "id", "path", "source", "sha256"] {
+                metadata.remove(key);
+            }
+            // In the same order in every build, whatever order the report file and serde_json's
+            // `preserve_order` feature (which GPUI turns on) give its keys.
+            metadata.sort_keys();
+            if entry.fields.get("splat_conversion").is_some()
+                || entry.fields.get("splat_contracts").is_some()
+            {
+                return Err("Note duplicates generated report metadata".into());
+            }
             entry.fields.insert(
-                serde_yaml_ng::Value::String("splat_contracts".into()),
-                serde_yaml_ng::to_value(vec![contract.interface()]).map_err(|e| e.to_string())?,
+                serde_yaml_ng::Value::String("splat_conversion".into()),
+                serde_yaml_ng::to_value(metadata).map_err(|e| e.to_string())?,
             );
-            contract.validate(entry)?;
-        }
-        conversion(entry)?;
-        entry.fields.pack(&fields, true);
-        Ok(())
-    })
+            if let Some(contract) = entry.key.as_deref().and_then(|key| interfaces.get(key)) {
+                if contract.implemented
+                    || contract.citations.is_empty()
+                    || entry.fields.rule_implementation() != Some(&contract.interface.id)
+                    || entry.fields.field("splat_conversion")["specification_sha256"].as_str()
+                        != Some(&contract.specification_sha256)
+                {
+                    return Err(format!("{path}: contract differs from its definition"));
+                }
+                entry.fields.insert(
+                    "splat_contracts".into(),
+                    serde_yaml_ng::to_value([&contract.interface]).map_err(|e| e.to_string())?,
+                );
+            }
+            conversion(&entry)?;
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(entries)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_yaml_ng::Value;
-
-    /// The Library lists built-in entries by name: a numbered step of a section
-    /// (`1: Choose Abilities`) carries its section's name, so no bare number leads the list.
-    #[test]
-    fn every_builtin_name_starts_with_a_word() {
-        let numbered: Vec<&str> = entries()
-            .unwrap()
-            .iter()
-            .map(|entry| entry.name.as_str())
-            // A quoted title (`“The Next Dawn”`) starts with its first word.
-            .filter(|name| {
-                !name
-                    .chars()
-                    .find(|c| c.is_alphanumeric())
-                    .is_some_and(char::is_alphabetic)
-            })
-            .collect();
-        assert_eq!(numbered, Vec::<&str>::new());
-        // Each step keeps its printed name as an alias, on its own id, so a link by it opens it.
-        for (old, id) in [
-            (
-                "1: Choose Abilities",
-                "00f66409-316e-5ce6-805a-8f00df17b893",
-            ),
-            ("2: Choose a Feat", "a8237060-0ccc-59a5-8e75-f13f410956f1"),
-            (
-                "3: Choose Skill Proficiencies",
-                "cf3565a4-1d71-5569-b07d-9bc6b80a4329",
-            ),
-            (
-                "4: Choose a Tool Proficiency",
-                "7ee7b424-c870-5191-9014-f20da4182cf3",
-            ),
-            (
-                "5: Choose Equipment",
-                "26ea07ed-dd70-53d2-909f-323829f0c8fb",
-            ),
-        ] {
-            let named: Vec<_> = entries()
-                .unwrap()
-                .iter()
-                .filter(|entry| super::super::formats::aliases(entry).contains(&old))
-                .map(|entry| (entry.id.to_string(), entry.name.clone()))
-                .collect();
-            assert_eq!(named.len(), 1, "{old}: {named:?}");
-            assert_eq!(named[0].0, id, "{old}");
-            assert!(
-                named[0].1.starts_with("Creating a Background, Step "),
-                "{old}"
-            );
-        }
-    }
 
     #[test]
     fn editing_body_mechanics_requires_a_new_fingerprint() {

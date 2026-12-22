@@ -3,7 +3,6 @@
 use super::*;
 use crate::content_workspace::{CopyPlan, CopySource};
 use crate::encounter_run::ad_hoc;
-use crate::file_batch::Action;
 use splat_content_ui::file_act::save_entry;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -141,7 +140,7 @@ impl CreatureDraft {
         self.copy.is_some() || self.fields != self.saved
     }
 
-    pub fn new(&self) -> bool {
+    pub fn is_new(&self) -> bool {
         self.path.is_empty()
     }
 
@@ -166,7 +165,7 @@ impl CreatureDraft {
         if now.name.trim().is_empty() {
             return Err("Enter a name.".into());
         }
-        let new = self.new();
+        let new = self.is_new();
         let number = |value: Option<i64>, missing: &str| value.ok_or_else(|| missing.to_owned());
         let mut stats = Vec::new();
         if new || now.hp != was.hp {
@@ -241,7 +240,7 @@ impl CreatureDraft {
             if self.text().as_ref() == Ok(&text) {
                 return None;
             }
-            if self.new() || self.copy.is_some() {
+            if self.is_new() || self.copy.is_some() {
                 self.path = path.into();
                 self.copy = None;
             }
@@ -291,7 +290,7 @@ impl Encounters {
     pub fn creature_name_warning(&self) -> Option<String> {
         let (form, snapshot) = (self.creature.as_ref()?, self.snapshot.as_ref()?);
         let fold = |name: &str| name.trim().to_lowercase();
-        let own = (!form.new() && form.copy.is_none()).then(|| fold(&form.saved.name));
+        let own = (!form.is_new() && form.copy.is_none()).then(|| fold(&form.saved.name));
         let same = form.copy_of().map(fold) == Some(fold(&form.fields.name));
         splat_content_ui::copy_dialog::name_taken_warning(&form.fields.name, same, |name| {
             own.as_deref() != Some(name) && snapshot.entry_names.contains(name)
@@ -392,7 +391,7 @@ impl Encounters {
         if to == Some(CopyTo::Choose) {
             return Err("Choose where to put the copy first.".into());
         }
-        let (root, id, made_up) = (&active.path, form.id(), form.new());
+        let (root, id, made_up) = (&active.path, form.id(), form.is_new());
         let name = form.title().to_owned();
         let act;
         if let Some(copy) = form.copy.clone() {
@@ -471,7 +470,7 @@ impl Encounters {
                         "{name} stays. The saved roster uses it. Remove its row and save first."
                     ));
                 }
-                act.undo_with(|_, _| Action::RemoveEncounter(&name))?;
+                act.undo()?;
                 if open {
                     world.creature = None;
                 }

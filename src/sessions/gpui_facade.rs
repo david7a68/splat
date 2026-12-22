@@ -10,7 +10,6 @@ use crate::design::outcome::{PaneFrame, Press, plain};
 use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
-use crate::timeline::EventDisplay as _;
 use splat_campaign::file_batch::Print;
 use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
@@ -707,9 +706,8 @@ impl Sessions {
     /// Make the open note's writes fail with OS error `code` (`None`: write again).
     #[cfg(any(test, feature = "test-support"))]
     pub fn gv_fail_note_writes(&mut self, code: Option<i32>) {
-        if let Some(draft) = &mut self.draft {
-            draft.failing_write = code;
-        }
+        let file = self.draft.as_ref().map(|draft| draft.path.clone());
+        splat_content_ui::note_draft::FAILING_FILE.set(file.zip(code));
     }
 
     /// The note's draft state, while a draft is open.
@@ -1777,19 +1775,11 @@ pub enum EmbedFrom {
 /// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     // The last cell of a row can end at the newline. Keep typing in it.
-    let Edit::Replace {
-        cell: false,
-        range,
-        text,
-        before,
-        after,
-        joining,
-    } = edit
-    else {
-        return None;
-    };
+    let Edit { range, text, .. } = edit;
     let at = range.start;
-    let ends_words = range.is_empty()
+    let ends_words = !edit.cell
+        && !edit.exact
+        && range.is_empty()
         && !text.is_empty()
         && !text.starts_with('\n')
         && words.is_char_boundary(at)
@@ -1798,17 +1788,15 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
         && words[at..].chars().next().is_none_or(|c| c == '\n');
     // The break goes in at `at`, before the typed words: the caret after them moves with it.
     let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
-    ends_words.then(|| Edit::Replace {
-        cell: false,
-        range: range.clone(),
+    ends_words.then(|| Edit {
         text: format!("\n\n{text}"),
-        before: *before,
-        after: brk.kept(*after),
-        joining: if *joining == Joining::Alone || text.contains('\n') {
+        after: brk.kept(edit.after),
+        joining: if edit.joining == Joining::Alone || text.contains('\n') {
             Joining::Alone
         } else {
             Joining::NewThought
         },
+        ..edit.clone()
     })
 }
 
@@ -1903,8 +1891,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let stepped = draft.body.step(back);
-        if stepped.is_none() {
+        if !draft.body.step(back) {
             return false;
         }
         self.break_before_words = None;
@@ -2255,8 +2242,6 @@ pub struct EventDetails {
 /// and what a check result can offer to this session's plan.
 pub struct TravelView {
     pub id: String,
-    pub index: usize,
-    pub start: Option<u64>,
     pub length: String,
     pub help: Option<String>,
     pub focus_length: bool,
@@ -2707,11 +2692,12 @@ impl Sessions {
                 .map(|&at| plan.fights[at].path.clone());
             // One recipe for every kind's row: the day, then the event's own facts, then its
             // state (`EventRow::facts`, `EventRow::summary`).
-            let warning = event.time_warning().filter(|_| event.run.is_none());
-            let own = crate::timeline::plan_facts(event, warning.is_some());
+            let warning = crate::timeline::time_warning(event).filter(|_| event.run.is_none());
+            let own = event.facts("");
             let facts = [
                 (event.kind != crate::timeline::Kind::Day && day > 0).then(|| format!("Day {day}")),
                 (!own.is_empty()).then_some(own),
+                warning.clone(),
             ]
             .into_iter()
             .flatten()
@@ -3308,8 +3294,6 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<TravelView> {
         let open = self.open_event.clone()?;
-        let (open_at, _) = self.journey_start(book, Some(&open));
-        crate::timeline::checks::settle_length(book, open_at);
         let (at, start) = self.journey_start(book, Some(&open));
         let at = at?;
         let event = &book.events()[at];
@@ -3319,7 +3303,7 @@ impl Sessions {
         {
             return None;
         }
-        let length = book.length.words(event);
+        let length = event.duration.clone();
         let help = crate::timeline::checks::span(start, &length).or_else(|| {
             crate::timeline::read_duration(&length)
                 .is_none()
@@ -3334,8 +3318,6 @@ impl Sessions {
             .collect();
         Some(TravelView {
             id: open,
-            index: at,
-            start,
             length,
             help,
             focus_length: std::mem::take(&mut self.travel.focus_length),
@@ -3344,6 +3326,11 @@ impl Sessions {
                 coming,
             },
         })
+    }
+
+    /// The Timeline's act to show on this page: a moved run, a marker's event.
+    pub fn gv_event_act(&self) -> Option<crate::design::ResultOrder> {
+        self.event_act
     }
 
     /// The open journey's checks block: what the DM typed and its last fault.
@@ -3383,7 +3370,7 @@ impl Sessions {
                 let id = book.add(kind, session);
                 // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
-                self.record_plan_add(&id, book);
+                self.record_plan_add(&id, book, plan.saved_runs);
             }
             PlanAct::PlanRest(words) => {
                 self.scene_act(SceneAct::Reminder(words.to_owned()), session);
@@ -3448,7 +3435,7 @@ impl Sessions {
                 } else if let Some(campaign) = &self.campaign {
                     match target.verify(plan.saved_runs, plan.run_directory.as_deref(), campaign.id)
                     {
-                        Ok(row) => self.delete_plan_run(row, book),
+                        Ok(row) => self.delete_plan_run(row),
                         Err(why) => self.rename_problem = Some(why),
                     }
                 }
@@ -3515,7 +3502,7 @@ impl Sessions {
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::RestRuling(id, restores) => {
-                crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
+                book.set_restores(&id, restores);
             }
             PlanAct::Travel(id, act) => {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
@@ -3745,7 +3732,7 @@ impl Sessions {
         let recovery = self.recording_recovery_row();
         let primary_at = recovery.or_else(|| self.process_row(settings));
         let shape = book.shape();
-        let days = shape.days();
+        let days = &shape.days;
         recordings
             .iter()
             .enumerate()
@@ -3928,7 +3915,7 @@ impl Sessions {
                     .markers
                     .iter()
                     .map(|suggestion| {
-                        let marker = suggestion.source.marker();
+                        let marker = &suggestion.source.marker;
                         let added = book.suggested_event(&suggestion.source).map(|event| event.id.clone());
                         let placement = added.as_ref().map_or_else(String::new, |id| {
                             let at = book.position(id);
@@ -4078,9 +4065,12 @@ impl Sessions {
                         Some((suggestion.clone(), text)),
                     );
                 } else if book.unreadable().is_none()
-                    && let Some(ticket) = book.add_marker(&suggestion.source)
+                    && book.add_marker(
+                        &suggestion.source,
+                        Self::session_name(&self.notes, Some(suggestion.source.session)).as_deref(),
+                    )
                 {
-                    self.marker_add = Some(ticket);
+                    self.event_act = book.acts.newest_first().next().map(|act| act.id);
                     book.save();
                 }
             }
@@ -4119,7 +4109,7 @@ impl Sessions {
             } else {
                 MarkerAction::Add(suggestion.clone())
             };
-            let marker = suggestion.source.marker();
+            let marker = &suggestion.source.marker;
             MarkerLine {
                 facts: [&marker.at, &marker.place, &marker.duration]
                     .into_iter()

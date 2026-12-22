@@ -5,8 +5,8 @@ use crate::encounter_run::{
     DeletedRun, FightSummary, RunTarget, SavedRunInfo, Standing, UnreadRunFile, WordsClock,
     grouped_number, saved_time,
 };
-use crate::file_batch::{Action, FileAct, Print, Refusal};
-use crate::timeline::{RunEvents, SessionLink};
+use crate::file_batch::{FileAct, Print, Refusal};
+use crate::timeline::{Book, SessionLink};
 use splat_content::matching::NameList;
 use splat_session_records::encounters::{PlanNames, PlannedIn};
 use splat_session_records::rewards::Rewards;
@@ -161,7 +161,7 @@ pub enum Body {
 
 /// What the list tells of the timeline and the sessions.
 pub struct Story<'a> {
-    pub events: RunEvents<'a>,
+    pub events: &'a Book,
     pub sessions: &'a dyn Fn() -> Vec<SessionLink>,
     pub planned: &'a PlannedIn,
     pub revision: Option<(Revision, u64, Revision)>,
@@ -197,7 +197,7 @@ pub struct FinalRow {
 }
 
 struct Told<'a> {
-    events: RunEvents<'a>,
+    events: &'a Book,
     sessions: &'a [SessionLink],
     by_id: HashMap<Uuid, usize>,
 }
@@ -206,7 +206,7 @@ impl Told<'_> {
     /// The newest session that names the run, and the place of its line.
     fn session_of(&self, run: &SavedRunInfo) -> Option<(usize, usize)> {
         self.events.of_run(run.id?).rev().find_map(|(line, event)| {
-            let session = self.by_id.get(&event.own_session()?)?;
+            let session = self.by_id.get(&event.session?)?;
             Some((*session, line))
         })
     }
@@ -357,16 +357,16 @@ impl Encounters {
         let folder = self.run_directory(active);
         let rows = rows.unwrap_or(SavedRuns::none());
         let info = target.verify(rows, folder.as_deref(), active.id)?;
-        self.deleted_run.record(DeletedRun::delete(info)?, None);
+        self.deleted_run.record(DeletedRun::delete(info)?);
         self.read_runs_again(active);
         Ok(())
     }
 
     fn remove_note(&mut self, shown: Shown, active: &Campaign) -> Result<(), String> {
         let path = note_path(&active.path, &shown.path)?;
-        let refused = || Refusal::Changed.explain(&path, Action::RemoveNote);
+        let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
-        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
+        let act = FileAct::delete_seen(&path, &print)?;
         let noun = if shown.group { "group" } else { "encounter" };
         let name = &shown.name;
         let words = format!("Deleted {noun} “{name}”.");
@@ -448,7 +448,7 @@ impl Encounters {
                 if world.saved_runs().any_of(id) {
                     return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
                 }
-                act.undo_with(|_, _| Action::RemoveEncounter(&name))?;
+                act.undo()?;
                 if open {
                     world.show(None, None);
                 }

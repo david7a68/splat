@@ -105,12 +105,11 @@ pub(crate) fn view(
     let query = lookup.refresh_matches();
     // Opening the side panel can coincide with a grid dialog. Let the dialog
     // keep the keys until it closes, then take the pending request.
-    let focus =
-        if root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some() {
-            crate::lookup::SearchFocus::Keep
-        } else {
-            lookup.take_focus_search()
-        };
+    let focus = if root.app.page == crate::Page::Screen && root.pages.screen.form.is_some() {
+        crate::lookup::SearchFocus::Keep
+    } else {
+        lookup.take_focus_search()
+    };
     if focus == crate::lookup::SearchFocus::Reader && owns_back {
         super::focus_reader(root, window, cx);
     }
@@ -927,16 +926,16 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     // Copy names exactly the file and heading a drag of this result carries.
     let mut commands = Vec::new();
     if let Some(event) = root.app.lookup.result_event(row)
-        && let Some((owner, kind)) = event_link(root, event)
+        && let Some(kind) = event_kind(root, event)
     {
-        let shown = root.app.lookup.results();
+        let (event, shown) = (event.to_owned(), root.app.lookup.results());
         let key = SharedString::from(id.to_owned());
         return vec![kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
-            timeline::copy_label(kind),
+            timeline::copy_words(false, kind),
             move |root: &mut SplatRoot, window, cx| {
                 if shown == root.app.lookup.results()
-                    && let Some(link) = timeline::event_reference(root, &owner)
+                    && let Some(link) = timeline::event_reference(root, &event)
                 {
                     root.pages
                         .lookup
@@ -994,13 +993,9 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     commands
 }
 
-fn event_link(
-    root: &SplatRoot,
-    id: &str,
-) -> Option<(crate::timeline::OfEvent, crate::timeline::Kind)> {
+fn event_kind(root: &SplatRoot, id: &str) -> Option<crate::timeline::Kind> {
     let book = &root.app.timeline;
-    let event = &book.events()[book.position(id)?];
-    Some((book.of_event(id), event.kind))
+    Some(book.events()[book.position(id)?].kind)
 }
 
 fn add_target(
@@ -1278,10 +1273,11 @@ fn written(
         return div().into_any_element();
     };
     let copy = match &note.place {
-        crate::lookup::WrittenIn::Event(id) => event_link(root, id).map(|(owner, kind)| {
-            let name = timeline::copy_label(kind);
+        crate::lookup::WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
+            let owner = id.clone();
+            let name = timeline::copy_words(false, kind);
             let label = if timeline::copied(root, id) {
-                timeline::copy_done(kind)
+                timeline::copy_words(true, kind)
             } else {
                 name
             };
