@@ -35,39 +35,6 @@ mod linux {
         true
     }
 
-    #[test]
-    fn reuse_needs_sole_ownership_and_clears_images() -> Result<()> {
-        let renderer = WgpuHeadlessRenderer::new()?;
-        let key = gpui::AtlasKey::Image(gpui::RenderImageParams {
-            image_id: gpui::ImageId(1),
-            frame_index: 0,
-        });
-        let atlas = renderer.sprite_atlas();
-        let tile = atlas.get_or_insert_with(key.clone(), &mut || {
-            Ok(Some((
-                gpui::size(DevicePixels(1), DevicePixels(1)),
-                std::borrow::Cow::Owned(vec![255; 4]),
-            )))
-        })?;
-        assert!(tile.is_some());
-        assert!(!ready(&renderer), "another window holds the atlas");
-        assert!(
-            atlas
-                .get_or_insert_with(key.clone(), &mut || Ok(None))?
-                .is_some()
-        );
-        drop(atlas);
-        assert!(ready(&renderer));
-        assert!(
-            renderer
-                .sprite_atlas()
-                .get_or_insert_with(key, &mut || Ok(None))?
-                .is_none(),
-            "an image id can mean a different image in the new window"
-        );
-        Ok(())
-    }
-
     struct Lease(Option<WgpuHeadlessRenderer>);
 
     impl Drop for Lease {

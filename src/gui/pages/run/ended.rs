@@ -108,7 +108,9 @@ fn top(run: &Run, room: Pixels, cx: &mut Context<SplatRoot>) -> gpui::Div {
         None => kit::Button::secondary("run-continue-fight", "Continue fight")
             .icon(icons::RUN)
             .density(Density::Glance)
-            .on_click(on_run(cx, |run| run.page.wants_unend = true))
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                root.app.continue_run()
+            }))
             .into_any_element(),
     });
     let actions = kit::h_flex()
