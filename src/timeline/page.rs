@@ -341,7 +341,7 @@ impl TimelinePage {
     ) {
         self.checks.problem = None;
         let done = if let checks::Act::Plan(chosen) = &act {
-            notes.plan_from_timeline(book, id, chosen, &self.plan_names)
+            notes.plan_check(book, id, chosen, self.plan_names.files())
         } else {
             let sources = self.tables.clone();
             let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);

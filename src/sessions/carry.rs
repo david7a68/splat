@@ -412,7 +412,6 @@ impl Sessions {
     pub(super) fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
-        model: &super::plan::PlanModel,
         plan: &Plan<'_>,
         beside: bool,
         events: usize,
@@ -447,9 +446,9 @@ impl Sessions {
         if start > 0 && start < body.len() {
             show(0..start, PreviewContent::Header);
         }
-        let compact =
-            super::compact_plan(&found, &plan.targets, &model.scene_lines(), events, beside)
-                .filter(|(range, _)| range.start >= start);
+        let scenes = super::plan::scene_lines(&found, &plan.targets);
+        let compact = super::compact_plan(&found, &plan.targets, &scenes, events, beside)
+            .filter(|(range, _)| range.start >= start);
         let written = |range| super::has_written_text(&found, range);
         let rest = compact
             .as_ref()

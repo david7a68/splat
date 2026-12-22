@@ -1321,7 +1321,7 @@ fn plain_evening_states() {
     );
     shell.click("Log");
     assert!(
-        shell.read_app(|app| app.sessions.gv_fight_log_open()),
+        shell.update_app(|app| app.sessions.plan_view().show_log),
         "Log opens the log"
     );
     shell.capture("plain-evening__04-session-last: played fight log__1200x800");

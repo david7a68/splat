@@ -27,7 +27,7 @@ pub enum FindRunFault {
 }
 
 impl FindRunFault {
-    fn message(self) -> String {
+    pub fn message(self) -> String {
         match self {
             Self::Folder(folder) => folder.message(),
             Self::File(words) => words,

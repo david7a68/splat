@@ -178,12 +178,13 @@ pub(super) fn render(
     } else {
         super::plan::Placement::Above
     };
-    let mut events = expanded.then(|| {
-        let more_note = root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note;
-        super::plan::render(root, carry, placement, window, cx)
-            .h(gpui::relative(placement.share(more_note)))
-            .flex_none()
-    });
+    let plan_width = match (beside, paired) {
+        (true, _) => spare,
+        (_, true) => start + edge,
+        _ => edge,
+    };
+    let mut events = expanded
+        .then(|| super::plan::render(root, carry, placement, plan_width, window, cx).flex_none());
     if beside {
         body = body.child(
             kit::v_flex()

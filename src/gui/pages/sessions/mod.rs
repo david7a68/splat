@@ -3,7 +3,6 @@
 mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
-mod footer;
 mod form;
 pub(crate) use form::editing_field;
 mod header;
@@ -225,7 +224,6 @@ pub(crate) fn with_plan<R>(
 ) -> Option<R> {
     let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
-    app.sessions.deleted_run = app.encounters.deleted_run.clone();
     let kept = app.encounters.plan_kept();
     let (fights, groups, fight_of_run) = (&kept.fights, &kept.groups, &kept.fight_of_run);
     let fights_revision = app.encounters.plan_fights_revision();
@@ -492,10 +490,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             sessions.gv_save_note();
         }
     }
-}
-
-pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::PlanAct) {
-    plan::act(root, act);
 }
 
 pub(crate) fn render_notes_panel(

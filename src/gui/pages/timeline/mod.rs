@@ -7,7 +7,7 @@ mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::design::{DraftChoice, memo::Revision, outcome::Messages};
+use crate::design::{DraftChoice, memo::Revision};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, S, XS, colors,
@@ -409,24 +409,7 @@ fn detail_footer(
     let of_event = |act: &crate::design::acts::Act<_>| act.object == id;
     let mut footer = acts(root, "timeline-event-acts", &scope, of_event, cx);
     let app = &mut root.app;
-    let history = kit::messages::Footer::new("timeline-event-footer", window, cx);
-    let frame = &history.frame;
-    let mut messages = Messages::new();
-    for line in app.sessions.plan_line_lines(frame, frame, ()) {
-        messages.kept(line);
-    }
-    let lines = messages.into_plain();
-    let press = kit::messages::handler(
-        cx,
-        |root, press: crate::design::outcome::Press<()>, _, cx| {
-            if let Some(ticket) = press.ticket {
-                root.app.sessions.undo_plan_line(ticket);
-            }
-            cx.notify();
-        },
-    );
     let offer = app.sessions.event_link_offer(&app.timeline, id);
-    footer.extend(kit::messages::lines(history, &scope, lines, press));
     footer.extend(offer.map(|offer| {
         let owner = id.to_owned();
         let update = kit::Button::secondary("timeline-update-links", offer.label)
@@ -439,9 +422,11 @@ fn detail_footer(
         message.action(update).into_any_element()
     }));
     let key = crate::sessions::page::event_key(id);
+    let road = format!(":{id}");
     let sessions = &root.app.sessions;
     let of_links = |act: &&crate::design::acts::Act<_>| {
-        act.object == key || crate::design::acts::Acts::is_refusal(act)
+        let planned = act.object.starts_with("road:") && act.object.ends_with(&road);
+        planned || act.object == key || crate::design::acts::Acts::is_refusal(act)
     };
     footer.extend(kit::acts(
         "timeline-link-acts",

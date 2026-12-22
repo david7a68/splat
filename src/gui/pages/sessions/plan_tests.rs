@@ -1,5 +1,6 @@
 //! The plan of a session, through the window.
 use super::*;
+use crate::sessions::page::{What, fight_words};
 
 #[test]
 fn plan_rewards_layout() {
@@ -76,11 +77,9 @@ fn plan_scenes_and_their_fold() {
         let (count, scene) = shell.update(|root, _, _| {
             let index = root.app.lookup.index();
             super::super::with_plan(root, |sessions, _, book, plan| {
-                let view = sessions.gv_plan(book, plan, index.as_deref());
-                let scene = view.rows.iter().find_map(|(row, _)| match row {
-                    crate::sessions::page::PlanRow::Scene(scene)
-                        if scene.words.contains("Warden Ostrel") =>
-                    {
+                let rows = sessions.open_plan(book, plan, index.as_deref());
+                let scene = rows.list.iter().find_map(|row| match &row.what {
+                    What::Scene(scene) if row.name.contains("Warden Ostrel") => {
                         Some((scene.detail.clone(), scene.not_found))
                     }
                     _ => None,
@@ -95,16 +94,7 @@ fn plan_scenes_and_their_fold() {
             Some((Some("NPC · alive · Ashfall Keep".to_owned()), false)),
             "{name}: the scene's entry is found"
         );
-        let folded = |shell: &mut Shell| {
-            shell.update(|root, _, _| {
-                let index = root.app.lookup.index();
-                super::super::with_plan(root, |sessions, _, book, plan| {
-                    sessions.gv_plan(book, plan, index.as_deref()).fold
-                })
-                .flatten()
-            })
-        };
-        assert_eq!(folded(&mut shell), None, "{name}: the scenes fit the plan");
+        shell.expect_no_target("id:plan-scene-fold", "the scenes fit the plan");
         if name == "1200x800" {
             let original = note_words(&mut shell);
             set_note(
@@ -116,25 +106,8 @@ fn plan_scenes_and_their_fold() {
             })
             .expect("a second row for the same fight");
             shell.click(&second);
-            let open = shell.update(|root, _, _| {
-                let index = root.app.lookup.index();
-                super::super::with_plan(root, |sessions, _, book, plan| {
-                    sessions
-                        .gv_plan(book, plan, index.as_deref())
-                        .rows
-                        .iter()
-                        .filter_map(|(row, _)| {
-                            if let crate::sessions::page::PlanRow::Fight(fight) = row {
-                                Some(fight.open)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap()
-            });
-            assert_eq!(open, [false, true]);
+            let open = shell.update_app(|app| app.sessions.plan_view().open.clone());
+            assert_eq!(open.as_deref(), Some("Encounters/Bridge Ambush.md-1"));
             shell.click(&second);
             set_note(&mut shell, &original);
         }
@@ -224,11 +197,7 @@ fn plan_scenes_and_their_fold() {
         for _ in 0..4 {
             shell.click_through(&["id:plan-add-more-button", "Day"]);
         }
-        assert_eq!(
-            folded(&mut shell),
-            Some((3, true)),
-            "{name}: the scenes give way to the rows"
-        );
+        shell.expect_target("3 scenes", "the scenes give way to the rows");
         let scene_rows = || {
             crate::gui::kit::probe::names()
                 .iter()
@@ -239,10 +208,9 @@ fn plan_scenes_and_their_fold() {
         shell.capture(&format!("session-plan-scenes__08-scenes-folded__{name}"));
         // `3 scenes` opens them in place, and closes them again.
         shell.click("3 scenes");
-        assert_eq!(folded(&mut shell), Some((3, false)));
         assert_eq!(scene_rows(), 3, "the scenes show");
         shell.click("3 scenes");
-        assert_eq!(folded(&mut shell), Some((3, true)));
+        assert_eq!(scene_rows(), 0, "the scenes close again");
         shell.click("Fold caret: 3 scenes");
         assert_eq!(scene_rows(), 3, "the caret also opens the scenes");
     }
@@ -1002,12 +970,7 @@ fn plan_scene_add_and_tick() {
     narrow.update_and_notify(move |root| root.app.sessions.select(Some(first)));
     narrow.click("id:plan-scene-field");
     narrow.press("ctrl-z");
-    let scene = narrow.update(|root, _, _| {
-        super::super::with_plan(root, |sessions, _, book, plan| {
-            sessions.gv_plan(book, plan, None).scene_field.unwrap().1
-        })
-        .unwrap()
-    });
+    let scene = narrow.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
     assert_eq!(scene, "The bridge", "each scene owns its text history");
     drop(narrow);
     // The Scene field takes the keyboard as it opens.
@@ -1367,22 +1330,14 @@ fn travel_checks_in_the_plan() {
     let day = shell.update(|root, _, _| {
         let index = root.app.lookup.index();
         super::super::with_plan(root, |sessions, _, book, plan| {
-            sessions
-                .gv_plan(book, plan, index.as_deref())
-                .rows
-                .into_iter()
-                .find_map(|(row, _)| match row {
-                    crate::sessions::page::PlanRow::Fight(fight)
-                        if fight.name == "Shrine of Cinders" =>
-                    {
-                        let second = match fight.second(false) {
-                            crate::sessions::page::SecondLine::Words { words, .. } => words,
-                            crate::sessions::page::SecondLine::State(state) => state.to_owned(),
-                        };
-                        Some((fight.day, second))
-                    }
-                    _ => None,
-                })
+            let rows = sessions.open_plan(book, plan, index.as_deref());
+            rows.list.iter().find_map(|row| match &row.what {
+                What::Fight(at, day) if row.name == "Shrine of Cinders" => {
+                    let (second, _) = fight_words(&plan.fights[*at], day.as_deref(), false);
+                    Some((day.clone(), second))
+                }
+                _ => None,
+            })
         })
         .flatten()
     });
