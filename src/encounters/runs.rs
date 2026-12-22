@@ -192,8 +192,8 @@ impl Encounters {
         } else {
             self.go_to_run = Some(RunEntry::Return);
         }
-        if let Some(run) = self.run.as_mut().filter(|run| run.ended()) {
-            run.page.wants_unend = true;
+        if self.run.as_ref().is_some_and(Run::ended) {
+            self.asks.push(Ask::ContinueRun);
         }
     }
 

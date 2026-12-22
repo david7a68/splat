@@ -121,7 +121,9 @@ pub(super) fn sync_alert(
     let connect = (stopped || signed_out).then(|| {
         kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
             .density(Density::Read)
-            .on_click(on_run(cx, |run| run.page.wants_sign_in = true))
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                root.app.open_sign_in()
+            }))
     });
     Some(
         kit::h_flex()

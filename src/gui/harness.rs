@@ -488,7 +488,7 @@ impl Shell {
     /// GPUI draws a dirty window as the input's effects end. An isolated editor can use that
     /// frame.
     fn type_and_settle(&mut self, input: impl FnOnce(&mut Self) -> u64) {
-        let before = FRAMES.get().drawn;
+        let before = FRAMES.get();
         let sent = input(self);
         self.finish_frames(Settle::Input {
             sent,
@@ -506,7 +506,7 @@ impl Shell {
             Settle::Input { sent, typing }
                 if self.read(|root| kit::probe::drawn() == Some(root.probe_window)) =>
             {
-                let drawn = FRAMES.get().drawn;
+                let drawn = FRAMES.get();
                 let missing = usize::from(drawn <= sent);
                 if !self.read(|root| root.pages.reader.isolated) {
                     (missing, 4)
@@ -528,16 +528,14 @@ impl Shell {
                 self.profile.settle_draws += 1;
                 self.cx.run_until_parked();
             }
-            if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
+            let reads = self.read_app(background_reads);
+            if reads.iter().all(|(busy, _)| !busy) {
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
             self.update_root(|root, _, _| {
-                for read in BACKGROUND_READS {
-                    if (read.busy)(root) {
-                        (read.wait)(root);
-                    }
-                }
+                let busy = reads.iter().filter(|(busy, _)| *busy);
+                busy.for_each(|(_, wait)| wait(&mut root.app));
             });
             self.cx.run_until_parked();
         }
@@ -652,7 +650,7 @@ impl Shell {
         self.after_action();
     }
 
-    /// Wait for a job outside `BACKGROUND_READS`.
+    /// Wait for a job outside `background_reads`.
     #[track_caller]
     pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {
         assert!(
@@ -907,7 +905,7 @@ impl Shell {
 
     /// Act as an event does, with no entity held, then settle.
     pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-        let (result, sent) = self.with_window(|window, cx| (act(window, cx), FRAMES.get().drawn));
+        let (result, sent) = self.with_window(|window, cx| (act(window, cx), FRAMES.get()));
         self.after_dispatch(sent);
         result
     }
@@ -1116,15 +1114,8 @@ impl Shell {
             }
             // Point at the seen part nearest to the target. A target clipped away whole has
             // none: then try the places up and down its column until one scrolls it.
-            let near = |at: Pixels, from: Pixels, to: Pixels| {
-                if at >= to {
-                    to - px(1.0)
-                } else if at <= from {
-                    from + px(1.0)
-                } else {
-                    at
-                }
-            };
+            let near =
+                |at: Pixels, from: Pixels, to: Pixels| at.max(from + px(1.0)).min(to - px(1.0));
             let seen = view.size.width > px(1.0)
                 && view.size.height > px(1.0)
                 && view.intersects(&Bounds::new(point(px(0.0), px(0.0)), window));
@@ -1184,7 +1175,7 @@ impl Shell {
     fn dispatch(&mut self, input: PlatformInput) -> u64 {
         self.with_window(|window, cx| {
             window.dispatch_event(input, cx);
-            FRAMES.get().drawn
+            FRAMES.get()
         })
     }
 
@@ -1211,20 +1202,10 @@ impl Shell {
         button: MouseButton,
         modifiers: Modifiers,
     ) {
-        let sent = self.dispatch_click(position, button, modifiers);
-        self.after_dispatch(sent);
-    }
-
-    fn dispatch_click(
-        &mut self,
-        position: gpui::Point<Pixels>,
-        button: MouseButton,
-        modifiers: Modifiers,
-    ) -> u64 {
         let [down, up] = pointer::click(position, button, modifiers, 1);
         self.dispatch(down);
         self.cx.run_until_parked();
-        self.dispatch(up)
+        self.send_and_settle(up);
     }
 
     pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
@@ -1255,33 +1236,18 @@ impl Shell {
     }
 
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.drag_with(from, to, Modifiers::default());
-    }
-
-    pub(crate) fn drag_with(
-        &mut self,
-        from: Point<Pixels>,
-        to: Point<Pixels>,
-        modifiers: Modifiers,
-    ) {
-        self.hold_and_move_with(from, to, modifiers);
-        self.mouse(MouseInput::Up, to, modifiers);
+        self.hold_and_move(from, to);
+        self.release(to);
     }
 
     /// A drag in progress. `release` ends it.
     pub(crate) fn hold_and_move(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.hold_and_move_with(from, to, Modifiers::default());
-    }
-
-    fn hold_and_move_with(&mut self, from: Point<Pixels>, to: Point<Pixels>, modifiers: Modifiers) {
-        self.mouse(MouseInput::Down, from, modifiers);
+        self.mouse(MouseInput::Down, from, Modifiers::default());
         for step in 1..=4 {
             let along = step as f32 / 4.0;
-            let position = point(
-                from.x + (to.x - from.x) * along,
-                from.y + (to.y - from.y) * along,
-            );
-            self.mouse(MouseInput::Move, position, modifiers);
+            let x = from.x + (to.x - from.x) * along;
+            let y = from.y + (to.y - from.y) * along;
+            self.mouse(MouseInput::Move, point(x, y), Modifiers::default());
         }
     }
 
@@ -1366,7 +1332,7 @@ impl Shell {
     fn dispatch_key(&mut self, keystroke: Keystroke) -> u64 {
         self.with_window(|window, cx| {
             window.dispatch_keystroke(keystroke, cx);
-            FRAMES.get().drawn
+            FRAMES.get()
         })
     }
 
@@ -1420,7 +1386,7 @@ impl Shell {
 
     pub(crate) fn type_text(&mut self, words: &str) {
         self.type_and_settle(|shell| {
-            let mut sent = FRAMES.get().drawn;
+            let mut sent = FRAMES.get();
             for character in words.chars() {
                 sent = shell.dispatch_key(Self::text_key(character.to_string()));
                 shell.cx.run_until_parked();
@@ -1468,17 +1434,26 @@ impl Shell {
         color: gpui::Hsla,
     ) {
         let bounds = self.expect_bounds(target, target);
-        let scale = picture.width() as f32 / f32::from(self.size().width);
-        let edge = picture.get_pixel(
-            (f32::from(bounds.left()) * scale) as u32,
-            (f32::from(bounds.center().y) * scale) as u32,
-        );
-        let ring = gpui::Rgba::from(color);
-        let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
+        let edge = point(bounds.left(), bounds.center().y);
         assert!(
-            (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
-            "expected focus color {ring:?} at the edge of {target} ({bounds:?}), found {edge:?}"
+            self.has_ink(picture, edge, color),
+            "no focus color at the edge of {target} ({bounds:?})"
         );
+    }
+
+    /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
+    fn has_ink(
+        &mut self,
+        picture: &image::RgbaImage,
+        at: Point<Pixels>,
+        color: gpui::Hsla,
+    ) -> bool {
+        let scale = picture.width() as f32 / f32::from(self.size().width);
+        let pixel = |at: Pixels| (f32::from(at) * scale) as u32;
+        let ink = picture.get_pixel(pixel(at.x), pixel(at.y));
+        let color = gpui::Rgba::from(color);
+        let color = [color.r, color.g, color.b].map(|channel| channel * 255.0);
+        (0..3).all(|part| (f32::from(ink[part]) - color[part]).abs() <= 8.5)
     }
 
     /// Settling can draw more frames, so take both samples around the draws.
@@ -1536,14 +1511,11 @@ impl Shell {
         self.draw();
         if self.index_generation() == old {
             self.update_root(|root, _, _| root.app.lookup.wait_for_load());
+            let before = FRAMES.get();
             self.draw();
+            assert_eq!(FRAMES.get(), before + 1, "one frame with the new index");
         }
         assert_ne!(self.index_generation(), old, "a new index landed");
-        assert_eq!(
-            FRAMES.with(|frames| frames.get().with_index()),
-            1,
-            "exactly one frame was drawn with the new index"
-        );
     }
 
     pub(crate) fn size(&mut self) -> Size<Pixels> {
@@ -1551,86 +1523,41 @@ impl Shell {
     }
 }
 
-/// The frames this thread drew, and the first one drawn with the last one's `index`.
-#[derive(Clone, Copy, Default)]
-struct Frames {
-    drawn: u64,
-    index: Option<u64>,
-    first: u64,
-}
-
-impl Frames {
-    fn with_index(self) -> u64 {
-        self.drawn + 1 - self.first
-    }
-}
-
 thread_local! {
-    static FRAMES: std::cell::Cell<Frames> = std::cell::Cell::new(Frames::default());
+    /// How many frames this thread drew.
+    static FRAMES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn drew_frame(index: Option<u64>) {
-    FRAMES.with(|frames| {
-        let mut now = frames.get();
-        now.drawn += 1;
-        if now.index != index || now.drawn == 1 {
-            now.index = index;
-            now.first = now.drawn;
-        }
-        frames.set(now);
-    });
+pub(crate) fn drew_frame() {
+    FRAMES.set(FRAMES.get() + 1);
 }
 
-struct BackgroundRead {
-    busy: fn(&SplatRoot) -> bool,
-    /// Block until it has its result, and hand that to the next frame.
-    wait: fn(&mut SplatRoot),
-}
+type Wait = fn(&mut crate::Splat);
 
-/// The reads on other threads that `settle` waits for. A new read whose result changes what a
-/// page shows goes here.
-const BACKGROUND_READS: &[BackgroundRead] = &[
-    BackgroundRead {
-        busy: |root| root.app.campaigns.checking_folder(),
-        wait: |root| root.app.campaigns.wait_for_folder(),
-    },
-    // Loading Packages can move a button between pointer down and up.
-    BackgroundRead {
-        busy: |root| {
-            root.app.page == crate::Page::Campaign
-                && root.app.campaign_tab() == crate::CampaignTab::Packages
-                && root
-                    .app
-                    .campaign_content
-                    .reading_packages(&root.app.campaigns)
-        },
-        wait: |root| root.app.campaign_content.wait_for_packages(),
-    },
-    // Only the Library page takes its load, in Library::begin when the page draws.
-    BackgroundRead {
-        busy: |root| root.app.page == crate::Page::Library && root.app.library.busy(),
-        wait: |root| root.app.library.wait_for_load(),
-    },
-    BackgroundRead {
-        busy: |root| root.app.party.reader.loading_in_background(),
-        wait: |root| root.app.party.reader.wait_for_load(),
-    },
-    BackgroundRead {
-        busy: |root| root.app.lookup.busy(),
-        wait: |root| {
-            root.app.lookup.wait_for_load();
-        },
-    },
-    // An art index that lands lays every Markdown view on screen out again.
-    BackgroundRead {
-        busy: |root| root.app.art.busy(),
-        wait: |root| root.app.art.wait_for_load(),
-    },
-    BackgroundRead {
-        busy: |root| root.app.encounters.busy() && !root.app.encounters.hold_reads,
-        wait: |root| root.app.encounters.wait_for_load(),
-    },
-];
+/// The reads on other threads that `settle` waits for, whether each is in flight, and how to
+/// block until the next frame can take its result. A new read whose result changes what a page
+/// shows goes here.
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
+    let packages = app.page == crate::Page::Campaign
+        && app.campaign_tab() == crate::CampaignTab::Packages
+        && app.campaign_content.reading_packages(&app.campaigns);
+    // Only the Library page takes its load.
+    let library = app.page == crate::Page::Library && app.library.busy();
+    let encounters = app.encounters.busy() && !app.encounters.hold_reads;
+    [
+        (app.campaigns.checking_folder(), |app| {
+            app.campaigns.wait_for_folder()
+        }),
+        (packages, |app| app.campaign_content.wait_for_packages()),
+        (library, |app| app.library.wait_for_load()),
+        (app.party.reader.loading_in_background(), |app| {
+            app.party.reader.wait_for_load()
+        }),
+        (app.lookup.busy(), |app| _ = app.lookup.wait_for_load()),
+        (app.art.busy(), |app| app.art.wait_for_load()),
+        (encounters, |app| app.encounters.wait_for_load()),
+    ]
+}
 
 pub(crate) fn list_formats(name: &str, check: impl Fn(&mut Shell, &str)) {
     for (w, h) in [(1200, 800), (960, 1080), (1920, 1080)] {

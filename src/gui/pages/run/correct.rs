@@ -259,7 +259,9 @@ pub(super) fn render(
             sync_editor::panel(host, sync, &p.shown_name(), None, window, cx)
         } else {
             kit::Link::new("run-sync-connect", "Connect D&D Beyond")
-                .on_click(on_run(cx, |run| run.page.wants_sign_in = true))
+                .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                    root.app.open_sign_in()
+                }))
                 .into_any_element()
         };
         column = column

@@ -1,7 +1,7 @@
 //! What one part of the app asks of another.
 use crate::{
     content_workspace::CopySource,
-    lookup::{NoteFile, card::Destination},
+    lookup::{EntryFile, NoteFile, card::Destination},
     persistence::Campaign,
     state_context::Slot,
     world::{
@@ -46,6 +46,11 @@ pub enum Ask {
     CampaignWritten,
     ReadFiles,
     ReadRuns,
+    ContinueRun,
+    File(EntryFile),
+    Packages,
+    /// A group of the run, by its file.
+    RunGroup(String),
 }
 
 pub struct SceneLog {

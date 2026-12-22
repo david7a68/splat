@@ -83,29 +83,15 @@ fn prepare_pixels(window: &mut gpui::Window, first_read: bool) {
 }
 
 impl Shell {
-    pub(super) fn prepare_layout(&mut self, name: &str) -> String {
-        self.settle();
-        let size = self.size();
-        format!(
-            "{name}__layout__{}x{}",
-            f32::from(size.width),
-            f32::from(size.height)
-        )
-    }
-
     pub(crate) fn capture_layout(&mut self, name: &str) {
-        let name = self.prepare_layout(name);
-        self.capture(&name);
+        self.settle();
+        self.capture_step(&format!("{name}__layout"));
     }
 
     /// Inspect pixels without saving a review image or flushing pending edits.
     pub(crate) fn screenshot(&mut self) -> RgbaImage {
         let first_read = self.profile.image_reads == 0;
-        self.cx
-            .update_window(self.window, |_, window, _| {
-                prepare_pixels(window, first_read)
-            })
-            .expect("the window");
+        self.with_window(|window, _| prepare_pixels(window, first_read));
         self.after_action();
         self.render_pixels("screenshot")
     }
@@ -114,19 +100,12 @@ impl Shell {
     pub(crate) fn expect_layer_thumb(&mut self, picture: &RgbaImage, scroll: &gpui::ScrollHandle) {
         use crate::gui::theme;
         // The panel opens at the top. Look for the thumb inside its right edge.
-        let scale = picture.width() as f32 / f32::from(self.size().width);
         let bounds = scroll.bounds();
         let x = bounds.right() - theme::HAIRLINE_WIDTH - theme::SCROLL_BAR_WIDTH / 2.0;
         let y = bounds.top() + theme::L;
-        let ink = picture.get_pixel((f32::from(x) * scale) as u32, (f32::from(y) * scale) as u32);
-        let color = gpui::Rgba::from(theme::colors().field_border);
-        let rgb = [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as i32);
-        let thumb = (0..3).all(|i| (i32::from(ink[i]) - rgb[i]).abs() <= 8);
-        assert_eq!(
-            thumb,
-            scroll.max_offset().y > gpui::px(0.),
-            "thumb at {x:?}, {y:?} painted {ink:?}"
-        );
+        let thumb = self.has_ink(picture, gpui::point(x, y), theme::colors().field_border);
+        let scrolls = scroll.max_offset().y > gpui::px(0.);
+        assert_eq!(thumb, scrolls, "the thumb at {x:?}, {y:?}");
     }
 
     fn render_pixels(&mut self, name: &str) -> RgbaImage {

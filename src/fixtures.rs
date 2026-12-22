@@ -6,7 +6,7 @@ use crate::{
     Splat,
     campaigns::Campaigns,
     content_workspace::{CampaignDocument, EntryRef, PackageSelection, Selection},
-    encounter_run::{Participant, write_ended_run_with, write_in_progress_run_marked},
+    encounter_run::{Participant, write_ended_run, write_in_progress_run},
     hermetic,
     persistence::{Campaign, Module, Store, UserData},
     test_support::sheets::{HEROES, Hero},
@@ -696,7 +696,7 @@ impl Fights<'_> {
         let mut all = PARTY.participants.clone();
         all.extend(foes);
         let details = format!("# {name}\n\n{words}");
-        write_in_progress_run_marked(
+        write_in_progress_run(
             self.campaign.id,
             &self.runs(),
             name,
@@ -729,7 +729,7 @@ impl Fights<'_> {
     }
 
     fn end(&self, name: &str, outcome: &str, all: Vec<Participant>, details: &str) -> RunFact {
-        write_ended_run_with(
+        write_ended_run(
             self.campaign.id,
             &self.runs(),
             name,

@@ -90,7 +90,9 @@ pub(super) fn render(
         let new = kit::Button::quiet("run-new-group", "New group")
             .opens_form()
             .density(Density::Read)
-            .on_click(on_run(cx, |run| new_group(run, String::new())));
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                root.app.new_run_group("")
+            }));
         let words = kit::secondary_text("No groups yet. Make one on Encounters with");
         let line = kit::wrapping_row().gap(theme::XS).child(words).child(new);
         return vec![column.child(line).into_any_element()];
@@ -114,15 +116,13 @@ pub(super) fn render(
     .placeholder("Find a group…")
     .width(block)
     .on_pick(|root, pick, _, cx| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            match pick {
-                kit::picker::Pick::Row(id) => {
-                    run.page.group_search.clear();
-                    run.pick_group(id);
-                }
-                kit::picker::Pick::Create(name) => new_group(run, name),
-                kit::picker::Pick::Clear => {}
+        match (pick, root.app.encounters.run_mut()) {
+            (kit::picker::Pick::Row(id), Some(run)) => {
+                run.page.group_search.clear();
+                run.pick_group(id);
             }
+            (kit::picker::Pick::Create(name), Some(_)) => root.app.new_run_group(&name),
+            _ => {}
         }
         cx.notify();
         kit::Answer::Took
@@ -140,11 +140,6 @@ pub(super) fn render(
         }
     }
     vec![column.into_any_element()]
-}
-
-fn new_group(run: &mut Run, name: String) {
-    run.page.group_search = name;
-    run.page.wants_new_group = true;
 }
 
 fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
