@@ -45,141 +45,12 @@ use splat::content::spell_list::{self, Item, list_items};
 #[cfg(test)]
 use splat::content::spell_list::{item_name, plain_label};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Casting {
-    pub rolls: Caster,
-    waived: Waiver,
-    self_only: bool,
-    hours: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Waiver {
-    #[default]
-    None,
-    Material,
-    SomaticAndMaterial,
-    All,
-}
-
-impl Casting {
-    fn new(rolls: Caster, paragraph: &str) -> Self {
-        let lower = paragraph.to_ascii_lowercase();
-        let waived = if lower.contains("no spell components") {
-            Waiver::All
-        } else if lower.contains("no somatic or material components") {
-            Waiver::SomaticAndMaterial
-        } else if lower.contains("no material components") {
-            Waiver::Material
-        } else {
-            Waiver::None
-        };
-        Self {
-            rolls,
-            waived,
-            self_only: lower.contains(" on itself"),
-            hours: lower
-                .split_once("duration is ")
-                .and_then(|(_, rest)| hours(rest.split('.').next()?)),
-        }
-    }
-
-    fn apply(
-        self,
-        item: &Item<'_>,
-        display: &mut reader::SpellDisplay,
-        concentration: bool,
-    ) -> bool {
-        let mut note = item.note.unwrap_or_default();
-        let lower = note.to_ascii_lowercase();
-        let waive_concentration = lower.contains("no concentration");
-        let mut set = |key: &str, value: String| {
-            if let Some((_, current)) = display.facts.iter_mut().find(|(name, _)| name == key) {
-                *current = value;
-            } else {
-                display.facts.push((key.into(), value));
-            }
-        };
-        if waive_concentration {
-            set("Concentration", "No".into());
-        }
-        if self.self_only || lower == "self only" || lower.starts_with("self only,") {
-            set("Range", "Self".into());
-            if lower.starts_with("self only") {
-                note = note["self only".len()..]
-                    .trim_start_matches(',')
-                    .trim_start();
-                note = note.strip_prefix("and ").unwrap_or(note);
-            }
-        }
-        let (first, rest) = note.split_once(';').unwrap_or((note, ""));
-        let first = first.to_ascii_lowercase();
-        let duration = first
-            .strip_suffix("-hour duration")
-            .and_then(|n| n.parse().ok())
-            .or_else(|| first.strip_prefix("lasts ").and_then(hours));
-        if let Some(n) = duration.or(self.hours) {
-            set(
-                "Duration",
-                if n == 1 {
-                    "1 hour".into()
-                } else {
-                    format!("{n} hours")
-                },
-            );
-            if duration.is_some() {
-                note = rest.trim_start();
-            }
-        }
-        if !note.is_empty()
-            && !item
-                .level
-                .is_some_and(|level| lower == format!("level {level} version"))
-        {
-            set("This cast", note.into());
-        }
-        if self.waived != Waiver::None
-            && let Some((_, components)) = display
-                .facts
-                .iter_mut()
-                .find(|(key, _)| key == "Components")
-        {
-            let codes = components.split(" (").next().unwrap_or_default();
-            let kept = codes
-                .split(", ")
-                .filter(|code| match self.waived {
-                    Waiver::Material => *code != "M",
-                    Waiver::SomaticAndMaterial => !matches!(*code, "S" | "M"),
-                    Waiver::All => false,
-                    Waiver::None => true,
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            *components = if kept.is_empty() { "None".into() } else { kept };
-        }
-        concentration && !waive_concentration
-    }
-}
-
-fn hours(words: &str) -> Option<u32> {
-    let (number, unit) = words.split_once(' ')?;
-    match unit {
-        "hour" | "hours" => number.parse().ok(),
-        _ => None,
-    }
-}
-
-pub fn caster(entry: &Entry, spellcasting: &str) -> Casting {
+pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
     let data = super::creature::feature(entry, "spellcasting")
-        .and_then(|v| v.get("save_dc"))
-        .and_then(serde_yaml_ng::Value::as_i64);
+        .and_then(|feature| feature["save_dc"].as_i64());
     let dc = data.or(dc_in(spellcasting));
-    let rolls = numbers(
-        entry,
-        dc,
-        Caster::attack_in(spellcasting).or(dc.map(|dc| dc - 8)),
-    );
-    Casting::new(rolls, spellcasting)
+    let attack = Caster::attack_in(spellcasting).or(dc.map(|dc| dc - 8));
+    numbers(entry, dc, attack)
 }
 
 fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
@@ -227,27 +98,25 @@ fn facts(
         Some(level) => facts.push(format!("Level {level}")),
         None => {}
     }
+    let fact = |name: &str| {
+        let mut known = display.facts.iter();
+        known
+            .find(|(label, _)| label == name)
+            .map(|(_, value)| value.clone())
+    };
+    facts.extend(fact("Casting time"));
+    let range = fact("Range");
+    let has_area = range.as_deref().is_some_and(|range| range.contains('('));
+    facts.extend(range);
+    if chip.is_some()
+        && !has_area
+        && let Some(area) = crate::rolls::area(&text.to_lowercase())
     {
-        let fact = |name: &str| {
-            display
-                .facts
-                .iter()
-                .find(|(label, _)| label == name)
-                .map(|(_, value)| value.clone())
-        };
-        facts.extend(fact("Casting time"));
-        let range = fact("Range");
-        let area = crate::rolls::area(&text.to_lowercase()).filter(|_| {
-            chip.is_some() && !range.as_deref().is_some_and(|range| range.contains('('))
-        });
-        facts.extend(range);
-        if let Some(area) = area {
-            display.facts.push(("Area".into(), area.clone()));
-            facts.push(area);
-        }
-        if concentration {
-            facts.push("Concentration".to_owned());
-        }
+        display.facts.push(("Area".into(), area.clone()));
+        facts.push(area);
+    }
+    if concentration {
+        facts.push("Concentration".to_owned());
     }
     if let Some(fact) = chip.and_then(|chip| chip.link.save_fact()) {
         display.facts.push(("Save".into(), fact.into()));
@@ -261,11 +130,10 @@ fn tile(
     open: usize,
     spell: Spell<'_>,
     builtin: bool,
-    casting: Casting,
+    caster: Caster,
     item: usize,
 ) -> SpellTile {
     let name = listed.name;
-    let caster = casting.rolls;
     let text = crate::note_editor::comments::without_comments(spell.description).into_owned();
     let level = spell.level();
     let cast = listed.level.or(level);
@@ -276,7 +144,17 @@ fn tile(
     let chip = rolls.next().and_then(|link| Chip::new(link, text.clone()));
     let hit_or_miss = rolls.next().and_then(|link| Chip::new(link, text.clone()));
     let mut display = reader::SpellDisplay::new(&spell, builtin);
-    let concentration = casting.apply(listed, &mut display, spell.concentration());
+    let mut concentration = spell.concentration();
+    if let Some(note) = listed.note {
+        let lower = note.to_ascii_lowercase();
+        concentration &= !lower.contains("no concentration");
+        if listed
+            .level
+            .is_none_or(|level| lower != format!("level {level} version"))
+        {
+            display.facts.push(("This cast".into(), note.into()));
+        }
+    }
     let facts = facts(&mut display, concentration, cast, chip.as_ref(), &text);
     let for_cast = |chip| Chip {
         facts: Some(facts.clone()),
@@ -329,7 +207,7 @@ fn spell_name(name: &str) -> String {
 fn item_tile<'a>(
     position: usize,
     item: &Item<'_>,
-    caster: Casting,
+    caster: Caster,
     mut references: impl Iterator<Item = &'a (usize, String)>,
     links: &dyn Links,
 ) -> Result<SpellTile, String> {
@@ -379,7 +257,7 @@ pub fn references(entry: &Entry, links: &dyn Links) -> Vec<SpellReference> {
 
 pub fn line(
     line: &str,
-    caster: Casting,
+    caster: Caster,
     references: &[SpellReference],
     links: &dyn Links,
 ) -> Option<SpellLine> {
@@ -468,15 +346,13 @@ pub fn cast_line(
     let base = groups(&entry.body)
         .first()
         .map_or_else(|| caster(entry, ""), |(words, _)| caster(entry, words));
-    let rolls = match dc_in(paragraph) {
-        Some(dc) => numbers(
-            entry,
-            Some(dc),
-            Caster::attack_in(paragraph).or(Some(dc - 8)),
-        ),
-        None => base.rolls,
+    let caster = match dc_in(paragraph) {
+        Some(dc) => {
+            let attack = Caster::attack_in(paragraph).or(Some(dc - 8));
+            numbers(entry, Some(dc), attack)
+        }
+        None => base,
     };
-    let caster = Casting::new(rolls, paragraph);
     let tiles: Vec<SpellTile> = names
         .into_iter()
         .enumerate()
@@ -524,7 +400,7 @@ pub fn groups(body: &str) -> Vec<(&str, Vec<&str>)> {
 #[derive(Default)]
 pub struct Resolved {
     pub references: Vec<SpellReference>,
-    lines: Vec<(String, Casting, SpellLine)>,
+    lines: Vec<(String, Caster, SpellLine)>,
     casts: Vec<(String, Option<SpellLine>)>,
     named: Vec<(String, Vec<(usize, String)>)>,
     rolls: Vec<Chip>,
@@ -548,7 +424,7 @@ impl Resolved {
         matches.next().is_none().then_some(tile)
     }
 
-    pub fn line(&self, text: &str, caster: Casting, next: &mut usize) -> Option<&SpellLine> {
+    pub fn line(&self, text: &str, caster: Caster, next: &mut usize) -> Option<&SpellLine> {
         let text = words(text);
         let at = *next
             + self.lines[*next..]
@@ -618,76 +494,27 @@ impl Resolved {
     }
 }
 
-pub struct SpellCache {
-    kept: std::sync::Mutex<Vec<(Kept, Arc<Resolved>)>>,
-    revision: crate::design::memo::Revision,
-}
+type Kept = Vec<(Entry, Arc<Resolved>)>;
 
-impl Default for SpellCache {
-    fn default() -> Self {
-        Self {
-            kept: std::sync::Mutex::default(),
-            revision: crate::design::memo::Revised::new(()).revision(),
-        }
-    }
-}
-
-struct Kept {
-    id: uuid::Uuid,
-    body: splat::content::SharedText,
-    fields: splat::content::Fields,
-}
-
-impl Kept {
-    fn of(entry: &Entry) -> Self {
-        Self {
-            id: entry.id,
-            body: entry.body.clone(),
-            fields: entry.fields.clone(),
-        }
-    }
-
-    fn is(&self, entry: &Entry) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        super::view::entry_work(super::view::EntryWork::Compare);
-        self.id == entry.id && self.body == entry.body && *self.fields == *entry.fields
-    }
-}
+/// The spells of the last entries that were read, until the notes change.
+#[derive(Default)]
+pub struct SpellCache(crate::design::memo::Revised<std::sync::Mutex<Kept>>);
 
 impl SpellCache {
     const KEEP: usize = 64;
 
     pub(crate) fn clear(&mut self) {
-        self.kept
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        self.revision = crate::design::memo::Revised::new(()).revision();
+        self.0 = Default::default();
     }
 
     pub fn revision(&self) -> crate::design::memo::Revision {
-        self.revision
+        self.0.revision()
     }
 
-    fn get(&self, entry: &Entry) -> Option<Arc<Resolved>> {
-        let kept = self
-            .kept
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        kept.iter()
-            .find(|(known, _)| known.is(entry))
-            .map(|(_, resolved)| Arc::clone(resolved))
-    }
-
-    fn keep(&self, entry: &Entry, resolved: &Arc<Resolved>) {
-        let mut kept = self
-            .kept
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if kept.len() >= Self::KEEP {
-            kept.remove(0);
-        }
-        kept.push((Kept::of(entry), Arc::clone(resolved)));
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -695,23 +522,28 @@ pub fn resolve(entry: &Entry, links: &dyn Links) -> Arc<Resolved> {
     let Some(cache) = links.spell_cache() else {
         return Arc::new(build(entry, links));
     };
-    if let Some(resolved) = cache.get(entry) {
-        return resolved;
+    let same = |known: &Entry| {
+        known.id == entry.id && known.body == entry.body && *known.fields == *entry.fields
+    };
+    if let Some((_, resolved)) = cache.kept().iter().find(|(known, _)| same(known)) {
+        return Arc::clone(resolved);
     }
     let resolved = Arc::new(build(entry, links));
-    cache.keep(entry, &resolved);
+    let mut kept = cache.kept();
+    if kept.len() >= SpellCache::KEEP {
+        kept.remove(0);
+    }
+    kept.push((entry.clone(), Arc::clone(&resolved)));
     resolved
 }
 
 fn build(entry: &Entry, links: &dyn Links) -> Resolved {
-    #[cfg(any(test, feature = "test-support"))]
-    super::view::entry_work(super::view::EntryWork::Resolve);
     let mut resolved = Resolved {
         references: references(entry, links),
         rolls: crate::rolls::chips(&entry.body),
         ..Resolved::default()
     };
-    let mut lists: Option<Casting> = None;
+    let mut lists: Option<Caster> = None;
     let mut group = String::new();
     let end_group = |group: &mut String, resolved: &mut Resolved| {
         if !group.is_empty() {
@@ -784,130 +616,6 @@ pub fn ordered_actions(entry: &Entry, links: Option<&dyn Links>) -> Vec<Chip> {
 mod tests {
     use super::*;
 
-    struct Counting<'a> {
-        index: &'a crate::lookup::ContentIndex,
-        cache: Option<SpellCache>,
-        index_cache: bool,
-        lookups: std::cell::Cell<usize>,
-    }
-
-    impl Links for Counting<'_> {
-        fn find(&self, reference: &Reference) -> Option<(usize, String)> {
-            self.lookups.set(self.lookups.get() + 1);
-            self.index.find(reference)
-        }
-        fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
-            self.lookups.set(self.lookups.get() + 1);
-            self.index.find_spell(reference)
-        }
-        fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
-            self.lookups.set(self.lookups.get() + 1);
-            self.index.spells_named_in(text)
-        }
-        fn spell_named(&self, name: &str) -> Option<(usize, String)> {
-            self.lookups.set(self.lookups.get() + 1);
-            self.index.spell_named(name)
-        }
-        fn entry(&self, index: usize) -> Option<&Entry> {
-            Links::entry(self.index, index)
-        }
-        fn is_builtin(&self, index: usize) -> bool {
-            self.index.is_builtin(index)
-        }
-        fn spell_cache(&self) -> Option<&SpellCache> {
-            if self.index_cache {
-                return Links::spell_cache(self.index);
-            }
-            self.cache.as_ref()
-        }
-        fn revision(&self) -> crate::design::memo::Revision {
-            Links::revision(self.index)
-        }
-    }
-
-    #[test]
-    fn an_unchanged_frame_resolves_no_spell_again() {
-        let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
-        let path = "definitions/creatures/druid.md";
-        let druid = Entry::parse(
-            path,
-            splat::content::definitions::source_file(path).unwrap(),
-        )
-        .unwrap();
-        let mut kept = Counting {
-            index: &index,
-            cache: Some(SpellCache::default()),
-            index_cache: false,
-            lookups: std::cell::Cell::new(0),
-        };
-        let first = resolve(&druid, &kept);
-        let once = kept.lookups.get();
-        assert!(once > 0);
-        let second = resolve(&druid, &kept);
-        assert_eq!(
-            kept.lookups.get(),
-            once,
-            "the second frame looks nothing up"
-        );
-        assert_eq!(first.rolls, second.rolls);
-        let mut draft = druid.clone();
-        draft.body = format!("{}\n\nA line the DM added.", draft.body).into();
-        resolve(&draft, &kept);
-        assert_eq!(
-            kept.lookups.get(),
-            2 * once,
-            "a changed text resolves again"
-        );
-        let mut harder = druid.clone();
-        let dc = harder
-            .fields
-            .get_mut("splat_rule")
-            .and_then(|v| v.get_mut("parameters"))
-            .and_then(|v| v.get_mut("features"))
-            .and_then(|v| v.get_mut("spellcasting"))
-            .and_then(|v| v.get_mut("save_dc"))
-            .unwrap();
-        *dc = 19.into();
-        let resolved = resolve(&harder, &kept);
-        assert_eq!(kept.lookups.get(), 3 * once, "changed fields resolve again");
-        assert!(
-            resolved
-                .rolls
-                .iter()
-                .any(|chip| chip.label == "Entangle DC 19")
-        );
-        kept.cache.as_mut().unwrap().clear();
-        resolve(&druid, &kept);
-        assert_eq!(
-            kept.lookups.get(),
-            4 * once,
-            "a cleared cache resolves again"
-        );
-        let through_index = Counting {
-            index: &index,
-            cache: None,
-            index_cache: true,
-            lookups: std::cell::Cell::new(0),
-        };
-        resolve(&druid, &through_index);
-        let first = through_index.lookups.get();
-        resolve(&druid, &through_index);
-        assert_eq!(
-            through_index.lookups.get(),
-            first,
-            "the content index keeps it"
-        );
-        let fresh = Counting {
-            index: &index,
-            cache: None,
-            index_cache: false,
-            lookups: std::cell::Cell::new(0),
-        };
-        resolve(&druid, &fresh);
-        resolve(&druid, &fresh);
-        assert_eq!(fresh.lookups.get(), 2 * once);
-    }
-
     #[test]
     fn a_list_item_gives_its_name_and_the_level_cast() {
         assert_eq!(
@@ -973,7 +681,7 @@ mod tests {
             let lines = splat::content::spell_list::lines(paragraph).expect(paragraph);
             let names: Vec<String> = lines
                 .iter()
-                .flat_map(|text| line(text, Casting::default(), &[], &index).unwrap().tiles)
+                .flat_map(|text| line(text, Caster::default(), &[], &index).unwrap().tiles)
                 .map(|tile| tile.name)
                 .collect();
             assert_eq!(names, tiles, "tiles of {paragraph}");
@@ -983,7 +691,7 @@ mod tests {
         }
         let laughter = line(
             "1/Day: Vellora’s Hideous Laughter",
-            Casting::default(),
+            Caster::default(),
             &[],
             &index,
         )
@@ -992,7 +700,7 @@ mod tests {
         assert_eq!(laughter.tiles[0].name, "Vellora’s Hideous Laughter");
         let straight = line(
             "1/Day: Vellora's Hideous Laughter",
-            Casting::default(),
+            Caster::default(),
             &[],
             &index,
         );
@@ -1003,16 +711,12 @@ mod tests {
             "",
         )
         .unwrap();
-        let loaded = super::super::Loaded {
-            notes: vec![super::super::Note::from_entry(
-                Entry::parse("Vellora.md", &source).unwrap(),
-                source.clone(),
-                super::super::Owner::Builtin,
-            )]
-            .into(),
-            ..Default::default()
-        };
-        let curly = line("1/Day: Vellora’s Storm", Casting::default(), &[], &loaded).unwrap();
+        let loaded = super::super::Loaded::new(vec![super::super::Note::from_entry(
+            Entry::parse("Vellora.md", &source).unwrap(),
+            source.clone(),
+            super::super::Owner::Builtin,
+        )]);
+        let curly = line("1/Day: Vellora’s Storm", Caster::default(), &[], &loaded).unwrap();
         assert!(
             curly.missing.is_empty(),
             "a curly apostrophe finds a straight one"
@@ -1027,11 +731,8 @@ mod tests {
         )
         .unwrap();
         let numbers = caster(&druid, "Spellcasting. It casts (spell save DC 13):");
-        assert_eq!(
-            (numbers.rolls.dc, numbers.rolls.attack),
-            (Some(13), Some(5))
-        );
-        assert_eq!(numbers.rolls.modifier, Some(3));
+        assert_eq!((numbers.dc, numbers.attack), (Some(13), Some(5)));
+        assert_eq!(numbers.modifier, Some(3));
         let shapechange = line(
             "At Will: Shapechange (Beast form only, no Concentration required)",
             numbers,
@@ -1040,12 +741,6 @@ mod tests {
         )
         .unwrap();
         assert!(!shapechange.tiles[0].facts.contains("Concentration"));
-        assert!(
-            shapechange.tiles[0]
-                .display
-                .facts
-                .contains(&("Concentration".into(), "No".into()))
-        );
         let creature_spells = |creature: &str| {
             let path = format!("definitions/creatures/{creature}.md");
             let entry = Entry::parse(
@@ -1067,32 +762,11 @@ mod tests {
         };
         let hag = creature_spells("green_hag");
         let disguise = hag.listed("Disguise Self (24-hour duration)").unwrap();
-        fact(disguise, "Duration", "24 hours");
-        let invisible = hag
-            .listed("Invisibility (self only, and the hag leaves no tracks while Invisible)")
-            .unwrap();
-        fact(invisible, "Range", "Self");
-        fact(
-            invisible,
-            "This cast",
-            "the hag leaves no tracks while Invisible",
-        );
-        fact(invisible, "Components", "V, S");
-        assert!(invisible.facts.contains(" · Self · Concentration"));
-        let owl = creature_spells("giant_owl");
-        fact(owl.listed("Clairvoyance").unwrap(), "Components", "None");
-        let naga = creature_spells("guardian_naga");
-        fact(naga.listed("Clairvoyance").unwrap(), "Components", "V");
+        fact(disguise, "This cast", "24-hour duration");
         let dryad = creature_spells("dryad");
-        let charm = dryad
-            .listed("Charm Monster (lasts 24 hours; ends early if the dryad casts the spell again)")
-            .unwrap();
-        fact(charm, "Duration", "24 hours");
-        fact(
-            charm,
-            "This cast",
-            "ends early if the dryad casts the spell again",
-        );
+        let words = "lasts 24 hours; ends early if the dryad casts the spell again";
+        let charm = dryad.listed(&format!("Charm Monster ({words})")).unwrap();
+        fact(charm, "This cast", words);
         let normal = line("At Will: Disguise Self, Invisibility", numbers, &[], &index).unwrap();
         fact(&normal.tiles[0], "Duration", "1 hour");
         fact(&normal.tiles[1], "Range", "Touch");
@@ -1177,8 +851,6 @@ mod tests {
             cast_names(hellfire).unwrap(),
             ["Fireball (level 5 version)"]
         );
-        let fireball = cast_line(&dragon, hellfire, &[], &index).unwrap();
-        fact(&fireball.tiles[0], "Components", "V, S");
         let fiend = creature_spells("pit_fiend");
         let choices = &fiend.casts[0].1.as_ref().unwrap().tiles;
         assert_eq!(
@@ -1193,7 +865,6 @@ mod tests {
             ]
         );
         fact(&choices[1], "Level", "7");
-        fact(&choices[1], "Components", "V, S");
         fact(&choices[2], "Level", "4");
         assert_eq!(choices[1].display.printed_level, Some(5));
         for (item, tile) in choices.iter().enumerate() {
@@ -1208,17 +879,7 @@ mod tests {
             .iter()
             .find_map(|(_, line)| line.as_ref())
             .unwrap();
-        fact(&invisibility.tiles[0], "Range", "Self");
-        fact(&invisibility.tiles[0], "Components", "None");
-        let vampire = creature_spells("vampire");
-        let charm = vampire
-            .casts
-            .iter()
-            .filter_map(|(_, line)| line.as_ref())
-            .flat_map(|line| &line.tiles)
-            .find(|tile| tile.name == "Charm Person")
-            .unwrap();
-        fact(charm, "Duration", "24 hours");
+        assert!(!invisibility.tiles.is_empty());
         for (creature, spell) in [
             ("stone_golem", "Slow DC 17"),
             ("pit_fiend", "Fireball DC 21"),

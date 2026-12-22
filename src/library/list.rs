@@ -2,7 +2,7 @@
 use super::*;
 use crate::lookup::card::Destination;
 use crate::matching::CLOSE_NAMES;
-use splat::content::creature_filter::{Choices, Facet, Filter, Filtered};
+use splat::content::creature_filter::{Choices, Facet, Filter};
 
 pub type Query = (index::Place, String);
 
@@ -11,7 +11,6 @@ pub type Query = (index::Place, String);
 pub struct View {
     pub scope: Scope,
     pub section: Section,
-    pub unreadable_kind: Option<Section>,
     pub filter: Filter,
     pub all_filter: Filter,
     pub search_filter: Filter,
@@ -24,7 +23,7 @@ impl View {
     }
 
     pub fn place(&self) -> index::Place {
-        (self.scope, self.section, self.unreadable_kind)
+        (self.scope, self.section)
     }
 
     /// The facts that the filter offers, and the entries that have them.
@@ -196,22 +195,15 @@ impl Library {
         outside.then(|| note.name())
     }
 
-    pub fn count(&self, section: Section, kind: Option<Section>) -> usize {
-        self.loaded.as_ref().map_or(0, |loaded| {
-            loaded.index().count(self.view.scope, section, kind)
-        })
+    pub fn count(&self, section: Section) -> usize {
+        let scope = self.view.scope;
+        self.loaded
+            .as_ref()
+            .map_or(0, |loaded| loaded.index().count(scope, section))
     }
 
     pub fn total(&self) -> usize {
-        self.count(Section::All, None)
-    }
-
-    pub fn empty_scope(&self) -> bool {
-        self.loaded.is_some()
-            && self.view.scope == Scope::Campaign
-            && self.total() == 0
-            && !self.dirty()
-            && self.disk.is_none()
+        self.count(Section::All)
     }
 
     pub fn filter_choices(&self) -> Arc<Choices> {
@@ -254,18 +246,16 @@ impl Library {
         if scope != self.view.scope {
             self.end_exception();
             self.view.section = Section::All;
-            self.view.unreadable_kind = None;
         }
         self.view.scope = scope;
     }
 
-    pub fn choose_section(&mut self, section: Section, kind: Option<Section>) {
+    pub fn choose_section(&mut self, section: Section) {
         self.end_exception();
         if self.about_open() && !self.dirty() && self.disk.is_none() {
             self.close_entry();
         }
         self.view.section = section;
-        self.view.unreadable_kind = kind;
     }
 
     pub fn set_search(&mut self, words: &str) {
@@ -284,13 +274,6 @@ impl Library {
             self.view.all_filter = part;
         } else if let Some((facts, _)) = self.view.facts() {
             self.view.filter.set_part(facts, part);
-        }
-    }
-
-    pub fn keep_kind(&mut self, kind: Filtered) {
-        self.set_filter(self.view.filter().part(kind.facets()));
-        if self.view.section != Section::All && self.view.section.filtered() != Some(kind) {
-            self.choose_section(Section::All, None);
         }
     }
 
@@ -335,60 +318,25 @@ impl Library {
         if let Some(at) = self.about() {
             self.press(at);
             self.view.section = Section::All;
-            self.view.unreadable_kind = None;
         }
     }
 
-    /// The words of a list without rows, whether other sources can have a match, and the kinds
-    /// whose filters cannot be together.
-    pub fn empty_words(&self, campaigns: &Campaigns) -> (String, bool, Vec<Filtered>) {
-        let (view, filter) = (&self.view, self.view.filter());
-        let kinds = filter.kinds();
-        let entries = view
-            .facts()
-            .map(|(_, entries)| entries)
-            .filter(|_| !filter.is_empty());
-        let wider = view.scope != Scope::All;
-        let (words, wider) = match (&kinds[..], entries) {
-            ([kind], _)
-                if view.section != Section::All && view.section.filtered() != Some(*kind) =>
-            {
-                let kind = kind.plural();
-                let words = format!(
-                    "These filters are for {kind}. Search all kinds or remove the filters."
-                );
-                return (words, false, kinds);
-            }
-            ([before @ .., last], Some(_)) if !before.is_empty() => {
-                let before: Vec<_> = before.iter().map(|kind| kind.plural()).collect();
-                let all = if kinds.len() == 2 {
-                    "both"
-                } else {
-                    "more than one"
+    /// The words of a list without rows, and whether other sources can have a match.
+    pub fn empty_words(&self, campaigns: &Campaigns) -> (String, bool) {
+        let (view, scope) = (&self.view, self.view.scope);
+        let wider = scope != Scope::All;
+        match view.facts().filter(|_| !view.filter().is_empty()) {
+            Some((_, entries)) => {
+                let place = match wider {
+                    true => format!(" in {}", scope_name(campaigns, scope)),
+                    false => String::new(),
                 };
-                let words = format!(
-                    "These filters are for {} and {}, and no entry is {all}. Remove a filter.",
-                    before.join(", "),
-                    last.plural()
-                );
-                return (words, false, kinds);
+                let words = format!("No {entries} match these filters{place}. Remove a filter.");
+                (words, wider)
             }
-            (_, Some(entries)) if wider => {
-                let scope = scope_name(campaigns, view.scope);
-                let words = format!(
-                    "No {entries} match these filters in {scope}. Remove a filter, or search all sources."
-                );
-                (words, true)
-            }
-            (_, Some(entries)) => {
-                let words = format!("No {entries} match these filters. Remove a filter.");
-                (words, false)
-            }
-            _ if view.searching() => (design::no_matches("entries"), wider),
-            _ if view.scope == Scope::Campaign => ("No campaign entries yet.".into(), false),
-            _ => ("No entries in this section.".into(), false),
-        };
-        (words, wider, Vec::new())
+            None if view.searching() => (design::no_matches("entries"), wider),
+            None => ("No entries in this section.".into(), false),
+        }
     }
 
     /// The rows are only names that are close to the words.
@@ -407,27 +355,18 @@ impl Library {
             subtitle = format!("On disk · {subtitle}");
         }
         let mut hover = format!("{}\n{}\n{}", note.name(), subtitle, note.path);
-        let marks = [design::icons::WARN, design::icons::ERROR];
-        let has_folder = subtitle.ends_with('/');
         if let Some(words) = found.excerpt(at, note) {
-            hover.push('\n');
-            hover.push_str(words);
-            if !has_folder && !marks.iter().any(|mark| subtitle.contains(mark)) {
-                let source = match &note.owner {
-                    Owner::Builtin => BUILTIN_SHORT,
-                    owner => owner.source(),
-                };
-                let source = subtitle.split(" · ").skip(1).find(|part| *part == source);
-                let kind = subtitle.split(" · ").next();
-                let parts: Vec<_> = kind.into_iter().chain(source).chain([words]).collect();
-                subtitle = parts.join(" · ");
+            hover = format!("{hover}\n{words}");
+            // A problem or a folder that tells two entries apart stays in view.
+            let problem = [design::icons::WARN, design::icons::ERROR];
+            if !subtitle.ends_with('/') && !problem.iter().any(|icon| subtitle.contains(icon)) {
+                let kind = subtitle.split(" · ").next().unwrap_or_default();
+                subtitle = format!("{kind} · {words}");
             }
         } else if let Some((label, value)) = found.matched_fact(loaded, at)
-            && !has_folder
+            && !subtitle.ends_with('/')
         {
-            let fact = format!(" · {label}: {value}");
-            subtitle.push_str(&fact);
-            hover.push_str(&fact);
+            subtitle = format!("{subtitle} · {label}: {value}");
         }
         Some(EntryRow {
             at,

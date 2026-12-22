@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use uuid::Uuid;
 
-/// A list: its scope, its section, and the kind of unreadable note that it is narrowed to.
-pub type Place = (Scope, Section, Option<Section>);
+/// A list: its scope and its section.
+pub type Place = (Scope, Section);
 
 pub(super) fn searched_path(path: &str) -> String {
     let lower = path.to_lowercase();
@@ -288,24 +288,12 @@ impl LibraryIndex {
                 }
             }
             let section = self.sections[at];
-            let kind = (section == Section::Unreadable).then(|| note.unreadable_kind());
             for scope in [Scope::All, own]
                 .into_iter()
                 .chain(used.then_some(Scope::Uses))
             {
-                lists
-                    .entry((scope, Section::All, None))
-                    .or_default()
-                    .push(number);
-                lists
-                    .entry((scope, section, None))
-                    .or_default()
-                    .push(number);
-                if kind.is_some() {
-                    lists
-                        .entry((scope, section, kind))
-                        .or_default()
-                        .push(number);
+                for section in [Section::All, section] {
+                    lists.entry((scope, section)).or_default().push(number);
                 }
             }
         }
@@ -323,16 +311,16 @@ impl LibraryIndex {
         self.lists.get(&place).cloned().unwrap_or_default()
     }
 
-    pub fn count(&self, scope: Scope, section: Section, kind: Option<Section>) -> usize {
+    pub fn count(&self, scope: Scope, section: Section) -> usize {
         self.lists
-            .get(&(scope, section, kind))
+            .get(&(scope, section))
             .map_or(0, |notes| notes.len())
     }
 
     pub fn choices(&self, scope: Scope) -> Arc<Choices> {
         let mut known = self.choices.lock().unwrap();
         let count = || {
-            let notes = self.place((scope, Section::All, None));
+            let notes = self.place((scope, Section::All));
             let facets = notes
                 .iter()
                 .filter_map(|&at| self.facets[at as usize].as_ref());
@@ -377,15 +365,14 @@ impl LibraryIndex {
     fn find_with_text(
         &self,
         loaded: &Loaded,
-        (scope, section, kind): Place,
+        (scope, section): Place,
         query: &str,
         filter: &Filter,
         mut bodies: BodyHits,
     ) -> Found {
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
-        let kind = kind.filter(|_| section == Section::Unreadable);
-        let list = self.place((scope, section, kind));
+        let list = self.place((scope, section));
         if parsed.words.is_empty() && !parsed.names_facts() && filter.is_empty() {
             let len = list.len();
             return self.found(list, Vec::new(), len);
@@ -401,7 +388,7 @@ impl LibraryIndex {
             let mut found = self.words.matching(&typed, true, limit)?;
             for &section in Section::GROUPS.iter().flat_map(|(_, sections)| *sections) {
                 if section.label().to_lowercase().contains(&parsed.words) {
-                    found.extend_from_slice(&self.place((Scope::All, section, None)));
+                    found.extend_from_slice(&self.place((Scope::All, section)));
                 }
             }
             found.sort_unstable();
@@ -410,12 +397,10 @@ impl LibraryIndex {
         })
         .expect("the scope is a source");
         let kept = |at: usize| {
-            let note = &loaded.notes[at];
             loaded.in_scope(at, scope)
                 && (section == Section::All || self.sections[at] == section)
                 && (filter.is_empty()
                     || self.facets[at].as_ref().is_some_and(|f| filter.matches(f)))
-                && kind.is_none_or(|kind| note.unreadable_kind() == kind)
         };
         let origin = |at: usize| {
             let note = &loaded.notes[at];

@@ -91,13 +91,12 @@ impl CopyDrafts {
     ) -> Option<CopyDialog> {
         let draft = self.paused.iter().find(|draft| draft.key() == key)?;
         let source = draft.source(campaigns)?;
-        Some(self.open(source, None, campaigns, ctx))
+        Some(self.open(source, campaigns, ctx))
     }
 
     pub fn open(
         &mut self,
         source: CopySource,
-        package: Option<Uuid>,
         campaigns: &Campaigns,
         ctx: &StateContext,
     ) -> CopyDialog {
@@ -110,11 +109,7 @@ impl CopyDrafts {
             self.checkpoint = Default::default();
             return CopyDialog::restored(old, self.paused.remove(at), campaigns, ctx);
         }
-        let mut dialog = CopyDialog::new(source, campaigns, ctx);
-        if let Some(package) = package {
-            dialog.destination = Some((false, package));
-        }
-        dialog
+        CopyDialog::new(source, campaigns, ctx)
     }
 
     pub fn pause(&mut self, dialog: &CopyDialog) {
@@ -244,13 +239,10 @@ pub struct Copied {
     pub active: Option<Uuid>,
     /// The campaign that holds the copy, when it is not the active one.
     pub other_campaign: Option<String>,
-    /// Why the campaign's choice of the copy was not saved.
-    pub choice_error: Option<String>,
     /// Why the copy did not join the open encounter draft.
     pub add_error: Option<String>,
     text: String,
     place: String,
-    unchosen: Option<(Uuid, Made)>,
 }
 
 pub struct CopyDialog {
@@ -263,7 +255,6 @@ pub struct CopyDialog {
     pub focus_name: bool,
     pub review_files: bool,
     contents: Loading<Contents>,
-    checked: Option<(OwnerKey, PathBuf, Loading<()>)>,
     plan: Option<Result<CopyPlan, String>>,
     pub copied: Option<Copied>,
     pub refresh: Option<PathBuf>,
@@ -287,7 +278,6 @@ impl CopyDialog {
             not_used: false,
             focus_name: true,
             review_files: false,
-            checked: None,
             plan: None,
             copied: None,
             refresh: None,
@@ -341,13 +331,11 @@ impl CopyDialog {
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
         matches!(self.contents, Loading::Checking(_))
-            || matches!(self.checked, Some((_, _, Loading::Checking(_))))
     }
 
     /// Reads the contents and the destination again.
     pub fn retry(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
         self.plan = None;
-        self.checked = None;
         self.contents = load(&self.source, campaigns, ctx);
     }
 
@@ -373,11 +361,7 @@ impl CopyDialog {
     }
 
     /// Plans the copy. Returns what it still waits for.
-    pub fn prepare(
-        &mut self,
-        destinations: &[Destination],
-        ctx: &StateContext,
-    ) -> Option<&'static str> {
+    pub fn prepare(&mut self, destinations: &[Destination]) -> Option<&'static str> {
         if self.copied.is_some() {
             return None;
         }
@@ -387,36 +371,22 @@ impl CopyDialog {
             Loading::Checking(_) => return Some("Checking content dependencies…"),
             Loading::Failed(_) => return None,
         };
-        let Some(to) = destinations
-            .iter()
-            .find(|d| Some(d.key()) == self.destination)
-        else {
+        let Some(to) = self.selected(destinations) else {
             self.plan = None;
             return Some("Choose a destination first.");
         };
-        let checked = matches!(&self.checked,
-            Some((owner, path, _)) if *owner == to.owner() && *path == to.path);
-        if !checked {
-            let (path, id, campaign) = (to.path.clone(), to.id, to.campaign);
-            let check = ctx.background(move || check_destination(&path, id, campaign));
-            self.checked = Some((to.owner(), to.path.clone(), Loading::Checking(check)));
-            self.plan = None;
-        }
         if self.plan.is_none() {
-            let (_, _, check) = self.checked.as_mut()?;
-            check.poll();
-            self.plan = Some(match check {
-                Loading::Checking(_) => return Some("Checking the destination…"),
-                Loading::Failed(error) => Err(error.clone()),
-                Loading::Ready(()) => CopyPlan::review(
-                    &self.source,
-                    &to.path,
-                    to.campaign.then_some(to.id),
-                    &self.name,
-                    &self.folder,
-                    &contents.catalogue,
-                ),
-            });
+            let campaign = to.campaign.then_some(to.id);
+            let (source, contents) = (&self.source, &contents.catalogue);
+            let plan = CopyPlan::review(
+                source,
+                &to.path,
+                campaign,
+                &self.name,
+                &self.folder,
+                contents,
+            );
+            self.plan = Some(plan);
         }
         None
     }
@@ -430,12 +400,6 @@ impl CopyDialog {
             (Loading::Failed(error), _) | (_, Some(Err(error))) => Some(error),
             _ => None,
         }
-    }
-
-    /// The folder to look at when the source's own package did not load.
-    pub fn failed_folder(&self) -> Option<&Path> {
-        let failed = matches!(self.contents, Loading::Failed(_));
-        self.source.root.as_deref().filter(|_| failed)
     }
 
     /// The campaign uses every entry of the destination package.
@@ -505,9 +469,7 @@ impl CopyDialog {
             place: place.clone(),
             active: None,
             other_campaign: None,
-            choice_error: None,
             add_error: None,
-            unchosen: None,
             entry,
         };
         match usage {
@@ -517,10 +479,9 @@ impl CopyDialog {
                     made = made.with_choice(choice);
                 }
             }
-            EntryUse::ChoiceFailed(campaign, error) => {
-                copied.choice_error = Some(error);
-                copied.unchosen = Some((campaign, made.clone()));
-            }
+            EntryUse::ChoiceFailed(_, why) => copied.message.push_str(&format!(
+                " Splat could not choose it for this campaign. {why} Choose it in Campaign → Packages."
+            )),
             EntryUse::Elsewhere => {
                 copied.other_campaign = to.campaign.then(|| to.label.clone());
             }
@@ -531,64 +492,18 @@ impl CopyDialog {
         self.plan = None;
     }
 
-    pub fn retry_choice(&mut self, campaigns: &Campaigns) {
-        let destinations = destinations(campaigns);
-        let to = self.selected(&destinations);
-        let Some(copied) = &mut self.copied else {
-            return;
-        };
-        let Some((campaign, made)) = &copied.unchosen else {
-            return;
-        };
-        let chosen = (|| {
-            let active = campaigns
-                .active_campaign()
-                .filter(|c| c.id == *campaign && made.belongs_to(campaigns))
-                .ok_or("The active campaign changed.")?;
-            let package = to
-                .filter(|to| to.path.join(&copied.entry.path) == copied.path)
-                .ok_or("The destination package changed.")?;
-            check_destination(&package.path, package.id, package.campaign)?;
-            made.act()
-                .file_state()
-                .verify(splat_campaign::file_batch::Action::ChooseCopy)?;
-            let choice =
-                campaigns.choose_in_campaign(active.id, package.id, Some(copied.entry.id))?;
-            Ok::<_, String>((active, made.clone().with_choice(choice)))
-        })();
-        match chosen {
-            Err(reason) => copied.choice_error = Some(reason),
-            Ok((active, made)) => {
-                copied.unchosen = None;
-                copied.choice_error = None;
-                copied.active = Some(active.id);
-                copied.message.push_str(" Chosen for this campaign.");
-                self.made = Some((made, copied.entry.name.clone(), copied.place.clone()));
-                self.refresh = Some(active.path);
-            }
-        }
-    }
-
     /// The copied creature to add to the open encounter draft: its id, name and place.
     pub fn draft_creature(&mut self, campaigns: &Campaigns) -> Option<(Uuid, String, String)> {
-        let destinations = destinations(campaigns);
-        let to = self.selected(&destinations);
         let copied = self.copied.as_mut()?;
+        let (path, name) = (&copied.entry.path, &copied.entry.name);
         copied.add_error = if copied.active != campaigns.active_id() {
             Some("The active campaign changed. Open the copy in its campaign.".to_owned())
+        } else if std::fs::read_to_string(&copied.path).is_ok_and(|text| text == copied.text) {
+            None
         } else {
-            let path = &copied.entry.path;
-            let same = to.is_some_and(|to| {
-                to.path.join(path) == copied.path
-                    && crate::library::read_disk(&to.path, path)
-                        .is_ok_and(|text| text.as_deref() == Some(&copied.text))
-            });
-            (!same).then(|| {
-                format!(
-                    "Could not add “{}”. Check {path} and try again, or reload the Library.",
-                    copied.entry.name
-                )
-            })
+            Some(format!(
+                "Could not add “{name}”. Check {path} and try again, or reload the Library."
+            ))
         };
         let copied = self.copied.as_ref().filter(|c| c.add_error.is_none())?;
         Some((

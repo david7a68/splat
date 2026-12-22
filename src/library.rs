@@ -155,7 +155,6 @@ pub struct Library {
     pub renamed: Option<(Uuid, String)>,
     pub wants_settings: bool,
     pub copy: Option<crate::content_workspace::CopySource>,
-    pub copy_to_package: Option<Uuid>,
     pub open_world_npc: Option<(Campaign, crate::world::MadeNote)>,
     pub open_elsewhere: Option<OpenElsewhere>,
     peek: Option<Peek>,
@@ -526,12 +525,10 @@ impl Library {
 
     fn follow_section(&mut self, at: usize) {
         let Some(note) = self.note(at) else { return };
-        let (section, kind) = match note.is_manifest() {
-            true => (Section::All, None),
-            false => (note.section(), Some(note.unreadable_kind())),
+        self.view.section = match note.is_manifest() {
+            true => Section::All,
+            false => note.section(),
         };
-        self.view.section = section;
-        self.view.unreadable_kind = kind.filter(|_| section == Section::Unreadable);
     }
 
     // Requests of other pages.
@@ -618,7 +615,7 @@ impl Library {
                     .filter(|(body, _)| same(body))
                     .map(|(_, found)| (note.file(), found));
                 let searched = self.view.searching() || !self.view.filter().is_empty();
-                if searched && !note.is_manifest() && !self.empty_scope() {
+                if searched && !note.is_manifest() {
                     self.form = Form::Closed;
                     self.show(at, OpenedBy::Link);
                     self.reveal = Some(Reveal::Row);

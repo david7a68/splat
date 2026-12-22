@@ -9,7 +9,7 @@ use crate::{
     content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
-    library::{BuiltinName, presentation, view},
+    library::{presentation, view},
     persistence::{Campaign, Module},
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
@@ -429,7 +429,8 @@ pub struct Item {
     /// Written for this campaign, not from a package.
     private: bool,
     pub section: presentation::Section,
-    builtin: Option<BuiltinName>,
+    /// For a built-in entry: another source has an entry of this name.
+    builtin: Option<bool>,
     from_sheet: bool,
     source: Source,
     /// Duplicate World results keep their paths so the DM can choose between equal names.
@@ -1202,7 +1203,7 @@ impl Item {
         if self.private {
             Some("Campaign")
         } else if let Some(name) = self.builtin {
-            name.source()
+            name.then_some(crate::library::BUILTIN_SHORT)
         } else {
             Some(self.owner.as_str())
         }
@@ -1642,7 +1643,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         },
         private: from.private,
         section: presentation::Section::for_entry(&entry),
-        builtin: from.builtin.then_some(BuiltinName::Alone),
+        builtin: from.builtin.then_some(false),
         from_sheet,
         source: Source::Entry,
         lower_body,
@@ -2110,7 +2111,7 @@ impl ContentIndex {
                 .iter()
                 .any(|item| !item.is_builtin() && item.searched());
             for builtin in group.iter_mut().filter_map(|item| item.builtin.as_mut()) {
-                *builtin = BuiltinName::of(shared);
+                *builtin = shared;
             }
         }
         let mut index = Self {
@@ -9787,7 +9788,7 @@ mod tests {
             );
             let found = library.index().find(
                 &library,
-                (crate::library::Scope::All, presentation::Section::All, None),
+                (crate::library::Scope::All, presentation::Section::All),
                 q,
                 &Default::default(),
             );

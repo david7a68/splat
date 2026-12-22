@@ -82,8 +82,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 json!({
                     "spellcasting": spellcasting,
-                    "save_dc": caster.rolls.dc,
-                    "spell_attack": caster.rolls.attack,
+                    "save_dc": caster.dc,
+                    "spell_attack": caster.attack,
                     "lines": lines,
                 })
             })

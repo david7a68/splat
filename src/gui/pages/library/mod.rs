@@ -338,9 +338,6 @@ fn body(
                 .into_any_element(),
         };
     }
-    if library.empty_scope() {
-        return list::empty_scope(root, window, cx);
-    }
     let compact = width < SECTIONS_WIDTH || library.disk.is_some();
     let editing = library.dirty() || library.source;
     let lane = theme::SCROLL_BAR_WIDTH + kit::ListDetail::LIST_GUTTER;

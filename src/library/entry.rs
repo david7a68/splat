@@ -1,16 +1,14 @@
 //! The open entry: its draft, its file on disk, and the acts on it.
 use super::*;
 use crate::content_workspace::{
-    CampaignDocument, Catalogue, ContentEdits, CopyPlan, CopySource, DuplicateCopy, ManifestWrite,
-    note_id, repair_problem,
+    Catalogue, ContentEdits, CopyPlan, CopySource, DuplicateCopy, ManifestWrite, note_id,
+    repair_problem,
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{Action, FileAct, Print};
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
-const CHOICES_CHANGED: &str =
-    "Campaign choices changed. Keep them and edit the package choices in Campaign.";
 const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it again.";
 const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in Library.";
 
@@ -373,7 +371,7 @@ impl Library {
     }
 
     pub fn disk_words(&self) -> Option<String> {
-        let (at, note) = (self.open?, self.open_note()?);
+        let note = self.open_note()?;
         Some(match self.disk.as_ref()? {
             DiskChange::Unreadable(fault) => format!(
                 "{} Your draft is safe here until you choose. {}",
@@ -389,12 +387,7 @@ impl Library {
                 format!("{name} changed on disk. Your draft is safe until you choose.")
             }
             DiskChange::Missing => {
-                let words =
-                    "This entry’s file was deleted on disk. Your draft is safe until you choose.";
-                match self.loaded.as_ref()?.users_of(at).requires {
-                    names if names.is_empty() => words.into(),
-                    names => format!("{words} {} needs this entry.", name_list(&names)),
-                }
+                "This entry’s file was deleted on disk. Your draft is safe until you choose.".into()
             }
         })
     }
@@ -825,11 +818,7 @@ impl Library {
         let note = &loaded.notes[at];
         let one = |section: Section| section.label().trim_end_matches('s').to_owned();
         if note.error.is_some() {
-            return match note.unreadable_kind() {
-                Section::Unreadable | Section::Other => String::new(),
-                Section::PackageDetails => "Package".into(),
-                kind => one(kind),
-            };
+            return String::new();
         }
         let scope = match &note.owner {
             Owner::Builtin => None,
@@ -854,11 +843,8 @@ impl Library {
             Some(level) => format!("Class feature · {level}"),
             None => {
                 let spell = entry.and_then(|entry| spell_kind(entry.fields.get("splat_spell")?));
-                rule_kind(
-                    &loaded.subtitle(at, scope),
-                    spell,
-                    note.owner == Owner::Builtin,
-                )
+                let builtin = note.owner == Owner::Builtin;
+                rule_kind(&loaded.subtitle(at, scope), spell, builtin)
             }
         };
         match line.is_empty() {
@@ -899,9 +885,6 @@ impl Library {
             let mut words = format!("{name} · Cannot be read");
             if self.dirty() && !unreadable {
                 words.push_str(" on disk");
-                if self.problem().is_none() && self.failure().is_none() && self.disk.is_none() {
-                    words.push_str(" · Correction ready");
-                }
             }
             return tone(Tone::Error, words);
         }
@@ -958,51 +941,32 @@ impl Library {
             .map_or_else(Arc::default, |(.., repairs)| Arc::clone(repairs))
     }
 
-    pub fn separate(&mut self, copies: &[(DuplicateCopy, String)], campaigns: &Campaigns) {
-        if let Err(why) = self.separate_copies(copies, campaigns) {
+    pub fn separate(&mut self, copy: &(DuplicateCopy, String), campaigns: &Campaigns) {
+        if let Err(why) = self.separate_copy(copy, campaigns) {
             self.acts.refuse(why);
         }
     }
 
-    fn separate_copies(
+    fn separate_copy(
         &mut self,
-        copies: &[(DuplicateCopy, String)],
+        seen: &(DuplicateCopy, String),
         campaigns: &Campaigns,
     ) -> Result<(), String> {
         if let Some(why) = self.page_locked() {
             return Err(why.into());
         }
-        for (copy, _) in copies {
-            if !copy.key().current(campaigns) {
-                return Err(copy.changed());
-            }
+        let copy = &seen.0;
+        if !copy.key().current(campaigns) {
+            return Err(copy.changed());
         }
-        let edits = ContentEdits::new_identities(copies)?;
-        let Some((first, _)) = copies.first() else {
-            return Ok(());
-        };
-        let key = first.key().clone();
-        let file = Path::new(first.path()).file_name().unwrap_or_default();
-        let folder = key.root.file_name().unwrap_or_default().to_string_lossy();
-        let (object, words) = match copies.len() {
-            1 => (
-                first.root().join(first.path()),
-                format!("{} is now a separate entry.", file.to_string_lossy()),
-            ),
-            count => (
-                key.root.clone(),
-                format!("{count} files in {folder}/ are now separate entries."),
-            ),
-        };
+        let edits = ContentEdits::new_identities(std::slice::from_ref(seen))?;
+        let key = copy.key().clone();
+        let file = Path::new(copy.path()).file_name().unwrap_or_default();
         self.wrote(key.root.clone());
-        let label = match copies.len() {
-            1 => "Undo separate entry",
-            _ => "Undo separate entries",
-        };
         self.did(
-            file_object(&object),
-            words,
-            label.to_owned(),
+            file_object(&key.root.join(copy.path())),
+            format!("{} is now a separate entry.", file.to_string_lossy()),
+            "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("The folder’s registration changed. Nothing was undone.".into());
@@ -1066,36 +1030,24 @@ impl Library {
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
             return;
         };
-        let object = format!("choice {}", campaign.id);
-        let label = "Undo package choice".to_owned();
-        if entry.kind != "package" {
-            let words = format!("{} is now chosen for this campaign.", entry.name);
-            return match campaigns.choose_in_campaign(campaign.id, package, Some(entry.id)) {
-                Ok(choice) => {
-                    self.wrote(campaign.path);
-                    self.made(object, Made::choice(choice), words, label);
-                }
-                Err(why) => self.acts.refuse(why),
-            };
-        }
-        let choice = match campaigns.choose_whole_package(campaign.id, package) {
-            Ok(choice) => choice,
-            Err(why) => return self.acts.refuse(why),
+        let (chosen, words) = match entry.kind == "package" {
+            true => (
+                None,
+                "Every entry in this package is now chosen for this campaign.".to_owned(),
+            ),
+            false => (
+                Some(entry.id),
+                format!("{} is now chosen for this campaign.", entry.name),
+            ),
         };
-        self.wrote(campaign.path.clone());
-        let words = "Every entry in this package is now chosen for this campaign.".to_owned();
-        self.did(object, words, label, move |library, campaigns| {
-            campaigns.original_campaign(campaign.id, &campaign.path)?;
-            campaigns.check_choice()?;
-            let mut document = CampaignDocument::load(&campaign)?;
-            if document.selections != choice.after {
-                return Err(CHOICES_CHANGED.into());
+        match campaigns.choose_in_campaign(campaign.id, package, chosen) {
+            Ok(choice) => {
+                self.wrote(campaign.path);
+                let (object, label) = (format!("choice {}", campaign.id), "Undo package choice");
+                self.made(object, Made::choice(choice), words, label.to_owned());
             }
-            document.selections.clone_from(&choice.before);
-            document.save()?;
-            library.wrote(campaign.path.clone());
-            Ok(())
-        });
+            Err(why) => self.acts.refuse(why),
+        }
     }
 
     /// The entries of the campaign that this package's entry links to: another campaign that

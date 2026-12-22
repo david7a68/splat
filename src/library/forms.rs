@@ -2,7 +2,6 @@
 use super::*;
 use crate::content_workspace::{CampaignDocument, EntryUse, PackageCopy, PackageSelection};
 use splat_content_ui::file_act::save_entry;
-use std::rc::Rc;
 
 const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
@@ -107,7 +106,6 @@ fn package_object(id: Uuid) -> String {
     format!("package {id}")
 }
 
-/// The campaigns whose package list names the package.
 /// The campaigns that chose the package, without `except`.
 fn campaigns_that_choose(
     package: &Module,
@@ -560,15 +558,13 @@ impl Library {
         self.content_changed
             .folders
             .extend(campaign.as_ref().map(|open| open.path.clone()));
-        let copy = Rc::new(copy);
-        let undone = Rc::clone(&copy);
         let here = campaign.as_ref().map(|open| (open.id, open.path.clone()));
         self.did(
             package_object(module.id),
             format!("Registered “{}”{choice}.", module.name),
             "Undo package registration".into(),
             move |library, campaigns| {
-                let module = &undone.module;
+                let module = &copy.module;
                 match &here {
                     Some((id, path)) => campaigns.original_campaign(*id, path)?,
                     None if campaigns.active_id().is_none() => {}
@@ -587,7 +583,7 @@ impl Library {
                 if written.is_some() {
                     campaigns.check_choice()?;
                 }
-                let edits = undone.undo_with(written.clone().into_iter().collect())?;
+                let edits = copy.undo_with(written.clone().into_iter().collect())?;
                 if let Err(why) = campaigns.unregister_module(module) {
                     return Err(match edits.undo() {
                         Ok(()) => why,
@@ -597,40 +593,6 @@ impl Library {
                 library.wrote(module.path.clone());
                 let folder = here.as_ref().map(|(_, path)| path.clone());
                 library.content_changed.folders.extend(folder);
-                Ok(())
-            },
-        );
-        if campaign.is_some() {
-            self.acts
-                .offer("Use the copy in encounters", move |desk: &mut World| {
-                    let (library, campaigns) = desk.library();
-                    if let Err(why) = library.use_copy(&copy, campaigns) {
-                        library.acts.refuse(why);
-                    }
-                });
-        }
-        Ok(())
-    }
-
-    /// The encounters of the campaign take their creatures from the copy.
-    fn use_copy(&mut self, copy: &PackageCopy, campaigns: &Campaigns) -> Result<(), String> {
-        self.may_undo()?;
-        let campaign = campaigns
-            .active_campaign()
-            .ok_or("Open a campaign first.")?;
-        if campaigns.registered_module(copy.module.id) != Some(&copy.module) {
-            return Err(REGISTRATION_CHANGED.into());
-        }
-        let edits = copy.use_in_rosters(&campaign)?;
-        self.wrote(campaign.path.clone());
-        self.did(
-            package_object(copy.module.id),
-            "Encounters now use the copy.".into(),
-            "Undo source change".into(),
-            move |library, campaigns| {
-                campaigns.original_campaign(campaign.id, &campaign.path)?;
-                edits.undo()?;
-                library.wrote(campaign.path.clone());
                 Ok(())
             },
         );

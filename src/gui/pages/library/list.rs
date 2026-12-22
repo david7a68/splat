@@ -1,7 +1,6 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
-use super::forms;
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, L, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{Form, Reveal, Rows, Scope, Section, scope_name};
 use crate::lookup::{ContentIndex, EntryFile};
@@ -74,7 +73,7 @@ fn browse_controls(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
     let sections: Vec<_> = Section::GROUPS
         .iter()
         .flat_map(|(_, sections)| sections.iter().copied())
-        .filter(|section| library.count(*section, None) > 0)
+        .filter(|section| library.count(*section) > 0)
         .map(|section| (section, section.label().to_owned()))
         .collect();
     let chosen = (!library.about_open()).then_some(library.view.section);
@@ -91,7 +90,7 @@ fn browse_controls(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
                     kit::Dropdown::keyed("library-section", "Section", sections, chosen)
                         .placeholder("Section")
                         .on_select(kit::on_edit(cx, |root, section: &Section| {
-                            root.app.library.choose_section(*section, None);
+                            root.app.library.choose_section(*section);
                         })),
                 ),
             )
@@ -120,12 +119,7 @@ fn sections_list(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let kinds = || {
-        Section::GROUPS
-            .iter()
-            .flat_map(|(_, kinds)| kinds.iter().copied())
-    };
-    type Stop = Option<(Section, Option<Section>)>;
+    type Stop = Option<Section>;
     let library = &root.app.library;
     let about_open = library.about_open();
     let mut rows: Vec<(Option<(SharedString, Stop)>, bool, AnyRow)> = Vec::new();
@@ -147,42 +141,25 @@ fn sections_list(
         rows.push((Some(("about".into(), None)), about_open, row));
     }
     for (group_at, (title, sections)) in Section::GROUPS.iter().enumerate().filter(|_| groups) {
-        let mut listed = Vec::new();
-        for &section in *sections {
-            let kinds = match section {
-                Section::Unreadable => kinds().map(Some).collect(),
-                _ => vec![None],
-            };
-            for kind in kinds {
-                let count = library.count(section, kind);
-                if count > 0 {
-                    listed.push((section, kind, count));
-                }
-            }
-        }
+        let listed = sections
+            .iter()
+            .map(|&section| (section, library.count(section)));
+        let listed: Vec<_> = listed.filter(|(_, count)| *count > 0).collect();
         if listed.is_empty() {
             continue;
         }
         if !title.is_empty() {
-            let count = listed.iter().map(|(.., count)| count).sum();
+            let count = listed.iter().map(|(_, count)| count).sum();
             let heading = kit::group_heading(title, count, false).into_any_element();
             rows.push((None, false, AnyRow::Heading(heading)));
         }
         let alone = listed.len() == 1 && !title.is_empty();
-        for (row_at, (section, kind, count)) in listed.into_iter().enumerate() {
-            let view = &library.view;
-            let selected = !about_open && view.section == section && view.unreadable_kind == kind;
-            let label = match kind {
-                Some(Section::Unreadable) => "Entries",
-                kind => kind.unwrap_or(section).label(),
-            };
+        for (row_at, (section, count)) in listed.into_iter().enumerate() {
+            let selected = !about_open && library.view.section == section;
             let id = ElementId::Name(format!("library-section-{group_at}-{row_at}").into());
             let count = (!alone).then_some(count);
-            let row = section_row(id, label.into(), count, selected, None);
-            let stop = (
-                format!("{section:?}/{kind:?}").into(),
-                Some((section, kind)),
-            );
+            let row = section_row(id, section.label().into(), count, selected, None);
+            let stop = (format!("{section:?}").into(), Some(section));
             rows.push((Some(stop), selected, AnyRow::Row(row)));
         }
     }
@@ -203,9 +180,7 @@ fn sections_list(
         move |root: &mut SplatRoot, row, _, cx| {
             match stops.get(row) {
                 Some(Some(None)) => root.app.library.open_about(),
-                Some(Some(Some((section, kind)))) => {
-                    root.app.library.choose_section(*section, *kind);
-                }
+                Some(Some(Some(section))) => root.app.library.choose_section(*section),
                 _ => return,
             }
             cx.notify();
@@ -289,15 +264,16 @@ fn search_field(
 
 fn empty_list(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let library = &root.app.library;
-    let quiet = |id: String, words: String| {
-        kit::Button::quiet(SharedString::from(id), words).density(Density::Read)
-    };
-    if let (Scope::Package(id), false) = (library.view.scope, library.view.searching())
-        && library.total() == 0
-    {
-        let package = root.app.campaigns.registered_module(id);
-        let name = package.map_or("this package", |package| &package.name);
-        let title = format!("No entries in {name} yet");
+    let scope = library.view.scope;
+    if library.total() == 0 && !library.view.searching() && scope != Scope::Uses {
+        let title = match scope {
+            Scope::Package(id) => {
+                let package = root.app.campaigns.registered_module(id);
+                let name = package.map_or("this package", |package| &package.name);
+                format!("No entries in {name} yet")
+            }
+            _ => "No entries of your own yet".to_owned(),
+        };
         if library.form == Form::Entry {
             return kit::empty::beside_form(icons::LIBRARY, title).into_any_element();
         }
@@ -305,42 +281,24 @@ fn empty_list(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .opens_form()
             .icon(icons::ADD)
             .on_click(kit::clicked(cx, |root| root.app.library.open_new_entry()));
-        return kit::empty_state(icons::LIBRARY, title, "Create the first entry.", Some(new))
-            .into_any_element();
+        let help = "Create the first entry, or copy one from another source.";
+        return kit::empty_state(icons::LIBRARY, title, help, Some(new)).into_any_element();
     }
-    let (words, wider, kinds) = library.empty_words(&root.app.campaigns);
-    let one = kinds.len() == 1;
-    let kinds = kinds.into_iter().map(|kind| {
-        let label = match one {
-            true => "Search all kinds".to_owned(),
-            false => format!("Keep only {} filters", kind.kind()),
-        };
-        quiet(format!("library-only-{}", kind.kind()), label).on_click(kit::clicked(
-            cx,
-            move |root| {
-                root.app.library.keep_kind(kind);
-            },
-        ))
+    let (words, wider) = library.empty_words(&root.app.campaigns);
+    let all = wider.then(|| {
+        let all = kit::Button::quiet("library-search-everything", "Search all sources");
+        let all = all
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.library.view.scope = Scope::All;
+            }));
+        kit::button::line([all])
     });
-    let mut buttons: Vec<_> = kinds.collect();
-    if wider {
-        let all = quiet(
-            "library-search-everything".into(),
-            "Search all sources".into(),
-        );
-        buttons.push(all.on_click(kit::clicked(cx, |root| {
-            root.app.library.view.scope = Scope::All;
-        })));
-    }
     kit::v_flex()
         .items_start()
         .pl(S)
         .child(kit::text(Type::Body, colors().muted, words))
-        .children(
-            buttons
-                .into_iter()
-                .map(|button| kit::button::line([button])),
-        )
+        .children(all)
         .into_any_element()
 }
 
@@ -567,40 +525,4 @@ fn entry_links(root: &SplatRoot, id: &str, file: EntryFile) -> Vec<kit::RowComma
             },
         ),
     ]
-}
-
-/// The campaign has no entries of its own: a way to the others, or the first one.
-pub(super) fn empty_scope(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let body = forms::active(root, window, cx).unwrap_or_else(|| {
-        let usable = kit::link("library-can-use", "entry you can use")
-            .on_click(kit::clicked(cx, |root| {
-                root.app.library.view.scope = Scope::Uses
-            }));
-        let new = kit::Button::primary("library-empty-scope-new", "New entry")
-            .opens_form()
-            .icon(icons::ADD)
-            .on_click(kit::clicked(cx, |root| root.app.library.open_new_entry()));
-        kit::empty::with_link(
-            icons::LIBRARY,
-            "No entries of your own yet",
-            ("Copy an", usable, ", or make a new one here."),
-            Some(new),
-        )
-        .into_any_element()
-    });
-    let scope = kit::UndoScope::new("library-reader");
-    let pane = kit::Pane::form("library-empty-scope", &scope)
-        .padded()
-        .child(body)
-        .messages(super::results(root, cx));
-    kit::v_flex()
-        .size_full()
-        .gap(L)
-        .child(div().w(px(166.0)).child(scope_menu(root, cx)))
-        .child(div().flex_1().min_h_0().child(pane))
-        .into_any_element()
 }

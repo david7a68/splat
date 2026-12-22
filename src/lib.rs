@@ -1651,12 +1651,7 @@ impl Splat {
             self.timeline.open(None);
         }
         if let Some(source) = self.library.copy.take() {
-            self.copy_dialog = Some(self.copy_drafts.open(
-                source,
-                self.library.copy_to_package.take(),
-                &self.campaigns,
-                ctx,
-            ));
+            self.copy_dialog = Some(self.copy_drafts.open(source, &self.campaigns, ctx));
         }
         match self.lookup.open_written.take() {
             Some((lookup::WrittenIn::Session(id), excerpt)) => {

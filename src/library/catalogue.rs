@@ -50,23 +50,6 @@ pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
 pub const PACKAGE_CHOICE_UNDO: UndoStep = UndoStep::words("Undo package choice");
 pub static NOTE_CHANGED: Sentence = crate::sentence!(splat_campaign::file_batch::ENTRY_CHANGED);
 
-/// How Lookup names the source of a built-in entry.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum BuiltinName {
-    Alone,
-    Shared,
-}
-
-impl BuiltinName {
-    pub(crate) fn of(shared: bool) -> Self {
-        if shared { Self::Shared } else { Self::Alone }
-    }
-
-    pub(crate) fn source(self) -> Option<&'static str> {
-        matches!(self, Self::Shared).then_some(BUILTIN_SHORT)
-    }
-}
-
 pub fn manifest_replace_help(path: &str) -> Sentence {
     crate::sentence!(
         "This keeps the package name and its links. It replaces the other contents of {}, including its description. The entries stay unchanged.",
@@ -164,29 +147,19 @@ pub fn name_list(names: &[String]) -> String {
 
 /// An encounter lists this creature, or the slot of this NPC.
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
-    use serde_yaml_ng::Value;
-    let npc = (entry.kind == "world" && crate::world::fights(entry))
-        .then(|| {
-            entry
-                .fields
-                .get("splat_world")?
-                .get("creature")?
-                .get("id")?
-                .as_str()
-        })
+    let fights = entry.kind == "world" && crate::world::fights(entry);
+    let world = entry.fields.get("splat_world").filter(|_| fights);
+    let npc = world.and_then(|world| world["creature"]["id"].as_str());
+    let setup = encounter.fields.get("splat_encounter");
+    let mut slots = setup
+        .and_then(|setup| setup["roster"].as_sequence())
+        .into_iter()
         .flatten();
-    let slots = encounter
-        .fields
-        .get("splat_encounter")
-        .and_then(|setup| setup.get("roster"))
-        .and_then(Value::as_sequence);
     needs(encounter).is_some_and(|needs| needs.contains(&content::Reference::Id(entry.id)))
         || npc.is_some()
-            && slots.into_iter().flatten().any(|slot| {
-                let id = slot.get("creature").and_then(|creature| creature.get("id"));
-                let name = slot.get("overrides").and_then(|own| own.get("name"));
-                id.and_then(Value::as_str) == npc
-                    && name.and_then(Value::as_str) == Some(&entry.name)
+            && slots.any(|slot| {
+                slot["creature"]["id"].as_str() == npc
+                    && slot["overrides"]["name"].as_str() == Some(&entry.name)
             })
 }
 
@@ -210,21 +183,16 @@ pub fn spell_kind(spell: &serde_yaml_ng::Value) -> Option<(String, String)> {
 
 /// The kind line of a reader. A spell names its school, and a built-in entry its book.
 pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -> String {
-    let source = format!(" · {BUILTIN_SHORT}");
-    let mut parts: Vec<&str> = listed.split(" · ").collect();
-    if let Some((list, reader)) = &spell {
-        for part in parts.iter_mut().filter(|part| **part == list) {
-            *part = reader;
-        }
+    let parts = listed.split(" · ").map(|part| match &spell {
+        Some((list, reader)) if part == list => reader,
+        _ => part,
+    });
+    let line = parts.collect::<Vec<_>>().join(" · ");
+    if !builtin {
+        return line;
     }
-    let line = parts.join(" · ");
-    match builtin {
-        true => format!(
-            "{} · {BUILTIN_NAME}",
-            line.strip_suffix(&source).unwrap_or(&line)
-        ),
-        false => line,
-    }
+    let kind = line.strip_suffix(&format!(" · {BUILTIN_SHORT}"));
+    format!("{} · {BUILTIN_NAME}", kind.unwrap_or(&line))
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -300,25 +268,6 @@ impl Note {
                         || self.text.lines().any(|line| line == "splat_kind: package")
                 }
             }
-    }
-
-    /// The kind that a note says it is, when it cannot be read.
-    pub fn unreadable_kind(&self) -> Section {
-        if self.is_manifest() {
-            return Section::PackageDetails;
-        }
-        let known = |kind: &str| {
-            let section = Section::for_kind(kind.trim().trim_matches(['\'', '"']));
-            (![Section::Other, Section::Unreadable].contains(&section)).then_some(section)
-        };
-        let declared = |line: &str| known(line.strip_prefix("splat_kind: ")?);
-        let field = |line: &str| known(line.strip_prefix("splat_")?.split_once(':')?.0);
-        let mut lines = self.text.lines();
-        lines
-            .clone()
-            .find_map(declared)
-            .or_else(|| lines.find_map(field))
-            .unwrap_or(Section::Unreadable)
     }
 
     pub fn name(&self) -> &str {
@@ -461,8 +410,8 @@ pub struct EntryUsers {
 pub struct Repair {
     pub label: String,
     pub help: Option<String>,
-    /// Each copy with the text that the DM saw.
-    pub copies: Vec<(DuplicateCopy, String)>,
+    /// The copy with the text that the DM saw.
+    pub copy: (DuplicateCopy, String),
 }
 
 /// The notes of all sources. A note keeps its position until the next load.
@@ -480,8 +429,6 @@ pub struct Loaded {
     by: HashMap<(What, String), Vec<usize>>,
     /// The notes that share an id or key with another.
     doubled: BTreeSet<usize>,
-    /// The part of the book that tells apart two entries with one name and one parent.
-    context: HashMap<usize, String>,
     problems: BTreeMap<usize, Vec<problems::Problem>>,
     broken: Mutex<problems::Broken>,
     index: OnceLock<index::LibraryIndex>,
@@ -490,7 +437,6 @@ pub struct Loaded {
 impl Loaded {
     pub fn new(notes: Vec<Note>) -> Self {
         let mut loaded = Self {
-            context: contexts(&notes),
             notes,
             ..Self::default()
         };
@@ -739,21 +685,6 @@ impl Loaded {
                 )
             }
         };
-        let heading = note
-            .entry
-            .as_ref()
-            .map(|entry| entry.fields.conversion_heading());
-        if let Some(context) = self.context.get(&at)
-            && let Some(parent) = heading.and_then(|heading| heading.parent)
-        {
-            match parent.eq_ignore_ascii_case(note.name()) {
-                true => line.push_str(&format!(" · {context}")),
-                false => {
-                    let parent = format!(" · {parent}");
-                    line = line.replace(&parent, &format!("{parent} › {context}"));
-                }
-            }
-        }
         let folder = match &note.owner {
             Owner::Campaign(_) if peers.any(|peer| peer.owner.key() == note.owner.key()) => {
                 let folder = note.path.rsplit_once('/').map(|(folder, _)| folder);
@@ -883,83 +814,39 @@ impl Loaded {
                 _ => format!("{shown} in {}/", self.notes[at].owner.folder()),
             }
         };
-        let consequence = |copied: &[usize], remaining: &str, keeps: bool| {
+        let consequence = |copied: usize, remaining: &str, keeps: bool| {
             let users = self.encounters_of(copied);
             let kept_by = crate::world::KeptBy::Encounters(&users);
             (!users.is_empty())
                 .then(|| crate::world::duplicate_consequence(kept_by, remaining, keeps).to_string())
         };
-        let mut repairs: Vec<_> = (files.iter().enumerate())
+        (files.iter().enumerate())
             .filter_map(|(position, file)| {
                 let remaining = files[usize::from(position == 0)];
                 Some(Repair {
                     label: format!("Make {} a separate entry", name(*file)),
-                    help: consequence(&[*file], &name(remaining), position == 0),
-                    copies: vec![copy(file)?],
+                    help: consequence(*file, &name(remaining), position == 0),
+                    copy: copy(file)?,
                 })
             })
-            .collect();
-        // Two copies of one folder: each folder can get new ids at once.
-        let [a, b] = [files[0], files[1]].map(|at| self.notes[at].owner.key());
-        let owner = |at: &usize| self.notes[*at].owner.key();
-        let paired = |at: &usize| match self.duplicates(*at)[..] {
-            [twin] => [[a, b], [b, a]].contains(&[owner(at), owner(&twin)]),
-            _ => false,
-        };
-        let doubled = |at: &&usize| !self.notes[**at].is_manifest();
-        let doubled: Vec<usize> = self.doubled.iter().filter(doubled).copied().collect();
-        if files.len() == 2 && a != b && doubled.iter().all(paired) {
-            for (position, &file) in files.iter().enumerate() {
-                let inside: Vec<_> = doubled
-                    .iter()
-                    .copied()
-                    .filter(|at| owner(at) == owner(&file))
-                    .collect();
-                let folder = |at: usize| self.notes[at].owner.folder();
-                if inside.len() < 2 {
-                    continue;
-                }
-                let Some(copies) = inside.iter().map(copy).collect() else {
-                    continue;
-                };
-                let remaining = format!("the files in {}/", folder(files[1 - position]));
-                repairs.push(Repair {
-                    label: format!(
-                        "Make all {} files in {}/ separate entries",
-                        inside.len(),
-                        folder(file)
-                    ),
-                    help: consequence(&inside, &remaining, position == 0),
-                    copies,
-                });
-            }
-        }
-        repairs
+            .collect()
     }
 
-    /// The encounters, outside `copied`, that use one of these entries.
-    fn encounters_of(&self, copied: &[usize]) -> Vec<String> {
-        let mut names = BTreeSet::new();
-        for entry in copied
-            .iter()
-            .filter_map(|&at| self.notes[at].entry.as_ref())
-        {
-            let world = entry.fields.get("splat_world");
-            let npc = world.and_then(|world| world.get("creature")?.get("id")?.as_str());
-            let ids = [Some(entry.id.to_string()), npc.map(str::to_owned)];
-            for user in ids.iter().flatten().flat_map(|id| self.at(What::Needs, id)) {
-                if let Some(user) = self.notes[*user]
-                    .entry
-                    .as_ref()
-                    .filter(|_| !copied.contains(user))
-                    && user.kind == "encounter"
-                    && encounter_uses_entry(user, entry)
-                {
-                    names.insert(user.name.clone());
-                }
-            }
-        }
-        names.into_iter().collect()
+    /// The other encounters that use this entry.
+    fn encounters_of(&self, copied: usize) -> Vec<String> {
+        let Some(entry) = &self.notes[copied].entry else {
+            return Vec::new();
+        };
+        let world = entry.fields.get("splat_world");
+        let npc = world.and_then(|world| world["creature"]["id"].as_str());
+        let ids = [Some(entry.id.to_string()), npc.map(str::to_owned)];
+        let users = ids.iter().flatten().flat_map(|id| self.at(What::Needs, id));
+        let users = users.filter(|&&user| user != copied);
+        let users = users.filter_map(|&user| self.notes[user].entry.as_ref());
+        let users = users
+            .filter(|user| user.kind == "encounter" && encounter_uses_entry(user, entry))
+            .map(|user| user.name.clone());
+        users.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     fn resolve(&self, reference: &content::Reference) -> Option<usize> {
@@ -968,45 +855,6 @@ impl Loaded {
             _ => None,
         }
     }
-}
-
-/// The section before or in each entry that shares its name and its parent with another.
-fn contexts(notes: &[Note]) -> HashMap<usize, String> {
-    use std::ops::Bound::{Excluded, Unbounded};
-    let mut headings = Vec::new();
-    let mut counts = HashMap::new();
-    for (at, note) in notes.iter().enumerate() {
-        let Some(entry) = &note.entry else { continue };
-        let heading = entry.fields.conversion_heading();
-        let Some(parent) = heading.parent else {
-            continue;
-        };
-        *counts.entry((parent, note.name())).or_insert(0_usize) += 1;
-        if let Some(start) = heading.first_line {
-            headings.push((at, note.owner.key(), parent, note.name(), start));
-        }
-    }
-    let mut sections = HashMap::<_, BTreeMap<_, _>>::new();
-    for &(_, owner, parent, name, start) in &headings {
-        if counts[&(parent, name)] == 1 {
-            sections
-                .entry((owner, parent))
-                .or_default()
-                .entry(start)
-                .or_insert(name);
-        }
-    }
-    let context = |(at, owner, parent, name, start): (usize, OwnerKey, &str, &str, _)| {
-        let lines = sections
-            .get(&(owner, parent))
-            .filter(|_| counts[&(parent, name)] > 1)?;
-        let (_, context) = match parent.eq_ignore_ascii_case(name) {
-            true => lines.range((Excluded(start), Unbounded)).next()?,
-            false => lines.range(..start).next_back()?,
-        };
-        Some((at, (*context).to_owned()))
-    };
-    headings.into_iter().filter_map(context).collect()
 }
 
 impl view::Links for Loaded {

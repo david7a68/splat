@@ -1,7 +1,7 @@
 //! The title line of the Library: its acts, and the menu of the files to fix.
 use crate::gui::theme::{Density, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{DiskChange, Issues, Scope};
+use crate::library::{DiskChange, Issues};
 use crate::lookup::ContentIndex;
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window};
 use std::sync::Arc;
@@ -111,17 +111,14 @@ pub(super) fn render(
     let no_campaign = campaigns.active_id().is_none();
     let blocked = library.new_entry_blocked(campaigns);
     let mut actions = Vec::new();
-    // An empty campaign shows its own New entry.
-    if library.view.scope != Scope::Campaign || total > 0 {
-        actions.push(
-            kit::Button::secondary("library-new", "New entry")
-                .opens_form()
-                .icon(icons::ADD)
-                .blocked(blocked)
-                .on_click(kit::clicked(cx, super::new_item))
-                .into(),
-        );
-    }
+    actions.push(
+        kit::Button::secondary("library-new", "New entry")
+            .opens_form()
+            .icon(icons::ADD)
+            .blocked(blocked)
+            .on_click(kit::clicked(cx, super::new_item))
+            .into(),
+    );
     actions.push(
         kit::Button::quiet("library-packages", "Manage packages…")
             .blocked(locked)

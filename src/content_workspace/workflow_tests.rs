@@ -62,37 +62,6 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
             assert!(catalogue.resolve(&reference).is_ok());
         }
     }
-    let (rosters, _) = content::read_directory(&campaign.path).unwrap();
-    let rosters: Vec<_> = rosters
-        .into_iter()
-        .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"))
-        .collect();
-    let originals: Vec<_> = rosters
-        .iter()
-        .map(|entry| fs::read_to_string(campaign.path.join(&entry.path)).unwrap())
-        .collect();
-    let edits = copy.use_in_rosters(&campaign).unwrap();
-    assert!(!edits.files.is_empty());
-    for (entry, before) in rosters.iter().zip(&originals) {
-        let mut expected = before.clone();
-        for old in &entries {
-            let replacement = copies.iter().find(|new| new.path == old.path).unwrap();
-            expected = redirect_reference(&expected, old, replacement.id).unwrap();
-        }
-        let after = fs::read_to_string(campaign.path.join(&entry.path)).unwrap();
-        assert_eq!(
-            after, expected,
-            "Only references change; counts, names, changes and prose stay: {}",
-            entry.path
-        );
-    }
-    edits.undo().unwrap();
-    for (entry, before) in rosters.iter().zip(&originals) {
-        assert_eq!(
-            fs::read_to_string(campaign.path.join(&entry.path)).unwrap(),
-            *before
-        );
-    }
     copy.undo().unwrap();
     for (path, text) in &before {
         assert_eq!(fs::read(copied.join(path)).unwrap(), text.as_bytes());

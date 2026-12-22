@@ -161,9 +161,6 @@ impl Campaigns {
 }
 
 pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
-    if let Some(problem) = package_path_problem(path, name, namespace) {
-        return Err(problem.into());
-    }
     fs::create_dir(path).map_err(file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(

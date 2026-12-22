@@ -1,7 +1,6 @@
 //! The open entry: its tools, its file, the reader or the editor, and what needs the DM's choice.
 use super::{AddedTo, forms, newest_step, results};
-use crate::content_workspace::{UNREAD_FILE, manifest_fault_tone};
-use crate::design::outcome::file_url;
+use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
     reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, title_with_art},
@@ -303,7 +302,6 @@ fn toolbar(
 ) -> impl IntoElement {
     let library = &root.app.library;
     let unread = library.open_note().is_some_and(|note| note.fault.is_some());
-    let locked = unread.then_some(UNREAD_FILE);
     let entry = library.open_note().and_then(|note| note.entry.as_ref());
     let id = entry.map(|entry| entry.id);
     let mut tools = Vec::new();
@@ -357,7 +355,7 @@ fn toolbar(
     }
     let (mode, labels) = modes(&root.app.library, cx);
     let source = root.app.library.source;
-    let reserved = mode.width(window);
+    let reserved = if unread { px(0.) } else { mode.width(window) };
     let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
     let mut room = *width.read(cx) - reserved;
     let mut line = kit::h_flex()
@@ -376,23 +374,16 @@ fn toolbar(
         room -= MORE;
     }
     let mut items = Vec::new();
-    if room < px(0.) {
+    if unread {
+        // A file that Splat cannot read has no words to show or edit.
+    } else if room < px(0.) {
         mode.in_menu(window, cx);
         for (at, label) in labels.into_iter().enumerate() {
             let press = kit::clicked(cx, move |root| root.app.library.set_source(at == 1));
             let item = kit::MenuItem::new(label).checked(source == (at == 1));
-            items.push(item.blocked(locked.map(str::to_owned)).on_click(press));
+            items.push(item.on_click(press));
         }
     } else {
-        let mode = match locked {
-            Some(why) => div()
-                .id("library-mode-lock")
-                .opacity(0.6)
-                .with_tooltip(why)
-                .child(mode)
-                .into_any_element(),
-            None => mode.into_any_element(),
-        };
         line = line.child(div().w(reserved).child(mode));
     }
     for tool in tools {
@@ -422,7 +413,7 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let obsidian =
         library.obsidian() && !gone && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
     let mut needed = kit::text::width(window, Type::Small, &words) + Density::Read.control() + L;
-    needed += link(if gone { "Show folder" } else { "Show file" });
+    needed += link("Show file");
     if obsidian {
         needed += link("Edit in Obsidian");
     }
@@ -443,16 +434,7 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let relative = moved.unwrap_or(&note.path).clone();
     let path = folder.join(&relative);
     if gone {
-        let folder = path.ancestors().skip(1).find(|folder| folder.is_dir());
-        let url = folder.and_then(file_url);
-        let deleted = note.manifest_gone && library.disk.is_none();
-        let row = row
-            .when(!deleted, |row| row.child(kit::secondary_text(relative)))
-            .children(url.map(|url| {
-                kit::link("library-show-folder", "Show folder")
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            }));
-        return Some(row.into_any_element());
+        return Some(row.child(kit::secondary_text(relative)).into_any_element());
     }
     let from = moved.map(|_| {
         let parent = Path::new(&note.path).parent().unwrap_or(Path::new(""));
@@ -503,14 +485,7 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         };
         let again = quiet_choice("library-repair", "Try again", None, again, cx);
         let message = kit::Message::new(kit::Tone::Error, words).action(again);
-        let details = technical_details(fault.system.clone());
-        return Some(
-            kit::v_flex()
-                .gap(XS)
-                .child(message)
-                .child(details)
-                .into_any_element(),
-        );
+        return Some(message.into_any_element());
     }
     let words = library.problem()?;
     let Some(repair) = library.manifest_repair() else {
@@ -542,20 +517,10 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     )
 }
 
-fn technical_details(words: String) -> impl IntoElement {
-    kit::v_flex()
-        .gap(XS)
-        .child(kit::secondary_text("Technical details"))
-        .child(kit::text(Type::Small, theme::colors().faint, words))
-}
-
 /// What is wrong with the draft or the entry, each with its correction.
 fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let library = &mut root.app.library;
     let mut lines = Vec::new();
-    if library.source && library.disk.is_none() && !library.dirty() {
-        lines.extend(problem(library, cx));
-    }
     if let Some(why) = library.failure() {
         let message = kit::Message::new(kit::Tone::Error, why.to_owned());
         lines.push(message.into_any_element());
@@ -605,7 +570,7 @@ fn duplicates(
         let all = Arc::clone(&repairs);
         let press = move |root: &mut SplatRoot| {
             let app = &mut root.app;
-            app.library.separate(&all[at].copies, &app.campaigns);
+            app.library.separate(&all[at].copy, &app.campaigns);
         };
         let id = format!("library-separate-{at}");
         let button = quiet_choice(id, repair.label.clone(), locked, press, cx);
@@ -668,6 +633,8 @@ fn head(
             .when(!library.source, |row| row.max_w(SOURCE_MEASURE))
             .child(bar)
     });
+    let shown = library.source && library.disk.is_none() && !library.dirty();
+    let problem = shown.then(|| problem(library, cx)).flatten();
     let read_only = library.source && !library.editable();
     let actions = library.editable()
         && library.disk.is_none()
@@ -683,6 +650,7 @@ fn head(
         .children(file_line(root, width, window))
         .children(whole.then(|| kit::help(WHOLE_PACKAGE)))
         .children(save)
+        .children(problem)
         .children(read_only.then(|| kit::secondary_text(READ_ONLY)))
         .children(actions.map(kit::help))
 }
@@ -920,7 +888,6 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
     let body = kit::v_flex().w_full().gap(S).child(message);
     let c = theme::colors();
     match (disk, disk.text()) {
-        (DiskChange::Unreadable(fault), _) => body.child(technical_details(fault.system.clone())),
         (_, Some(text)) => {
             let id = named(format!("library-comparison-{file:?}"));
             let comparison = kit::DraftComparison::new(id, draft, text.clone()).source();

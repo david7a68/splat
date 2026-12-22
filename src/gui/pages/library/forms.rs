@@ -265,10 +265,6 @@ fn add_folder(
             let waits = locked.map(|_| "Browse waits for the reason below.");
             button.blocked(waits).on_click(kit::clicked(cx, browse))
         });
-    let clear = (!package.path.is_empty() && !package.naming).then(|| {
-        let clear = |root: &mut SplatRoot| root.app.library.set_package_path("");
-        quiet("library-clear-path", "Clear folder", clear, cx)
-    });
     let blocked = library.add_blocked();
     let commit = kit::Button::secondary("library-add-folder", "Add folder")
         .blocked(blocked)
@@ -277,7 +273,7 @@ fn add_folder(
         .child(kit::group_heading("Add a package folder", 0, false))
         .child(kit::secondary_text("Package folder"))
         .child(folder.pt(XS))
-        .child(actions(clear, commit, blocked.map(str::to_owned)));
+        .child(actions(None, commit, blocked.map(str::to_owned)));
     let Some(copy) = &package.copy else {
         return form;
     };
@@ -329,9 +325,7 @@ fn add_folder(
             }));
         form = form.child(warning.action(repair));
     }
-    let id = kit::text(Type::Small, colors().faint, copy.id.to_string());
-    form.child(kit::gap(S))
-        .child(kit::QuietSection::new("library-copy-technical", "Technical details").child(id))
+    form
 }
 
 fn new_package(

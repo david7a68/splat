@@ -2,7 +2,7 @@
 use crate::content_workspace::CopyPlan;
 use crate::copy_dialog::{Copied, CopyDialog, Destination, destinations};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, XS, colors};
+use crate::gui::theme::{Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
@@ -66,17 +66,6 @@ fn done(
             )))
             .child(kit::secondary_text(path));
     }
-    if let Some(why) = &copied.choice_error {
-        let again = kit::Button::secondary("copy-retry-choice", "Try again")
-            .name("Try again to choose for this campaign")
-            .on_click(kit::clicked(cx, |root| {
-                act(root, |dialog, root| {
-                    dialog.retry_choice(&root.app.campaigns)
-                });
-            }));
-        let words = format!("Could not choose this copy for the campaign. {why}");
-        frame = frame.child(error(words).action(again));
-    }
     let another = kit::clicked(cx, |root| {
         act(root, |dialog, root| {
             dialog.copy_another(&root.app.campaigns, &root.ctx);
@@ -139,7 +128,7 @@ fn review(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Dialog {
     let places = destinations(&root.app.campaigns);
-    let waits = dialog.prepare(&places, &root.ctx);
+    let waits = dialog.prepare(&places);
     let to = dialog.selected(&places);
     let choices = places.iter().map(|place| (place.key(), place.words()));
     let choose = kit::Dropdown::keyed(
@@ -248,12 +237,7 @@ fn review(
                 });
             });
             let again = kit::Button::secondary("copy-retry", "Try again").on_click(again);
-            let mut failure = kit::Message::new(kit::Tone::Error, error.to_owned());
-            let folder = dialog.failed_folder();
-            if let Some(url) = folder.and_then(crate::design::outcome::file_url) {
-                let show = kit::link("copy-folder-link", "Show folder");
-                failure = failure.action(show.on_click(move |_, _, cx| cx.open_url(&url)));
-            }
+            let failure = kit::Message::new(kit::Tone::Error, error.to_owned());
             frame.child(failure.action(again))
         }
     };
@@ -311,19 +295,5 @@ fn files(
                 .child(mono(text));
         }
     }
-    frame = frame.child(section);
-    let body = crate::sessions::split_note(&plan.text).map_or("", |(_, body)| body.trim());
-    if open || needed.is_empty() || body.is_empty() {
-        return frame;
-    }
-    let words = div()
-        .id("copy-review")
-        .p(S)
-        .bg(c.well)
-        .border(HAIRLINE_WIDTH)
-        .border_color(c.field_border)
-        .child(mono(body));
-    frame
-        .child(kit::group_heading("Review Markdown", 0, false))
-        .child(words)
+    frame.child(section)
 }

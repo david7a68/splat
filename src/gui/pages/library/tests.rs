@@ -2534,8 +2534,7 @@ fn creature_filter() {
     assert!(campaign.has_target("Remove filter CR 17 or more"));
     assert!(list_heading(&mut campaign).1 > 0);
     campaign.update_app(|app| {
-        app.library
-            .choose_section(crate::library::Section::All, None);
+        app.library.choose_section(crate::library::Section::All);
         let mut filter = app.library.view.filter();
         filter.toggle(
             splat_content::content::creature_filter::Facet::SpellLevel,
