@@ -677,13 +677,16 @@ struct RowsKey {
     index: Option<u64>,
 }
 
+/// How a played fight ended, or why its run cannot be read.
+pub type FightEnd = Rc<Result<FightSummary, String>>;
+
 /// The plan's reads: the notes that are not open, and the rows of each note.
 #[derive(Default)]
 pub(super) struct Reads {
     notes: HashMap<Uuid, Watched>,
     count: u64,
     rows: HashMap<Uuid, (RowsKey, Rc<Rows>)>,
-    fight: Option<(Uuid, Revision, Rc<Result<FightSummary, String>>)>,
+    fight: Option<(Uuid, Revision, FightEnd)>,
 }
 
 impl Reads {
@@ -978,7 +981,7 @@ impl Sessions {
     }
 
     /// The end of a played fight, read again when the list of saved runs changes.
-    pub fn played_fight(&mut self, run: Uuid, plan: &Plan<'_>) -> Rc<Result<FightSummary, String>> {
+    pub fn played_fight(&mut self, run: Uuid, plan: &Plan<'_>) -> FightEnd {
         let listing = plan.saved_runs_revision;
         if let Some((kept, seen, summary)) = &self.reads.fight
             && (*kept, *seen) == (run, listing)
