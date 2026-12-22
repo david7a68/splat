@@ -7,8 +7,6 @@ use splat_content_ui::note_template::Date;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Form {
     pub editing: Option<Note>,
-    #[serde(skip)]
-    pub date_only: bool,
     pub number: String,
     pub title: String,
     pub date: String,
@@ -29,14 +27,7 @@ pub enum FormField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
     Form(Option<Uuid>),
-    NewTemplate,
     Note,
-    Template,
-    Scene,
-}
-
-pub enum CampaignForm {
-    Session(Option<Uuid>),
     Template,
     Scene,
 }
@@ -49,7 +40,6 @@ impl Form {
         );
         let mut form = Self {
             editing,
-            date_only: false,
             number: number.to_string(),
             title,
             date,
@@ -131,15 +121,6 @@ impl Sessions {
             && !self.folder_missing()
     }
 
-    pub fn gv_date_only(&self) -> bool {
-        self.form.as_ref().is_some_and(|form| form.date_only)
-    }
-
-    pub fn gv_parked_date(&self) -> bool {
-        let other = |form: &&Form| form.owner() == self.selected && form.date != form.opened[2];
-        self.selected.is_some() && self.other_forms.iter().any(|form| other(&form))
-    }
-
     pub fn form_ready(&self) -> Result<Option<String>, &'static str> {
         let Some(form) = &self.form else {
             return Ok(None);
@@ -207,10 +188,7 @@ impl Sessions {
                 if owner.is_some_and(|id| sessions.place_of(id).is_none()) {
                     return Err("This session is gone from the folder.".to_owned());
                 }
-                sessions.form = Some(Form {
-                    date_only: false,
-                    ..form.clone()
-                });
+                sessions.form = Some(form.clone());
                 sessions.focus_form = Some(FormField::Title);
                 Ok(())
             });
@@ -240,16 +218,10 @@ impl Sessions {
         {
             self.form = Some(Form::of(Some(note.clone()), note.number, String::new()));
         }
-        if let Some(form) = &mut self.form {
-            form.date_only = false;
-        }
     }
 
     pub fn gv_edit_date(&mut self) {
         self.gv_edit_details();
-        if let Some(form) = &mut self.form {
-            form.date_only = form.number == form.opened[0] && form.title == form.opened[1];
-        }
         self.focus_form = Some(FormField::Date);
     }
 
@@ -470,21 +442,11 @@ impl Sessions {
         self.form.as_ref().filter(|form| form.changed())
     }
 
-    fn unsent_template(&self) -> bool {
-        let name = self.new_template.as_ref().or(self.other_template.as_ref());
-        name.is_some_and(|name| !name.is_empty())
-    }
-
-    pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
+    pub fn campaign_forms(&self) -> impl Iterator<Item = CloseWork> {
+        let form = self.unsent_form();
+        let form = form.map(|form| CloseWork::Form(form.owner()));
         let scene = self.scene_drafts.line().is_some();
-        [
-            self.unsent_form()
-                .map(|form| CampaignForm::Session(form.owner())),
-            self.unsent_template().then_some(CampaignForm::Template),
-            scene.then_some(CampaignForm::Scene),
-        ]
-        .into_iter()
-        .flatten()
+        form.into_iter().chain(scene.then_some(CloseWork::Scene))
     }
 
     fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
@@ -565,7 +527,7 @@ impl Sessions {
                 let draft = self.template_draft.as_ref();
                 draft.is_some_and(|draft| draft.can_save())
             }
-            CloseWork::NewTemplate | CloseWork::Scene => false,
+            CloseWork::Scene => false,
         }
     }
 
@@ -585,14 +547,10 @@ impl Sessions {
 
     pub fn keep_editing(&mut self, item: CloseWork) {
         match item {
-            CloseWork::NewTemplate | CloseWork::Template => {
+            CloseWork::Template => {
                 self.view = View::Templates;
                 self.templates_list_only = false;
-                if item == CloseWork::NewTemplate {
-                    self.gv_new_template();
-                } else if !self.unsent_template() {
-                    self.new_template = None;
-                }
+                self.new_template = None;
             }
             CloseWork::Form(owner) => {
                 if self.form.as_ref().is_none_or(|form| form.owner() != owner) {
@@ -609,12 +567,7 @@ impl Sessions {
                     self.resume_form(owner);
                 }
                 self.view = View::Notes;
-                let date = self.gv_date_only() && self.gv_editing_details();
-                self.focus_form = Some(if date {
-                    FormField::Date
-                } else {
-                    FormField::Title
-                });
+                self.focus_form = Some(FormField::Title);
             }
             CloseWork::Scene | CloseWork::Note => {
                 self.view = View::Notes;

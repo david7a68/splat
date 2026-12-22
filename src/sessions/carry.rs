@@ -338,16 +338,10 @@ impl Sessions {
         offer.clone().map(Ok)
     }
 
-    pub(super) fn carry_over(
-        &mut self,
-        session: Uuid,
-        previous: Uuid,
-        plan: &Plan<'_>,
-        book: &Book,
-    ) {
-        if !self.preparing(session, book) {
+    pub fn gv_carry_over(&mut self, previous: Uuid, plan: &Plan<'_>, book: &Book) {
+        let Some(session) = self.selected.filter(|id| self.preparing(*id, book)) else {
             return;
-        }
+        };
         let Some(previous) = self.place_of(previous).map(|at| &self.notes[at]) else {
             return;
         };

@@ -61,7 +61,7 @@ mod recordings;
 #[path = "threads.rs"]
 pub mod threads;
 pub use files::{DraftAct, FolderAct, SessionRemoval};
-pub use forms::{CampaignForm, CloseWork, Form, FormField};
+pub use forms::{CloseWork, Form, FormField};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::{ListModel, Titles};
 pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
@@ -79,15 +79,15 @@ use recap::{
     compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
 };
 pub use recordings::{
-    Alert, AlertKind, Live, Made, ProcessBlock, ReadMarker, Reading, RecordRequest,
-    RecordingStatus, clock, processing_llm, recording_destination,
+    Ended, Live, Made, Notice, ProcessBlock, Reading, RecordRequest, RecordingStatus, clock,
+    processing_llm, recording_destination,
 };
 
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum View {
+pub enum View {
     #[default]
     Notes,
     Templates,
@@ -163,12 +163,6 @@ pub enum Played {
     Session(Uuid),
 }
 
-struct Processed {
-    session: Uuid,
-    recording: PathBuf,
-    warned: bool,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLog {
     pub entry: Uuid,
@@ -200,18 +194,17 @@ pub struct Sessions {
     folder_error: Option<FolderFault>,
     folder_text: String,
     saved_folder_text: String,
-    folder_files: Option<files::FolderFiles>,
+    folder_files: Option<Result<usize, String>>,
     folder_read: super::folder_read::SessionFolder,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
     ids: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashMap<Uuid, usize>>>,
-    unreadable: Vec<String>,
     disk_checks: u64,
     last_check: Option<f64>,
     last_scan: Option<f64>,
     followed_write: Option<(PathBuf, u64)>,
 
-    view: View,
+    pub view: View,
     initial_panel: PanelState,
     pub notebooks: BTreeMap<Uuid, Notebook>,
     pub notes_open: bool,
@@ -231,10 +224,10 @@ pub struct Sessions {
     note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
     focus_notes: Option<note::NoteLine>,
     refocus_note: bool,
-    note_had_focus: bool,
+    pub note_had_focus: bool,
     composing_view: Option<Uuid>,
     waiting_words: Option<note::WaitingWords>,
-    break_before_words: Option<(Uuid, BodyRevision)>,
+    pub break_before_words: Option<(Uuid, BodyRevision)>,
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
     pub deleting: Option<SessionRemoval>,
 
@@ -246,8 +239,7 @@ pub struct Sessions {
     pub template: Option<String>,
     template_draft: Option<Draft>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
-    new_template: Option<String>,
-    other_template: Option<String>,
+    pub new_template: Option<String>,
     pub templates_list_only: bool,
 
     today: Option<String>,
@@ -271,12 +263,9 @@ pub struct Sessions {
     pub live: Option<Live>,
     pub asks_to_record: bool,
     job: Option<(Job, Uuid)>,
-    processed: Option<Processed>,
-    pub alerts: Vec<Alert>,
-    saved_at: Option<(Uuid, PathBuf, f64)>,
+    pub notices: Vec<Notice>,
     pub event_act: Option<design::ResultOrder>,
     pub reading: Option<Reading>,
-    pub(super) other_readings: Vec<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
     pub confirm_again: Option<processing::Replace>,
@@ -372,10 +361,7 @@ impl Sessions {
         self.move_run_here(book);
         self.follow_left();
         self.poll_recordings(ctx);
-        for draft in [&mut self.draft, &mut self.template_draft]
-            .into_iter()
-            .flatten()
-        {
+        for draft in self.drafts_mut() {
             if draft.autosaves() {
                 #[cfg(not(any(test, feature = "test-support")))]
                 if draft.due_at(std::time::Instant::now()) {
@@ -392,10 +378,7 @@ impl Sessions {
             self.last_check = Some(now);
             self.disk_checks += 1;
             self.follow_recordings();
-            for draft in [&mut self.draft, &mut self.template_draft]
-                .into_iter()
-                .flatten()
-            {
+            for draft in self.drafts_mut() {
                 draft.follow_disk();
             }
             if let Some(read) = &mut self.played_plan {
@@ -466,7 +449,6 @@ impl Sessions {
         self.before_panel = None;
         self.template = None;
         self.new_template = None;
-        self.other_template = None;
         self.reading = None;
         self.form = None;
         self.other_forms.clear();
@@ -480,7 +462,6 @@ impl Sessions {
         self.threads = threads::State::default();
         self.event_act = None;
         self.wants_move_run = None;
-        self.saved_at = None;
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
@@ -497,8 +478,7 @@ impl Sessions {
         self.refresh();
         self.today();
         self.target(self.after_play());
-        self.alerts.clear();
-        self.processed = None;
+        self.notices.clear();
         self.select(self.current().or(self.notes.first().map(|note| note.id)));
     }
 
@@ -513,7 +493,6 @@ impl Sessions {
                 });
             }
             self.today_note = None;
-            self.unreadable.clear();
             self.templates.clear();
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
@@ -556,7 +535,6 @@ impl Sessions {
                 Changed::Yes
             });
         }
-        self.unreadable = self.folder_read.unreadable().to_vec();
         if let Some(Some(id)) = self.next_event
             && self.gv_note_of(id).is_none()
         {
@@ -578,6 +556,10 @@ impl Sessions {
             }
         }
         changed
+    }
+
+    fn drafts_mut(&mut self) -> impl Iterator<Item = &mut Draft> {
+        self.draft.iter_mut().chain(&mut self.template_draft)
     }
 
     fn follow_own_write(&mut self) {
@@ -606,10 +588,7 @@ impl Sessions {
     }
 
     pub fn save_pending(&mut self) {
-        for draft in [&mut self.draft, &mut self.template_draft]
-            .into_iter()
-            .flatten()
-        {
+        for draft in self.drafts_mut() {
             if draft.autosaves() {
                 draft.save();
             }
@@ -617,10 +596,7 @@ impl Sessions {
     }
 
     pub fn flush(&mut self) {
-        for draft in [&mut self.draft, &mut self.template_draft]
-            .into_iter()
-            .flatten()
-        {
+        for draft in self.drafts_mut() {
             draft.save();
         }
         self.follow_own_write();
@@ -649,7 +625,7 @@ impl Sessions {
     }
 
     pub fn unreadable(&self) -> &[String] {
-        &self.unreadable
+        self.folder_read.unreadable()
     }
 
     pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {
@@ -677,7 +653,9 @@ impl Sessions {
     }
 
     pub fn gv_locked(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::needs_attention)
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| draft.needs_attention())
     }
 
     pub fn gv_conflict(&self) -> bool {
@@ -1085,7 +1063,6 @@ impl Sessions {
                 .expect("a raw transcript");
         }
         self.job = Some((Job::held(path, progress), session));
-        self.processed = None;
         self.refresh_recordings();
     }
 
@@ -1111,7 +1088,9 @@ impl Sessions {
     }
 
     pub fn just_saved(&self) -> bool {
-        self.saved_at.is_some()
+        self.notices
+            .iter()
+            .any(|notice| notice.kind == Ended::Saved)
     }
 
     pub fn simulated_recording_input(&self) -> Option<&str> {
@@ -1239,7 +1218,7 @@ mod tests {
         );
         settings.simulate_input("unplugged.mic");
         settings.look_again();
-        sessions.record_again(&settings, session, &ctx);
+        sessions.record_again(&settings, &ctx);
         assert!(
             private.exists() && sessions.recording(),
             "no input, no restart"
@@ -1249,7 +1228,7 @@ mod tests {
         let recorder = &mut sessions.live.as_mut().unwrap().recorder;
         let release = recorder.delay_stop();
         sessions.simulate_recorder_health(Health::Stalled);
-        sessions.record_again(&settings, session, &ctx);
+        sessions.record_again(&settings, &ctx);
         assert!(
             private.exists() && !first.exists(),
             "a slow child still owns its WAV"
@@ -1276,7 +1255,7 @@ mod tests {
         assert!(first.exists() && !private.exists());
         let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
         sessions.simulate_recorder_health(Health::Stalled);
-        sessions.record_again(&settings, session, &ctx);
+        sessions.record_again(&settings, &ctx);
         sessions.stop_recording(&ctx);
         assert_eq!(sessions.recording_status().unwrap().word, "Stopping");
         release.send(()).unwrap();
@@ -1302,20 +1281,16 @@ mod tests {
         page.finish_job(Ok(None));
         let word = |page: &Sessions| page.recording_line().map(|(status, ..)| status.word);
         assert_eq!(word(&page), Some("Processed"));
-        let delete = |page: &mut Sessions, only: Option<&str>, code| {
-            super::super::FAILING_ONLY.set(only.map(str::to_owned));
-            super::super::FAILING_REMOVES.set(code);
+        let delete = |page: &mut Sessions, mode| {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&recordings, fs::Permissions::from_mode(mode)).unwrap();
             page.confirm_delete = Some(super::super::RecordingShown::of(&recording));
             page.delete_recording();
-            super::super::FAILING_REMOVES.set(None);
-            super::super::FAILING_ONLY.set(None);
         };
-        delete(&mut page, None, Some(13));
+        delete(&mut page, 0o555);
         assert_eq!(fs::read_to_string(&summary).unwrap(), "The session summary");
         assert_eq!(word(&page), Some("Processed"));
-        delete(&mut page, Some("Evening.wav"), Some(13));
-        assert!(recording.exists() && !summary.exists());
-        delete(&mut page, None, None);
+        delete(&mut page, 0o755);
         assert!(!recording.exists() && word(&page).is_none());
     }
 

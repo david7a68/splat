@@ -45,14 +45,12 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
-    header: Option<(header::Inputs, header::Plan)>,
     record_open: bool,
     copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
     pub(super) note: note::State,
-    copied_folder: Option<kit::Copied<String>>,
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
-    recording_preview: Option<(&'static str, gpui::SharedString)>,
+    recording_preview: Option<gpui::SharedString>,
     found_recording: gpui::ScrollHandle,
     recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     pub(crate) focus_template: bool,
@@ -63,42 +61,10 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
-    saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
-}
-
-#[derive(PartialEq)]
-struct SavedRunsKey {
-    revision: crate::design::memo::Revision,
-    open: Option<OpenRunKey>,
-}
-
-type OpenRunKey = (
-    std::path::PathBuf,
-    Option<uuid::Uuid>,
-    String,
-    String,
-    crate::encounter_run::Standing,
-    u64,
-    Option<u64>,
-    Vec<String>,
-);
-
-fn open_run_key(run: &SavedRunInfo) -> OpenRunKey {
-    (
-        run.path.clone(),
-        run.id,
-        run.encounter.clone(),
-        run.label.clone(),
-        run.standing,
-        run.round,
-        run.saved_at,
-        run.unsent.clone(),
-    )
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    saved_runs: Option<(
+        (crate::design::memo::Revision, Option<SavedRunInfo>),
+        std::rc::Rc<crate::encounters::SavedRuns>,
+    )>,
 }
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -179,7 +145,7 @@ pub(super) fn new_item(root: &mut SplatRoot) {
             sessions.gv_new_template();
             root.pages.sessions.focus_template = true;
         }
-    } else if !sessions.gv_locked() && (!sessions.gv_form_open() || sessions.gv_date_only()) {
+    } else if !sessions.gv_locked() && !sessions.gv_form_open() {
         sessions.leave_form();
         sessions.gv_open_form();
     }
@@ -234,16 +200,11 @@ pub(crate) fn with_plan<R>(
     let live = encounters
         .run()
         .and_then(crate::encounter_run::Run::live_info);
-    let key = SavedRunsKey {
-        revision: saved_runs_revision,
-        open: live.as_ref().map(open_run_key),
-    };
+    let key = (saved_runs_revision, live);
     let kept_runs = &mut root.pages.sessions.saved_runs;
     let saved_runs = match kept_runs {
         Some((was, runs)) if *was == key => runs.clone(),
         _ => {
-            #[cfg(test)]
-            SAVED_RUNS_COPIED.with(|copied| copied.set(copied.get() + 1));
             let runs = std::rc::Rc::new(encounters.saved_runs());
             *kept_runs = Some((key, runs.clone()));
             runs
@@ -327,7 +288,7 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
-    root.app.sessions.gv_note_has_focus(false);
+    root.app.sessions.note_had_focus = false;
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
@@ -339,13 +300,7 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let wrap = if columns.draft.start > px(0.) {
-        columns.draft.end
-    } else {
-        width
-    };
     let live = root.app.sessions.recording();
-    let right = if live { px(0.) } else { width - wrap };
     let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
         || kit::menu::is_open(&selector::MENU.into(), window, cx)
@@ -372,7 +327,7 @@ pub(crate) fn render(
                     kit::note_editor::frame_inset(),
                 )),
         )
-        .child(kit::v_flex().flex_none().pr(right).child(header))
+        .child(div().flex_none().child(header))
         .child(div().flex_1().min_h_0().child(body))
         .child(kit::layer::room_end())
         .children(dialog)

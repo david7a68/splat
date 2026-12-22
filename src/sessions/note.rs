@@ -192,16 +192,8 @@ impl Sessions {
         Some(line)
     }
 
-    pub fn gv_caret_moved(&mut self) {
-        self.break_before_words = None;
-    }
-
     pub fn gv_wants_focus(&self) -> bool {
         self.focus_notes.is_some() || self.refocus_note
-    }
-
-    pub fn gv_note_has_focus(&mut self, focused: bool) {
-        self.note_had_focus = focused;
     }
 
     pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
@@ -388,10 +380,6 @@ impl Sessions {
     ) -> Option<NotePreviews> {
         let model = self.plan_model(index, plan);
         self.note_previews(index, &model, plan, beside, events)
-    }
-
-    pub fn gv_open_entry(&mut self, id: Uuid) {
-        self.wants_lookup_id = Some(id);
     }
 
     pub fn gv_open_link(

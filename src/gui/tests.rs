@@ -1504,20 +1504,18 @@ fn the_switcher_changes_the_campaign() {
     let cancelled = locked(&mut shell);
     shell.click("Templates");
     shell.type_in("New template", "Winter");
-    let template = locked(&mut shell);
-    shell.click_through(&["Library", "Template draft"]);
     assert_eq!(
-        [empty, session, created, scene, cancelled, template],
-        [false, true, false, true, false, true],
-        "the campaign switch waits for each unsent session field"
+        [
+            empty,
+            session,
+            created,
+            scene,
+            cancelled,
+            locked(&mut shell)
+        ],
+        [false, true, false, true, false, false],
+        "the campaign switch waits for each unsent session field, but not for a short name"
     );
-    assert_eq!(
-        shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
-        Some("Winter".to_owned())
-    );
-    shell.click("Template name");
-    shell.press("ctrl-a backspace");
-    assert!(!locked(&mut shell));
     shell.update_and_notify(|root| root.checkpoint());
     shell.click_through(&["id:active-campaign", "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);

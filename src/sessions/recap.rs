@@ -345,12 +345,6 @@ impl Sessions {
         *cache = Comparison::Read(print, body.clone());
         Some(body)
     }
-
-    pub fn gv_carry_over(&mut self, previous: Uuid, plan: &Plan<'_>, book: &Book) {
-        if let Some(session) = self.selected {
-            self.carry_over(session, previous, plan, book);
-        }
-    }
 }
 
 #[cfg(test)]

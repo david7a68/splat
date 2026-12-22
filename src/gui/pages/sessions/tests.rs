@@ -2851,9 +2851,9 @@ fn session_recording_states() {
     let failed = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.sessions
-                .alerts
+                .notices
                 .iter()
-                .any(|alert| alert.kind == crate::sessions::page::AlertKind::Failed)
+                .any(|alert| alert.kind == crate::sessions::page::Ended::Failed)
         })
     };
     assert!(failed(&mut shell), "the failed replacement raised an alert");
@@ -3010,7 +3010,7 @@ fn session_recording_states() {
         shell.update_app(|app| {
             let (_, context) = app
                 .sessions
-                .processing_context(session, &app.timeline)
+                .processing_context(&app.timeline)
                 .expect("the open draft supplies the processing context");
             context.contains("Keep this draft.") && !context.contains("Written in Obsidian.")
         }),
@@ -3767,9 +3767,9 @@ fn recording_banner_priority() {
     assert!(
         shell.read_app(|app| app
             .sessions
-            .alerts
+            .notices
             .iter()
-            .any(|alert| alert.kind == crate::sessions::page::AlertKind::Cancelled)),
+            .any(|alert| alert.kind == crate::sessions::page::Ended::Cancelled)),
         "cancellation stays a warning outside Recordings"
     );
     shell.click("Review replacement…");
@@ -5382,15 +5382,6 @@ fn plan_add_and_undo() {
             "the first plan after the list was read again has the restored run"
         );
     });
-    // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
-    // what the last frame kept, however many parts read the plan.
-    super::SAVED_RUNS_COPIED.set(0);
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        super::SAVED_RUNS_COPIED.get(),
-        0,
-        "a quiet frame copied the saved runs"
-    );
     // A quiet frame reads no note's headings and walks no note's blocks: the plan, its rows'
     // places and road days, previews and the note's links are kept for the words. The plan
     // holds a link in a heading, a link line and a code block.
@@ -9306,8 +9297,8 @@ fn plan_add_menu_layout() {
             let split = shell.expect_unclipped("Resize sessions column");
             let left = shell.expect_unclipped("Left note text");
             let row = shell.expect_unclipped("Fight 6");
-            menu_frame(shell, super::NoteView::Left, row);
-            assert!(row.right() < split.left() && row.bottom() > left.top());
+            menu_frame(shell, super::NoteView::Page, row);
+            assert!(row.left() > split.right() && row.bottom() > left.top());
             shell.press("escape");
             let before = note_words(shell);
             let file = session_file(shell);

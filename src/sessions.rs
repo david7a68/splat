@@ -1,5 +1,5 @@
 //! Session notes and templates, as plain Markdown in the campaign's own folder, so that
-//! Obsidian can read and edit them too. A note's frontmatter avoids the `splat_` prefix on
+//! Obsidian can read and edit them too.
 #![deny(clippy::let_underscore_must_use)]
 pub use splat_content_ui::file_act::WriteUndo;
 use splat_content_ui::file_act::Wrote;
@@ -93,26 +93,6 @@ fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String
     let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
     #[allow(clippy::disallowed_methods, reason = "the bytes are checked here")]
     splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
-}
-
-pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String> {
-    let index = file_batch::owned::Owned::NotePaths { sessions: folder };
-    let path = index.path();
-    let mut known = known_notes(folder);
-    for note in notes {
-        known.insert(
-            note.id,
-            note.path
-                .strip_prefix(folder)
-                .map_err(|e| e.to_string())?
-                .into(),
-        );
-    }
-    let text = serde_json::to_string_pretty(&known).map_err(|e| e.to_string())?;
-    if fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes()) {
-        return Ok(());
-    }
-    replace_owned_io(index, &text).map_err(|error| not_saved(&error))
 }
 
 fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -239,53 +219,6 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StorageCounts {
-    pub files: usize,
-    pub notes: usize,
-    pub templates: usize,
-    pub recordings: usize,
-}
-
-impl StorageCounts {
-    pub fn of(folder: &Path, files: &[PathBuf]) -> Self {
-        let templates = folder.join(TEMPLATES);
-        let recordings = folder.join(RECORDINGS);
-        let kept = [folder.join("Timeline.md"), folder.join(NOTE_PATHS)];
-        let count = |holds: &dyn Fn(&PathBuf) -> bool| files.iter().filter(|p| holds(p)).count();
-        Self {
-            files: files.len(),
-            notes: count(&|path| {
-                path.parent() == Some(folder)
-                    && splat::content::is_note_file(path)
-                    && !kept.contains(path)
-            }),
-            templates: count(&|path| path.starts_with(&templates)),
-            recordings: count(&|path| {
-                path.starts_with(&recordings) && path.extension().is_some_and(|ext| ext == "wav")
-            }),
-        }
-    }
-
-    pub fn words(&self, events: usize) -> Option<String> {
-        let words = [
-            crate::design::count(self.notes, "note", "notes"),
-            crate::design::count(events, "event", "events"),
-            crate::design::count(self.templates, "template", "templates"),
-            crate::design::count(self.recordings, "recording", "recordings"),
-        ];
-        let words: Vec<_> = words
-            .into_iter()
-            .filter(|words| !words.is_empty())
-            .collect();
-        let words = match words.is_empty() {
-            true => "Timeline.md".to_owned(),
-            false => splat_campaign::and_list(&words),
-        };
-        (self.files > 0).then_some(words)
-    }
-}
-
 pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
@@ -367,7 +300,6 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(|error| not_created(&error))?;
     let note = parse_note(&path, &text).ok_or("The new note could not be read back.")?;
-    remember_notes(folder, std::slice::from_ref(&note))?;
     Ok(note)
 }
 
@@ -720,10 +652,6 @@ fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
 }
 
-fn not_done(path: &Path, error: &std::io::Error, act: file_batch::Act) -> String {
-    crate::world::file_fault::FileFault::of(act, path_name(path), error).message()
-}
-
 pub fn path_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -731,114 +659,76 @@ pub fn path_name(path: &Path) -> String {
         .into_owned()
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub(crate) static FAILING_REMOVES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
-    pub(crate) static FAILING_ONLY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+#[derive(Clone, Debug)]
+enum Kept {
+    Print(file_batch::Print),
+    Identity(file_batch::Identity),
 }
 
-fn failing_remove(path: &Path) -> Option<std::io::Error> {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_REMOVES.with(std::cell::Cell::get)
-        && path.exists()
-        && FAILING_ONLY.with(|only| {
-            only.borrow()
-                .as_deref()
-                .is_none_or(|only| path.file_name() == Some(std::ffi::OsStr::new(only)))
-        })
-    {
-        return Some(std::io::Error::from_raw_os_error(code));
-    }
-    let _ = path;
-    None
-}
-
-fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
-    use crate::processing as made;
-    [
-        ("raw transcript", made::transcript_path(recording)),
-        ("summary", made::summary_path(recording)),
-        ("final transcript", made::marked_path(recording)),
-        ("first pass", made::cleaned_path(recording)),
-        ("review", made::review_path(recording)),
-        ("warning", made::warning_path(recording)),
-    ]
-}
-
+/// The files of a recording as the DM saw them when asked to delete it. The audio goes last.
 #[derive(Clone, Debug)]
 pub struct RecordingShown {
     pub path: PathBuf,
     pub bin: file_batch::trash::Bin,
-    audio: Option<file_batch::Identity>,
-    made: Vec<(&'static str, PathBuf, Option<file_batch::Print>)>,
-    status: bool,
+    files: Vec<(&'static str, PathBuf, Option<Kept>)>,
 }
 
 impl RecordingShown {
     pub fn of(path: &Path) -> Self {
-        let print = |made: &Path| {
-            let bytes = fs::read(made).ok()?;
-            Some(file_batch::Print::of(&bytes))
-        };
+        use crate::processing as made;
+        let files = [
+            ("raw transcript", made::transcript_path(path)),
+            ("summary", made::summary_path(path)),
+            ("final transcript", made::marked_path(path)),
+            ("first pass", made::cleaned_path(path)),
+            ("review", made::review_path(path)),
+            ("warning", made::warning_path(path)),
+            ("recording status", path.with_extension("state.txt")),
+        ];
+        let print = |path: &Path| Some(Kept::Print(file_batch::Print::of(&fs::read(path).ok()?)));
+        let files = files.map(|(label, made)| {
+            let print = print(&made);
+            (label, made, print)
+        });
+        let audio = file_batch::Identity::of(path).ok().map(Kept::Identity);
         Self {
             path: path.to_owned(),
             bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
-            audio: file_batch::Identity::of(path).ok(),
-            status: path.with_extension("state.txt").is_file(),
-            made: made_from(path)
-                .map(|(label, made)| {
-                    let print = print(&made);
-                    (label, made, print)
-                })
-                .into(),
+            files: files
+                .into_iter()
+                .chain([("audio", path.to_owned(), audio)])
+                .collect(),
         }
     }
 
     pub fn contents(&self) -> String {
-        let made = self.made.iter();
-        let made = made.filter_map(|(label, _, print)| print.is_some().then_some(*label));
-        let files = self.audio.iter().map(|_| "audio").chain(made);
-        let files = files.chain(self.status.then_some("recording status"));
-        files.collect::<Vec<_>>().join(", ")
+        let files = self.files.iter().filter(|(.., kept)| kept.is_some());
+        let labels: Vec<_> = files.map(|(label, ..)| *label).collect();
+        labels.join(", ")
     }
 }
 
 pub fn delete_recording(shown: &RecordingShown) -> Result<String, String> {
     use file_batch::{Refusal, Seen};
-    let act = match shown.bin.is_trash() {
-        true => file_batch::Act::Trash,
-        false => file_batch::Act::Delete,
-    };
     let (mut gone, mut kept, mut stopped) = (Vec::new(), Vec::new(), None);
-    let made = shown.made.iter();
-    let made = made.map(|(_, path, print)| (path, print.as_ref().map(Seen::Print)));
-    let audio = shown.audio.as_ref().map(Seen::Identity);
-    for (path, seen) in made.chain([(&shown.path, audio)]) {
-        let removed = match (failing_remove(path), seen) {
-            (Some(error), _) => Err(Refusal::Io(file_batch::Failed::new(act)(error))),
-            (None, Some(seen)) => file_batch::discard(path, seen, &shown.bin).map(|_| true),
-            (None, None) => Ok(false),
-        };
-        match removed {
-            Ok(true) => gone.push(path_name(path)),
-            Ok(false) | Err(Refusal::Changed | Refusal::Exists) => {
+    for (_, path, seen) in &shown.files {
+        let seen = match seen {
+            Some(Kept::Print(print)) => Seen::Print(print),
+            Some(Kept::Identity(identity)) => Seen::Identity(identity),
+            None => {
                 kept.extend(path.exists().then(|| path_name(path)));
+                continue;
             }
+        };
+        match file_batch::discard(path, seen, &shown.bin) {
+            Ok(_) => gone.push(path_name(path)),
+            Err(Refusal::Changed | Refusal::Exists) => kept.push(path_name(path)),
+            Err(refusal) if refusal.missing() => {}
             Err(refusal) => {
                 stopped = Some(refusal.words(path));
                 break;
             }
         }
-    }
-    let state = file_batch::owned::Owned::RecordingState {
-        recording: &shown.path,
-    };
-    if stopped.is_none() {
-        let error = failing_remove(&state.path());
-        let removed = error.map_or_else(|| file_batch::owned::remove(state), Err);
-        stopped = removed
-            .err()
-            .map(|error| not_done(&state.path(), &error, file_batch::Act::Delete));
     }
     let names = splat_campaign::and_list(&gone);
     let mut words = match shown.bin.is_trash() {
@@ -1531,7 +1421,7 @@ pub struct Draft {
     core: FileDraft<SessionNote>,
     pub search_folder: PathBuf,
     pub restored: Option<Uuid>,
-    pub dropped: Option<Dropped>,
+    pub dropped: Option<ReloadUndo>,
     rewards: Option<(RewardsRecord, String)>,
 }
 
@@ -1546,12 +1436,6 @@ impl std::ops::DerefMut for Draft {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.core
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Dropped {
-    Reloaded(ReloadUndo),
-    Discarded(ReloadUndo),
 }
 
 impl Draft {
@@ -1609,15 +1493,7 @@ impl Draft {
     }
 
     pub fn revision(&self) -> u64 {
-        self.core.revision()
-    }
-
-    pub fn needs_attention(&self) -> bool {
-        self.core.needs_attention()
-    }
-
-    pub fn into_words(self) -> String {
-        self.core.body.into_string()
+        self.core.revision
     }
 
     pub fn edited(&mut self) {
@@ -1739,7 +1615,7 @@ impl Draft {
         if let Some(moved) = followed {
             *self = moved;
         }
-        self.dropped = Some(Dropped::Discarded(undo));
+        self.dropped = Some(undo);
     }
 
     fn overwrite(&mut self) -> Option<WriteUndo> {
@@ -1747,15 +1623,14 @@ impl Draft {
     }
 
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
-        self.dropped = Some(Dropped::Reloaded(self.core.reload_keeping_undo()?));
+        self.dropped = Some(self.core.reload_keeping_undo()?);
         self.restored = None;
         Ok(())
     }
 
     pub fn undo_dropped(&mut self) {
-        match self.dropped.take() {
-            None => {}
-            Some(Dropped::Reloaded(undo) | Dropped::Discarded(undo)) => self.core.undo_reload(undo),
+        if let Some(undo) = self.dropped.take() {
+            self.core.undo_reload(undo);
         }
     }
 
@@ -2877,6 +2752,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let note =
             create_note(dir.path(), &new_note(3, "A long meeting name", "My notes")).unwrap();
+        remember(dir.path());
         fs::copy(&note.path, dir.path().join("Session 4.md")).unwrap();
         let notes = list_notes(dir.path());
         assert_eq!(notes[0].path, note.path);
@@ -2924,7 +2800,11 @@ mod tests {
         assert!(!rows[0].path.exists());
         // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
         // never the system's, and the file it could not remove stays.
-        FAILING_REMOVES.with(|code| code.set(Some(13)));
+        let mode = |path: &Path, mode| {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+            fs::set_permissions(path, mode).unwrap();
+        };
+        mode(&folder, 0o555);
         let shown = RecordingShown::of(&rows[0].path);
         assert_eq!(
             shown.contents(),
@@ -2932,7 +2812,7 @@ mod tests {
             "no audio to delete"
         );
         let refused = delete_recording(&shown);
-        FAILING_REMOVES.with(|code| code.set(None));
+        mode(&folder, 0o755);
         let refused = refused.unwrap_err();
         assert!(refused.starts_with("Nothing was deleted. Splat has no permission"));
         assert_eq!(
@@ -2977,11 +2857,8 @@ mod tests {
             fs::write(folder.join(format!("evening.{made}.md")), words).unwrap();
         }
         let shown = RecordingShown::of(&list_recordings(dir.path(), id)[0].path);
-        FAILING_REMOVES.with(|code| code.set(Some(13)));
-        FAILING_ONLY.with(|only| *only.borrow_mut() = Some("evening.summary.md".into()));
+        mode(&folder.join("evening.summary.md"), 0);
         let stopped = delete_recording(&shown);
-        FAILING_REMOVES.with(|code| code.set(None));
-        FAILING_ONLY.with(|only| *only.borrow_mut() = None);
         file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
         let stopped = stopped.unwrap_err();
         assert!(stopped.starts_with(
@@ -3040,6 +2917,12 @@ mod tests {
         assert!(!rename_links_in_file(&path, "Ash Pack", "Other").unwrap());
     }
 
+    fn remember(folder: &Path) {
+        let mut read = folder_read::SessionFolder::default();
+        read.scan(folder, std::time::SystemTime::now());
+        read.remember().unwrap();
+    }
+
     fn new_note<'a>(number: u32, title: &'a str, template: &'a str) -> NewNote<'a> {
         NewNote {
             number,
@@ -3074,11 +2957,12 @@ mod tests {
         // An idle scan writes nothing: the index of note paths keeps its file (W9-D2).
         #[cfg(unix)]
         {
+            remember(dir.path());
             let index = dir.path().join(NOTE_PATHS);
             let file =
                 |path: &Path| std::os::unix::fs::MetadataExt::ino(&fs::metadata(path).unwrap());
             let written = file(&index);
-            remember_notes(dir.path(), &list_notes(dir.path())).unwrap();
+            remember(dir.path());
             assert_eq!(file(&index), written, "an idle scan replaced the index");
         }
         // A template with properties of its own keeps them in the one front matter, and a
@@ -3600,7 +3484,7 @@ mod tests {
         replace_draft(&mut draft, "Kept for one step\n");
         draft.save();
         draft.reload_keeping_undo().unwrap();
-        assert!(matches!(draft.dropped, Some(Dropped::Reloaded(_))));
+        assert!(draft.dropped.is_some());
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "Kept for one step\n");
         assert!(draft.unsaved());
@@ -4049,7 +3933,7 @@ mod tests {
         discarded.discard();
         assert!(!note.path.exists());
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        let kept = |draft: &Draft| matches!(&draft.dropped, Some(Dropped::Discarded(_)));
+        let kept = |draft: &Draft| draft.dropped.is_some();
         assert!(kept(&discarded));
         assert_eq!(discarded.path, renamed);
         assert_eq!(discarded.state, DraftState::Clean);

@@ -11,14 +11,12 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, sync::Arc};
-use theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
 use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct State {
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
-    checked_notes: Option<(Option<Uuid>, Revision)>,
-    held_missing: Option<Uuid>,
+    checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
@@ -32,22 +30,23 @@ pub(crate) struct State {
 impl State {
     fn retain_editors(&mut self, campaign: Option<Uuid>, sessions: &mut super::Sessions) {
         let session = sessions.gv_selected();
-        let revision = (campaign, sessions.gv_notes_revision());
-        if self.checked_notes != Some(revision) {
+        let checked = (campaign, session, sessions.gv_notes_revision());
+        if self.checked_notes != Some(checked) {
             self.editors.retain(|(owner, id, _), _| {
                 *owner != campaign
                     || *id == session
                     || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
             });
-            self.checked_notes = Some(revision);
-        } else if let Some(previous) = self.held_missing
-            && Some(previous) != session
-        {
-            for view in [NoteView::Page, NoteView::Left, NoteView::Panel] {
-                self.editors.remove(&(campaign, Some(previous), view));
-            }
+            self.checked_notes = Some(checked);
         }
-        self.held_missing = session.filter(|id| sessions.gv_note_of(*id).is_none());
+    }
+
+    fn comparison_mut(&mut self, template: bool) -> &mut kit::comparison::Review {
+        if template {
+            &mut self.template_comparison
+        } else {
+            &mut self.comparison
+        }
     }
 }
 
@@ -185,34 +184,17 @@ pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }));
 }
 
-fn frame_edges() -> gpui::Pixels {
-    (S + HAIRLINE_WIDTH) * 2.0
-}
-
-pub(super) fn natural_frame_width() -> gpui::Pixels {
-    READER_MEASURE + frame_edges()
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
-    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (editor, note) = drawn_editor(root, view, beside, window, cx);
+    let (editor, note) = drawn_editor(root, view, window, cx);
     if view == NoteView::Page {
         root.pages.sessions.note.page_visible = note.is_some();
     }
     editor
-}
-
-pub(super) fn panel_editor(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::NoteHandle>) {
-    drawn_editor(root, NoteView::Panel, false, window, cx)
 }
 
 pub(crate) fn document(
@@ -225,10 +207,9 @@ pub(crate) fn document(
     ))
 }
 
-fn drawn_editor(
+pub(super) fn drawn_editor(
     root: &mut SplatRoot,
     view: NoteView,
-    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::NoteHandle>) {
@@ -306,7 +287,7 @@ fn drawn_editor(
     }
     let focused = handle.focused(window, cx);
     if focused || in_panel {
-        root.app.sessions.gv_note_has_focus(focused);
+        root.app.sessions.note_had_focus = focused;
     }
     let id = ElementId::Name(SharedString::from(format!(
         "session-note-{}-{slot}",
@@ -356,7 +337,7 @@ fn drawn_editor(
             .flatten()
     })
     .on_move(move |_, cx| {
-        let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
+        let _ = on_move.update(cx, |root, _| root.app.sessions.break_before_words = None);
     })
     .on_step(move |back, _, cx| {
         on_step
@@ -386,20 +367,17 @@ fn drawn_editor(
                 cx,
                 move |root, file: &crate::lookup::NoteFile| match targets.get(file) {
                     Some(EmbedFrom::Session(id)) => root.app.sessions.gv_open_session(*id),
-                    Some(EmbedFrom::Note(id)) => root.app.sessions.gv_open_entry(*id),
+                    Some(EmbedFrom::Note(id)) => root.app.sessions.wants_lookup_id = Some(*id),
                     None => {}
                 },
             ))
     } else {
         editor
     };
-    let host = || {
-        div()
-            .key_context("SessionNote")
-            .on_action(find.on_find())
-            .on_action(find.on_replace())
-    };
-    let drawn = host()
+    let drawn = div()
+        .key_context("SessionNote")
+        .on_action(find.on_find())
+        .on_action(find.on_replace())
         .child(find.region())
         .relative()
         .size_full()
@@ -407,26 +385,11 @@ fn drawn_editor(
         .flex_col()
         .child(div().flex_1().min_h_0().child(editor))
         .into_any_element();
-    (
-        if view == NoteView::Left {
-            drawn
-        } else {
-            with_comparison(
-                root,
-                drawn,
-                revision,
-                if view == NoteView::Panel {
-                    CompareIn::Panel
-                } else if beside {
-                    CompareIn::Beside
-                } else {
-                    CompareIn::Page
-                },
-                cx,
-            )
-        },
-        Some(handle),
-    )
+    let drawn = match view {
+        NoteView::Left => drawn,
+        _ => with_comparison(root, drawn, revision, false, cx),
+    };
+    (drawn, Some(handle))
 }
 
 pub(crate) fn follow_link(
@@ -513,11 +476,7 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     }))
 }
 
-pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
-    comparison_view(root, false, beside)
-}
-
-fn comparison_view(root: &SplatRoot, template: bool, beside: bool) -> Option<AnyElement> {
+fn comparison_view(root: &SplatRoot, template: bool) -> Option<AnyElement> {
     let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts(template)?;
     let state = &root.pages.sessions.note;
     let view = if template {
@@ -526,11 +485,7 @@ fn comparison_view(root: &SplatRoot, template: bool, beside: bool) -> Option<Any
         &state.comparison
     }
     .shown(seen_at)?;
-    let frame = if beside {
-        div().size_full()
-    } else {
-        div().flex_1().min_h_0().max_h(view.max_height)
-    };
+    let frame = div().flex_1().min_h_0().max_h(view.max_height);
     Some(
         kit::target(
             frame.child(kit::DraftComparison::new(
@@ -548,33 +503,13 @@ fn comparison_view(root: &SplatRoot, template: bool, beside: bool) -> Option<Any
     )
 }
 
-pub(super) enum CompareIn {
-    Page,
-    Beside,
-    Panel,
-    Template,
-}
-
-impl State {
-    fn comparison_mut(&mut self, template: bool) -> &mut kit::comparison::Review {
-        if template {
-            &mut self.template_comparison
-        } else {
-            &mut self.comparison
-        }
-    }
-}
-
 pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     revision: BodyRevision,
-    host: CompareIn,
+    template: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let template = matches!(host, CompareIn::Template);
-    let beside = matches!(host, CompareIn::Beside);
-    let panel = matches!(host, CompareIn::Panel);
     let comparison = root.pages.sessions.note.comparison_mut(template);
     let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts(template) else {
         *comparison = Default::default();
@@ -583,11 +518,7 @@ pub(super) fn with_comparison(
     let action = comparison.action(seen_at, revision);
     let shown = action != kit::comparison::Compare::Show;
     let stale = action == kit::comparison::Compare::Refresh;
-    let versions = if beside {
-        None
-    } else {
-        comparison_view(root, template, false)
-    };
+    let versions = comparison_view(root, template);
     let toggle =
         action
             .button("session-draft-compare")
@@ -608,20 +539,12 @@ pub(super) fn with_comparison(
         if stale { "Out of date" } else { "Local draft" },
         0,
     ));
-    let column = kit::v_flex().size_full().gap(theme::XS);
-    let draft = div().flex_1().min_h_0().child(editor);
-    if panel {
-        column
-            .child(draft)
-            .children(shown.then(kit::rule))
-            .children(versions)
-            .child(tools)
-    } else {
-        column
-            .children(versions)
-            .children((shown && !beside).then(kit::rule))
-            .child(draft)
-            .child(tools)
-    }
-    .into_any_element()
+    kit::v_flex()
+        .size_full()
+        .gap(theme::XS)
+        .children(versions)
+        .children(shown.then(kit::rule))
+        .child(div().flex_1().min_h_0().child(editor))
+        .child(tools)
+        .into_any_element()
 }

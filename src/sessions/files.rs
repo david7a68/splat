@@ -1,7 +1,7 @@
 //! Acts on the session files, each with one Undo: the DM's choice for a draft whose file
 //! changed, a separate copy, deletion, the templates and the session folder.
 use super::*;
-use crate::sessions::{NoteUndo, StorageCounts, WriteUndo};
+use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, Change, FileAct, Print, trash::Bin};
 use std::cell::RefCell;
 
@@ -66,8 +66,6 @@ pub enum FolderAct {
     Move,
     WithoutMoving,
 }
-
-pub(super) type FolderFiles = Result<Option<StorageCounts>, String>;
 
 fn template_key(name: &str) -> String {
     format!("template:{name}")
@@ -413,10 +411,6 @@ impl Sessions {
         self.view == View::Templates
     }
 
-    pub fn gv_show_templates(&mut self) {
-        self.view = View::Templates;
-    }
-
     pub fn gv_show_notes(&mut self) {
         self.view = View::Notes;
     }
@@ -432,7 +426,7 @@ impl Sessions {
         if self
             .template_draft
             .as_ref()
-            .is_some_and(Draft::needs_attention)
+            .is_some_and(|draft| draft.needs_attention())
         {
             return;
         }
@@ -457,14 +451,12 @@ impl Sessions {
     pub fn gv_choose_template(&mut self, name: &str) {
         self.templates_list_only = false;
         self.select_template(name);
-        self.leave_template_name();
+        self.new_template = None;
     }
 
     pub fn gv_new_template(&mut self) {
         self.templates_list_only = false;
-        if self.new_template.is_none() {
-            self.new_template = Some(self.other_template.take().unwrap_or_default());
-        }
+        self.new_template.get_or_insert_default();
     }
 
     pub fn gv_new_template_open(&self) -> bool {
@@ -475,7 +467,7 @@ impl Sessions {
         let locked = self
             .template_draft
             .as_ref()
-            .is_some_and(Draft::needs_attention);
+            .is_some_and(|draft| draft.needs_attention());
         self.new_template.as_deref().filter(|_| !locked)
     }
 
@@ -483,15 +475,6 @@ impl Sessions {
         if let Some(words) = &mut self.new_template {
             name.clone_into(words);
         }
-    }
-
-    pub fn gv_cancel_new_template(&mut self) {
-        self.new_template = None;
-    }
-
-    pub fn leave_template_name(&mut self) {
-        let name = self.new_template.take().filter(|name| !name.is_empty());
-        self.other_template = name.or(self.other_template.take());
     }
 
     pub fn gv_create_template(&mut self) {
@@ -676,7 +659,7 @@ impl Sessions {
         let state = design::DraftState::new(DraftOrigin::Saved, state, Primary::Draft);
         let state = if let Some(why) = locked.or(self.folder_wait(book)) {
             state.waits(why)
-        } else if self.folder_question(book).is_some() {
+        } else if self.folder_question().is_some() {
             state.commits_elsewhere("Choose below to move the files or not.")
         } else {
             state
@@ -688,8 +671,8 @@ impl Sessions {
         self.folder_error.clone().map(String::from)
     }
 
-    pub fn folder_question(&mut self, book: &Book) -> Option<String> {
-        let kept = self.folder_keeps(book)?;
+    pub fn folder_question(&mut self) -> Option<String> {
+        let kept = self.folder_keeps()?;
         Some(format!(
             "The current folder keeps {kept}. If you save without moving, Splat no longer shows these files."
         ))
@@ -711,36 +694,34 @@ impl Sessions {
         }
     }
 
-    fn folder_files(&mut self) -> &FolderFiles {
+    fn folder_files(&mut self) -> &Result<usize, String> {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
-            folder.map_or(Ok(None), |folder| {
-                let files = crate::sessions::storage_files(folder)?;
-                Ok(Some(StorageCounts::of(folder, &files)))
-            })
+            let files = folder.map(crate::sessions::storage_files).transpose()?;
+            Ok(files.map_or(0, |files| files.len()))
         })
     }
 
-    fn folder_keeps(&mut self, book: &Book) -> Option<String> {
+    fn folder_keeps(&mut self) -> Option<String> {
         if self.folder.is_none() || !self.folder_unsaved() {
             return None;
         }
-        let counts = (*self.folder_files().as_ref().ok()?)?;
-        counts.words(book.events().len())
+        let count = *self.folder_files().as_ref().ok()?;
+        (count > 0).then(|| design::count(count, "file", "files"))
     }
 
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
-        let shown = self.folder_keeps(book);
+        let shown = self.folder_keeps();
         self.flush();
         self.folder_files = None;
         if let Some(wait) = self.folder_wait(book) {
             self.folder_error = Some(FolderFault::NotSaved(format!("Not changed. {wait}")));
             return;
         }
-        let now = self.folder_keeps(book);
+        let now = self.folder_keeps();
         let as_shown = match act {
             FolderAct::Move => true,
             FolderAct::Save => now.is_none(),

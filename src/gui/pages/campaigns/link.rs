@@ -147,7 +147,7 @@ fn folder(
         let Some((state, _)) = sessions.folder_row(timeline, lock) else {
             return div().into_any_element();
         };
-        let question = sessions.folder_question(timeline);
+        let question = sessions.folder_question();
         let question = question.filter(|_| lock.is_none());
         let text = sessions.folder_text().to_owned();
         (

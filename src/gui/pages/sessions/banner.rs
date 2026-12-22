@@ -1,12 +1,10 @@
 //! What cannot wait, below every page: the recorder, the job, and drafts that need a choice.
 use crate::design::{OVERWRITE_DRAFT, RELOAD_DRAFT, Tone};
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::{Alert, AlertKind, DraftAct, recording_destination};
-use crate::sessions::{Draft, DraftState, Dropped};
+use crate::sessions::page::{DraftAct, Ended, Notice};
+use crate::sessions::{Draft, DraftState};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
 use theme::{Density, S, XS};
 
@@ -34,12 +32,9 @@ pub(crate) fn render(
 ) -> Option<AnyElement> {
     let mut rows = Vec::new();
     recorder(root, &mut rows, cx);
-    let alerts: Vec<_> = (root.app.sessions.alerts_elsewhere())
-        .map(|(index, _)| index)
-        .collect();
-    for index in alerts {
+    for (index, found) in root.app.sessions.notices_elsewhere() {
         let at = rows.len();
-        rows.push(alert(root, index, at, cx));
+        rows.push(notice(index, found, at, cx));
     }
     files(root, &mut rows, cx);
     let sessions = &root.app.sessions;
@@ -52,14 +47,8 @@ pub(crate) fn render(
         .filter(|(draft, _)| draft.needs_attention())
         .or_else(|| sessions.unsaved_note().map(|draft| (draft, false)));
     if let Some((draft, template)) = draft {
-        let inset = if template {
-            gpui::px(0.)
-        } else {
-            beside_notes(root, window, cx)
-        };
-        for message in draft_warning(root, draft, template, rows.len(), cx) {
-            rows.push(div().pl(inset).child(message).into_any_element());
-        }
+        let warning = draft_warning(root, draft, template, rows.len(), cx);
+        rows.extend(warning.into_iter().map(IntoElement::into_any_element));
     }
     if rows.is_empty() {
         return None;
@@ -69,17 +58,6 @@ pub(crate) fn render(
         .max_h(window.viewport_size().height / 3.0)
         .child(kit::scroll_column("session-banner", rows));
     Some(notice.into_any_element())
-}
-
-fn beside_notes(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> gpui::Pixels {
-    let panel = root.app.sessions.notes_open
-        && root.app.page != crate::Page::Sessions
-        && root.app.lookup.place() != crate::lookup::Place::Panel;
-    if !panel {
-        return gpui::px(0.);
-    }
-    let width = root.side_width(window, cx).unwrap_or_default();
-    (root.page_width(window, cx) + width - width.max(theme::FORM_WIDTH)).max(gpui::px(0.))
 }
 
 fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
@@ -98,10 +76,9 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
         match root.app.processing.ready_recorder() {
             Ok(_) => {
                 words.push_str("Record again starts a new file.");
-                choices.push(button(0, "Record again", true, cx, move |root| {
+                choices.push(button(0, "Record again", true, cx, |root| {
                     let app = &mut root.app;
-                    app.sessions
-                        .record_again(&app.processing, session, &root.ctx);
+                    app.sessions.record_again(&app.processing, &root.ctx);
                 }));
             }
             Err(reason) => {
@@ -127,120 +104,27 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
     rows.push(message.into_any_element());
 }
 
-fn alert(root: &SplatRoot, index: usize, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
-    let sessions = &root.app.sessions;
-    let settings = &root.app.processing;
-    let alert = &sessions.alerts[index];
-    let session = alert.session;
-    let open = sessions.gv_selected() == Some(session);
-    let first = at == 0;
-    let stopped = alert.kind == AlertKind::Stopped;
-    let gone = sessions.folder_missing();
-    let recording = alert.recording.as_ref();
-    let missing_input = stopped
-        && !gone
-        && (settings.input_missing() || recording.is_some_and(|row| row.missing_input()));
-    let tone = match alert.kind {
-        AlertKind::Cancelled => Tone::Warning,
+/// The recording's row has every way to go on.
+fn notice(index: usize, notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
+    let tone = match notice.kind {
+        Ended::Cancelled => Tone::Warning,
         _ => Tone::Error,
     };
-    let mut message = kit::Message::new(tone, alert_words(alert, gone, missing_input));
-    if missing_input {
-        message = message.action(button(at, "Choose an input", first, cx, |root| {
-            root.app.sessions.choose_recording_input();
-        }));
-    }
-    let job = matches!(alert.kind, AlertKind::Failed | AlertKind::Cancelled);
-    if let Some(row) = recording.filter(|_| job) {
-        let blocked = sessions.processing_blocked(row, settings);
-        let shown = row.clone();
-        let clip = row.title.clone();
-        message = message.detail(kit::secondary_text(clip.clone()));
-        let label = if row.summary {
-            "Review replacement…"
-        } else {
-            message = message
-                .detail(kit::help(recording_destination(settings, row.audio, open)))
-                .after(super::recordings::preview_button(
-                    format!("retry-preview-{at}").into(),
-                    session,
-                    cx,
-                ));
-            "Continue processing"
-        };
-        let press = move |root: &mut SplatRoot| {
-            let app = &mut root.app;
-            app.sessions.process_recording(
-                &root.ctx,
-                session,
-                &shown,
-                &app.processing,
-                &app.timeline,
-            );
-        };
-        let why = blocked.as_ref().map(|block| block.words.clone());
-        message = message.action(
-            button(at, label, first, cx, press)
-                .name(format!("{label}: {clip}"))
-                .blocked(why.clone()),
-        );
-        message = match blocked.and_then(|block| block.link) {
-            Some(link) => {
-                let words = link.words().to_owned();
-                let link = kit::Link::new(format!("retry-settings-{at}"), words).on_click(
-                    kit::clicked(cx, move |root| {
-                        root.app.sessions.open_processing_settings(link.clone());
-                    }),
-                );
-                message.after(link.small().wrap())
-            }
-            None => why
-                .into_iter()
-                .fold(message, |message, why| message.after(kit::help(why))),
-        };
-    }
-    if stopped && !sessions.recording() && !gone {
-        let blocked = sessions.record_blocked(settings);
-        let primary = first && !missing_input && blocked.is_none();
-        let again = button(at, "Record again", primary, cx, move |root| {
-            let app = &mut root.app;
-            app.sessions
-                .record_again(&app.processing, session, &root.ctx);
-        });
-        message = message.action(again.blocked(blocked));
-    }
-    let path = recording.map(|row| row.path.clone());
-    message = message.action(button(at, "Open in Session", false, cx, move |root| {
+    let (session, path) = (notice.session, notice.recording.clone());
+    let open = button(at, "Open in Session", at == 0, cx, move |root| {
         root.app.sessions.open_recording(session, path.clone());
-    }));
+    });
+    let message = kit::Message::new(tone, notice.words.clone()).action(open);
     let name = "Dismiss this message";
-    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.dismiss_alert(index)
-        }));
-    let words = div().flex_1().min_w_0().child(message);
-    let words = match alert.said.clone() {
-        Some(said) => words
-            .id(SharedString::from(format!("banner-words-{at}")))
-            .with_tooltip(said)
-            .into_any_element(),
-        None => words.into_any_element(),
-    };
-    let row = kit::flex_row().items_start().gap(S);
-    row.child(words).child(dismiss).into_any_element()
-}
-
-fn alert_words(alert: &Alert, folder_gone: bool, missing_input: bool) -> String {
-    let recovery = match alert.kind {
-        AlertKind::Stopped if folder_gone => "Check the session folder before recording again.",
-        AlertKind::Stopped if missing_input => "Choose an input, then record again.",
-        AlertKind::Stopped => "Check the microphone, then record again.",
-        _ => match &alert.problem {
-            Some(problem) => return format!("{} {problem} Nothing was sent.", alert.words),
-            None => return alert.words.clone(),
+    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name).on_click(kit::clicked(
+        cx,
+        move |root| {
+            root.app.sessions.notices.remove(index);
         },
-    };
-    format!("{} {recovery}", alert.words)
+    ));
+    let row = kit::flex_row().items_start().gap(S);
+    let words = div().flex_1().min_w_0().child(message);
+    row.child(words).child(dismiss).into_any_element()
 }
 
 fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
@@ -307,7 +191,7 @@ fn draft_warning(
                 .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
         }
-        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
+        DraftState::Missing { .. } if draft.dropped.is_some() => {
             warning(format!("{subject} is gone from the folder. The editor shows its last saved words. Save them as a new file to keep them."))
                 .action(act("Save these words as a new file".to_owned(), DraftAct::SaveAgain))
         }
