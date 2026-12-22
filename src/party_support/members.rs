@@ -513,6 +513,7 @@ fn edit_plan(
 /// hold exactly the original values with the changes, or nothing is returned.
 mod in_place {
     use super::{Entry, Mapping, Value};
+    use splat::content::DataFence;
     use std::ops::Range;
 
     /// A step of a path into a field: a key of a mapping, or the first row of a list.
@@ -789,18 +790,8 @@ mod in_place {
         let Some(Step::Key(root)) = path.first() else {
             return Err(CANNOT.into());
         };
-        let fence = |marker: &str| -> Option<std::ops::Range<usize>> {
-            let at = text.find(marker)? + marker.len();
-            let open = text[at..].find("```yaml")? + at;
-            let start = text[open..].find('\n')? + open + 1;
-            let stop = text[start..]
-                .find("\n```")
-                .or_else(|| text[start..].find("\n> ```"))?
-                + start
-                + 1;
-            Some(start..stop)
-        };
-        if let Some(range) = fence(&format!("<!-- splat:yaml path={root} -->")) {
+        let fence = |path| Some(DataFence::find(text, path).ok()??.lines);
+        if let Some(range) = fence(root) {
             return Ok((lines(text, range), &path[1..]));
         }
         let top = |range: std::ops::Range<usize>| {
@@ -819,7 +810,7 @@ mod in_place {
         {
             return Ok((lines, path));
         }
-        fence("<!-- splat:yaml path=splat_payload -->")
+        fence("splat_payload")
             .and_then(top)
             .map(|lines| (lines, path))
             .ok_or_else(|| CANNOT.to_owned())
@@ -1966,6 +1957,14 @@ mod tests {
             edited_note(&rich, &saved, &passive).as_deref(),
             Ok(rich.replacen("value: 13 #", "value: 15 #", 1).as_str())
         );
+        // The closing line may lack its space. The DM's code block below is not data.
+        for words in ["", "\n```\npassive_perception: mine\n```\n"] {
+            let below = format!("{}{words}", rich.replacen("\n> ```\n", "\n>```\n", 1));
+            assert_eq!(
+                edited_note(&below, &saved, &passive).as_deref(),
+                Ok(below.replacen("value: 13 #", "value: 15 #", 1).as_str())
+            );
+        }
         // A passive the note does not have yet is added; one the DM cleared goes. The other
         // lines stay, in their order.
         let mut added = saved.clone();

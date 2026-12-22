@@ -8,7 +8,7 @@ use super::keys::Key;
 use super::link_source::{
     Made, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
-use super::state::{Ed, NoteState, edit};
+use super::state::{Ed, NoteState, edit, event};
 use crate::gui::kit::picker::{Answer, Hosted, Pick};
 use crate::gui::links::{anchors, with_section};
 use crate::sessions::StoryTask;
@@ -83,6 +83,11 @@ impl Open {
             _ => None,
         }
     }
+
+    /// The name changed. An error of another kind (a failed write) is still true.
+    pub(super) fn renamed(error: &mut Option<String>) {
+        error.take_if(|why| crate::world::entry_name_error(why));
+    }
 }
 
 /// The open picker for its own controls: an act from a closed one does nothing.
@@ -107,10 +112,10 @@ impl Picker {
         });
     }
 
-    pub(super) fn clear_error(&self, cx: &mut App) {
+    pub(super) fn renamed(&self, cx: &mut App) {
         let _ = self.editor.update(cx, |state, cx| {
             if let Some(open) = &mut state.picker.open {
-                open.error = None;
+                Open::renamed(&mut open.error);
                 cx.notify();
             }
         });
@@ -133,6 +138,8 @@ pub(super) struct Links {
     pub added: Vec<super::results::Added>,
     pub hidden_npc: Option<uuid::Uuid>,
     pub refused: Option<String>,
+    /// Whether an NPC's link can go at the caret.
+    pub fits: Cell<Option<Stamped<(NoteByte, bool)>>>,
 }
 
 impl Links {
@@ -250,12 +257,12 @@ impl NoteState {
 
     pub(super) fn change_npc(
         &mut self,
-        change: impl FnOnce(&mut OpenCard<Generated>) -> Result<(), String>,
+        change: impl FnOnce(&mut OpenCard<Generated>, &mut Option<String>),
     ) {
         if let Some(open) = &mut self.picker.open
             && let Stage::Npc(Ok(card)) = &open.stage
         {
-            open.error = change(&mut card.draft.borrow_mut()).err();
+            change(&mut card.draft.borrow_mut(), &mut open.error);
         }
     }
 }
@@ -360,9 +367,6 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn change_link(&mut self, at: usize) -> bool {
-        if self.composing() {
-            return false;
-        }
         let found = self.dm(|model| {
             let (link, _) = model.link_around(at..at)?;
             model.set_selection(model.caret(link.start));
@@ -557,16 +561,20 @@ impl Ed<'_, '_> {
         let (Some(range), Some(typed)) = (range, typed) else {
             return self.links_close();
         };
+        let moved = model.read(&open.range) != Some(&range);
         open.range = model.stamp(range.clone());
         if let Stage::Link | Stage::Command(_) = open.stage
             && let Some(list) = &open.list
         {
             if list.words(self.cx) != typed {
-                open.error = None;
+                Open::renamed(&mut open.error);
                 list.set_words(typed, self.cx);
             }
             open.view.update(self.cx, |view, _| {
                 if matches!(open.stage, Stage::Command(_)) {
+                    if !moved && !view.subject.is_empty() {
+                        return;
+                    }
                     view.subject = command_owner(&model.source()[..range.end.get()]);
                 } else if typed.starts_with('#') && view.local.is_none() {
                     view.local = Some(anchors(model.source()));
@@ -810,7 +818,6 @@ impl Ed<'_, '_> {
 
     /// Writes over the picker's words. It also gives the selection before the write.
     fn links_replace(&mut self, text: &str) -> Option<(Written, Selection)> {
-        self.settle();
         let written = self.links_range().and_then(|range| {
             let (start, model) = (range.start, &self.model);
             let replaced = slice(model.source(), range.clone()).to_owned();
@@ -842,7 +849,6 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn insert_link(&mut self, key: &NoteKey) -> Result<(), String> {
-        self.settle();
         let model = &self.model;
         let (mut place, mut shown) = (model.insert_place(), None);
         if let Some((range, label)) = chosen(model) {
@@ -1078,7 +1084,7 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
 
 fn open_picker(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> Option<Open> {
     let open = state.read(cx).picker.open.clone()?;
-    let composing = edit(state, window, cx, |ed| ed.composing());
+    let composing = event(state, window, cx, |ed| ed.composing());
     (!composing).then_some(open)
 }
 

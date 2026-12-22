@@ -10,9 +10,9 @@ use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
+use splat_content_ui::note_editor::BlockKind;
 use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
 use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{BlockKind, Stamped};
 use std::ops::Range;
 
 pub(super) const NO_STYLE: &str = "Select words in one paragraph or cell, outside code and marks.";
@@ -34,7 +34,7 @@ enum CellMenu {
 
 struct Link {
     at: usize,
-    label: Stamped<Range<usize>>,
+    label: Range<usize>,
     target: Option<LinkTarget>,
 }
 
@@ -130,10 +130,9 @@ impl Ed<'_, '_> {
 
     /// Opens the menu at a point, or at the caret or the focused link. `false`: none fits there.
     pub(super) fn context_menu(&mut self, point: Option<Point<Pixels>>) -> bool {
-        self.end_hold();
-        self.settle();
         // A link that the Reader draws at the point, or that has the keyboard.
         let drawn = self.probe.context_link(point, self.window);
+        let drawn = drawn.and_then(|(at, line)| Some((self.now(at)?.get(), line)));
         let open = point.filter(|at| drawn.is_none() && self.in_open_area(*at, self.cx));
         let hit =
             open.and_then(|at| field::character_at_point(&self.s.input, at, self.window, self.cx));
@@ -141,8 +140,19 @@ impl Ed<'_, '_> {
         let caret = model.selection().map(|now| now.head.get());
         let mark = self.marks.find(|mark| match (point, caret) {
             (Some(point), _) => mark.bounds.contains(&point),
-            (None, Some(at)) => drawn.is_none() && mark.range.start <= at && at <= mark.range.end,
+            (None, Some(at)) if drawn.is_none() => self
+                .now_range(&mark.range)
+                .is_some_and(|range| range.start <= at && at <= range.end),
             _ => false,
+        });
+        let mark = mark.and_then(|mark| {
+            let range = self.now_range(&mark.range)?;
+            let cell = mark.cell.and_then(|cell| self.now_cell(cell));
+            Some(Mark {
+                range,
+                cell,
+                ..mark
+            })
         });
         let input = self.input.read(self.cx);
         let selected = model.display().map(|view| view.selection.range());
@@ -160,7 +170,6 @@ impl Ed<'_, '_> {
         let link = at.and_then(|at| {
             let (_, label) = model.link_around(at..at)?;
             let target = self.source_link(at, self.cx).filter(LinkTarget::editable);
-            let label = model.stamp(label);
             Some(Link { at, label, target })
         });
         // Where the caret goes, and the line that the menu opens at.
@@ -314,7 +323,7 @@ impl Menu<'_> {
     fn link(&self, mut layer: LayerMenu, link: &Link, cx: &App) -> LayerMenu {
         let (at, label) = (link.at, link.label.clone());
         let edit = MenuItem::new("Edit label");
-        layer = layer.item(self.item(edit, move |ed| ed.edit_range(&label, false)));
+        layer = layer.item(self.item(edit, move |ed| ed.edit_range(label.clone(), false)));
         let links = &self.editor.host.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
