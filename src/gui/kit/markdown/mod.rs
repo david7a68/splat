@@ -105,11 +105,7 @@ fn host(cx: &App) -> Option<StateContext> {
 }
 
 pub fn link_index_of(cx: &App) -> Option<Arc<ContentIndex>> {
-    link_index(&host(cx)?)
-}
-
-fn link_index(ctx: &StateContext) -> Option<Arc<ContentIndex>> {
-    ctx.get(crate::requests::LINK_INDEX)
+    host(cx)?.get(crate::requests::LINK_INDEX)
 }
 
 #[derive(IntoElement)]
@@ -603,13 +599,16 @@ struct Prepared {
     embedded: HashMap<ElementId, Entity<Prepared>>,
 }
 
+/// The matches up to an embed, and the embed's block and first byte.
+type Stretch = (Found, Option<(usize, usize)>);
+
 struct KeptFound {
     blocks: Rc<Vec<Block>>,
     query: Revision,
     within: Range<usize>,
     hole: Option<Range<usize>>,
     found: Found,
-    parts: Rc<Vec<(Found, Option<(usize, usize)>)>>,
+    parts: Rc<Vec<Stretch>>,
 }
 
 struct FoundPart {
@@ -630,7 +629,7 @@ impl Markdown {
 
     fn prepare(&mut self, window: &mut Window, cx: &mut App) -> Entity<Prepared> {
         self.ctx = host(cx);
-        let index = self.ctx.as_ref().and_then(link_index);
+        let index = link_index_of(cx);
         let kept = match &self.kept_in {
             Some(kept) => kept.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |_, _| Prepared::default()),

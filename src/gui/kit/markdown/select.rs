@@ -213,8 +213,8 @@ impl Press {
     fn copy(&self, head: Place) -> Option<String> {
         let range = self.range(head)?;
         let mut copied = String::new();
-        for part in range.start.part..=range.end.part {
-            let Part { doc, lines, hidden } = &self.parts[part];
+        let parts = self.parts.iter().enumerate().take(range.end.part + 1);
+        for (part, Part { doc, lines, hidden }) in parts.skip(range.start.part) {
             for line in lines.clone() {
                 let words = &doc.lines[line];
                 let start = Place {

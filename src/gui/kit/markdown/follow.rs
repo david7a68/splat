@@ -1,7 +1,8 @@
 //! Where a link goes when the DM follows it, and what it says about that.
-use super::{LinkTarget, Markdown, link_index};
+use super::{LinkTarget, Markdown};
 use crate::lookup::card::Destination;
 use crate::markdown_view::{self, NOTE_LINK};
+use crate::requests::LINK_INDEX;
 use crate::rolls::{self, RollSource};
 use gpui::{App, Window};
 
@@ -102,7 +103,7 @@ pub(super) fn hint(target: &LinkTarget) -> Option<String> {
 }
 
 pub(super) fn destination(doc: &Markdown, target: &LinkTarget) -> Option<Destination> {
-    let index = link_index(doc.ctx.as_ref()?)?;
+    let index = doc.ctx.as_ref()?.get(LINK_INDEX)?;
     match target {
         LinkTarget::Note(words) => Some(index.note_link(words, doc.file.as_ref())),
         LinkTarget::Lookup(words) => Some(index.bold_name(words)),
@@ -112,7 +113,7 @@ pub(super) fn destination(doc: &Markdown, target: &LinkTarget) -> Option<Destina
 
 pub(super) fn accessible_name(doc: &Markdown, words: &str, target: &LinkTarget) -> String {
     let opens = |note: &str| {
-        let index = link_index(doc.ctx.as_ref()?)?;
+        let index = doc.ctx.as_ref()?.get(LINK_INDEX)?;
         match index.resolve_link(note, doc.file.as_ref()) {
             crate::world::Go::Item(at, _) => Some(index.items[at].entry.name.clone()),
             _ => None,

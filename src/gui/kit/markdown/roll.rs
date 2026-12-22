@@ -60,9 +60,11 @@ impl Draw {
 
     /// A table keeps its roll while the words around it change, but not its own.
     fn roll_key(&self, at: usize, table: &parse::Table, key: &str) -> TableKey {
-        let same = |block: &&parse::Block| {
-            matches!(block, parse::Block::Table(table)
-                if table.rolls.as_ref().is_some_and(|rolls| matches!(rolls, Ok(rolls) if rolls.marker.key == key)))
+        let same = |block: &&parse::Block| match block {
+            parse::Block::Table(table) => {
+                matches!(table.roll(), Some(Ok(r)) if r.marker.key == key)
+            }
+            _ => false,
         };
         let nth = self.blocks[..at].iter().filter(same).count();
         let cells = table.rows.iter().flatten().map(|cell| &cell.words.text);
@@ -80,10 +82,10 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let rolls = table.roll().and_then(Result::ok).zip(table.control);
-        let rolls = rolls
-            .map(|(rolls, control)| (rolls, control, self.roll_key(at, table, &rolls.marker.key)));
-        let result = rolls
-            .zip(self.doc.ctx.as_ref())
+        let key = |rolls: &parse::Rolls| self.roll_key(at, table, &rolls.marker.key);
+        let rolls = rolls.map(|(rolls, control)| (rolls, control, key(rolls)));
+        let shown = rolls.zip(self.doc.ctx.as_ref());
+        let result = shown
             .and_then(|((rolls, _, key), ctx)| roll_table::result_in(ctx, key, &rolls.marker.key));
         let recorder = self.recorder(at);
         let measure = self.prose_measure.filter(|_| {

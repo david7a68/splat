@@ -93,7 +93,7 @@ impl Map {
             holds.then(|| stretch.shown.clone())
         });
         let first = spans.next().unwrap_or(0..0);
-        let end = spans.last().map_or(first.end, |last| last.end);
+        let end = spans.next_back().map_or(first.end, |last| last.end);
         first.start..end
     }
 
@@ -259,6 +259,9 @@ pub(super) struct Editable {
     pub map: Rc<Map>,
 }
 
+/// A block, a row and a column.
+type CellPlace = (usize, usize, usize);
+
 pub(super) struct Placement {
     pub top: Pixels,
     pub bottom: Pixels,
@@ -271,7 +274,7 @@ pub(super) struct Placement {
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
     links: RefCell<Vec<(Bounds<Pixels>, usize, FocusHandle)>>,
-    cells: RefCell<Vec<((usize, usize, usize), Bounds<Pixels>)>>,
+    cells: RefCell<Vec<(CellPlace, Bounds<Pixels>)>>,
     editable: RefCell<Vec<Editable>>,
     control: cell::Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
@@ -475,7 +478,7 @@ impl Presses {
             rows
         };
         let mut rows: Vec<_> = hits.iter().flat_map(row).collect();
-        rows.sort_by(|a, b| a.top.cmp(&b.top));
+        rows.sort_by_key(|row| row.top);
         rows
     }
 

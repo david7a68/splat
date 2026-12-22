@@ -305,8 +305,8 @@ impl State {
         let same = |(now, was): (&Part, &Part)| {
             now.id == was.id && now.found.revision() == was.found.revision()
         };
-        let pairs = drawing.iter().zip(&self.shown);
-        let same = drawing.len() == self.shown.len() && pairs.map(same).all(|same| same);
+        let mut pairs = drawing.iter().zip(&self.shown);
+        let same = drawing.len() == self.shown.len() && pairs.all(same);
         self.shown = drawing;
         let held = self.held.take();
         let moved = !matches!(held, None | Some(Held::Match(..)));

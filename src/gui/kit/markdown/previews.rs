@@ -72,9 +72,8 @@ impl Previews {
 
     pub(super) fn items(&self) -> impl Iterator<Item = &Preview> {
         let open = self.open_section();
-        self.items
-            .iter()
-            .filter(move |item| Some(item.range.start) != open)
+        let items = self.items.iter();
+        items.filter(move |item| Some(item.range.start) != open)
     }
 }
 
@@ -92,9 +91,8 @@ pub(crate) struct Visual {
 impl Visual {
     /// The page can have previews for older words.
     pub(crate) fn at(mut self, revision: Option<BodyRevision>) -> Self {
-        self.previews = self
-            .previews
-            .filter(|items| Some(items.revision) == revision);
+        let fresh = |items: &Previews| Some(items.revision) == revision;
+        self.previews = self.previews.filter(fresh);
         self
     }
 }

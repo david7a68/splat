@@ -57,10 +57,8 @@ impl Line {
     }
 
     pub fn part(&self, range: &Range<usize>) -> Option<Bounds<Pixels>> {
-        let (start, end) = (
-            range.start.max(self.bytes.start),
-            range.end.min(self.bytes.end),
-        );
+        let start = range.start.max(self.bytes.start);
+        let end = range.end.min(self.bytes.end);
         let (left, right) = (start < end).then(|| (self.x(start), self.x(end)))?;
         let bounds = Bounds::new(point(left, self.top), size(right - left, self.height));
         (right > left).then_some(bounds)

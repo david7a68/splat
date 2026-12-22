@@ -291,13 +291,15 @@ impl Source {
     }
 }
 
+type Art<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Inputs<'a> {
     pub mode: Mode,
     pub index: Option<&'a crate::lookup::ContentIndex>,
     pub from: Option<&'a crate::lookup::NoteFile>,
     pub source: Source,
-    pub art: Option<&'a dyn Fn(&str) -> Option<PathBuf>>,
+    pub art: Option<Art<'a>>,
     pub managed: Option<Managed>,
     pub sections: Option<Sections>,
     /// Whether the DM holds a callout another way than written.
