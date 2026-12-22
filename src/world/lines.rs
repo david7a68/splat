@@ -797,6 +797,23 @@ mod tests {
         );
         assert!(named[7].links_to(&["session 1".into()]));
         assert_eq!(named[1].words(), words[1]);
+        // A session's lines have their places in the text that the reader shows.
+        let note = crate::world::PlainNote {
+            path: "Sessions/Ferry.md".into(),
+            name: "Ferry".into(),
+            role: crate::world::Role::Session,
+            body: "# Ferry\n\nRain all day,\nand fog.\n\n- [[Session 1]] closed\n  at dusk.\n- Bells.\n"
+                .into(),
+            source_text: 0,
+            session_front: None,
+            properties: None,
+        };
+        let (body, lines) = indexed_note(&note, &Default::default(), &names);
+        let places = lines
+            .iter()
+            .map(|line| &body[line.source.range(&body).unwrap()]);
+        let places: Vec<_> = places.map(|words| words.split(' ').next_back()).collect();
+        assert_eq!(places, ["fog.", "dusk.", "Bells."].map(Some), "{body}");
     }
 
     #[test]
