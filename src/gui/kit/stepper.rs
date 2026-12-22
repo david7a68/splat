@@ -65,9 +65,7 @@ pub struct Stepper {
     on_escape: Option<super::OnAct>,
     step: i64,
     report: Option<Report>,
-    /// The page hears each key, not only Enter, a step or the end of the entry.
-    live: bool,
-    /// The page keeps the words that are no number: these, or none.
+    /// The page hears each key, and keeps the words that are no number: these, or none.
     kept: Option<Option<String>>,
 }
 
@@ -90,7 +88,6 @@ impl Stepper {
             on_escape: None,
             step: 1,
             report: None,
-            live: true,
             kept: None,
         }
     }
@@ -104,21 +101,16 @@ impl Stepper {
         on_escape(fn()),
     }
 
-    pub fn on_change(mut self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_enter_or_leave(
+        mut self,
+        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.report = Some(Rc::new(move |value, window, cx| {
             if let Ok(value) = value {
                 change(value, window, cx);
             }
         }));
         self
-    }
-
-    pub fn on_enter_or_leave(
-        mut self,
-        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.live = false;
-        self.on_change(change)
     }
 
     pub fn review(
@@ -187,8 +179,7 @@ impl Shown {
 impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let field = self;
-        let (shown, live) = (field.shown, field.live);
-        let (kept, report) = (field.kept, field.report);
+        let (shown, kept, report) = (field.shown, field.kept, field.report);
         let child = |name: &'static str| ElementId::from((field.id.clone(), name));
         let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::default());
         let range = field.range;
@@ -217,6 +208,7 @@ impl RenderOnce for Stepper {
             Accept,
             Cancel,
         }
+        let typing = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
                 return;
@@ -230,7 +222,7 @@ impl RenderOnce for Stepper {
                         e.typed = Some(words.to_owned());
                         e.current(shown, &range)
                     });
-                    live.then(|| next.ok_or_else(|| words.to_owned()))
+                    kept.is_some().then(|| next.ok_or_else(|| words.to_owned()))
                 }
                 Edit::Accept => current.filter(|_| typing).map(Ok),
                 Edit::Step(by) => current.map(|n| {
@@ -258,12 +250,24 @@ impl RenderOnce for Stepper {
             }
             window.refresh();
         };
-        let button = |by, id, icon, name: &str, end: Option<String>| {
-            let action = edit.clone();
+        let mut button = |by, id, icon, name: &str, end: Option<String>| {
+            let (action, typing) = (edit.clone(), typing.clone());
+            let stop = super::focus::own_handle(&child(id), window, cx);
             let locked = field.blocked.clone().or_else(|| warning.clone());
-            IconButton::new(child(id), icon, format!("{name} {}", field.name))
+            let button = IconButton::new(child(id), icon, format!("{name} {}", field.name))
+                .track(&stop)
                 .blocked(locked.or(end.map(Into::into)))
-                .on_click(move |_, window, cx| action(Edit::Step(by), window, cx))
+                .on_click(move |_, window, cx| {
+                    action(Edit::Step(by), window, cx);
+                    window.focus(&stop, cx);
+                });
+            // The typed words stay an entry until the press ends: both are one change.
+            let press = move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+                if typing.read(cx).typed.is_some() {
+                    window.prevent_default();
+                }
+            };
+            gpui::div().capture_any_mouse_down(press).child(button)
         };
         let least = current.is_some_and(|n| n <= low);
         let least = least.then(|| format!("Minimum {}", shown.words(low)));

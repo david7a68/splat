@@ -494,7 +494,7 @@ fn text_row(
     labelled(label, div().w(px(320.0)).min_w(LABEL_WIDTH).child(field))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum How {
     Same,
     Set,

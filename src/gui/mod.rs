@@ -218,7 +218,9 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
-        let lost = cx.on_focus_lost(window, |root, window, cx| window.focus(&root.focus, cx));
+        let lost = cx.on_focus_lost(window, |root, window, cx| {
+            kit::menu::take_lost_focus(&root.focus, window, cx);
+        });
         let root = cx.entity().downgrade();
         let this_window = window.window_handle();
         let ctx = ctx.clone();

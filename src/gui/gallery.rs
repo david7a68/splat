@@ -455,9 +455,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let controls = v_flex()
         .gap(S)
         .child(
-            kit::Stepper::new("g-number", "Players", gallery.layouts.players, 1..=12).on_change(
-                kit::on_edit(cx, |root, n: &i64| root.gallery_mut().layouts.players = *n),
-            ),
+            kit::Stepper::new("g-number", "Players", gallery.layouts.players, 1..=12)
+                .on_enter_or_leave(kit::on_edit(cx, |root, n: &i64| {
+                    root.gallery_mut().layouts.players = *n
+                })),
         )
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx));
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
