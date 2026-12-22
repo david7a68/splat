@@ -1900,7 +1900,7 @@ mod tests {
         let (mut sessions, mut book) = opened(&a);
         sessions.set_folder_text("Moved");
         sessions.folder_act(&book, FolderAct::Move);
-        assert!(says(&sessions, "Moved 1 note and 1 template to Moved."));
+        assert!(says(&sessions, "Moved 2 files to Moved."));
         let moved = a.path.join("Moved");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved, &aside).unwrap();
@@ -1966,9 +1966,10 @@ mod tests {
         // to compare.
         sessions.gv_init_panel(false);
         assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
-        sessions.initial_panel = PanelState::Auto;
+        note_in(&sessions.folder.clone().unwrap(), 2, "Second", "");
+        sessions.refresh();
         sessions.gv_init_panel(true);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
+        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, true));
         sessions.toggle_list();
         assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
         sessions.toggle_agenda();

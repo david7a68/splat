@@ -300,7 +300,15 @@ impl Recording {
     }
 
     pub fn begun(&self) -> bool {
-        self.transcript || self.stored("Failed") || self.stored(CANCELLED)
+        self.transcript || self.job_ended()
+    }
+
+    pub fn can_continue(&self) -> bool {
+        !self.summary || self.job_ended()
+    }
+
+    fn job_ended(&self) -> bool {
+        self.stored("Failed") || self.stored(CANCELLED)
     }
 
     fn stored(&self, start: &str) -> bool {
@@ -923,7 +931,7 @@ impl Sessions {
         }
         let asked = self.confirm_again.take();
         let replace = asked.filter(|replace| replace.recording() == recording.path);
-        if recording.summary && replace.is_none() {
+        if !recording.can_continue() && replace.is_none() {
             self.confirm_again = Some(Replace::of(&recording.path));
             return;
         }

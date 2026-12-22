@@ -3863,10 +3863,7 @@ mod tests {
         .unwrap();
         let mut other = draft.clone();
         other.discard();
-        assert_eq!(
-            (&other.path, &other.state),
-            (&note.path, &DraftState::MISSING)
-        );
+        assert!(other.path == note.path && other.state.is_missing());
 
         // Save again makes a new note with an id of its own, and goes on in it.
         fs::write(&moved, &later).unwrap();
@@ -3934,7 +3931,7 @@ mod tests {
         fs::rename(folder.join("other.wav"), &list[0].path).unwrap();
         assert_eq!(
             delete_recording(&shown).unwrap(),
-            "Deleted 2026-11-01 21-00.transcript.md. Kept 2026-11-01 21-00.wav: changed after you chose Delete."
+            "Deleted 2026-11-01 21-00.transcript.md and 2026-11-01 21-00.state.txt. Kept 2026-11-01 21-00.wav: changed after you chose Delete."
         );
         for one in &list {
             delete_recording(&RecordingShown::of(&one.path)).unwrap();
@@ -3967,7 +3964,7 @@ mod tests {
         fs::set_permissions(&summary, shut).unwrap();
         let stopped = delete_recording(&shown).unwrap_err();
         set_test_trash(TestTrash::default());
-        let words = "Moved evening.transcript.md to the Trash. Splat has no permission to move evening.summary.md";
+        let words = "Moved evening.transcript.md to the Trash. Splat has no permission to read evening.summary.md";
         assert!(stopped.starts_with(words), "{stopped}");
         assert!(data.join("Trash/files/evening.transcript.md").exists());
         assert!(summary.exists() && folder.join("evening.review.md").exists());

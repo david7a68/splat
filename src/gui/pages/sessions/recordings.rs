@@ -209,7 +209,7 @@ fn row(
         let status = kit::Status::new(state.icon, state.word, theme::color(state.word_color));
         column = column.child(kit::status(&status));
         let reason = recording.reason().map(|mut words| {
-            if block.is_some() || recording.summary {
+            if block.is_some() || !recording.can_continue() {
                 words = without_retry_advice(&words);
             }
             if recovers {
@@ -265,7 +265,7 @@ fn row(
         }
     }
     let mut details = None;
-    if finished && !recording.summary {
+    if finished && recording.can_continue() {
         let words = match recording.begun() {
             true => "Continue processing",
             false => "Process",

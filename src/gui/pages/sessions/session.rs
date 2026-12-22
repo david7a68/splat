@@ -637,7 +637,8 @@ fn last_time(
         let row = kit::h_flex().flex_none().gap(XS).child(button);
         row.children(parts.map(kit::secondary_text))
     });
-    let preview = (!last.preview.is_empty()).then(|| {
+    let narrow = width < READER_MEASURE;
+    let preview = (!narrow && !last.preview.is_empty()).then(|| {
         kit::text::one_line(Type::Small, colors().muted, format!("— {}", last.preview))
             .max_w(READER_MEASURE)
             .flex_shrink_1()
@@ -650,7 +651,7 @@ fn last_time(
         .child(kit::secondary_text("Last time:").flex_none())
         .child(link)
         .children(preview);
-    let line = match width < READER_MEASURE {
+    let line = match narrow {
         true => kit::v_flex(),
         false => kit::h_flex().gap_x(L),
     };

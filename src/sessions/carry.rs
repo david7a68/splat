@@ -712,7 +712,7 @@ mod tests {
         write("South/Twin.md", "A twin.\n");
         let tonight = note(&dir, 2, "The Crossing", "");
         let body = format!(
-            "Rune \u{E000}0\u{E000} here.\n\n![[{}#What happened]]\n\n![[Archive/Same#What happened]]\n\n![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\n{}%%\n\nAfter the comment.\n",
+            "Rune \u{E000}0\u{E000} here.\n\n![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n![[Archive/Same#What happened]]\n\n![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\n{}%%\n\nAfter the comment.\n",
             last.link(),
             tonight.link(),
             "A hidden line.\n".repeat(80),
@@ -755,6 +755,7 @@ mod tests {
             "Gate\nThe gate is iron.",
             "After the comment.",
             "The recap’s source is gone: Recent/Same › No such part.",
+            "![[Archive/Same#What happened]]",
             "Gate has no heading “Nobody”, so its embed shows nothing.",
             "2 notes are named Twin, so its embed shows nothing.",
             "No note is named Nowhere, so its embed shows nothing.",
