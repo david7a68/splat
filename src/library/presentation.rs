@@ -148,6 +148,29 @@ pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
     }
 }
 
+/// The warning for a first heading that is not the entry's name, and the place of its words.
+pub fn heading_differs(entry: &Entry) -> Option<(String, std::ops::Range<usize>)> {
+    let options = pulldown_cmark::Options::empty();
+    let mut events = splat_content::markdown_events::offset_events(&entry.body, options);
+    let range = events.find_map(|(event, range)| match event {
+        Event::Start(Tag::Heading { level, .. }) => (level == HeadingLevel::H1).then_some(range),
+        _ => None,
+    })?;
+    let line = entry.body[range.clone()].lines().next()?;
+    let (words, name) = (line.strip_prefix("# ")?.trim(), &entry.name);
+    let warning = format!("The first heading says {words}, but the name is {name}.");
+    (words != name).then_some((warning, range.start + 2..range.start + line.len()))
+}
+
+/// The note with the entry's name in its first heading.
+pub fn name_heading(text: &str, entry: &Entry) -> Option<String> {
+    let text = splat_content::normalise_line_endings(text);
+    let mut body = entry.body.to_string();
+    let head = text.strip_suffix(&body)?;
+    body.replace_range(heading_differs(entry)?.1, &entry.name);
+    Some(format!("{head}{body}"))
+}
+
 pub fn challenge_text(entry: &Entry) -> Option<&str> {
     let text = entry.fields.get("splat_creature")?["cr_text"].as_str()?;
     (!text.trim().is_empty()).then_some(text)

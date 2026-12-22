@@ -439,6 +439,62 @@ fn a_discarded_draft_goes_back_to_its_own_entry() {
 }
 
 #[test]
+fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
+    let mut bench = Bench::new(&["Ash", "Birch"]);
+    let guard = note_text("Guard", "creature", None)
+        .replace("| Hit Points |  |", "| Hit Points | 52 |")
+        .replace("| Armor Class |  |", "| Armor Class | 17 |")
+        + "\n**Hit Points** 45 (6d8)\n\nArmor Class: 17\nHP 45\n";
+    bench.write("Guard.md", &guard);
+    let renamed = rule("Elm").replace("# Elm", "# Ash") + "\n# Ash\n";
+    bench.write("Ash.md", &renamed);
+    bench.library.choose_scope(Scope::All);
+    bench.watch();
+    let marked = |bench: &Bench| {
+        let loaded = bench.library.loaded.as_ref().unwrap();
+        let row = loaded.row_line(bench.at("Ash.md"), Scope::All, None);
+        row.contains("First heading differs · Rule")
+    };
+    let shown = |library: &Library| library.acts.shown(|owner| library.shows_act(owner)).count();
+    let found = |bench: &Bench, words: &str| {
+        let lines = bench.library.corrections();
+        assert!(lines.len() == 1 && lines[0].0 == words);
+        lines[0].clone()
+    };
+
+    // From the reader, in the file.
+    bench.open("Ash.md");
+    assert!(marked(&bench));
+    let line = found(&bench, "The first heading says Ash, but the name is Elm.");
+    bench.library.correct(&line);
+    bench.frame();
+    assert_eq!(bench.read("Ash.md"), renamed.replacen("# Ash", "# Elm", 1));
+    assert!(bench.library.corrections().is_empty() && !marked(&bench));
+    assert_eq!(shown(&bench.library), 1);
+    bench.open("Birch.md");
+    assert_eq!(shown(&bench.library), 0, "the result shows with its entry");
+    assert_eq!(bench.undo("Undo heading change"), None);
+    assert_eq!(bench.read("Ash.md"), renamed);
+    bench.open("Ash.md");
+    bench.write("Ash.md", renamed.clone() + "Outside.\n");
+    bench.library.correct(&line);
+    assert!(bench.refusal().unwrap().contains("changed on disk"));
+    assert_eq!(bench.read("Ash.md"), renamed + "Outside.\n");
+
+    // From the editor, in the draft.
+    bench.open("Guard.md");
+    assert!(bench.library.corrections().is_empty());
+    bench.library.set_source(true);
+    let vital = "Hit Points line says 45; stat block says 52. The fight uses 52.";
+    bench.library.correct(&found(&bench, vital));
+    let corrected = guard.replace("| Hit Points | 52 |", "| Hit Points | 45 |");
+    assert_eq!(bench.library.draft_text(), corrected);
+    assert!(bench.library.corrections().is_empty() && bench.read("Guard.md") == guard);
+    assert_eq!(bench.undo("Undo stat change"), None);
+    assert_eq!(bench.library.draft_text(), guard);
+}
+
+#[test]
 fn a_link_or_the_history_opens_beside_a_draft() {
     let mut bench = Bench::new(&["Ash", "Birch"]);
     bench.open("Ash.md");

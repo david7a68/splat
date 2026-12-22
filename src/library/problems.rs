@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone)]
 pub(super) struct Problem {
     text: String,
-    /// The row says these words, and not only that the note needs fixing.
-    marks: bool,
+    /// What the row says. Without it the row says only that the note needs fixing.
+    mark: Option<String>,
 }
 
 /// A row of the menu of files to fix. Without a file it only tells.
@@ -121,7 +121,7 @@ impl Loaded {
 
     fn problems_of(&self, at: usize, found: Vec<String>) -> Vec<Problem> {
         let note = &self.notes[at];
-        let of = |text| Problem { text, marks: false };
+        let of = |text| Problem { text, mark: None };
         let mut problems: Vec<_> = found.into_iter().map(of).collect();
         if let Some(error) = &note.error {
             let readable = note.fault.is_none() && !note.manifest_gone;
@@ -134,7 +134,12 @@ impl Loaded {
             let tables = crate::roll_table::fault_count(&entry.body);
             if tables > 0 {
                 let text = design::count(tables, "table fault", "table faults");
-                problems.push(Problem { text, marks: true });
+                let mark = Some(text.clone());
+                problems.push(Problem { text, mark });
+            }
+            if let Some((text, _)) = presentation::heading_differs(entry) {
+                let mark = Some("First heading differs".to_owned());
+                problems.push(Problem { text, mark });
             }
         }
         problems
@@ -152,8 +157,8 @@ impl Loaded {
     ) -> Option<String> {
         let problems = self.problems.get(&at).map_or(&[][..], Vec::as_slice);
         let note = &self.notes[at];
-        let own = problems.iter().filter(|problem| problem.marks);
-        let mut marks: Vec<_> = own.map(|problem| problem.text.clone()).collect();
+        let own = problems.iter().filter_map(|problem| problem.mark.clone());
+        let mut marks: Vec<_> = own.collect();
         let broken = index.map_or(0, |index| broken_links(note, index));
         if broken > 0 {
             marks.push(design::count(broken, "broken link", "broken links"));

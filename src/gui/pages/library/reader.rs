@@ -531,6 +531,12 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
         let id = format!("library-line-{line}");
         warn(words, quiet_choice(id, label, None, go, cx));
     }
+    for (at, line) in library.corrections().into_iter().enumerate() {
+        let (words, label) = (line.0.clone(), format!("Use {}", line.1));
+        let correct = move |root: &mut SplatRoot| root.app.library.correct(&line);
+        let id = format!("library-correct-{at}-{label}");
+        warn(words, quiet_choice(id, label, None, correct, cx));
+    }
     let locked = library.page_locked();
     let linked = index.map_or_else(Vec::new, |index| library.campaign_links(index));
     for (id, words, label) in linked {

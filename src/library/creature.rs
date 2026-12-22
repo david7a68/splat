@@ -50,6 +50,44 @@ pub fn has_stats(entry: &Entry) -> bool {
     entry.kind == "creature" && entry.fields.contains_key("splat_stats")
 }
 
+/// A number of the stat block in a line of prose: its name, its key and its value.
+pub type PrintedVital = (&'static str, &'static str, i64);
+
+fn printed_vital(line: &str) -> Option<PrintedVital> {
+    let plain = line.trim().replace('*', "");
+    let read = |name, short, key| {
+        let rest = plain.strip_prefix(name).or(plain.strip_prefix(short))?;
+        let value = rest.strip_prefix([' ', ':'])?.trim_start_matches(':');
+        Some((name, key, value.split_whitespace().next()?.parse().ok()?))
+    };
+    read("Hit Points", "HP", "max_hp").or_else(|| read("Armor Class", "AC", "armor_class"))
+}
+
+/// The printed numbers that are not those of the stat block, each with its warning.
+pub fn vital_checks(entry: &Entry) -> Vec<(PrintedVital, String)> {
+    let mut checks = Vec::new();
+    let body = if has_stats(entry) { &*entry.body } else { "" };
+    let events = splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES);
+    let paragraphs = events.filter(|(event, _)| matches!(event, Event::Start(Tag::Paragraph)));
+    let lines = paragraphs.flat_map(|(_, range)| body[range].lines());
+    for (name, key, printed) in lines.filter_map(printed_vital) {
+        if let Some(used) = stat(entry, key).filter(|used| *used != printed) {
+            let words = format!("{name} line says {printed}; stat block says {used}.");
+            let words = format!("{words} The fight uses {used}.");
+            checks.push(((name, key, printed), words));
+        }
+    }
+    checks.dedup();
+    checks
+}
+
+/// The note with this value in its stat block.
+pub fn use_vital(text: &str, entry: &Entry, key: &str, value: i64) -> Result<String, String> {
+    let mut stats = entry.fields["splat_stats"].clone();
+    stats[key]["value"] = value.into();
+    splat::content::formats::patch_model(text, &[("splat_stats", Some(stats))])
+}
+
 pub fn section_prose<'a>(
     entry: &Entry,
     section: &presentation::ReadingSection<'a>,

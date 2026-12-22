@@ -1426,8 +1426,8 @@ page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, howeve
 file is its owner and its path. The error icon means that a file cannot be read; else the icon is the
 warning. While a draft holds the page, give that reason first and show the files as text. A row marks its
 file's faults: the error icon with the cause or `Line 4` for a file that cannot be read, and the warning
-icon with `Same entry in two files`, `2 broken links` or `Needs fixing` for any other. The kind `Cannot be
-read` holds the unreadable files.
+icon with `Same entry in two files`, `First heading differs`, `2 broken links` or `Needs fixing` for any
+other. The kind `Cannot be read` holds the unreadable files.
 
 A file that cannot be read has the file name as its title, and its message says `this file`, because the
 file line has the path. Offer `Try again` when the disk refused the file, and `Fix in editor` when its words
