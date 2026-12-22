@@ -1,58 +1,291 @@
-//! The DM screen's plain data, with no GPUI (`docs/design-system.md`, The DM screen): tiles on
-//! named grids of 12 columns, read from `DM screen.json` in the campaign's root.
-//!
-//! - [`Place`]: a tile's whole cells. A place cannot be outside the 12 columns once made.
-//! - [`Grid`]: one arrangement. Its tiles change only through [`Grid::apply`], the one function
-//!   that checks that no two tiles share a cell.
-//! - [`Kind`]: what a tile shows. A new kind is one variant here and one module (its spec in
-//!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
-//!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
-//! - [`file`]: the file's serde types, layout validation and the built-in DM screen.
-//! - [`Tabs`]: the ordered views of a tile. The selected tab is resolved from a local preference.
-//! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
-//! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
-//! - [`DmScreen`]: the campaign's DM screen as Splat read it, following its file.
+//! The DM screen's data: tiles of tabs on named grids of 12 columns.
 pub mod fight;
 mod file;
-mod grid;
-mod hold;
 mod kind;
-mod mode;
-/// The one type of a resolved reference (`splat_sessions_ui::resolved`), which the Sessions plan
-/// resolves its lines to too.
-pub use splat_sessions_ui::resolved;
 mod pins;
 mod settings;
-mod state;
-mod tabs;
-mod view;
-mod write;
-
-pub use file::STARTER_ROWS;
-pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
-pub use hold::{
-    Committed, GridRename, Held, OnGrid, OnScreen, OnTab, OnTile, Pending, Reason, SettingsDraft,
-    TabSelection,
-};
-pub use kind::{
-    CannotShow, ENTRY, ENTRY_LEAST, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title,
-};
-pub use mode::{Gauge, Ground, Mode, Move, PageMode, ScreenForm};
-pub use pins::{Found, Pin, resolve, resolve_at};
-pub use settings::{Kept, RowHeight, settings};
+mod store;
 #[cfg(test)]
-pub(crate) use state::ASKS_FOR_ITS_WAKE;
-pub(crate) use state::Follow;
-pub use state::{DmScreen, FileName, Screen, ScreenFile, Unreadable};
-pub use tabs::{SelectedTab, Tab, TabId, TabMove, Tabs};
-pub use view::{GridKey, ScreenKey, ShownGrid, TabKey, TileKey, View};
-pub use write::{FooterAct, FreeWords, Shows, TileAnswer, Undone, Why};
+mod tests;
 
-/// A two-column tile keeps 106 px at this width with the 16 px gap. Below this
-/// width the viewport scrolls, leaving the grid and its targets in place.
+pub use file::{STARTER_ROWS, Screen};
+pub use kind::{ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Target, Title, Why};
+pub use pins::{Found, Pin, resolve, resolve_at};
+use serde_json::{Map, Value};
+pub use settings::{Kept, RowHeight};
+pub use splat_sessions_ui::resolved;
+#[cfg(test)]
+pub(crate) use store::ASKS_FOR_ITS_WAKE;
+pub(crate) use store::Follow;
+pub use store::{DmScreen, FILE, ShownGrid, TabKey, TileKey, Unreadable, View};
+
 pub const MIN_GRID_WIDTH: f32 = 720.0;
+pub const COLUMNS: u16 = 12;
+const LAST_ROW: u32 = 9_999;
+const MOST_ROWS: u32 = 99;
 
-/// A tile's box on the page, in pixels from the grid's top left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub cols: u16,
+    pub rows: u32,
+}
+
+impl Span {
+    fn max(self, other: Self) -> Self {
+        Self {
+            cols: self.cols.max(other.cols),
+            rows: self.rows.max(other.rows),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub col: u16,
+    pub row: u32,
+    pub span: Span,
+}
+
+impl Place {
+    pub fn new(col: u16, row: u32, span: Span) -> Option<Self> {
+        let inside = (1..=COLUMNS).contains(&span.cols)
+            && col <= COLUMNS - span.cols
+            && (1..=MOST_ROWS).contains(&span.rows)
+            && row <= LAST_ROW;
+        inside.then_some(Self { col, row, span })
+    }
+
+    pub fn inside(col: i64, row: i64, cols: i64, rows: i64, least: Span) -> Self {
+        let cols = cols.clamp(i64::from(least.cols.max(1)), i64::from(COLUMNS)) as u16;
+        let rows = rows.clamp(i64::from(least.rows.max(1)), i64::from(MOST_ROWS)) as u32;
+        Self {
+            col: col.clamp(0, i64::from(COLUMNS - cols)) as u16,
+            row: row.clamp(0, i64::from(LAST_ROW)) as u32,
+            span: Span { cols, rows },
+        }
+    }
+
+    pub fn end_row(self) -> u32 {
+        self.row + self.span.rows
+    }
+
+    pub fn overlaps(self, other: Self) -> bool {
+        self.col < other.col + other.span.cols
+            && other.col < self.col + self.span.cols
+            && self.row < other.end_row()
+            && other.row < self.end_row()
+    }
+
+    fn holds(self, least: Span) -> bool {
+        self.span.cols >= least.cols && self.span.rows >= least.rows
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub id: String,
+    pub kind: Kind,
+    /// Fields that this Splat does not know, here and below: every write keeps them.
+    extra: Map<String, Value>,
+}
+
+impl Tab {
+    pub fn new(id: impl Into<String>, kind: Kind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub id: String,
+    pub place: Place,
+    pub tabs: Vec<Tab>,
+    extra: Map<String, Value>,
+}
+
+const STRIP: Span = Span { cols: 3, rows: 2 };
+
+impl Tile {
+    pub const FIRST_TAB: &str = "view";
+    pub const EMPTY_TITLE: &str = "Empty tile";
+    pub const EMPTY_ABOUT: &str = "A tile with no tabs. Use Add tab to fill it.";
+
+    pub fn new(id: impl Into<String>, place: Place, tabs: Vec<Tab>) -> Self {
+        Self {
+            id: id.into(),
+            place,
+            tabs,
+            extra: Map::new(),
+        }
+    }
+
+    pub fn of(place: Place, kind: Option<Kind>) -> Self {
+        let tabs = kind.map(|kind| Tab::new(Self::FIRST_TAB, kind));
+        Self::new(new_id(), place, tabs.into_iter().collect())
+    }
+
+    pub fn tab(&self, id: &str) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn selected(&self, preferred: Option<&str>) -> Option<&Tab> {
+        preferred
+            .and_then(|id| self.tab(id))
+            .or_else(|| self.tabs.first())
+    }
+
+    pub fn has_lookup(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.kind == Kind::Lookup)
+    }
+
+    pub fn entry(&self, index: &crate::lookup::ContentIndex, entry: Found) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| {
+            matches!(&tab.kind, Kind::Entry(pin) if matches!(pin.entry.resolve(index),
+                resolved::Resolved::One(held) if held.id() == entry.id()))
+        })
+    }
+
+    pub fn title(&self) -> Title {
+        match &self.tabs[..] {
+            [] => Title::Kind(Self::EMPTY_TITLE.to_owned()),
+            [_, _, ..] if self.tabs.iter().all(|t| matches!(t.kind, Kind::Entry(_))) => {
+                Title::Kind("Entries".to_owned())
+            }
+            [first, ..] => first.kind.title(),
+        }
+    }
+
+    pub fn least(&self) -> Span {
+        let start = match self.tabs.len() {
+            0 | 1 => Span { cols: 1, rows: 1 },
+            _ => STRIP,
+        };
+        let spans = self.tabs.iter().map(|tab| tab.kind.spec().least);
+        spans.fold(start, Span::max)
+    }
+
+    pub fn least_with(&self, body: Span) -> Span {
+        let least = self.least().max(body);
+        if self.tabs.is_empty() {
+            least
+        } else {
+            least.max(STRIP)
+        }
+    }
+
+    pub fn fits(&self, place: Place) -> bool {
+        place.holds(self.least())
+    }
+}
+
+fn new_id() -> String {
+    crate::hermetic::new_uuid().to_string()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grid {
+    pub id: String,
+    pub name: String,
+    pub tiles: Vec<Tile>,
+    extra: Map<String, Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clash {
+    SameId,
+    Taken,
+    UnderLeast,
+    SecondLookup,
+}
+
+impl Grid {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            tiles: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn tile(&self, id: &str) -> Option<&Tile> {
+        self.tiles.iter().find(|tile| tile.id == id)
+    }
+
+    pub fn reading_order(&self) -> Vec<&Tile> {
+        let mut tiles: Vec<&Tile> = self.tiles.iter().collect();
+        tiles.sort_by_key(|tile| (tile.place.row, tile.place.col));
+        tiles
+    }
+
+    pub fn has_lookup(&self) -> bool {
+        self.tiles.iter().any(Tile::has_lookup)
+    }
+
+    fn clash(&self, at: usize) -> Option<Clash> {
+        let tile = &self.tiles[at];
+        let before = &self.tiles[..at];
+        let lookups = |tile: &Tile| tile.tabs.iter().filter(|t| t.kind == Kind::Lookup).count();
+        if before.iter().any(|other| other.id == tile.id) {
+            Some(Clash::SameId)
+        } else if before.iter().any(|other| other.place.overlaps(tile.place)) {
+            Some(Clash::Taken)
+        } else if !tile.fits(tile.place) {
+            Some(Clash::UnderLeast)
+        } else if lookups(tile) > 0 && lookups(tile) + before.iter().map(lookups).sum::<usize>() > 1
+        {
+            Some(Clash::SecondLookup)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_free(&self, place: Place, except: Option<&str>) -> bool {
+        let mut others = self.tiles.iter().filter(|tile| Some(&*tile.id) != except);
+        others.all(|tile| !tile.place.overlaps(place))
+    }
+
+    pub fn end_row(&self) -> u32 {
+        let ends = self.tiles.iter().map(|tile| tile.place.end_row());
+        ends.max().unwrap_or(0)
+    }
+
+    pub fn first_free(&self, span: Span) -> Place {
+        let last = self.end_row();
+        (0..=last)
+            .flat_map(|row| (0..COLUMNS).map(move |col| (row, col)))
+            .filter_map(|(row, col)| Place::new(col, row, span))
+            .find(|place| self.is_free(*place, None))
+            .unwrap_or_else(|| {
+                Place::inside(0, last.into(), span.cols.into(), span.rows.into(), span)
+            })
+    }
+
+    pub fn reach(&self, tile: &Tile, cols: i64, rows: i64) -> Place {
+        let Place { col, row, .. } = tile.place;
+        let least = tile.least();
+        let most = Place::inside(col.into(), row.into(), cols, rows, least).span;
+        let mut best: Option<Place> = None;
+        for cols in (least.cols..=most.cols.min(COLUMNS - col)).rev() {
+            let tallest = (least.rows..=most.rows).rev().find_map(|rows| {
+                Place::new(col, row, Span { cols, rows })
+                    .filter(|place| self.is_free(*place, Some(&tile.id)))
+            });
+            let cells = |place: Place| u32::from(place.span.cols) * place.span.rows;
+            if let Some(place) = tallest
+                && best.is_none_or(|best| cells(place) > cells(best))
+            {
+                best = Some(place);
+            }
+        }
+        best.unwrap_or(tile.place)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -61,95 +294,38 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// Where each tile stands on the 12 columns. Keep the order of the given tiles and
-/// return the height to the bottom of the last occupied row.
 pub fn lay<T>(
     tiles: Vec<(T, Place)>,
     width: f32,
     row_height: f32,
     gap: f32,
 ) -> (Vec<(T, Rect)>, f32) {
-    let mut laid = Vec::with_capacity(tiles.len());
-    let mut bottom = 0.0_f32;
     let column = column_width(width, gap);
-    for (name, place) in tiles {
-        let rect = place_rect(place, column, row_height, gap);
-        bottom = bottom.max(rect.y + rect.height);
-        laid.push((name, rect));
-    }
+    let laid: Vec<_> = tiles
+        .into_iter()
+        .map(|(name, place)| (name, place_rect(place, column, row_height, gap)))
+        .collect();
+    let bottom = laid.iter().map(|(_, rect)| rect.y + rect.height);
+    let bottom = bottom.fold(0.0, f32::max);
     (laid, bottom)
 }
 
-/// One column's width in a room `width` wide, with `gap` between columns.
 pub fn column_width(width: f32, gap: f32) -> f32 {
     ((width.max(MIN_GRID_WIDTH) - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
 }
 
-/// The box of `place` on the 12 columns: the one rule for tiles, their outlines and the cells.
 pub fn place_rect(place: Place, column: f32, row_height: f32, gap: f32) -> Rect {
-    let span = place.span();
+    let Span { cols, rows } = place.span;
     Rect {
-        x: place.col() as f32 * (column + gap),
-        y: place.row() as f32 * (row_height + gap),
-        width: span.cols as f32 * column + (span.cols - 1) as f32 * gap,
-        height: span.rows as f32 * row_height + span.rows.saturating_sub(1) as f32 * gap,
+        x: place.col as f32 * (column + gap),
+        y: place.row as f32 * (row_height + gap),
+        width: cols as f32 * column + (cols - 1) as f32 * gap,
+        height: rows as f32 * row_height + (rows - 1) as f32 * gap,
     }
 }
 
-/// A cell of the page's grid, as the pointer and the dots name it: any row, as far down as the
-/// page draws. It is not a [`Place`] (a tile's cells, which stop at the last row).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Cell {
-    pub col: u16,
-    pub row: u32,
+pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, u32) {
+    let col = (x / (column + gap)).floor();
+    let row = (y / (row_height + gap)).floor().max(0.0);
+    (col.clamp(0.0, (COLUMNS - 1) as f32) as u16, row as u32)
 }
-
-/// The cell under a point `(x, y)` of the grid (from its top left corner), inside the 12
-/// columns.
-pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> Cell {
-    let col = (x / (column + gap))
-        .floor()
-        .clamp(0.0, (COLUMNS - 1) as f32) as u16;
-    let row = (y / (row_height + gap)).floor().max(0.0) as u32;
-    Cell { col, row }
-}
-
-/// Which cells of one grid a tile has: made once when the grid changes, and asked for each cell
-/// the page draws (the dots of free cells in Arrange).
-#[derive(Debug, Default)]
-pub struct Occupied {
-    /// For each row with a tile, the columns taken, one bit each.
-    rows: std::collections::HashMap<u32, u16>,
-    /// The row after the last taken.
-    end: u32,
-}
-
-impl Occupied {
-    pub fn of(grid: &Grid) -> Self {
-        let mut rows = std::collections::HashMap::<u32, u16>::new();
-        let mut end = 0;
-        for tile in grid.tiles() {
-            end = end.max(tile.place.end_row());
-            let place = tile.place;
-            let bits = (((1u32 << place.span().cols) - 1) << place.col()) as u16;
-            for row in place.row()..place.end_row() {
-                *rows.entry(row).or_default() |= bits;
-            }
-        }
-        Self { rows, end }
-    }
-
-    /// The row after the last a tile has (0 for an empty grid).
-    pub fn end(&self) -> u32 {
-        self.end
-    }
-
-    pub fn is_free(&self, cell: Cell) -> bool {
-        self.rows
-            .get(&cell.row)
-            .is_none_or(|bits| bits & (1 << cell.col) == 0)
-    }
-}
-
-#[cfg(test)]
-mod tests;

@@ -105,12 +105,11 @@ pub(crate) fn view(
     let query = lookup.refresh_matches();
     // Opening the side panel can coincide with a grid dialog. Let the dialog
     // keep the keys until it closes, then take the pending request.
-    let focus =
-        if root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some() {
-            crate::lookup::SearchFocus::Keep
-        } else {
-            lookup.take_focus_search()
-        };
+    let focus = if root.app.page == crate::Page::Screen && root.pages.screen.form.is_some() {
+        crate::lookup::SearchFocus::Keep
+    } else {
+        lookup.take_focus_search()
+    };
     if focus == crate::lookup::SearchFocus::Reader && owns_back {
         super::focus_reader(root, window, cx);
     }

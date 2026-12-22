@@ -46,17 +46,6 @@ pub use design::layout;
 /// The ownership and cost parts of `design` (kept results, the save row, per-change caches),
 /// public only so that their compile-fail doc tests can name them. The app uses them through
 /// `design`.
-/// The DM screen's rule of a tile kind's kept state (`view_state!`), public only so that its
-/// macro and its compile-fail doc tests can name it.
-/// The DM screen's file, public only so that its compile-fail doc tests can name it.
-#[doc(hidden)]
-pub mod screen_file {
-    pub use crate::screen::{DmScreen, FileName, ScreenFile};
-}
-#[doc(hidden)]
-pub mod tile_state {
-    pub use crate::gui::pages::screen::ViewState;
-}
 #[doc(hidden)]
 pub mod ownership {
     pub use crate::design::components::ResultOrder;
@@ -207,9 +196,9 @@ struct Splat {
     screen: screen::DmScreen,
     /// What the UI state keeps for the DM screen: the row height and the grid shown.
     screen_kept: screen::Kept,
-    /// The DM screen tile whose plan act this frame runs (`tiles::encounters`): a fight that
-    /// does not start says why in that tile, in place of a move to Encounters.
-    plan_asker: Option<screen::TabKey>,
+    /// A DM screen tile asked for this frame's plan act: a fight that does not start says why
+    /// there, in place of a move to Encounters.
+    plan_on_screen: bool,
 }
 
 impl Default for Splat {
@@ -259,7 +248,7 @@ impl Default for Splat {
             recovery: Default::default(),
             screen: Default::default(),
             screen_kept: Default::default(),
-            plan_asker: None,
+            plan_on_screen: false,
         }
     }
 }
@@ -1465,7 +1454,7 @@ impl Splat {
             self.set_campaign_tab(CampaignTab::Link);
             self.encounters.want_run_folder_focus();
         }
-        let asker = self.plan_asker.take();
+        let on_screen = std::mem::take(&mut self.plan_on_screen);
         if let Some(campaign) = &active {
             if std::mem::take(&mut self.sessions.wants_runs_refresh) {
                 self.encounters.read_runs_again(campaign);
@@ -1509,7 +1498,7 @@ impl Splat {
                 );
             }
             // Give the answer to the plan or tile that asked to open the fight.
-            if asked && asker.is_none() && self.page == Page::Sessions {
+            if asked && !on_screen && self.page == Page::Sessions {
                 let why = self
                     .encounters
                     .go_to_run
@@ -1522,16 +1511,12 @@ impl Splat {
                 }
                 self.sessions.plan_fight_answer(why);
             } else if asked && self.encounters.go_to_run.is_none() {
-                match asker {
-                    Some(key) => {
-                        let words = screen::FreeWords::of(
-                            self.encounters
-                                .take_refusal()
-                                .unwrap_or_else(|| "The fight did not start.".to_owned()),
-                        );
-                        self.screen.refused(&key, words);
-                    }
-                    None => self.page = Page::Encounters,
+                if on_screen {
+                    let words = self.encounters.take_refusal();
+                    let words = words.unwrap_or_else(|| "The fight did not start.".to_owned());
+                    self.screen.acts.refuse(words);
+                } else {
+                    self.page = Page::Encounters;
                 }
             }
         }

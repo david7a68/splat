@@ -454,7 +454,7 @@ fn canvas_preparation() {
     outside::write(&copy, edited.replace("Mara Venn", "Mara Fell")).unwrap();
     shell.reload_index(Some(stable_id(MARA)));
     shell.click("Reconnect");
-    assert!(shell.read(|root| root.pages.canvas.actions.words() == "Mara Fell"));
+    assert!(shell.read(|root| root.pages.canvas.finding() == "Mara Fell"));
     assert_eq!(fs::read(&canvas).unwrap(), original);
     shell.press("enter");
     let reconnected = crate::canvas::Board::open(&shell.campaign().path, "Low water").unwrap();
@@ -508,7 +508,7 @@ fn canvas_creation() {
     );
     assert!(
         shell.has_target("Create note")
-            && shell.read(|root| root.pages.canvas.actions.words() == "inner sea")
+            && shell.read(|root| root.pages.canvas.finding() == "inner sea")
     );
     shell.press("down");
     shell.reload_index(None);
@@ -536,14 +536,9 @@ fn canvas_creation() {
     shell.right_click("Card Setting");
     shell.press("end enter");
     shell.expect_no_target("Add arrow", "the destination is no longer on the board");
-    shell.choose_menu("Resume arrow", "Lost here?");
-    assert!(
-        shell.has_text(|text| text.contains("Missing card")),
-        "resume names the missing endpoint"
-    );
-    shell.press("escape");
     shell.click("Undo remove card");
-    shell.choose_menu("Resume arrow", "Lost here?");
+    shell.click_through(&["Card Missing cargo", "Draw arrow", "Card Setting"]);
+    shell.type_text("Lost here?");
     shell.press("enter");
 
     let dir = shell.campaign().path;
@@ -748,7 +743,7 @@ fn world_canvas_navigation() {
     shell.click("Card Mara Venn");
     shell.press("ctrl-n");
     shell.expect_unclipped("Find or create a note");
-    assert!(shell.read(|root| root.pages.canvas.actions.words() == "Beacon"));
+    assert!(shell.read(|root| root.pages.canvas.finding() == "Beacon"));
     shell.click_through(&["Cancel", "Cards"]);
     shell.insert_text("faction");
     shell.press("enter");
@@ -999,8 +994,9 @@ fn world_canvas_add_note() {
     );
     shell.press("ctrl-n");
     assert!(
-        shell.read(|root| root.pages.canvas.actions.words()
-            == "type:npc in:\"Old quay\" mentions:Nell vote"),
+        shell.read(
+            |root| root.pages.canvas.finding() == "type:npc in:\"Old quay\" mentions:Nell vote"
+        ),
         "resume the filter to collect another card"
     );
     // A note can leave the filter while its card and Lookup are both open.
@@ -1126,7 +1122,7 @@ fn world_canvas_place_here() {
     shell.click_at_count(between, 2);
     shell.expect_unclipped("New card position");
     shell.click_at_count(at, 2);
-    assert!(shell.read(|root| root.pages.canvas.actions.words() == "Setting"));
+    assert!(shell.read(|root| root.pages.canvas.finding() == "Setting"));
     shell.press("enter");
     let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
     let card = saved.cards().last().unwrap();
@@ -1210,7 +1206,7 @@ fn world_canvas_place_here() {
     shell.press("enter");
     shell.click("Add note");
     assert!(
-        shell.read(|root| root.pages.canvas.actions.place.is_none()),
+        shell.read(|root| root.pages.canvas.tab().unwrap().search.place.is_none()),
         "a second board has no Place"
     );
     shell.click_through(&["Cancel", "Low water", "Add note"]);
@@ -1373,24 +1369,19 @@ fn canvas_click_places_the_caret_on_the_second_line() {
 }
 
 #[test]
-fn canvas_board_actions_keep_notes_and_drafts() {
+fn canvas_board_actions_keep_notes() {
     let mut shell = Shell::new("world-canvas-boards", Seed::Campaign);
     low_water(&mut shell);
     let dir = shell.campaign().path;
     let words = fs::read(dir.join(MARA)).unwrap();
     let before = fs::read(dir.join(BOARD)).unwrap();
-    shell.click_through(&[
-        "World",
-        "Canvases",
-        "Card Mara Venn",
-        "Draw arrow",
-        "Card Old quay",
-    ]);
-    shell.insert_text("Nearby?");
-    shell.press("escape");
+    shell.click_through(&["World", "Canvases", "Card Mara Venn"]);
     shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.replace_in("Canvas name", "High water");
     shell.press("enter");
+    let path = dir.join("Canvases/High water.canvas");
+    assert_eq!(fs::read(&path).unwrap(), before, "a rename keeps the bytes");
+    assert!(shell.read(|root| super::selected(root) == Some("mara")));
     shell.choose_menu("More actions for High water", "Rename canvas…");
     shell.replace_in("Canvas name", "Half tide");
     shell.press("escape");
@@ -1400,56 +1391,26 @@ fn canvas_board_actions_keep_notes_and_drafts() {
         before,
         "Undo brings the original canvas back"
     );
-    shell.choose_menu("More actions for Low water", "Rename canvas…");
-    shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard(
-        "Half tide",
-        "Undo rename keeps the next proposed name on this canvas",
-    );
-    shell.replace_in("Canvas name", "High water");
-    shell.press("enter");
-    shell.choose_menu("Resume arrow", "Nearby?");
-    shell.press("enter");
-    let path = dir.join("Canvases/High water.canvas");
+    shell.choose_menu("More actions for Low water", "Remove canvas");
     assert!(
-        crate::canvas::Board::open(&dir, "High water")
-            .unwrap()
-            .edges()
-            .iter()
-            .any(|edge| edge.from == "mara" && edge.to == "quay" && edge.label == "Nearby?"),
-        "a parked arrow follows a rename"
-    );
-    shell.click("Undo add arrow");
-    shell.choose_menu("More actions for High water", "Remove canvas");
-    assert!(
-        !path.exists() && fs::read(dir.join(MARA)).unwrap() == words,
+        !dir.join(BOARD).exists() && fs::read(dir.join(MARA)).unwrap() == words,
         "only the canvas goes away"
     );
     shell.click_starting("Undo remove");
     assert_eq!(
-        fs::read(path).unwrap(),
+        fs::read(dir.join(BOARD)).unwrap(),
         before,
         "Undo restores the canvas bytes"
     );
-    shell.choose_menu("More actions for High water", "Rename canvas…");
-    shell.replace_in("Canvas name", "Half tide");
-    shell.press("escape");
-    shell.choose_menu("More actions for High water", "Remove canvas");
-    shell.click_starting("Undo remove");
-    shell.choose_menu("More actions for High water", "Rename canvas…");
-    shell.press("ctrl-a ctrl-c escape");
-    shell.expect_clipboard("Half tide", "Undo removal restores the proposed name");
-    shell.choose_menu("More actions for High water", "Remove canvas");
-    shell.click("New canvas");
-    shell.insert_text("High water");
+    assert!(shell.read(|root| super::selected(root) == Some("mara")));
+    // Another canvas took the name: the Undo keeps it and says why.
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.type_in("New canvas", "Low water");
     shell.press("enter");
-    shell.choose_menu("More actions for High water", "Rename canvas…");
-    shell.press("ctrl-a ctrl-c escape");
-    shell.expect_clipboard("High water", "no inherited rename");
-    shell.choose_menu("Resume draft", "Half tide");
-    shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard("Half tide", "copy the orphaned proposal");
-    shell.click("Discard draft");
+    let new = fs::read(dir.join(BOARD)).unwrap();
+    shell.click("1 older result");
+    shell.click_starting("Undo remove");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), new);
 }
 
 #[test]
@@ -1587,86 +1548,58 @@ fn canvas_reveal_and_refresh() {
 }
 
 #[test]
-fn canvas_label_choices() {
-    const NAME: &str = "world-canvas-labels";
-    let mut shell = Shell::new(NAME, Seed::Campaign);
+fn canvas_label_form() {
+    let mut shell = Shell::new("world-canvas-labels", Seed::Campaign);
     low_water(&mut shell);
     let path = shell.campaign().path.join(BOARD);
-    shell.click_through(&[
-        "World",
-        "Canvases",
-        "Edit label · Goes home? · Fallow Reach",
-    ]);
-    shell.press("ctrl-a backspace escape");
-    let outside = fs::read_to_string(&path)
-        .unwrap()
-        .replace("Goes home?", "Paid in full");
-    outside::write(&path, &outside).unwrap();
-    let mut shell = shell.reopen(NAME);
+    let original = fs::read_to_string(&path).unwrap();
+    let edit = "Edit label · Goes home? · Fallow Reach";
     shell.click_through(&["World", "Canvases"]);
-    shell.choose_menu("Resume arrow", "Clear label");
+    // Escape, Cancel, a press on the canvas and another page end the form and write nothing.
+    let ends: [fn(&mut Shell); 5] = [
+        |shell| shell.press("escape"),
+        |shell| shell.click("Cancel"),
+        |shell| shell.click("Card Mara Venn"),
+        |shell| {
+            let card = shell.expect_unclipped("Card Mara Venn").origin;
+            shell.click_at(card + gpui::point(gpui::px(284.), gpui::px(0.)));
+        },
+        |shell| shell.click_through(&["Party", "World"]),
+    ];
+    for (n, end) in ends.into_iter().enumerate() {
+        shell.click(edit);
+        shell.replace_in("Arrow label (optional)", "Went home");
+        end(&mut shell);
+        assert!(!shell.has_target("Save label"), "way {n} ends the form");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    // The label changes outside while the DM types: Save shows it and keeps the DM's words.
+    shell.click(edit);
+    shell.replace_in("Arrow label (optional)", "Went home");
+    let outside = original.replace("Goes home?", "Paid in full");
+    outside::write(&path, &outside).unwrap();
     shell.press("enter");
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        outside,
-        "Enter cannot clear an outside label"
-    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+    shell.expect_contains("Paid in full");
     shell.capture("world-canvas__label-conflict__1200x800");
-    shell.click("Use mine");
+    shell.press("enter");
     let board = crate::canvas::Board::open(&shell.campaign().path, "Low water").unwrap();
     let edge = board.edge("trip").unwrap();
     assert_eq!(
         (&*edge.from, &*edge.to, &*edge.label),
-        ("mara", "reach", ""),
-        "clear keeps both endpoints"
+        ("mara", "reach", "Went home")
     );
     shell.click("Undo change to arrow label");
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        outside,
-        "Undo clear restores outside wording"
-    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+    // The arrow goes away outside.
     shell.click("Edit label · Paid in full · Fallow Reach");
-    shell.insert_text("Paid twice");
-    shell.press("escape");
-    let mut board = crate::canvas::Board::open(&shell.campaign().path, "Low water").unwrap();
-    board.connect("guild", "reach", "Due").unwrap();
-    shell.choose_menu("Resume arrow", "Paid twice");
-    shell.expect_target("Save label", "another arrow leaves Save available");
-    shell.press("escape");
-    board.label("trip", "mara", "reach", "Settled").unwrap();
-    shell.choose_menu("Resume arrow", "Paid twice");
-    shell.click("Use disk");
-    shell.expect_target("Settled · Fallow Reach", "Use disk keeps the outside label");
-    shell.click("Edit label · Settled · Fallow Reach");
-    shell.press("ctrl-a backspace escape");
-    shell.click("Remove arrow · Settled · Fallow Reach");
-    shell.click("Card Iron Factors");
-    shell.click("Edit label · Due · Fallow Reach");
-    shell.insert_text("Soon");
-    shell.press("escape");
-    shell.click("Remove arrow · Due · Fallow Reach");
-    shell.click_through(&["Draw arrow", "Card Fallow Reach"]);
-    shell.insert_text("Other proposal");
-    shell.press("escape");
-    let mut shell = shell.reopen(NAME);
-    shell.click_through(&["World", "Canvases"]);
-    shell.choose_menu("Resume arrow", "Clear label");
-    shell.capture("world-canvas__missing-label__1200x800");
-    shell.click("Discard draft");
-    shell.choose_menu("Resume arrow", "Other proposal");
-    shell.press("escape");
-    shell.click_starting("Undo discard");
-    shell.expect_target(
-        "Discard draft",
-        "Undo restores the missing arrow’s empty draft",
-    );
-    shell.press("escape");
-    shell.choose_menu("Resume arrow", "Soon");
-    shell.click("Discard draft");
-    shell.click_starting("Undo discard");
-    shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard("Soon", "Undo restores the missing arrow’s words");
+    shell.replace_in("Arrow label (optional)", "Late");
+    let gone = outside.replace("\"trip\"", "\"trip-2\"");
+    outside::write(&path, &gone).unwrap();
+    shell.press("enter");
+    shell.expect_contains("The arrow is no longer on this canvas.");
+    shell.expect_target("Save label", "the DM's words stay in the form");
+    assert_eq!(fs::read_to_string(&path).unwrap(), gone);
 }
 
 #[test]
