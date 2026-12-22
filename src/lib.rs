@@ -1022,7 +1022,9 @@ impl Splat {
             ctx.request_repaint();
         }
         self.follow_plan_refusal();
-        if self.page != Page::Encounters {
+        if self.page == Page::Encounters {
+            self.encounters.on_page();
+        } else {
             self.encounters.end_session_route();
         }
         self.route_run(ctx);
@@ -1316,7 +1318,8 @@ impl Splat {
             self.open_campaign(CampaignTab::Packages);
         }
         if let Some((path, campaign)) = group.zip(self.campaigns.active_campaign()) {
-            let _ = self.encounters.open_group_in_plan(&path, &campaign);
+            let open = encounters::ListAction::OpenGroup(path);
+            self.encounters.list_act(open, &campaign);
             self.page = Page::Encounters;
         }
         if let Some(name) = new_group {

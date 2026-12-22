@@ -9732,7 +9732,7 @@ fn plan_group_assembly() {
         "the Guard dropped on the group is its member"
     );
     assert!(
-        shell.read_app(|app| app.encounters.draft.is_none()),
+        shell.read_app(|app| app.encounters.open.draft.is_none()),
         "the group took the place of the saved encounter"
     );
     shell.click("Close Lookup");

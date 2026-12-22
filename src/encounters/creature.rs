@@ -3,6 +3,7 @@
 use super::*;
 use crate::content_workspace::{CopyPlan, CopySource};
 use crate::encounter_run::ad_hoc;
+use crate::file_batch::FileAct;
 use splat_content_ui::file_act::save_entry;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -35,12 +36,12 @@ pub enum CopyTo {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Copy {
-    relative: String,
-    encounter: Uuid,
     to: CopyTo,
     was: EntryRef,
     from: Uuid,
     from_name: String,
+    /// The text of the creature that the DM copied.
+    from_text: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -159,6 +160,11 @@ impl CreatureDraft {
         note_id(&self.source)
     }
 
+    /// The object that the result of a discard belongs to.
+    pub(super) fn object(&self) -> String {
+        format!("{CREATURE_DRAFT} {:?}", self.id())
+    }
+
     /// The changed stats, when the fields can be saved.
     pub fn stats(&self) -> Result<Vec<(&'static str, i64)>, String> {
         let (now, was) = (&self.fields, &self.saved);
@@ -242,7 +248,7 @@ impl CreatureDraft {
     }
 
     /// Meet the file as it is after a restart. `None` when it holds the draft already.
-    pub(super) fn resume(mut self, snapshot: &Snapshot, _active: &Campaign) -> Option<Self> {
+    pub(super) fn resume(mut self, snapshot: &Snapshot) -> Option<Self> {
         if let Some((path, text)) = self.id().and_then(|id| snapshot.own_file(id)) {
             if self.text().as_ref() == Ok(&text) {
                 return None;
@@ -258,44 +264,36 @@ impl CreatureDraft {
 
 impl Encounters {
     pub fn creature_form(&self) -> Option<&CreatureDraft> {
-        self.creature.as_ref()
+        self.open.creature.as_ref()
     }
 
     pub fn creature_mut(&mut self) -> Option<&mut CreatureDraft> {
-        self.creature.as_mut()
+        self.open.creature.as_mut()
     }
 
     pub fn creature_dirty(&self) -> bool {
-        self.creature.as_ref().is_some_and(CreatureDraft::dirty)
+        self.open.creature.as_ref().is_some_and(CreatureDraft::dirty)
     }
 
     /// The row that the copy goes to. `Choose` when that row is gone or changed.
     pub fn copy_target(&self) -> Option<CopyTo> {
-        let copy = self.creature.as_ref()?.copy.as_ref()?;
-        let draft = self.draft.as_ref();
-        let Some(draft) = draft.filter(|draft| draft.id == copy.encounter) else {
-            return Some(CopyTo::Choose);
-        };
+        let copy = self.open.creature.as_ref()?.copy.as_ref()?;
+        let was = |key: &String| self.row(key).and_then(|row| row.creature.as_ref());
         Some(match &copy.to {
-            CopyTo::Row(key)
-                if draft.row(key).and_then(|row| row.creature.as_ref()) != Some(&copy.was) =>
-            {
-                CopyTo::Choose
-            }
+            CopyTo::Row(key) if was(key) != Some(&copy.was) => CopyTo::Choose,
             to => to.clone(),
         })
     }
 
     pub fn copy_to_new_row(&mut self) {
-        let copy = self.creature.as_mut().and_then(|form| form.copy.as_mut());
-        if let (Some(copy), Some(draft)) = (copy, &self.draft) {
-            copy.encounter = draft.id;
+        let form = self.open.creature.as_mut();
+        if let Some(copy) = form.and_then(|form| form.copy.as_mut()) {
             copy.to = CopyTo::NewRow;
         }
     }
 
     pub fn creature_name_warning(&self) -> Option<String> {
-        let (form, snapshot) = (self.creature.as_ref()?, self.snapshot.as_ref()?);
+        let (form, snapshot) = (self.open.creature.as_ref()?, self.snapshot.as_ref()?);
         let fold = |name: &str| name.trim().to_lowercase();
         let own = (!form.is_new() && form.copy.is_none()).then(|| fold(&form.saved.name));
         let same = form.copy_of().map(fold) == Some(fold(&form.fields.name));
@@ -305,7 +303,7 @@ impl Encounters {
     }
 
     pub fn creature_disk(&self) -> Option<DiskView> {
-        let form = self.creature.as_ref()?;
+        let form = self.open.creature.as_ref()?;
         form.disk.change.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
         form.disk.view(&form.text().unwrap_or_default(), what)
@@ -315,7 +313,7 @@ impl Encounters {
         match form {
             _ if self.creature_dirty() => self.fail(BLOCKED_BY_CREATURE),
             Ok(form) => {
-                self.creature = Some(form);
+                self.open.creature = Some(form);
                 self.pane = NarrowPane::Add;
             }
             Err(error) => self.fail(error),
@@ -335,7 +333,7 @@ impl Encounters {
     fn own_creature(&self, key: &str, focus: CreatureField) -> Result<CreatureDraft, String> {
         let active = self.active.as_ref().ok_or(STILL_READING)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let draft = self.draft.as_ref().ok_or("No encounter is open.")?;
+        let draft = self.open.draft.as_ref().ok_or("No encounter is open.")?;
         let row = draft
             .row(key)
             .ok_or("This row is no longer in the encounter.")?;
@@ -352,39 +350,29 @@ impl Encounters {
             snapshot.entry_names.contains(&name.to_lowercase())
                 || active.path.join(format!("{name}.md")).exists()
         });
-        let plan = self.copy_plan(id, &name)?;
+        let text = snapshot.catalogue.text_of(id);
+        let source = CopySource {
+            entry: entry.clone(),
+            text: text.ok_or("This creature’s text is not available.")?,
+            root: None,
+            campaign: None,
+        };
+        let catalogue = &snapshot.catalogue;
+        let plan = CopyPlan::prepare(&source, &active.path, Some(active.id), &name, "", catalogue)?;
         let mut form = CreatureDraft::of(&plan.relative, plan.text, focus)?;
         form.copy = Some(Copy {
-            relative: plan.relative,
-            encounter: draft.id,
             to: CopyTo::Row(key.to_owned()),
             was: was.clone(),
             from: id,
             from_name: entry.name.clone(),
+            from_text: source.text,
         });
         Ok(form)
     }
 
-    fn copy_plan(&self, id: Uuid, name: &str) -> Result<CopyPlan, String> {
-        let active = self.active.as_ref().ok_or(STILL_READING)?;
-        let catalogue = &self.snapshot.as_ref().ok_or(STILL_READING)?.catalogue;
-        let indexed = catalogue.entries.get(&id);
-        let text = catalogue.text_of(id);
-        let (indexed, text) = indexed
-            .zip(text)
-            .ok_or("This creature’s text is not available.")?;
-        let source = CopySource {
-            entry: indexed.entry.clone(),
-            text,
-            root: None,
-            campaign: None,
-        };
-        CopyPlan::prepare(&source, &active.path, Some(active.id), name, "", catalogue)
-    }
-
     pub fn save_creature(&mut self) {
         if let Err(error) = self.try_save_creature()
-            && let Some(form) = &mut self.creature
+            && let Some(form) = &mut self.open.creature
         {
             form.error = Some(error);
         }
@@ -393,40 +381,39 @@ impl Encounters {
     fn try_save_creature(&mut self) -> Result<(), String> {
         let (active, _) = self.read_now()?;
         let to = self.copy_target();
-        let (Some(form), Some(snapshot)) = (&mut self.creature, &self.snapshot) else {
+        let (Some(form), Some(snapshot)) = (&mut self.open.creature, &self.snapshot) else {
             return Ok(());
         };
         if to == Some(CopyTo::Choose) {
             return Err("Choose where to put the copy first.".into());
         }
+        if let Some(copy) = &mut form.copy
+            && let Some(now) = snapshot.catalogue.text_of(copy.from)
+            && now != copy.from_text
+        {
+            copy.from_text = now;
+            return Err(format!(
+                "{} changed since you copied it. Save again to keep your copy as it is, or discard the copy and make a new one.",
+                copy.from_name
+            ));
+        }
         let (root, id, made_up) = (&active.path, form.id(), form.is_new());
         let name = form.title().to_owned();
-        let act;
-        if let Some(copy) = form.copy.clone() {
-            let text = form.text()?;
-            Entry::parse(&copy.relative, &text)?;
-            let mut plan = self.copy_plan(copy.from, &name)?;
-            plan.relative = copy.relative;
-            plan.text = text;
-            act = plan.save_act()?.1;
-        } else {
-            let baseline = (!made_up && !form.gone).then(|| form.source.clone());
-            if baseline.is_some() {
-                let files = disk::Files::new(root, snapshot)?;
-                let what = ("creature", form.fields.name.as_str());
-                form.disk
-                    .check(&files, &mut form.path, Some(&form.source), what)?;
-            }
-            let text = form.text()?;
-            let path = match made_up {
-                true => save::note_path_for(root, FOLDER, &name, &BTreeSet::new())?,
-                false => form.path.clone(),
-            };
-            #[allow(clippy::disallowed_methods, reason = "this form owns the draft")]
-            let wrote = save_entry(root, &path, baseline.as_deref(), &text)?.1;
-            act = wrote.into_act();
+        let baseline = (!made_up && !form.gone && form.copy.is_none()).then(|| form.source.clone());
+        if baseline.is_some() {
+            let files = disk::Files::new(root, snapshot)?;
+            let what = ("creature", form.fields.name.as_str());
+            form.disk
+                .check(&files, &mut form.path, Some(&form.source), what)?;
         }
-        self.creature = None;
+        let text = form.text()?;
+        let path = match made_up {
+            true => save::note_path_for(root, FOLDER, &name, &BTreeSet::new())?,
+            false => form.path.clone(),
+        };
+        #[allow(clippy::disallowed_methods, reason = "this form owns the draft")]
+        let act = save_entry(root, &path, baseline.as_deref(), &text)?.1.into_act();
+        self.open.creature = None;
         self.read_after_write();
         self.focus_search = true;
         let Some(id) = id else { return Ok(()) };
@@ -436,7 +423,7 @@ impl Encounters {
             }
             Some(_) => self.add_new(Table::Roster, id, &name),
             None if made_up => {
-                self.add_new(self.add_table_now(), id, &name);
+                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name);
                 self.made_creature(id, name, act);
             }
             None => self.acts.changed(format!("creature:{id}")),
@@ -444,45 +431,32 @@ impl Encounters {
         Ok(())
     }
 
-    fn add_table_now(&self) -> Table {
-        let roster = if self.group.is_some() {
-            Roster::Group
-        } else {
-            Roster::Encounter
-        };
-        self.add_table(roster).unwrap_or(Table::Roster)
-    }
-
-    fn made_creature(
-        &mut self,
-        id: Uuid,
-        name: String,
-        act: crate::file_batch::FileAct<Option<String>, String>,
-    ) {
+    fn made_creature(&mut self, id: Uuid, name: String, act: FileAct<Option<String>, String>) {
         let words = format!("Made creature “{name}”.");
         let label = format!("Undo make creature {name}");
+        let added = self.row_added.clone();
+        let added = added.and_then(|key| self.row(&key).cloned());
         self.acts
             .done(format!("creature:{id}"), words, label, move |world| {
-                let open = world
-                    .creature
-                    .as_ref()
-                    .is_some_and(|form| form.id() == Some(id));
+                let form = world.open.creature.as_ref();
+                let open = form.is_some_and(|form| form.id() == Some(id));
                 if open && world.creature_dirty() {
                     return Err(unsaved(&name));
                 }
-                let saved = world.draft.as_ref().map(|draft| &draft.saved_form().rows);
-                let own = world.group.as_ref().map(|group| &group.saved_form().rows);
-                let mut rows = saved.into_iter().chain(own).flatten();
-                if rows.any(|row| row.creature.as_ref().is_some_and(|c| c.id == Some(id))) {
+                world.read_now()?;
+                let files = world.snapshot.as_ref();
+                if world.open.uses(id, added.as_ref()) || files.is_some_and(|s| s.file_uses(id)) {
                     return Err(format!(
-                        "{name} stays. The saved roster uses it. Remove its row and save first."
+                        "{name} stays. An encounter or a group uses it. Remove its row and save first."
                     ));
                 }
                 act.undo()?;
                 if open {
-                    world.creature = None;
+                    world.open.creature = None;
                 }
-                world.drop_creature(id);
+                if let Some(row) = &added {
+                    world.drop_row(&row.key);
+                }
                 world.read_after_write();
                 Ok(())
             });
@@ -491,31 +465,27 @@ impl Encounters {
     /// Leave the form. What was typed stays with Undo.
     pub fn close_creature(&mut self) {
         self.focus_search = true;
-        let Some(form) = self.creature.take().filter(CreatureDraft::dirty) else {
+        let Some(form) = self.open.creature.take().filter(CreatureDraft::dirty) else {
             return;
         };
-        let open = |world: &Self| {
-            let draft = world.draft.as_ref().map(|draft| draft.id);
-            draft.or_else(|| world.group.as_ref().map(|group| group.id))
-        };
-        let home = open(self);
         let (words, undo) = save::discarded(form.title(), false);
-        let object = format!("{CREATURE_DRAFT} {:?}", form.id());
+        let (object, form) = (form.object(), std::cell::Cell::new(Some(form)));
+        let owner = self.open.id();
         self.acts.done(object, words, undo, move |world| {
             if world.creature_dirty() {
                 return Err(BLOCKED_BY_CREATURE.into());
             }
-            if open(world) != home {
+            if world.open.id() != owner {
                 return Err("Open the encounter that it was made for first.".into());
             }
-            world.creature = Some(form.clone());
+            world.open.creature = form.take();
             world.pane = NarrowPane::Add;
             Ok(())
         });
     }
 
     pub fn keep_creature(&mut self) {
-        if let Some(form) = &mut self.creature
+        if let Some(form) = &mut self.open.creature
             && let Some(change) = form.disk.accept()
         {
             form.path = change.path;

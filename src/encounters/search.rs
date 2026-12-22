@@ -243,7 +243,7 @@ impl Encounters {
 
     /// The groups and the roster that take what the finder adds, with the chosen one marked.
     pub fn add_destinations(&self) -> Vec<(Uuid, String, bool)> {
-        let Some(draft) = &self.draft else {
+        let Some(draft) = &self.open.draft else {
             return Vec::new();
         };
         let groups = draft.groups.iter().enumerate();
@@ -264,7 +264,7 @@ impl Encounters {
     }
 
     pub fn choose_destination(&mut self, group: Option<Uuid>) {
-        if let Some(draft) = &mut self.draft {
+        if let Some(draft) = &mut self.open.draft {
             draft.add_to = group;
             self.ask_focus_search();
         }
@@ -277,7 +277,7 @@ impl Encounters {
 
     /// The difficulty of the fight when one more of `id` joins the roster.
     pub fn fight_after(&self, id: Uuid) -> Option<String> {
-        let (draft, snapshot) = (self.draft.as_ref()?, self.snapshot.as_ref()?);
+        let (draft, snapshot) = (self.open.draft.as_ref()?, self.snapshot.as_ref()?);
         if draft.target().is_some() {
             return None;
         }
@@ -320,7 +320,7 @@ impl Encounters {
                 true
             }
             Err(why) => {
-                self.row_acts.refuse(why);
+                self.open.row_acts.refuse(why);
                 false
             }
         }
@@ -329,7 +329,7 @@ impl Encounters {
     /// Where a drop goes, for the words beside the pointer.
     pub fn drop_destination(&self, roster: Roster) -> Option<(Uuid, String)> {
         Some(match self.add_table(roster)? {
-            Table::Roster => (self.draft.as_ref()?.id, "roster".into()),
+            Table::Roster => (self.open.draft.as_ref()?.id, "roster".into()),
             Table::Group(id) if roster == Roster::Encounter => {
                 let named = self
                     .add_destinations()
@@ -429,7 +429,7 @@ impl Encounters {
     /// What the encounter becomes with this group, and the sides that turn.
     pub fn group_after(&self, group: &RunGroup) -> String {
         let mut words = group.heading();
-        let (Some(draft), Some(snapshot)) = (&self.draft, &self.snapshot) else {
+        let (Some(draft), Some(snapshot)) = (&self.open.draft, &self.snapshot) else {
             return words;
         };
         if group.problem.is_some() {

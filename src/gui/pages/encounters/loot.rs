@@ -68,7 +68,7 @@ struct List {
 
 impl List {
     fn new(root: &SplatRoot, key: &str, name: &str, window: &Window) -> Self {
-        let draft = root.app.encounters.draft.as_ref();
+        let draft = root.app.encounters.open.draft.as_ref();
         let rows = window.viewport_size().height / (Density::Read.row() + S * 2.0);
         Self {
             key: key.to_owned(),
@@ -228,7 +228,7 @@ pub(super) fn picker(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let draft = root.app.encounters.draft.as_ref()?;
+    let draft = root.app.encounters.open.draft.as_ref()?;
     let key = draft.key.to_string();
     let list = List::new(root, &key, "the encounter", window);
     let title = match list.state(root).mode {

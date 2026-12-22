@@ -51,11 +51,11 @@ fn toggle(root: &mut SplatRoot, key: &str) {
     page.toggle_row(key);
     let state = &mut root.pages.encounters;
     state.focus = None;
-    if page.expanded.is_some() && page.typed(key, "effect").is_some() {
+    if page.open.expanded.is_some() && page.typed(key, "effect").is_some() {
         state.focus = Some((key.to_owned(), "effect"));
         return;
     }
-    if page.expanded.is_some() {
+    if page.open.expanded.is_some() {
         state.focus = Some((key.to_owned(), "name"));
     }
     state.reveal = Some(key.to_owned());
@@ -64,7 +64,7 @@ fn toggle(root: &mut SplatRoot, key: &str) {
 /// Open the form of a row, whatever is open now.
 pub(super) fn open(root: &mut SplatRoot, key: &str) {
     root.app.encounters.pane = NarrowPane::Roster;
-    root.app.encounters.expanded = None;
+    root.app.encounters.open.expanded = None;
     toggle(root, key);
 }
 
@@ -110,7 +110,7 @@ pub(super) fn row(
         let key = key.clone();
         super::press(cx, move |root| toggle(root, &key))
     };
-    let open = root.app.encounters.expanded.as_deref() == Some(key.as_str());
+    let open = root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
     let mut detail = facts(
@@ -333,7 +333,7 @@ fn place(
             && !kit::field::clears_on_escape(window)
             && root.pages.encounters.other_side.is_none()
         {
-            page.expanded = None;
+            page.open.expanded = None;
         } else if let Some(up) = kit::key_list::move_up(event, cx) {
             page.move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
         } else {

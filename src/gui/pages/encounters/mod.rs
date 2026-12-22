@@ -75,11 +75,11 @@ fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
     if !focus.on_page() {
         return None;
     }
-    if page.group.is_some() {
+    if page.open.group.is_some() {
         let in_plan = root.app.page == crate::Page::Sessions && root.app.sessions.gv_form_open();
         return (!in_plan || group_owns_save(root)).then_some(SaveTarget::Group);
     }
-    page.draft.as_ref()?;
+    page.open.draft.as_ref()?;
     let creature = page.creature_form().is_some() && page.creature_disk().is_none();
     let shown = creature && (!narrow(root) || page.pane == NarrowPane::Add);
     let forms = [
@@ -99,8 +99,7 @@ fn save(root: &mut SplatRoot, target: SaveTarget) {
         SaveTarget::Creature if !page.creature_dirty() => {}
         SaveTarget::Creature => page.save_creature(),
         _ if !page.encounter_dirty() => {}
-        SaveTarget::Encounter => _ = page.save_draft(),
-        SaveTarget::Group => _ = page.save_group(),
+        SaveTarget::Encounter | SaveTarget::Group => _ = page.save(),
     }
 }
 
@@ -112,8 +111,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
-    let open = page.draft.as_ref().map(|draft| draft.id);
-    let open = open.or_else(|| page.group.as_ref().map(|group| group.id));
+    let open = page.open.id();
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
         let room = Rc::clone(&state.room);
@@ -135,7 +133,7 @@ pub(crate) fn render(
     let page = &root.app.encounters;
     let body = if root.app.campaigns.active_campaign().is_none() {
         div().into_any_element()
-    } else if page.draft.is_some() {
+    } else if page.open.draft.is_some() {
         editor::render(root, Roster::Encounter, window, cx)
     } else if page.editor_open() {
         editor::render(root, Roster::Group, window, cx)
@@ -203,12 +201,11 @@ fn results(
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
     let files = page.acts.newest_first();
-    let files = files.filter(|act| act.object != splat_encounters_ui::encounters::SAVED);
     let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
-    if page.editor_open() || page.group.is_some() {
-        let rows = page.row_acts.newest_first();
+    if page.editor_open() || page.open.group.is_some() {
+        let rows = page.row_results();
         let rows = kit::acts("row-acts", scope, rows, cx, world, |page| {
-            &mut page.row_acts
+            &mut page.open.row_acts
         });
         lines.splice(0..0, rows);
     }

@@ -214,7 +214,7 @@ fn folder_value(file: &crate::encounter_settings::Options, label: &str) -> Value
     let kind = CombatFolder::ALL
         .into_iter()
         .find(|kind| kind.label() == label);
-    kind.map_or(Value::Null, |kind| kind.value(file).as_str().into())
+    kind.map_or(Value::Null, |kind| kind.value(file).raw().clone())
 }
 
 /// What stays in the old run folder.

@@ -384,7 +384,7 @@ impl Snapshot {
 impl Encounters {
     /// The roster as the page shows it. `live`: the sheets of a connected party.
     pub fn roster_lines(&self, ctx: &StateContext, live: Option<&Party>) -> Vec<RowLine> {
-        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.open.draft) else {
             return Vec::new();
         };
         let tables = crate::loot_editor::sources(ctx);

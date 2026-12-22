@@ -531,6 +531,24 @@ impl Snapshot {
         Some((&indexed.entry.path, self.catalogue.text_of(id)?))
     }
 
+    /// Whether a saved encounter or group has this creature in a row.
+    pub fn file_uses(&self, id: Uuid) -> bool {
+        let rows = |entry: &Entry| -> Result<Vec<Row>, String> {
+            Ok(if entry.kind == "encounter" {
+                doc::setup_of::<Setup>(entry, Plan::FIELD)?.roster
+            } else {
+                let group = doc::setup_of::<GroupSetup>(entry, Team::FIELD)?;
+                group.members.into_iter().map(doc::Member::row).collect()
+            })
+        };
+        let notes = self.catalogue.entries.values().filter(|e| e.private);
+        let mut notes = notes.filter(|e| e.entry.kind.starts_with("encounter"));
+        notes.any(|e| {
+            let rows = rows(&e.entry).unwrap_or_default();
+            rows.iter().any(|row| row.id_in(&self.catalogue) == Some(id))
+        })
+    }
+
     pub fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
             let usable = |c: &&Creature| !c.linked && c.unavailable.is_none();

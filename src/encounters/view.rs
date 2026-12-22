@@ -29,20 +29,20 @@ pub struct SyncState {
 
 impl Encounters {
     pub fn head(&self) -> EditorHead {
-        let kind = if self.group.is_some() {
+        let kind = if self.open.group.is_some() {
             EditorKind::Group {
-                in_plan: self.group_in_plan,
+                in_plan: self.open.in_plan,
             }
         } else {
             EditorKind::Encounter {
-                from_session: self.from_session.is_some(),
+                from_session: self.open.from_session.is_some(),
             }
         };
         EditorHead::new(kind, self)
     }
 
     pub fn difficulty(&self) -> Option<Difficulty> {
-        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.open.draft.as_ref()?);
         Some(snapshot.difficulty(&draft.rows, &draft.more.sides, None))
     }
 
@@ -52,7 +52,7 @@ impl Encounters {
             return Vec::new();
         };
         match table {
-            Table::Roster => self.draft.as_ref().map_or_else(Vec::new, |draft| {
+            Table::Roster => self.open.draft.as_ref().map_or_else(Vec::new, |draft| {
                 draft
                     .entry()
                     .map(|entry| roster_faults(entry, &snapshot.known_names))
@@ -74,11 +74,11 @@ impl Encounters {
     /// What Splat could not read in the open note, with what to do.
     pub fn file_notes(&self) -> Vec<(String, Tone)> {
         let faults = self.unread_rows(Table::Roster);
-        let notes = self.draft.as_ref().and_then(|draft| {
+        let notes = self.open.draft.as_ref().and_then(|draft| {
             let entry = draft.entry().ok()?;
             Some(check::file_notes(&draft.path, &entry.flags, &faults))
         });
-        let groups = self.draft.iter().flat_map(|draft| &draft.group_faults);
+        let groups = self.open.draft.iter().flat_map(|draft| &draft.group_faults);
         let groups = groups.map(|words| (words.clone(), Tone::Error));
         groups.chain(notes.unwrap_or_default()).collect()
     }
@@ -133,13 +133,13 @@ impl Encounters {
 
     /// The sides that the open encounter names.
     pub fn sides(&self) -> impl Iterator<Item = &str> {
-        let sides = self.draft.iter().flat_map(|draft| draft.more.sides.keys());
+        let sides = self.open.draft.iter().flat_map(|draft| draft.more.sides.keys());
         sides.filter_map(Value::as_str)
     }
 
     /// `None` when the row's sheet decides its HP.
     pub fn starting(&self, key: &str) -> Option<[Starting; 2]> {
-        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.open.draft.as_ref()?);
         let row = draft.row(key)?;
         let entry = row.entry(&snapshot.catalogue)?;
         let synced = snapshot.creature(entry.id).is_some_and(Creature::synced);
@@ -171,7 +171,7 @@ impl Encounters {
     }
 
     pub fn combat_sync(&self, party: &Party) -> Option<SyncState> {
-        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.open.draft.as_ref()?);
         self.active.as_ref()?.dndbeyond_campaign_id.as_ref()?;
         let on = draft.more.combat_sync;
         let sheets = draft.rows.iter().filter_map(|row| {
@@ -192,7 +192,7 @@ impl Encounters {
 
     /// The loot of the encounter under its draft key, or of a row under its own key.
     pub fn loot(&self, key: &str) -> Vec<String> {
-        match &self.draft {
+        match &self.open.draft {
             Some(draft) if draft.key.to_string() == key => draft.loot.clone(),
             _ => self
                 .row(key)
@@ -202,7 +202,7 @@ impl Encounters {
     }
 
     pub fn set_loot(&mut self, key: &str, lines: Vec<String>) {
-        match &mut self.draft {
+        match &mut self.open.draft {
             Some(draft) if draft.key.to_string() == key => draft.loot = lines,
             _ => {
                 let joined = content::loot::parts(&lines.join(";")).join("; ");
@@ -211,7 +211,11 @@ impl Encounters {
                 });
             }
         }
-        self.row_acts.changed(format!("loot:{key}"));
+        self.row_changed(self.loot_table(key), &format!("loot:{key}"));
+    }
+
+    fn loot_table(&self, key: &str) -> Table {
+        self.table_of(key).unwrap_or(Table::Roster)
     }
 
     /// Change the loot in one step that Undo takes back.
@@ -219,13 +223,11 @@ impl Encounters {
         let before = self.loot(key);
         self.set_loot(key, lines);
         let (after, owner) = (self.loot(key), key.to_owned());
-        self.row_acts
-            .done(format!("loot:{key}"), words, undo, move |world| {
-                if world.loot(&owner) != after {
-                    return Err("The loot changed since. Nothing was undone.".into());
-                }
-                world.set_loot(&owner, before.clone());
-                Ok(())
-            });
+        let (table, object) = (self.loot_table(key), format!("loot:{key}"));
+        self.row_done(table, &object, words, undo.into(), move |world| {
+            (world.loot(&owner) == after).then_some(())?;
+            world.set_loot(&owner, before.clone());
+            Some(())
+        });
     }
 }

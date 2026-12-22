@@ -71,6 +71,11 @@ impl FolderValue {
         self.raw.as_str().unwrap_or_default()
     }
 
+    /// The value of the file, also one that is not a folder name.
+    pub(crate) fn raw(&self) -> &Value {
+        &self.raw
+    }
+
     pub(crate) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }

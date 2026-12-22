@@ -236,10 +236,10 @@ fn head(
     let page = &root.app.encounters;
     let group = which == Roster::Group;
     let (id, title, doc) = if group {
-        let doc = page.group.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        let doc = page.open.group.as_ref().map(|doc| (doc.key, doc.name.clone()));
         ("group", "Group name", doc)
     } else {
-        let doc = page.draft.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        let doc = page.open.draft.as_ref().map(|doc| (doc.key, doc.name.clone()));
         ("encounter", "Encounter name", doc)
     };
     let Some((key, name)) = doc else {
@@ -263,7 +263,7 @@ fn head(
             cx,
             move |root: &mut SplatRoot, words: &str| {
                 let page = &mut root.app.encounters;
-                match page.group.as_ref().map(|open| open.id).filter(|_| group) {
+                match page.open.group.as_ref().map(|open| open.id).filter(|_| group) {
                     Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
                     None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
                 }
@@ -283,12 +283,7 @@ fn head(
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {
-            let page = &mut root.app.encounters;
-            if group {
-                page.discard_group()
-            } else {
-                page.discard_draft()
-            }
+            root.app.encounters.discard();
         }));
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
@@ -389,7 +384,7 @@ fn body(
         loot::picker(root, window, cx)
     };
     let page = &root.app.encounters;
-    let table = page.group.as_ref().filter(|_| group);
+    let table = page.open.group.as_ref().filter(|_| group);
     let table = table.map_or(Table::Roster, |open| Table::Group(open.id));
     let count: usize = page
         .rows(table)
@@ -565,7 +560,7 @@ fn roster(
             pinned = Some(title.into_any_element());
         }
     }
-    let expanded = root.app.encounters.expanded.clone();
+    let expanded = root.app.encounters.open.expanded.clone();
     let count = lines.len();
     let empty = lines.iter().all(|line| line.party);
     for (at, line) in lines.into_iter().enumerate() {
@@ -593,14 +588,14 @@ fn roster(
     }
     let faults = root.app.encounters.unread_rows(Table::Roster);
     let active = root.app.campaigns.active_campaign();
-    let draft = root.app.encounters.draft.as_ref();
+    let draft = root.app.encounters.open.draft.as_ref();
     let file = active.zip(draft);
     let file = file.map(|(active, draft)| (active.path.clone(), draft.path.clone()));
     column = column.children(unread_rows("roster", &faults, file.as_ref()));
     let Some((key, words)) = root
         .app
         .encounters
-        .draft
+        .open.draft
         .as_ref()
         .map(|draft| (draft.key, draft.notes.as_str().to_owned()))
     else {
@@ -612,7 +607,7 @@ fn roster(
     let loot = if root
         .app
         .encounters
-        .draft
+        .open.draft
         .as_ref()
         .is_some_and(|draft| draft.loot_owned())
     {
@@ -692,7 +687,7 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         options = options.child(tick).children(line);
     }
     let keep = page
-        .draft
+        .open.draft
         .as_ref()
         .is_some_and(|draft| draft.more.repeatable);
     let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)
@@ -714,7 +709,7 @@ fn notes(
     cx: &mut Context<SplatRoot>,
 ) -> kit::NoteEditor {
     let page = &root.app.encounters;
-    let draft = page.draft.iter();
+    let draft = page.open.draft.iter();
     let draft = draft.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
     let groups = page.all_groups();
     let groups = groups.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
@@ -769,7 +764,7 @@ impl kit::PickerSource<SplatRoot> for GroupOwners {
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
         let page = &root.app.encounters;
-        let open = page.draft.as_ref().map(|draft| draft.name.clone());
+        let open = page.open.draft.as_ref().map(|draft| draft.name.clone());
         (page.plan_revision(), open)
     }
 
@@ -806,7 +801,7 @@ fn owner_picker(group: Uuid) -> ElementId {
 
 fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> Div {
     let focus = root.app.encounters.focus_group.take();
-    let Some(draft) = &root.app.encounters.draft else {
+    let Some(draft) = &root.app.encounters.open.draft else {
         return div();
     };
     let (own, target) = (draft.id, draft.add_to);

@@ -403,13 +403,13 @@ impl Shell {
 
     /// Whether the open group has unsaved changes.
     fn group_dirty(&mut self) -> Option<bool> {
-        self.read_app(|app| Some(app.encounters.group.as_ref()?.dirty()))
+        self.read_app(|app| Some(app.encounters.open.group.as_ref()?.dirty()))
     }
 
     /// The groups of the open encounter that stay with it, and their members.
     fn own_groups(&mut self) -> Vec<(String, usize)> {
         self.read_app(|app| {
-            let draft = app.encounters.draft.as_ref().unwrap();
+            let draft = app.encounters.open.draft.as_ref().unwrap();
             let own = draft.groups.iter();
             let own = own.filter(|group| group.owner() == Some(draft.id));
             own.map(|group| (group.name.clone(), group.rows.len()))
@@ -433,7 +433,7 @@ impl Shell {
         self.settle();
         self.read_app(|app| {
             let page = &app.encounters;
-            let acts = page.row_acts.newest_first().chain(page.acts.newest_first());
+            let acts = page.open.row_acts.newest_first().chain(page.acts.newest_first());
             let acts = acts.map(|act| {
                 let refused = act.object == "\0refused";
                 let tone = if refused { Tone::Error } else { Tone::Info };
@@ -460,7 +460,7 @@ impl Shell {
     }
 
     fn member_key(&mut self, at: usize) -> String {
-        self.read_app(|app| app.encounters.group.as_ref().unwrap().rows[at].key.clone())
+        self.read_app(|app| app.encounters.open.group.as_ref().unwrap().rows[at].key.clone())
     }
 
     fn stat(&mut self, key: &str, label: &str) -> Option<Change> {
@@ -784,7 +784,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         shell.update(|root, _, _| {
             let page = &mut root.app.encounters;
             assert_eq!(page.find_groups("Rival Team").len(), 1);
-            page.draft.as_ref().unwrap().groups.len()
+            page.open.draft.as_ref().unwrap().groups.len()
         })
     };
     assert_eq!(groups(&mut shell), 0);
@@ -955,7 +955,7 @@ fn a_group_is_edited_and_saved() {
     let notes = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.encounters
-                .group
+                .open.group
                 .as_ref()
                 .unwrap()
                 .notes
@@ -1143,7 +1143,7 @@ fn unfinished_ac_keeps_the_other_changes() {
         if !group {
             let starting_hp = |shell: &mut Shell| {
                 shell.read_app(|app| {
-                    let key = app.encounters.expanded.clone().unwrap();
+                    let key = app.encounters.open.expanded.clone().unwrap();
                     app.encounters.starting(&key).unwrap()[0].usual
                 })
             };
@@ -1287,7 +1287,7 @@ fn a_members_changes_and_its_replacement() {
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
     other_side(&mut shell, "id:group-side:", "night watch");
     let (side, id) = shell.read_app(|app| {
-        let group = app.encounters.group.as_ref().unwrap();
+        let group = app.encounters.open.group.as_ref().unwrap();
         (group.more.side.clone(), group.id)
     });
     assert_eq!(side, "night watch", "the group's Default side");
@@ -1582,7 +1582,7 @@ fn an_encounters_own_groups() {
 }
 
 fn loot(shell: &mut Shell) -> Vec<String> {
-    shell.read_app(|app| app.encounters.draft.as_ref().unwrap().loot.clone())
+    shell.read_app(|app| app.encounters.open.draft.as_ref().unwrap().loot.clone())
 }
 
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.

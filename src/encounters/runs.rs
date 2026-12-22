@@ -337,7 +337,7 @@ impl Encounters {
     // Starting.
 
     fn unfinished_run(&self) -> Option<SavedRunInfo> {
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         self.saved_runs().unfinished_of(draft.id).cloned()
     }
 
@@ -347,7 +347,7 @@ impl Encounters {
     }
 
     pub fn start_button(&self) -> Option<Start> {
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         let run = self.run.as_ref();
         let paused = self.unfinished_run();
         let open = paused.as_ref().is_some_and(|run| self.open_run_is(run));
@@ -411,7 +411,7 @@ impl Encounters {
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
         let paused = self.unfinished_run().filter(|_| !another);
-        if self.encounter_dirty() && !self.save_draft() || self.draft_dirty() {
+        if self.encounter_dirty() && !self.save() || self.draft_dirty() {
             return;
         }
         match paused {
@@ -426,8 +426,8 @@ impl Encounters {
                 }
             }
         }
-        if self.from_session.is_some() && self.go_to_run.is_some() {
-            self.show(None, None);
+        if self.open.from_session.is_some() && self.go_to_run.is_some() {
+            self.show(Open::default());
             if self.go_to_run == Some(RunEntry::Open) {
                 self.go_to_run = Some(RunEntry::FromSession);
             }
@@ -440,11 +440,11 @@ impl Encounters {
             return Err(reason.into());
         }
         let draft = Encounter::open(&active.path, path)?;
-        let was = (self.draft.replace(draft), self.group.take());
+        let was = std::mem::replace(&mut self.open, draft.into());
         let started = self.open_run(active);
-        (self.draft, self.group) = was;
+        self.open = was;
         if started.is_ok() {
-            self.show(None, None);
+            self.show(Open::default());
         }
         started
     }
@@ -466,7 +466,7 @@ impl Encounters {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let draft = self
-            .draft
+            .open.draft
             .as_ref()
             .ok_or("Select a saved encounter first.")?;
         if draft.dirty() {
@@ -599,10 +599,10 @@ impl Encounters {
     // What other pages ask of the open draft.
 
     pub fn library_destination(&self) -> Option<(Uuid, String)> {
-        if let Some(group) = &self.group {
+        if let Some(group) = &self.open.group {
             return Some((group.key, group.name.clone()));
         }
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         let target = draft.target();
         Some(target.map_or_else(
             || (draft.key, draft.name.clone()),
@@ -612,27 +612,24 @@ impl Encounters {
 
     /// Add a creature that the Library just made. The result's id is for its Undo there.
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
-        let roster = if self.group.is_some() {
-            Roster::Group
-        } else {
-            Roster::Encounter
-        };
-        self.add_new(self.add_table(roster)?, id, name);
-        Some(self.row_acts.newest_first().next()?.id)
+        self.add_new(self.adding()?, id, name);
+        Some(self.open.row_acts.newest_first().next()?.id)
     }
 
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {
-        self.draft.as_ref().is_some_and(|draft| draft.uses(id))
-            || self.all_groups().any(|group| group.uses(id))
+        self.open.uses(id, None)
     }
 
     pub fn draft_links_to(&self, target: &crate::world::creation::Target) -> bool {
         fn links<M: Kind>(doc: &Doc<M>, target: &crate::world::creation::Target) -> bool {
             let loot = doc.loot.iter().map(String::as_str);
             let mut words = std::iter::once(doc.notes.as_str()).chain(loot);
-            doc.uses(target.id) || words.any(|words| target.linked(&doc.path, words))
+            words.any(|words| target.linked(&doc.path, words))
         }
-        let own = self.draft.as_ref().filter(|draft| draft.dirty());
+        if self.open.dirty() && self.open.uses(target.id, None) {
+            return true;
+        }
+        let own = self.open.draft.as_ref().filter(|draft| draft.dirty());
         own.is_some_and(|draft| links(&draft.doc, target))
             || self
                 .all_groups()

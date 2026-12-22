@@ -329,7 +329,7 @@ impl Encounters {
                 Ok(())
             }
             ListAction::Edit(path) => {
-                Encounter::open(&active.path, &path).map(|draft| self.show(Some(draft), None))
+                Encounter::open(&active.path, &path).map(|draft| self.show(draft.into()))
             }
             ListAction::Run(path) => self.run_path(&path, active),
             ListAction::Resume(target) => self
@@ -439,12 +439,11 @@ impl Encounters {
         if group {
             self.open_group_file(&path, active, Some(id));
         } else {
-            self.show(Some(Encounter::open(&active.path, &path)?), None);
+            self.show(Encounter::open(&active.path, &path)?.into());
         }
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
-                let own = world.draft.as_ref().is_some_and(|draft| draft.id == id);
-                let open = own || world.group.as_ref().is_some_and(|group| group.id == id);
+                let open = world.open.id() == Some(id);
                 if open && world.draft_dirty() {
                     return Err(creature::unsaved(&name));
                 }
@@ -453,7 +452,7 @@ impl Encounters {
                 }
                 act.undo()?;
                 if open {
-                    world.show(None, None);
+                    world.show(Open::default());
                 }
                 world.read_after_write();
                 Ok(())
