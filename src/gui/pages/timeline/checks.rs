@@ -92,7 +92,7 @@ pub(crate) fn render_in(
         return div().into_any_element();
     };
     let (event, start) = (book.events()[at].clone(), book.shape().starts[at]);
-    state(root, host).follow(id);
+    state(root, host).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
         host == Host::Timeline && of == id && matches!(at, DetailReveal::Check(_))

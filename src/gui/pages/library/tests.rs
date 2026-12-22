@@ -1013,7 +1013,11 @@ fn notes_in(folder: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>
     }
 }
 
-fn second_campaign(shell: &mut Shell, name: &str, folder: &str) -> crate::persistence::Campaign {
+pub(crate) fn second_campaign(
+    shell: &mut Shell,
+    name: &str,
+    folder: &str,
+) -> crate::persistence::Campaign {
     let active = shell.campaign();
     let campaign = crate::persistence::Campaign::local(
         uuid::Uuid::new_v4(),

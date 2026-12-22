@@ -3875,9 +3875,7 @@ impl Sessions {
 
     /// A planned event's `Remove` (both UIs).
     pub(super) fn remove_plan_event(&mut self, id: &str, book: &mut Book) {
-        let notes = self.mentioning(id).iter();
-        let notes: Vec<_> = notes.map(|(_, label)| label.clone()).collect();
-        book.remove(id, &notes);
+        book.remove(id, self.mentioning(id));
         self.open_event = None;
     }
 

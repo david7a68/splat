@@ -9135,7 +9135,7 @@ mod tests {
     /// the fight played last at every step, so the next fight takes B's HP, and the Timeline,
     /// the plan row and the Encounters lists say how B stands.
     fn the_fight_played_last_goes_on(walk: Walk) {
-        use crate::timeline::{Book, FILE, FightStatus, party_state};
+        use crate::timeline::{Book, FILE, FightStatus};
         const HERO: Uuid = Uuid::from_u128(42);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("Runs");
@@ -9193,7 +9193,7 @@ mod tests {
         // The fight the next one starts from, and the hero's HP there, read as the app reads it.
         let carried = |book: &Book| {
             let mut found = None;
-            for (id, _) in party_state(book.events(), session).fights {
+            for (id, _) in book.party_state(session).fights {
                 let path = find_run(&dir, campaign, id).unwrap();
                 if let Some(&(hp, _)) = party_at_end(&path, campaign).unwrap().get(&HERO) {
                     found = Some((id, hp));
