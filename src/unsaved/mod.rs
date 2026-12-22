@@ -516,7 +516,10 @@ impl Splat {
         let edits = edits.map(|(reader, name, work)| (format!("{name} · {reader}"), work));
         drafts("World draft", edits.collect());
         if self.library.dirty() {
-            drafts("Library draft", vec![("Resume Library draft".to_owned(), library())]);
+            drafts(
+                "Library draft",
+                vec![("Resume Library draft".to_owned(), library())],
+            );
         }
         let repairs = self.campaign_content.dirty_repairs();
         let repairs = repairs.map(|path| (path.to_owned(), campaign_repair(path)));
@@ -660,12 +663,10 @@ impl Splat {
             let line = format!("The generated NPC “{name}” is not saved.");
             (line, work)
         }));
-        rows.extend(self.world_edits().map(|(_, name, work)| {
-            (
-                format!("Edits to “{name}” are not saved."),
-                work,
-            )
-        }));
+        rows.extend(
+            self.world_edits()
+                .map(|(_, name, work)| (format!("Edits to “{name}” are not saved."), work)),
+        );
         let name = self.encounters.draft_name().unwrap_or_default();
         if self.encounters.encounter_dirty() {
             let kind = self.encounters.draft_kind();

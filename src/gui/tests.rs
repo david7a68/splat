@@ -878,7 +878,6 @@ fn the_keys_panel_scrolls_by_key(shell: &mut Shell, scroll: &gpui::ScrollHandle)
     );
     shell.press("tab enter");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-    assert!(shell.read(|root| root.reported == Some("keys-report-problem")));
     shell.press("tab enter");
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
     assert_eq!(

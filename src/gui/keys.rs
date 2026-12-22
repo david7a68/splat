@@ -4,11 +4,11 @@ use super::{Dismiss, Save, ToggleLookup, ToggleNotes, ToggleRolls, ToggleTracker
 use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowGesture};
-use crate::gui::theme::{Density, L, S, Type, TypeFace, XS, colors};
+use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
 use gpui::{
-    Action, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Styled, Window, actions, div, px,
+    Action, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, actions, div, px,
 };
 
 actions!(
@@ -100,52 +100,51 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
     key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
 }
 
-/// Lookup's deeper context wins for Back and Forward while the keyboard is inside it.
+/// Lookup's deeper context wins for Back and Forward while the keyboard is inside it. A key
+/// listener (`SplatRoot::undo_key`) takes Undo, because a field's own Ctrl+Z comes first.
 fn bound(key: AppKey) -> Vec<Bound> {
-    fn on(action: impl Action, context: Option<&'static str>) -> Bound {
-        (Box::new(action), context)
-    }
-    let root = Some("SplatRoot");
-    let lookup = Some("Lookup");
-    vec![match key {
-        AppKey::Keys => on(ToggleKeys, None),
-        AppKey::Lookup => on(ToggleLookup, None),
-        AppKey::Notes => on(ToggleNotes, None),
-        AppKey::StopRecording => on(StopRecording, None),
-        AppKey::Rolls => on(ToggleRolls, None),
-        AppKey::Trackers => on(ToggleTrackers, None),
-        AppKey::Find => on(kit::find::Find, None),
-        AppKey::Replace => on(kit::find::FindReplace, None),
-        AppKey::Save => on(Save, root),
-        AppKey::Back => return vec![on(places::Back, root), on(pages::lookup::Back, lookup)],
-        AppKey::Forward => {
+    let (root, lookup) = (Some("SplatRoot"), Some("Lookup"));
+    let action: Box<dyn Action> = match key {
+        AppKey::Undo => return Vec::new(),
+        AppKey::Back => {
             return vec![
-                on(places::Forward, root),
-                on(pages::lookup::Forward, lookup),
+                (Box::new(places::Back), root),
+                (Box::new(pages::lookup::Back), lookup),
             ];
         }
-        AppKey::NextPane => on(NextPane, None),
-        AppKey::PreviousPane => on(PreviousPane, None),
-        AppKey::NextTab => on(NextTab, None),
-        AppKey::PreviousTab => on(PreviousTab, None),
-        AppKey::Escape => on(Dismiss, root),
-        // A key listener (`SplatRoot::undo_key`): a field's own Ctrl+Z comes first.
-        AppKey::Undo => return Vec::new(),
-        AppKey::Settings => on(OpenSettings, None),
-        AppKey::FullScreen => on(FullScreen, None),
-        AppKey::Quit => on(Quit, None),
-    }]
+        AppKey::Forward => {
+            return vec![
+                (Box::new(places::Forward), root),
+                (Box::new(pages::lookup::Forward), lookup),
+            ];
+        }
+        AppKey::Save => return vec![(Box::new(Save), root)],
+        AppKey::Escape => return vec![(Box::new(Dismiss), root)],
+        AppKey::Keys => Box::new(ToggleKeys),
+        AppKey::Lookup => Box::new(ToggleLookup),
+        AppKey::Notes => Box::new(ToggleNotes),
+        AppKey::StopRecording => Box::new(StopRecording),
+        AppKey::Rolls => Box::new(ToggleRolls),
+        AppKey::Trackers => Box::new(ToggleTrackers),
+        AppKey::Find => Box::new(kit::find::Find),
+        AppKey::Replace => Box::new(kit::find::FindReplace),
+        AppKey::NextPane => Box::new(NextPane),
+        AppKey::PreviousPane => Box::new(PreviousPane),
+        AppKey::NextTab => Box::new(NextTab),
+        AppKey::PreviousTab => Box::new(PreviousTab),
+        AppKey::Settings => Box::new(OpenSettings),
+        AppKey::FullScreen => Box::new(FullScreen),
+        AppKey::Quit => Box::new(Quit),
+    };
+    vec![(action, None)]
 }
 
 pub(crate) fn bind(cx: &mut App) {
     let new = |_| -> Vec<Bound> { vec![(Box::new(NewItem), Some("SplatRoot"))] };
     let source = |_| -> Vec<Bound> { vec![(Box::new(EntrySource), Some("Library"))] };
+    let page = |page| -> Vec<Bound> { vec![(Box::new(OpenPage(page)), None)] };
     let mut all = bindings(APP_KEYS, bound, cx);
-    all.extend(bindings(
-        PAGE_KEYS,
-        |page| vec![(Box::new(OpenPage(page)), None)],
-        cx,
-    ));
+    all.extend(bindings(PAGE_KEYS, page, cx));
     all.extend(bindings(&[NEW], new, cx));
     all.extend(bindings(&[SOURCE], source, cx));
     all.extend(pages::library::bindings(cx));
@@ -186,8 +185,8 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
         let words = action.label;
         let new = KeyRow { words, ..NEW };
         match page {
-            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE])),
             Page::Sessions => sections[0].push(&new),
+            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE])),
             Page::Encounters => sections.push(Section::new("On Encounters", &[new])),
             Page::World => sections.push(Section::new("On World", &[new])),
             Page::Timeline => sections.push(Section::new("On Timeline", &[new])),
@@ -264,7 +263,6 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
     if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
-        root.reported = None;
         root.copied_system = None;
         let stack = window.context_stack();
         root.keys_for_note = stack.iter().any(|context| context.contains("NoteEditor"));
@@ -383,48 +381,25 @@ pub(crate) fn report_section(
     id: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    type Act = fn(&mut SplatRoot, &'static str, &mut Window, &mut Context<SplatRoot>);
-    let press = |act: Act| {
-        cx.listener(move |root, event: &ClickEvent, window, cx| {
-            // After Tab, the wheel can scroll the button out of view.
-            let hidden = match (event, kit::menu::layer_scroll(window, cx)) {
-                (ClickEvent::Keyboard(press), Some(scroll)) => {
-                    !scroll.bounds().contains(&press.bounds.center())
-                }
-                _ => false,
-            };
-            if !hidden {
-                act(root, id, window, cx);
-                cx.notify();
-            }
-        })
-    };
     let report = kit::Button::quiet(id, "Report a problem")
         .density(Density::Read)
         .hint(REPORT_HINT)
-        .on_click(press(|root, id, _, cx| {
-            cx.open_url(&issue_page());
-            root.reported = Some(id);
-        }));
+        .on_click(|_, _, cx| cx.open_url(&issue_page()));
     let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
-    let copy = ElementId::Name(format!("{id}-copy").into());
-    let copy = kit::Button::quiet(copy, "Copy system details")
+    let copy = kit::Button::quiet(format!("{id}-copy"), "Copy system details")
         .copied(copied)
         .density(Density::Read)
         .hint("Copy the Splat version and operating system to the clipboard")
-        .on_click(press(|root, id, window, cx| {
+        .on_click(cx.listener(move |root, _, window, cx| {
             root.copied_system = Some(kit::Copied::write(id, system_words(), window, cx));
+            cx.notify();
         }));
     let words = format!("If no browser opened, go to {}", issue_page());
-    let section = kit::v_flex()
+    kit::v_flex()
         .gap(XS)
-        .child(kit::button::line([report, copy]));
-    let section = match root.reported == Some(id) {
-        true => section.child(kit::help(words)),
-        false if id == "settings-report-problem" => section.child(kit::gap(Type::Small.line_px())),
-        false => section,
-    };
-    section.into_any_element()
+        .child(kit::button::line([report, copy]))
+        .child(kit::help(words))
+        .into_any_element()
 }
 
 pub(crate) const REPORT_HINT: &str =
@@ -437,18 +412,12 @@ pub(crate) fn issue_page() -> String {
 
 pub(crate) fn system_words() -> String {
     use std::env::consts::{ARCH, OS};
+    let version = crate::commands::VERSION;
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-    let session = if session.is_empty() {
-        session
-    } else {
-        format!(", {session}")
-    };
-    format!(
-        "Splat {}\nSystem: {OS} {ARCH}{session}",
-        crate::commands::VERSION
-    )
+    format!("Splat {version}\nSystem: {OS} {ARCH} {session}")
+        .trim_end()
+        .to_owned()
 }
-
 #[cfg(test)]
 mod tests {
     use super::{key_table, sections};

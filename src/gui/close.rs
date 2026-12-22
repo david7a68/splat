@@ -193,8 +193,7 @@ pub fn prompt(
         dialog = dialog.child(link.on_click(answer(leave, &connect)));
     }
     let saved = root.close_saved.iter();
-    dialog = dialog
-        .children(saved.map(|saved| kit::secondary_text(format!("Saved “{saved}”."))));
+    dialog = dialog.children(saved.map(|saved| kit::secondary_text(format!("Saved “{saved}”."))));
     if app.recovery.failed() {
         let copied = root.copied_draft.as_ref();
         dialog = dialog.child(super::recovery::fault_details(app, copied, cx));

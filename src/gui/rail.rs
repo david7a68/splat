@@ -193,7 +193,7 @@ fn statuses(
             .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
             .details(live_rolls::open(window, cx));
         faults = faults.child(line.on_click(cx.listener(|root, _, window, cx| {
-            live_rolls::toggle_rail(root, window, cx);
+            live_rolls::toggle(root, true, window, cx);
         })));
     }
     let mut live = None;
@@ -464,7 +464,7 @@ fn lower_group(
     let rolls = connected.then(|| {
         IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
             .hint(live_rolls::hint(reader))
-            .on_click(cx.listener(|root, _, window, cx| live_rolls::toggle_rail(root, window, cx)))
+            .on_click(cx.listener(|root, _, window, cx| live_rolls::toggle(root, true, window, cx)))
     });
     let wide = || div().flex_1().min_w_0();
     let account = kit::h_flex()

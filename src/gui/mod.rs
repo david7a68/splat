@@ -167,7 +167,6 @@ pub struct SplatRoot {
     keyboard: places::Keyboard,
     windows: BTreeMap<String, WindowPlace>,
     title: String,
-    reported: Option<&'static str>,
     copied_system: Option<kit::Copied<&'static str>>,
     keys_for_note: bool,
     file_warning: Option<file::Warning>,
@@ -201,7 +200,6 @@ impl SplatRoot {
             keyboard: Default::default(),
             windows: saved.windows,
             title: String::new(),
-            reported: None,
             copied_system: None,
             keys_for_note: false,
             file_warning: None,
@@ -355,7 +353,6 @@ impl SplatRoot {
             self.app.encounters.return_to(None, &active);
         }
         self.app.page = page;
-        self.reported = None;
         self.copied_system = None;
         cx.notify();
     }
@@ -1116,7 +1113,7 @@ impl SplatRoot {
                 root.session_key(false, window, cx);
             }))
             .on_action(cx.listener(|root, _: &ToggleRolls, window, cx| {
-                live_rolls::toggle(root, window, cx);
+                live_rolls::toggle(root, false, window, cx);
             }))
             .on_action(cx.listener(|root, _: &Dismiss, window, cx| {
                 if !root.take_escape(window, cx) {
