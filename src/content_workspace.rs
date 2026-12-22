@@ -888,8 +888,8 @@ pub struct Catalogue {
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
     copies: BTreeMap<Uuid, Vec<Uuid>>,
-    /// The entries that state a rule.
-    pub rules: Vec<Uuid>,
+    /// The entries that state a rule, by its implementation.
+    pub rules: BTreeMap<String, Vec<Uuid>>,
 }
 
 #[derive(Clone)]
@@ -1318,8 +1318,9 @@ impl Catalogue {
             if entry.kind == "campaign" {
                 flag_packages(entry, &readable, source);
             }
-            if entry.fields.contains_key("splat_rule") {
-                result.rules.push(entry.id);
+            if let Some(name) = entry.fields.rule_implementation() {
+                let rules = result.rules.entry(name.trim().to_owned());
+                rules.or_default().push(entry.id);
             }
             let faults = resolve_requires(entry, &readable);
             if !faults.is_empty() {
