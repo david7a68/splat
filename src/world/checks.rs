@@ -242,18 +242,6 @@ impl Checks {
         &self.wanted
     }
 
-    /// A new file satisfies requests by path, even when the original link
-    /// was relative to a Session or used percent escapes.
-    pub(crate) fn requesters(&self, key: &str) -> impl Iterator<Item = usize> + '_ {
-        let path = key.strip_suffix(".md").unwrap_or(key);
-        let root = (!path.contains('/')).then(|| format!("./{path}"));
-        self.requests
-            .get(path)
-            .into_iter()
-            .chain(root.as_ref().and_then(|name| self.requests.get(name)))
-            .flat_map(|requests| requests.keys().copied())
-    }
-
     pub fn example(&self, page: usize, name: &str) -> Option<usize> {
         self.sources
             .get(&page)?
@@ -489,37 +477,6 @@ impl Checks {
             self.alone.insert(at);
         } else {
             self.alone.remove(&at);
-        }
-    }
-
-    pub(crate) fn connection_changed(&mut self, index: &ContentIndex, at: usize, linked: bool) {
-        if linked {
-            self.related.insert(at);
-        } else {
-            self.related.remove(&at);
-        }
-        self.check_alone(index, at);
-    }
-
-    pub(crate) fn name_changed(
-        &mut self,
-        index: &ContentIndex,
-        name: String,
-        candidates: impl Iterator<Item = usize>,
-    ) {
-        let pages: Vec<_> = candidates
-            .filter(|&at| {
-                let item = &index.items[at];
-                entry(index, item)
-                    && std::iter::once(item.entry.name.as_str())
-                        .chain(super::aliases(&item.entry))
-                        .any(|words| words.to_lowercase() == name)
-            })
-            .collect();
-        if pages.len() > 1 {
-            self.shared_names.insert(name, pages);
-        } else {
-            self.shared_names.remove(&name);
         }
     }
 

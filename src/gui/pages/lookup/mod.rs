@@ -1,12 +1,15 @@
-//! Lookup, the search panel beside any page. Ctrl+K opens it, gives it the keyboard while it is
-//! open and the keyboard is elsewhere, and closes it from inside;
+//! Lookup, the search panel beside any page. Ctrl+K opens it, gives it the keyboard, and closes
+//! it from inside.
 mod entry;
 pub(crate) mod panel;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
+use crate::lookup::panel_view::{Results, Showing};
+use crate::lookup::{Lookup, Written, WrittenIn};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     NavigationDirection, ParentElement, Styled, Window, actions, div,
@@ -21,15 +24,12 @@ pub struct State {
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     pub(crate) panel_focus: Option<FocusHandle>,
     pub(super) result_keys: kit::KeyList,
-    result_index: Option<panel::ResultIds>,
+    result_index: Option<Results>,
     pub(super) recent_keys: kit::KeyList,
-    pub(super) expanded_recent: Option<crate::lookup::panel_view::Showing>,
-    fitted: (i32, std::collections::HashMap<(String, String), String>),
-    #[cfg(test)]
-    pub(super) measured: usize,
+    pub(super) expanded_recent: Option<Showing>,
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
-    written_scrolls: Vec<((crate::lookup::WrittenIn, u64), gpui::ScrollHandle)>,
+    written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,
     undo_scope: Option<kit::UndoScope>,
 }
 
@@ -43,112 +43,59 @@ fn panel_scope() -> kit::UndoScope {
     kit::UndoScope::new("lookup-panel")
 }
 
+/// The open session note or event: its scroll position, and the lines that the search finds.
 pub(crate) struct WrittenView {
-    visit: (crate::lookup::WrittenIn, u64),
+    key: (WrittenIn, u64, Revision, String),
     pub(crate) scroll: gpui::ScrollHandle,
     excerpt: Option<kit::markdown::Excerpt>,
-    found: crate::design::memo::Memo<crate::design::memo::Revision, Found>,
-}
-
-pub(crate) struct Found {
-    query: String,
-    pub(crate) lines: std::sync::Arc<[(gpui::SharedString, String, usize)]>,
-    pub(crate) long: bool,
+    lines: Vec<(gpui::SharedString, String, usize)>,
+    long: bool,
     first: Option<std::ops::Range<usize>>,
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static FOUND_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl State {
-    pub(crate) fn written_view(
-        &mut self,
-        note: &crate::lookup::Written,
-        notes: crate::design::memo::Revision,
-        query: &str,
-        passage: u64,
-        jump: Option<uuid::Uuid>,
-    ) -> (&gpui::ScrollHandle, Option<&kit::markdown::Excerpt>, &Found) {
-        if self
-            .written
-            .as_ref()
-            .is_some_and(|view| view.visit.0 != note.place || view.visit.1 != passage)
-        {
-            self.written = None;
+impl WrittenView {
+    fn of<'a>(state: &'a mut State, lookup: &Lookup, note: &Written, query: &str) -> &'a mut Self {
+        use crate::matching::{MATCH_LINE_WIDTH, cut_around, find_ignoring_case, first_found};
+        let visit = (note.place.clone(), lookup.passage());
+        let key = (
+            visit.0.clone(),
+            visit.1,
+            lookup.written_revision(),
+            query.to_owned(),
+        );
+        if state.written.as_ref().is_some_and(|view| view.key != key) {
+            state.written = None;
         }
-        let view = self.written.get_or_insert_with(|| WrittenView {
-            visit: (note.place.clone(), passage),
-            scroll: super::world::reader::recent(
-                &mut self.written_scrolls,
-                (note.place.clone(), passage),
-                32,
-                gpui::ScrollHandle::new,
-            ),
-            found: Default::default(),
-            excerpt: None,
-        });
-        if view
-            .found
-            .get(notes)
-            .is_some_and(|found| found.query != query)
-        {
-            view.found.forget();
-        }
-        if view.found.get(notes).is_none() {
-            view.excerpt = None;
-        }
-        let found = view.found.get_or(notes, || {
-            #[cfg(test)]
-            FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
+        let scrolls = &mut state.written_scrolls;
+        state.written.get_or_insert_with(|| {
             let visible = note.visible_words();
             let terms = crate::matching::search_terms(query, false);
-            let mut offset = 0;
-            let mut target = None;
-            let lines: Vec<_> = visible
-                .split_inclusive('\n')
-                .zip(note.text.lines())
-                .filter_map(|(raw, source)| {
-                    let start = offset;
-                    offset += raw.len();
-                    let line = raw.trim_end_matches('\n');
-                    let first = crate::matching::first_found(line, &terms)?;
-                    let word = &line[first.clone()];
-                    target.get_or_insert_with(|| {
-                        let at = source.as_ptr() as usize - note.text.as_ptr() as usize;
-                        crate::world::Passage::match_bytes(&note.text, at..at + source.len(), word)
-                    });
-                    let before = start + first.start;
-                    let occurrence =
-                        crate::matching::find_ignoring_case(&visible, 0..before, word).len();
-                    Some((
-                        gpui::SharedString::from(crate::matching::cut_around(
-                            line,
-                            first.start,
-                            crate::matching::MATCH_LINE_WIDTH,
-                        )),
-                        word.to_owned(),
-                        occurrence,
-                    ))
-                })
-                .take(3)
-                .collect();
-            Found {
-                query: query.to_owned(),
-                lines: lines.into(),
-                long: note.text.lines().take(13).count() > 12
-                    || note.text.len() > 12 * crate::matching::MATCH_LINE_WIDTH,
-                first: target,
+            let (mut offset, mut first) = (0, None);
+            let lines = visible.split_inclusive('\n').zip(note.text.lines());
+            let lines = lines.filter_map(|(line, source)| {
+                let start = offset;
+                offset += line.len();
+                let line = line.trim_end_matches('\n');
+                let hit = first_found(line, &terms)?;
+                let word = line[hit.clone()].to_owned();
+                first.get_or_insert_with(|| {
+                    let at = source.as_ptr() as usize - note.text.as_ptr() as usize;
+                    crate::world::Passage::match_bytes(&note.text, at..at + source.len(), &word)
+                });
+                let earlier = find_ignoring_case(&visible, 0..start + hit.start, &word).len();
+                let shown = cut_around(line, hit.start, MATCH_LINE_WIDTH);
+                Some((shown.into(), word, earlier))
+            });
+            Self {
+                lines: lines.take(3).collect(),
+                key,
+                scroll: super::world::reader::recent(scrolls, visit, 32, Default::default),
+                excerpt: None,
+                long: note.text.lines().nth(12).is_some()
+                    || note.text.len() > 12 * MATCH_LINE_WIDTH,
+                first,
             }
-        });
-        if let Some(id) = jump {
-            view.excerpt = found
-                .first
-                .clone()
-                .map(|range| kit::markdown::Excerpt::new(id, range, &view.scroll));
-        }
-        (&view.scroll, view.excerpt.as_ref(), found)
+        })
     }
 }
 
@@ -205,7 +152,6 @@ pub(super) fn press_step(
 }
 
 fn focus_reader(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    use crate::lookup::panel_view::Showing;
     if !root.app.lookup.on_trackers()
         && matches!(
             root.app.lookup.showing(),
@@ -242,7 +188,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     if !lookup.drawn() || lookup.on_trackers() {
         return None;
     }
-    let crate::lookup::panel_view::Showing::Entry(at) = lookup.showing() else {
+    let Showing::Entry(at) = lookup.showing() else {
         return None;
     };
     lookup.index()?.items.get(at).map(|item| item.entry.id)

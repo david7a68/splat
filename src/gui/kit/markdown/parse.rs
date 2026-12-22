@@ -1028,10 +1028,7 @@ impl Reader<'_> {
             embed::Shown::Note { file, label, words } => {
                 Some(Embedded::note(file, label.into(), heading, words.into()))
             }
-            embed::Shown::Fault(fault) => {
-                let words = crate::design::outcome::fault_words(&fault);
-                Some(Embedded::Fault(words.as_str().to_owned().into()))
-            }
+            embed::Shown::Fault(words) => Some(Embedded::Fault(words.into())),
             embed::Shown::Link => None,
         }
     }

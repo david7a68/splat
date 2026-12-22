@@ -54,46 +54,36 @@ pub fn part(body: &str, heading: Option<&str>) -> Option<String> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fault {
-    Missing { name: String },
-    NoSection { name: String, heading: String },
-    Many { name: String, count: usize },
-    Itself { name: String },
-    Again { name: String },
-    Unreadable { name: String },
+#[derive(Clone, Copy)]
+pub enum Fault<'a> {
+    Missing,
+    NoSection(&'a str),
+    Many(usize),
+    Itself,
+    Again,
+    Unreadable,
 }
 
-impl crate::design::outcome::Fault for Fault {
-    fn severity(&self) -> crate::design::outcome::Severity {
-        crate::design::outcome::Severity::NeedsFixing
-    }
-    fn cause(&self) -> crate::design::outcome::Sentence {
+impl Fault<'_> {
+    pub fn words(self, name: &str) -> String {
         match self {
-            Self::Missing { name } => crate::sentence!(
-                "No note is named {}, so its embed shows nothing. Correct the note name in the embed.",
-                name
+            Self::Missing => format!(
+                "No note is named {name}, so its embed shows nothing. Correct the note name in the embed."
             ),
-            Self::NoSection { name, heading } => crate::sentence!(
-                "{} has no heading “{}”, so its embed shows nothing. Correct the heading in the embed.",
-                name,
-                heading
+            Self::NoSection(heading) => format!(
+                "{name} has no heading “{heading}”, so its embed shows nothing. Correct the heading in the embed."
             ),
-            Self::Many { name, count } => crate::sentence!(
-                "{} notes are named {}, so its embed shows nothing. Add the note’s folder to the embed.",
-                count,
-                name
+            Self::Many(count) => format!(
+                "{count} notes are named {name}, so its embed shows nothing. Add the note’s folder to the embed."
             ),
-            Self::Itself { name } => crate::sentence!(
-                "This note embeds itself ({}), so the embed shows nothing.",
-                name
-            ),
-            Self::Again { name } => crate::sentence!(
-                "{} is already shown around this embed, so the embed shows nothing.",
-                name
-            ),
-            Self::Unreadable { name } => {
-                crate::sentence!("{} cannot be read now, so its embed shows nothing.", name)
+            Self::Itself => {
+                format!("This note embeds itself ({name}), so the embed shows nothing.")
+            }
+            Self::Again => {
+                format!("{name} is already shown around this embed, so the embed shows nothing.")
+            }
+            Self::Unreadable => {
+                format!("{name} cannot be read now, so its embed shows nothing.")
             }
         }
     }
@@ -106,7 +96,7 @@ pub enum Shown {
         label: String,
         words: String,
     },
-    Fault(Fault),
+    Fault(String),
     Link,
 }
 
@@ -120,47 +110,31 @@ pub fn shown(
         Some(heading) => format!("{name}#{heading}"),
         None => name.to_owned(),
     };
-    let fault = |fault: Fault| Shown::Fault(fault);
-    match index.resolve_link(&target, from) {
-        Go::Item(at, _) => {
-            let item = &index.items[at];
-            let id = item.entry.id;
-            if chain.last() == Some(&id) {
-                fault(Fault::Itself {
-                    name: name.to_owned(),
-                })
-            } else if chain.contains(&id) {
-                fault(Fault::Again {
-                    name: name.to_owned(),
-                })
-            } else if !item.is_campaign_note() || chain.len() > DEPTH {
-                Shown::Link
-            } else {
-                match (part(&item.entry.body, heading), heading) {
-                    (Some(words), _) => Shown::Note {
-                        file: super::NoteFile::of(&item.entry),
-                        label: index.name_of(item).to_owned(),
-                        words,
-                    },
-                    (None, Some(heading)) => fault(Fault::NoSection {
-                        name: name.to_owned(),
-                        heading: heading.to_owned(),
-                    }),
-                    (None, None) => Shown::Link,
-                }
-            }
+    let fault = |fault: Fault| Shown::Fault(fault.words(name));
+    let at = match index.resolve_link(&target, from) {
+        Go::Item(at, _) => at,
+        Go::Own(_) => return fault(Fault::Itself),
+        Go::Many(found, _) => return fault(Fault::Many(found.len())),
+        Go::Missing(_) => return fault(Fault::Missing),
+        _ => return Shown::Link,
+    };
+    let item = &index.items[at];
+    if chain.last() == Some(&item.entry.id) {
+        fault(Fault::Itself)
+    } else if chain.contains(&item.entry.id) {
+        fault(Fault::Again)
+    } else if !item.is_campaign_note() || chain.len() > DEPTH {
+        Shown::Link
+    } else {
+        match (part(&item.entry.body, heading), heading) {
+            (Some(words), _) => Shown::Note {
+                file: super::NoteFile::of(&item.entry),
+                label: index.name_of(item).to_owned(),
+                words,
+            },
+            (None, Some(heading)) => fault(Fault::NoSection(heading)),
+            (None, None) => Shown::Link,
         }
-        Go::Own(_) => fault(Fault::Itself {
-            name: name.to_owned(),
-        }),
-        Go::Many(found, _) => fault(Fault::Many {
-            name: name.to_owned(),
-            count: found.len(),
-        }),
-        Go::Missing(_) => fault(Fault::Missing {
-            name: name.to_owned(),
-        }),
-        _ => Shown::Link,
     }
 }
 

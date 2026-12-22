@@ -402,18 +402,6 @@ impl Bodies {
         }
     }
 
-    /// The base snapshot, before any calls to change.
-    pub fn initial_letters(&self, count: usize) -> Vec<u64> {
-        debug_assert!(!self.has_edits());
-        let mut masks = vec![0; count];
-        for source in self.sources() {
-            for &(_, at, mask) in &source.positions {
-                masks[at] = mask;
-            }
-        }
-        masks
-    }
-
     fn sources(&self) -> impl Iterator<Item = &Source> {
         let sources = self.sources.iter();
         #[cfg(any(test, feature = "test-support"))]

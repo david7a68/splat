@@ -152,7 +152,12 @@ impl ContentIndex {
     }
 
     pub fn bold_name(&self, words: &str) -> Destination {
-        match self.by_lower.get(&words.to_lowercase()).map(Vec::as_slice) {
+        match self
+            .tables
+            .by_lower
+            .get(&words.to_lowercase())
+            .map(Vec::as_slice)
+        {
             Some(&[at]) => self.object_at(at, None),
             Some(positions) if positions.len() > 1 => self.several(positions, words, None),
             _ => Destination::Nothing {

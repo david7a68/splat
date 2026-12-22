@@ -29,26 +29,6 @@ impl Options {
         words
     }
 
-    pub(super) fn put(&mut self, index: &ContentIndex, at: usize) {
-        let words = Self::words(index, at);
-        if index.items[at].entry.kind == "world" {
-            self.places
-                .put_by(at, words.clone(), None, index.choice_order(true));
-        }
-        self.notes
-            .put_by(at, words, None, index.choice_order(false));
-        let types = index.world_choices.get(&Facet::WorldType);
-        if self.types.len() != types.map_or(0, Vec::len) {
-            self.types = ChoiceList::new(
-                types
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                    .map(|(i, (name, _))| (i, name.clone(), None)),
-            );
-        }
-    }
-
     pub(super) fn follow(before: Option<&Self>, index: &ContentIndex, places: &[usize]) -> Self {
         let row = |&at: &usize| (at, Self::words(index, at), None);
         let keep = |before: Option<&ChoiceList<usize>>, rows: Vec<_>| match before {
@@ -66,7 +46,7 @@ impl Options {
             places: keep(before.map(|b| &b.places), places.iter().map(row).collect()),
             notes: keep(
                 before.map(|b| &b.notes),
-                index.world.iter().map(row).collect(),
+                index.tables.world.iter().map(row).collect(),
             ),
             types: keep(before.map(|b| &b.types), types.collect()),
         }
@@ -96,6 +76,7 @@ impl ContentIndex {
         let path = lower.strip_suffix(".md");
         let options = self.filter_options(op);
         let mut candidates = self
+            .tables
             .link_names
             .get(path.unwrap_or(&lower))?
             .iter()
@@ -134,7 +115,13 @@ impl ContentIndex {
             };
             let mut docs: Vec<u32> = places
                 .into_iter()
-                .filter_map(|at| self.world.binary_search(&at).ok().map(|doc| doc as u32))
+                .filter_map(|at| {
+                    self.tables
+                        .world
+                        .binary_search(&at)
+                        .ok()
+                        .map(|doc| doc as u32)
+                })
                 .collect();
             if docs.is_empty() {
                 return Vec::new();
@@ -155,8 +142,6 @@ impl ContentIndex {
         }) else {
             return Vec::new();
         };
-        #[cfg(any(test, feature = "test-support"))]
-        super::RANKED.with(|ranked| ranked.set(ranked.get() + docs.len()));
         docs.iter()
             .copied()
             .filter(|doc| scopes.iter().all(|scope| scope.binary_search(doc).is_ok()))
