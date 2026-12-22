@@ -1,209 +1,145 @@
-//! The Encounters page.
+//! The Encounters page: the list, and the editor of an encounter or a group.
 
-use crate::gui::SplatRoot;
+use crate::gui::theme::{S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Styled, Window, div,
 };
-use splat_encounters_ui::encounters::model::{PageShown, SaveTarget, change_loot_key, dead_keys};
+use kit::reveal::Align;
+use splat_encounters_ui::encounters::{Encounters, NarrowPane, Roster, RosterFault};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use uuid::Uuid;
 
-mod changes;
-mod common;
 mod creature;
-mod disk;
 mod editor;
-pub(crate) use editor::{lookup_width, work_limit};
-mod filter;
-mod group;
+mod finder;
 mod list;
 mod loot;
-pub(super) use loot::items::reward;
+mod row;
+pub(crate) mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(super) fn unread_rows(
-    id: &str,
-    rows: &[splat_encounters_ui::encounters::RosterFault],
-    file: Option<&(std::path::PathBuf, String)>,
-) -> Vec<AnyElement> {
-    use crate::gui::kit;
-    rows.iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let source = file.filter(|_| i + 1 == rows.len());
-            kit::messages::message(
-                gpui::ElementId::Name(format!("{id}-unread-{i}").into()),
-                &kit::UndoScope::new("unread-rows"),
-                splat_encounters_ui::encounters::unread_row_message(row, source),
-                std::rc::Rc::new(|press, _, _| match press.id {}),
-                true,
-            )
-            .into_any_element()
-        })
-        .collect()
-}
+pub(crate) use editor::{lookup_width, work_limit};
+pub(super) use loot::reward;
 
 #[derive(Default)]
 pub struct State {
-    draft_editor: splat_content::recovery::Editor,
-    saves: Option<SaveForms>,
-    list_width: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
-    ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
-    detail_owner: Option<gpui::SharedString>,
-    selections: [Option<gpui::SharedString>; 3],
-    history_recap: Option<list::HistoryRecap>,
-    copied_rewards: Option<crate::gui::kit::Copied<(uuid::Uuid, String)>>,
-    loot_source: Option<(
-        gpui::ElementId,
-        std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
-    )>,
-    detail_scroll: gpui::ScrollHandle,
-    pub search: String,
-    pub issues_open: bool,
-    pub other_side: Option<(String, String)>,
-    pub other_focus: std::cell::Cell<bool>,
-    pub loot: std::collections::HashMap<String, loot::LootState>,
-    rolls: loot::Rolls,
-    notes: std::collections::HashMap<
-        uuid::Uuid,
-        (
-            splat_encounters_ui::encounters::model::KeyWatch,
-            crate::gui::kit::NoteHandle,
-        ),
-    >,
-    dead_keys: u64,
-    pending_row: Option<(splat_encounters_ui::encounters::model::ChangesOf, String)>,
-    pub review_choice: Option<String>,
-    pub other_effects: std::collections::HashMap<String, String>,
-    pub room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
-    body_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
-    group_words: String,
-    party_words: String,
-    group_preview: Option<(usize, uuid::Uuid)>,
-    group_list: Option<gpui::ListState>,
-    pub results: crate::gui::kit::KeyList,
-    pub results_index: crate::gui::kit::KeptIndex,
-    pub results_facts: Option<((usize, usize), gpui::Pixels)>,
-    pub roster_columns: Option<(u64, gpui::Pixels)>,
-    choice: Option<(gpui::ElementId, usize)>,
-    reveal_choice: std::cell::Cell<bool>,
-    pub replacing: std::collections::HashMap<String, (String, bool, usize)>,
-    added_row: Option<String>,
-    focus_row: Option<String>,
-    row_tops: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, gpui::Pixels>>>,
-    switching: bool,
-    pub roster_scroll: gpui::ScrollHandle,
-    pub roster_owner: Option<(bool, u128)>,
-    pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
-    pub(crate) ledger: Option<list::LedgerColumn>,
-    pub ledger_keys: crate::gui::kit::KeyList,
+    /// The width of the editor, as the last frame measured it.
+    room: Rc<Cell<Option<Pixels>>>,
+    notes: HashMap<Uuid, kit::NoteHandle>,
+    pub(crate) loot: HashMap<String, loot::State>,
+    /// The search for a replacement: its words, whether it takes all rows, and its page.
+    replacing: HashMap<String, (String, bool, usize)>,
+    /// The highlighted row of a picker, by the picker's identity.
+    choice: Option<(ElementId, usize)>,
+    reveal_choice: Cell<bool>,
+    /// The row form to scroll into view.
+    reveal: Option<String>,
+    /// The side field that `Other…` opened.
+    other_side: Option<String>,
+    focus_other_side: Cell<bool>,
+    editor: Option<Uuid>,
+    roster_scroll: gpui::ScrollHandle,
+    finder: finder::State,
+    pub(crate) list: list::State,
 }
 
-impl State {
-    pub(super) fn begin_frame(&mut self) {
-        self.saves = None;
-    }
-
-    pub(crate) fn recover(
-        &mut self,
-        page: &mut splat_encounters_ui::encounters::Encounters,
-        drafts: &mut splat_content::recovery::Drafts,
-    ) {
-        page.recover(drafts, |page, drafts| {
-            let (draft, draft_work) = drafts.claim::<(
-                Option<(String, String)>,
-                std::collections::HashMap<String, String>,
-            )>(
-                &self.draft_editor,
-                splat_content::recovery::Kind::ENCOUNTER_CHOICES,
-            );
-            if let Some((side, effects)) = draft_work {
-                self.other_side = side;
-                self.other_effects = effects;
-            }
-            if !self.other_effects.is_empty() {
-                let owners = page.loot_watches();
-                self.other_effects.retain(|key, words| {
-                    !words.is_empty() && owners.contains_key(&change_loot_key(key))
-                });
-            }
-            let side = self
-                .other_side
-                .as_ref()
-                .filter(|(_, words)| !words.is_empty());
-            let pending = side.is_some() || !self.other_effects.is_empty();
-            draft.changes(drafts, pending, || (side, &self.other_effects));
-            let choices = loot::recover(&mut self.loot, &mut self.rolls, page, drafts);
-            if pending {
-                use splat_encounters_ui::encounters::model::{DraftChoices, PendingChoice};
-                DraftChoices::Editing(if side.is_some() {
-                    PendingChoice::Side
-                } else {
-                    PendingChoice::Effect
-                })
-            } else {
-                choices
-            }
-        });
-    }
-}
-
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
-    let state = &mut root.pages.encounters;
-    if state.rolls.campaign == root.app.campaigns.active_id() {
-        state.rolls.follow(&root.app.encounters, &mut state.loot);
-    }
-    let dropped = dead_keys();
-    if state.dead_keys != dropped {
-        state.dead_keys = dropped;
-        state.loot.retain(|_, list| list.draft.alive());
-        state.notes.retain(|_, (watch, _)| watch.alive());
-    }
-    if !root.app.encounters.builder_open() {
-        state.roster_owner = None;
-        state.other_side = None;
-    }
-}
-
-enum SaveForms {
-    Group,
+/// The forms of this page that Ctrl+S can save.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SaveTarget {
     Encounter,
-    WithCreature,
+    Creature,
+    Group,
+}
+
+impl super::save::Form for SaveTarget {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Encounter => "encounter",
+            Self::Creature => "creature",
+            Self::Group => "group",
+        }
+        .into()
+    }
+}
+
+fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
+    let (focus, page) = (&root.pages.save, &root.app.encounters);
+    if !focus.on_page() {
+        return None;
+    }
+    if page.group.is_some() {
+        let in_plan = root.app.page == crate::Page::Sessions && root.app.sessions.gv_form_open();
+        return (!in_plan || group_owns_save(root)).then_some(SaveTarget::Group);
+    }
+    page.draft.as_ref()?;
+    let creature = page.creature_form().is_some() && page.creature_disk().is_none();
+    let shown = creature && (!narrow(root) || page.pane == NarrowPane::Add);
+    let forms = [
+        (SaveTarget::Encounter, page.encounter_dirty()),
+        (SaveTarget::Creature, page.creature_dirty()),
+    ];
+    focus.owner(forms.into_iter().take(1 + usize::from(shown)))
 }
 
 pub(super) fn group_owns_save(root: &SplatRoot) -> bool {
     root.pages.save.in_form(SaveTarget::Group)
 }
 
-fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
-    let focus = &root.pages.save;
-    if !focus.on_page() {
-        return None;
-    }
-    let page = &root.app.encounters;
-    match root.pages.encounters.saves.as_ref()? {
-        SaveForms::Group => {
-            if root.app.page == crate::Page::Sessions
-                && root.app.sessions.gv_form_open()
-                && !group_owns_save(root)
-            {
-                return None;
-            }
-            Some(SaveTarget::Group)
-        }
-        SaveForms::Encounter => focus.owner([(SaveTarget::Encounter, page.encounter_dirty())]),
-        SaveForms::WithCreature => focus.owner([
-            (SaveTarget::Encounter, page.encounter_dirty()),
-            (SaveTarget::Creature, page.creature_dirty()),
-        ]),
+fn save(root: &mut SplatRoot, target: SaveTarget) {
+    let page = &mut root.app.encounters;
+    match target {
+        SaveTarget::Creature => page.save_creature(),
+        _ if !page.encounter_dirty() => {}
+        SaveTarget::Encounter => _ = page.save_draft(),
+        SaveTarget::Group => _ = page.save_group(),
     }
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     if let Some(target) = save_target(root) {
-        common::with_page(root, |page, ctx, active, campaigns| {
-            page.save_by_key_now(ctx, active, campaigns.modules(), target);
-        });
+        save(root, target);
     }
+}
+
+pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
+    let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
+    let open = page.draft.as_ref().map(|draft| draft.key);
+    let open = open.or_else(|| page.group.as_ref().map(|group| group.key));
+    if state.editor != open {
+        let list = std::mem::take(&mut state.list);
+        let room = Rc::clone(&state.room);
+        *state = State {
+            room,
+            list,
+            editor: open,
+            ..State::default()
+        };
+        root.ctx.set(editor::PARTY_OPEN, false);
+    }
+}
+
+pub(crate) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let page = &root.app.encounters;
+    let body = if root.app.campaigns.active_campaign().is_none() {
+        div().into_any_element()
+    } else if page.draft.is_some() {
+        editor::render(root, Roster::Encounter, window, cx)
+    } else if page.editor_open() {
+        editor::render(root, Roster::Group, window, cx)
+    } else {
+        list::render(root, window, cx)
+    };
+    let frame = div().key_context("Encounters").size_full().child(body);
+    frame.into_any_element()
 }
 
 pub(crate) fn render_group_in_plan(
@@ -216,43 +152,153 @@ pub(crate) fn render_group_in_plan(
     div()
         .key_context(context)
         .size_full()
-        .child(group::render(root, window, cx))
+        .child(editor::render(root, Roster::Group, window, cx))
         .into_any_element()
 }
 
 pub(super) fn new_item(root: &mut SplatRoot) {
-    let app = &mut root.app;
-    let page = &mut app.encounters;
-    if matches!(page.page_frame(&app.campaigns), Some(PageShown::List)) {
-        let header = page.list_header();
-        if app.encounter_section == list::Section::Groups {
-            if header.group_blocked.is_none() {
-                page.new_group();
-            }
-        } else if header.new_blocked.is_none() {
-            page.new_encounter();
-        }
+    let page = &mut root.app.encounters;
+    if page.editor_open() || page.new_blocked().is_some() {
+        return;
+    }
+    if root.app.encounter_section == crate::EncounterSection::Groups {
+        page.new_group();
+    } else {
+        page.new_encounter();
     }
 }
 
-pub(crate) fn render(
-    root: &mut SplatRoot,
-    window: &mut Window,
+// Parts that the views share.
+
+fn name_id(name: impl Into<SharedString>) -> ElementId {
+    ElementId::Name(name.into())
+}
+
+fn small_icon(glyph: &'static str, color: gpui::Hsla) -> Div {
+    kit::icon(glyph, Type::Small, color)
+}
+
+fn narrow(root: &SplatRoot) -> bool {
+    let room = root.pages.encounters.room.get();
+    room.is_some_and(|room| room < editor::NARROW)
+}
+
+fn results(
+    id: &'static str,
+    scope: &kit::UndoScope,
+    root: &SplatRoot,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let page = &root.app.encounters;
+    let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
+    let files = page.acts.newest_first();
+    let files = files.filter(|act| act.object != splat_encounters_ui::encounters::SAVED);
+    let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
+    if page.editor_open() || page.group.is_some() {
+        let rows = page.row_acts.newest_first();
+        let rows = kit::acts("row-acts", scope, rows, cx, world, |page| &mut page.row_acts);
+        lines.splice(0..0, rows);
+    }
+    lines
+}
+
+fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> Div {
+    let id: ElementId = id.into();
+    let button = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "button".into());
+    let menu = items
+        .into_iter()
+        .fold(kit::MenuButton::more(id, button, name), kit::MenuButton::item);
+    div().flex_none().child(menu)
+}
+
+/// The arrow keys and Enter of a search field with its results under it. `first`: Enter takes
+/// the first result without an arrow key.
+fn picker_keys(
+    field: kit::TextField,
+    id: ElementId,
+    count: usize,
+    first: bool,
+    pick: impl Fn(&mut SplatRoot, Option<usize>) + 'static,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let shown = root.app.encounters.page_frame(&root.app.campaigns);
-    let body = match shown {
-        None => div().into_any_element(),
-        Some(PageShown::OtherCampaign(fault)) => div()
-            .child(crate::gui::kit::Message::new(fault.tone, fault.words))
-            .into_any_element(),
-        Some(PageShown::List) => list::render(root, window, cx),
-        Some(PageShown::Encounter) => editor::render(root, window, cx),
-        Some(PageShown::Group) => group::render(root, window, cx),
+) -> kit::TextField {
+    let owner = id.clone();
+    let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
+        if count == 0 || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let at = active_choice(root, &owner, count, first);
+        let next = match (event.keystroke.key.as_str(), at) {
+            ("down", None) => 0,
+            ("down", Some(at)) => (at + 1).min(count - 1),
+            ("up", Some(at)) => at.saturating_sub(1),
+            _ => return,
+        };
+        root.pages.encounters.choice = Some((owner.clone(), next));
+        root.pages.encounters.reveal_choice.set(true);
+        cx.stop_propagation();
+        cx.notify();
+    });
+    field.list_keys(keys).on_enter(kit::on_act(cx, move |root| {
+        pick(root, active_choice(root, &id, count, first));
+    }))
+}
+
+fn active_choice(root: &SplatRoot, id: &ElementId, count: usize, first: bool) -> Option<usize> {
+    let chosen = root.pages.encounters.choice.as_ref();
+    let chosen = chosen.filter(|(owner, at)| owner == id && *at < count);
+    chosen.map(|(_, at)| *at).or((first && count > 0).then_some(0))
+}
+
+/// Scroll to the row that an arrow key made active.
+fn choice_mark(root: &SplatRoot, active: bool) -> Option<impl IntoElement> {
+    (active && root.pages.encounters.reveal_choice.take())
+        .then(|| kit::reveal::reveal(Align::Least))
+}
+
+fn section_title(label: impl Into<SharedString>) -> Div {
+    kit::h_flex()
+        .min_h(crate::gui::theme::Density::Read.control())
+        .child(kit::text(Type::Section, colors().text, label))
+}
+
+fn heading(label: &str, count: usize, cost: impl IntoElement) -> Div {
+    let count = crate::design::grouped_number(count);
+    let title = section_title(label.to_owned())
+        .gap(S)
+        .child(kit::text(Type::Numeral, colors().muted, count));
+    kit::wrapping_row()
+        .items_center()
+        .justify_between()
+        .gap_x(S)
+        .child(title)
+        .child(cost)
+}
+
+fn detail_line(detail: &str, status: bool) -> Div {
+    let words = kit::secondary_text(detail.replace(" · ", "\u{a0}· "));
+    kit::flex_row()
+        .items_start()
+        .min_w_0()
+        .children(status.then(|| small_icon(icons::RUN, colors().muted).mr(XS)))
+        .child(words.flex_1().min_w_0())
+}
+
+/// The table rows that Splat could not read, with a link to their file after the last one.
+pub(super) fn unread_rows(
+    id: &str,
+    rows: &[RosterFault],
+    file: Option<&(std::path::PathBuf, String)>,
+) -> Vec<AnyElement> {
+    let line = |(at, row): (usize, &RosterFault)| {
+        let message = kit::Message::new(kit::Tone::Error, row.words()).small();
+        match file.filter(|_| at + 1 == rows.len()) {
+            Some((root, path)) => {
+                let link = kit::file::OpenFile::Edit(root.join(path));
+                let link = link.footer_link(name_id(format!("{id}-unread-{at}")), path);
+                message.after(link).into_any_element()
+            }
+            None => message.into_any_element(),
+        }
     };
-    div()
-        .key_context("Encounters")
-        .size_full()
-        .child(body)
-        .into_any_element()
+    rows.iter().enumerate().map(line).collect()
 }

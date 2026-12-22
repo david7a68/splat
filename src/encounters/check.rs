@@ -421,8 +421,8 @@ impl<M: Kind> Doc<M> {
         let what = match field {
             "loot" => "Finish or clear the pending loot first.",
             "effect" => "Add or clear the pending effect first.",
-            "side" => "Finish or clear the side name first.",
-            "count" => "Correct the count before saving.",
+            "side" | "changed side" => "Finish or clear the side name first.",
+            "count" | "loot count" => "Correct the count before saving.",
             "hp" => "Correct the starting HP before saving.",
             "temporary_hp" => "Correct the temp HP before saving.",
             _ => "Correct the changes before saving.",

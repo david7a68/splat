@@ -46,6 +46,7 @@ mod save;
 mod search;
 mod settings;
 mod snapshot;
+mod view;
 #[cfg(any(test, feature = "test-support"))]
 mod testing;
 
@@ -72,6 +73,7 @@ pub use settings::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use snapshot::load_for_bench;
 pub use snapshot::{Participant, Preview};
+pub use view::{Changing, Starting, SyncState};
 pub use splat_session_records::encounters::PlanFight;
 
 const STILL_READING: &str = "Still reading this campaign.";

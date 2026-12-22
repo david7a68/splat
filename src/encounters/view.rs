@@ -1,0 +1,225 @@
+//! What the open editors show around their rows.
+
+use super::*;
+use crate::difficulty::{Difficulty, creature_xp, xp_words};
+use design::{EditorHead, EditorKind};
+
+/// The HP or temporary HP that a row starts with, and what the creature has without it.
+pub struct Starting {
+    pub field: &'static str,
+    pub label: &'static str,
+    pub usual: Option<i64>,
+    pub value: Option<i64>,
+}
+
+/// A row as its Changes form reads it.
+pub struct Changing {
+    pub base: overrides::Base,
+    pub values: Result<Overrides, String>,
+    /// D&D Beyond sets its HP and conditions.
+    pub linked: bool,
+    pub wrong: Option<String>,
+}
+
+pub struct SyncState {
+    pub on: bool,
+    pub line: Option<String>,
+    pub connect: bool,
+}
+
+impl Encounters {
+    pub fn head(&self) -> EditorHead {
+        let kind = if self.group.is_some() {
+            EditorKind::Group {
+                in_plan: self.group_in_plan,
+            }
+        } else {
+            EditorKind::Encounter {
+                from_session: self.from_session.is_some(),
+            }
+        };
+        EditorHead::new(kind, self)
+    }
+
+    pub fn difficulty(&self) -> Option<Difficulty> {
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        Some(snapshot.difficulty(&draft.rows, &draft.more.sides, None))
+    }
+
+    /// The lines of the table that Splat could not read.
+    pub fn unread_rows(&self, table: Table) -> Vec<RosterFault> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        match table {
+            Table::Roster => self.draft.as_ref().map_or_else(Vec::new, |draft| {
+                Entry::parse(&draft.path, &draft.source)
+                    .map(|entry| roster_faults(&entry, &snapshot.known_names))
+                    .unwrap_or_default()
+            }),
+            Table::Group(id) => {
+                let members = self.group(id).map(Doc::unread).unwrap_or_default();
+                let faults = members.iter().map(|member| RosterFault {
+                    name: unread_member_name(member, &snapshot.catalogue),
+                    line: member.flag.line,
+                    problem: member.flag.words().unwrap_or_default(),
+                    before: member.before,
+                });
+                faults.collect()
+            }
+        }
+    }
+
+    /// What Splat could not read in the open note, with what to do.
+    pub fn file_notes(&self) -> Vec<(String, Tone)> {
+        let faults = self.unread_rows(Table::Roster);
+        let notes = self.draft.as_ref().and_then(|draft| {
+            let entry = Entry::parse(&draft.path, &draft.source).ok()?;
+            Some(check::file_notes(&draft.path, &entry.flags, &faults))
+        });
+        let groups = self.draft.iter().flat_map(|draft| &draft.group_faults);
+        let groups = groups.map(|words| (words.clone(), Tone::Error));
+        groups.chain(notes.unwrap_or_default()).collect()
+    }
+
+    /// The XP of a group and how many of its members can join.
+    pub fn members_heading(&self, group: Uuid) -> String {
+        let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
+            return String::new();
+        };
+        let (mut faults, mut join, mut xp) = (!group.unread().is_empty(), 0, Some(0_u64));
+        for row in &group.rows {
+            let values = Overrides::parse(&row.overrides);
+            let values = values.as_ref().map_err(String::as_str);
+            let reference = row.creature.as_ref();
+            let joins = reference.is_some_and(|reference| {
+                member_problem(snapshot, reference, &group.more.side, values).is_ok()
+            });
+            if joins {
+                join += row.number();
+                let each = row.entry(&snapshot.catalogue).and_then(creature_xp);
+                xp = xp.zip(each).map(|(xp, each)| xp.saturating_add(each * row.number()));
+            } else {
+                faults = true;
+            }
+        }
+        let xp = xp.map_or_else(|| "XP not known".to_owned(), xp_words);
+        match (faults, join) {
+            (true, 0) => "None can join".into(),
+            (true, join) => format!("{join} can join · {xp}"),
+            _ => xp,
+        }
+    }
+
+    pub fn changing(&self, key: &str) -> Option<Changing> {
+        let row = self.row(key)?;
+        let entry = row.entry(&self.snapshot.as_ref()?.catalogue)?;
+        let side = row.base_side(self.group_side(self.table_of(key)?));
+        let values = Overrides::parse(&row.overrides);
+        let resolved = values.as_ref().ok().map(|values| values.resolve_for(entry, side));
+        Some(Changing {
+            base: overrides::Base::of(entry, side),
+            linked: entry.fields.contains_key("splat_external"),
+            wrong: resolved.and_then(Result::err),
+            values,
+        })
+    }
+
+    /// The sides that the open encounter names.
+    pub fn sides(&self) -> impl Iterator<Item = &str> {
+        let sides = self.draft.iter().flat_map(|draft| draft.more.sides.keys());
+        sides.filter_map(Value::as_str)
+    }
+
+    /// `None` when the row's sheet decides its HP.
+    pub fn starting(&self, key: &str) -> Option<[Starting; 2]> {
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        let row = draft.row(key)?;
+        let entry = row.entry(&snapshot.catalogue)?;
+        let synced = snapshot.creature(entry.id).is_some_and(Creature::synced);
+        let linked = self.active.as_ref()?.dndbeyond_campaign_id.is_some();
+        if linked && draft.more.combat_sync && synced {
+            return None;
+        }
+        let initial = |field: &str| entry.fields.get("splat_initial")?.get(field)?.as_i64();
+        let changes = Overrides::parse(&row.overrides).ok()?;
+        let hp = if self.typed(key, "max_hp").is_some() {
+            None
+        } else if changes.max_hp.is_some() {
+            changes.resolve_for(entry, &row.side).ok()?.max_hp
+        } else {
+            initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
+        };
+        let value = |field: &str| row.initial.get(field).and_then(Value::as_i64);
+        let starting = |field, label, usual| Starting {
+            field,
+            label,
+            usual,
+            value: value(field).filter(|value| *value >= 0),
+        };
+        let temporary = initial("temporary_hp").unwrap_or(0);
+        Some([
+            starting("hp", "Starting HP", hp),
+            starting("temporary_hp", "Temp HP", Some(temporary)),
+        ])
+    }
+
+    pub fn combat_sync(&self, party: &Party) -> Option<SyncState> {
+        let (snapshot, draft) = (self.snapshot.as_ref()?, self.draft.as_ref()?);
+        self.active.as_ref()?.dndbeyond_campaign_id.as_ref()?;
+        let on = draft.more.combat_sync;
+        let sheets = draft.rows.iter().filter_map(|row| {
+            let creature = snapshot.creature(row.id_in(&snapshot.catalogue)?)?;
+            party.sheet(creature.character.as_deref()?)
+        });
+        let line = if on {
+            crate::party::party_line(&sheets.collect::<Vec<_>>(), party.connected())
+        } else {
+            Some("Nothing in this encounter reaches D&D Beyond.".into())
+        };
+        Some(SyncState {
+            on,
+            line,
+            connect: on && !party.connected(),
+        })
+    }
+
+    /// The loot of the encounter under its draft key, or of a row under its own key.
+    pub fn loot(&self, key: &str) -> Vec<String> {
+        match &self.draft {
+            Some(draft) if draft.key.to_string() == key => draft.loot.clone(),
+            _ => self
+                .row(key)
+                .and_then(|row| Overrides::parse(&row.overrides).ok()?.loot)
+                .map_or_else(Vec::new, |loot| content::loot::parts(&loot)),
+        }
+    }
+
+    pub fn set_loot(&mut self, key: &str, lines: Vec<String>) {
+        match &mut self.draft {
+            Some(draft) if draft.key.to_string() == key => draft.loot = lines,
+            _ => {
+                let joined = content::loot::parts(&lines.join(";")).join("; ");
+                self.change(key, |values| {
+                    values.loot = (!joined.is_empty()).then_some(joined);
+                });
+            }
+        }
+        self.row_acts.changed(format!("loot:{key}"));
+    }
+
+    /// Change the loot in one step that Undo takes back.
+    pub fn change_loot(&mut self, key: &str, lines: Vec<String>, words: String, undo: &str) {
+        let before = self.loot(key);
+        self.set_loot(key, lines);
+        let (after, owner) = (self.loot(key), key.to_owned());
+        self.row_acts
+            .done(format!("loot:{key}"), words, undo, move |world| {
+                if world.loot(&owner) != after {
+                    return Err("The loot changed since. Nothing was undone.".into());
+                }
+                world.set_loot(&owner, before.clone());
+                Ok(())
+            });
+    }
+}

@@ -53,6 +53,9 @@ pub struct CreatureDraft {
     copy: Option<Copy>,
     #[serde(skip)]
     disk: disk::Conflict,
+    /// The DM keeps the form although its file is gone: the save writes the file again.
+    #[serde(default)]
+    gone: bool,
     #[serde(skip)]
     pub error: Option<String>,
     #[serde(skip)]
@@ -100,6 +103,7 @@ impl CreatureDraft {
             saved: CreatureFields::default(),
             copy: None,
             disk: Default::default(),
+            gone: false,
             error: None,
             focus: Some(CreatureField::Name),
         }
@@ -387,10 +391,8 @@ impl Encounters {
             plan.text = text;
             act = plan.save_act()?.1;
         } else {
-            let baseline = (!made_up).then(|| form.source.clone());
-            if made_up {
-                form.text()?;
-            } else {
+            let baseline = (!made_up && !form.gone).then(|| form.source.clone());
+            if baseline.is_some() {
                 let files = disk::Files::new(root, snapshot)?;
                 let what = ("creature", form.fields.name.as_str());
                 form.disk.check(&files, &mut form.path, Some(&form.source), what)?;
@@ -485,7 +487,10 @@ impl Encounters {
             && let Some(change) = form.disk.accept()
         {
             form.path = change.path;
-            form.source = change.text.unwrap_or_default();
+            form.gone = change.text.is_none();
+            if let Some(text) = change.text {
+                form.source = text;
+            }
             form.error = None;
         }
     }
