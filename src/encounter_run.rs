@@ -3475,6 +3475,8 @@ mod tests {
         assert_eq!(health(&run, 0), (Some(7), 2));
         run.fix(Fix::UseSheets);
         assert_eq!(health(&run, 0), (Some(11), 0));
+        let started = &run.row(0).started;
+        assert_eq!((started.hp, started.temp), health(&run, 0), "no change");
         assert_eq!(run.undo_label(), "Undo: HP from the sheets");
         run.undo();
         assert_eq!(health(&run, 0), (Some(7), 2));
