@@ -18,8 +18,10 @@ use crate::trackers::view::{
 use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px,
 };
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 const HERE: AskedIn = AskedIn::Trackers;
 
@@ -28,9 +30,59 @@ pub struct State {
     jump: Option<NoticeRef>,
     more_folded: bool,
     find: String,
-    focus_find: bool,
-    scroll: ScrollHandle,
+    /// The control that had the keyboard last. Ctrl+T resumes there, else in Search.
+    last: RefCell<Option<ElementId>>,
+    resume: Cell<bool>,
+    hold: Rc<Hold>,
     history: history::State,
+}
+
+impl State {
+    fn stop(&self, id: &ElementId, window: &mut Window, cx: &mut gpui::App) -> gpui::FocusHandle {
+        let focus = kit::focus::own_stop(id, window, cx);
+        if self.last.borrow().as_ref() == Some(id) && self.resume.take() {
+            window.focus(&focus, cx);
+        }
+        if focus.is_focused(window) {
+            self.last.replace(Some(id.clone()));
+        }
+        focus
+    }
+}
+
+/// The scroll. The trackers keep their place when a press changes the notices above them.
+#[derive(Default)]
+struct Hold {
+    scroll: ScrollHandle,
+    top: Cell<Pixels>,
+    pressed: Cell<bool>,
+    /// Above zero: blank room above the notices. Below: how far a view that is too short scrolls.
+    spare: Cell<Pixels>,
+}
+
+impl Hold {
+    /// The spare room that is left after the DM scrolled.
+    fn spare(&self) -> Pixels {
+        let place = self.scroll.offset().y + self.spare.get().max(px(0.0));
+        let spare = place.max(self.spare.get().min(px(0.0)));
+        self.scroll.set_offset(point(px(0.0), place.min(px(0.0))));
+        self.spare.set(spare);
+        spare
+    }
+
+    fn drawn(&self, top: Pixels, window: &Window) {
+        let moved = top - self.top.replace(top);
+        if self.pressed.take() {
+            let lead = self.spare.get().max(px(0.0));
+            let place = self.scroll.offset().y + lead - moved;
+            // Only a pointer on the trackers needs blank room above them.
+            let pointed = self.scroll.bounds().contains(&window.mouse_position());
+            let place = if pointed { place } else { place.min(lead) };
+            self.scroll.set_offset(point(px(0.0), place.min(px(0.0))));
+            self.spare.set(place);
+            kit::refresh_next_frame(window);
+        }
+    }
 }
 
 fn name_id(name: String) -> ElementId {
@@ -122,15 +174,17 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
         let state = &mut root.pages.trackers;
         state.jump = notice;
         state.find.clear();
-        state.scroll.set_offset(gpui::Point::default());
+        state.hold = Rc::default();
     }
 }
 
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
-        root.pages.trackers.jump = None;
-        root.pages.trackers.focus_find = root.app.lookup.on_trackers();
+        let state = &mut root.pages.trackers;
+        state.jump = None;
+        state.hold.spare.take();
+        state.resume.set(root.app.lookup.on_trackers());
     }
 }
 
@@ -174,7 +228,10 @@ pub(crate) fn results(
         scope,
         app.trackers.acts.newest_first(),
         cx,
-        |root| &mut root.app.trackers,
+        |root| {
+            root.pages.trackers.hold.pressed.set(true);
+            &mut root.app.trackers
+        },
         |trackers| &mut trackers.acts,
     ));
     lines
@@ -206,6 +263,8 @@ pub(crate) fn render_view(
         .children(back)
         .child(div().flex_1())
         .children(panel.then_some(close));
+    let sides = if panel { M } else { px(0.0) };
+    let body = render_body(root, sides, window, cx);
     let search = kit::TextField::search_for(
         "trackers-find",
         root.pages.trackers.find.clone(),
@@ -213,12 +272,13 @@ pub(crate) fn render_view(
         "Find a tracker…",
         cx,
         |root, words| {
-            words.clone_into(&mut root.pages.trackers.find);
-            let scroll = &root.pages.trackers.scroll;
-            scroll.set_offset(gpui::Point::default());
+            let state = &mut root.pages.trackers;
+            words.clone_into(&mut state.find);
+            state.last.take();
+            state.hold = Rc::default();
         },
     )
-    .focus_selected(std::mem::take(&mut root.pages.trackers.focus_find))
+    .focus_selected(root.pages.trackers.resume.take())
     .clearable("trackers-clear-find", "Clear tracker search");
     let lookup = kit::Button::quiet("trackers-lookup", "Lookup")
         .hint("Search Lookup (Ctrl+K)")
@@ -228,7 +288,6 @@ pub(crate) fn render_view(
         .gap(XS)
         .child(div().min_w_0().flex_1().child(search))
         .child(lookup);
-    let sides = if panel { M } else { px(0.0) };
     kit::v_flex()
         .size_full()
         .when(panel, |view| view.pt(M))
@@ -241,12 +300,7 @@ pub(crate) fn render_view(
                 .child(search),
         )
         .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(render_body(root, sides, window, cx)),
-        )
+        .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
 
@@ -258,6 +312,9 @@ fn render_body(
 ) -> AnyElement {
     let footer = footer(root, cx);
     let body = if let Some((title, words, button)) = setup(root, cx) {
+        let (state, id) = (&root.pages.trackers, ElementId::from("trackers-setup"));
+        state.last.replace(Some(id.clone()));
+        let button = button.focus_handle(&state.stop(&id, window, cx));
         div()
             .pt(S)
             .child(kit::empty_state(icons::BELL, title, words, Some(button)))
@@ -265,9 +322,11 @@ fn render_body(
     } else {
         body(root, window, cx)
     };
-    let scroll = root.pages.trackers.scroll.clone();
-    let content = div().px(sides).pb(S).child(body);
-    let column = kit::scroll_column("trackers-scroll", content).tracked(&scroll);
+    let hold = &root.pages.trackers.hold;
+    let (spare, view) = (hold.spare(), hold.scroll.bounds().size);
+    let content = div().px(sides).pt(spare.max(px(0.0))).pb(S).child(body);
+    let content = content.when(spare < px(0.0), |all| all.min_h(view.height - spare));
+    let column = kit::scroll_column("trackers-scroll", content).tracked(&hold.scroll);
     let column = column.ruled(footer.is_empty());
     let footer = kit::panes::message_footer("trackers-scroll", footer);
     kit::v_flex()
@@ -372,6 +431,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         asking: trackers.asking(&HERE),
         focus_field,
         back,
+        state: &root.pages.trackers,
     };
     let mut column = kit::v_flex().w_full();
     if trackers.due_incomplete() {
@@ -408,7 +468,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         column = column
             .children((at > 0).then(|| kit::rule().my(XS)))
             .children(day.map(|day| view.day_heading(day, None, window, cx)))
-            .child(due_row(trackers, row, jump, window, cx));
+            .child(due_row(&view, row, jump, window, cx));
     }
     // A match of the tracker or of an action shows all its lines, else only the lines that match.
     let mut pinned = Vec::new();
@@ -455,6 +515,9 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let heading = kit::group_heading("Pinned", 0, first);
         column = column.child(heading.when(first, |heading| heading.pt(S)));
     }
+    let hold = view.state.hold.clone();
+    let start = kit::on_prepaint(move |at, window, _| hold.drawn(at.top(), window));
+    column = column.child(kit::gap(px(0.0)).child(start));
     for (key, note, def, lines) in &pinned {
         column = column.child(view.tracker((*note, key, def), lines, window, cx));
     }
@@ -465,7 +528,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             "More trackers",
             more.len(),
             !folded,
-            None,
+            Some(view.state.stop(&"trackers-more".into(), window, cx)),
             kit::on_edit(cx, |root, open| root.pages.trackers.more_folded = !open),
         ));
     }
@@ -520,17 +583,18 @@ fn focused_heading(
 
 /// One notice: its words, its rolls with their results, its proposed changes, then Done.
 fn due_row(
-    trackers: &Trackers,
+    view: &View<'_>,
     row: &DueRow,
     jump: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
+    let trackers = view.trackers;
     let id = |part: &str| name_id(format!("trackers-due-{}-{part}", notice_id(&row.notice.id)));
     // A jump gives the keyboard to the first control that can act.
     let mut first = jump;
     let mut stop = |id: &ElementId, acts: bool, cx: &mut gpui::App| {
-        let focus = kit::focus::own_stop(id, window, cx);
+        let focus = view.state.stop(id, window, cx);
         if acts && std::mem::take(&mut first) {
             window.focus(&focus, cx);
         }
@@ -665,6 +729,7 @@ struct View<'a> {
     focus_field: bool,
     /// The member whose history the DM comes back from.
     back: Option<(uuid::Uuid, String)>,
+    state: &'a State,
 }
 
 impl View<'_> {
@@ -677,7 +742,7 @@ impl View<'_> {
         cx: &mut Context<SplatRoot>,
     ) -> gpui::Div {
         let id = name_id(format!("trackers-history-{note}-{key}"));
-        let focus = kit::focus::own_stop(&id, window, cx);
+        let focus = self.state.stop(&id, window, cx);
         let back = self.back.as_ref();
         let back = back.is_some_and(|(owner, member)| *owner == note && member == key);
         if back {
@@ -819,7 +884,8 @@ impl View<'_> {
             }));
         let button = kit::named_target(button, gpui::Role::Button, name);
         let button = kit::target(button, kit::button::element_name(&id));
-        kit::focus::stop(button, id, None, kit::focus::Ring::Edge).into_any_element()
+        let focus = Some(self.state.stop(&id, window, cx));
+        kit::focus::stop(button, id, focus, kit::focus::Ring::Edge).into_any_element()
     }
 
     fn actions(
@@ -849,10 +915,13 @@ impl View<'_> {
                 let words = &reference.label;
                 return amount_in_place(window, words, field, width, ask.invalid, self.focus_field);
             }
+            let focus = self.state.stop(&id, window, cx);
             let button = kit::Button::secondary(id, label)
+                .track(&focus)
                 .name(reference.button_words(action.asks))
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
+                    root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)
                 }));
             let button = match action.effects {
@@ -871,6 +940,7 @@ fn number_field(id: ElementId, ask: &Asking, cx: &Context<SplatRoot>) -> kit::Te
             root.app.trackers.set_typed(&HERE, words)
         }))
         .on_enter(kit::on_act(cx, |root| {
+            root.pages.trackers.hold.pressed.set(true);
             root.app.trackers.end_asking(&HERE, true)
         }))
         .on_escape(kit::on_act(cx, |root| {

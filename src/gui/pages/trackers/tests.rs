@@ -117,12 +117,25 @@ pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
         .unwrap_or_else(|| panic!("no target named {name:?}"));
     shell.update_and_notify(|root| {
         use crate::gui::kit::reveal::{Align, offset_for};
-        let scroll = &root.pages.trackers.scroll;
+        let scroll = &root.pages.trackers.hold.scroll;
         let (now, most) = (scroll.offset(), scroll.max_offset().y);
         let y = offset_for(target, scroll.bounds(), now.y, most, Align::Least);
         scroll.set_offset(gpui::point(now.x, y));
     });
     shell.click(name);
+}
+
+/// The control stays under the pointer while a notice above it comes or goes.
+fn press_in_place(shell: &mut Shell, name: &str, due: usize) {
+    let at = shell.scroll_into_view(name);
+    let before = shell.expect_bounds(name, "before the press").top();
+    shell.click_at(at);
+    assert_eq!(shell.due_count(), due);
+    let after = shell.expect_bounds(name, "after the press").top();
+    assert!(
+        (after - before).abs() < px(1.0),
+        "{name}: {before:?} then {after:?}"
+    );
 }
 
 pub(crate) fn value(shell: &mut Shell, key: &str, instance: Option<&str>) -> i64 {
@@ -184,6 +197,7 @@ fn the_first_house_rule() {
     use crate::trackers::view::{MAKE_HOUSE_RULE, RULES_ROUTE};
     let mut empty = Shell::new("trackers-no-campaign", Seed::Empty);
     empty.press("ctrl-t");
+    expect_focus(&mut empty, "id:trackers-campaign");
     empty.click("Library");
     empty.click("id:trackers-campaign");
     assert_eq!(empty.page(), crate::Page::Settings);
@@ -196,6 +210,7 @@ fn the_first_house_rule() {
     shell.click("id:nav-lookup");
     assert!(shell.lookup_open() && !shell.trackers_open());
     shell.press("ctrl-t");
+    expect_focus(&mut shell, MAKE_HOUSE_RULE);
     shell.capture("trackers__00-no-house-rules__1200x800");
     let root = shell.campaign().path;
     let manifest = fs::read(root.join("Campaign.md")).unwrap();
@@ -239,6 +254,10 @@ fn quick_actions_amounts_and_values() {
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
     shell.click("Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), 10);
+    shell.press("ctrl-t");
+    assert!(!shell.trackers_open());
+    shell.press("ctrl-t");
+    expect_focus(&mut shell, "Enter room");
     shell.press("ctrl-z");
     assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
 
@@ -407,6 +426,9 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.due_count(), 1);
     press_in_view(&mut shell, "Done: Bell");
     assert_eq!(shell.due_count(), 0);
+    shell.press("ctrl-t");
+    shell.press("ctrl-t");
+    expect_focus(&mut shell, "Find a tracker");
     shell.click("Undo: Bell done");
     assert_eq!(shell.due_count(), 1);
 
@@ -559,7 +581,7 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Open note");
             shell.expect_words("Tournament has no trackers or day marks.");
             let rules = change(
-                "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n>   oath: {name: Oath, at: 1, say: Oath.}\n> trackers:\n>   food: {name: Rations, start: 4, quick: [{label: Eat, add: -1}]}\n>   bad: {name: Gold, start: wrong}\n>   seals: {name: Seals, per: [Party, Keyring]}\n",
+                "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n>   oath: {name: Oath, at: 1, say: Oath.}\n> trackers:\n>   food: {name: Rations, start: 9, quick: [{label: Eat, add: -1}, {label: Buy, add: 1}], marks: [{at: 10, say: Full.}]}\n>   bad: {name: Gold, start: wrong}\n>   seals: {name: Seals, per: [Party, Keyring]}\n",
             );
             shell.outside_change_of("Tournament.md", rules.as_bytes(), |root| {
                 root.app.trackers.rules.day_marks.len() == 2
@@ -572,11 +594,29 @@ fn tracker_panel_layout() {
             assert!(shell.shows_text("Day 1 · Done") && shell.shows_text("Next on Day 32"));
         },
         |shell| {
-            let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
+            let panel = shell.read(|root| root.pages.trackers.hold.scroll.bounds().size);
             let wrong = "In Tournament, set start to a whole number";
             assert!(shell.has_text(|words| words.starts_with("Gold: ") && words.contains(wrong)));
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
+            press_in_place(shell, "Buy", 1);
+            press_in_place(shell, "Eat", 0);
+            press_in_place(shell, "Buy", 1);
+            let undone = shell.expect_bounds("Buy", "before Undo").top();
+            shell.click("Undo: Buy");
+            let after = shell.expect_bounds("Buy", "after Undo").top();
+            assert!(
+                (after - undone).abs() < px(1.0),
+                "{undone:?} then {after:?}"
+            );
+            // From the top, with the notice in view.
+            press_in_place(shell, "Buy", 1);
+            let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(6000.0)));
+            let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+            shell.scroll(view.center(), up, gpui::Modifiers::default());
+            shell.capture_step("tracker-panel__notice");
+            press_in_place(shell, "Eat", 0);
+            shell.capture_step("tracker-panel__held");
             // The search: a line, a tracker, a day mark, nothing.
             shell.type_in("Find a tracker", "key");
             shell.expect_unclipped("Set value: Seals · Keyring");
