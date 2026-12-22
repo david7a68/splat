@@ -3,10 +3,8 @@
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::ListModel;
-use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    prelude::*,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, prelude::*};
+use std::ops::Range;
 use theme::{Density, M, S, Type, XS, colors};
 
 fn row_height() -> Pixels {
@@ -53,15 +51,9 @@ fn keys(
                 return Vec::new();
             };
             let delete = root.app.sessions.delete_label(id);
+            let seen = root.app.sessions.session_files(id);
+            let blocked = super::busy(root);
             let sessions = &root.app.sessions;
-            let blocked = sessions
-                .gv_locked()
-                .then_some(super::SWITCH_BLOCKED)
-                .or_else(|| {
-                    sessions
-                        .gv_form_open()
-                        .then_some("Finish editing the session details first.")
-                });
             vec![
                 kit::RowCommand::keyed(
                     kit::RowAction::Rename,
@@ -79,7 +71,8 @@ fn keys(
                     kit::RowAction::Delete,
                     delete,
                     move |root: &mut SplatRoot, _, cx| {
-                        root.app.sessions.ask_to_delete(&root.app.timeline, id);
+                        let app = &mut root.app;
+                        app.sessions.ask_to_delete(&app.timeline, id, &seen);
                         cx.notify();
                     },
                 )
@@ -114,22 +107,22 @@ fn row(
     root: &SplatRoot,
     model: &ListModel,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
-    current: Option<uuid::Uuid>,
-    playing: bool,
+    playing: Option<(uuid::Uuid, bool)>,
     compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let sessions = &root.app.sessions;
-    let locked = sessions.gv_locked();
+    let locked = super::locked(root);
     let note = &sessions.gv_notes()[model.rows[at]];
     let id = note.id;
+    let playing = playing.filter(|(current, _)| *current == id);
     let selected = sessions.gv_selected() == Some(id);
     let (file, excerpt) = sessions.list_facts(model, at);
     let status = sessions.list_status(id);
     let small = |words| kit::text::one_line(Type::Small, c.muted, words).min_w_0();
     let cue_only =
-        compact && current == Some(id) && excerpt.is_none() && file.is_none() && status.is_none();
+        compact && playing.is_some() && excerpt.is_none() && file.is_none() && status.is_none();
     let mut spoken = note.date.clone();
     if let Some(file) = &file {
         spoken.push_str(&format!(" · {file}"));
@@ -147,16 +140,15 @@ fn row(
     if let Some(excerpt) = excerpt {
         spoken.push_str(&format!(" · {excerpt}"));
     }
-    if let Some((state, words)) = status {
-        let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color))
-            .icon_color(theme::color(state.icon_color));
+    if let Some(clip) = status {
+        let look = super::clip_status(clip);
         detail = detail
             .child(dot())
             .child(div().flex_none().child(kit::status(&look)));
-        spoken.push_str(&format!(" · {words}"));
+        spoken.push_str(&format!(" · {}", clip.status().word));
     }
-    if current == Some(id) {
-        let (label, state) = match playing {
+    if let Some((_, played)) = playing {
+        let (label, state) = match played {
             true => (format!("{} Playing", icons::RUN), "Playing"),
             false => ("Takes new events".to_owned(), "Takes new events"),
         };
@@ -166,35 +158,26 @@ fn row(
         spoken.push_str(&format!(" · {state}"));
     }
     let mut name = format!("{} · {spoken}", note.label());
-    if locked {
-        name.push_str(&format!(" · {}", super::SWITCH_BLOCKED));
+    if let Some(why) = locked {
+        name.push_str(&format!(" · {why}"));
     }
-    let title = kit::list::title(super::header::label(note), selected, &[]);
-    let item = kit::Row::new(
-        ElementId::Name(SharedString::from(format!("session-row-{id}"))),
-        name.clone(),
-    )
-    .height(row_height())
-    .selected(selected)
-    .unsaved(
-        sessions
-            .unsaved_note()
-            .is_some_and(|draft| draft.path == note.path),
-    )
-    .child(kit::list::two_lines(title, detail).py(M / 2.0));
-    let item = if locked {
-        item.listed(keys.listed())
-    } else {
-        item.bind(keys, at, cx.weak_entity())
+    let title = kit::list::title(note.label(), selected, &[]);
+    let unsaved = sessions.unsaved_note();
+    let item = kit::Row::new(super::id(format!("session-row-{id}")), name.clone())
+        .height(row_height())
+        .selected(selected)
+        .unsaved(unsaved.is_some_and(|draft| draft.path == note.path))
+        .child(kit::list::two_lines(title, detail).py(M / 2.0));
+    let item = match locked {
+        Some(_) => item.listed(keys.listed()),
+        None => item.bind(keys, at, cx.weak_entity()),
     };
     div()
-        .id(ElementId::Name(SharedString::from(format!(
-            "session-cell-{id}"
-        ))))
+        .id(super::id(format!("session-cell-{id}")))
         .w_full()
         .with_tooltip(name)
         .child(item)
-        .when(locked, |row| row.opacity(0.5))
+        .when(locked.is_some(), |row| row.opacity(0.5))
         .into_any_element()
 }
 
@@ -213,45 +196,26 @@ pub(super) fn render(
             .py(XS)
             .into_any_element()
     } else {
-        let current = root.app.sessions.gv_list_playing();
-        let playing = root.app.sessions.gv_played().is_some();
         let compact = width < theme::PANEL_MIN_WIDTH * 0.75;
         let handle = root.pages.sessions.list_keys.scroll().clone();
         let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
             .view(&root.app.sessions.list_search.trim().to_lowercase());
-        let sessions = &root.app.sessions;
-        root.pages
-            .lists
-            .keep(&place, &handle, model.rows.len(), |at| {
-                sessions
-                    .gv_list_id(&model, at)
-                    .map(|id| kit::RowKey::of(&id))
-            });
+        let sessions = &mut root.app.sessions;
+        let playing = sessions.gv_list_playing();
+        let playing = playing.map(|id| (id, sessions.gv_played().is_some()));
+        let lists = &mut root.pages.lists;
+        lists.keep(&place, &handle, model.rows.len(), |at| {
+            sessions
+                .gv_list_id(&model, at)
+                .map(|id| kit::RowKey::of(&id))
+        });
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();
-        let list = keys.fill(
-            "session-list",
-            "Sessions",
-            root,
-            cx.processor(
-                move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .map(|at| {
-                            row(
-                                root,
-                                &rows_model,
-                                (&row_keys, at),
-                                current,
-                                playing,
-                                compact,
-                                cx,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                },
-            ),
-            cx,
-        );
+        let rows = cx.processor(move |root: &mut SplatRoot, range: Range<usize>, _, cx| {
+            let row = |at| row(root, &rows_model, (&row_keys, at), playing, compact, cx);
+            range.map(row).collect::<Vec<_>>()
+        });
+        let list = keys.fill("session-list", "Sessions", root, rows, cx);
         kit::target(div().flex_1().min_h_0().child(list), "id:session-list-keys").into_any_element()
     };
     kit::v_flex()

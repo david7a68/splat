@@ -177,19 +177,6 @@ pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }));
 }
 
-pub(super) fn render(
-    root: &mut SplatRoot,
-    view: NoteView,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let (editor, note) = drawn_editor(root, view, window, cx);
-    if view == NoteView::Page {
-        root.pages.sessions.note.page_visible = note.is_some();
-    }
-    editor
-}
-
 pub(crate) fn document(
     campaigns: &crate::campaigns::Campaigns,
     file: &std::path::Path,
@@ -200,7 +187,7 @@ pub(crate) fn document(
     ))
 }
 
-pub(super) fn drawn_editor(
+pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
     window: &mut Window,
@@ -359,7 +346,7 @@ pub(super) fn drawn_editor(
             .on_embed(kit::on_edit(
                 cx,
                 move |root, file: &crate::lookup::NoteFile| match targets.get(file) {
-                    Some(EmbedFrom::Session(id)) => root.app.sessions.gv_open_session(*id),
+                    Some(EmbedFrom::Session(id)) => root.app.sessions.open(*id),
                     Some(EmbedFrom::Note(id)) => root.app.sessions.asks.push(Ask::Entry(*id)),
                     None => {}
                 },
@@ -382,6 +369,7 @@ pub(super) fn drawn_editor(
         NoteView::Left => drawn,
         _ => with_comparison(root, drawn, false, cx),
     };
+    root.pages.sessions.note.page_visible |= view == NoteView::Page;
     (drawn, Some(handle))
 }
 
@@ -423,7 +411,7 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
     let items = with_plan(root, |sessions, _, book, plan| {
         let events = book.shape().of_session(sessions.gv_selected()).len();
-        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
+        sessions.note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
     })??;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {

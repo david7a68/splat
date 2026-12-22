@@ -103,20 +103,18 @@ pub(super) fn metadata(
         .icon_after(icons::DAY)
         .name("Edit date")
         .hint("Edit date")
-        .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
+        .blocked(super::locked(root))
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date()));
-    let count = sessions.recordings.len();
+    let count = root.app.sessions.recordings.len();
     let recordings = (count > 0).then(|| {
-        kit::Button::quiet(
-            "open-recordings",
-            crate::design::count(count, "recording", "recordings"),
-        )
-        .hint("Open recordings")
-        .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.reading = None;
-            root.app.sessions.gv_choose_panel(Panel::Recordings)
-        }))
+        let words = crate::design::count(count, "recording", "recordings");
+        kit::Button::quiet("open-recordings", words)
+            .hint("Open recordings")
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.reading = None;
+                root.app.sessions.gv_choose_panel(Panel::Recordings)
+            }))
     });
     let row = kit::button::line(std::iter::once(date).chain(recordings))
         .flex_1()
@@ -139,16 +137,11 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let owner = form.owner();
     let key = owner.map_or_else(|| "new".to_owned(), |id| id.to_string());
     let number = input(&key, FormField::Number, "Number", form.number.clone(), cx);
-    let title = input(
-        &key,
-        FormField::Title,
-        "Session title",
-        form.title.clone(),
-        cx,
-    )
-    .text_type(Type::Heading)
-    .focus_selected(title_focus.is_some() && old)
-    .focus(title_focus.is_some() && !old);
+    let words = form.title.clone();
+    let title = input(&key, FormField::Title, "Session title", words, cx)
+        .text_type(Type::Heading)
+        .focus_selected(title_focus.is_some() && old)
+        .focus(title_focus.is_some() && !old);
     let discards = !old && form.changed();
     let cancel = if discards { "Discard draft" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)
@@ -245,19 +238,19 @@ pub(super) fn delete_dialog(
         1 => format!("the note of {}", ask.label),
         count => format!("{count} files for {}", ask.label),
     };
-    let (words, confirm) = if ask.permanent {
-        let words = format!(
-            "This disk has no Trash, so this deletes {files} for good. You cannot undo this.{}",
-            ask.stays
-        );
-        (words, "Delete for good")
-    } else {
-        let words = format!(
-            "These files share a session ID. This moves {files} to the Trash. You can undo this.{}",
-            ask.stays
-        );
-        (words, "Delete all files")
+    let (act, end, confirm) = match ask.permanent {
+        true => (
+            "This disk has no Trash, so this deletes",
+            "for good. You cannot undo this.",
+            "Delete for good",
+        ),
+        false => (
+            "These files share a session ID. This moves",
+            "to the Trash. You can undo this.",
+            "Delete all files",
+        ),
     };
+    let words = format!("{act} {files} {end}{}", ask.stays);
     let keep = |root: &mut SplatRoot| root.app.sessions.deleting = None;
     let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
         .child(kit::body_text(words));

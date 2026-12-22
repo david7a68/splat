@@ -9,6 +9,9 @@ pub(crate) use splat_content_ui::note_draft::FAILING_WRITES;
 use splat_content_ui::note_draft::{
     ActUndo, FileDraft, NoteFile, Refused, ReloadUndo, not_saved, replace_owned_io,
 };
+#[path = "sessions/clip.rs"]
+mod clip;
+pub use clip::*;
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
 #[path = "sessions/page.rs"]
@@ -55,7 +58,7 @@ pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::Fo
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
-    fs::create_dir_all(&path).map_err(|error| not_created(&error))?;
+    fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
     let mut map = serde_yaml_ng::Mapping::new();
     map.insert("directory".into(), Value::String(name.trim().to_owned()));
@@ -84,7 +87,7 @@ fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String
     let name = path_name(path);
     let before = fs::read_to_string(path);
     let before = before.map_err(|error| format!("{name}: {}", not_read(&error)))?;
-    if note_identity(path, &before) != Some(expected) {
+    if SessionNote.note_id(path, &before) != Some(expected) {
         return Err(format!(
             "{name} no longer belongs to that session. Nothing was changed."
         ));
@@ -175,11 +178,10 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         for item in fs::read_dir(root).map_err(|error| scan_fault(root, &error))? {
             let item = item.map_err(|error| scan_fault(root, &error))?;
             let path = item.path();
-            if item
+            let kind = item
                 .file_type()
-                .map_err(|error| scan_fault(&path, &error))?
-                .is_symlink()
-            {
+                .map_err(|error| scan_fault(&path, &error))?;
+            if kind.is_symlink() {
                 return Err(format!(
                     "{} is a link to another file or folder. Move it by hand first.",
                     path.display()
@@ -197,12 +199,8 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         .into_iter()
         .flat_map(|note| std::iter::once(note.path).chain(note.also))
         .collect();
-    if folder.join("Timeline.md").exists() {
-        out.push(folder.join("Timeline.md"));
-    }
-    if folder.join(NOTE_PATHS).exists() {
-        out.push(folder.join(NOTE_PATHS));
-    }
+    let own = ["Timeline.md", NOTE_PATHS].map(|name| folder.join(name));
+    out.extend(own.into_iter().filter(|path| path.exists()));
     for file in fs::read_dir(folder).map_err(|error| scan_fault(folder, &error))? {
         let path = file.map_err(|error| scan_fault(folder, &error))?.path();
         if splat::content::is_note_file(&path) && !out.contains(&path) {
@@ -298,9 +296,8 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     }
     front.insert("session_date".into(), new.date.to_owned().into());
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
-    write_new_io(&path, &text).map_err(|error| not_created(&error))?;
-    let note = parse_note(&path, &text).ok_or("The new note could not be read back.")?;
-    Ok(note)
+    write_new_io(&path, &text).map_err(not_created)?;
+    parse_note(&path, &text).ok_or_else(|| "The new note could not be read back.".to_owned())
 }
 
 fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
@@ -324,67 +321,50 @@ pub fn update_details(
     campaign: &str,
 ) -> Result<Note, String> {
     let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
-    if !parse_note(&note.path, &text).is_some_and(|current| {
-        current.id == note.id
-            && current.number == note.number
-            && current.title == note.title
-            && current.date == note.date
-    }) {
+    let facts = |note: &Note| (note.id, note.number, note.title.clone(), note.date.clone());
+    if parse_note(&note.path, &text).as_ref().map(facts) != Some(facts(note)) {
         return Err(NOTE_CHANGED.to_owned());
     }
-    let mut patched = patch_fields(
-        &text,
-        &[
-            (
-                "session_title",
-                (!title.trim().is_empty()).then(|| Value::String(title.trim().to_owned())),
-            ),
-            ("session_date", Some(Value::String(date.trim().to_owned()))),
-            (
-                "session_number",
-                Some(Value::Number(u64::from(number).into())),
-            ),
-        ],
-    )?;
+    let (title, date) = (title.trim(), date.trim());
+    let fields = [
+        ("session_title", (!title.is_empty()).then(|| title.into())),
+        ("session_date", Some(date.into())),
+        ("session_number", Some(u64::from(number).into())),
+    ];
+    let mut patched = patch_fields(&text, &fields)?;
     if let Some((front, body)) = split_note(&patched)
         && let Some(header) = template_header(body, note, campaign)
     {
         let offset = front.len();
         if let Some(at) = header.date {
-            patched.replace_range(offset + at..offset + at + note.date.len(), date.trim());
+            patched.replace_range(offset + at..offset + at + note.date.len(), date);
         }
+        let (start, end) = (header.heading.start, header.heading.end);
         let heading = session_heading(number, title);
-        patched.replace_range(
-            offset + header.heading.start..offset + header.heading.end,
-            &heading,
-        );
+        patched.replace_range(offset + start..offset + end, &heading);
     }
-    write_note_over(&note.path, &text, &patched)
-        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
+    write_note_over(&note.path, &text, &patched)?;
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
-}
-
-pub fn note_identity(path: &Path, text: &str) -> Option<Uuid> {
-    parse_note(path, text).map(|note| note.id)
 }
 
 #[allow(
     clippy::disallowed_methods,
     reason = "save a session note against its baseline"
 )]
-fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option<String>> {
-    use splat_content_ui::file_act::write_guarded;
-    write_guarded(None, path, Some(expected), text)
-        .map(|_| ())
-        .map_err(|refusal| refusal.save_words())
+fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), String> {
+    let wrote = splat_content_ui::file_act::write_guarded(None, path, Some(expected), text);
+    let words = |words: Option<String>| words.unwrap_or_else(|| NOTE_CHANGED.to_owned());
+    wrote
+        .map(drop)
+        .map_err(|refusal| words(refusal.save_words()))
 }
 
 const NOTE_CHANGED: &str = "The note changed on disk. Nothing was written.";
 
 use splat_campaign::file_batch::sync_folder as sync_folder_io;
 
-fn not_created(error: &std::io::Error) -> String {
-    let fault = crate::world::file_fault::FileFault::write("", error);
+fn not_created(error: std::io::Error) -> String {
+    let fault = crate::world::file_fault::FileFault::write("", &error);
     format!("Not created. {}. {}", fault.cause(), fault.recovery())
 }
 
@@ -469,13 +449,13 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     match fs::create_dir(&templates) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(not_created(&error)),
+        Err(error) => return Err(not_created(error)),
     }
     let path = templates.join(format!("{name}.md"));
     if path.exists() {
         return Err(file_batch::Refusal::Exists.words(&path));
     }
-    write_new_io(&path, body).map_err(|error| not_created(&error))?;
+    write_new_io(&path, body).map_err(not_created)?;
     Ok(Template {
         name,
         path: Some(path),
@@ -486,10 +466,10 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
-        return Err(not_created(&std::io::Error::from_raw_os_error(code)));
+        return Err(not_created(std::io::Error::from_raw_os_error(code)));
     }
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
-        fs::metadata(folder).map_err(|error| not_created(&error))?;
+        fs::metadata(folder).map_err(not_created)?;
     }
     act.undo()
 }
@@ -499,252 +479,11 @@ pub fn file_stem(path: &Path) -> String {
     stem.to_string_lossy().into_owned()
 }
 
-pub fn recording_title(path: &Path) -> String {
-    let stem = file_stem(path);
-    match stem.split_once(' ') {
-        Some((date, time)) => format!("{date} {}", time.replace('-', ":")),
-        None => stem,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Recording {
-    pub path: PathBuf,
-    pub name: String,
-    pub title: String,
-    pub seconds: Option<u64>,
-    pub bytes: u64,
-    pub transcript: bool,
-    pub audio: crate::processing::AudioPlan,
-    pub summary: bool,
-    pub marked: bool,
-    pub first: bool,
-    pub review: bool,
-    pub warning: Option<String>,
-    pub status: Option<String>,
-    pub markers: Vec<std::sync::Arc<Suggestion>>,
-}
-
-impl Recording {
-    pub fn read(path: &Path, session: Uuid) -> Self {
-        use crate::processing as made;
-        Self {
-            name: file_stem(path),
-            title: recording_title(path),
-            seconds: crate::recording::Layout::read(path)
-                .ok()
-                .map(|layout| layout.seconds()),
-            bytes: fs::metadata(path).map_or(0, |metadata| metadata.len()),
-            transcript: made::transcript_path(path).exists(),
-            audio: made::AudioPlan::read(path),
-            summary: made::summary_path(path).exists(),
-            marked: made::marked_path(path).exists(),
-            first: made::cleaned_path(path).exists(),
-            review: made::review_path(path).exists(),
-            warning: fs::read_to_string(made::warning_path(path)).ok(),
-            status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: Suggestion::list(path, session),
-            path: path.to_owned(),
-        }
-    }
-
-    pub fn check_missing(&self) -> bool {
-        self.warning
-            .as_deref()
-            .is_some_and(|warning| warning.contains(crate::processing::NO_CHECK_WARNING))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Suggestion {
-    pub made: page::Made,
-    pub nth: usize,
-    pub index: usize,
-    pub source: crate::timeline::RecordedMarker,
-}
-
-impl Suggestion {
-    fn list(path: &Path, session: Uuid) -> Vec<std::sync::Arc<Self>> {
-        use page::Made;
-        let name = file_stem(path);
-        let mut list = Vec::new();
-        for made in [Made::Marked, Made::Summary] {
-            let text = fs::read_to_string(made.path(path)).unwrap_or_default();
-            let markers = crate::timeline::parse_markers(body_of(&text)).into_iter();
-            for (nth, marker) in markers.enumerate() {
-                list.push(std::sync::Arc::new(Self {
-                    made,
-                    nth,
-                    index: list.len(),
-                    source: crate::timeline::RecordedMarker::new(session, &name, marker),
-                }));
-            }
-        }
-        list
-    }
-
-    pub fn text(&self, path: &Path) -> Option<String> {
-        let text = fs::read_to_string(self.made.path(path)).ok()?;
-        let markers = crate::timeline::parse_markers(body_of(&text));
-        (markers.get(self.nth) == Some(&self.source.marker)).then_some(text)
-    }
-
-    pub fn title(&self) -> &str {
-        match self.source.marker.title.as_str() {
-            "" => self.source.marker.kind.word(),
-            title => title,
-        }
-    }
-}
-
-pub fn recordings_folder(folder: &Path, session: Uuid) -> PathBuf {
-    folder.join(RECORDINGS).join(session.to_string())
-}
-
-pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
-    read_recordings(folder, session).0
-}
-
-fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<String>) {
-    let directory = recordings_folder(folder, session);
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
-        Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
-    };
-    let entries = entries.map(|entry| entry.map(|file| file.path()));
-    recording_entries(&directory, session, entries)
-}
-
-fn recording_entries(
-    directory: &Path,
-    session: Uuid,
-    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
-) -> (Vec<Recording>, Option<String>) {
-    let mut problem = None;
-    let mut paths = std::collections::BTreeSet::new();
-    for entry in entries {
-        match entry {
-            Ok(path) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let mut suffixes = crate::recording::EXTENSIONS.iter();
-                if let Some(stem) = suffixes.find_map(|suffix| name.strip_suffix(suffix)) {
-                    paths.insert(path.with_file_name(format!("{stem}.wav")));
-                }
-            }
-            Err(error) => {
-                problem = Some(format!(
-                    "Splat could not list all recordings in {}. {}",
-                    directory.display(),
-                    splat_content::file_fault::cause(&error)
-                ));
-            }
-        }
-    }
-    let recordings = paths.iter().map(|path| Recording::read(path, session));
-    let mut recordings: Vec<_> = recordings.collect();
-    recordings.sort_by(|a, b| b.name.cmp(&a.name));
-    (recordings, problem)
-}
-
-fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
-    let directory = recordings_folder(folder, session);
-    directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
-}
-
 pub fn path_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
-}
-
-#[derive(Clone, Debug)]
-enum Kept {
-    Print(file_batch::Print),
-    Identity(file_batch::Identity),
-}
-
-/// The files of a recording as the DM saw them when asked to delete it. The audio goes last.
-#[derive(Clone, Debug)]
-pub struct RecordingShown {
-    pub path: PathBuf,
-    pub bin: file_batch::trash::Bin,
-    files: Vec<(&'static str, PathBuf, Option<Kept>)>,
-}
-
-impl RecordingShown {
-    pub fn of(path: &Path) -> Self {
-        use crate::processing as made;
-        let files = [
-            ("raw transcript", made::transcript_path(path)),
-            ("summary", made::summary_path(path)),
-            ("final transcript", made::marked_path(path)),
-            ("first pass", made::cleaned_path(path)),
-            ("review", made::review_path(path)),
-            ("warning", made::warning_path(path)),
-            ("recording status", path.with_extension("state.txt")),
-        ];
-        let print = |path: &Path| Some(Kept::Print(file_batch::Print::of(&fs::read(path).ok()?)));
-        let files = files.map(|(label, made)| {
-            let print = print(&made);
-            (label, made, print)
-        });
-        let audio = file_batch::Identity::of(path).ok().map(Kept::Identity);
-        Self {
-            path: path.to_owned(),
-            bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
-            files: files
-                .into_iter()
-                .chain([("audio", path.to_owned(), audio)])
-                .collect(),
-        }
-    }
-
-    pub fn contents(&self) -> String {
-        let files = self.files.iter().filter(|(.., kept)| kept.is_some());
-        let labels: Vec<_> = files.map(|(label, ..)| *label).collect();
-        labels.join(", ")
-    }
-}
-
-pub fn delete_recording(shown: &RecordingShown) -> Result<String, String> {
-    use file_batch::{Refusal, Seen};
-    let (mut gone, mut kept, mut stopped) = (Vec::new(), Vec::new(), None);
-    for (_, path, seen) in &shown.files {
-        let seen = match seen {
-            Some(Kept::Print(print)) => Seen::Print(print),
-            Some(Kept::Identity(identity)) => Seen::Identity(identity),
-            None => {
-                kept.extend(path.exists().then(|| path_name(path)));
-                continue;
-            }
-        };
-        match file_batch::discard(path, seen, &shown.bin) {
-            Ok(_) => gone.push(path_name(path)),
-            Err(Refusal::Changed | Refusal::Exists) => kept.push(path_name(path)),
-            Err(refusal) if refusal.missing() => {}
-            Err(refusal) => {
-                stopped = Some(refusal.words(path));
-                break;
-            }
-        }
-    }
-    let names = splat_campaign::and_list(&gone);
-    let mut words = match shown.bin.is_trash() {
-        _ if gone.is_empty() => "Nothing was deleted.".to_owned(),
-        true => format!("Moved {names} to the Trash."),
-        false => format!("Deleted {names}."),
-    };
-    if !kept.is_empty() {
-        let kept = splat_campaign::and_list(&kept);
-        words.push_str(&format!(" Kept {kept}: changed after you chose Delete."));
-    }
-    match stopped {
-        Some(why) => Err(format!("{words} {why} The other files stay.")),
-        None if gone.is_empty() => Err(words),
-        None => Ok(words),
-    }
 }
 
 pub const WHAT_HAPPENED: &str = "What happened";
@@ -776,10 +515,6 @@ pub fn section(body: &str, name: &str) -> Option<Section> {
 
 pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
-}
-
-fn what_happened_end(body: &str) -> usize {
-    section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end)
 }
 
 fn line_end(body: &str, next: usize) -> usize {
@@ -828,11 +563,7 @@ fn put_below(body: &mut String, within: Range<usize>, block: &str) -> Range<usiz
         (None, None) => (within.end, within.end > 0),
     };
     let ends = body[..at].is_empty() || body[..at].ends_with('\n');
-    let before = format!(
-        "{}{}",
-        if ends { "" } else { "\n" },
-        if blank { "\n" } else { "" }
-    );
+    let before = "\n".repeat(usize::from(!ends) + usize::from(blank));
     let closed = last.is_some() || at < within.end || at == body.len();
     let after = if closed { "\n" } else { "\n\n" };
     body.insert_str(at, &format!("{before}{block}{after}"));
@@ -846,7 +577,8 @@ pub fn insert_in_note(body: &mut String, words: &str) -> usize {
 }
 
 fn fresh_line_in_note(body: &str) -> FreshLine {
-    fresh_line_at(body, what_happened_end(body))
+    let end = section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end);
+    fresh_line_at(body, end)
 }
 
 pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
@@ -856,14 +588,11 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     let before = if words == 0 { "" } else { "\n\n" };
     let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
     let used = before.len().min(blank);
+    let tight = end < body.len() && blank == used;
     FreshLine {
         at: kept + used,
         before: &before[used..],
-        then: if end < body.len() && blank == used {
-            "\n"
-        } else {
-            ""
-        },
+        then: if tight { "\n" } else { "" },
     }
 }
 
@@ -927,42 +656,28 @@ struct TemplateHeader {
 }
 
 fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHeader> {
+    let after_blank = |at: usize| match body[at..].trim_start() {
+        "" => body.len(),
+        rest => body[..body.len() - rest.len()]
+            .rfind('\n')
+            .map_or(at, |end| at.max(end + 1)),
+    };
+    let line = |at: usize| body[at..].split_inclusive('\n').next().unwrap_or_default();
     let heading = session_heading(note.number, &note.title);
-    let mut lines = body.split_inclusive('\n').peekable();
-    let mut at = 0;
-    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
-        at += blank.len();
+    let start = after_blank(0);
+    if line(start).trim_end() != heading {
+        return None;
     }
-    let title = lines.next_if(|line| line.trim_end() == heading)?;
-    let heading = at..at + heading.len();
-    at += title.len();
-    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
-        at += blank.len();
-    }
-    let date = lines
-        .next_if(|line| {
-            let line = line.trim_end_matches(['\r', '\n']);
-            !note.date.is_empty()
-                && (line == note.date
-                    || (!campaign.is_empty()
-                        && line
-                            .strip_prefix(&note.date)
-                            .and_then(|suffix| suffix.strip_prefix(", "))
-                            == Some(campaign)))
-        })
-        .map(|line| {
-            let start = at;
-            at += line.len();
-            start
-        });
-    at += lines
-        .take_while(|line| line.trim().is_empty())
-        .map(str::len)
-        .sum::<usize>();
+    let at = after_blank(start + line(start).len());
+    let words = line(at).trim_end_matches(['\r', '\n']);
+    let dated = words.strip_prefix(&note.date).is_some_and(|rest| {
+        rest.is_empty() || !campaign.is_empty() && rest.strip_prefix(", ") == Some(campaign)
+    });
+    let date = (dated && !note.date.is_empty()).then_some(at);
     Some(TemplateHeader {
-        heading,
+        heading: start..start + heading.len(),
         date,
-        content: at,
+        content: date.map_or(at, |at| after_blank(at + line(at).len())),
     })
 }
 
@@ -1267,15 +982,12 @@ impl PlanEntry {
         let links = self.links.iter().map(|link| link.name.clone()).collect();
         match &self.line {
             PlanLine::Links(_) => PlanForm::Links(links),
-            PlanLine::Task(task) => PlanForm::Task {
-                lead: task
-                    .words
-                    .trim_start()
-                    .starts_with("[[")
-                    .then(|| each_linked_name(&task.words).into_iter().next())
-                    .flatten(),
-                links,
-            },
+            PlanLine::Task(task) => {
+                let leads = task.words.trim_start().starts_with("[[");
+                let lead = each_linked_name(&task.words).into_iter().next();
+                let lead = lead.filter(|_| leads);
+                PlanForm::Task { lead, links }
+            }
         }
     }
 }
@@ -1298,13 +1010,11 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 Kind::Heading => body[block.lines.clone()].lines().next().unwrap_or_default(),
                 Kind::Code { .. } => return None,
             };
-            let end = body[start..]
-                .find('\n')
-                .map_or(body.len(), |at| start + at + 1);
-            Some((block.number, start..end, line))
-        })
-        .filter(|(_, _, line)| !line.trim().is_empty())
-        .map(|(at, span, line)| {
+            if line.trim().is_empty() {
+                return None;
+            }
+            let end = body[start..].find('\n');
+            let span = start..end.map_or(body.len(), |at| start + at + 1);
             let links = each_link(line)
                 .into_iter()
                 .map(|(name, link)| PlanLink {
@@ -1315,18 +1025,22 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 })
                 .collect();
             let line = match task_parts(line.trim_end()) {
-                Some((done, words)) => PlanLine::Task(TaskLine {
-                    at,
-                    line: line.to_owned(),
-                    done,
-                    words: crate::timeline::checks::marked(words)
-                        .0
-                        .trim_end()
-                        .to_owned(),
-                }),
+                Some((done, words)) => {
+                    let (words, _) = crate::timeline::checks::marked(words);
+                    PlanLine::Task(TaskLine {
+                        at: block.number,
+                        line: line.to_owned(),
+                        done,
+                        words: words.trim_end().to_owned(),
+                    })
+                }
                 None => PlanLine::Links(each_linked_name(line)),
             };
-            PlanEntry { at, line, links }
+            Some(PlanEntry {
+                at: block.number,
+                line,
+                links,
+            })
         })
         .collect()
 }
@@ -1363,8 +1077,7 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, S
     if !rename_links(&mut renamed, old, new) {
         return Ok(false);
     }
-    write_note_over(path, &text, &format!("{front}{renamed}"))
-        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
+    write_note_over(path, &text, &format!("{front}{renamed}"))?;
     Ok(true)
 }
 
@@ -1494,11 +1207,7 @@ impl Draft {
         self.core.edited();
     }
 
-    pub fn save(&mut self) {
-        self.save_now();
-    }
-
-    fn save_now(&mut self) -> Option<Wrote> {
+    pub fn save(&mut self) -> Option<Wrote> {
         let saved = self.core.save();
         let owner = self.core.owner();
         if let DraftState::Missing { moved_to, .. } = &mut self.core.state
@@ -1557,10 +1266,11 @@ impl Draft {
     fn refuse_save_again(&mut self, error: String) {
         self.core.gone();
         if let DraftState::Missing {
-            save_again_error, ..
+            save_again_error: why,
+            ..
         } = &mut self.core.state
         {
-            *save_again_error = Some(error);
+            *why = Some(error);
         }
     }
 
@@ -1574,8 +1284,9 @@ impl Draft {
     pub fn save_again_error(&self) -> Option<&str> {
         match &self.state {
             DraftState::Missing {
-                save_again_error, ..
-            } => save_again_error.as_deref(),
+                save_again_error: why,
+                ..
+            } => why.as_deref(),
             _ => None,
         }
     }
@@ -1611,14 +1322,15 @@ impl Draft {
         self.dropped = Some(undo);
     }
 
-    fn overwrite(&mut self) -> Option<WriteUndo> {
-        self.core.overwrite()
-    }
-
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
         self.dropped = Some(self.core.reload_keeping_undo()?);
         self.restored = None;
         Ok(())
+    }
+
+    /// The DM must choose before another note opens in its place.
+    pub fn locks(&self) -> bool {
+        self.needs_attention() && self.dropped.is_none()
     }
 
     pub fn undo_dropped(&mut self) {
@@ -1637,81 +1349,53 @@ impl Draft {
     pub fn apply(
         &mut self,
         note: Uuid,
-        write: Apply,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, write, false, |prefix, body| {
-            patch(body).map(|body| (prefix.to_owned(), body))
+        self.change(note, false, |prefix, body| {
+            Ok((prefix.to_owned(), patch(body)?))
         })
     }
 
-    pub(super) fn insert_checked(
+    /// `apply` that Ctrl+Z takes back too.
+    pub(super) fn insert(
         &mut self,
         note: Uuid,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, true, |prefix, body| {
-            patch(body).map(|body| (prefix.to_owned(), body))
+        self.change(note, true, |prefix, body| {
+            Ok((prefix.to_owned(), patch(body)?))
         })
-    }
-
-    pub fn apply_own(
-        &mut self,
-        note: Uuid,
-        write: Apply,
-        patch: impl FnOnce(&str) -> Option<String>,
-    ) -> Result<(), ActFault> {
-        self.check_for_act(note, write)?;
-        let after = patch(&self.body).ok_or(ActFault::LineChanged)?;
-        let _ = self.body.own(|body| body.replace(after));
-        self.edited();
-        if write == Apply::WithTyping {
-            return Ok(());
-        }
-        self.save_now()
-            .map(|_| ())
-            .ok_or_else(|| ActFault::KeptInDraft(self.problem().unwrap_or_default()))
     }
 
     pub fn apply_with_properties(
         &mut self,
         note: Uuid,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, false, |prefix, body| {
+        self.change(note, false, |prefix, body| {
             let text = patch(&SessionNote.join(prefix, body))?;
             let (prefix, body) = split_note(&text).unwrap_or(("", &text));
-            Some((prefix.to_owned(), body.to_owned()))
+            Ok((prefix.to_owned(), body.to_owned()))
         })
     }
 
-    fn check_for_act(&mut self, note: Uuid, write: Apply) -> Result<(), ActFault> {
-        if write == Apply::Now {
-            self.core.check_for_act(note)?;
-        }
-        Ok(())
-    }
-
-    fn apply_parts(
+    /// The words of an act that cannot be saved wait in the draft, which says so.
+    fn change(
         &mut self,
         note: Uuid,
-        write: Apply,
         typed: bool,
-        patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
+        patch: impl FnOnce(&str, &str) -> Result<(String, String), ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.check_for_act(note, write)?;
-        let (prefix, after) = patch(self.header(), &self.body).ok_or(ActFault::LineChanged)?;
-        let act = self.core.act(Some(prefix), &after, typed);
+        self.check_for_act(note)?;
+        let (prefix, after) = patch(self.header(), &self.body)?;
+        let act = Box::new(self.core.act(Some(prefix), &after, typed));
         self.dropped = None;
-        let undo = NoteUndo {
+        self.save();
+        Ok(NoteUndo {
             path: self.path.as_path().into(),
             note,
-            act: Box::new(act),
-        };
-        if write == Apply::Now && self.save_now().is_none() {
-            return Err(ActFault::NotSaved(self.problem().unwrap_or_default(), undo));
-        }
-        Ok(undo)
+            act,
+        })
     }
 
     fn rewards_now(&self) -> Option<&RewardsRecord> {
@@ -1727,8 +1411,8 @@ impl Draft {
         &mut self,
         note: Uuid,
         block: impl FnOnce(&str) -> Option<RewardsBlock>,
-    ) -> Result<(usize, Option<String>), RewardsFault> {
-        self.check_for_act(note, Apply::Now)?;
+    ) -> Result<(usize, Option<String>), ActFault> {
+        self.check_for_act(note)?;
         let mut record = self
             .rewards_now()
             .cloned()
@@ -1742,15 +1426,9 @@ impl Draft {
         Ok((at, self.save_notice()))
     }
 
-    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, RewardsFault> {
-        if !self
-            .rewards_now()
-            .is_some_and(|record| record.live.iter().any(|block| block.id == id))
-        {
-            return Err(ActFault::LineChanged.into());
-        }
+    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, ActFault> {
         if !self.unsaved() {
-            self.check_for_act(note, Apply::Now)?;
+            self.check_for_act(note)?;
         }
         let mut record = self
             .rewards_now()
@@ -1762,8 +1440,9 @@ impl Draft {
         Ok(self.save_notice())
     }
 
-    fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, RewardsFault> {
-        let (text, at) = rewards_file(&record.base, &record.live).map_err(RewardsFault::NotRead)?;
+    fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, ActFault> {
+        let (text, at) = rewards_file(&record.base, &record.live)
+            .map_err(|why| ActFault::Why(why.to_owned()))?;
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
         let _undo = self.core.act(Some(prefix.to_owned()), body, false);
         self.dropped = None;
@@ -1773,14 +1452,6 @@ impl Draft {
     }
 }
 
-pub const NOT_SAVED: &str = "Notes not saved";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Apply {
-    Now,
-    WithTyping,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActFault {
     Changed,
@@ -1788,21 +1459,19 @@ pub enum ActFault {
     OtherNote,
     Unreadable,
     LineChanged,
-    NotSaved(String, NoteUndo),
-    KeptInDraft(String),
-    TypingNotSaved(String),
+    Why(String),
     NotShown(NotShown),
 }
 
 impl ActFault {
-    pub fn words(&self) -> &'static str {
+    pub fn words(&self) -> &str {
         match self {
             Self::Changed => "The note changed on disk. Choose in the note first.",
             Self::Missing => "The note is gone from its folder.",
             Self::OtherNote => "The file now holds another note.",
             Self::Unreadable => "The note cannot be read.",
             Self::LineChanged => "That line changed on disk.",
-            Self::NotSaved(..) | Self::KeptInDraft(_) | Self::TypingNotSaved(_) => NOT_SAVED,
+            Self::Why(why) => why,
             Self::NotShown(NotShown { in_code: true, .. }) => {
                 "A code block in the note is not closed, so nothing was written."
             }
@@ -1818,18 +1487,14 @@ impl From<Refused> for ActFault {
             Refused::Missing(_) => Self::Missing,
             Refused::OtherNote => Self::OtherNote,
             Refused::Unreadable(_) => Self::Unreadable,
-            Refused::NotSaved(error) => Self::TypingNotSaved(error),
+            Refused::NotSaved(error) => Self::Why(error),
         }
     }
 }
 
-pub fn with_shown<T>(
-    result: Result<T, ActFault>,
-    not_shown: Option<NotShown>,
-) -> Result<T, ActFault> {
-    match (result, not_shown) {
-        (Err(ActFault::LineChanged), Some(why)) => Err(ActFault::NotShown(why)),
-        (result, _) => result,
+impl From<NotShown> for ActFault {
+    fn from(why: NotShown) -> Self {
+        Self::NotShown(why)
     }
 }
 
@@ -1850,18 +1515,6 @@ pub struct RewardsRecord {
 pub struct RewardsBlock {
     pub id: String,
     pub block: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum RewardsFault {
-    Act(ActFault),
-    NotRead(&'static str),
-}
-
-impl From<ActFault> for RewardsFault {
-    fn from(fault: ActFault) -> Self {
-        Self::Act(fault)
-    }
 }
 
 impl NoteUndo {
@@ -1895,18 +1548,13 @@ impl NoteUndo {
         if !waits {
             draft.core.check_for_act(self.note)?;
         }
-        let act = draft.core.undo_act(&self.act);
-        let act = act.ok_or(ActFault::LineChanged)?;
+        draft
+            .core
+            .undo_act(&self.act)
+            .ok_or(ActFault::LineChanged)?;
         draft.dropped = None;
-        if !waits && draft.save_now().is_none() {
-            let undo = NoteUndo {
-                act: Box::new(act),
-                ..self.clone()
-            };
-            return Err(ActFault::NotSaved(
-                draft.problem().unwrap_or_default(),
-                undo,
-            ));
+        if !waits {
+            draft.save();
         }
         Ok(())
     }
@@ -1915,9 +1563,11 @@ impl NoteUndo {
 pub const REWARDS: &str = "Loot and rewards";
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
+#[derive(Default)]
 struct Block<'a> {
     id: &'a str,
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
+    words: Option<usize>,
     xp: Option<&'a str>,
     loot: Vec<&'a str>,
     review: bool,
@@ -1930,28 +1580,20 @@ fn reference(words: &str) -> Option<(&str, bool)> {
 
 fn outline(text: &str) -> Vec<Block<'_>> {
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
-    struct Open<'a> {
-        range: std::ops::Range<usize>,
-        words: Option<usize>,
-        xp: Option<&'a str>,
-        loot: Vec<&'a str>,
-    }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
     let mut out = Vec::new();
-    let mut items: Vec<Open> = Vec::new();
+    let mut items: Vec<Block> = Vec::new();
     let rewards = section(text, REWARDS);
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in splat_content::markdown_events::offset_events(text, options) {
         match event {
-            Event::Start(Tag::Item) => items.push(Open {
+            Event::Start(Tag::Item) => items.push(Block {
                 range,
-                words: None,
-                xp: None,
-                loot: Vec::new(),
+                ..Block::default()
             }),
             Event::Start(Tag::Paragraph | Tag::CodeBlock(_)) => {}
             Event::End(TagEnd::Item) => {
-                let Some(item) = items.pop() else {
+                let Some(mut item) = items.pop() else {
                     continue;
                 };
                 let words = item.words.map_or("", line_at);
@@ -1962,21 +1604,17 @@ fn outline(text: &str) -> Vec<Block<'_>> {
                         parent.loot.push(words);
                     }
                 }
-                let under_rewards = rewards
-                    .as_ref()
-                    .is_some_and(|section| section.words.contains(&item.range.start));
+                let start = item.range.start;
+                let section = rewards.as_ref();
+                let under_rewards = section.is_some_and(|section| section.words.contains(&start));
                 if let Some((id, bare)) = reference(words)
                     && (item.xp.is_some() || !item.loot.is_empty() || (bare && under_rewards))
                 {
-                    let end = item.range.start + text[item.range.clone()].trim_end().len();
-                    let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
-                    out.push(Block {
-                        id,
-                        range: item.range.start..end,
-                        xp: item.xp,
-                        review: !under_rewards && item.xp.is_none(),
-                        loot: item.loot,
-                    });
+                    let end = start + text[item.range.clone()].trim_end().len();
+                    item.range.end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
+                    item.review = !under_rewards && item.xp.is_none();
+                    item.id = id;
+                    out.push(item);
                 }
             }
             _ => {
@@ -2089,14 +1727,11 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
 
-    /// A failed save says plain words from the error's kind, never the system's.
     #[test]
     fn a_failed_note_save_says_plain_words_from_the_error_kind() {
         let raw = std::io::Error::new(std::io::ErrorKind::Interrupted, "raw words (os error 99)");
-        assert_eq!(
-            not_saved(&raw),
-            "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again. (The system said: Raw words.)"
-        );
+        let plain = "Not saved. File cannot be saved. Check that the disk that holds it is connected, then try again. (The system said: Raw words.)";
+        assert_eq!(not_saved(&raw), plain);
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("Session 1.md");
         fs::write(&path, "---\nsession_id: 1\n---\n# One\n").unwrap();
@@ -2234,7 +1869,7 @@ mod tests {
         draft.save();
         let words = read();
         for at in [0, 1] {
-            let refused = Err(RewardsFault::Act(ActFault::LineChanged));
+            let refused = Err(ActFault::LineChanged);
             assert_eq!(undo(&mut draft, at), refused);
         }
         assert_eq!(read(), words);
@@ -2257,8 +1892,6 @@ mod tests {
         }
     }
 
-    /// The default before the DM chooses. The newest block that Splat can read says whether the
-    /// next one has XP; an unreadable note stops the search in its place.
     #[test]
     fn the_newest_rewards_block_says_whether_the_next_has_xp() {
         let fight = |id: &str| id != "t-rest";
@@ -2282,12 +1915,9 @@ mod tests {
         let xp = &listed_loot(&by_hand)["t-1"].xp;
         assert_eq!(xp.as_deref(), Some("XP 900 by agreement"));
         // The sum reads the first number of each block's XP line, as the note stands.
-        let three =
-            "- [[Timeline#^t-3|Three]]\n  - XP 400 for 2 at 0 HP · 1 still stood (XP 200)\n";
-        assert_eq!(
-            xp_in_note(&format!("{with}{three}{rest}"), &fight),
-            (1650, 2)
-        );
+        let three = "- [[Timeline#^t-3|Three]]\n  - XP 400 for 2 at 0 HP · 1 stood (XP 200)\n";
+        let sum = xp_in_note(&format!("{with}{three}{rest}"), &fight);
+        assert_eq!(sum, (1650, 2));
 
         // The scan answers for a note: its own block does not count, an earlier one does.
         let dir = tempfile::tempdir().unwrap();
@@ -2329,8 +1959,6 @@ mod tests {
         assert!(list_notes(dir.path()).is_empty());
     }
 
-    /// Two files with one id are one row. The file that Splat knew, else the plainer name, wins,
-    /// and a new identity for the copy keeps both files.
     #[test]
     fn integrity_d9_new_identity_and_undo_keep_both_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -2394,6 +2022,12 @@ mod tests {
         let mut read = folder_read::SessionFolder::default();
         read.scan(folder, std::time::SystemTime::now());
         read
+    }
+
+    fn file_of(id: Uuid, title: &str) -> String {
+        format!(
+            "---\nsession_id: {id}\nsession_number: 1\nsession_title: {title}\nsession_date: 2026-11-01\n---\n\n## What happened\n\nWords.\n"
+        )
     }
 
     fn campaign_in(dir: &Path) -> Campaign {
@@ -2465,11 +2099,7 @@ mod tests {
         // older words do not come back.
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let twin = Uuid::from_u128(77);
-        let text = |title: &str| {
-            format!(
-                "---\nsession_id: {twin}\nsession_number: 4\nsession_title: {title}\nsession_date: 2026-11-01\n---\n\nWords.\n"
-            )
-        };
+        let text = |title: &str| file_of(twin, title);
         let row = write("Twin.md", &text("Ford"));
         write("Twin (copy).md", &text("Old ford"));
         let listed = |folder: &mut folder_read::SessionFolder| -> Vec<String> {
@@ -2494,16 +2124,10 @@ mod tests {
     #[test]
     fn the_list_and_its_search_follow_each_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let text = |id: Uuid, title: &str| {
-            format!(
-                "---\nsession_id: {id}\nsession_number: 1\nsession_title: {title}\n\
-                 session_date: 2026-11-01\n---\n\n## What happened\n\nWords.\n"
-            )
-        };
         let ids = [1, 2, 3].map(Uuid::from_u128);
         let path = |at: usize| dir.path().join(format!("Session {at}.md"));
         for (at, id) in ids.into_iter().enumerate() {
-            fs::write(path(at), text(id, "Ford")).unwrap();
+            fs::write(path(at), file_of(id, "Ford")).unwrap();
         }
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let mut folder = folder_read::SessionFolder::default();
@@ -2518,20 +2142,20 @@ mod tests {
         assert_eq!(found(&folder, "2026-11"), ids);
         assert_eq!(folder.search("  -- "), None, "no letters or digits");
         // Another note takes the place of a removed one: its words are its own.
-        fs::write(path(1), text(ids[1], "Ford at night")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at night")).unwrap();
         fs::remove_file(path(2)).unwrap();
         let quiet = Uuid::from_u128(9);
-        fs::write(path(3), text(quiet, "Quiet road")).unwrap();
+        fs::write(path(3), file_of(quiet, "Quiet road")).unwrap();
         folder.scan(dir.path(), later());
         assert_eq!(found(&folder, "night"), [ids[1]]);
         assert_eq!(found(&folder, "ford"), ids[..2]);
         assert_eq!(found(&folder, "quiet"), [quiet]);
         // A change with the same stamp, in the tick of the last read, is still read.
         let now = std::time::SystemTime::now();
-        fs::write(path(1), text(ids[1], "Ford at noon1")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at noon1")).unwrap();
         folder.scan(dir.path(), now);
         let stamp = fs::metadata(path(1)).unwrap().modified().unwrap();
-        fs::write(path(1), text(ids[1], "Ford at dawn1")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at dawn1")).unwrap();
         let file = fs::File::options().write(true).open(path(1)).unwrap();
         file.set_modified(stamp).unwrap();
         folder.scan(dir.path(), now);
@@ -2690,13 +2314,11 @@ mod tests {
         let mut draft = Draft::open(&note.path, note.id).unwrap();
         write(&outside);
         replace_draft(&mut draft, "Mine\n");
-        let act = |words: &str| Some(format!("{words}- [[Act]]\n"));
-        let refused = draft.apply(note.id, Apply::Now, act);
+        draft.follow_disk();
+        assert_eq!(draft.body.as_str(), "Mine\n");
+        let act = |words: &str| Ok(format!("{words}- [[Act]]\n"));
+        let refused = draft.apply(note.id, act);
         assert_eq!(refused, Err(ActFault::Changed));
-        // A line for the plan joins the draft, as typed words do.
-        let undo = draft.apply(note.id, Apply::WithTyping, act).unwrap();
-        assert_eq!(draft.body.as_str(), "Mine\n- [[Act]]\n");
-        undo.undo(&mut draft).unwrap();
         draft.save();
         typed(&mut draft, "And more\n");
         draft.save();
@@ -2727,16 +2349,19 @@ mod tests {
         assert_eq!(recovered.disk(), Some(&*outside), "also after a crash");
         assert_eq!(read(), outside);
         draft.reload().unwrap();
+        // A clean draft follows the disk.
+        for text in [&original, &outside] {
+            write(text);
+            draft.follow_disk();
+            assert_eq!(draft.text(), *text);
+        }
 
         // Another session's bytes at the path are not this note.
         let other = create_note(dir.path(), &new_note(2, "", "Theirs\n")).unwrap();
         let theirs = fs::read_to_string(&other.path).unwrap();
         write(&theirs);
         draft.follow_disk();
-        assert!(
-            draft.body.contains("From Obsidian"),
-            "it does not follow them"
-        );
+        assert!(draft.body.contains("From Obsidian"), "not theirs");
         replace_draft(&mut draft, "Mine again\n");
         draft.save();
         assert_eq!(draft.state, DraftState::MISSING);
@@ -2758,8 +2383,6 @@ mod tests {
         }
     }
 
-    /// An act on a note: over an outside edit, after typing, with a failed save, on a file that is
-    /// gone or another note's, and with an unrelated act between it and its Undo.
     #[test]
     fn a_note_act_follows_the_disk_saves_at_once_and_keeps_its_undo() {
         let dir = tempfile::tempdir().unwrap();
@@ -2768,10 +2391,10 @@ mod tests {
         let (note, other) = (make(1), make(2));
         let act = |draft: &mut Draft, line: &str| {
             let owner = draft.owner().unwrap();
-            draft.apply(owner, Apply::Now, |words| {
+            draft.apply(owner, |words| {
                 let mut words = words.to_owned();
-                insert_in_plan(&mut words, line).unwrap();
-                Some(words)
+                insert_in_plan(&mut words, line)?;
+                Ok(words)
             })
         };
         let read = |note: &Note| fs::read_to_string(&note.path).unwrap();
@@ -2810,24 +2433,19 @@ mod tests {
         let words = draft.text();
         let cairn = act(&mut draft, "- [[Cairn]]").unwrap();
         FAILING_WRITES.set(Some(28));
-        assert!(matches!(
-            cairn.undo(&mut draft),
-            Err(ActFault::NotSaved(..))
-        ));
+        cairn.undo(&mut draft).unwrap();
+        assert!(draft.problem().is_some());
         typed(&mut draft, "The raft held.\n");
         draft.save();
         let before = read(&note);
         let failed = act(&mut draft, "- [[Ash Pack]]");
-        assert!(
-            matches!(failed, Err(ActFault::TypingNotSaved(_))),
-            "{failed:?}"
-        );
+        assert!(matches!(failed, Err(ActFault::Why(_))), "{failed:?}");
         assert_eq!(read(&note), before);
         FAILING_WRITES.set(None);
         draft.save();
         assert_eq!(read(&note), format!("{words}The raft held.\n"));
 
-        let gone = draft.apply(note.id, Apply::Now, |_| None);
+        let gone = draft.apply(note.id, |_| Err(ActFault::LineChanged));
         assert_eq!(gone, Err(ActFault::LineChanged));
         fs::rename(&note.path, dir.path().join("Away.txt")).unwrap();
         assert_eq!(act(&mut draft, "- [[Lost]]"), Err(ActFault::Missing));
@@ -2847,33 +2465,14 @@ mod tests {
         let third = make(3);
         let mut pending = Draft::open(&third.path, third.id).unwrap();
         let outside = read(&third).replace("happened\n", "happened\n\nOutside.\n");
-        let result = pending.apply(third.id, Apply::Now, |words| {
+        let undo = pending.apply(third.id, |words| {
             fs::write(&third.path, &outside).unwrap();
-            Some(format!("{words}Pending\n"))
+            Ok(format!("{words}Pending\n"))
         });
-        let Err(ActFault::NotSaved(_, undo)) = result else {
-            panic!("{result:?}");
-        };
-        undo.undo(&mut pending).unwrap();
+        assert!(pending.state.is_conflict());
+        undo.unwrap().undo(&mut pending).unwrap();
         assert!(!pending.body.contains("Pending") && pending.state.is_conflict());
         assert_eq!(read(&third), outside);
-    }
-
-    #[test]
-    fn a_clean_draft_follows_the_disk_and_an_edit_does_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        let outside = fs::read_to_string(&note.path)
-            .unwrap()
-            .replace("Start", "Elsewhere");
-        fs::write(&note.path, &outside).unwrap();
-        draft.follow_disk();
-        assert!(draft.body.contains("Elsewhere"));
-        replace_draft(&mut draft, "Mine");
-        fs::write(&note.path, "---\nsession_id: x\n---\nAgain").unwrap();
-        draft.follow_disk();
-        assert_eq!(draft.body.as_str(), "Mine");
     }
 
     /// Words go to the end of `What happened`, else to the end of the note.
@@ -2982,10 +2581,8 @@ mod tests {
         let text = "## Recap\n\n\n## Plan\n\nGo north.\n\n## People\n\n### Friends\n\n## Loot\n\n";
         assert_eq!(without_empty_sections(text), "## Plan\n\nGo north.\n");
         // A heading whose subheading has words is not empty.
-        assert_eq!(
-            without_empty_sections("## People\n\n### Friends\n\nHobb.\n"),
-            "## People\n\n### Friends\n\nHobb.\n"
-        );
+        let nested = "## People\n\n### Friends\n\nHobb.\n";
+        assert_eq!(without_empty_sections(nested), nested);
     }
 
     #[test]
@@ -3134,10 +2731,8 @@ mod tests {
         let text = "See [[Ashfall Crossing]], [[Hobb|the miller]] and [[Timeline#^t-1|Day 1]]. [[Hobb]], [[open";
         assert_eq!(linked_names(text), ["Ashfall Crossing", "Hobb"]);
         assert_eq!(each_linked_name(text), ["Ashfall Crossing", "Hobb", "Hobb"]);
-        assert_eq!(
-            plain_links(text),
-            "See Ashfall Crossing, the miller and Day 1. Hobb, [[open"
-        );
+        let plain = "See Ashfall Crossing, the miller and Day 1. Hobb, [[open";
+        assert_eq!(plain_links(text), plain);
     }
 
     #[test]
@@ -3145,10 +2740,8 @@ mod tests {
         let mut body = "## Plan for tonight\n\n\n\n## What happened\n\n".to_owned();
         insert_in_plan(&mut body, "- [[A]]").unwrap();
         insert_in_plan(&mut body, "- [[B]]").unwrap();
-        assert_eq!(
-            body,
-            "## Plan for tonight\n\n- [[A]]\n- [[B]]\n\n\n## What happened\n\n"
-        );
+        let both = "## Plan for tonight\n\n- [[A]]\n- [[B]]\n\n\n## What happened\n\n";
+        assert_eq!(body, both);
         let mut other = "## Next time\n\n".to_owned();
         insert_in_plan(&mut other, "[[A]]").unwrap();
         assert!(other.contains("[[A]]"));
@@ -3196,10 +2789,8 @@ mod tests {
 
         let varra = "- [ ] [[Captain Varra]]";
         let tick = change_line(body, 3, varra, Some(&ticked(varra, true)));
-        assert_eq!(
-            tick.unwrap(),
-            body.replace(varra, "- [x] [[Captain Varra]]")
-        );
+        let ticked_body = body.replace(varra, "- [x] [[Captain Varra]]");
+        assert_eq!(tick.unwrap(), ticked_body);
         assert_eq!(ticked("* [x] The miller", false), "* [ ] The miller");
         // Two lines with the same words: the act changes the one at its own place, and a place
         // that holds other words now changes nothing.
@@ -3296,11 +2887,8 @@ mod tests {
         lock(0o555);
         let refused = move_storage(&campaign, "Mornings");
         lock(0o755);
-        assert!(
-            refused
-                .unwrap_err()
-                .contains("was not moved. No permission")
-        );
+        let why = refused.unwrap_err();
+        assert!(why.contains("was not moved. No permission"), "{why}");
         assert!(all_in(&new));
         fs::write(new.join("Bad.md"), [0xff, 0xfe, b'\n']).unwrap();
         let refused = move_storage(&campaign, "Nights").unwrap_err();
@@ -3410,77 +2998,5 @@ mod tests {
         let saved = read(&moved);
         assert!(parse_note(&moved, &saved).is_some_and(|new| new.id != note.id));
         assert_eq!(body_of(&saved), prose);
-    }
-
-    #[test]
-    fn recordings_go_as_the_dm_saw_them() {
-        use file_batch::trash::{TestTrash, set_test_trash};
-        let dir = tempfile::tempdir().unwrap();
-        let id = Uuid::from_u128(3);
-        let folder = recordings_folder(dir.path(), id);
-        fs::create_dir_all(&folder).unwrap();
-        let wav = crate::recording::wav_bytes(&[0; 32_000]);
-        let write = |name: &str, bytes: &[u8]| fs::write(folder.join(name), bytes).unwrap();
-        write("2026-11-01 19-00.wav", &wav);
-        write("2026-11-01 21-00.wav", &wav);
-        write("2026-11-01 21-00.transcript.md", b"x");
-        write(
-            "2026-11-01 21-00.state.txt",
-            b"Failed at part 3 of 24: busy",
-        );
-        let list = list_recordings(dir.path(), id);
-        assert_eq!((list.len(), list[0].seconds), (2, Some(2)));
-        assert_eq!(list[0].name, "2026-11-01 21-00", "the newest first");
-        assert!(list[0].transcript && !list[0].summary && !list[1].transcript);
-        let status = list[0].status.as_deref();
-        assert_eq!(status, Some("Failed at part 3 of 24: busy"));
-        let denied = std::io::ErrorKind::PermissionDenied.into();
-        let [newest, older] = [0, 1].map(|at| Ok(list[at].path.clone()));
-        let entries = [newest, Err(denied), older].into_iter();
-        let (partial, problem) = recording_entries(&folder, id, entries);
-        assert!(partial == list && problem.unwrap().contains(&*folder.to_string_lossy()));
-        // A sync replaced the audio after the question. It stays, and is named.
-        let shown = RecordingShown::of(&list[0].path);
-        write("other.wav", &wav);
-        fs::rename(folder.join("other.wav"), &list[0].path).unwrap();
-        assert_eq!(
-            delete_recording(&shown).unwrap(),
-            "Deleted 2026-11-01 21-00.transcript.md and 2026-11-01 21-00.state.txt. Kept 2026-11-01 21-00.wav: changed after you chose Delete."
-        );
-        for one in &list {
-            delete_recording(&RecordingShown::of(&one.path)).unwrap();
-        }
-        assert!(list_recordings(dir.path(), id).is_empty());
-
-        // Texts without audio. One changed and one came after the question: both stay.
-        write("evening.transcript.md", b"Words");
-        write("evening.summary.md", b"Summary");
-        let row = list_recordings(dir.path(), id).remove(0);
-        let shown = RecordingShown::of(&row.path);
-        assert_eq!(shown.contents(), "raw transcript, summary");
-        write("evening.summary.md", b"Synced summary");
-        write("evening.review.md", b"A review");
-        assert_eq!(
-            delete_recording(&shown).unwrap(),
-            "Deleted evening.transcript.md. Kept evening.summary.md and evening.review.md: changed after you chose Delete."
-        );
-        let summary = folder.join("evening.summary.md");
-        assert_eq!(fs::read(&summary).unwrap(), b"Synced summary");
-        // A delete that stops says what went to the Trash and where it stopped.
-        let data = dir.path().join("data");
-        let trash = data.join("Trash/files/evening.transcript.md");
-        set_test_trash(TestTrash {
-            data: Some(data),
-            top: None,
-        });
-        write("evening.transcript.md", b"Words");
-        let shown = RecordingShown::of(&row.path);
-        let shut = std::os::unix::fs::PermissionsExt::from_mode(0o000);
-        fs::set_permissions(&summary, shut).unwrap();
-        let stopped = delete_recording(&shown).unwrap_err();
-        set_test_trash(TestTrash::default());
-        let words = "Moved evening.transcript.md to the Trash. Splat has no permission to read evening.summary.md";
-        assert!(stopped.starts_with(words), "{stopped}");
-        assert!(trash.exists() && summary.exists() && folder.join("evening.review.md").exists());
     }
 }

@@ -12,7 +12,7 @@ use crate::{
     resolved::Resolved,
     saved_runs::SavedRuns,
     sessions::{
-        ActFault, Apply, Draft, Headings, NoteUndo, PlanLine, PlanLink, TaskLine, add_scene, bare,
+        ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, TaskLine, add_scene, bare,
         change_line, each_linked_name, linked_names_in, plain_links, plan_entries_in, ticked,
         xp_in_note,
     },
@@ -935,21 +935,14 @@ impl Sessions {
     pub(super) fn write_note(
         &mut self,
         note: Uuid,
-        change: impl FnOnce(&str) -> Option<String>,
+        change: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        let open = self.session_draft(note).is_some();
-        match self.with_note(note, |draft| draft.apply(note, Apply::Now, change)) {
-            Err(ActFault::NotSaved(_, undo)) if open => Ok(undo),
-            done => done,
-        }
+        self.with_note(note, |draft| draft.apply(note, change))
     }
 
     pub(super) fn undo_write(&mut self, note: Uuid, undo: &NoteUndo) -> Result<(), String> {
-        let open = self.session_draft(note).is_some();
-        match self.with_note(note, |draft| undo.undo(draft)) {
-            Err(ActFault::NotSaved(..)) if open => Ok(()),
-            done => done.map_err(|fault| fault.words().to_owned()),
-        }
+        self.with_note(note, |draft| undo.undo(draft))
+            .map_err(|fault| fault.words().to_owned())
     }
 
     /// A change of the open plan with its result and Undo, or why nothing changed.
@@ -959,7 +952,7 @@ impl Sessions {
         change: impl FnOnce(&str) -> Option<String>,
     ) {
         let Some(note) = self.selected else { return };
-        match self.write_note(note, change) {
+        match self.write_note(note, |body| change(body).ok_or(ActFault::LineChanged)) {
             Ok(act) => self.note_done(said, undo, act),
             Err(ActFault::LineChanged) => self
                 .acts
@@ -1055,17 +1048,13 @@ impl Sessions {
         let Some(note) = self.selected else { return };
         let line = ticked(&task.line, !task.done);
         let done = self.with_note(note, |draft| {
-            draft.apply_own(note, Apply::Now, |text| {
-                change_line(text, task.at, &task.line, Some(&line))
+            draft.insert(note, |text| {
+                change_line(text, task.at, &task.line, Some(&line)).ok_or(ActFault::LineChanged)
             })
         });
-        match done {
-            Ok(()) | Err(ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) => {}
-            Err(fault) => {
-                let name = plain_links(&task.words);
-                let why = fault.words();
-                self.acts.refuse(format!("“{name}” was not changed. {why}"));
-            }
+        if let Err(fault) = done {
+            let (name, why) = (plain_links(&task.words), fault.words());
+            self.acts.refuse(format!("“{name}” was not changed. {why}"));
         }
     }
 

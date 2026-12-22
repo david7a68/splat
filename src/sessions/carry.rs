@@ -117,13 +117,11 @@ impl Source {
 }
 
 pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
-    let recordings = list_recordings(folder, session).into_iter();
-    recordings
-        .filter(|recording| recording.summary)
-        .find_map(|recording| {
-            let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
-            section_text(body_of(&text), "Recap")
-        })
+    let recordings = list_recordings(folder, session);
+    recordings.into_iter().find_map(|recording| {
+        let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
+        section_text(body_of(&text), "Recap")
+    })
 }
 
 fn to_come(
@@ -245,9 +243,8 @@ impl Offer {
     }
 }
 
-fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
-    let nothing = || ActFault::LineChanged.words().to_owned();
-    let offer = Offer::of(text, source).ok_or_else(nothing)?;
+fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
+    let offer = Offer::of(text, source).ok_or(ActFault::LineChanged)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
     let recap = match offer.recap {
@@ -256,7 +253,7 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
         Recap::Done | Recap::Kept | Recap::Later => String::new(),
     };
     if offer.recap == Recap::Swap {
-        let old = section(&body, RECAP).ok_or_else(nothing)?.words;
+        let old = section(&body, RECAP).ok_or(ActFault::LineChanged)?.words;
         let tail = if old.end < body.len() { "\n" } else { "" };
         body.replace_range(old, tail);
     }
@@ -269,14 +266,13 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
     ] {
         if holds_open_code(&block) {
             let name = &source.name;
-            return Err(format!(
+            return Err(ActFault::Why(format!(
                 "A code block in {name} is not closed. Close it, then try again."
-            ));
+            )));
         }
         if !block.is_empty() {
             let at = add_below(&mut body, heading, &block);
-            inserted_in(&body, heading, at)
-                .map_err(|why| ActFault::NotShown(why).words().to_owned())?;
+            inserted_in(&body, heading, at)?;
         }
         if !block.is_empty() || part == PARTS[0] && offer.recap == Recap::Kept {
             parts.push(part.to_owned());
@@ -291,7 +287,7 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
         ("carried_from", Some(Value::String(source.id.to_string()))),
         ("carried_parts", Some(Value::Sequence(parts))),
     ];
-    let text = patch_fields(&whole, &fields).map_err(|_| nothing())?;
+    let text = patch_fields(&whole, &fields).map_err(|_| ActFault::LineChanged)?;
     Ok((text, offer.result(source)))
 }
 
@@ -362,20 +358,19 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let mut said = Err(String::new());
+        let mut said = String::new();
         let result = draft.apply_with_properties(session, |text| {
-            let (text, words) = carry(text, &source).map_err(|why| said = Err(why)).ok()?;
-            said = Ok(words);
-            Some(text)
+            let (text, words) = carry(text, &source)?;
+            said = words;
+            Ok(text)
         });
-        match (result, said) {
-            (Ok(undo) | Err(ActFault::NotSaved(_, undo)), said) => {
+        match result {
+            Ok(undo) => {
                 let label = format!("Undo carry over from {}", source.name);
-                self.note_done(said.unwrap_or_default(), label, undo);
+                self.note_done(said, label, undo);
             }
-            (Err(fault), said) => {
-                let why = said.err().filter(|why| !why.is_empty());
-                let why = why.as_deref().unwrap_or(fault.words());
+            Err(fault) => {
+                let why = fault.words();
                 self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
         }
@@ -403,7 +398,7 @@ struct ReadKey {
 }
 
 impl Sessions {
-    pub(super) fn note_previews(
+    pub fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
@@ -702,9 +697,7 @@ mod tests {
         page.refresh();
         page.select(Some(tonight.id));
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
-            let previews = with_plan(&[], |plan| {
-                page.gv_note_previews(Some(index), plan, true, 0)
-            });
+            let previews = with_plan(&[], |plan| page.note_previews(Some(index), plan, true, 0));
             let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
             for preview in previews.unwrap().iter().rev() {
                 let words = match &preview.content {
@@ -781,9 +774,9 @@ mod tests {
         let mut words = String::new();
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source).ok()?;
+                let (text, done) = carry(text, &source)?;
                 words = done;
-                Some(text)
+                Ok(text)
             })
             .unwrap();
         let after = read(&tonight.path);
@@ -806,10 +799,8 @@ mod tests {
         // The write fails: the lines and their marks wait together, also through a move, a
         // reload with its Undo, and a crash.
         splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
-        let failed = draft.apply_with_properties(tonight.id, |text| {
-            carry(text, &source).ok().map(|(text, _)| text)
-        });
-        assert!(matches!(failed, Err(ActFault::NotSaved(..))));
+        drop(draft.apply_with_properties(tonight.id, |text| Ok(carry(text, &source)?.0)));
+        assert!(draft.problem().is_some());
         splat_content_ui::note_draft::FAILING_WRITES.set(None);
         let mut moved = draft.clone();
         let renamed = dir.path().join("Renamed.md");
@@ -873,9 +864,9 @@ mod tests {
             });
             let mut words = String::new();
             let undo = draft.apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source).ok()?;
+                let (text, done) = carry(text, &source)?;
                 words = done;
-                Some(text)
+                Ok(text)
             });
             let text = fs::read_to_string(&tonight.path).unwrap();
             (source, text, words, undo.unwrap())
@@ -1071,10 +1062,8 @@ mod tests {
         // An open code block in either note stops the act.
         let marsh = format!("{template}```\nWest gate\n");
         let marsh = note(dir.path(), 12, "Marsh", &marsh);
-        assert_eq!(
-            carry(&shore, &read(&marsh)).unwrap_err(),
-            "A code block in Session 12 is not closed. Close it, then try again."
-        );
+        let why = "A code block in Session 12 is not closed. Close it, then try again.";
+        assert_eq!(carry(&shore, &read(&marsh)).unwrap_err().words(), why);
         let mark = "## Recap of last time\n";
         let open = shore.replace(mark, &format!("{mark}\n```\nNorth signal\n"));
         assert!(carry(&open, &read(&lake)).is_err());

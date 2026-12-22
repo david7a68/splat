@@ -3,6 +3,7 @@ use super::{SplatRoot, icons, keys, kit, live_rolls, pages, theme};
 use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status, WithTooltip as _};
 use crate::gui::kit::{clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
+use crate::sessions::Clip;
 use crate::{CampaignTab, Page, PageTab, settings::Account, unsaved::Work};
 use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
 use gpui::{Styled, Window, div, prelude::*, px};
@@ -180,7 +181,7 @@ fn statuses(
         })));
     }
     let mut live = None;
-    if let Some((status, words, state)) = app.sessions.recording_line() {
+    if let Some((clip, state)) = app.sessions.clip_line() {
         let recording = app.sessions.recording_label();
         let hint = match recording {
             Some(session) => format!(
@@ -188,8 +189,10 @@ fn statuses(
             ),
             None => format!("{state} · Open the recording in Session."),
         };
-        let shown = Status::new(status.icon, words, theme::color(status.word_color))
-            .icon_color(theme::color(status.icon_color));
+        let mut shown = pages::sessions::clip_status(clip);
+        if clip == Clip::Recording {
+            shown.word = state.clone().into();
+        }
         let line = status_link("rail-recording", shown).hint(hint);
         let line = line.on_click(cx.listener(|root, _, _, cx| {
             root.app.sessions.open_live_recording();
@@ -197,7 +200,7 @@ fn statuses(
         }));
         if recording.is_some() {
             live = Some(line);
-        } else if app.sessions.job_warned() {
+        } else if clip == Clip::Warned {
             faults = faults.child(line);
         } else {
             facts = facts.child(line);

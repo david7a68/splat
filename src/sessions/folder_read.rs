@@ -409,11 +409,6 @@ impl SessionFolder {
         self.found(id).map_or(&[], |found| &found.labels)
     }
 
-    pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
-        let record = self.event_loot(id)?.get(event);
-        Some(record.is_some_and(|record| !record.review))
-    }
-
     pub(super) fn body_of(&self, note: Uuid) -> Option<&str> {
         self.lookup_body(self.row_path(note)?)
     }

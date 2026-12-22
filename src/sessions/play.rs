@@ -104,9 +104,7 @@ impl Sessions {
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
-                let label = self
-                    .gv_note_of(id)
-                    .map_or_else(|| "Session".into(), |note| note.label());
+                let label = self.label_of(id).unwrap_or_else(|| "Session".into());
                 self.remember(Some(SessionPlace::Resume(Resume {
                     session: id,
                     label,
@@ -116,9 +114,8 @@ impl Sessions {
             self.target(EventTarget::Interrupted(owner));
         } else if matches!(self.events_to, EventTarget::Latest | EventTarget::Chosen(_)) {
             if let Some(id) = self.current()
-                && let Some(note) = self.gv_note_of(id)
+                && let Some(label) = self.label_of(id)
             {
-                let label = note.label();
                 self.play_for_activity(id, label);
             } else {
                 self.target(EventTarget::Unassigned);
@@ -130,10 +127,9 @@ impl Sessions {
         if self.play_blocked(Some(session)).is_some() {
             return false;
         }
-        let Some(note) = self.gv_note_of(session) else {
+        let Some(label) = self.label_of(session) else {
             return false;
         };
-        let label = note.label();
         self.play_for_activity(session, label);
         true
     }
@@ -146,10 +142,9 @@ impl Sessions {
         {
             return false;
         }
-        let Some(note) = self.gv_note_of(session) else {
+        let Some(label) = self.label_of(session) else {
             return false;
         };
-        let label = note.label();
         self.choose(Some(SessionPlace::Resume(Resume {
             session,
             label,
@@ -234,7 +229,7 @@ impl Sessions {
             && self
                 .draft
                 .as_mut()
-                .is_some_and(|draft| draft.check_for_act(id, super::Apply::Now).is_ok())
+                .is_some_and(|draft| draft.check_for_act(id).is_ok())
             && self.begin_play(id, offer.section.clone())
     }
 

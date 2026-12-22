@@ -304,11 +304,6 @@ impl<F: NoteFile> FileDraft<F> {
         &self.head
     }
 
-    pub fn propose_header(&mut self, header: String) {
-        self.head = header;
-        self.revision = next_revision();
-    }
-
     pub fn owner(&self) -> Option<Uuid> {
         self.owner
     }
@@ -464,14 +459,6 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    pub fn conflict_with_followed(&mut self) {
-        if self.base.displaced {
-            self.gone();
-        } else {
-            self.conflict(self.base.clone());
-        }
-    }
-
     pub fn gone(&mut self) {
         if !self.state.is_missing() {
             self.state = DraftState::MISSING;
@@ -611,9 +598,12 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn follow_disk(&mut self) {
-        if !self.unsaved()
+        let back = self.waits_for_file() && self.holds_file();
+        if self.waits_for_file() && !back {
+            self.meet_file();
+        } else if (back || !self.unsaved())
             && let Ok(disk) = self.read_file()
-            && !self.holds_base(&disk)
+            && (back || !self.holds_base(&disk))
         {
             self.load(disk);
         }

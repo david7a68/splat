@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     saved_runs::SavedRuns,
-    sessions::{ActFault, NotShown, insert_in_plan, with_shown},
+    sessions::{ActFault, NotShown, insert_in_plan},
     timeline::{self, Book, checks},
 };
 use std::sync::Arc;
@@ -168,21 +168,19 @@ impl Sessions {
         let note = note.filter(|note| self.gv_note_of(*note).is_some());
         let note = note.ok_or("Plan line not added. This journey’s session note is gone.")?;
         let line = plan_line(book, journey, chosen);
-        let (mut there, mut not_shown) = (false, None);
+        let mut there = false;
         let written = self.write_note(note, |body| {
             let rows = read(body, note, book.events(), files);
             there = rows.plans(&chosen.name) == Some(true);
             if there {
-                return None;
+                return Err(ActFault::LineChanged);
             }
-            let words = plan_first(body, &line, &rows);
-            words.map_err(|why| not_shown = Some(why)).ok()
+            Ok(plan_first(body, &line, &rows)?)
         });
         if there {
             return Ok(());
         }
-        let undo = with_shown(written, not_shown)
-            .map_err(|fault: ActFault| format!("Plan line not added. {}", fault.words()))?;
+        let undo = written.map_err(|fault| format!("Plan line not added. {}", fault.words()))?;
         let name = &chosen.name;
         self.acts.done(
             road_key(journey),

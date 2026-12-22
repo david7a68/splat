@@ -94,9 +94,24 @@ impl Form {
     }
 }
 
-fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
-    let path = draft.path.strip_prefix(folder);
-    path.unwrap_or(&draft.path).to_owned()
+fn capture<K: Clone + PartialEq + serde::Serialize>(
+    checkpoint: &mut Checkpoint<(K, PathBuf, BackupRevision)>,
+    copy: splat_content::recovery::Claim,
+    drafts: &mut splat_content::recovery::Drafts,
+    open: Option<(K, &Draft)>,
+    folder: &Path,
+) {
+    let open = open
+        .filter(|(_, draft)| draft.unsaved())
+        .map(|(key, draft)| {
+            let path = draft.path.strip_prefix(folder);
+            (key, path.unwrap_or(&draft.path).to_owned(), draft)
+        });
+    let key = open.clone();
+    let key = key.map(|(key, path, draft)| (key, path, draft.backup_revision()));
+    checkpoint.capture(copy, drafts, key, || {
+        open.map(|(key, path, draft)| (key, path, draft.backup()))
+    });
 }
 
 impl Sessions {
@@ -402,13 +417,8 @@ impl Sessions {
             }
             self.draft = Some(draft);
         }
-        let note = self.selected.zip(self.draft.as_ref());
-        let note = note.filter(|(_, draft)| draft.unsaved());
-        let key =
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
-        self.note_copy.capture(copy, drafts, key, || {
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
-        });
+        let open = self.selected.zip(self.draft.as_ref());
+        capture(&mut self.note_copy, copy, drafts, open, folder);
     }
 
     fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
@@ -423,15 +433,8 @@ impl Sessions {
             self.template = Some(name);
             self.template_draft = Some(Draft::from_core(file));
         }
-        let template = self.template.as_ref().zip(self.template_draft.as_ref());
-        let template = template.filter(|(_, draft)| draft.unsaved());
-        let key = template.map(|(name, draft)| {
-            let path = relative_path(draft, folder);
-            (name.clone(), path, draft.backup_revision())
-        });
-        self.template_copy.capture(copy, drafts, key, || {
-            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
-        });
+        let open = self.template.clone().zip(self.template_draft.as_ref());
+        capture(&mut self.template_copy, copy, drafts, open, folder);
     }
 
     fn template_unsaved(&self) -> bool {
@@ -461,13 +464,6 @@ impl Sessions {
         self.unsent_form().is_some() || self.scene_drafts.line().is_some()
     }
 
-    pub fn holds_campaign(&self) -> bool {
-        self.has_unsent_forms()
-            || self.folder_unsaved()
-            || self.has_unsaved_words()
-            || self.template_unsaved()
-    }
-
     /// Each form and file that is not saved: its name, the words of the close prompt, and advice.
     pub fn unsaved_work(&self) -> Vec<(CloseWork, String, String, String)> {
         let forms = self.named_forms().map(|(form, label)| {
@@ -476,10 +472,10 @@ impl Sessions {
         });
         let mut items: Vec<_> = forms.collect();
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
-            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+            let name = crate::sessions::file_stem(&draft.path);
             let (label, line) = if item == CloseWork::Note {
-                let label = self.note_name().unwrap_or_else(|| name.to_string());
-                let line = format!("Notes in “{label}” are not saved.");
+                let title = self.note_name().unwrap_or_else(|| name.clone());
+                let line = format!("Notes in “{title}” are not saved.");
                 (format!("Notes · {name}"), line)
             } else {
                 let line = format!("Template “{name}” is not saved.");
@@ -502,12 +498,8 @@ impl Sessions {
         }
         if self.scene_drafts.backup().is_some() {
             let line = "The new scene is not added to the plan yet.".to_owned();
-            items.push((
-                CloseWork::Scene,
-                "Scene draft".to_owned(),
-                line,
-                String::new(),
-            ));
+            let label = "Scene draft".to_owned();
+            items.push((CloseWork::Scene, label, line, String::new()));
         }
         items
     }
@@ -520,12 +512,7 @@ impl Sessions {
                     && form.owner() == owner
                     && form.check(&self.templates).is_ok()
             }),
-            CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
-            CloseWork::Template => {
-                let draft = self.template_draft.as_ref();
-                draft.is_some_and(|draft| draft.can_save())
-            }
-            CloseWork::Scene => false,
+            _ => (self.edited_files()).any(|(of, draft)| of == item && draft.can_save()),
         }
     }
 
@@ -604,17 +591,16 @@ impl Sessions {
         &self,
     ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str)> {
         let files = self.edited_files();
-        files
-            .filter(|(_, draft)| draft.needs_attention())
-            .map(|(owner, draft)| {
-                let word = match (owner, draft.state.is_conflict()) {
-                    (CloseWork::Template, true) => "Template changed",
-                    (CloseWork::Template, false) => "Template not saved",
-                    (_, true) => "Notes changed",
-                    (_, false) => "Notes not saved",
-                };
-                (owner, Self::note_state_status(&draft.state), word)
-            })
+        let files = files.filter(|(_, draft)| draft.needs_attention());
+        files.map(|(owner, draft)| {
+            let word = match (owner, draft.state.is_conflict()) {
+                (CloseWork::Template, true) => "Template changed",
+                (CloseWork::Template, false) => "Template not saved",
+                (_, true) => "Notes changed",
+                (_, false) => "Notes not saved",
+            };
+            (owner, Self::note_state_status(&draft.state), word)
+        })
     }
 
     pub fn note_state_status(state: &DraftState) -> Status<'static> {

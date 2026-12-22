@@ -8,13 +8,13 @@ pub(crate) use form::editing_field;
 mod header;
 mod list;
 pub(crate) mod note;
-mod panel;
+pub(crate) mod panel;
 mod plan;
 mod selector;
 pub(crate) use plan::in_notes;
 pub(crate) mod planner;
 mod recordings;
-pub(crate) use recordings::preview_dialog as recording_preview;
+pub(crate) use recordings::{clip_status, preview_dialog as recording_preview};
 mod session;
 pub(crate) use session::navigate;
 mod templates;
@@ -23,7 +23,7 @@ pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::encounter_run::SavedRunInfo;
+use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
@@ -42,7 +42,6 @@ pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
     record_open: bool,
-    copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
     pub(super) note: note::State,
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
@@ -59,6 +58,21 @@ pub struct State {
 }
 
 type SavedRunsKey = (crate::design::memo::Revision, Option<SavedRunInfo>);
+
+fn id(words: impl std::fmt::Display) -> gpui::ElementId {
+    gpui::ElementId::Name(words.to_string().into())
+}
+
+/// Why no other session can open now.
+fn locked(root: &SplatRoot) -> Option<&'static str> {
+    root.app.sessions.gv_locked().then_some(SWITCH_BLOCKED)
+}
+
+/// Why the open session cannot be renamed or deleted now.
+fn busy(root: &SplatRoot) -> Option<&'static str> {
+    let form = root.app.sessions.gv_form_open();
+    locked(root).or(form.then_some("Finish editing the session details first."))
+}
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
@@ -112,13 +126,11 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         KEYS,
         |key| match key {
-            SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
-                Vec::new()
-            }
             SessionKey::Panel | SessionKey::List => {
                 let list = key == SessionKey::List;
                 vec![(Box::new(crate::gui::ToggleSessionPane { list }), None)]
             }
+            _ => Vec::new(),
         },
         cx,
     )
@@ -182,10 +194,10 @@ pub(crate) fn with_plan<R>(
     let fights_revision = app.encounters.plan_fights_revision();
     let saved_runs_revision = app.encounters.saved_runs_revision();
     let encounters = &app.encounters;
-    let live = encounters
-        .run()
-        .and_then(crate::encounter_run::Run::live_info);
-    let key = (saved_runs_revision, live);
+    let key = (
+        saved_runs_revision,
+        encounters.run().and_then(Run::live_info),
+    );
     let kept_runs = &mut root.pages.sessions.saved_runs;
     let saved_runs = match kept_runs {
         Some((was, runs)) if *was == key => runs.clone(),
@@ -223,17 +235,13 @@ pub(crate) fn with_plan<R>(
             kept.names.run_fight(source).map(|at| fights[at].id)
         }),
     };
-    Some(act(
-        &mut app.sessions,
-        &app.processing,
-        &mut app.timeline,
-        &plan,
-    ))
+    let (sessions, settings) = (&mut app.sessions, &app.processing);
+    Some(act(sessions, settings, &mut app.timeline, &plan))
 }
 
 fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
-    if !root.app.sessions.gv_locked() && root.app.sessions.gv_note_of(id).is_some() {
-        root.app.sessions.gv_choose(id);
+    if locked(root).is_none() && root.app.sessions.gv_note_of(id).is_some() {
+        root.app.sessions.open(id);
     }
 }
 
@@ -298,20 +306,12 @@ pub(crate) fn render(
     };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
+    let room = div().absolute().top_0().h_full().left(column.start);
+    let start = kit::layer::scroll_room_start(kit::note_editor::frame_inset());
     kit::v_flex()
         .relative()
         .size_full()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .left(column.start)
-                .w(column.end - column.start)
-                .child(kit::layer::scroll_room_start(
-                    kit::note_editor::frame_inset(),
-                )),
-        )
+        .child(room.w(column.end - column.start).child(start))
         .child(div().flex_none().child(header))
         .child(div().flex_1().min_h_0().child(body))
         .child(kit::layer::room_end())
@@ -320,19 +320,16 @@ pub(crate) fn render(
 }
 
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let words = root.app.sessions.gv_folder_fault();
-    kit::v_flex()
-        .items_start()
-        .max_w(theme::READER_MEASURE)
-        .child(kit::Message::new(kit::Tone::Warning, words).action(
-            kit::Button::secondary("session-choose-folder", "Edit session folder").on_click(
-                kit::clicked(cx, |root| {
-                    root.pages.campaigns.focus_session_folder = true;
-                    root.app.open_campaign(crate::CampaignTab::Link);
-                }),
-            ),
-        ))
-        .into_any_element()
+    let words = root.app.sessions.folder_problem();
+    let words = words.unwrap_or_else(|| "The session folder is not available.".to_owned());
+    let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
+    let edit = edit.on_click(kit::clicked(cx, |root| {
+        root.pages.campaigns.focus_session_folder = true;
+        root.app.open_campaign(crate::CampaignTab::Link);
+    }));
+    let message = kit::Message::new(kit::Tone::Warning, words).action(edit);
+    let column = kit::v_flex().items_start().max_w(theme::READER_MEASURE);
+    column.child(message).into_any_element()
 }
 
 fn notes_view(
@@ -372,17 +369,11 @@ fn notes_view(
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
         let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
-        let previous = sessions
-            .gv_selected_note()
-            .filter(|_| !show_list)
-            .map(|note| {
-                kit::secondary_text(format!(
-                    "Previously selected · {} · {}",
-                    note.label(),
-                    note.date
-                ))
-                .pb(theme::S)
-            });
+        let previous = sessions.gv_selected_note().filter(|_| !show_list);
+        let previous = previous.map(|note| {
+            let words = format!("Previously selected · {} · {}", note.label(), note.date);
+            kit::secondary_text(words).pb(theme::S)
+        });
         let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
             "session-form",
             kit::v_flex()
@@ -395,15 +386,11 @@ fn notes_view(
         }
         let left = session::left_column(width, width);
         let list = list::render(root, left.width(width, cx) - theme::S, false, cx);
+        let list = div().size_full().pr(theme::S).child(list);
         let body = kit::flex_row()
             .size_full()
             .gap(theme::L)
-            .child(left.render(
-                width,
-                div().size_full().pr(theme::S).child(list),
-                window,
-                cx,
-            ))
+            .child(left.render(width, list, window, cx))
             .child(div().flex_1().min_w_0().h_full().child(form));
         return (body.into_any_element(), Columns::single(width));
     }
@@ -432,12 +419,4 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             sessions.gv_save_note();
         }
     }
-}
-
-pub(crate) fn render_notes_panel(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::NoteHandle>) {
-    panel::render(root, window, cx)
 }

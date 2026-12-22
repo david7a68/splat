@@ -5,7 +5,7 @@ use crate::sessions::page::NotesPanel;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 use theme::{S, Type, colors};
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -66,8 +66,7 @@ pub(super) fn render(
         )
         .into_any_element(),
         NotesPanel::Note { .. } => {
-            let (editor, drawn) =
-                super::note::drawn_editor(root, super::NoteView::Panel, window, cx);
+            let (editor, drawn) = super::note::render(root, super::NoteView::Panel, window, cx);
             text = drawn;
             editor
         }

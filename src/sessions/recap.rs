@@ -228,17 +228,13 @@ pub(super) fn compact_plan(
     if !only_planned_links {
         return None;
     }
-    let group_count = group_rows.len();
-    let counts = [
-        (fight_count, "fight", "fights"),
-        (group_count, "group", "groups"),
-        (scenes.len(), "scene", "scenes"),
-        (events, "event", "events"),
-    ]
-    .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, one, many)| design::count(count, one, many))
-    .collect::<Vec<_>>();
+    let mut counts = vec![
+        design::count(fight_count, "fight", "fights"),
+        design::count(group_rows.len(), "group", "groups"),
+        design::count(scenes.len(), "scene", "scenes"),
+        design::count(events, "event", "events"),
+    ];
+    counts.retain(|words| !words.is_empty());
     let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
     Some(if beside {
         (found.heading.start..found.words.end, None)
@@ -416,11 +412,7 @@ mod tests {
         let source =
             format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].\n\n![[map.png]]");
         let raw = words_to_read(&source);
-        assert_eq!(
-            raw.trim(),
-            source,
-            "the reader resolves links in the source note"
-        );
+        assert_eq!(raw.trim(), source, "the reader resolves the links");
         let rendered =
             crate::world::with_named_links(&raw, &Default::default(), &Default::default(), false);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
@@ -431,16 +423,10 @@ mod tests {
             text: words_to_read(body).into(),
             at: "## ".len(),
         };
-        assert_eq!(
-            excerpt_source(body, &excerpt),
-            body.rfind("Ambush"),
-            "the jump skips the empty heading with the same name"
-        );
-        assert_eq!(
-            excerpt_source("## Ambush\n\nA new plan.\n", &excerpt),
-            None,
-            "a changed passage cannot receive the old jump"
-        );
+        // The jump skips an empty heading of the same name, and a changed passage has no place.
+        assert_eq!(excerpt_source(body, &excerpt), body.rfind("Ambush"));
+        let changed = "## Ambush\n\nA new plan.\n";
+        assert_eq!(excerpt_source(changed, &excerpt), None);
     }
 
     #[test]
