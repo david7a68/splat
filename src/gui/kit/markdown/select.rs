@@ -1,12 +1,16 @@
-//! One mouse selection in a window. A reader supplies its parts in reading order. Markdown
-//! supplies all its words once at preparation, including rows outside the viewport. Only
-//! the text layouts of this frame can answer a pointer position. No saved endpoint is a pixel.
-use super::{parse::Block, source};
-use crate::gui::kit;
+//! The mouse selection of a window's readers. An entry's title, facts and Markdown are one
+//! reader. Copy also takes the rows that are not drawn.
+use super::placed::Hidden;
+use super::words::Line as Drawn;
+use super::{Block, Row, draw, source};
+use crate::gui::kit::{self, layer, spelling, undo_key};
+use crate::gui::theme::MIN_TARGET;
+use crate::lookup::NoteFile;
 use gpui::{
-    App, Bounds, ClipboardItem, Element, ElementId, EntityId, FocusHandle, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point, SharedString,
-    StyledText, TextLayout, Window, px,
+    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
+    FocusHandle, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    SharedString, Styled, StyledText, TextLayout, Window, div, point, px, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -16,28 +20,18 @@ struct Line {
     row: usize,
     text: SharedString,
     before: char,
-    // Padding and icons have a place in the layout, but no words to copy.
+    /// Drawn bytes that are not words, such as an icon.
     added: Vec<Range<usize>>,
 }
 
 impl Line {
     fn append(&self, range: Range<usize>, to: &mut String) {
-        let mut left = range.start;
-        for gap in &self.added {
-            if gap.end <= left || gap.start >= range.end {
-                continue;
-            }
-            if left < gap.start {
-                to.push_str(&self.text[left..gap.start]);
-            }
-            left = gap.end.min(range.end);
-        }
-        to.push_str(&self.text[left..range.end]);
+        let kept = |at: usize| !self.added.iter().any(|added| added.contains(&at));
+        let chars = self.text[range.clone()].char_indices();
+        to.extend(chars.filter_map(|(at, c)| kept(range.start + at).then_some(c)));
     }
 }
 
-/// The first line of each block and one past the last. A table is in row order even when
-/// its first column is painted separately.
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Document {
     starts: Vec<usize>,
@@ -46,77 +40,57 @@ pub(super) struct Document {
 }
 
 impl Document {
-    pub(super) fn new(blocks: &[Block], rows: &[super::Row], source: SharedString) -> Self {
-        let mut lines = Vec::new();
-        let mut starts = Vec::with_capacity(blocks.len() + 1);
-        let mut row = 0;
+    pub(super) fn new(blocks: &[Block], rows: &[Row], source: SharedString) -> Self {
+        let mut document = Self {
+            source,
+            ..Self::default()
+        };
         for (at, block) in blocks.iter().enumerate() {
-            while rows.get(row).is_some_and(|r| r.blocks.end <= at) {
-                row += 1;
-            }
-            starts.push(lines.len());
-            let mut cell = |column, text: String| {
+            let lines = &mut document.lines;
+            document.starts.push(lines.len());
+            let row = super::rows::row_of(rows, at);
+            let mut push = |column: usize, text: String, added| {
+                let before = if column == 0 { '\n' } else { '\t' };
                 lines.push(Line {
                     row,
                     text: text.into(),
-                    before: if column == 0 { '\n' } else { '\t' },
-                    added: Vec::new(),
-                })
+                    before,
+                    added,
+                });
             };
             match block {
-                Block::Paragraph(p) => lines.push(Line {
-                    row,
-                    text: p.words.text.clone().into(),
-                    before: '\n',
-                    added: p
-                        .words
-                        .source
-                        .iter()
-                        .flat_map(|map| map.additions())
-                        .collect(),
-                }),
-                Block::Section { title, .. } => cell(0, title.clone()),
+                Block::Paragraph(p) => {
+                    let added = p.words.source.additions().collect();
+                    push(0, p.words.text.clone(), added);
+                }
+                Block::Section { title, .. } => push(0, title.clone(), Vec::new()),
                 Block::Fields(rows) => {
-                    for row in rows {
-                        for (i, text) in super::field_row(row).into_iter().enumerate() {
-                            cell(i, text);
-                        }
+                    for (at, text) in rows.iter().flat_map(|row| draw::field_row(row)).enumerate() {
+                        push(at % 2, text, Vec::new());
                     }
                 }
                 Block::Table(table) => {
-                    for row in 0..table.rows.len() {
-                        for i in 0..table.columns.len() {
-                            cell(i, table.cell(row, i).to_owned());
-                        }
+                    for cell in 0..table.rows.len() * table.columns {
+                        let (row, column) = (cell / table.columns, cell % table.columns);
+                        push(column, table.text(row, column).to_owned(), Vec::new());
                     }
                 }
                 _ => {}
             }
         }
-        starts.push(lines.len());
-        Self {
-            starts,
-            lines,
-            source,
-        }
+        document.starts.push(document.lines.len());
+        document
     }
 }
 
 #[derive(Clone, PartialEq)]
-enum Part {
-    Label(Line),
-    Markdown(Rc<Document>, Range<usize>, super::placed::Hidden),
+struct Part {
+    doc: Rc<Document>,
+    lines: Range<usize>,
+    hidden: Hidden,
 }
 
-#[derive(Clone, PartialEq)]
-enum Owner {
-    Text(
-        EntityId,
-        Option<crate::lookup::NoteFile>,
-        Option<SharedString>,
-    ),
-    Entry(ElementId, Option<crate::lookup::NoteFile>),
-}
+type Owner = (ElementId, Option<NoteFile>, Option<SharedString>);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
@@ -134,14 +108,14 @@ struct Hit {
 
 impl Hit {
     fn at(&self, point: Point<Pixels>) -> Place {
-        let byte = source::closest(&self.layout, &self.words, point).0.0;
+        let byte = Drawn::closest(&self.layout, &self.words, point).0;
         Place { byte, ..self.start }
     }
 
     fn distance(&self, point: Point<Pixels>) -> (Pixels, Pixels) {
-        let b = self.seen;
-        let x = (point.x - point.x.clamp(b.left(), b.right())).abs();
-        let y = (point.y - point.y.clamp(b.top(), b.bottom())).abs();
+        let seen = self.seen;
+        let x = (point.x - point.x.clamp(seen.left(), seen.right())).abs();
+        let y = (point.y - point.y.clamp(seen.top(), seen.bottom())).abs();
         (y, x)
     }
 }
@@ -155,11 +129,7 @@ struct Reader {
 
 impl Reader {
     fn near(&self, point: Point<Pixels>) -> Option<&Hit> {
-        self.hits.iter().min_by(|a, b| {
-            a.distance(point)
-                .partial_cmp(&b.distance(point))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        self.hits.iter().min_by_key(|hit| hit.distance(point))
     }
 }
 
@@ -169,6 +139,7 @@ enum Scope {
     Markdown {
         reader: usize,
         part: usize,
+        /// The block and line of the next plain label.
         next: Option<(usize, usize)>,
     },
     Editor,
@@ -182,12 +153,11 @@ pub(crate) struct State {
     fields: Vec<(Bounds<Pixels>, usize)>,
 }
 
-/// A press on a reader also watches the spaces in a tile and the figure itself. Only
-/// a press on words has a selection anchor. Either kind of drag consumes its release.
 struct Press {
     owner: Owner,
     parts: Vec<Part>,
     origin: Point<Pixels>,
+    /// None when the press is not on words. Its drag still consumes the release.
     anchor: Option<Place>,
 }
 
@@ -198,7 +168,6 @@ enum Gesture {
     Pressed(Press),
     Dragging(Press, Option<Place>),
     Selected(Press, Place),
-    // The owner went away, or the pointer left. Its eventual release cannot act.
     Cancelled,
 }
 
@@ -213,37 +182,27 @@ enum Event {
 
 impl Press {
     fn reader<'a>(&self, readers: &'a [Reader]) -> Option<&'a Reader> {
-        readers.iter().find(|r| r.owner == self.owner)
+        readers.iter().find(|reader| reader.owner == self.owner)
     }
 
-    fn refresh(&mut self, readers: &[Reader], pressed: bool) -> bool {
-        let Some(reader) = self.reader(readers) else {
-            return false;
-        };
+    fn head(&self, readers: &[Reader], at: Point<Pixels>) -> Option<Place> {
+        Some(self.reader(readers)?.near(at)?.at(at))
+    }
+
+    /// Whether the press still stands on the words this frame drew. A link index or an image
+    /// can change the drawn words of the same source: a click stands, a selection does not.
+    fn refresh(mut self, readers: &[Reader], clicked: bool) -> Option<Self> {
+        let reader = self.reader(readers)?;
         if self.parts != reader.parts {
-            // New art or a link index may alter the displayed words. The control
-            // still owns a still click in unchanged source, but the old byte no
-            // longer identifies a selection.
-            if !pressed
-                || self.parts.len() != reader.parts.len()
-                || !self
-                    .parts
-                    .iter()
-                    .zip(&reader.parts)
-                    .all(|(a, b)| match (a, b) {
-                        (Part::Markdown(old, ..), Part::Markdown(new, ..)) => {
-                            old.source == new.source
-                        }
-                        _ => a == b,
-                    })
-            {
-                return false;
+            let sources = |parts: &[Part]| -> Vec<_> {
+                parts.iter().map(|part| part.doc.source.clone()).collect()
+            };
+            if !clicked || sources(&self.parts) != sources(&reader.parts) {
+                return None;
             }
-            self.anchor = None;
+            (self.anchor, self.parts) = (None, reader.parts.clone());
         }
-        // After a rewrap compare shared documents by address again.
-        self.parts.clone_from(&reader.parts);
-        true
+        Some(self)
     }
 
     fn range(&self, head: Place) -> Option<Range<Place>> {
@@ -253,26 +212,11 @@ impl Press {
 
     fn copy(&self, head: Place) -> Option<String> {
         let range = self.range(head)?;
-        let mut result = String::new();
-        let parts = &self.parts[range.start.part..=range.end.part];
-        for (part, item) in (range.start.part..).zip(parts) {
-            let (lines, mut selected, hidden) = match item {
-                Part::Label(label) => (std::slice::from_ref(label), 0..1, None),
-                Part::Markdown(doc, lines, hidden) => {
-                    (doc.lines.as_slice(), lines.clone(), Some(hidden))
-                }
-            };
-            if part == range.start.part {
-                selected.start = range.start.line;
-            }
-            if part == range.end.part {
-                selected.end = range.end.line + 1;
-            }
-            for line in selected {
-                let words = &lines[line];
-                if hidden.is_some_and(|hidden| hidden.holds(words.row)) {
-                    continue;
-                }
+        let mut copied = String::new();
+        let parts = self.parts.iter().enumerate().take(range.end.part + 1);
+        for (part, Part { doc, lines, hidden }) in parts.skip(range.start.part) {
+            for line in lines.clone() {
+                let words = &doc.lines[line];
                 let start = Place {
                     part,
                     line,
@@ -282,115 +226,107 @@ impl Press {
                     byte: words.text.len(),
                     ..start
                 };
-                if start > range.start {
-                    result.push(words.before);
+                if end < range.start || start > range.end || hidden.holds(words.row) {
+                    continue;
                 }
-                words.append(
-                    start.max(range.start).byte..end.min(range.end).byte,
-                    &mut result,
-                );
+                if start > range.start {
+                    copied.push(words.before);
+                }
+                let bytes = start.max(range.start).byte..end.min(range.end).byte;
+                words.append(bytes, &mut copied);
             }
         }
-        (!result.is_empty()).then_some(result)
+        (!copied.is_empty()).then_some(copied)
     }
 }
 
 impl State {
-    /// A field covers the surrounding reader. A read-only note embedded in
-    /// the field paints later and owns a selection that starts on its words.
+    /// The last reader drawn there. A field covers the readers drawn before it.
     fn reader_at(&self, at: Point<Pixels>) -> Option<&Reader> {
-        let first = self
-            .fields
-            .iter()
-            .rev()
-            .find(|(bounds, _)| bounds.contains(&at))
-            .map_or(0, |(_, first)| *first);
-        self.readers[first..]
-            .iter()
-            .rev()
-            .find(|r| r.bounds.contains(&at))
+        let mut fields = self.fields.iter().rev();
+        let field = fields.find(|(bounds, _)| bounds.contains(&at));
+        let readers = &self.readers[field.map_or(0, |(_, first)| *first)..];
+        let mut last = readers.iter().rev();
+        last.find(|reader| reader.bounds.contains(&at))
+    }
+
+    fn reader(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
+        match self.stack.last() {
+            Some(Scope::Entry(reader)) => *reader,
+            _ => self.begin(owner, bounds),
+        }
     }
 
     fn begin(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
-        let index = self.readers.len();
         self.readers.push(Reader {
             owner,
             parts: Vec::new(),
             hits: Vec::new(),
             bounds,
         });
-        index
+        self.readers.len() - 1
     }
 
-    /// True when this release must stop before the controls' bubbling handlers.
+    fn held(&self) -> bool {
+        matches!(self.gesture, Gesture::Pressed(_) | Gesture::Dragging(..))
+    }
+
+    /// True when a release must not reach the controls.
     fn step(&mut self, event: Event) -> bool {
         use Gesture::*;
-        let old = std::mem::take(&mut self.gesture);
         let mut stop = false;
-        self.gesture = match (old, event) {
-            (_, Event::Down(origin)) => self.reader_at(origin).map_or(Idle, |r| {
+        let gesture = std::mem::take(&mut self.gesture);
+        let readers = &self.readers;
+        self.gesture = match (gesture, event) {
+            (_, Event::Down(origin)) => self.reader_at(origin).map_or(Idle, |reader| {
+                let hit = reader.near(origin).filter(|hit| hit.seen.contains(&origin));
                 Pressed(Press {
-                    owner: r.owner.clone(),
-                    parts: r.parts.clone(),
+                    owner: reader.owner.clone(),
+                    parts: reader.parts.clone(),
                     origin,
-                    anchor: r
-                        .near(origin)
-                        .filter(|hit| hit.seen.contains(&origin))
-                        .map(|hit| hit.at(origin)),
+                    anchor: hit.map(|hit| hit.at(origin)),
                 })
             }),
             (Pressed(_) | Dragging(..) | Cancelled, Event::Cancel) => Cancelled,
             (_, Event::Cancel) => Idle,
-            (mut gesture, Event::Frame) => {
-                let clicked = matches!(gesture, Pressed(_));
-                let valid = match &mut gesture {
-                    Pressed(p) | Dragging(p, _) | Selected(p, _) => {
-                        p.refresh(&self.readers, clicked)
-                    }
-                    _ => true,
-                };
-                if valid {
-                    gesture
-                } else if matches!(gesture, Selected(..)) {
-                    Idle
-                } else {
-                    Cancelled
-                }
+            (Pressed(press), Event::Frame) => {
+                press.refresh(readers, true).map_or(Cancelled, Pressed)
             }
-            (Pressed(p), Event::Move(at) | Event::Up(at)) if super::within_click(p.origin, at) => {
-                if matches!(event, Event::Up(_)) {
-                    Idle
-                } else {
-                    Pressed(p)
-                }
+            (Dragging(press, head), Event::Frame) => press
+                .refresh(readers, false)
+                .map_or(Cancelled, |press| Dragging(press, head)),
+            (Selected(press, head), Event::Frame) => press
+                .refresh(readers, false)
+                .map_or(Idle, |press| Selected(press, head)),
+            (Pressed(press), Event::Move(at)) if draw::still(press.origin, at) => Pressed(press),
+            (Pressed(press), Event::Up(at)) if draw::still(press.origin, at) => Idle,
+            (Pressed(press) | Dragging(press, _), Event::Move(at)) => {
+                let head = press.head(readers, at);
+                Dragging(press, head)
             }
-            (Pressed(p) | Dragging(p, _), Event::Move(at) | Event::Up(at)) => {
-                let head = p
-                    .reader(&self.readers)
-                    .and_then(|r| r.near(at))
-                    .map(|hit| hit.at(at));
-                if matches!(event, Event::Up(_)) {
-                    stop = true;
-                    match (p.anchor, head) {
-                        (Some(a), Some(b)) if a != b => Selected(p, b),
-                        _ => Idle,
-                    }
-                } else {
-                    Dragging(p, head)
+            (Pressed(press) | Dragging(press, _), Event::Up(at)) => {
+                stop = true;
+                match (press.anchor, press.head(readers, at)) {
+                    (Some(anchor), Some(head)) if anchor != head => Selected(press, head),
+                    _ => Idle,
                 }
             }
             (Cancelled, Event::Up(_)) => {
                 stop = true;
                 Idle
             }
-            (old, _) => old,
+            (gesture, _) => gesture,
         };
         stop
     }
 }
 
 fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut State {
-    &mut kit::layer::of(window, cx).selection
+    &mut layer::of(window, cx).selection
+}
+
+fn seen(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    bounds.intersect(&window.content_mask().bounds)
 }
 
 pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
@@ -400,81 +336,56 @@ pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
     state.fields.clear();
 }
 
-/// A field or note editor inside an entry owns its drag, including the empty
-/// space around the text.
 pub(crate) fn field() -> impl IntoElement {
     kit::on_paint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
-            state.fields.push((
-                bounds.intersect(&window.content_mask().bounds),
-                state.readers.len(),
-            ));
+            let first = state.readers.len();
+            state.fields.push((seen(bounds, window), first));
         }
     })
 }
 
-/// The outer entry includes its title, facts and all its Markdown parts. A stand-alone
-/// entry (the Run panel) starts its own reader here too.
-pub(crate) fn entry(
-    id: impl Into<ElementId>,
-    file: Option<crate::lookup::NoteFile>,
-) -> impl IntoElement {
-    let owner = Owner::Entry(id.into(), file);
+pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl IntoElement {
+    let owner = (id.into(), file, None);
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
-        let reader = state.begin(owner, bounds.intersect(&window.content_mask().bounds));
+        let reader = state.begin(owner, seen(bounds, window));
         state.stack.push(Scope::Entry(reader));
     })
 }
 
-/// A view inside its host's title and facts continues that entry. A view shown
-/// on its own starts an entry.
-pub(crate) fn body(id: ElementId, file: Option<crate::lookup::NoteFile>) -> impl IntoElement {
+pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
-        let reader = match state.stack.last() {
-            Some(Scope::Entry(reader)) => *reader,
-            _ => state.begin(
-                Owner::Entry(id, file),
-                bounds.intersect(&window.content_mask().bounds),
-            ),
-        };
+        let reader = state.reader((id, file, None), seen(bounds, window));
         state.stack.push(Scope::Entry(reader));
     })
 }
 
-/// The editor owns its words, including the prompts that appear when it loses
-/// focus. Those prompts must not cancel a press elsewhere in the entry.
 pub(crate) fn editor() -> impl IntoElement {
     kit::on_paint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
 }
 
 pub(super) fn document(
     id: EntityId,
-    file: Option<crate::lookup::NoteFile>,
+    file: Option<NoteFile>,
     entry: Option<SharedString>,
     doc: Option<Rc<Document>>,
     blocks: Range<usize>,
-    hidden: super::placed::Hidden,
+    hidden: Hidden,
 ) -> impl IntoElement {
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
         let Some(doc) = doc else {
-            state.stack.push(Scope::Editor);
-            return;
+            return state.stack.push(Scope::Editor);
         };
-        let reader = match state.stack.last() {
-            Some(Scope::Entry(reader)) => *reader,
-            _ => state.begin(
-                Owner::Text(id, file, entry),
-                bounds.intersect(&window.content_mask().bounds),
-            ),
-        };
+        let owner = (ElementId::View(id), file, entry);
+        let reader = state.reader(owner, seen(bounds, window));
         let parts = &mut state.readers[reader].parts;
-        let part = parts.len();
         let lines = doc.starts[blocks.start]..doc.starts[blocks.end];
-        parts.push(Part::Markdown(doc, lines, hidden.clone()));
+        parts.push(Part { doc, lines, hidden });
+        let part = parts.len() - 1;
         state.stack.push(Scope::Markdown {
             reader,
             part,
@@ -489,7 +400,6 @@ pub(crate) fn end() -> impl IntoElement {
     })
 }
 
-/// A heading or field row uses the kit's plain labels, in order within the block.
 pub(super) fn labels(block: usize) -> impl IntoElement {
     kit::on_paint(move |_, window, cx| {
         if let Some(Scope::Markdown { next, .. }) = state(window, cx).stack.last_mut() {
@@ -498,109 +408,127 @@ pub(super) fn labels(block: usize) -> impl IntoElement {
     })
 }
 
-pub(super) fn record(
-    words: &SharedString,
-    layout: &TextLayout,
-    at: Option<(usize, usize)>,
-    window: &Window,
-    cx: &mut App,
-) {
-    let state = state(window, cx);
-    // A label with an ellipsis may have different UTF-8 boundaries, even
-    // when the ellipsis takes exactly the bytes of the last few letters.
-    let (reader, part, line, words) = match state.stack.last_mut() {
-        Some(Scope::Entry(reader)) => {
-            let parts = &mut state.readers[*reader].parts;
-            let words = SharedString::from(layout.text());
-            // The type ramp tracks capitals with a hair space.
-            let added = words
-                .match_indices('\u{200a}')
-                .map(|(i, space)| i..i + space.len())
-                .collect();
-            parts.push(Part::Label(Line {
-                row: 0,
-                text: words.clone(),
-                before: '\n',
-                added,
-            }));
-            (*reader, parts.len() - 1, 0, words)
-        }
-        Some(Scope::Markdown { reader, part, next }) => {
-            let Part::Markdown(doc, ..) = &state.readers[*reader].parts[*part] else {
-                return;
-            };
-            let Some((block, cell)) = at.or(*next) else {
-                return;
-            };
-            let line = doc.starts[block] + cell;
-            if line >= doc.starts[block + 1] || doc.lines[line].text.len() != words.len() {
-                return;
-            }
-            if at.is_none() {
-                *next = (line + 1 < doc.starts[block + 1]).then_some((block, cell + 1));
-            }
-            (*reader, *part, line, words.clone())
-        }
-        _ => return,
-    };
-    let seen = layout.bounds().intersect(&window.content_mask().bounds);
-    if seen.size.width > px(0.) && seen.size.height > px(0.) {
-        state.readers[reader].hits.push(Hit {
-            start: Place {
-                part,
-                line,
-                byte: 0,
-            },
-            layout: layout.clone(),
-            words,
-            seen,
-        });
-    }
+/// Words the DM can select in a reader, with a target over each line of their links.
+pub(crate) struct Label {
+    words: SharedString,
+    text: StyledText,
+    /// Its block and line in the document.
+    position: Option<(usize, usize)>,
+    /// Check its spelling, except in these bytes.
+    pub(super) spelling: Option<Vec<Range<usize>>>,
+    pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
+    pub(super) links: Vec<(Range<usize>, PlaceLink)>,
 }
 
-/// Delegate the entire layout and paint to GPUI's normal text element. Keep its real
-/// layout only inside a reader, so hit testing never has to shape a second copy.
-pub(crate) struct Label {
-    pub(super) words: SharedString,
-    pub(super) text: StyledText,
-    position: Option<(usize, usize)>,
-    spelling: Option<Vec<Range<usize>>>,
-}
+pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
 pub(crate) fn label(words: impl Into<SharedString>) -> Label {
     let words = words.into();
-    Label {
-        text: StyledText::new(words.clone()),
-        words,
-        position: None,
-        spelling: None,
+    Label::new(words.clone(), StyledText::new(words), None)
+}
+
+impl Label {
+    pub(super) fn new(
+        words: SharedString,
+        text: StyledText,
+        position: Option<(usize, usize)>,
+    ) -> Self {
+        Self {
+            words,
+            text,
+            position,
+            spelling: None,
+            source: None,
+            links: Vec::new(),
+        }
+    }
+
+    fn record(&self, window: &Window, cx: &mut App) {
+        let layout = self.text.layout();
+        let state = state(window, cx);
+        let (reader, part, line, words) = match state.stack.last_mut() {
+            Some(Scope::Entry(reader)) => {
+                // The drawn words can end with an ellipsis, and capitals have hair spaces.
+                let words = SharedString::from(layout.text());
+                let spaces = words.match_indices('\u{200a}');
+                let added = spaces.map(|(at, space)| at..at + space.len()).collect();
+                let line = Line {
+                    row: 0,
+                    text: words.clone(),
+                    before: '\n',
+                    added,
+                };
+                let source = words.clone();
+                let doc = Rc::new(Document {
+                    starts: vec![0, 1],
+                    lines: vec![line],
+                    source,
+                });
+                let parts = &mut state.readers[*reader].parts;
+                parts.push(Part {
+                    doc,
+                    lines: 0..1,
+                    hidden: Hidden::default(),
+                });
+                (*reader, parts.len() - 1, 0, words)
+            }
+            Some(Scope::Markdown { reader, part, next }) => {
+                let doc = &state.readers[*reader].parts[*part].doc;
+                let Some((block, index)) = self.position.or(*next) else {
+                    return;
+                };
+                let (line, end) = (doc.starts[block] + index, doc.starts[block + 1]);
+                if line >= end || doc.lines[line].text.len() != self.words.len() {
+                    return;
+                }
+                if self.position.is_none() {
+                    *next = Some((block, index + 1));
+                }
+                (*reader, *part, line, self.words.clone())
+            }
+            _ => return,
+        };
+        let seen = seen(layout.bounds(), window);
+        if !seen.is_empty() {
+            let byte = 0;
+            state.readers[reader].hits.push(Hit {
+                start: Place { part, line, byte },
+                layout: layout.clone(),
+                words,
+                seen,
+            });
+        }
     }
 }
 
-pub(super) fn cell(
-    words: impl Into<SharedString>,
-    text: StyledText,
-    block: usize,
-    index: usize,
-    spelling: Option<Vec<Range<usize>>>,
-) -> Label {
-    Label {
-        words: words.into(),
-        text,
-        position: Some((block, index)),
-        spelling,
-    }
+/// A box at least as wide as a target, but not over half the way to its neighbours on the line.
+fn widened(boxes: &[(usize, Bounds<Pixels>)], at: usize) -> Bounds<Pixels> {
+    let own = boxes[at].1;
+    let beside = |at: Option<usize>| {
+        let other = at.and_then(|at| boxes.get(at)).map(|(_, other)| other);
+        other.filter(|other| other.top() == own.top())
+    };
+    let left = beside(at.checked_sub(1)).map_or(own.left(), |b| (own.left() - b.right()) / 2.0);
+    let right = beside(Some(at + 1)).map_or(Pixels::MAX, |b| (b.left() - own.right()) / 2.0);
+    let more = (MIN_TARGET - own.size.width).max(px(0.0));
+    let before = (more - right.min(more / 2.0)).min(left);
+    let after = (more - before).min(right);
+    let origin = own.origin - point(before, px(0.0));
+    Bounds::new(origin, own.size + size(before + after, px(0.0)))
 }
 
 impl Element for Label {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<AnyElement>;
+
     fn id(&self) -> Option<ElementId> {
         None
     }
+
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -610,6 +538,7 @@ impl Element for Label {
     ) -> (LayoutId, ()) {
         self.text.request_layout(id, inspector, window, cx)
     }
+
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -618,41 +547,60 @@ impl Element for Label {
         layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<AnyElement> {
         self.text
             .prepaint(id, inspector, bounds, layout, window, cx);
+        let layout = self.text.layout();
+        if let Some((recorder, range, map)) = self.source.take() {
+            recorder.words(layout.clone(), self.words.clone(), map, range);
+        }
+        if self.links.is_empty() {
+            return None;
+        }
+        let lines = Drawn::of(layout);
+        let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
+            let boxes = lines.iter().filter_map(|line| line.part(range));
+            let boxes = boxes.map(|part| (at, part - bounds.origin));
+            boxes.collect::<Vec<_>>()
+        };
+        let boxes: Vec<_> = self.links.iter().enumerate().flat_map(of_link).collect();
+        let targets = self.links.iter().enumerate().flat_map(|(at, (_, place))| {
+            let own = (0..boxes.len()).filter(|n| boxes[*n].0 == at);
+            place(own.map(|n| widened(&boxes, n)).collect())
+        });
+        let targets = div().size_full().children(targets.collect::<Vec<_>>());
+        let mut targets = targets.into_any_element();
+        let room = bounds.size.map(AvailableSpace::Definite);
+        targets.prepaint_as_root(bounds.origin, room, window, cx);
+        Some(targets)
     }
+
     fn paint(
         &mut self,
         id: Option<&GlobalElementId>,
         inspector: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut (),
-        paint: &mut (),
+        layout: &mut (),
+        targets: &mut Option<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let layout = self.text.layout();
-        record(&self.words, layout, self.position, window, cx);
+        self.record(window, cx);
+        let text = self.text.layout();
         #[cfg(test)]
         if self.position.is_none() {
-            kit::probe::layout::label(layout, window);
+            kit::probe::layout::label(text, window);
         }
         if let Some(skip) = &self.spelling {
-            source::spell_layout(
-                layout,
-                &self.words,
-                bounds,
-                |word| kit::spelling::skipped(skip, word),
-                window,
-                cx,
-                |_, bounds, window| {
-                    kit::spelling::underline(bounds, window);
-                },
-            );
+            let skip = |word: &Range<usize>| spelling::skipped(skip, word);
+            let draw = |_, bounds, window: &mut Window| spelling::underline(bounds, window);
+            source::misspelled(text, &self.words, bounds, skip, window, cx, draw);
         }
         self.text
-            .paint(id, inspector, bounds, state, paint, window, cx);
+            .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        if let Some(targets) = targets {
+            targets.paint(window, cx);
+        }
     }
 }
 
@@ -661,7 +609,7 @@ pub(crate) fn cancel(window: &Window, cx: &mut App) {
 }
 
 pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
-    if !kit::undo_key::layer_open(window, cx)
+    if !undo_key::layer_open(window, cx)
         && !kit::field::typing(window)
         && let Gesture::Selected(press, head) = &state(window, cx).gesture
         && let Some(text) = press.copy(*head)
@@ -673,115 +621,57 @@ pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App
 }
 
 fn paint(state: &State, window: &mut Window) {
-    let (press, head) = match &state.gesture {
-        Gesture::Dragging(press, Some(head)) | Gesture::Selected(press, head) => (press, *head),
-        _ => return,
-    };
-    let Some(reader) = press.reader(&state.readers) else {
+    let (Gesture::Dragging(press, Some(head)) | Gesture::Selected(press, head)) = &state.gesture
+    else {
         return;
     };
-    let Some(range) = press.range(head) else {
+    let Some((reader, range)) = press.reader(&state.readers).zip(press.range(*head)) else {
         return;
     };
     for hit in &reader.hits {
-        let from = range.start.max(hit.start);
-        let to = range.end.min(Place {
+        let end = Place {
             byte: hit.words.len(),
             ..hit.start
-        });
+        };
+        let (from, to) = (range.start.max(hit.start), range.end.min(end));
         if from >= to {
             continue;
         }
-        hit.highlight(from.byte..to.byte, window);
-    }
-}
-
-impl Hit {
-    /// The full rows between the ends already have their edges in GPUI's wrap
-    /// boundaries. Only a partial row needs to look up a character. Never walk
-    /// the characters of a long selected paragraph on each frame.
-    fn highlight(&self, bytes: Range<usize>, window: &mut Window) {
-        let mut origin = self.layout.bounds().origin;
-        let height = self.layout.line_height();
-        let mut base = 0;
-        for line in self.layout.line_layouts() {
-            let layout = &line.unwrapped_layout;
-            let ends = line
-                .wrap_boundaries()
-                .iter()
-                .map(|wrap| {
-                    let glyph = &line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix];
-                    (base + glyph.index, glyph.position.x)
-                })
-                .chain([(base + line.len(), layout.width)]);
-            let (mut start, mut x) = (base, px(0.));
-            for (end, right) in ends {
-                if start >= bytes.end {
-                    return;
-                }
-                if end > bytes.start
-                    && origin.y + height > self.seen.top()
-                    && origin.y < self.seen.bottom()
-                {
-                    let left = if start < bytes.start {
-                        layout.x_for_index(bytes.start - base)
-                    } else {
-                        x
-                    };
-                    let edge = if end > bytes.end {
-                        layout.x_for_index(bytes.end - base)
-                    } else {
-                        right
-                    };
-                    let rect = Bounds::new(
-                        gpui::point(origin.x + left - x, origin.y),
-                        gpui::size(edge - left, height),
-                    )
-                    .intersect(&self.seen);
-                    if rect.size.width > px(0.) {
-                        window.paint_quad(gpui::fill(rect, crate::gui::theme::colors().selection));
-                    }
-                }
-                origin.y += height;
-                (start, x) = (end, right);
+        for line in Drawn::of(&hit.layout) {
+            let part = line.part(&(from.byte..to.byte));
+            let part = part.map(|part| part.intersect(&hit.seen));
+            if let Some(part) = part.filter(|part| !part.is_empty()) {
+                window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
             }
-            base += line.len() + 1;
         }
     }
 }
 
-/// Paint last, so GPUI has cleared its pending mouse downs in capture, but no
-/// bubbling click, link or roll has fired. All events can arrive in one frame.
+/// Paint last: these handlers then run in capture, before a click, a link or a roll.
 pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
     kit::on_paint(move |_, window, cx| {
         let current = state(window, cx);
         current.step(Event::Frame);
         paint(current, window);
-        window.on_mouse_event(|event: &gpui::MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(|event: &MouseDownEvent, phase, window, cx| {
             if !phase.capture() {
                 return;
             }
-            if event.button == MouseButton::Left && !kit::undo_key::layer_open(window, cx) {
-                state(window, cx).step(Event::Down(event.position));
-            } else {
+            let own = event.button == MouseButton::Left && !undo_key::layer_open(window, cx);
+            let event = match own {
+                true => Event::Down(event.position),
+                false => Event::Cancel,
+            };
+            state(window, cx).step(event);
+        });
+        window.on_mouse_event(|_: &MouseExitEvent, phase, window, cx| {
+            if phase.capture() && state(window, cx).held() {
                 cancel(window, cx);
             }
         });
-        window.on_mouse_event(|_: &gpui::MouseExitEvent, phase, window, cx| {
-            if phase.capture()
-                && matches!(
-                    state(window, cx).gesture,
-                    Gesture::Pressed(_) | Gesture::Dragging(..)
-                )
-            {
-                cancel(window, cx);
-            }
-        });
-        window.on_mouse_event(|event: &gpui::MouseMoveEvent, phase, window, cx| {
-            if phase.capture()
-                && event.pressed_button == Some(MouseButton::Left)
-                && !cx.has_active_drag()
-            {
+        window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+            let left = event.pressed_button == Some(MouseButton::Left);
+            if phase.capture() && left && !cx.has_active_drag() {
                 let current = state(window, cx);
                 current.step(Event::Move(event.position));
                 if matches!(current.gesture, Gesture::Dragging(..)) {
@@ -789,37 +679,32 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
                 }
             }
         });
-        // GPUI retains the captured down in this frame's click handler until
-        // bubble. After a consumed release, another up must not fire it.
+        // The controls keep the press until the next frame: stop every release after this one.
         let mut consumed = false;
-        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if !phase.capture() || cx.has_active_drag() {
                 return;
             }
-            if consumed {
-                cx.stop_propagation();
-                return;
-            }
-            if event.button != MouseButton::Left {
-                if matches!(
-                    state(window, cx).gesture,
-                    Gesture::Pressed(_) | Gesture::Dragging(..) | Gesture::Cancelled
-                ) {
-                    cancel(window, cx);
-                    consumed = true;
-                    window.refresh();
-                    cx.stop_propagation();
+            let current = state(window, cx);
+            if !consumed {
+                consumed = if event.button == MouseButton::Left {
+                    current.step(Event::Up(event.position))
+                } else {
+                    let held = current.held() || matches!(current.gesture, Gesture::Cancelled);
+                    if held {
+                        current.step(Event::Cancel);
+                    }
+                    held
+                };
+                if !consumed {
+                    return;
                 }
-                return;
-            }
-            if state(window, cx).step(Event::Up(event.position)) {
-                consumed = true;
-                if matches!(state(window, cx).gesture, Gesture::Selected(..)) {
+                if matches!(current.gesture, Gesture::Selected(..)) {
                     window.focus(&focus, cx);
                 }
-                cx.stop_propagation();
                 window.refresh();
             }
+            cx.stop_propagation();
         });
     })
 }

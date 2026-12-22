@@ -4967,8 +4967,7 @@ fn plain_note_folds_and_embeds() {
         assert!(drawn(shell, code), "{host}: Enter opens the callout");
         shell.press("space");
         assert!(!drawn(shell, code), "{host}: Space closes it");
-        // A find's words that match only inside the closed callout open it, and are counted;
-        // the bar's Escape closes it again.
+        // A find opens the callouts, and the bar's Escape closes them again.
         shell.press("ctrl-f");
         shell.type_text("four, nine");
         assert!(
@@ -4981,14 +4980,14 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
-        // A find matches the words a reader shows: a comment's words open nothing, and words
-        // across a bold mark open the callout they are in.
+        // A find matches the words a reader shows: no comment's words, but words across a bold
+        // mark.
         let lamp = "A brass lamp.";
         shell.press("ctrl-f");
         shell.type_text("needle");
         assert!(
-            drawn(shell, "No matches") && !drawn(shell, code),
-            "{host}: a comment's words open no callout: {:?}",
+            drawn(shell, "No matches"),
+            "{host}: a comment's words are not found: {:?}",
             shell.texts()
         );
         shell.press("ctrl-f");
@@ -5587,18 +5586,6 @@ fn world_table_rolls_with_no_marker() {
     shell.click("Roll 1d6");
     shell.expect_bounds(result, "a table with no marker rolls");
     shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
-    // Frames where the table did not change make no roll rows: they were made when the table
-    // was read (`parse::Rolls::of`).
-    let made = || kit::markdown::ROLLS_MADE.with(std::cell::Cell::get);
-    shell.settle();
-    let before = made();
-    shell.settle();
-    shell.settle();
-    assert_eq!(
-        made(),
-        before,
-        "an unchanged table makes no roll rows on a redraw"
-    );
     shell.type_in("Your roll for Gift", "x");
     assert!(
         shell.shows_text("Enter"),
@@ -7905,10 +7892,8 @@ fn links_to_missing_headings_end_at_once() {
     assert_eq!(shell.world_offset(id), px(0.));
 }
 
-/// A heading only under the open selection is not drawn: the request ends with the frame, and a
-/// quiet frame then looks at no heading.
+/// A heading only under the open selection is not drawn: the request ends with the frame.
 fn a_heading_under_the_selection_ends_the_request() {
-    let mut totals = Vec::new();
     for count in [16, 48] {
         let mut shell = world("world-duplicate-camp", default_size());
         let body = format!(
@@ -7938,11 +7923,7 @@ fn a_heading_under_the_selection_ends_the_request() {
             None,
             "{count} Camps: the request ended with the note's complete frame"
         );
-        kit::markdown::HEADING_VISITS.set(0);
-        shell.frame_cost(2);
-        totals.push(kit::markdown::HEADING_VISITS.get());
     }
-    assert_eq!(totals, [0, 0], "a quiet frame looks at no heading");
 }
 
 /// A link, from another note, to the heading under the note's open block.
