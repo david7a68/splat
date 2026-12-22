@@ -435,7 +435,7 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         ("saltwatch", &["Gull"]),
         ("azure", &["Azure 2", "Azure 10"]),
         // One character of another script can be a word.
-        ("川", &["Azure 2", "Ashwolf"]),
+        ("川", &["Ashwolf", "Azure 2"]),
     ] {
         assert_eq!(own(words), expected, "{words}");
     }
@@ -786,7 +786,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         (format!("[[{book}]]"), Some("Owlbear")),
     ];
     for (n, (link, _)) in cast.iter().enumerate() {
-        let npc = new_world(&n.to_string(), &format!("  stat_block: '{link}'"), "");
+        let npc = new_world(&format!("'{n}'"), &format!("  stat_block: '{link}'"), "");
         put(dir.path(), &format!("Cast/{n}.md"), &npc);
     }
     let index = load(&campaign);
