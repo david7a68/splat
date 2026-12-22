@@ -8,12 +8,12 @@ use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
     ScrollHandle, Stateful, Styled, Task, Window, div, prelude::*,
 };
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_millis(500);
 
+/// What a card describes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subject {
     Link(Destination),
@@ -24,137 +24,105 @@ pub enum Subject {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cause {
-    Pointer,
-    Keyboard,
-}
-
+/// The window's one card. It opens when the pointer or the keyboard rests on a link.
 #[derive(Default)]
-pub struct Cards {
+pub(super) struct Cards {
     active: Option<Preview>,
+    /// The link was drawn in this frame.
     link_now: bool,
-    card_now: bool,
 }
 
 struct Preview {
     link: ElementId,
     to: Subject,
-    cause: Cause,
+    by_key: bool,
+    /// The boxes of the link and the card that the pointer is in.
     under: Vec<ElementId>,
     phase: Phase,
 }
 
 enum Phase {
-    Waiting {
-        _timer: Task<()>,
-    },
-    Shown {
-        card: Rc<Card>,
-        scroll: Option<ScrollHandle>,
-        generation: Option<u64>,
-    },
+    Waiting { _timer: Task<()> },
+    Shown(Shown, Option<u64>),
     Hidden,
 }
 
-impl Preview {
-    fn scroll(&self) -> Option<&ScrollHandle> {
-        match &self.phase {
-            Phase::Shown { scroll, .. } => scroll.as_ref(),
+/// A card on screen.
+#[derive(Clone)]
+pub struct Shown {
+    card: Rc<Card>,
+    link: ElementId,
+    to: Subject,
+    scroll: ScrollHandle,
+}
+
+impl Shown {
+    fn spell(&self) -> Option<&crate::library::reader::SpellDisplay> {
+        match &*self.card {
+            Card::Object(facts) => facts.spell.as_ref(),
             _ => None,
         }
     }
+}
 
+fn generation(cx: &App) -> Option<u64> {
+    super::markdown::link_index_of(cx).map(|index| index.generation())
+}
+
+impl Preview {
     fn show(&mut self, cx: &App) {
-        let index = super::markdown::link_index_of(cx);
-        let generation = index.as_ref().map(|i| i.generation());
-        if let Phase::Shown {
-            generation: old, ..
-        } = &self.phase
-            && (*old == generation || matches!(self.to, Subject::Spell { .. }))
-        {
-            return;
-        }
+        #[cfg(test)]
+        BUILDS.set(BUILDS.get() + 1);
         let card = match &self.to {
-            Subject::Link(to) => index.and_then(|i| i.card(to)),
+            Subject::Link(to) => super::markdown::link_index_of(cx).and_then(|i| i.card(to)),
             Subject::Spell { name, display, .. } => Some(Card::Object(
                 crate::lookup::card::Facts::for_spell(name.clone(), (**display).clone()),
             )),
         };
-        #[cfg(test)]
-        BUILDS.set(BUILDS.get() + 1);
-        let Some(card) = card else {
-            self.phase = Phase::Hidden;
-            return;
-        };
-        if let Phase::Shown {
-            card: old,
-            generation: seen,
-            ..
-        } = &mut self.phase
-            && **old == card
-        {
-            *seen = generation;
-            return;
+        let scroll = self
+            .shown()
+            .map_or_else(ScrollHandle::new, |shown| shown.scroll.clone());
+        self.phase = card.map_or(Phase::Hidden, |card| {
+            let shown = Shown {
+                card: Rc::new(card),
+                link: self.link.clone(),
+                to: self.to.clone(),
+                scroll,
+            };
+            Phase::Shown(shown, generation(cx))
+        });
+    }
+
+    fn shown(&self) -> Option<&Shown> {
+        match &self.phase {
+            Phase::Shown(shown, _) => Some(shown),
+            _ => None,
         }
-        let scroll =
-            matches!(&card, Card::Object(facts) if facts.spell.is_some()).then(ScrollHandle::new);
-        self.phase = Phase::Shown {
-            card: Rc::new(card),
-            scroll,
-            generation,
-        };
     }
 }
-
-pub type Owner = Rc<RefCell<Cards>>;
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub fn begin_frame(owner: &Owner, window: &mut Window, cx: &mut App) {
-    layer::of(window, cx).cards = owner.clone();
-    let mut cards = owner.borrow_mut();
-    if !cards.link_now
-        || !window.is_window_active()
-        || super::menu::any_open(window, cx)
-        || cards
-            .active
-            .as_ref()
-            .is_some_and(|p| p.cause == Cause::Pointer && p.under.is_empty())
-    {
+pub fn begin_frame(window: &mut Window, cx: &mut App) {
+    let blocked = !window.is_window_active() || super::menu::any_open(window, cx);
+    let cards = &mut layer::of(window, cx).cards;
+    let drawn = std::mem::take(&mut cards.link_now);
+    if blocked || !drawn {
         cards.active = None;
     }
-    cards.link_now = false;
-    cards.card_now = false;
+    cards.active.take_if(|p| !p.by_key && p.under.is_empty());
 }
 
 #[cfg(test)]
-#[derive(Debug, PartialEq)]
-pub enum State {
-    Idle,
-    Waiting { cause: Cause },
-    Shown { card: Rc<Card> },
-    Hidden,
-}
-
-#[cfg(test)]
-pub(crate) fn state(owner: &Owner) -> State {
-    let cards = owner.borrow();
-    let Some(p) = &cards.active else {
-        return State::Idle;
-    };
-    match &p.phase {
-        Phase::Waiting { .. } => State::Waiting { cause: p.cause },
-        Phase::Shown { card, .. } => State::Shown { card: card.clone() },
-        Phase::Hidden => State::Hidden,
-    }
+pub(crate) fn shown_card(window: &Window, cx: &App) -> Option<Rc<Card>> {
+    let active = layer::get(window, cx)?.cards.active.as_ref()?;
+    Some(active.shown()?.card.clone())
 }
 
 fn enter(
-    owner: &Owner,
     link: &ElementId,
     to: &Subject,
     at: Option<&ElementId>,
@@ -164,203 +132,147 @@ fn enter(
     if super::menu::any_open(window, cx) {
         return;
     }
-    let mut cards = owner.borrow_mut();
+    let cards = &mut layer::of(window, cx).cards;
     cards.link_now = true;
-    let cause = if at.is_some() {
-        Cause::Pointer
-    } else {
-        Cause::Keyboard
-    };
-    if let Some(p) = &mut cards.active
-        && p.link == *link
-        && p.to == *to
-    {
-        p.cause = cause;
-        if let Some(at) = at
-            && !p.under.contains(at)
-        {
+    if let Some(p) = cards.active.as_mut().filter(|p| p.link == *link) {
+        p.by_key = at.is_none();
+        if let Some(at) = at.filter(|at| !p.under.contains(at)) {
             p.under.push(at.clone());
         }
         return;
     }
-    let weak = Rc::downgrade(owner);
+    if cards.active.take().is_some_and(|p| p.shown().is_some()) {
+        window.refresh();
+    }
     let timer = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(WAIT).await;
         cx.update(|window, cx| {
-            if let Some(owner) = weak.upgrade()
-                && !super::menu::any_open(window, cx)
-                && let Some(p) = &mut owner.borrow_mut().active
-            {
+            if super::menu::any_open(window, cx) {
+                return;
+            }
+            if let Some(mut p) = layer::of(window, cx).cards.active.take() {
                 p.show(cx);
+                layer::of(window, cx).cards.active = Some(p);
                 window.refresh();
             }
         })
         .ok();
     });
-    cards.active = Some(Preview {
+    layer::of(window, cx).cards.active = Some(Preview {
         link: link.clone(),
         to: to.clone(),
-        cause,
+        by_key: at.is_none(),
         under: at.into_iter().cloned().collect(),
         phase: Phase::Waiting { _timer: timer },
     });
-    if cards.card_now {
-        window.refresh();
-    }
 }
 
-pub fn escape(owner: &Owner, window: &mut Window, _: &mut App) -> bool {
-    let mut cards = owner.borrow_mut();
-    let drawn = cards.card_now;
-    let Some(p) = &mut cards.active else {
+/// Hides the card until the pointer or the keyboard comes back. Returns whether one was shown.
+pub fn escape(window: &mut Window, cx: &mut App) -> bool {
+    let Some(p) = &mut layer::of(window, cx).cards.active else {
         return false;
     };
-    let taken = drawn && matches!(p.phase, Phase::Shown { .. });
+    let shown = p.shown().is_some();
     p.phase = Phase::Hidden;
     p.under.retain(|at| *at != spell_body());
-    if drawn {
+    if shown {
         window.refresh();
     }
-    taken
+    shown
 }
 
-pub fn page_key(owner: &Owner, key: &gpui::Keystroke, window: &mut Window) -> bool {
-    if key.modifiers.modified() || !matches!(key.key.as_str(), "pageup" | "pagedown") {
-        return false;
+fn spell_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
+    let active = layer::get(window, cx)?.cards.active.as_ref()?;
+    let shown = active.shown().filter(|shown| shown.spell().is_some())?;
+    (active.by_key || !by_key).then(|| shown.scroll.clone())
+}
+
+pub fn page_key(key: &gpui::Keystroke, window: &mut Window, cx: &App) -> bool {
+    !key.modifiers.modified()
+        && matches!(key.key.as_str(), "pageup" | "pagedown")
+        && spell_scroll(window, cx, true)
+            .is_some_and(|scroll| super::scroll::key_step(&scroll, &key.key, window))
+}
+
+pub fn pressed(window: &mut Window, cx: &mut App) {
+    let at = window.mouse_position();
+    if !spell_scroll(window, cx, false).is_some_and(|scroll| scroll.bounds().contains(&at)) {
+        escape(window, cx);
     }
-    let cards = owner.borrow();
-    cards.card_now
-        && cards
-            .active
-            .as_ref()
-            .filter(|p| p.cause == Cause::Keyboard)
-            .and_then(Preview::scroll)
-            .is_some_and(|scroll| super::scroll::key_step(scroll, &key.key, window))
-}
-
-pub fn pressed(owner: &Owner, window: &mut Window, cx: &mut App) {
-    if !owner
-        .borrow()
-        .active
-        .as_ref()
-        .and_then(Preview::scroll)
-        .is_some_and(|scroll| scroll.bounds().contains(&window.mouse_position()))
-    {
-        escape(owner, window, cx);
-    }
-}
-
-pub fn followed(window: &mut Window, cx: &mut App) {
-    escape(&layer::of(window, cx).cards.clone(), window, cx);
-}
-
-#[derive(Clone, Default)]
-pub struct Drawn {
-    owner: Option<Owner>,
-    card: Option<Rc<Card>>,
 }
 
 pub fn keyboard_on(focus: &FocusHandle, window: &Window) -> bool {
     focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
+/// The card of a link that is being drawn, while the card is open.
 pub fn prepare(
     link: &ElementId,
     to: &Subject,
     keyboard: bool,
     window: &mut Window,
     cx: &mut App,
-) -> Drawn {
-    let owner = layer::of(window, cx).cards.clone();
+) -> Option<Shown> {
     if keyboard {
-        enter(&owner, link, to, None, window, cx);
+        enter(link, to, None, window, cx);
     }
-    let mut cards = owner.borrow_mut();
-    let mut card = None;
-    if cards.active.as_ref().is_some_and(|p| p.link == *link) {
-        cards.link_now = true;
-        let p = cards.active.as_mut().unwrap();
-        if !keyboard && p.cause == Cause::Keyboard {
-            cards.active = None;
-        } else if p.to != *to {
-            let at = p.under.first().cloned();
-            drop(cards);
-            enter(&owner, link, to, at.as_ref(), window, cx);
-            return Drawn {
-                owner: Some(owner),
-                card: None,
-            };
-        } else if matches!(p.phase, Phase::Shown { .. }) {
-            p.show(cx);
-            if let Phase::Shown { card: shown, .. } = &p.phase {
-                card = Some(shown.clone());
-            }
-        }
+    let cards = &mut layer::of(window, cx).cards;
+    let mut p = cards.active.take_if(|p| p.link == *link)?;
+    cards.link_now = true;
+    if p.by_key && !keyboard {
+        return None;
     }
-    drop(cards);
-    Drawn {
-        owner: Some(owner),
-        card,
+    let changed = p.to != *to;
+    if changed {
+        p.to = to.clone();
     }
+    if matches!(&p.phase, Phase::Shown(_, seen) if changed || *seen != generation(cx)) {
+        p.show(cx);
+    }
+    let shown = p.shown().cloned();
+    layer::of(window, cx).cards.active = Some(p);
+    shown
 }
 
-pub fn hook(
+/// Gives a control the card of what it opens.
+pub fn with_card(
     element: Stateful<gpui::Div>,
-    link: ElementId,
-    at: ElementId,
+    id: &ElementId,
     to: Subject,
-    drawn: &Drawn,
+    keyboard: bool,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<gpui::Div> {
-    let Some(owner) = drawn.owner.clone() else {
-        return element;
-    };
-    let element = if drawn.card.is_some()
-        && let Some(scroll) = owner.borrow().active.as_ref().and_then(Preview::scroll)
-    {
-        let scroll = scroll.clone();
-        element.on_scroll(move |event, window, cx| {
-            if scroll.max_offset().y > Pixels::ZERO {
-                super::scroll::pan_by(
-                    &scroll,
-                    event.delta.pixel_delta(window.line_height()),
-                    window,
-                );
-                cx.stop_propagation();
-            }
-        })
-    } else {
-        element
-    };
-    pointer_box(element, owner, link, at, to)
+    let shown = prepare(id, &to, keyboard, window, cx);
+    hook(element, id.clone(), id.clone(), to).children(shown.map(|shown| layer(shown, None, false)))
 }
 
 fn spell_body() -> ElementId {
     "spell-card-body".into()
 }
 
-fn pointer_box(
+/// Opens the link's card while the pointer rests on the box `at`.
+pub fn hook(
     element: Stateful<gpui::Div>,
-    owner: Owner,
     link: ElementId,
     at: ElementId,
     to: Subject,
 ) -> Stateful<gpui::Div> {
     element.on_hover(move |hovered, window, cx| {
         if *hovered {
-            enter(&owner, &link, &to, Some(&at), window, cx);
-        } else if let Some(p) = &mut owner.borrow_mut().active
+            enter(&link, &to, Some(&at), window, cx);
+        } else if let Some(p) = &mut layer::of(window, cx).cards.active
             && p.link == link
         {
             p.under.retain(|id| *id != at);
-            if p.under.is_empty() && p.cause == Cause::Pointer {
+            if p.under.is_empty() && !p.by_key {
                 window.refresh();
             }
         }
     })
 }
 
-pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Option<AnyElement> {
-    let (owner, card) = (drawn.owner.clone()?, drawn.card.clone()?);
+pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>, editable: bool) -> AnyElement {
     let base = div().absolute();
     let base = match over {
         Some(bounds) => base
@@ -368,28 +280,17 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Opt
             .top(bounds.top())
             .w(bounds.size.width)
             .h(bounds.size.height),
-        None => base.top_0().left_0().size_full(),
+        None => base.inset_0(),
     };
-    Some(
-        base.child(layer::passive(
-            &"link-card".into(),
-            move |widest, tallest| {
-                card_box(&card, &owner, widest, tallest, editable).into_any_element()
-            },
-        ))
-        .into_any_element(),
-    )
+    let card = move |widest, tallest| card_box(shown, widest, tallest, editable).into_any_element();
+    base.child(layer::passive(&"link-card".into(), card))
+        .into_any_element()
 }
 
-fn card_box(
-    card: &Card,
-    owner: &Owner,
-    widest: Pixels,
-    tallest: Pixels,
-    editable: bool,
-) -> gpui::Div {
+fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gpui::Div {
     let c = colors();
-    let painted = owner.clone();
+    let small = |words: String| super::text(Type::Small, c.text, words);
+    let edit = editable.then(|| super::secondary_text("Right-click for Edit label"));
     let base = super::v_flex()
         .relative()
         .whitespace_normal()
@@ -401,102 +302,69 @@ fn card_box(
         .bg(c.raised)
         .border(HAIRLINE_WIDTH)
         .border_color(c.rule)
-        .rounded(RADIUS_LAYER)
-        .child(super::on_paint(move |_, _, _| {
-            painted.borrow_mut().card_now = true
-        }));
+        .rounded(RADIUS_LAYER);
     let base = super::target(base, "Link card");
-    let edit = |card: gpui::Div| {
-        card.when(editable, |card| {
-            card.child(super::secondary_text("Right-click for Edit label"))
-        })
+    let short = base.max_w(TOOLTIP_WIDTH.min(widest));
+    let facts = match &*shown.card {
+        Card::Many => return short.child(small(LINK_MANY.into())).children(edit),
+        Card::Missing => return short.child(small(LINK_MISSING.into())).children(edit),
+        Card::Object(facts) => facts,
     };
-    if let Card::Object(facts) = card
-        && let Some(spell) = &facts.spell
-        && let Some(p @ Preview { link, to, .. }) = &owner.borrow().active
-        && let Some(scroll) = p.scroll()
-    {
-        let preview = match to {
-            Subject::Spell { preview, .. } => Some(preview),
-            Subject::Link(_) => None,
+    let name = super::text(Type::Strong, c.text, facts.name.clone());
+    let kind = super::secondary_text(facts.kind.clone());
+    if let Some(spell) = &facts.spell {
+        let preview = match &shown.to {
+            Subject::Spell { preview, .. } => preview.clone(),
+            Subject::Link(_) => super::spell::Preview::read(None),
         };
-        let action = preview.map_or(super::spell::Action::Read, |p| p.action);
+        let hint = Some(preview.hint).filter(|hint| !hint.is_empty());
+        let above = super::v_flex()
+            .children(
+                preview
+                    .roll
+                    .map(|roll| super::text(Type::Strong, c.text, roll)),
+            )
+            .children(hint.map(super::secondary_text));
+        let heading = super::wrapping_row().gap_x(S).child(name).child(kind);
         let content = super::v_flex()
             .w_full()
             .gap(S)
-            .child(
-                super::wrapping_row()
-                    .gap_x(S)
-                    .child(super::text(Type::Strong, c.text, facts.name.clone()))
-                    .child(super::secondary_text(facts.kind.clone()))
-                    .child(super::secondary_text(action.label())),
-            )
+            .child(heading.child(super::secondary_text(preview.press)))
             .child(super::spell::compact(
                 "spell-card-text",
                 spell,
-                super::spell::Mode::Preview(preview),
-            ));
-        let card = base
+                Some(above.into_any_element()),
+                false,
+            ))
+            .children(edit);
+        let content = super::scroll_column("spell-card-scroll", content).fit();
+        let card = short
+            .max_w(widest)
             .w(READER_MEASURE.min(widest))
-            .child(super::scroll::fitting_column_with(
-                "spell-card-scroll",
-                scroll,
-                edit(content),
-            ));
-        let at = spell_body();
-        let hover = div()
-            .id(at.clone())
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(-XS)
-            .bottom(-XS)
-            .occlude();
-        let hover = pointer_box(hover, owner.clone(), link.clone(), at, to.clone());
-        return div().relative().child(hover).child(card);
+            .child(content.tracked(&shown.scroll));
+        // The pointer can go from the link into the card, to scroll it.
+        let body = div().id(spell_body()).absolute().left_0().right_0();
+        let body = body.top(-XS).bottom(-XS).occlude();
+        let body = hook(body, shown.link, spell_body(), shown.to);
+        return div().relative().child(body).child(card);
     }
-    let base = base.max_w(TOOLTIP_WIDTH.min(widest));
-    edit(match card {
-        Card::Many => base.child(super::text(Type::Small, c.text, LINK_MANY)),
-        Card::Missing => base.child(super::text(Type::Small, c.text, LINK_MISSING)),
-        Card::Object(facts) => base
-            .child(super::text(Type::Strong, c.text, facts.name.clone()))
-            .child(super::text(Type::Small, c.muted, facts.kind.clone()))
-            .when_else(
-                facts.kind == "Creature",
-                |base| {
-                    let summary = facts
-                        .facts()
-                        .iter()
-                        .map(|(label, value)| {
-                            if label == "Speed" {
-                                value.clone()
-                            } else {
-                                format!("{label} {value}")
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    base.when(!summary.is_empty(), |base| {
-                        base.child(super::text(Type::Small, c.text, summary))
-                    })
-                },
-                |base| {
-                    base.children(facts.facts().iter().map(|(label, value)| {
-                        super::text(
-                            Type::Small,
-                            c.text,
-                            super::fact::words(label, [value.as_str()]),
-                        )
-                    }))
-                },
-            )
-            .when(!facts.line.is_empty(), |base| {
-                base.child(super::text::one_line(
-                    Type::Small,
-                    c.text,
-                    facts.line.clone(),
-                ))
-            }),
-    })
+    let values = facts.facts();
+    let lines = if facts.kind == "Creature" {
+        let words = |(label, value): &(String, String)| match label.as_str() {
+            "Speed" => value.clone(),
+            label => format!("{label} {value}"),
+        };
+        vec![values.iter().map(words).collect::<Vec<_>>().join(" · ")]
+    } else {
+        let words = |(label, value): &(String, String)| super::fact::words(label, [value.as_str()]);
+        values.iter().map(words).collect()
+    };
+    let lines = lines.into_iter().filter(|line| !line.is_empty());
+    let last = super::text::one_line(Type::Small, c.text, facts.line.clone());
+    short
+        .child(name)
+        .child(kind)
+        .children(lines.map(small))
+        .children((!facts.line.is_empty()).then_some(last))
+        .children(edit)
 }

@@ -211,11 +211,12 @@ impl AdHoc {
     }
 
     pub fn reset_overrides(&mut self) {
-        self.count.clear();
-        self.hp.clear();
-        self.ac.clear();
-        self.total.clear();
-        self.side = None;
+        *self = Self {
+            arrival: self.arrival,
+            query: std::mem::take(&mut self.query),
+            picked: self.picked.take(),
+            ..Self::default()
+        };
     }
 
     pub fn has_overrides(&self) -> bool {
@@ -307,13 +308,13 @@ impl Run {
         let base = Base::of(stat_block, DEFAULT_SIDE);
         if base.max_hp.is_none() {
             return Some(format!(
-                "{} has no maximum HP. Add it in Arrivals with its HP.",
+                "{} has no maximum HP. Find it in Add to fight, and type its HP.",
                 base.name
             ));
         }
         base.initiative_bonus.is_none().then(|| {
             format!(
-                "{} has no initiative bonus. Add it in Arrivals with a total.",
+                "{} has no initiative bonus. Find it in Add to fight, and type a total.",
                 base.name
             )
         })
@@ -407,7 +408,7 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.try_command(Command::Join(group, total, Joins::Creature)) {
+        if self.arrives("run", Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
     }
@@ -467,7 +468,7 @@ impl Run {
                 Command::Join(group, total, Joins::Member(carry.cloned()))
             }
         };
-        if self.try_command(command) {
+        if self.arrives("run", command) {
             self.take_typed(&key, Field::Total);
         }
     }

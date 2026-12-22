@@ -64,7 +64,8 @@ impl File {
         };
         match std::fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
-                Ok(drafts) if drafts.campaign() == campaign => {
+                Ok(mut drafts) if drafts.campaign() == campaign => {
+                    drafts.set_aside_unknown();
                     file.kept = !drafts.is_empty();
                     file.drafts = drafts;
                     file.before = Some(bytes);
@@ -348,6 +349,8 @@ mod tests {
             .0
             .update(&mut file.drafts, "first draft");
         other(&mut file.drafts).0.update(&mut file.drafts, 42);
+        let old = file.drafts.claim::<String>(&editor, "package-repairs").0;
+        old.update(&mut file.drafts, "handwritten repair");
         file.save(Some(&StateContext::new()));
         other(&mut file.drafts).0.resolved(&mut file.drafts);
         file.save(None);
@@ -360,6 +363,12 @@ mod tests {
         drafts.finish();
         assert!(!window.follow(&store, Some(&campaign)));
         assert!(window.drafts_mut().unwrap().is_open(key::SESSION_SCENES));
+        // No form asks for the package repairs of an older Splat: the DM hears where they are.
+        window.campaign.as_mut().unwrap().save(None);
+        let said: Vec<_> = window.errors().collect();
+        assert!(said.len() == 1 && said[0].contains("last draft of: package repairs."));
+        let words = fs::read_to_string(&file.path).unwrap();
+        assert!(words.contains("handwritten repair"), "{words}");
         campaign.path = dir.path().join("moved");
         assert!(window.follow(&store, Some(&campaign)));
         let mut reopened = window.campaign.unwrap();

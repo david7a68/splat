@@ -65,7 +65,7 @@ fn issues(
     root: &SplatRoot,
     index: Option<&Arc<ContentIndex>>,
     cx: &Context<SplatRoot>,
-) -> Option<kit::Popover> {
+) -> Option<kit::MenuButton> {
     let library = &root.app.library;
     let loaded = library.loaded.as_ref()?;
     let issues = loaded.issues(index);
@@ -92,7 +92,7 @@ fn issues(
         .filter(|_| library.disk.is_none())
         .or_else(|| library.page_locked().map(str::to_owned));
     let words = crate::design::count(count, "file needs fixing", "files need fixing");
-    Some(kit::Popover::on_status(
+    Some(kit::MenuButton::details(
         "library-issues",
         kit::status_link("library-issues-link", kit::Status::new(icon, words, color)),
         issues_menu(issues, stopped.map(|(words, _)| words), lock, cx),
@@ -131,17 +131,15 @@ pub(super) fn render(
         actions.reverse();
     }
     actions.extend(issues(root, index, cx).map(Into::into));
-    let reload = kit::title::Reload::new(
-        "library-reload",
-        "Read entries and packages from disk again",
-        locked.map(str::to_owned),
-        kit::clicked(cx, |root| {
-            root.app.library.reload(&root.ctx, &root.app.campaigns);
-        }),
-    );
+    let reload = kit::clicked(cx, |root| {
+        root.app.library.reload(&root.ctx, &root.app.campaigns);
+    });
+    let hint = "Read entries and packages from disk again";
+    let reload = kit::title::reload("library-reload", hint, reload);
+    actions.push(reload.blocked(locked.map(str::to_owned)).into());
     let context = (total > 0 && width >= f32::from(READER_MEASURE))
         .then(|| crate::design::count(total, "entry", "entries").into());
-    let column = kit::title::with_reload("Library", context, actions, Some(reload));
+    let column = kit::page_header("Library", context, actions);
     if !no_campaign {
         return column.into_any_element();
     }

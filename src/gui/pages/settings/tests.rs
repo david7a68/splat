@@ -210,9 +210,7 @@ fn remove_campaign_and_undo() {
     );
     assert!(renamed.contains("Renamed By Hand"));
     std::fs::write(&manifest, &renamed).unwrap();
-    shell.key_down("ctrl-z");
-    shell.key_down("ctrl-z");
-    shell.key_up("ctrl-z");
+    shell.press("ctrl-z");
     assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
@@ -553,7 +551,7 @@ fn recording_keys_and_conflicts() {
     shell.update_and_notify(|root| root.app.processing.simulate_prompt_conflict(&mine, &theirs));
     shell.click("Compare changes");
     shell.expect_unclipped("Your draft");
-    shell.expect_unclipped("In the file");
+    shell.expect_unclipped("In the file now");
     shell.expect_unclipped("id:comparison-keep");
     shell.expect_unclipped("id:comparison-use");
     assert!(shell.shows_text("Leave pauses in.") && shell.shows_text("Remove pauses."));

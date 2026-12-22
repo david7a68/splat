@@ -13,25 +13,6 @@ pub enum ListCommand {
     Open,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ListEffect {
-    Select(usize),
-    Open(usize),
-}
-
-#[derive(Clone, Copy)]
-pub enum ListCursor {
-    Inactive,
-    Active(usize),
-    EnterAt(usize),
-}
-
-impl From<Option<usize>> for ListCursor {
-    fn from(row: Option<usize>) -> Self {
-        row.map_or(Self::Inactive, Self::Active)
-    }
-}
-
 impl ListCommand {
     pub const ROWS: &[KeyRow<Self>] = &[
         KeyRow::new(Self::Up, &[Plain("up")], "The entry above"),
@@ -58,23 +39,6 @@ impl ListCommand {
         super::key_table::find(Self::ROWS, &key.key, key.modifiers, false)
     }
 
-    pub(super) fn navigate(
-        self,
-        cursor: ListCursor,
-        count: usize,
-        page: usize,
-        wrap: bool,
-    ) -> Option<ListEffect> {
-        let command = match (self, cursor) {
-            (Self::Up, ListCursor::Active(0)) if wrap => Self::Last,
-            (Self::Down, ListCursor::Active(row)) if wrap && row.checked_add(1) == Some(count) => {
-                Self::First
-            }
-            _ => self,
-        };
-        command.effect(cursor, count, page)
-    }
-
     pub fn is_step(self) -> bool {
         matches!(self, Self::Up | Self::Down | Self::PageUp | Self::PageDown)
     }
@@ -83,25 +47,26 @@ impl ListCommand {
         matches!(self, Self::Up | Self::Down)
     }
 
-    pub fn effect(self, cursor: ListCursor, count: usize, page: usize) -> Option<ListEffect> {
+    /// The row that a step makes active. `Open` moves nothing.
+    pub fn step(
+        self,
+        active: Option<usize>,
+        count: usize,
+        page: usize,
+        wrap: bool,
+    ) -> Option<usize> {
         let last = count.checked_sub(1)?;
-        let active = match cursor {
-            ListCursor::EnterAt(row) if self.is_step() => {
-                return Some(ListEffect::Select(row.min(last)));
-            }
-            ListCursor::Active(row) if row < count => Some(row),
-            _ => None,
-        };
         let page = page.max(1);
-        let row = match self {
-            Self::Up => active.map_or(last, |row| row.saturating_sub(1)),
-            Self::Down => active.map_or(0, |row| (row + 1).min(last)),
-            Self::PageUp => active.map_or(last, |row| row.saturating_sub(page)),
-            Self::PageDown => active.map_or(0, |row| row.saturating_add(page).min(last)),
-            Self::First => 0,
-            Self::Last => last,
-            Self::Open => return active.map(ListEffect::Open),
-        };
-        Some(ListEffect::Select(row))
+        Some(match (self, active.filter(|&row| row < count)) {
+            (Self::Open, _) => return None,
+            (Self::First, _) | (Self::Down | Self::PageDown, None) => 0,
+            (Self::Last, _) | (Self::Up | Self::PageUp, None) => last,
+            (Self::Up, Some(0)) if wrap => last,
+            (Self::Down, Some(row)) if wrap && row == last => 0,
+            (Self::Up, Some(row)) => row.saturating_sub(1),
+            (Self::Down, Some(row)) => (row + 1).min(last),
+            (Self::PageUp, Some(row)) => row.saturating_sub(page),
+            (Self::PageDown, Some(row)) => row.saturating_add(page).min(last),
+        })
     }
 }

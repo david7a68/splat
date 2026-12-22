@@ -491,13 +491,17 @@ fn headings(
         selected.unwrap_or(0)
     });
     let reason = headings.blocked(&headings.names[active]);
-    let focus = list.focus_handle(cx, true);
+    let focus = list.focus_handle(cx);
     let keys = headings.clone();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        match picker(root).and_then(|list| list.key(&event.keystroke, count, 10, false)) {
+        let taken = picker(root).and_then(|list| {
+            let command = list.key(&event.keystroke, count, 10, false)?;
+            Some((command, list.active(count)?))
+        });
+        match taken {
             None => return,
-            Some(kit::ListEffect::Select(_)) => {}
-            Some(kit::ListEffect::Open(at)) => picked(root, &keys.names[at], window, cx),
+            Some((kit::ListCommand::Open, at)) => picked(root, &keys.names[at], window, cx),
+            Some(_) => {}
         }
         cx.stop_propagation();
         cx.notify();

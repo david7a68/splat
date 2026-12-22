@@ -1,7 +1,5 @@
 //! The app's state and its frame logic. `gui` draws it.
 use crate::state_context::StateContext;
-#[doc(hidden)]
-pub use design::outcome;
 pub use splat_character::{character, memo};
 pub use splat_content::content;
 pub use splat_execution::execution;
@@ -39,7 +37,7 @@ use splat_content_ui::{
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
-pub use splat_design::{choice, design, lead, sentence, state_context};
+pub use splat_design::{design, state_context};
 use splat_encounters_ui::{encounter_run, encounter_settings::CombatFolder, encounters};
 use splat_library_page::library;
 use splat_party::party;
@@ -1149,7 +1147,7 @@ impl Splat {
     fn edit_run_encounter(&mut self, id: Uuid) {
         let refusal = self.edit_encounter(id, None).err();
         if let Some(run) = self.encounters.run_mut() {
-            run.prep_refusal = refusal;
+            run.error = refusal;
         }
     }
 

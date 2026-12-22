@@ -1,7 +1,6 @@
 use super::field::SearchEdit;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
-use super::{KeyList, ListEffect};
-use super::{Row, TextField, target};
+use super::{KeyList, ListCommand, Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
@@ -9,8 +8,7 @@ use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as Cho
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
-    div, px,
+    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -220,27 +218,53 @@ pub enum Answer {
 type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
 type Alternate<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
 
-#[derive(IntoElement)]
-pub struct Picker<V: 'static, S: PickerSource<V>> {
+/// What a list of choices offers, and what a choice does.
+struct Choices<V: 'static, S: PickerSource<V>> {
     id: ElementId,
     name: SharedString,
-    source: Rc<S>,
+    source: S,
     view: Entity<V>,
-    chosen: Option<(SharedString, Option<S::Key>)>,
-    placeholder: SharedString,
-    search_name: SharedString,
-    initial_search: SharedString,
     clear: Option<SharedString>,
     create: Option<SharedString>,
     alternate: Option<(SharedString, Alternate<V>)>,
-    density: Density,
-    trigger_type: Type,
-    shortcut: Option<SharedString>,
-    one_line: bool,
-    width: Option<Pixels>,
-    choices_width: Option<Pixels>,
-    blocked: Option<SharedString>,
+    start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
+    row_height: Pixels,
+    stacked: bool,
+    popup: bool,
+}
+
+impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
+    fn new(id: ElementId, name: SharedString, source: S, view: Entity<V>) -> Self {
+        Self {
+            id,
+            name,
+            source,
+            view,
+            clear: None,
+            create: None,
+            alternate: None,
+            start: None,
+            on_pick: None,
+            row_height: Density::Read.control(),
+            stacked: false,
+            popup: false,
+        }
+    }
+
+    fn stack(&mut self) {
+        self.stacked = true;
+        self.row_height = Density::Glance.row();
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Picker<V: 'static, S: PickerSource<V>> {
+    frame: ChoiceFrame,
+    choices: Choices<V, S>,
+    search_name: SharedString,
+    initial_search: SharedString,
+    choices_width: Option<Pixels>,
 }
 
 impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
@@ -250,54 +274,54 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         source: S,
         cx: &mut Context<V>,
     ) -> Self {
-        let name = name.into();
+        let (id, name) = (id.into(), name.into());
         Self {
-            id: id.into(),
             search_name: format!("Find in {name}").into(),
             initial_search: SharedString::default(),
-            name,
-            source: Rc::new(source),
-            view: cx.entity(),
-            chosen: None,
-            placeholder: SharedString::default(),
-            clear: None,
-            create: None,
-            alternate: None,
-            density: Density::Read,
-            trigger_type: Type::Body,
-            shortcut: None,
-            one_line: false,
-            width: None,
+            frame: ChoiceFrame::new(id.clone(), name.clone()),
+            choices: Choices::new(id, name, source, cx.entity()),
             choices_width: None,
-            blocked: None,
-            on_pick: None,
         }
     }
 
     pub fn chosen(mut self, words: impl Into<SharedString>, key: Option<S::Key>) -> Self {
-        self.chosen = Some((words.into(), key));
+        self.frame.words = Some(words.into());
+        self.choices.start = key.map(Active::Row);
         self
     }
 
-    properties! { placeholder(impl Into<SharedString>), search_name(impl Into<SharedString>), clear(text), create(text), }
+    properties! { in choices: clear(text), create(text), }
+
+    properties! { in frame:
+        placeholder(impl Into<SharedString>), blocked(reason), shortcut(text), one_line,
+        width(Pixels),
+    }
 
     pub fn create_alternate(
         mut self,
         label: impl Into<SharedString>,
         action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.alternate = Some((label.into(), Rc::new(action)));
+        self.choices.alternate = Some((label.into(), Rc::new(action)));
         self
     }
 
-    properties! { density(Density), shortcut(text), one_line, }
+    pub fn density(mut self, density: Density) -> Self {
+        self.frame.density = density;
+        self.choices.row_height = density.control();
+        self
+    }
 
     pub fn title(mut self) -> Self {
-        self.trigger_type = Type::Title;
+        self.frame.ty = Type::Title;
         self
     }
 
-    properties! { width(Pixels), choices_width(Pixels), blocked(reason), initial_search(impl Into<SharedString>), }
+    properties! {
+        search_name(impl Into<SharedString>),
+        initial_search(impl Into<SharedString>),
+        choices_width(Pixels),
+    }
 
     pub fn on_pick(
         self,
@@ -310,69 +334,76 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         mut self,
         handler: impl Fn(&mut V, Pick<S::Key>, &str, &mut Window, &mut Context<V>) -> Answer + 'static,
     ) -> Self {
-        self.on_pick = Some(Rc::new(handler));
+        self.choices.on_pick = Some(Rc::new(handler));
         self
     }
 }
 
-type Slot = Active<usize>;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Layout {
-    clear: bool,
-    create: bool,
-    alternate: bool,
-    matches: usize,
-}
-
-impl Layout {
-    fn lead(self) -> usize {
-        usize::from(self.clear && !self.create)
-    }
-
-    fn count(self) -> usize {
-        usize::from(self.clear)
-            + usize::from(self.create)
-            + usize::from(self.alternate)
-            + self.matches
-    }
-
-    fn slot(self, row: usize) -> Option<Slot> {
-        if self.row(Slot::Clear) == Some(row) {
-            return Some(Slot::Clear);
-        }
-        if self.row(Slot::Create) == Some(row) {
-            return Some(Slot::Create);
-        }
-        if self.row(Slot::Alternate) == Some(row) {
-            return Some(Slot::Alternate);
-        }
-        let at = row.checked_sub(self.lead())?;
-        (at < self.matches).then_some(Slot::Row(at))
-    }
-
-    fn row(self, slot: Slot) -> Option<usize> {
-        match slot {
-            Slot::Clear => self
-                .clear
-                .then_some(if self.create { self.matches } else { 0 }),
-            Slot::Create => self
-                .create
-                .then_some(self.matches + usize::from(self.clear)),
-            Slot::Alternate => self
-                .alternate
-                .then_some(self.matches + usize::from(self.clear) + 1),
-            Slot::Row(at) => (at < self.matches).then_some(self.lead() + at),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Active<K> {
     Clear,
     Create,
     Alternate,
     Row(K),
+}
+
+impl<K> Active<K> {
+    fn row<T>(&self, row: impl FnOnce(&K) -> Option<T>) -> Option<Active<T>> {
+        Some(match self {
+            Self::Clear => Active::Clear,
+            Self::Create => Active::Create,
+            Self::Alternate => Active::Alternate,
+            Self::Row(key) => Active::Row(row(key)?),
+        })
+    }
+}
+
+type Slot = Active<usize>;
+
+/// The rows: the matches, then the fixed choices. Without a new name, Clear comes first.
+#[derive(Clone, Debug, Default)]
+struct Layout {
+    lead: usize,
+    matches: usize,
+    after: Vec<Slot>,
+}
+
+impl Layout {
+    fn new(clear: bool, create: bool, alternate: bool, matches: usize) -> Self {
+        let after = [
+            (Slot::Clear, clear && create),
+            (Slot::Create, create),
+            (Slot::Alternate, create && alternate),
+        ];
+        let after = after.into_iter().filter(|row| row.1).map(|row| row.0);
+        Self {
+            lead: usize::from(clear && !create),
+            matches,
+            after: after.collect(),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.lead + self.matches + self.after.len()
+    }
+
+    fn slot(&self, row: usize) -> Option<Slot> {
+        let Some(at) = row.checked_sub(self.lead) else {
+            return Some(Slot::Clear);
+        };
+        match at.checked_sub(self.matches) {
+            None => Some(Slot::Row(at)),
+            Some(at) => self.after.get(at).copied(),
+        }
+    }
+
+    fn row(&self, slot: Slot) -> Option<usize> {
+        if let Slot::Row(at) = slot {
+            return (at < self.matches).then_some(self.lead + at);
+        }
+        let mut fixed = (0..self.lead).chain(self.lead + self.matches..self.count());
+        fixed.find(|&row| self.slot(row) == Some(slot))
+    }
 }
 
 struct Found<M, R> {
@@ -382,22 +413,20 @@ struct Found<M, R> {
     matches: M,
 }
 
-struct PickerState<K, M, R> {
+struct PickerState<V, S: PickerSource<V>> {
     words: String,
-    found: Option<Found<M, R>>,
-    version: u64,
+    found: Option<Found<S::Matches, S::Revision>>,
     layout: Layout,
     list: KeyList,
-    active: Option<Active<K>>,
+    active: Option<Active<S::Key>>,
     refused: Option<SharedString>,
 }
 
-impl<K, M, R> Default for PickerState<K, M, R> {
+impl<V, S: PickerSource<V>> Default for PickerState<V, S> {
     fn default() -> Self {
         Self {
             words: String::new(),
             found: None,
-            version: 0,
             layout: Layout::default(),
             list: KeyList::default(),
             active: None,
@@ -406,173 +435,102 @@ impl<K, M, R> Default for PickerState<K, M, R> {
     }
 }
 
-impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
-    fn refresh<V: 'static, S>(&mut self, host: &Hosted<V, S>, view: &V) -> bool
-    where
-        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
-    {
-        let source = &*host.source;
-        let start = host.start.as_ref();
+impl<V, S: PickerSource<V>> PickerState<V, S> {
+    /// Finds again after new words or new notes. The active row stays on its object, or goes to
+    /// the first good match of the words.
+    fn refresh(&mut self, choices: &Choices<V, S>, view: &V) -> bool {
+        let source = &choices.source;
         let revision = source.revision(view);
         let words = self.words.trim().to_lowercase();
-        let (same_revision, same_words) = self.found.as_ref().map_or((false, false), |found| {
-            (found.revision == revision, found.words == words)
-        });
-        if same_revision && same_words {
-            return false;
+        let opened = self.found.is_none();
+        let start = choices.start.as_ref();
+        let (mut same_words, mut prefilled) = (false, true);
+        if let Some(found) = &self.found {
+            same_words = found.words == words;
+            prefilled = same_words && found.prefilled;
+            if same_words && found.revision == revision {
+                return false;
+            }
         }
         let matches = source.find(view, &words);
-        let create = host.create.is_some()
+        let create = choices.create.is_some()
             && !words.is_empty()
             && source.allow_create(view, &matches, &words);
-        let layout = Layout {
-            clear: host.clear.is_some(),
+        let layout = Layout::new(
+            choices.clear.is_some(),
             create,
-            alternate: create && host.alternate.is_some(),
-            matches: source.count(&matches),
-        };
-        let opened = self.found.is_none();
-        self.layout = layout;
-        let keep = if opened { start } else { self.active.as_ref() };
-        let prefilled = opened || same_words && self.found.as_ref().is_some_and(|f| f.prefilled);
+            choices.alternate.is_some(),
+            source.count(&matches),
+        );
         let suggest = self.list.suggested() || (!same_words && (!opened || start.is_none()));
-        let first = || {
-            if words.is_empty() {
-                return None;
-            }
-            let at = source.preselect(view, &matches, &words, prefilled)?;
-            if at == layout.matches {
-                layout.row(Slot::Create)
-            } else {
-                layout.row(Slot::Row(at))
-            }
-        };
-        let row = if suggest {
-            first()
+        let slot = if !suggest {
+            let kept = if opened { start } else { self.active.as_ref() };
+            kept.and_then(|kept| kept.row(|key| source.position(view, &matches, key)))
+        } else if words.is_empty() {
+            None
         } else {
-            match keep {
-                None => None,
-                Some(Active::Clear) => layout.row(Slot::Clear),
-                Some(Active::Create) => layout.row(Slot::Create),
-                Some(Active::Alternate) => layout.row(Slot::Alternate),
-                Some(Active::Row(key)) => source
-                    .position(view, &matches, key)
-                    .and_then(|at| layout.row(Slot::Row(at))),
-            }
+            let best = source.preselect(view, &matches, &words, prefilled);
+            best.map(|at| match at == layout.matches {
+                true => Slot::Create,
+                false => Slot::Row(at),
+            })
         };
+        let row = slot.and_then(|slot| layout.row(slot));
         self.list.replace_results(row, None, !same_words);
         if suggest && !words.is_empty() && source.ranked(&matches) {
             self.list.mark_suggested();
         }
+        self.layout = layout;
         self.found = Some(Found {
             revision,
             words,
             prefilled,
             matches,
         });
-        self.version += 1;
         if suggest || !same_words || row.is_none() {
             self.active = row.and_then(|row| self.identity(row, source, view));
         }
         true
     }
 
-    fn identity<V, S>(&self, row: usize, source: &S, view: &V) -> Option<Active<K>>
-    where
-        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
-    {
-        match self.layout.slot(row)? {
-            Slot::Clear => Some(Active::Clear),
-            Slot::Create => Some(Active::Create),
-            Slot::Alternate => Some(Active::Alternate),
-            Slot::Row(at) => {
-                let found = self.found.as_ref()?;
-                let row = source.rows(view, &found.matches, at..at + 1).pop()?;
-                Some(Active::Row(row.key))
-            }
-        }
-    }
-
-    fn close(&mut self) {
-        self.refused = None;
-        self.words.clear();
-        self.found = None;
-        self.layout = Layout::default();
-        self.list.reset();
-        self.active = None;
+    fn identity(&self, row: usize, source: &S, view: &V) -> Option<Active<S::Key>> {
+        self.layout.slot(row)?.row(|&at| {
+            let found = self.found.as_ref()?;
+            Some(source.rows(view, &found.matches, at..at + 1).pop()?.key)
+        })
     }
 }
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
-        let held = self.blocked.clone().filter(|_| open);
-        let open = open && held.is_none();
-        let chosen_set = self.chosen.is_some();
-        let (words, key) = self
-            .chosen
-            .map_or((None, None), |(words, key)| (Some(words), key));
-        let column = ChoiceFrame {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            trigger_label: None,
-            words,
-            placeholder: self.placeholder.clone(),
-            blocked: self.blocked.clone(),
-            width: self.width,
-            density: self.density,
-            locked_look: false,
-            focus: false,
-            one_line: self.one_line,
-            shortcut: self.shortcut,
-            ty: self.trigger_type,
+        let mut choices = self.choices;
+        let id = choices.id.clone();
+        let open = is_open(&id, window, cx);
+        let held = self.frame.blocked.clone().filter(|_| open);
+        if self.frame.words.is_some() && choices.clear.is_some() {
+            choices.start.get_or_insert(Active::Clear);
         }
-        .column(window, cx);
-        let column = match held {
-            Some(reason) => {
-                let reason = super::menu::blocked_reason(reason);
-                open_from(column, &self.id, true, reason, window, cx)
-            }
-            None => column,
-        };
-        let state = window.use_keyed_state(child(&self.id, "picker"), cx, |_, _| {
-            PickerState::<S::Key, S::Matches, S::Revision>::default()
+        let column = self.frame.column(window, cx);
+        let state = window.use_keyed_state(child(&id, "picker"), cx, |_, _| {
+            PickerState::<V, S>::default()
         });
-        if !open {
+        if !open || held.is_some() {
             if state.read(cx).found.is_some() {
-                state.update(cx, |state, _| state.close());
+                state.update(cx, |state, _| *state = PickerState::default());
             }
-            return column;
+            let Some(reason) = held else {
+                return column;
+            };
+            let reason = super::menu::blocked_reason(reason);
+            return open_from(column, &id, true, reason, window, cx);
         }
-        let stacked = self.choices_width.is_some();
         let width = self.choices_width.map_or(MIN_WIDTH, |width| {
-            super::layer::trigger_of(&self.id, window, cx).map_or(width, |(_, room)| {
-                width.min((room.size.width - S * 2.).max(px(0.)))
-            })
+            choices.stack();
+            width.min(window.viewport_size().width - S * 4.)
         });
-        let hosted = Hosted {
-            id: self.id.clone(),
-            name: self.name,
-            source: self.source,
-            view: self.view,
-            state,
-            clear: self.clear.clone(),
-            create: self.create,
-            start: match key {
-                Some(key) => Some(Active::Row(key)),
-                None if self.clear.is_some() && chosen_set => Some(Active::Clear),
-                None => None,
-            },
-            on_pick: self.on_pick,
-            alternate: self.alternate,
-            stacked,
-            row_height: if stacked {
-                Density::Glance.row()
-            } else {
-                self.density.control()
-            },
-            popup: true,
-        };
+        choices.popup = true;
+        let choices = Rc::new(choices);
+        let hosted = Hosted { choices, state };
         let first = hosted.state.read(cx).found.is_none();
         if first {
             hosted.set_words(&self.initial_search, cx);
@@ -581,243 +539,204 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let list = hosted.list(cx);
         let state = hosted.state.read(cx);
         let empty = state.layout.matches == 0 && !state.words.trim().is_empty();
+        let empty = empty.then(|| {
+            let words = super::secondary_text(crate::design::no_matches("choices"));
+            div().px(S).py(XS).child(words)
+        });
         let content = v_flex()
             .min_w(width)
             .child(div().py(XS).child(field))
-            .when(empty, |column| {
-                column.child(
-                    div()
-                        .px(S)
-                        .py(XS)
-                        .child(super::secondary_text(crate::design::no_matches("choices"))),
-                )
-            })
+            .children(empty)
             .children(list);
-        open_from(column, &self.id, true, content, window, cx)
+        open_from(column, &id, true, content, window, cx)
     }
 }
 
+/// A list of choices beside a field of its owner. A picker shows one in its layer.
 pub struct Hosted<V: 'static, S: PickerSource<V>> {
-    id: ElementId,
-    source: Rc<S>,
-    view: Entity<V>,
-    state: Entity<PickerState<S::Key, S::Matches, S::Revision>>,
-    name: SharedString,
-    create: Option<SharedString>,
-    clear: Option<SharedString>,
-    start: Option<Active<S::Key>>,
-    on_pick: Option<OnPick<V, S::Key>>,
-    alternate: Option<(SharedString, Alternate<V>)>,
-    row_height: Pixels,
-    stacked: bool,
-    popup: bool,
+    choices: Rc<Choices<V, S>>,
+    state: Entity<PickerState<V, S>>,
 }
 
 impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
     fn clone(&self) -> Self {
         Self {
-            id: self.id.clone(),
-            source: Rc::clone(&self.source),
-            view: self.view.clone(),
+            choices: Rc::clone(&self.choices),
             state: self.state.clone(),
-            name: self.name.clone(),
-            create: self.create.clone(),
-            clear: self.clear.clone(),
-            start: self.start.clone(),
-            on_pick: self.on_pick.clone(),
-            alternate: self.alternate.clone(),
-            row_height: self.row_height,
-            stacked: self.stacked,
-            popup: self.popup,
         }
     }
 }
 
 impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
-    fn on_key(&self, event: &KeyDownEvent, from_field: bool, window: &mut Window, cx: &mut App) {
-        if self.keystroke(&event.keystroke, from_field, window, cx) {
-            cx.stop_propagation();
-        }
-    }
-
-    fn keystroke(
+    /// `true` when the list took the key, from its field or from a row.
+    fn on_key(
         &self,
         keystroke: &gpui::Keystroke,
         from_field: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let (changed, effect) = self.state.update(cx, |state, cx| {
-            let view = self.view.read(cx);
-            let changed = state.refresh(self, view);
-            let effect = state
-                .list
-                .key(keystroke, state.layout.count(), PAGE, from_field);
-            if let Some(ListEffect::Select(row)) = effect {
-                state.active = state.identity(row, &*self.source, view);
+        let choices = &*self.choices;
+        let (changed, command) = self.state.update(cx, |state, cx| {
+            let view = choices.view.read(cx);
+            let changed = state.refresh(choices, view);
+            let count = state.layout.count();
+            let command = state.list.key(keystroke, count, PAGE, from_field);
+            if command.is_some_and(|key| key != ListCommand::Open)
+                && let Some(row) = state.list.active(count)
+            {
+                state.active = state.identity(row, &choices.source, view);
             }
-            (changed, effect)
+            (changed, command)
         });
-        if let Some(ListEffect::Open(_)) = effect
+        if command == Some(ListCommand::Open)
             && let Some(active) = self.state.read(cx).active.clone()
         {
             self.choose(active, window, cx);
-        } else if changed || effect.is_some() {
-            self.view.update(cx, |_, cx| cx.notify());
+        } else if changed || command.is_some() {
+            choices.view.update(cx, |_, cx| cx.notify());
         }
-        effect.is_some()
+        if command.is_some() {
+            cx.stop_propagation();
+        }
+        command.is_some()
     }
 
     fn choose(&self, choice: Active<S::Key>, window: &mut Window, cx: &mut App) {
-        if self.popup {
+        let choices = &*self.choices;
+        if choices.popup {
             close_open_popup(window, cx);
         }
         self.state.update(cx, |state, _| state.refused = None);
-        let words = self.state.read(cx).words.clone();
-        let answer = self.view.update(cx, |view, cx| {
+        let words = self.words(cx);
+        let answer = choices.view.update(cx, |view, cx| {
             cx.notify();
             let pick = match choice {
                 Active::Clear => Pick::Clear,
                 Active::Create => Pick::Create(words.trim().to_owned()),
                 Active::Row(key) => Pick::Row(key),
                 Active::Alternate => {
-                    if let Some((_, action)) = &self.alternate {
+                    if let Some((_, action)) = &choices.alternate {
                         action(view, words.trim(), window, cx);
                     }
                     return Answer::Took;
                 }
             };
-            self.on_pick.as_ref().map_or(Answer::Took, |pick_action| {
-                pick_action(view, pick, &words, window, cx)
-            })
+            let act = choices.on_pick.as_ref();
+            act.map_or(Answer::Took, |act| act(view, pick, &words, window, cx))
         });
         match answer {
             Answer::Deferred => {}
-            Answer::Took => self.state.update(cx, |state, _| state.close()),
+            Answer::Took => self
+                .state
+                .update(cx, |state, _| *state = PickerState::default()),
             Answer::Refused(why) => {
                 self.state.update(cx, |state, _| state.refused = Some(why));
-                if self.popup {
-                    super::menu::open_popup(self.id.clone(), window, cx);
+                if choices.popup {
+                    super::menu::open_popup(choices.id.clone(), window, cx);
                 }
             }
         }
     }
 
     fn rows(&self, range: Range<usize>, cx: &mut App) -> Vec<AnyElement> {
-        let state = self.state.read(cx);
-        let layout = state.layout;
+        let choices = &*self.choices;
+        let (state, view) = (self.state.read(cx), choices.view.read(cx));
+        let layout = &state.layout;
         let active = state.list.active(layout.count());
-        let words = state.words.trim().to_owned();
-        let version = state.version;
-        let bound = |i: usize| i.saturating_sub(layout.lead()).min(layout.matches);
+        let words = state.words.trim();
+        let bound = |row: usize| row.saturating_sub(layout.lead).min(layout.matches);
         let matched = bound(range.start)..bound(range.end);
-        let mut found = match &state.found {
-            Some(found) if !matched.is_empty() => {
-                self.source
-                    .rows(self.view.read(cx), &found.matches, matched)
-            }
-            _ => Vec::new(),
-        }
-        .into_iter();
+        let found = state.found.as_ref().filter(|_| !matched.is_empty());
+        let mut found = found
+            .map(|found| choices.source.rows(view, &found.matches, matched))
+            .unwrap_or_default()
+            .into_iter();
+        let mut made = |row| {
+            let fixed = |key, words, detail| PickerRow { key, words, detail };
+            Some(match layout.slot(row)? {
+                Slot::Clear => (fixed(Active::Clear, choices.clear.clone()?, None), None),
+                Slot::Create => {
+                    let label = format!("{} “{words}”", choices.create.as_ref()?).into();
+                    let detail = choices.source.create_detail(view, words);
+                    (fixed(Active::Create, label, detail), Some(icons::ADD))
+                }
+                Slot::Alternate => {
+                    let label = choices.alternate.as_ref()?.0.clone();
+                    (fixed(Active::Alternate, label, None), Some(icons::ADD))
+                }
+                Slot::Row(_) => {
+                    let PickerRow { key, words, detail } = found.next()?;
+                    let row = fixed(Active::Row(key), words, detail);
+                    (row, choices.source.row_icon())
+                }
+            })
+        };
         range
             .filter_map(|row| {
-                let (id, choice, words, detail, icon) = match layout.slot(row)? {
-                    Slot::Clear => (
-                        "clear".to_owned(),
-                        Active::Clear,
-                        self.clear.clone()?,
-                        None,
-                        None,
-                    ),
-                    Slot::Create => (
-                        "create".to_owned(),
-                        Active::Create,
-                        SharedString::from(format!("{} “{words}”", self.create.clone()?)),
-                        self.source.create_detail(self.view.read(cx), &words),
-                        Some(icons::ADD),
-                    ),
-                    Slot::Alternate => (
-                        "alternate".to_owned(),
-                        Active::Alternate,
-                        self.alternate.as_ref()?.0.clone(),
-                        None,
-                        Some(icons::ADD),
-                    ),
-                    Slot::Row(_) => {
-                        let PickerRow { key, words, detail } = found.next()?;
-                        let id = format!("row:{key:?}");
-                        (id, Active::Row(key), words, detail, self.source.row_icon())
-                    }
-                };
-                let checked = self.start.as_ref() == Some(&choice);
-                let drawn = (choice, version);
-                Some(self.row(
-                    drawn,
-                    (id, words, detail),
-                    (checked, icon),
-                    active == Some(row),
-                ))
+                let (drawn, icon) = made(row)?;
+                Some(self.row(drawn, icon, active == Some(row)))
             })
             .collect()
     }
 
     fn row(
         &self,
-        (choice, version): (Active<S::Key>, u64),
-        (id, words, detail): (String, SharedString, Option<Detail>),
-        (checked, icon): (bool, Option<&'static str>),
+        row: PickerRow<Active<S::Key>>,
+        icon: Option<&'static str>,
         active: bool,
     ) -> AnyElement {
         let c = colors();
-        let shown = detail.as_ref().map(|detail| detail.shown(&words));
-        let name = match &shown {
-            Some(shown) => format!("{words} · {shown}"),
+        let (choice, words) = (row.key, row.words);
+        let id = match &choice {
+            Active::Row(key) => format!("row:{key:?}"),
+            fixed => format!("{fixed:?}").to_lowercase(),
+        };
+        let checked = self.choices.start.as_ref() == Some(&choice);
+        let detail = row.detail.map(|detail| {
+            let shown = detail.shown(&words);
+            let line = match detail {
+                Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown.clone()),
+                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+            };
+            (shown, line.min_w_0())
+        });
+        let name = match &detail {
+            Some((shown, _)) => format!("{words} · {shown}"),
             None => words.to_string(),
         };
         let mark = icon.or(checked.then_some(icons::OK));
-        let mut title = super::text::one_line(Type::Body, c.text, words);
-        let layout = if self.stacked {
-            v_flex()
+        let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
+        let title = super::text::one_line(Type::Body, c.text, words);
+        let layout = if self.choices.stacked {
+            v_flex().child(title)
         } else {
-            if detail.is_some() {
-                title = title.flex_shrink_0().max_w(gpui::relative(0.7));
-            }
-            flex_row().items_baseline().gap(XS)
+            let title = title.when(detail.is_some(), |title| {
+                title.flex_shrink_0().max_w(gpui::relative(0.7))
+            });
+            flex_row().items_baseline().gap(XS).child(title)
         };
-        let detail = detail.zip(shown).map(|(detail, shown)| {
-            match detail {
-                Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown),
-                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
-            }
-            .min_w_0()
-        });
         let press = self.clone();
-        let item = Row::new(child(&self.id, &id), name.clone())
+        let item = Row::new(child(&self.choices.id, &id), name.clone())
             .raised()
-            .listed(super::list::Listed::made())
-            .height(self.row_height)
+            .listed(super::list::Listed::by_hand())
+            .height(self.choices.row_height)
             .selected(active)
             .on_click(move |_, window, cx| {
-                press.count(cx);
-                if version == press.state.read(cx).version {
-                    press.choose(choice.clone(), window, cx);
-                } else {
-                    window.refresh();
-                }
+                press.choose(choice.clone(), window, cx);
             })
+            .child(div().w(ICON_SLOT - S).flex_none().children(mark))
             .child(
-                div()
-                    .w(ICON_SLOT - S)
-                    .flex_none()
-                    .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
-            )
-            .child(layout.flex_1().min_w_0().child(title).children(detail));
-        let item = if checked {
-            target(item, format!("{name} (checked)"))
+                layout
+                    .flex_1()
+                    .min_w_0()
+                    .children(detail.map(|(_, line)| line)),
+            );
+        if checked {
+            target(item, format!("{name} (checked)")).into_any_element()
         } else {
-            item
-        };
-        item.into_any_element()
+            item.into_any_element()
+        }
     }
 }
 
@@ -841,51 +760,29 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         name: impl Into<SharedString>,
         (source, view): (S, Entity<V>),
         create: Option<SharedString>,
-        on_pick: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) -> Answer + 'static,
-        cx: &mut App,
-    ) -> Self {
-        Self::with_search_words(
-            id,
-            name,
-            (source, view),
-            create,
-            move |view, pick, _, window, cx| on_pick(view, pick, window, cx),
-            cx,
-        )
-    }
-
-    pub fn with_search_words(
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        (source, view): (S, Entity<V>),
-        create: Option<SharedString>,
         on_pick: impl Fn(&mut V, Pick<S::Key>, &str, &mut Window, &mut Context<V>) -> Answer + 'static,
         cx: &mut App,
     ) -> Self {
+        let mut choices = Choices::new(id.into(), name.into(), source, view);
+        choices.create = create;
+        choices.on_pick = Some(Rc::new(on_pick));
         Self {
-            id: id.into(),
-            source: Rc::new(source),
-            view,
+            choices: Rc::new(choices),
             state: cx.new(|_| PickerState::default()),
-            start: None,
-            on_pick: Some(Rc::new(on_pick)),
-            alternate: None,
-            row_height: Density::Read.control(),
-            stacked: false,
-            popup: false,
-            name: name.into(),
-            create,
-            clear: None,
         }
     }
 
+    fn with(mut self, change: impl FnOnce(&mut Choices<V, S>)) -> Self {
+        change(Rc::get_mut(&mut self.choices).expect("a new list"));
+        self
+    }
+
     pub fn create_alternate(
-        mut self,
+        self,
         label: impl Into<SharedString>,
         action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.alternate = Some((label.into(), Rc::new(action)));
-        self
+        self.with(|choices| choices.alternate = Some((label.into(), Rc::new(action))))
     }
 
     pub(crate) fn suggestions(
@@ -949,20 +846,17 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     .child(super::menu::dismiss_outside(move |window, cx| {
                         dismiss(&kept, window, cx)
                     }));
-                super::surface::raised(layer).into_any_element()
+                layer.into_any_element()
             },
         )
     }
 
-    pub fn stacked(mut self) -> Self {
-        self.stacked = true;
-        self.row_height = Density::Glance.row();
-        self
+    pub fn stacked(self) -> Self {
+        self.with(Choices::stack)
     }
 
-    pub fn compact(mut self) -> Self {
-        self.row_height = MIN_TARGET;
-        self
+    pub fn compact(self) -> Self {
+        self.with(|choices| choices.row_height = MIN_TARGET)
     }
 
     pub fn wrap_arrows(self, cx: &mut App) -> Self {
@@ -1001,13 +895,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         cx: &mut App,
     ) -> AnyElement {
         let words = self.state.read(cx).words.clone();
-        let field_picker = self.clone();
-        let keys = self.clone();
-        let field = TextField::new(child(&self.id, "search"), words);
+        let (field_picker, keys) = (self.clone(), self.clone());
+        let field = TextField::new(child(&self.choices.id, "search"), words);
         let field = if search {
             field.search()
         } else {
-            field.clearable(child(&self.id, "clear"), "Discard name")
+            field.clearable(child(&self.choices.id, "clear"), "Discard name")
         };
         field
             .placeholder(format!("{search_name}…"))
@@ -1015,60 +908,50 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .focus(focus)
             .on_change(move |words: &str, _, cx| {
                 field_picker.set_words(words, cx);
-                field_picker.view.update(cx, |_, cx| cx.notify());
+                field_picker.choices.view.update(cx, |_, cx| cx.notify());
                 changed(words, cx);
             })
-            .list_keys(move |event, window, cx| keys.on_key(event, true, window, cx))
+            .list_keys(move |event, window, cx| {
+                keys.on_key(&event.keystroke, true, window, cx);
+            })
             .into_any_element()
     }
 
     pub fn key(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut App) -> bool {
-        self.keystroke(keystroke, true, window, cx)
+        self.on_key(keystroke, true, window, cx)
     }
 
     pub fn count(&self, cx: &mut App) -> usize {
         self.state.update(cx, |state, cx| {
-            let view = self.view.read(cx);
-            state.refresh(self, view);
+            let view = self.choices.view.read(cx);
+            state.refresh(&self.choices, view);
             state.layout.count()
         })
     }
 
     pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
         let count = self.count(cx);
-        let refused = self
-            .state
-            .read(cx)
-            .refused
-            .clone()
-            .map(super::menu::blocked_reason);
+        let refused = self.state.read(cx).refused.clone();
+        let refused = refused.map(super::menu::blocked_reason);
         if count == 0 {
             return refused;
         }
-        let rows = self.clone();
-        let keys = self.clone();
+        let (rows, keys) = (self.clone(), self.clone());
+        let page = match self.choices.popup {
+            true => PAGE,
+            false => (Density::Read.control() * PAGE as f32 / self.choices.row_height) as usize,
+        };
         let list = self.state.read(cx).list.draw(
-            child(&self.id, "list"),
-            format!("{} choices", self.name),
-            self.row_height,
-            (
-                count,
-                if self.popup {
-                    PAGE
-                } else {
-                    (Density::Read.control() * PAGE as f32 / self.row_height) as usize
-                },
-            ),
+            child(&self.choices.id, "list"),
+            format!("{} choices", self.choices.name),
+            self.choices.row_height,
+            (count, page),
             move |range, _, cx| rows.rows(range, cx),
-            move |event, window, cx| keys.on_key(event, false, window, cx),
+            move |event, window, cx| {
+                keys.on_key(&event.keystroke, false, window, cx);
+            },
         );
-        Some(match refused {
-            Some(refused) => super::v_flex()
-                .child(refused)
-                .child(list)
-                .into_any_element(),
-            None => list,
-        })
+        Some(v_flex().children(refused).child(list).into_any_element())
     }
 }
 
@@ -1082,42 +965,35 @@ mod tests {
 
     #[test]
     fn matches_precede_clear_and_create_when_typing_a_name() {
-        let layout = Layout {
-            clear: true,
-            create: true,
-            alternate: false,
-            matches: 3,
-        };
-        assert_eq!(layout.count(), 5);
-        let slots: Vec<_> = (0..6).map(|row| layout.slot(row)).collect();
-        assert_eq!(
-            slots,
-            [
-                Some(Slot::Row(0)),
-                Some(Slot::Row(1)),
-                Some(Slot::Row(2)),
-                Some(Slot::Clear),
-                Some(Slot::Create),
-                None
-            ]
-        );
-        for row in 0..5 {
-            assert_eq!(layout.row(layout.slot(row).unwrap()), Some(row));
+        let layout = |clear, create, alternate| Layout::new(clear, create, alternate, 2);
+        for (layout, expected) in [
+            (
+                layout(true, true, true),
+                vec![
+                    Slot::Row(0),
+                    Slot::Row(1),
+                    Slot::Clear,
+                    Slot::Create,
+                    Slot::Alternate,
+                ],
+            ),
+            (
+                layout(false, true, false),
+                vec![Slot::Row(0), Slot::Row(1), Slot::Create],
+            ),
+            (
+                layout(true, false, true),
+                vec![Slot::Clear, Slot::Row(0), Slot::Row(1)],
+            ),
+        ] {
+            assert_eq!(layout.count(), expected.len());
+            for (row, slot) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    (layout.slot(row), layout.row(slot)),
+                    (Some(slot), Some(row))
+                );
+            }
+            assert_eq!(layout.slot(layout.count()), None);
         }
-        let plain = Layout {
-            clear: false,
-            create: true,
-            alternate: false,
-            matches: 1,
-        };
-        assert_eq!(plain.slot(0), Some(Slot::Row(0)));
-        assert_eq!(plain.slot(1), Some(Slot::Create));
-        assert_eq!(plain.row(Slot::Clear), None);
-
-        let both = Layout {
-            alternate: true,
-            ..layout
-        };
-        assert_eq!(both.slot(5), Some(Slot::Alternate));
     }
 }

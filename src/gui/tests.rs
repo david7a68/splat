@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::{MouseInput, Shell};
+use super::harness::Shell;
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
@@ -265,7 +265,7 @@ fn the_rail_and_the_tabs_change_the_page() {
     let column = handle.clone();
     shell.show_preview(Rc::new(move |_, _, _| {
         let rows = gpui::div().h(px(4000.));
-        let column = kit::scroll::scroll_column_with("touchpad-column", &column, rows);
+        let column = kit::scroll_column("touchpad-column", rows).tracked(&column);
         kit::target(gpui::div().size_full().child(column), "touchpad-column").into_any_element()
     }));
     let at = shell
@@ -596,9 +596,6 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let close = shell.expect_unclipped("Close campaign");
     assert!(row.bottom() <= close.top());
     assert!(close.bottom() <= shell.expect_unclipped("Add campaign").top());
-    shell.mouse(MouseInput::Move, row.center(), Modifiers::default());
-    shell.wait(std::time::Duration::from_secs(1));
-    assert!(shell.has_text(|s| s.ends_with("more-0")), "its folder");
     shell.capture("gpui-switcher__01-menu__960x640");
     shell.click(LONG);
     let value = shell.expect_unclipped(&format!("Active campaign: {LONG} value"));
@@ -919,10 +916,7 @@ fn the_picker_works(shell: &mut Shell) {
     shell.click("Start fight");
     shell.expect_no_target(search, "the press outside closed it");
     assert_eq!(pressed(shell), "");
-    gallery(shell, |g| {
-        (g.fights, g.fight) = (Some(5_000), Some(4_990));
-        g.revision += 1;
-    });
+    gallery(shell, |g| (g.fights, g.fight) = (Some(5_000), Some(4_990)));
     shell.click("id:g-picker");
     let list = shell.expect_bounds("Fight choices", "the list");
     let chosen = shell.expect_bounds("Fight 4990 (checked)", "the chosen row");
@@ -933,10 +927,7 @@ fn the_picker_works(shell: &mut Shell) {
     gallery(shell, |g| g.fight = None);
     shell.click("id:g-picker");
     shell.press("down down");
-    gallery(shell, |g| {
-        g.gone = Some(1);
-        g.revision += 1;
-    });
+    gallery(shell, |g| g.gone = Some(1));
     shell.press("enter");
     assert_eq!(picked(shell), None);
     shell.press("escape");
@@ -972,11 +963,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert_eq!(rail(&mut shell), natural);
     let at = edge(&mut shell);
     shell.drag(at, wide);
-    // A press beside the splitter, then one on it, is no double-click on it.
     let at = edge(&mut shell);
-    shell.click_at_count(point(at.x + px(6.), at.y), 1);
-    shell.click_at_count(at, 2);
-    assert_eq!(saved(&mut shell, "navigation"), Some(200.));
     shell.click_at_count(at, 1);
     shell.click_at_count(at, 2);
     assert_eq!(saved(&mut shell, "navigation"), None);
@@ -1096,7 +1083,7 @@ fn an_open_menu_follows_its_items() {
     let shown = Rc::new(Cell::new(true));
     let chosen: Rc<RefCell<Vec<&str>>> = Rc::default();
     let sessions = Rc::new(RefCell::new(vec![
-        ("s1", "Session"),
+        ("s1", "Session 1"),
         ("s2", "Session"),
         ("s3", "Session 3"),
     ]));
@@ -1121,7 +1108,7 @@ fn an_open_menu_follows_its_items() {
     shell.press("ctrl-k escape");
     shell.click("id:sync-session");
     shell.press("down");
-    *sessions.borrow_mut() = vec![("s2", "Renamed session"), ("s3", "Session 3")];
+    *sessions.borrow_mut() = vec![("s2", "Session"), ("s3", "Session 3")];
     redraw(&mut shell);
     shell.press("enter");
     assert_eq!(chosen.take(), ["s2"]);
@@ -1155,9 +1142,8 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     let show = |shell: &mut Shell, now: &'static str, own: bool| {
         shell.update(|_, window, cx| {
             *words.borrow_mut() = now.to_owned();
-            match own {
-                true => editor.show_words(now, window, cx),
-                false => editor.show_other_words(now, window, cx),
+            if own {
+                editor.show_words(now, window, cx);
             }
         });
         shell.press("ctrl-z");
@@ -1200,9 +1186,12 @@ fn dialogs() {
     };
     let first = destination(&mut shell).unwrap();
     assert!(first.0.is_empty());
-    shell.click_through(&["Destination", "id:copy-destination-choice-2"]);
+    shell.click("Destination");
+    shell.press("down enter");
     assert_ne!(destination(&mut shell).unwrap(), first);
-    shell.click_through(&["Destination", "id:copy-destination-choice-1", "Destination"]);
+    shell.click("Destination");
+    shell.press("up enter");
+    shell.click("Destination");
     shell.press("escape");
     assert!(!shell.read_window(kit::menu::any_open));
     assert_eq!(destination(&mut shell).unwrap(), first);
@@ -1267,7 +1256,7 @@ fn dialogs() {
 
 fn kit_escape(window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
     kit::menu::any_open(window, cx)
-        || kit::menu::escape_open_popup(window, cx)
+        || kit::menu::close_open_popup(window, cx)
         || kit::dialog::any_open(window, cx)
         || kit::dialog::escape_open_dialog(window, cx)
 }

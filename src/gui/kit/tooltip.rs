@@ -36,48 +36,9 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
-pub fn beside(target: Bounds<Pixels>, words: SharedString, cx: &mut App) -> AnyView {
-    cx.new(|_| Beside { target, words }).into()
-}
-
-struct Beside {
-    target: Bounds<Pixels>,
-    words: SharedString,
-}
-
-impl Render for Beside {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        side_box(self.words.clone()).attach(self.target, gpui::Anchor::BottomRight)
-    }
-}
-
-fn side_box(words: SharedString) -> gpui::Anchored {
-    gpui::anchored()
-        .offset(gpui::point(S * 2., XS))
-        .snap_to_window_with_margin(S)
-        .child(tip_box(words).whitespace_normal())
-}
-
-pub(super) fn beside_focus(words: SharedString) -> gpui::Div {
-    div()
-        .absolute()
-        .right_0()
-        .bottom_0()
-        .child(gpui::deferred(side_box(words)).with_priority(4))
-}
-
-pub(super) fn show_at(rect: Bounds<Pixels>, tip: gpui::Div, window: &mut Window, cx: &mut App) {
-    if rect.intersects(&window.content_mask().bounds) {
-        div()
-            .size_full()
-            .child(tip)
-            .into_any_element()
-            .prepaint_as_root(rect.origin, rect.size.into(), window, cx);
-    }
-}
-
+/// A tip that shows without the pointer.
 pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {
-    anchored_tip(id.into(), words, None)
+    anchored_named(id, words, "")
 }
 
 pub fn anchored_named(
@@ -85,15 +46,11 @@ pub fn anchored_named(
     words: impl Into<SharedString>,
     name: impl Into<SharedString>,
 ) -> gpui::Div {
-    anchored_tip(id.into(), words.into(), Some(name.into()))
-}
-
-fn anchored_tip(id: gpui::ElementId, words: SharedString, name: Option<SharedString>) -> gpui::Div {
-    super::layer::passive(&id, move |width, _| {
-        tip_box(words)
-            .max_w(width.min(TOOLTIP_WIDTH))
-            .whitespace_normal()
-            .when_some(name, super::target)
+    let (words, name) = (words.into(), name.into());
+    super::layer::passive(&id.into(), move |width, _| {
+        let tip = tip_box(words).max_w(width.min(TOOLTIP_WIDTH));
+        let tip = tip.whitespace_normal();
+        tip.when(!name.is_empty(), |tip| super::target(tip, name))
             .into_any_element()
     })
 }
@@ -120,19 +77,6 @@ pub(super) fn line_tip(
         })
         .into()
     }
-}
-
-pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
-    let name = name.into();
-    super::layer::focus_tip(move |width, _| {
-        super::target(
-            tip_box(words)
-                .max_w(width.min(TOOLTIP_WIDTH))
-                .whitespace_normal(),
-            name,
-        )
-        .into_any_element()
-    })
 }
 
 pub trait WithTooltip: StatefulInteractiveElement + Sized {

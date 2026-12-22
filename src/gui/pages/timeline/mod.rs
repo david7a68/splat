@@ -61,7 +61,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 }
 
 fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let focus = root.pages.timeline.list.focus_handle(cx, true);
+    let focus = root.pages.timeline.list.focus_handle(cx);
     window.focus(&focus, cx);
 }
 
@@ -489,7 +489,7 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     .draft_choices(
         ("timeline-overwrite", "Overwrite with my draft"),
         ("timeline-reload", crate::design::RELOAD_DRAFT),
-        kit::outcome::DraftRisk::Write,
+        kit::message::DraftRisk::Write,
         kit::on_edit(cx, move |root, choice| match choice {
             DraftChoice::Keep => root.app.timeline.overwrite(&draft, &disk),
             DraftChoice::Discard => root.app.timeline.use_disk(),

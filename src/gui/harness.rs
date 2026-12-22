@@ -102,8 +102,6 @@ impl From<PlatformInput> for Batched {
 pub(crate) enum MouseInput {
     Down,
     Move,
-    /// The pointer leaves the window with the button held.
-    Exit,
     Up,
 }
 
@@ -117,11 +115,6 @@ impl MouseInput {
         match self {
             Self::Down => pointer::down(at, button, modifiers, 1),
             Self::Move => pointer::moved(at, Some(button), modifiers),
-            Self::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
-                position: at,
-                pressed_button: Some(button),
-                modifiers,
-            }),
             Self::Up => pointer::up(at, button, modifiers, 1),
         }
     }

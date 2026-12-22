@@ -82,7 +82,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     );
     for menu in kit::ROW_KEYS
         .iter()
-        .filter(|row| matches!(row.action, kit::RowGesture::Menu))
+        .filter(|row| matches!(row.action, kit::RowAction::Menu))
     {
         list.push(menu);
     }
@@ -182,22 +182,8 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
         |root| root,
         |root| &mut root.pages.library.added,
     );
-    let joined = root.app.encounters.run().map(|run| &run.added);
-    lines.extend(kit::acts::guarded(
-        "library-fight-add",
-        &scope,
-        joined.and_then(|joined| joined.of("library")),
-        cx,
-        |root| {
-            let run = root.app.encounters.run_mut();
-            run.expect("the fight that shows its result")
-        },
-        |run| &mut run.added,
-        kit::acts::Guard {
-            blocked: None,
-            allow: |root| root.app.encounters.run().is_some(),
-        },
-    ));
+    let joined = super::run::added(root, "library-fight-add", "library", &scope, cx);
+    lines.extend(joined);
     lines.extend(kit::acts(
         "library-acts",
         &scope,

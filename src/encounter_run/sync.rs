@@ -350,6 +350,8 @@ impl Run {
         self.note_sheets(&lines, removed);
     }
 
+    /// A step that touched one of these rows ends as a whole. So does an older step on
+    /// anything else that it touched: its Undo would take back half of the ended step.
     pub(super) fn reconcile_sync_history(
         &mut self,
         before: &State,
@@ -357,37 +359,25 @@ impl Run {
         choices: &[usize],
     ) -> usize {
         self.undone.clear();
-        let edit = |p: &Participant| {
-            let mut value = serde_json::to_value(p).expect("a saved participant");
-            if let Some(fields) = value.as_object_mut() {
-                fields.remove("combat_values");
-                fields.remove("started");
-            }
-            value
-        };
-        let states = self.steps.iter().map(|step| &step.state);
-        let after: Vec<&State> = states.clone().skip(1).chain([before]).collect();
-        let edited = |(old, new): (&State, &State)| {
-            let differs =
-                |row: &usize| edit(&old.participants[*row]) != edit(&new.participants[*row]);
-            rows.iter()
-                .any(|row| old.participants.len() <= *row || differs(row))
-        };
-        let last = states.zip(after).rposition(edited);
-        let mut kept = self.steps.split_off(last.map_or(0, |at| at + 1));
         let now = &self.state.participants;
-        let keep = |state: &mut State| {
-            for &index in rows {
-                if let Some(row) = state.participants.get_mut(index) {
-                    *row = now[index].clone();
+        let turn = |s: &State| {
+            let (order, phase, loot) = (s.order.clone(), s.phase.clone(), s.loot.clone());
+            (order, s.cursor, s.round, phase, loot)
+        };
+        // What each older Undo leaves as it is: rows, the turn, and lines of the Log.
+        let mut stays: BTreeMap<_, _> = rows.iter().map(|&row| (row, now[row].clone())).collect();
+        let (mut turned, mut lines) = (None::<State>, Vec::new());
+        let keep = |state: &mut State, stays: &BTreeMap<usize, Participant>| {
+            for (&row, p) in stays {
+                match state.participants.get_mut(row) {
+                    Some(old) => *old = p.clone(),
+                    None => state.participants.push(p.clone()),
                 }
             }
         };
-        kept.iter_mut().for_each(|step| keep(&mut step.state));
-        let dropped: Vec<_> = self.steps.drain(..).map(|step| step.label).collect();
         let choice = (!choices.is_empty()).then(|| {
             let mut state = before.clone();
-            keep(&mut state);
+            keep(&mut state, &stays);
             let who = match choices {
                 &[index] => now[index].name.clone(),
                 _ => crate::design::count(choices.len(), "character", "characters"),
@@ -398,6 +388,50 @@ impl Run {
                 ..Step::default()
             }
         });
+        let (mut kept, mut dropped) = (Vec::new(), Vec::new());
+        let mut later = before.clone();
+        for mut step in std::mem::take(&mut self.steps).into_iter().rev() {
+            let old = step.state.clone();
+            let differs = |row: &usize| {
+                let was = old.participants.get(*row);
+                was.is_none_or(|was| was.edited(&later.participants[*row]))
+            };
+            let touched: Vec<_> = (0..later.participants.len()).filter(differs).collect();
+            let turns = turn(&old) != turn(&later);
+            if touched.iter().any(|row| stays.contains_key(row)) || (turns && turned.is_some()) {
+                for row in touched {
+                    let p = || later.participants[row].clone();
+                    stays.entry(row).or_insert_with(p);
+                }
+                let same = old.log.iter().zip(&later.log).take_while(|(a, b)| a == b);
+                let at = same.count();
+                let new = later.log.len().saturating_sub(old.log.len());
+                lines.splice(0..0, later.log[at..].iter().take(new).cloned());
+                if turns && turned.is_none() {
+                    turned = Some(later);
+                }
+                dropped.push(step.label);
+            } else {
+                keep(&mut step.state, &stays);
+                step.state.log.extend(lines.iter().cloned());
+                if let Some(turned) = &turned {
+                    let state = &mut step.state;
+                    let now = turn(turned);
+                    (
+                        state.order,
+                        state.cursor,
+                        state.round,
+                        state.phase,
+                        state.loot,
+                    ) = now;
+                    state.sides = turned.sides.clone();
+                }
+                kept.push(step);
+            }
+            later = old;
+        }
+        kept.reverse();
+        dropped.reverse();
         self.steps = kept;
         if !dropped.is_empty() {
             self.log_everywhere(format!(
@@ -413,7 +447,7 @@ impl Run {
         dropped.len()
     }
 
-    fn log_everywhere(&mut self, line: String) {
+    pub(super) fn log_everywhere(&mut self, line: String) {
         for step in &mut self.steps {
             step.state.log.push(line.clone());
         }
@@ -432,7 +466,7 @@ impl Run {
             .for_each(|line| self.log_everywhere(line));
         if removed > 0 {
             let steps = crate::design::count(removed, "earlier step", "earlier steps");
-            lines.push(format!("Undo stops here: {steps} cannot be taken back."));
+            lines.push(format!("Undo no longer takes back {steps}."));
         }
         self.notice = Some(lines.join(" "));
     }

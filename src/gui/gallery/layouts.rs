@@ -1,5 +1,5 @@
 //! Working layouts, built with the same templates as the campaign pages.
-use super::{Host, Sample, kit, theme};
+use super::{Host, kit, theme};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 use theme::{Density, READER_MEASURE, S};
 
@@ -106,7 +106,6 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     let note = &samples.notes[index];
     let source = kit::TextEditor::new(("g-draft", index), note.1.clone())
         .name("Session notes")
-        .markdown_source()
         .fill()
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             let samples = &mut root.gallery_mut().layouts;
@@ -115,16 +114,12 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     let editor = kit::Pane::editor(
         "g-editor",
         &kit::UndoScope::new("g-editor"),
-        kit::heading(kit::Heading::Panel(&note.0), true),
+        kit::heading(theme::Type::Heading, note.0.clone(), true),
         source,
     );
-    kit::ListDetail::preview(
-        Sample(()),
-        "gallery-columns",
-        px(320.),
-        px(240.)..READER_MEASURE,
-        list,
-    )
-    .detail(editor)
-    .into_any_element()
+    const LIST: kit::edge::ColumnId = kit::edge::ColumnId::new("gallery_list", "gallery sessions");
+    let size = kit::ListSize::new(LIST, px(320.), px(240.)..READER_MEASURE);
+    kit::ListDetail::new("gallery-columns", size, list)
+        .detail(editor)
+        .into_any_element()
 }

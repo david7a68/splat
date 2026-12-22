@@ -209,8 +209,8 @@ pub(super) fn disk(
         choose(root, *choice == DraftChoice::Keep);
     });
     let risk = match &disk.disk {
-        None => kit::outcome::DraftRisk::Missing,
-        Some(_) => kit::outcome::DraftRisk::Write,
+        None => kit::message::DraftRisk::Missing,
+        Some(_) => kit::message::DraftRisk::Write,
     };
     let warn = |words: &String| kit::Message::new(kit::Tone::Warning, words.clone());
     let (last, facts) = disk.facts.split_last().expect("a fact");
@@ -244,7 +244,7 @@ pub(super) fn disk(
         let both = (disk.draft.clone(), text.clone());
         let comparison = name_id(format!("{id}-comparison"));
         let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
-            .compare_with(DiskView::compare)
+            .compare(DiskView::compare)
             .source();
         let section =
             kit::QuietSection::new(name_id(format!("{id}-source")), "Compare source text")

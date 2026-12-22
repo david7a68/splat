@@ -160,7 +160,7 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
                 return root.app.library.report_error(why);
             }
             if let Some(run) = root.app.encounters.run_mut() {
-                run.say_added("library", &name);
+                run.say_added("library");
             }
         }
     }
@@ -545,7 +545,7 @@ fn duplicates(
     root: &mut SplatRoot,
     file: &FileId,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::QuietSection> {
+) -> Option<kit::Section> {
     let repairs = root.app.library.repairs();
     if repairs.is_empty() {
         return None;
@@ -556,7 +556,7 @@ fn duplicates(
         named(format!("library-duplicate-{file:?}")),
         "Repair duplicate entry",
     )
-    .default_open(true)
+    .open(true)
     .child(kit::Message::new(kit::Tone::Warning, words));
     for (at, repair) in repairs.iter().enumerate() {
         let all = Arc::clone(&repairs);
@@ -866,9 +866,9 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
         cx.notify();
     });
     let (tone, risk) = match disk {
-        DiskChange::Unreadable(_) => (kit::Tone::Error, kit::outcome::DraftRisk::Undo),
-        DiskChange::Missing => (kit::Tone::Warning, kit::outcome::DraftRisk::Missing),
-        _ => (kit::Tone::Warning, kit::outcome::DraftRisk::Write),
+        DiskChange::Unreadable(_) => (kit::Tone::Error, kit::message::DraftRisk::Undo),
+        DiskChange::Missing => (kit::Tone::Warning, kit::message::DraftRisk::Missing),
+        _ => (kit::Tone::Warning, kit::message::DraftRisk::Write),
     };
     let mut message =
         kit::Message::new(tone, words).copy_draft("library-copy-draft", draft.clone());

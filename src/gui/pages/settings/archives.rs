@@ -269,7 +269,7 @@ pub(super) fn dialog(
             let keep = Button::secondary("archives-cancel", "Keep the archives")
                 .on_click(kit::clicked(cx, close));
             let frame = Dialog::new("archive-preview", format!("Clean up archives in {name}"))
-                .stable_review(body)
+                .review_height(body)
                 .child(kit::secondary_text(
                     cleanup.campaign.path.display().to_string(),
                 ))

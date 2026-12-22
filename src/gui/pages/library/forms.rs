@@ -164,7 +164,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .key_context(save::scope(Single::NewEntry))
         .w_full()
         .max_w(FORM_WIDTH)
-        .child(kit::heading(kit::Heading::Panel("New entry"), true))
+        .child(kit::heading(Type::Heading, "New entry", true))
         .child(kit::secondary_text(
             "Creates the entry, then opens it in the editor.",
         ))
@@ -409,7 +409,7 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     let mut form = kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
-        .child(kit::heading(kit::Heading::Panel("Manage packages"), true))
+        .child(kit::heading(Type::Heading, "Manage packages", true))
         .child(kit::help(PACKAGE_MEANS));
     form = add_folder(root, focus == Some(PackageFocus::Folder), form, cx);
     let library = &root.app.library;

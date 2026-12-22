@@ -3,7 +3,7 @@ extern crate self as splat;
 use splat_content::content;
 
 pub use splat_design::design::layout;
-pub use splat_design::{choice, frame_clock, lead, sentence, state_context};
+pub use splat_design::{frame_clock, state_context};
 
 use splat_content_ui::{
     auth, content_workspace, design, hermetic, lookup, note_editor, persistence, roll_table, world,

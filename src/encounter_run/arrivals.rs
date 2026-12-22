@@ -189,7 +189,8 @@ impl Run {
         match self.group_total(&group) {
             Err(reason) => self.error = Some(reason),
             Ok(total) => {
-                if self.try_command(Command::Join(group, total, super::command::Joins::Group)) {
+                let join = Command::Join(group, total, super::command::Joins::Group);
+                if self.arrives("run", join) {
                     self.take_typed(&id.to_string(), Field::Total);
                 }
             }

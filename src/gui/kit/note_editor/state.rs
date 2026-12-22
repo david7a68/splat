@@ -1,6 +1,6 @@
 //! One editor's state. `take` reads the text area into the model and `sync` shows the model in
 //! the text area. Every act of the DM goes through `edit`, which ends a composition and a drag first.
-use super::field::{self, LinkPress};
+use super::field;
 use super::pointer::{Hit, Pointer};
 use super::{Host, NoteEditor, NoteRead};
 use crate::gui::kit::markdown::{
@@ -84,7 +84,6 @@ pub struct NoteState {
     pub(super) search: crate::gui::kit::FindHandle,
     pub(super) hint: Option<Stamped<(Selection, &'static str)>>,
     pub(super) focus: FocusHandle,
-    pub(super) press: Entity<LinkPress>,
     pub(super) pointer: Pointer,
     /// Where the last click was in the note's content, and its byte.
     pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
@@ -224,7 +223,6 @@ impl NoteState {
             search: Default::default(),
             hint: None,
             focus,
-            press: cx.new(|_| LinkPress::default()),
             pointer: Pointer::Idle,
             last_click: None,
             goal: None,
@@ -555,7 +553,6 @@ impl Ed<'_, '_> {
             self.cancel_pointer();
         }
         self.dm(NoteModel::cancel_style);
-        self.s.press.update(self.cx, LinkPress::drop);
     }
 
     pub(super) fn area<R>(
@@ -875,7 +872,6 @@ impl Ed<'_, '_> {
             self.last_click = None;
             self.s.probe.let_go(self.cx);
         }
-        self.s.press.update(self.cx, LinkPress::drop);
         self.cx.notify();
     }
 
@@ -948,7 +944,6 @@ impl Ed<'_, '_> {
     pub(super) fn source_changed(&mut self) {
         self.painted = None;
         self.goal = None;
-        self.s.press.update(self.cx, LinkPress::drop);
         self.defer_flush();
         self.cx.notify();
     }

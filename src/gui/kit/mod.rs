@@ -1,53 +1,58 @@
+/// Builder methods that set a field of the part, or of its `in` part.
 macro_rules! properties {
-    (@set [$(#[$doc:meta])*] $name:ident) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident) => {
         $(#[$doc])*
         pub fn $name(mut self) -> Self {
-            self.$name = true;
+            self$(.$part)?.$name = true;
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident(text)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(text)) => {
         $(#[$doc])*
         pub fn $name(mut self, words: impl Into<gpui::SharedString>) -> Self {
-            self.$name = Some(words.into());
+            self$(.$part)?.$name = Some(words.into());
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident(reason)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(reason)) => {
         $(#[$doc])*
         pub fn $name(mut self, reason: Option<impl Into<gpui::SharedString>>) -> Self {
-            self.$name = reason.map(Into::into);
+            self$(.$part)?.$name = reason.map(Into::into);
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident($ty:ty)) => {
-        $(#[$doc])*
-        pub fn $name(mut self, value: $ty) -> Self {
-            self.$name = value.into();
-            self
-        }
-    };
-    ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
-        $(
-            properties!(@set [$(#[$doc])*] $name $(($($arg)+))?);
-        )+
-    };
-}
-
-macro_rules! event_handler {
-    ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(fn($($arg:ty),*))) => {
         $(#[$doc])*
         pub fn $name(
             mut self,
             handler: impl Fn($($arg,)* &mut gpui::Window, &mut gpui::App) + 'static,
         ) -> Self {
-            self.$name = Some(std::rc::Rc::new(handler));
+            self$(.$part)?.$name = Some(std::rc::Rc::new(handler));
             self
         }
     };
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident($ty:ty)) => {
+        $(#[$doc])*
+        pub fn $name(mut self, value: $ty) -> Self {
+            self$(.$part)?.$name = value.into();
+            self
+        }
+    };
+    (in $part:ident: $($name:ident $(($($arg:tt)+))?,)+) => {
+        $($crate::gui::kit::properties!(@set [] [$part] $name $(($($arg)+))?);)+
+    };
+    ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
+        $($crate::gui::kit::properties!(@set [$(#[$doc])*] [] $name $(($($arg)+))?);)+
+    };
 }
 
-pub(crate) use event_handler;
+macro_rules! event_handler {
+    ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
+        $crate::gui::kit::properties!($(#[$doc])* $name(fn($($arg),*)),);
+    };
+}
+
+pub(crate) use {event_handler, properties};
 
 pub mod action_tile;
 pub mod acts;
@@ -80,23 +85,20 @@ pub mod markdown;
 pub mod markdown_source;
 pub mod measure;
 pub mod menu;
-pub mod messages;
+pub mod message;
 pub mod nav;
 pub mod note_editor;
 pub(crate) mod note_outline;
 pub mod npc_card;
-pub mod outcome;
 mod pager;
 pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;
 pub mod picker;
 pub mod portrait;
-pub mod quiet_section;
 pub mod reveal;
 pub(crate) mod rich_paste;
 pub mod roll_link;
-pub mod save_row;
 pub mod scroll;
 pub mod section;
 pub mod spell;
@@ -125,36 +127,32 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
-pub use key_list::{
-    KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowGesture, RowIds, RowIndex,
-};
+pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
 pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
-pub use list_input::{ListCommand, ListCursor, ListEffect};
+pub use list_input::ListCommand;
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey};
 pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};
-pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
-pub use nav::{NavItem, NavToggle};
+pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
+pub use message::{Message, Tone};
+pub use nav::NavItem;
 pub use note_editor::{
     Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
     NoteKey, NoteLink, NoteLinks, NoteRead,
 };
-pub use outcome::{Message, Tone};
 pub use panes::{FormLayout, ListDetail, ListSize, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
-pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
-pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
-pub use section::Section;
+pub use section::{QuietSection, Section};
 pub use status::{Status, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{
-    Heading, body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
+    body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
 pub use title::{page_header, page_header_with};
@@ -244,7 +242,6 @@ pub fn on_window_act<V: 'static>(
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 pub type OnSelect<K> = std::rc::Rc<dyn Fn(&K, &mut gpui::Window, &mut gpui::App)>;
-pub type OnIndex = OnSelect<usize>;
 
 pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,
@@ -299,19 +296,6 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 
 pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
     layer::forget(id, cx);
-    find::forget(id, cx);
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> {
-    let mut kept = Vec::new();
-    if layer::keeps(id, cx) {
-        kept.extend(["layer", "tabs", "pane_step", "undo_key", "focus"]);
-    }
-    if find::keeps(id, cx) {
-        kept.push("find");
-    }
-    kept
 }
 
 #[cfg(test)]

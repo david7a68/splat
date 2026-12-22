@@ -2,7 +2,7 @@
 //! row cannot exist.
 use super::{Dismiss, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
-use crate::gui::kit::{self, Chord, KeyRow, RowGesture};
+use crate::gui::kit::{self, Chord, KeyRow, RowAction};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
 use crate::{CloseState, Page};
@@ -191,7 +191,7 @@ fn panel_sections(page: Option<Page>, campaign_open: bool) -> Vec<Section> {
     all.push(Section::new("Navigation", PAGE_KEYS));
     let no_list = [Page::Run, Page::Screen, Page::Library, Page::Settings];
     if page.is_some_and(|page| !no_list.contains(&page)) {
-        let shared = [RowGesture::Move, RowGesture::Open, RowGesture::Menu];
+        let shared = [RowAction::Move, RowAction::Open, RowAction::Menu];
         let rows = kit::ROW_KEYS.iter().copied();
         let rows: Vec<_> = rows.filter(|row| shared.contains(&row.action)).collect();
         all.push(Section::in_mode(

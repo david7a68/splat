@@ -7,16 +7,18 @@ use crate::gui::kit::{
 };
 use crate::gui::theme::{Density, M, S, SPLITTER_WIDTH, Type, XS, colors};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px, relative,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Styled, Window, div, prelude::*, px, relative,
 };
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 use uuid::Uuid;
 
 #[derive(Default)]
 pub struct State {
     pub(crate) focus_session_folder: bool,
     issues_open: Option<bool>,
+    changes: kit::KeyList,
+    held_changes: kit::KeyList,
     packages: kit::KeyList,
     entries: kit::KeyList,
     entries_index: kit::KeptIndex,
@@ -42,7 +44,7 @@ pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::title::Reload>) {
+) -> (AnyElement, Option<kit::Button>) {
     let app = &mut root.app;
     let drafts = app.recovery.drafts_mut();
     let packages = &mut app.campaign_content;
@@ -76,9 +78,18 @@ pub(crate) fn render(
                     .hint("Splat has no copy. The new file has the default packages."),
             };
             message = message.action(button.on_click(write));
-        } else if save.is_none() {
-            let again = Button::secondary("content-retry", "Try again");
-            message = message.action(again.on_click(kit::clicked(cx, reload)));
+        } else {
+            let file = active.path.join("Campaign.md");
+            if file.is_file() {
+                let file = crate::requests::LibraryRepair::file(file);
+                let repair = Button::secondary("content-repair", "Repair Campaign.md in Library");
+                let open = kit::clicked(cx, move |root| root.app.repair(file.clone()));
+                message = message.action(repair.on_click(open));
+            }
+            if save.is_none() {
+                let again = Button::secondary("content-retry", "Try again");
+                message = message.action(again.on_click(kit::clicked(cx, reload)));
+            }
         }
         faults = faults.child(message);
     }
@@ -86,13 +97,18 @@ pub(crate) fn render(
     faults = faults.children(check.map(|words| Message::new(Tone::Error, words)));
     faults = match loading {
         true => faults.child(kit::secondary_text("Loading…")),
-        false => faults.children(review(root, cx)).children(issues(root, cx)),
+        false => faults
+            .children(review(root, window, cx))
+            .children(issues(root, cx)),
     };
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
     let lists_show = save.is_some() && !loading;
     let limit = if lists_show { 0.72 } else { 1.0 };
     let faults = kit::scroll::scroll_column("content-checks", faults.w(room)).fit();
-    let faults = div().max_h(relative(limit)).flex_none().child(faults);
+    let faults = kit::v_flex()
+        .max_h(relative(limit))
+        .flex_none()
+        .child(faults);
     let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(save) = &save {
         let bar = kit::SaveBar::new("content", "Save selections", save)
@@ -114,8 +130,7 @@ pub(crate) fn render(
         .into_any_element();
     let reload = save.map(|_| {
         let hint = "Read this campaign’s package choices and entries from disk again";
-        let reload = kit::clicked(cx, reload);
-        kit::title::Reload::new("content-reload", hint, None::<SharedString>, reload)
+        kit::title::reload("content-reload", hint, kit::clicked(cx, reload))
     });
     (body, reload)
 }
@@ -199,7 +214,11 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
     lines
 }
 
-fn review(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn review(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let packages = &root.app.campaign_content;
     if packages.applying() {
         let words = kit::body_text("Applying changes to the campaign package…");
@@ -210,8 +229,11 @@ fn review(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     if total == 0 {
         return None;
     }
-    let title = kit::Heading::Section("Campaign package: changes to review");
-    let mut section = kit::v_flex().gap(XS).pb(S).child(kit::heading(title, true));
+    let title = "Campaign package: changes to review";
+    let mut section = kit::v_flex()
+        .gap(XS)
+        .pb(S)
+        .child(kit::heading(Type::Section, title, true));
     if available > 0 {
         section = section.child(kit::help(APPLY_HINT));
     }
@@ -225,31 +247,27 @@ fn review(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         });
         section = section.child(kit::button::flush_line(actions));
     }
-    for (at, change) in review.rows.iter().enumerate() {
-        if at == available {
-            let held = format!("Not available ({})", total - available);
-            section = section.child(kit::text::group_label(held, 0));
-        }
-        let Some(reason) = &change.blocked else {
-            let (key, chosen) = (change.key.clone(), review.chosen(change));
-            let check = Checkbox::new(("content-review", at), review.words(change), chosen);
-            section = section.child(check.on_click(kit::clicked(cx, move |root| {
-                content(root).review.choose(&key, !chosen)
-            })));
-            continue;
-        };
-        let label = format!("{} · On hold · {reason}", change.name);
-        let words = kit::target(kit::body_text(label.clone()), label);
-        let open = change
-            .review_file
-            .clone()
-            .map(|file| open_file(root, at, file, cx));
-        section = section.child(kit::wrapping_row().gap(S).child(words).children(open));
+    // Apply stays in view below the lists.
+    let height = window.viewport_size().height;
+    let (most, least) = match available == 0 || available == total {
+        true => (height * 0.34, height * 0.34),
+        false => (height * 0.22, height * 0.12),
+    };
+    if available > 0 {
+        section = section.child(changes(root, 0..available, most, cx));
+    }
+    if available < total {
+        let held = format!("Not available ({})", total - available);
+        section = section
+            .child(kit::text::group_label(held, 0))
+            .child(held_changes(root, available..total, least, cx));
     }
     if available == 0 {
         let words = "Resolve the issues above before applying these changes.";
         return Some(section.child(kit::help(words)).into_any_element());
     }
+    let packages = &root.app.campaign_content;
+    let review = &packages.review;
     let chosen = review.rows.iter().filter(|change| review.chosen(change));
     let label = match chosen.count() {
         0 => "Apply changes".to_owned(),
@@ -274,31 +292,120 @@ fn review(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     )
 }
 
-fn open_file(
-    root: &SplatRoot,
-    at: usize,
-    (id, path): (Uuid, String),
+fn changes(
+    root: &mut SplatRoot,
+    rows: Range<usize>,
+    room: Pixels,
     cx: &mut Context<SplatRoot>,
-) -> Button {
-    Button::quiet(("content-review-open", at), "Open in Library")
-        .density(Density::Read)
-        .name(format!("Open {path} in Library"))
-        .blocked(root.app.library.page_locked())
-        .on_click(cx.listener(move |root, _, _, cx| {
-            let library = &mut root.app.library;
-            if library.page_locked().is_some() {
-                return;
-            }
-            library.show_campaign_entries();
-            let file = crate::lookup::EntryFile {
-                folder: crate::lookup::Folder::Campaign,
-                id,
-                path: path.clone(),
-                heading: None,
-            };
-            library.read_file(file, root.app.campaigns.active_id());
-            root.show_page(crate::Page::Library, cx);
-        }))
+) -> AnyElement {
+    let toggle = |root: &mut SplatRoot, at: usize| {
+        let review = &mut content(root).review;
+        if let Some(change) = review.rows.get(at) {
+            let (key, chosen) = (change.key.clone(), review.chosen(change));
+            review.choose(&key, !chosen);
+        }
+    };
+    let height = Density::Scan.row();
+    let keys = kit::Keys::new(
+        rows.len(),
+        (room / height) as usize,
+        |root: &mut SplatRoot| &mut root.pages.campaigns.changes,
+        move |root, at, _, cx| {
+            toggle(root, at);
+            cx.notify();
+        },
+    );
+    let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
+        let review = &root.app.campaign_content.review;
+        let change = review.rows.get(at)?;
+        let (words, path) = review.words(change);
+        let name = path.map_or(words.clone(), |path| format!("{words} · {path}"));
+        let check = Checkbox::new(("content-review", at), "", review.chosen(change))
+            .name(format!("Apply {}", change.name))
+            .on_click(cx.listener(move |root, _, _, cx| {
+                cx.stop_propagation();
+                toggle(root, at);
+                cx.notify();
+            }));
+        let c = colors();
+        let title = kit::text::one_line(Type::Body, c.text, words)
+            .min_w_0()
+            .id(("content-review-words", at))
+            .with_tooltip(name.clone());
+        let path = path.map(|path| {
+            kit::text::path_line(Type::Small, c.muted, path.to_owned()).min_w(relative(0.3))
+        });
+        let row = Row::new(("content-review-row", at), name);
+        Some(row.child(check).child(title).children(path))
+    };
+    keys.list(
+        "content-changes",
+        "Changes to review",
+        root,
+        height,
+        draw,
+        cx,
+    )
+}
+
+fn held_changes(
+    root: &mut SplatRoot,
+    rows: Range<usize>,
+    room: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let (first, height) = (rows.start, Density::Glance.row());
+    let keys = kit::Keys::new(
+        rows.len(),
+        (room / height) as usize,
+        |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
+        move |root, at, _, cx| open_change(root, first + at, cx),
+    );
+    let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
+        let at = first + at;
+        let change = root.app.campaign_content.review.rows.get(at)?;
+        let reason = format!("On hold · {}", change.blocked.as_deref()?);
+        let open = change.review_file.as_ref().map(|(_, path)| {
+            Button::quiet(("content-review-open", at), "Open in Library")
+                .density(Density::Read)
+                .name(format!("Open {path} in Library"))
+                .blocked(root.app.library.page_locked())
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    cx.stop_propagation();
+                    open_change(root, at, cx);
+                }))
+        });
+        let spoken = format!("{} · {reason}", change.name);
+        let words = kit::list::two_lines(
+            kit::list::title(change.name.clone(), false, &[]),
+            kit::text::one_line(Type::Small, colors().muted, reason.clone())
+                .id(("content-review-reason", at))
+                .with_tooltip(reason),
+        );
+        let row = Row::new(("content-review-row", at), spoken);
+        let words = words.max_w(crate::gui::theme::READER_MEASURE);
+        Some(row.child(words).children(open))
+    };
+    let name = "Changes that are not available";
+    keys.list("content-held-changes", name, root, height, draw, cx)
+}
+
+fn open_change(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
+    let change = root.app.campaign_content.review.rows.get(at);
+    let file = change.and_then(|change| change.review_file.clone());
+    let library = &mut root.app.library;
+    let Some((id, path)) = file.filter(|_| library.page_locked().is_none()) else {
+        return;
+    };
+    library.show_campaign_entries();
+    let file = crate::lookup::EntryFile {
+        folder: crate::lookup::Folder::Campaign,
+        id,
+        path,
+        heading: None,
+    };
+    library.read_file(file, root.app.campaigns.active_id());
+    root.show_page(crate::Page::Library, cx);
 }
 
 fn issues(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
@@ -347,7 +454,7 @@ const NEEDED_ROW: &str = "needed";
 
 fn lists(
     root: &mut SplatRoot,
-    room: gpui::Pixels,
+    room: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -371,10 +478,12 @@ fn lists(
     .start_at(Some(
         open.map_or_else(|| NEEDED_ROW.into(), |id| id.to_string()),
     ))
-    .row_menus(
+    .rows(
         move |_| Rc::clone(&index),
-        |id| id.parse::<Uuid>().ok(),
         |root, id| {
+            let Ok(id) = id.parse::<Uuid>() else {
+                return Vec::new();
+            };
             let rows = root.app.campaign_content.package_rows();
             let row = rows.into_iter().find(|row| row.id == id);
             let command = |row: PackageRow| {
@@ -389,7 +498,8 @@ fn lists(
             };
             row.map(command).into_iter().collect()
         },
-    );
+    )
+    .menus_on(|id| id != NEEDED_ROW);
     let height = Density::Glance.row() + XS;
     let mut items = Vec::new();
     for (at, row) in rows.iter().enumerate() {
@@ -472,16 +582,11 @@ fn lists(
     );
     let width = room - column.width(room, cx) - M;
     let selected = rows.iter().find(|row| open == Some(row.id));
-    let shown_entries = div()
-        .relative()
-        .size_full()
-        .child(kit::layer::body_height_start(M))
-        .child(entries(root, selected, width, cx))
-        .child(kit::layer::room_end());
+    let shown_entries = entries(root, selected, width, cx);
     let left = div()
         .size_full()
         .pr(SPLITTER_WIDTH / 2.0)
-        .child(kit::scroll::scroll_column("package-list-scroll", left));
+        .child(kit::scroll_column("package-list-scroll", left));
     let right = div().flex_1().min_w_0().h_full();
     let right = right.child(kit::KeyList::menu_room(shown_entries));
     kit::flex_row()
@@ -536,7 +641,7 @@ fn list_head(name: String, total: usize) -> gpui::Div {
 fn entries(
     root: &mut SplatRoot,
     selected: Option<&PackageRow>,
-    width: gpui::Pixels,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let ids = root.app.campaign_content.entry_ids();
@@ -597,10 +702,12 @@ fn entries(
             }
         });
     }
-    let keys = keys.row_menus(
+    let keys = keys.rows(
         move |_| index.clone(),
-        |id| id.parse().ok(),
         move |root, entry| {
+            let Ok(entry) = entry.parse() else {
+                return Vec::new();
+            };
             if package.is_some() {
                 let beside = kit::RowAction::Beside;
                 return vec![kit::RowCommand::keyed(

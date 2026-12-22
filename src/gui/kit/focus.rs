@@ -39,6 +39,17 @@ pub enum Ring {
     None,
 }
 
+impl Ring {
+    pub(super) fn stroke(self) -> Div {
+        let c = colors();
+        stroke(if self == Self::OnAccent {
+            c.on_accent
+        } else {
+            c.focus
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Seen {
     last: Option<WeakFocusHandle>,
@@ -174,7 +185,6 @@ pub fn tab_stop_due<E>(element: E, focus: &FocusHandle, ring: Ring, due: bool) -
 where
     E: InteractiveElement + Styled + ParentElement,
 {
-    let c = colors();
     let mut element = element.track_focus(focus);
     if due {
         #[cfg(test)]
@@ -182,9 +192,8 @@ where
         element = element.child(ask_to_be_seen());
     }
     match ring {
-        Ring::Border => element.child(stroke(c.focus)),
-        Ring::OnAccent => element.child(stroke(c.on_accent)),
-        Ring::Edge => element.focus_visible(|s| s.border_color(c.focus)),
+        Ring::Border | Ring::OnAccent => element.child(ring.stroke()),
+        Ring::Edge => element.focus_visible(|s| s.border_color(colors().focus)),
         Ring::None => element,
     }
 }

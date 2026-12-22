@@ -150,7 +150,6 @@ pub struct SplatRoot {
     pub ctx: StateContext,
     pub pages: pages::States,
     pub focus: FocusHandle,
-    pub(crate) cards: kit::link_card::Owner,
     draft_review: draft_review::State,
     /// The path or the details that a Copy button of the shell put on the clipboard.
     copied: Option<kit::Copied<String>>,
@@ -175,15 +174,14 @@ pub struct SplatRoot {
 impl SplatRoot {
     pub fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = app.restore();
-        let (ctx, cards) = (StateContext::new(), kit::link_card::Owner::default());
+        let ctx = StateContext::new();
         let mut root = Self {
             app,
             _poll: Self::poll_between_frames(ctx.waker(), window, cx),
-            _keys: Self::watch_keys(&ctx, &cards, window, cx),
+            _keys: Self::watch_keys(&ctx, window, cx),
             ctx,
             pages: Default::default(),
             focus: cx.focus_handle(),
-            cards,
             draft_review: Default::default(),
             copied: None,
             state_retry: None,
@@ -217,14 +215,13 @@ impl SplatRoot {
     /// focused element leaves the window.
     fn watch_keys(
         ctx: &StateContext,
-        cards: &kit::link_card::Owner,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| window.focus(&root.focus, cx));
         let root = cx.entity().downgrade();
         let this_window = window.window_handle();
-        let (ctx, cards) = (ctx.clone(), cards.clone());
+        let ctx = ctx.clone();
         let escape = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != this_window {
                 return;
@@ -238,10 +235,10 @@ impl SplatRoot {
             }
             let escape = key.key == "escape" && !key.modifiers.modified();
             // A drag ends first, then a link's card. A find bar and a link picker take their own.
-            let took = kit::link_card::page_key(&cards, key, window)
+            let took = kit::link_card::page_key(key, window, cx)
                 || escape
                     && (kit::drag::escape(window, cx)
-                        || kit::link_card::escape(&cards, window, cx)
+                        || kit::link_card::escape(window, cx)
                         || !kit::field::clears_on_escape(window)
                             && !kit::find::bar_has_keyboard(window)
                             && !kit::note_editor::link_picker_has_keyboard(window)
@@ -257,7 +254,6 @@ impl SplatRoot {
             }
         });
         let activation = cx.observe_window_activation(window, |root, window, cx| {
-            kit::undo_key::activation(window, cx);
             if window.is_window_active() {
                 root.ctx.set(requests::WINDOW_ACTIVATED, true);
                 root.ctx.request_repaint();
@@ -311,18 +307,9 @@ impl SplatRoot {
         false
     }
 
-    /// The view that a Ctrl+Z belongs to: a key for another view presses no Undo of this one.
-    fn undo_view(&self, window: &Window, cx: &App) -> u64 {
-        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-        let app = &self.app;
-        let tabs = (app.page, app.settings_tab, app.campaign_tab());
-        let view = (tabs, app.campaigns.active_id(), self.modal_open(window, cx));
-        BuildHasherDefault::<DefaultHasher>::default().hash_one(view)
-    }
-
     fn undo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if keys::is(keys::AppKey::Undo, event, cx) {
-            press_undo(event, &self.focus, self.undo_view(window, cx), window, cx);
+            press_undo(event, &self.focus, window, cx);
         }
     }
 
@@ -639,7 +626,7 @@ impl SplatRoot {
         if kit::field::clears_on_escape(window) {
             return false;
         }
-        if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
+        if kit::menu::close_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
             cx.notify();
             return true;
         }
@@ -796,8 +783,9 @@ impl SplatRoot {
                 pages::settings::campaign_list::reload(self, cx),
             ),
         };
-        let header = vec![pages::settings::preferences(cx).into()];
-        let header = kit::title::with_reload("Settings", None, header, reload);
+        let mut actions = vec![pages::settings::preferences(cx).into()];
+        actions.extend(reload.map(Into::into));
+        let header = kit::page_header("Settings", None, actions);
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
         tabbed(header, tabs, PageTab::Settings(tab), body, cx)
     }
@@ -814,10 +802,7 @@ impl SplatRoot {
         let rows = (1..=50).map(|n| kit::secondary_text(format!("Sample row {n}")).py(theme::XS));
         let sample = kit::scroll::scroll_column("touchpad-sample-list", v_flex().children(rows));
         let sample = div().h(theme::CONTROL_HEIGHT * 6.0).child(sample);
-        let help = format!(
-            "{} Try it as you scroll. Mouse wheels keep their speed.",
-            kit::APPLIES_AT_ONCE
-        );
+        let help = "Applies at once. Try it as you scroll. Mouse wheels keep their speed.";
         v_flex()
             .child(kit::field(name, Some(help.into()), None, choice))
             .child(kit::rule())
@@ -849,7 +834,8 @@ impl SplatRoot {
             ),
             CampaignTab::Link => (pages::campaigns::render_link(self, window, cx), None),
         };
-        let header = kit::title::with_reload("Campaign", None, actions, reload);
+        actions.extend(reload.map(Into::into));
+        let header = kit::page_header("Campaign", None, actions);
         let tabs = CampaignTab::ALL.map(PageTab::Campaign);
         tabbed(header, tabs, PageTab::Campaign(tab), body, cx)
     }
@@ -912,14 +898,8 @@ fn tabbed<const N: usize>(
         .into_any_element()
 }
 
-fn press_undo(
-    event: &KeyDownEvent,
-    focus: &FocusHandle,
-    view: u64,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(press) = kit::undo_key::key_down(event, focus, view, window, cx) {
+fn press_undo(event: &KeyDownEvent, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if let Some(press) = kit::undo_key::key_down(event, focus, window, cx) {
         cx.stop_propagation();
         if let Some(press) = press {
             window.defer(cx, move |window, cx| press(window, cx));
@@ -927,12 +907,12 @@ fn press_undo(
     }
 }
 
-fn begin_kit_frame(cards: &kit::link_card::Owner, window: &mut Window, cx: &mut App) {
+fn begin_kit_frame(window: &mut Window, cx: &mut App) {
     kit::layer::begin_frame(window, cx);
     kit::markdown::select::begin_frame(window, cx);
     kit::tabs::begin_frame(window, cx);
     kit::menu::begin_frame(window, cx);
-    kit::link_card::begin_frame(cards, window, cx);
+    kit::link_card::begin_frame(window, cx);
 }
 
 fn window_surface() -> gpui::Div {
@@ -951,7 +931,7 @@ impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
-        begin_kit_frame(&self.cards, window, cx);
+        begin_kit_frame(window, cx);
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
@@ -964,7 +944,7 @@ impl Render for SplatRoot {
         harness::drew_frame();
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
-        kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);
+        kit::undo_key::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let inert = self.app.window_dialog_open();
@@ -1025,13 +1005,13 @@ type Surface = gpui::Stateful<gpui::Div>;
 
 impl SplatRoot {
     fn listeners(&self, surface: Surface, window: &Window, cx: &mut Context<Self>) -> Surface {
-        let (cards, ctx, on_release) = (self.cards.clone(), self.ctx.clone(), self.ctx.clone());
+        let (ctx, on_release) = (self.ctx.clone(), self.ctx.clone());
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
-                kit::link_card::pressed(&cards, window, cx);
+                kit::link_card::pressed(window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();
                 }
@@ -1108,7 +1088,6 @@ impl SplatRoot {
             }))
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             .on_key_down(cx.listener(Self::undo_key))
-            .capture_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
     }
 }
 
