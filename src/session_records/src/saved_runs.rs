@@ -1,9 +1,9 @@
 //! A campaign's saved runs: the rows of the run folder with their index, and the open run over
 //! its own row.
 use crate::encounter_run::{FindRunFault, RunFolderFault, SavedRunInfo, Standing};
-use crate::walks::run_walked;
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::walks::runs_walked as rows_walked;
+pub use crate::walks::rows_walked;
+use crate::walks::walked;
 use imbl::{HashMap, OrdMap, OrdSet};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -100,7 +100,6 @@ impl SavedRuns {
         self.files.insert(path, Arc::new(file));
     }
 
-    /// Edit the label that the file gave.
     pub fn relabel(&mut self, path: &Path, edit: impl FnOnce(&mut String)) {
         if let Some(key) = self.by_path.get(path)
             && let Some(row) = self.rows.get_mut(key)
@@ -162,7 +161,6 @@ impl SavedRuns {
         &NONE
     }
 
-    /// The same rows with `open` as the open run.
     pub fn with_open(&self, open: Option<SavedRunInfo>) -> Self {
         Self {
             open: open.map(Arc::new).or_else(|| self.open.clone()),
@@ -187,10 +185,7 @@ impl SavedRuns {
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.rows
-            .values()
-            .map(Arc::as_ref)
-            .inspect(|_| run_walked())
+        self.rows.values().map(Arc::as_ref).inspect(|_| walked(1))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
@@ -207,14 +202,12 @@ impl SavedRuns {
         Some(&self.rows[self.by_path.get(path)?])
     }
 
-    /// The rows at `places` that the open run does not cover.
     fn beside<'a>(
         &'a self,
         places: Option<&'a OrdSet<Order>>,
     ) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         let rows = places.into_iter().flatten().map(|at| &*self.rows[at]);
-        rows.inspect(|_| run_walked())
-            .filter(|row| !self.covered(row))
+        rows.inspect(|_| walked(1)).filter(|row| !self.covered(row))
     }
 
     /// Each run with this id: a sync conflict can leave two files.
@@ -234,7 +227,6 @@ impl SavedRuns {
             .any(|run| run.standing == Standing::Unfinished && run.round > 0)
     }
 
-    /// The newest unfinished run that is not open.
     pub fn paused(&self) -> Option<&SavedRunInfo> {
         self.beside(Some(&self.unfinished)).next()
     }
@@ -260,7 +252,6 @@ impl SavedRuns {
         self.of(source, true).next()
     }
 
-    /// Whether another unfinished run came from the open run's encounter.
     pub fn open_has_twin(&self) -> bool {
         self.open().is_some_and(|open| {
             let runs = self.by_source.get(&(open.source, true));

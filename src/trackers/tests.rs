@@ -152,6 +152,11 @@ fn undo_delete(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.deleted, label)
 }
 
+fn roll_on(t: &mut Trackers, row: &view::DueRow, table: usize, automatic: bool, book: &Book) {
+    let (notice, roll) = (&row.notice, &row.rolls[table]);
+    t.roll(notice, roll, automatic, &HERE, clock(book));
+}
+
 fn entry(t: &Trackers, key: &str, at: usize) -> Entry {
     t.history[key][at].entry.clone()
 }
@@ -175,13 +180,7 @@ fn a_race_runs_between_fights() {
     // Each name of `for:` gets one roll. A table with no names rolls as often as it is pressed.
     let roll = |t: &mut Trackers, table: usize| {
         let row = t.due_rows[0].clone();
-        t.roll(
-            &row.notice,
-            &row.rolls[table],
-            true,
-            &HERE,
-            clock(&race.timeline),
-        );
+        roll_on(t, &row, table, true, &race.timeline);
     };
     for name in ["Old Guard", "Keyring", "Convicts"] {
         roll(t, 0);
@@ -210,22 +209,10 @@ fn a_race_runs_between_fights() {
     assert_eq!(t.ledger, kept, "a refused act writes nothing");
     let row = t.due_rows[0].clone();
     t.type_roll(&row.rolls[1].key, "9");
-    t.roll(
-        &row.notice,
-        &row.rolls[1],
-        false,
-        &HERE,
-        clock(&race.timeline),
-    );
+    roll_on(t, &row, 1, false, &race.timeline);
     assert_eq!(t.ledger, kept, "a d8 has no 9");
     t.type_roll(&row.rolls[1].key, "8");
-    t.roll(
-        &row.notice,
-        &row.rolls[1],
-        false,
-        &HERE,
-        clock(&race.timeline),
-    );
+    roll_on(t, &row, 1, false, &race.timeline);
     assert!(said(t).starts_with("Rolled 8 on Wandering, 0:00 to 0:39: Two Sand Wraiths"));
     roll(t, 1);
     t.press_done(&row.notice, &[], &HERE, clock_now(&mut race.timeline));
@@ -380,9 +367,20 @@ fn day_marks_follow_the_campaigns_day_count() {
     let old = month(&race.trackers);
     race.add_event(Kind::Travel, "30 days");
     let t = &mut race.trackers;
-    t.dismiss_all(&old.notice, &HERE, clock_now(&mut race.timeline));
+    t.end(
+        &old.notice,
+        Act::DismissAll { drawn: &old.notice },
+        &HERE,
+        clock_now(&mut race.timeline),
+    );
     assert!(said(t).starts_with("Nothing was recorded for End of month"));
-    t.dismiss_all(&month(t).notice, &HERE, clock_now(&mut race.timeline));
+    let all = month(t).notice;
+    t.end(
+        &all,
+        Act::DismissAll { drawn: &all },
+        &HERE,
+        clock_now(&mut race.timeline),
+    );
     assert_eq!(said(t), "End of month is dismissed for 3 days.");
     press(t, "race_clock", None, "Enter room");
     assert_eq!(undo_act(t, "End of month"), None);
@@ -406,7 +404,12 @@ fn day_marks_follow_the_campaigns_day_count() {
         "{why}"
     );
     assert_eq!(days(t, "month_end"), [0; 0]);
-    t.press_dismiss(&old.notice, &HERE, clock_now(&mut race.timeline));
+    t.end(
+        &old.notice,
+        Act::Dismiss { drawn: &old.notice },
+        &HERE,
+        clock_now(&mut race.timeline),
+    );
     assert!(said(t).ends_with("so the campaign day is not known."));
     assert_eq!(race.file(), before);
     assert_eq!(fs::read_to_string(&file).unwrap(), outside);
@@ -659,13 +662,7 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     press(t, "race_clock", None, "Enter room");
     press(t, "race_clock", None, "Enter room");
     let bell = t.due_rows[0].clone();
-    t.roll(
-        &bell.notice,
-        &bell.rolls[1],
-        true,
-        &HERE,
-        clock(&race.timeline),
-    );
+    roll_on(t, &bell, 1, true, &race.timeline);
     // The Undo of the crossing would leave the roll with no notice.
     let why = undo_act(t, "Enter room");
     let words = "Undo or delete “Wandering, 0:00 to 0:39 roll” first.";
@@ -749,8 +746,12 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
     assert!(race.trackers.ticked(&two.1));
     let wagon = race.trackers.due_rows[0].notice.clone();
-    race.trackers
-        .press_dismiss(&wagon, &HERE, clock_now(&mut race.timeline));
+    race.trackers.end(
+        &wagon,
+        Act::Dismiss { drawn: &wagon },
+        &HERE,
+        clock_now(&mut race.timeline),
+    );
     race.trackers.recover(&mut drafts);
     assert!(drafts.is_empty(), "Dismiss ends the notice's draft");
 
@@ -760,7 +761,8 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     let asks = |t: &Trackers| t.due_rows[0].words.contains("Choose the changes again.");
     assert!(!race.trackers.ticked(&two.1) && !asks(&race.trackers));
     let now = clock_now(&mut race.timeline);
-    race.trackers.press_dismiss(&wagon, &HERE, now);
+    race.trackers
+        .end(&wagon, Act::Dismiss { drawn: &wagon }, &HERE, now);
     race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
     race.poll();
     let t = &mut race.trackers;

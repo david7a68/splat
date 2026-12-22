@@ -148,10 +148,7 @@ impl RunFolderFault {
     }
 
     pub fn tone(&self) -> design::Tone {
-        match self {
-            Self::Missing(_) | Self::Setting(_) => design::Tone::Warning,
-            Self::Unreadable { .. } => design::Tone::Error,
-        }
+        self.severity().tone()
     }
 
     pub fn list_words(&self, ended: bool) -> String {
@@ -173,7 +170,6 @@ impl RunFolderFault {
 pub struct SavedRunInfo {
     pub path: PathBuf,
     pub id: Option<Uuid>,
-    /// The encounter it came from.
     pub source: Uuid,
     pub encounter: String,
     pub label: String,
@@ -181,7 +177,6 @@ pub struct SavedRunInfo {
     pub round: u64,
     pub outcome: String,
     pub saved_at: Option<u64>,
-    /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
     /// The bytes the row was drawn from, when the list could read them.
     pub seen: Option<Print>,
@@ -210,7 +205,6 @@ impl SavedRunInfo {
     }
 }
 
-/// The run that a press saw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunTarget {
     pub path: PathBuf,

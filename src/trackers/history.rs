@@ -2,11 +2,12 @@
 use super::view::result_words;
 use super::{
     ChangeLookup, Definition, Refused, RestoreFault, Rules, Start, State, Trackers, ids, label,
-    ledger, place_name, removal, restore_op, turn, with_dependents,
+    ledger, place_name, removal, restore_op, touched_later, with_dependents,
 };
 use crate::design::{Acts, count, signed};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::slice::from_ref;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +36,7 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
     let mut rows: HashMap<String, Vec<Row>> = HashMap::new();
     let changes = Changes(ledger.changes.iter().map(|e| (e.id.as_str(), e)).collect());
     for entry in &ledger.changes {
-        let one = std::slice::from_ref(entry);
+        let one = from_ref(entry);
         let (key, words) = match &entry.action {
             Action::Change(change) => {
                 let line = change.instance.as_ref();
@@ -74,20 +75,14 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
         );
         out.push((None, words));
     }
-    let trackers = rules
-        .trackers
-        .iter()
-        .map(|t| (t.note, &t.key, t.def.as_ref().err()));
-    let marks = rules
-        .day_marks
-        .iter()
-        .map(|m| (m.note, &m.key, m.def.as_ref().err()));
+    let trackers = rules.trackers.iter();
+    let trackers = trackers.filter_map(|t| Some((t.note, &t.key, t.def.as_ref().err()?)));
+    let marks = rules.day_marks.iter();
+    let marks = marks.filter_map(|m| Some((m.note, &m.key, m.def.as_ref().err()?)));
     for (note, key, error) in trackers.chain(marks) {
-        if let Some(error) = error {
-            let member = rules.member_names.get(&(note, key.clone()));
-            let name = member.map_or(key, |(name, _)| name);
-            out.push((Some(note), format!("{name}: {error}")));
-        }
+        let member = rules.member_names.get(&(note, key.clone()));
+        let name = member.map_or(key, |(name, _)| name);
+        out.push((Some(note), format!("{name}: {error}")));
     }
     for ((key, line), entries) in &state.missing_lines {
         let owner = rules.trackers.iter().find(|tracker| tracker.key == *key);
@@ -157,26 +152,13 @@ pub enum Place {
 /// that they raised.
 pub struct Deletion {
     place: Place,
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     /// The act by its label and changes: `Take seal: Keyring +1`.
     pub name: String,
     pub label: String,
     pub detail: String,
     /// The changes of other acts that go too, with their sessions. The DM confirms them.
     pub related: Vec<(Option<Uuid>, String)>,
-}
-
-impl Deletion {
-    /// Whether the ledger can lose these entries now.
-    pub(super) fn stands(&self, trackers: &Trackers) -> bool {
-        let Trackers {
-            rules,
-            today,
-            ledger,
-            ..
-        } = trackers;
-        !self.entries.is_empty() && removal(rules, today, ledger, &self.entries, false).is_ok()
-    }
 }
 
 impl Trackers {
@@ -198,20 +180,20 @@ impl Trackers {
             name = format!("{name}: {changes}");
         }
         let related = others.iter().map(|other| {
-            let one = std::slice::from_ref(other);
+            let one = from_ref(other);
             let words = result_words(&self.rules, &self.ledger, &self.state, one);
             (other.session, words)
         });
         let related = related.collect();
-        let (label, detail) = match (entries.len(), others.len()) {
-            (1, _) => ("Delete tracker change".to_owned(), name.clone()),
-            (all, 0) => (format!("Delete {all} tracker changes"), name.clone()),
-            (all, more) => {
-                let more = count(more, "related entry", "related entries");
-                let detail = format!("{name} and {more}");
-                (format!("Delete {all} tracker changes"), detail)
-            }
+        let label = match entries.len() {
+            1 => "Delete tracker change".to_owned(),
+            all => format!("Delete {all} tracker changes"),
         };
+        let mut detail = name.clone();
+        if !others.is_empty() {
+            let more = count(others.len(), "related entry", "related entries");
+            detail = format!("{name} and {more}");
+        }
         Deletion {
             place,
             entries,
@@ -262,19 +244,18 @@ impl Trackers {
             let related = related.collect::<Vec<_>>().join(" ");
             words = format!("{words} With it: {related}");
         }
-        let undo = format!("Undo delete {name}");
+        let (undo, entries) = (format!("Undo delete {name}"), shown.entries.clone());
         store(self).done(object, words, undo, move |trackers| {
             let restored = trackers.commit(|rules, ledger, today| {
-                let taken: HashSet<_> = ledger.changes.iter().filter_map(turn).collect();
-                let twice = |entry: &&Entry| turn(entry).is_some_and(|turn| taken.contains(&turn));
-                if let Some(entry) = placed.iter().map(|(_, entry)| entry).find(twice) {
-                    let later = label(rules, ledger, std::slice::from_ref(entry));
-                    return Err(Refused::DependsOn(later));
-                }
-                restore_op(rules, today, ledger, placed.clone()).map_err(|why| match why {
+                let op = restore_op(rules, today, ledger, placed.clone());
+                let op = op.map_err(|why| match why {
                     RestoreFault::Stale(cause) => cause,
                     RestoreFault::Dependent(name) => Refused::DependsOn(name),
-                })
+                })?;
+                match touched_later(&ledger.apply(&op)?, &entries, false) {
+                    Some(later) => Err(Refused::DependsOn(label(rules, ledger, from_ref(later)))),
+                    None => Ok(op),
+                }
             });
             restored.map(|_| ())
         });

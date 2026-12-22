@@ -39,7 +39,6 @@ pub fn today(book: &Clock<'_>) -> Today {
     }
 }
 
-/// The house rule notes in play as the files hold them now.
 pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource) -> Rules {
     let read = |path: &str| {
         std::fs::read_to_string(campaign.path.join(path)).map_err(|error| {
@@ -113,18 +112,10 @@ pub struct Made {
     object: String,
     entries: Vec<Entry>,
     label: String,
-    raised: Option<NoticeRef>,
     pub session: Option<Uuid>,
     /// The title and the notes of the event that `Add to Timeline` makes.
     pub title: String,
     pub words: String,
-}
-
-#[derive(Default)]
-struct Results {
-    acts: Acts<Trackers>,
-    deleted: Acts<Trackers>,
-    made: HashMap<String, Rc<Made>>,
 }
 
 #[derive(Default)]
@@ -158,10 +149,9 @@ pub struct Trackers {
     pub deleted: Acts<Trackers>,
     /// The house rule note of the last deletion: a refusal shows there.
     pub deleted_in: Option<Uuid>,
-    /// The last act on each object.
     made: HashMap<String, Rc<Made>>,
     /// The results of the campaigns that were open before.
-    shelved: HashMap<PathBuf, Results>,
+    shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
     /// Where the last act was made: Ctrl+Z works there.
     pub pressed_in: AskedIn,
     pub asking: Option<Asking>,
@@ -175,7 +165,7 @@ pub struct Trackers {
     pub wants_notice: Option<NoticeRef>,
     wants_timeline: Option<Rc<Made>>,
     /// The deletion that the DM looks at in place of a refused Undo.
-    pub wants_review: Option<history::Deletion>,
+    pub wants_review: Option<Rc<history::Deletion>>,
     pub wants_event: Option<String>,
     pub wants_rules: bool,
     pub wants_house_rule_note: bool,
@@ -210,10 +200,7 @@ impl Trackers {
         let Some(campaign) = campaign else { return };
         self.follow_clock(timeline);
         if let Some(index) = index
-            && self
-                .index
-                .as_ref()
-                .is_none_or(|old| old.generation() != index.generation())
+            && self.index.as_ref().map(|old| old.generation()) != Some(index.generation())
         {
             self.manifest = Some(index.manifest(campaign));
             self.index = Some(index);
@@ -231,23 +218,21 @@ impl Trackers {
     fn change_campaign(&mut self, campaign: Option<&Campaign>) {
         let mut shelved = std::mem::take(&mut self.shelved);
         if let Some(old) = &self.campaign {
-            let results = Results {
-                acts: std::mem::take(&mut self.acts),
-                deleted: std::mem::take(&mut self.deleted),
-                made: std::mem::take(&mut self.made),
-            };
+            let results = (
+                std::mem::take(&mut self.acts),
+                std::mem::take(&mut self.deleted),
+            );
             shelved.insert(old.path.clone(), results);
         }
-        let results = campaign
+        let (acts, deleted) = campaign
             .and_then(|campaign| shelved.remove(&campaign.path))
             .unwrap_or_default();
         *self = Self {
             campaign: campaign.cloned(),
             played: self.played,
             next_id: self.next_id,
-            acts: results.acts,
-            deleted: results.deleted,
-            made: results.made,
+            acts,
+            deleted,
             shelved,
             ..Self::default()
         };
@@ -309,7 +294,6 @@ impl Trackers {
         self.rules.in_play()
     }
 
-    /// Something left out of the count can hide notices.
     pub fn due_incomplete(&self) -> bool {
         !self.rules.problems.is_empty()
             || !self.state.missing_lines.is_empty()
@@ -321,7 +305,6 @@ impl Trackers {
         self.due_rows.len()
     }
 
-    /// Moves on at each change of what the views show.
     pub fn revision(&self) -> Revision {
         self.revision.revision()
     }
@@ -378,16 +361,12 @@ impl Trackers {
     /// A notice that opens again with no choices kept has no change ticked.
     fn ask_again(&mut self) {
         self.choose_again.retain(|id| !self.ended.contains(id));
-        for row in self
-            .due_rows
-            .iter_mut()
-            .filter(|row| !row.checks.is_empty())
-        {
-            let mut ticks = row.checks.iter().map(|(_, tick)| tick);
+        let rows = self.due_rows.iter_mut();
+        for row in rows.filter(|row| !row.checks.is_empty()) {
+            let ticks = row.checks.iter().map(|(_, tick)| tick);
             let id = &row.notice.id;
-            if self.lost.remove(id) && !ticks.any(|tick| self.unticked.contains(tick)) {
-                let ticks = row.checks.iter().map(|(_, tick)| tick.clone());
-                self.unticked.extend(ticks);
+            if self.lost.remove(id) && !ticks.clone().any(|tick| self.unticked.contains(tick)) {
+                self.unticked.extend(ticks.cloned());
                 self.choose_again.insert(id.clone());
             }
             if self.choose_again.contains(id) {
@@ -451,26 +430,40 @@ impl Trackers {
         Err(why)
     }
 
-    /// One act on `object`, called `name` when it is refused. Its result keeps the Undo.
-    fn act(&mut self, from: &AskedIn, object: String, name: &str, act: Act<'_>) -> bool {
+    /// One act on `object`, called `name` when it is refused. An act on a notice needs the campaign
+    /// day at the click, `now`, to be the one on screen.
+    fn act(
+        &mut self,
+        from: &AskedIn,
+        (object, name): (String, &str),
+        now: Option<Clock<'_>>,
+        act: Act<'_>,
+    ) -> bool {
+        let seen = self.today.clone();
+        if let Some(now) = now {
+            self.follow_clock(now);
+        }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
-        let entries = match self
-            .commit(|rules, ledger, today| act.build(rules, ledger, today, session, next_id))
-        {
+        let done = self.commit(|rules, ledger, today| match (&seen, today) {
+            (Today::Day(seen), Today::Day(now)) if seen != now => {
+                Err(Refused::Changed(Part::DayCount))
+            }
+            _ => act.build(rules, ledger, today, session, next_id),
+        });
+        let entries = match done {
             Ok(Op::Append(entries)) => entries,
             Ok(_) => return true,
-            Err(why) => return self.refuse(name, &why),
+            Err(why) => {
+                self.acts
+                    .refuse(format!("Nothing was recorded for {name}. {why}"));
+                return false;
+            }
         };
         let label = label(&self.rules, &self.ledger, &entries);
         let words = view::result_words(&self.rules, &self.ledger, &self.state, &entries);
         let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
-        let raised = self.state.due.iter().find(|notice| {
-            let change = notice.id.change();
-            entries.iter().any(|entry| change == Some(&entry.id))
-        });
         let made = Rc::new(Made {
-            raised: raised.map(|notice| notice.id.clone()),
             object,
             entries,
             label,
@@ -484,12 +477,6 @@ impl Trackers {
         true
     }
 
-    fn refuse(&mut self, name: &str, why: &str) -> bool {
-        let words = format!("Nothing was recorded for {name}. {why}");
-        self.acts.refuse(words);
-        false
-    }
-
     /// The result of an act. It offers `Add to Timeline` until the event is there.
     fn show(&mut self, made: &Rc<Made>, add: bool) {
         let (undone, added) = (made.clone(), made.clone());
@@ -498,7 +485,11 @@ impl Trackers {
             .done(&made.object, &made.words, undo, move |trackers| {
                 trackers.take_back(&undone)
             });
-        if let Some(notice) = made.raised.clone() {
+        let raised = self.state.due.iter().map(|notice| &notice.id).find(|id| {
+            let mut entries = made.entries.iter();
+            entries.any(|entry| id.change() == Some(&entry.id))
+        });
+        if let Some(notice) = raised.cloned() {
             self.acts.offer("Show notice", move |trackers| {
                 trackers.wants_notice = Some(notice.clone());
             });
@@ -515,37 +506,26 @@ impl Trackers {
         let undo = |rules: &Rules, ledger: &Ledger, today: &Today| {
             removal(rules, today, ledger, &made.entries, true)
         };
-        let Err(why) = self.commit(undo) else {
-            return Ok(());
-        };
+        let done = self.commit(undo).map(|_| ());
         let refused = undo(&self.rules, &self.ledger, &self.today);
-        if matches!(refused, Err(Refused::DependsOn(_))) {
-            let review = {
-                let (object, entry) = (made.object.clone(), made.entries[0].clone());
-                move |trackers: &Trackers| {
-                    let place = history::Place::Result(object.clone());
-                    trackers.deletion(place, &entry)
-                }
-            };
-            if review(self).stands(self) {
-                self.acts
-                    .offer_on(&made.object, "Review delete…", move |trackers| {
-                        let review = review(trackers);
-                        trackers.wants_review = review.stands(trackers).then_some(review);
-                    });
+        if done.is_err() && matches!(refused, Err(Refused::DependsOn(_))) {
+            let place = history::Place::Result(made.object.clone());
+            let review = Rc::new(self.deletion(place, &made.entries[0]));
+            let entries = &review.entries;
+            if removal(&self.rules, &self.today, &self.ledger, entries, false).is_ok() {
+                let ask = move |trackers: &mut Self| trackers.wants_review = Some(review.clone());
+                self.acts.offer_on(&made.object, "Review delete…", ask);
             }
         }
-        Err(why)
+        done
     }
 
     /// The act to add to the Timeline, while no later change touched what it changed.
     pub fn event_to_add(&mut self) -> Option<Rc<Made>> {
         let made = self.wants_timeline.take()?;
-        let now = self.ledger.changes.iter().map(|e| (e.id.as_str(), e));
-        let now: HashMap<&str, &Entry> = now.collect();
-        let held = |entry: &Entry| now.get(entry.id.as_str()) == Some(&entry);
-        let whole = made.entries.iter().all(held);
-        if !whole || touched_later(&self.ledger, &made.entries, true).is_some() {
+        let first = &made.entries[0];
+        let held = self.ledger.change(&first.id) == Some(first);
+        if !held || touched_later(&self.ledger, &made.entries, true).is_some() {
             let words = "Nothing was added to the Timeline. A later change replaced this one.";
             self.acts.refuse(words);
             return None;
@@ -570,7 +550,7 @@ impl Trackers {
             action: action.quick(),
             asked,
         };
-        self.act(from, object, &action.label, act)
+        self.act(from, (object, &action.label), None, act)
     }
 
     /// An action that asks for an amount opens its field in view `from`. Any other is done now.
@@ -603,7 +583,6 @@ impl Trackers {
         self.asking.as_ref().filter(|asking| asking.from == *from)
     }
 
-    /// Whether the field in view `from` takes the keyboard in this frame.
     pub fn take_focus_asking(&mut self, from: &AskedIn) -> bool {
         self.asking(from).is_some() && std::mem::take(&mut self.focus_asking)
     }
@@ -617,12 +596,9 @@ impl Trackers {
 
     /// Leaving the field closes it only while nothing was typed.
     pub fn blur_asking(&mut self, from: &AskedIn) {
-        if self
-            .asking(from)
-            .is_some_and(|asking| !asking.invalid && asking.typed == asking.original)
-        {
-            self.asking = None;
-        }
+        let untouched = |asking: &mut Asking| !asking.invalid && asking.typed == asking.original;
+        self.asking
+            .take_if(|asking| asking.from == *from && untouched(asking));
     }
 
     /// Enter applies the number, and keeps the field when nothing was recorded. Escape closes it.
@@ -645,7 +621,8 @@ impl Trackers {
                     instance,
                     value,
                 };
-                self.act(from, view::line_object(key, instance), &name, act)
+                let object = view::line_object(key, instance);
+                self.act(from, (object, &name), None, act)
             }
         };
         if !done {
@@ -662,44 +639,15 @@ impl Trackers {
         );
     }
 
-    /// An act on a notice, on the campaign day at the click.
-    fn act_on(
-        &mut self,
-        drawn: &Notice,
-        (object, name): (String, &str),
-        from: &AskedIn,
-        now: Clock<'_>,
-        act: Act<'_>,
-    ) -> bool {
-        let seen = self.today.clone();
-        self.follow_clock(now);
-        if let (NoticeRef::Day { .. }, Today::Day(seen), Today::Day(now)) =
-            (&drawn.id, seen, &self.today)
-            && seen != *now
-        {
-            return self.refuse(name, &view::refusal(Refused::Changed(Part::DayCount)));
-        }
-        self.act(from, object, name, act)
-    }
-
-    fn end(&mut self, drawn: &Notice, from: &AskedIn, now: Clock<'_>, act: Act<'_>) {
-        let name = drawn.name(&self.rules);
-        self.act_on(drawn, (view::notice_id(&drawn.id), &name), from, now, act);
+    pub fn end(&mut self, drawn: &Notice, act: Act<'_>, from: &AskedIn, now: Clock<'_>) {
+        let (object, name) = (view::notice_id(&drawn.id), drawn.name(&self.rules));
+        self.act(from, (object, &name), Some(now), act);
     }
 
     pub fn press_done(&mut self, drawn: &Notice, ticks: &[Tick], from: &AskedIn, now: Clock<'_>) {
         let ticked: Vec<bool> = ticks.iter().map(|tick| self.ticked(tick)).collect();
         let ticked = &ticked;
-        self.end(drawn, from, now, Act::Done { drawn, ticked });
-    }
-
-    pub fn press_dismiss(&mut self, drawn: &Notice, from: &AskedIn, now: Clock<'_>) {
-        self.end(drawn, from, now, Act::Dismiss { drawn });
-    }
-
-    /// End all open days of a day mark.
-    pub fn dismiss_all(&mut self, drawn: &Notice, from: &AskedIn, now: Clock<'_>) {
-        self.end(drawn, from, now, Act::DismissAll { drawn });
+        self.end(drawn, Act::Done { drawn, ticked }, from, now);
     }
 
     /// Roll a notice's table, or take the typed die. A wrong typed die rolls nothing.
@@ -716,14 +664,14 @@ impl Trackers {
         if typed.is_none() && (!automatic || !words.is_empty()) {
             return;
         }
-        let table = roll.key.table.as_str();
-        let object = format!("{} {table} {}", view::notice_id(&drawn.id), roll.key.count);
+        let (_, table, count, _) = &roll.key;
+        let object = format!("{} {table} {count}", view::notice_id(&drawn.id));
         let act = Act::Roll {
             drawn,
             table,
             typed,
         };
-        if self.act_on(drawn, (object, &roll.label), from, now, act) {
+        if self.act(from, (object, &roll.label), Some(now), act) {
             self.rolls.remove(&roll.key);
         }
     }
@@ -768,36 +716,29 @@ fn ids(entries: &[Entry]) -> HashSet<&str> {
     entries.iter().map(|entry| entry.id.as_str()).collect()
 }
 
-/// A roll in turn: its notice, its table and the name it is for.
-fn turn(entry: &Entry) -> Option<(&NoticeRef, &str, &str)> {
+/// What a later entry can build on: the turn of a roll for names or, with `values`, the value of a
+/// line.
+fn touched(entry: &Entry, values: bool) -> Option<String> {
     match &entry.action {
+        Action::Change(at) => {
+            values.then(|| view::line_object(&at.tracker, at.instance.as_deref()))
+        }
         Action::Notice {
             notice,
             act: NoticeAct::Roll(roll),
-        } => Some((notice, &roll.table, roll.name.as_deref()?)),
-        _ => None,
+        } if roll.name.is_some() => Some(format!("{} {}", view::notice_id(notice), roll.table)),
+        Action::Notice { .. } => None,
     }
 }
 
-/// The newest entry after `entries` that takes the next turn of one of their rolls or, with
-/// `values`, changes one of their lines.
+/// The newest entry after `entries` that builds on one of them.
 fn touched_later<'a>(ledger: &'a Ledger, entries: &[Entry], values: bool) -> Option<&'a Entry> {
     let own = ids(entries);
-    let line = |change: &'_ ledger::ValueChange| (change.tracker.clone(), change.instance.clone());
-    let changes = entries.iter().filter(|_| values).filter_map(Entry::change);
-    let lines: HashSet<_> = changes.map(line).collect();
-    let turns = entries.iter().filter_map(turn);
-    let turns: HashSet<_> = turns.map(|(notice, table, _)| (notice, table)).collect();
-    let touches = |entry: &&Entry| {
-        entry
-            .change()
-            .is_some_and(|change| lines.contains(&line(change)))
-            || turn(entry).is_some_and(|(notice, table, _)| turns.contains(&(notice, table)))
-    };
     let mine = |entry: &Entry| own.contains(entry.id.as_str());
+    let touches: HashSet<_> = entries.iter().filter_map(|e| touched(e, values)).collect();
     let first = ledger.changes.iter().position(mine)?;
     let mut later = ledger.changes[first..].iter().rev();
-    later.find(|entry| !mine(entry) && touches(entry))
+    later.find(|e| !mine(e) && touched(e, values).is_some_and(|what| touches.contains(&what)))
 }
 
 /// Take `entries` out of the ledger, only while it holds them as written, with nothing later that
@@ -809,8 +750,7 @@ fn removal(
     entries: &[Entry],
     undo: bool,
 ) -> Result<Op, Refused> {
-    let needs =
-        |later| Refused::DependsOn(label(rules, ledger, std::slice::from_ref::<Entry>(later)));
+    let needs = |later| Refused::DependsOn(label(rules, ledger, std::slice::from_ref(later)));
     let held = with_dependents(ledger, &entries[0]);
     if held != entries {
         let own = ids(entries);

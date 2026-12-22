@@ -5,6 +5,7 @@ use super::{
 };
 use crate::design::{parse_signed, signed};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
+use splat_campaign::and_list;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,7 +24,6 @@ pub struct Asking {
     pub asked: Asked,
     pub typed: String,
     pub(super) original: String,
-    /// Enter could not read the words.
     pub invalid: bool,
     pub(super) from: AskedIn,
 }
@@ -112,13 +112,10 @@ fn rolled(text: &str) -> String {
 
 /// The names of marks. Marks that share a name also show their values.
 fn told_apart(marks: Vec<(String, i64)>) -> Vec<String> {
-    let mut count = HashMap::<&str, usize>::new();
-    for (name, _) in &marks {
-        *count.entry(name).or_default() += 1;
-    }
-    let shown = marks.iter().map(|(name, at)| match count[name.as_str()] {
-        1 => name.clone(),
-        _ => format!("{name} at {at}"),
+    let same = |name| marks.iter().filter(|(other, _)| other == name).count() > 1;
+    let shown = marks.iter().map(|(name, at)| match same(name) {
+        true => format!("{name} at {at}"),
+        false => name.clone(),
     });
     shown.collect()
 }
@@ -170,20 +167,14 @@ pub(super) fn result_words(
                 None => format!("{}.", rolled(roll)),
             });
         }
-        let marks = |marks: &[i64]| {
-            let named = marks
-                .iter()
-                .map(|at| (short_name(rules, key, line, *at), *at));
-            named.collect::<Vec<_>>()
-        };
-        raised.extend(marks(state.raised_by(&entry.id)));
-        lowered.extend(marks(state.lowered(&entry.id)));
+        let named = |at: &i64| (short_name(rules, key, line, *at), *at);
+        raised.extend(state.raised_by(&entry.id).iter().map(named));
+        lowered.extend(state.lowered(&entry.id).iter().map(named));
     }
     let [raised, lowered] = [raised, lowered].map(told_apart);
-    match raised.as_slice() {
-        [] => {}
-        [one] => words.push(format!("{one} is due.")),
-        [many @ .., last] => words.push(format!("{} and {last} are due.", many.join(", "))),
+    if !raised.is_empty() {
+        let are = if raised.len() > 1 { "are" } else { "is" };
+        words.push(format!("{} {are} due.", and_list(&raised)));
     }
     for name in lowered {
         words.push(format!("{name} is no longer due."));
@@ -195,14 +186,9 @@ pub(super) fn result_words(
 /// changes it is.
 pub type ChangeKey = (String, Option<String>, String, usize);
 pub type Tick = (NoticeRef, ChangeKey);
-/// The next roll of a notice on a table: the rolls made before it, and the name it is for.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct RollKey {
-    notice: NoticeRef,
-    pub table: String,
-    pub(super) count: usize,
-    name: Option<String>,
-}
+/// The next roll of a notice on a table: the notice, the table, the rolls made before it, and the
+/// name it is for.
+pub type RollKey = (NoticeRef, String, usize, Option<String>);
 
 fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
     let mut seen = HashMap::new();
@@ -243,11 +229,8 @@ pub fn effects(rules: &Rules, action: &ActionRef) -> Option<String> {
         return None;
     };
     let elsewhere = |change: &Change| {
-        change
-            .tracker
-            .as_ref()
-            .is_some_and(|key| key != &action.tracker)
-            || change.instance.is_some() && change.instance != action.line
+        let key = change.tracker.as_ref().unwrap_or(&action.tracker);
+        *key != action.tracker || change.instance.is_some() && change.instance != action.line
     };
     let line = action.line.as_deref();
     let words = |change| change_words(rules, &action.tracker, line, change);
@@ -292,13 +275,11 @@ pub(super) fn quick_actions(rules: &Rules) -> Arc<[QuickAction]> {
     actions.into()
 }
 
-/// One table of a notice, with its results so far.
 #[derive(Clone)]
 pub struct DueRoll {
     pub label: String,
     pub key: RollKey,
     range: (i64, i64),
-    /// What the table is for, or the next name and the rolls made.
     pub notes: Vec<String>,
     pub blocked: Option<&'static str>,
     pub results: Vec<String>,
@@ -326,15 +307,12 @@ pub struct DueRow {
     pub rolls: Vec<DueRoll>,
     /// The results of rolls on a table that the mark no longer has.
     pub other_results: Vec<String>,
-    /// Each proposed change, with its place in the DM's choices.
     pub checks: Vec<(String, Tick)>,
     pub short: String,
-    /// The label of `Done`: it names the day while several are due.
     pub finish: String,
     pub dismiss_series: Option<String>,
 }
 
-/// The open notices whose mark is still in play, in the rules' order.
 pub(super) fn due_rows(rules: &Rules, state: &State) -> Vec<DueRow> {
     let open = state.due.iter();
     let mut rows: Vec<_> = open
@@ -359,44 +337,35 @@ pub(super) fn due_rows(rules: &Rules, state: &State) -> Vec<DueRow> {
 
 fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
     let name = |key| rules.table_name(key);
-    let shared = |key| {
-        mark.tables
-            .iter()
-            .filter(|t| name(t.key()) == name(key))
-            .count()
-            > 1
-    };
-    let mut rolls: Vec<_> = mark
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(at, table)| {
-            let key = table.key();
-            let mut label = format!("Roll {}", name(key));
-            let mut notes = Vec::new();
-            if shared(key) {
-                let source = rules.tables.as_ref().and_then(|tables| tables.table(key));
-                let dice = source.map_or(String::new(), |source| format!(", {}", source.dice));
-                label.push_str(&format!(" ({}{dice})", at + 1));
-                if !table.names().is_empty() {
-                    notes.push(format!("For {}", table.names().join(", ")));
-                }
+    let mut rolls = Vec::new();
+    for (at, table) in mark.tables.iter().enumerate() {
+        let (key, names) = (table.key(), table.names());
+        let count = notice.rolls.iter().filter(|r| r.table == key).count();
+        let next = names.get(count);
+        let mut label = format!("Roll {}", name(key));
+        let mut notes = Vec::new();
+        if let Some(next) = next {
+            notes.push(format!("Next {next} · {count} of {} rolled", names.len()));
+        }
+        let mut same = mark.tables.iter().filter(|t| name(t.key()) == name(key));
+        if same.nth(1).is_some() {
+            let source = rules.tables.as_ref().and_then(|tables| tables.table(key));
+            let dice = source.map_or(String::new(), |source| format!(", {}", source.dice));
+            label.push_str(&format!(" ({}{dice})", at + 1));
+            if !names.is_empty() {
+                notes.push(format!("For {}", names.join(", ")));
             }
-            DueRoll {
-                label,
-                key: RollKey {
-                    notice: notice.id.clone(),
-                    table: key.to_owned(),
-                    count: 0,
-                    name: None,
-                },
-                range: roll_range(rules, key).unwrap_or((i64::MIN, i64::MAX)),
-                notes,
-                blocked: None,
-                results: Vec::new(),
-            }
-        })
-        .collect();
+        }
+        let all_rolled = !names.is_empty() && next.is_none();
+        rolls.push(DueRoll {
+            label,
+            key: (notice.id.clone(), key.to_owned(), count, next.cloned()),
+            range: roll_range(rules, key).unwrap_or((i64::MIN, i64::MAX)),
+            notes,
+            blocked: all_rolled.then_some("Each name has its roll."),
+            results: Vec::new(),
+        });
+    }
     let mut other_results = Vec::new();
     for roll in &notice.rolls {
         let table = || name(&roll.table);
@@ -406,24 +375,9 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
             roll.value,
             roll.row
         );
-        match rolls.iter_mut().find(|due| due.key.table == roll.table) {
+        match rolls.iter_mut().find(|due| due.key.1 == roll.table) {
             Some(due) => due.results.push(words),
             None => other_results.push(words),
-        }
-    }
-    for (roll, table) in rolls.iter_mut().zip(mark.tables) {
-        let made = |other: &&super::ledger::TableRoll| other.table == roll.key.table;
-        let count = notice.rolls.iter().filter(made).count();
-        let names = table.names();
-        roll.key.count = count;
-        roll.key.name = names.get(count).cloned();
-        match names.get(count) {
-            Some(next) => roll.notes.insert(
-                0,
-                format!("Next {next} · {count} of {} rolled", names.len()),
-            ),
-            None if names.is_empty() => {}
-            None => roll.blocked = Some("Each name has its roll."),
         }
     }
     let words = |change| change_words(rules, &notice.key, notice.instance.as_deref(), change);

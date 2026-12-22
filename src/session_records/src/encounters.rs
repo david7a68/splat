@@ -1,6 +1,7 @@
 //! The encounter notes of a campaign, and the names by which a session plan links them.
 use crate::difficulty::{Difficulty, Summary};
 use crate::encounter_run::SavedRunInfo;
+use splat_campaign::and_list;
 use splat_content::content::links::fold;
 use splat_content::matching::KeyedNames;
 use splat_design::design::resolved::Resolved;
@@ -218,13 +219,11 @@ impl PlanNames {
         Resolved::from_matches(named.map(|at| self.files[at].0))
     }
 
-    /// The fight with this id, when one file holds it.
     pub fn run_fight(&self, id: Uuid) -> Option<usize> {
-        let mut fights = self.by_id.get(&id)?.iter().filter_map(|&at| {
-            let PlanTarget::Fight(at) = self.files[at].0 else {
-                return None;
-            };
-            Some(at)
+        let copies = self.by_id.get(&id)?.iter();
+        let mut fights = copies.filter_map(|&at| match self.files[at].0 {
+            PlanTarget::Fight(at) => Some(at),
+            PlanTarget::Group(_) => None,
         });
         fights.next().filter(|_| fights.next().is_none())
     }
@@ -236,15 +235,12 @@ impl PlanNames {
             Resolved::Many(items) => items.as_slice(),
             Resolved::None => return None,
         };
-        let id = |target: &PlanTarget| match target {
+        let mut ids = matches.iter().map(|target| match target {
             PlanTarget::Fight(at) => Some(self.files[*at].3),
             PlanTarget::Group(_) => None,
-        };
-        let first = id(matches.first()?)?;
-        matches
-            .iter()
-            .all(|target| id(target) == Some(first))
-            .then_some(first)
+        });
+        let first = ids.next()??;
+        ids.all(|id| id == Some(first)).then_some(first)
     }
 
     fn one(&self, name: &str, group: bool) -> Option<Uuid> {
@@ -253,7 +249,6 @@ impl PlanNames {
         (named.len() == 1 && file.0.is_group() == group).then_some(file.3)
     }
 
-    /// The group that `target` names, when it names exactly one file.
     pub fn one_group(&self, target: &str) -> Option<Uuid> {
         self.one(target, true)
     }
@@ -283,10 +278,8 @@ impl PlannedIn {
         }
         self.take_out(note);
         for name in forms.iter().flat_map(PlanForm::links) {
-            self.by_name
-                .entry(bare_path(name))
-                .or_default()
-                .insert(note);
+            let notes = self.by_name.entry(bare_path(name)).or_default();
+            notes.insert(note);
         }
         let file = file.to_owned();
         self.notes.insert(
@@ -311,12 +304,10 @@ impl PlannedIn {
     }
 
     fn take_out(&mut self, note: Uuid) {
-        let forms = self.notes.remove(&note).map(|source| source.forms);
-        for name in forms
-            .iter()
-            .flat_map(|forms| forms.iter())
-            .flat_map(PlanForm::links)
-        {
+        let Some(source) = self.notes.remove(&note) else {
+            return;
+        };
+        for name in source.forms.iter().flat_map(PlanForm::links) {
             let name = bare_path(name);
             if let Some(notes) = self.by_name.get_mut(&name) {
                 notes.remove(&note);
@@ -363,21 +354,15 @@ impl PlannedIn {
                 sessions.push((label, *id));
             }
         }
-        let words = match numbers.as_slice() {
-            [] => None,
-            _ if numbers.len() < sessions.len() => {
-                Some(format!("Planned in {} sessions", sessions.len()))
-            }
-            [one] => Some(format!("Planned in Session {one}")),
-            [first @ .., last] if first.len() < 3 => Some(format!(
-                "Planned in Sessions {} and {last}",
-                first.join(", ")
-            )),
-            [a, b, c, more @ ..] => Some(format!(
-                "Planned in Sessions {a}, {b}, {c} and {} more",
-                more.len()
-            )),
-            _ => None,
+        let count = numbers.len();
+        if count > 3 {
+            numbers.splice(3.., [format!("{} more", count - 3)]);
+        }
+        let words = match count {
+            0 => None,
+            _ if count < sessions.len() => Some(format!("Planned in {} sessions", sessions.len())),
+            1 => Some(format!("Planned in Session {}", numbers[0])),
+            _ => Some(format!("Planned in Sessions {}", and_list(&numbers))),
         };
         (words, sessions)
     }
@@ -408,7 +393,6 @@ impl Template {
 pub struct Roster {
     pub parts: Summary,
     pub words: String,
-    /// How many rows the roster has, on any side.
     pub participants: usize,
     /// The words, then the difficulty's form (`… · XP not known`).
     pub hover: String,
@@ -503,7 +487,6 @@ impl Templates {
         self.revision
     }
 
-    /// The rows whose names hold `words` (in lower case).
     pub fn holding(&self, words: &str) -> Held {
         if words.is_empty() {
             return Held((0..self.rows.len()).collect());
@@ -521,23 +504,10 @@ impl Templates {
         self.name_counts.get(name).copied().unwrap_or(0)
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Template> {
-        self.rows.iter()
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
     pub fn into_rows(self) -> Vec<Template> {
         self.rows
     }
 
-    /// `template` in place of the row of its file, or added.
     pub fn put(&mut self, template: Template) {
         let Self {
             mut rows,
@@ -559,10 +529,10 @@ impl Templates {
     }
 }
 
-impl std::ops::Index<usize> for Templates {
-    type Output = Template;
-    fn index(&self, at: usize) -> &Template {
-        &self.rows[at]
+impl std::ops::Deref for Templates {
+    type Target = [Template];
+    fn deref(&self) -> &[Template] {
+        &self.rows
     }
 }
 

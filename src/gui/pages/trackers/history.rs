@@ -246,15 +246,16 @@ pub(crate) fn dialog(
     let now = root.app.trackers.revision();
     let pending = &mut root.pages.trackers.history.deleting;
     if let Some(review) = root.app.trackers.wants_review.take() {
-        *pending = Some((now, Rc::new(review)));
+        *pending = Some((now, review));
     }
     pending.take_if(|(made, _)| *made != now);
     let deletion = pending.as_ref()?.1.clone();
-    let alone = deletion.related.is_empty();
-    let what = if alone {
-        "keeps the later changes. Splat counts their values again."
-    } else {
-        "also removes these changes."
+    let (what, act) = match deletion.related.as_slice() {
+        [] => (
+            "keeps the later changes. Splat counts their values again.",
+            "Delete",
+        ),
+        _ => ("also removes these changes.", "Delete together"),
     };
     let mut words = format!("Deleting “{}” {what}", deletion.name);
     let mut last = None;
@@ -266,7 +267,6 @@ pub(crate) fn dialog(
         last = Some(session);
         words.push_str(&format!(" {change}"));
     }
-    let together = if alone { "Delete" } else { "Delete together" };
     let cancel = |root: &mut SplatRoot| root.pages.trackers.history.deleting = None;
     let delete = kit::clicked(cx, |root| {
         if let Some((_, deletion)) = root.pages.trackers.history.deleting.take() {
@@ -280,7 +280,7 @@ pub(crate) fn dialog(
                 kit::Button::secondary("tracker-cancel-delete", "Cancel")
                     .on_click(kit::clicked(cx, cancel)),
             )
-            .action(kit::Button::destructive("tracker-confirm-delete", together).on_click(delete))
+            .action(kit::Button::destructive("tracker-confirm-delete", act).on_click(delete))
             .on_escape(kit::on_act(cx, cancel))
             .present(window, cx),
     )

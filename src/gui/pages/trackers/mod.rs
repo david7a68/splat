@@ -15,7 +15,7 @@ use crate::trackers::view::{
     Asked, AskedIn, Asking, DueRow, HOUSE_RULE_HELP, MAKE_HOUSE_RULE, RULES_ROUTE, TrackerLine,
     line_actions, notice_id,
 };
-use crate::trackers::{Dated, Definition, Trackers, clock_now};
+use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -25,7 +25,6 @@ const HERE: AskedIn = AskedIn::Trackers;
 
 #[derive(Default)]
 pub struct State {
-    /// The notice that the next frame shows and focuses.
     jump: Option<NoticeRef>,
     more_folded: bool,
     find: String,
@@ -127,7 +126,6 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
-/// Ctrl+T: open Trackers, or go back.
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
@@ -615,7 +613,7 @@ fn due_row(
         } else {
             let (edited, cleared) = (roll.key.clone(), roll.key.clone());
             let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
-            let field = kit::field::roll(id(&format!("enter-{}", roll.key.table)), typed, label)
+            let field = kit::field::roll(id(&format!("enter-{}", roll.key.1)), typed, label)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     root.app.trackers.type_roll(&edited, words);
                 }))
@@ -664,25 +662,25 @@ fn due_row(
         .gap(XS)
         .child(done)
         .children(jump.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+    let end = |act: for<'a> fn(&'a Notice) -> Act<'a>| {
+        let notice = row.notice.clone();
+        move |root: &mut SplatRoot| {
+            let now = clock_now(&mut root.app.timeline);
+            root.app.trackers.end(&notice, act(&notice), &HERE, now)
+        }
+    };
     if !row.checks.is_empty() || row.dismiss_series.is_some() {
         let mut menu = kit::MenuButton::more(id("menu"), id("more"), &row.short);
         if !row.checks.is_empty() {
-            let notice = row.notice.clone();
             let dismiss = kit::MenuItem::new("Dismiss")
                 .detail("End this notice and apply no change.")
-                .on_click(kit::clicked(cx, move |root| {
-                    let now = clock_now(&mut root.app.timeline);
-                    root.app.trackers.press_dismiss(&notice, &HERE, now)
-                }));
+                .on_click(kit::clicked(cx, end(|drawn| Act::Dismiss { drawn })));
             menu = menu.item(dismiss);
         }
         if let Some(label) = &row.dismiss_series {
-            let notice = row.notice.clone();
-            let all = kit::MenuItem::new(label.clone()).on_click(kit::clicked(cx, move |root| {
-                let now = clock_now(&mut root.app.timeline);
-                root.app.trackers.dismiss_all(&notice, &HERE, now)
-            }));
-            menu = menu.item(all);
+            let all = kit::MenuItem::new(label.clone());
+            let press = end(|drawn| Act::DismissAll { drawn });
+            menu = menu.item(all.on_click(kit::clicked(cx, press)));
         }
         finish = finish.child(menu);
     }
@@ -810,7 +808,6 @@ impl View<'_> {
         block
     }
 
-    /// The value is a button: a press opens its field in its place.
     fn value(
         &self,
         key: &str,

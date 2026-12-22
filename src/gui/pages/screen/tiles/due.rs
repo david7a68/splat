@@ -4,7 +4,7 @@
 //! `Small`. Enter or a press on the row opens that notice in Trackers. Only its `Done` button
 //! applies the changes the DM ticked in Trackers. `Dismiss` is inside its row or in the row menu
 //! in a narrow tile. Delete does the same while the row has the keyboard. Both go
-//! through the trackers' own presses (`Trackers::press_done`, `press_dismiss`), so their result
+//! through the trackers' own presses (`Trackers::press_done`, `end`), so their result
 //! and its Undo are the trackers' own, in the shared footer. With nothing due: `Nothing is due`.
 //!
 //! **Cost.** The list and its rows' identities are worked out once for each
@@ -17,9 +17,9 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::trackers::clock_now;
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{AskedIn, DueRow};
+use crate::trackers::{Act, clock_now};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, px};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -336,8 +336,9 @@ fn row(
     let (done_in, dismissed_in) = (from.clone(), from.clone());
     let dismiss: tile::RowAct = Rc::new(move |root, _, cx| {
         let now = clock_now(&mut root.app.timeline);
+        let drawn = &dismissed;
         let trackers = &mut root.app.trackers;
-        trackers.press_dismiss(&dismissed, &dismissed_in, now);
+        trackers.end(drawn, Act::Dismiss { drawn }, &dismissed_in, now);
         cx.notify();
     });
     let checks = !due.checks.is_empty();
@@ -359,7 +360,9 @@ fn row(
                 rule_before: false,
                 act: Rc::new(move |root, _, cx| {
                     let now = clock_now(&mut root.app.timeline);
-                    root.app.trackers.dismiss_all(&all, &by, now);
+                    let drawn = &all;
+                    let trackers = &mut root.app.trackers;
+                    trackers.end(drawn, Act::DismissAll { drawn }, &by, now);
                     cx.notify();
                 }),
             });
