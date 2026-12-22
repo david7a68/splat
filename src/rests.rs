@@ -307,18 +307,10 @@ impl crate::Splat {
         *who != Who::Party || (linked && self.settings.login().is_some())
     }
 
-    /// Why a rest cannot start from the DM screen.
+    /// Why a rest cannot start here.
     pub(crate) fn tile_rest_blocker(&mut self, who: &Who) -> Option<String> {
-        if self.rest_on_sheets(who) {
-            self.rest_blocker(who)
-        } else {
-            self.rest_hold(who).map(str::to_owned)
-        }
-    }
-
-    fn rest_hold(&mut self, who: &Who) -> Option<&'static str> {
         let party = *who == Who::Party;
-        if !self.party.has_members() {
+        let hold = if !self.party.has_members() {
             Some("No players in this campaign’s party yet.")
         } else if self.encounters.has_run() {
             Some(crate::encounters::REST_BLOCKED_BY_RUN)
@@ -328,31 +320,22 @@ impl crate::Splat {
             Some("The Timeline cannot be read, so the rest cannot go on it.")
         } else if party && self.sessions.gv_played().is_none() {
             Some("No session is being played.")
+        } else if self.rest_on_sheets(who) && !self.party.connected() {
+            Some("Connect to D&D Beyond in Settings to send rests to the sheets.")
         } else {
             None
-        }
-    }
-
-    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
-        if let Some(reason) = self.rest_hold(who) {
-            return Some(reason.into());
-        }
-        if !self.party.connected() {
-            return Some("Connect to D&D Beyond in Settings to send rests to the sheets.".into());
+        };
+        if hold.is_some() || !self.rest_on_sheets(who) {
+            return hold.map(str::to_owned);
         }
         let targets = self.rest_targets(who);
-        match (who, targets.as_slice()) {
-            (_, []) => Some("No linked sheet for this rest.".into()),
-            (
-                Who::One(_),
-                [
-                    Target {
-                        name, to: Err(why), ..
-                    },
-                    ..,
-                ],
-            ) => Some(format!("{name}’s sheet: {why}")),
-            (Who::Party, sheets) if sheets.iter().all(|sheet| sheet.to.is_err()) => {
+        let mut held = targets
+            .iter()
+            .map(|sheet| Some((&sheet.name, sheet.to.as_ref().err()?)));
+        match (who, held.clone().flatten().next()) {
+            _ if targets.is_empty() => Some("No linked sheet for this rest.".into()),
+            (Who::One(_), Some((name, why))) => Some(format!("{name}’s sheet: {why}")),
+            (Who::Party, _) if held.all(|held| held.is_some()) => {
                 Some("No player’s sheet can take a rest now.".into())
             }
             _ => None,
@@ -547,6 +530,11 @@ impl crate::Splat {
     }
 
     #[cfg(test)]
+    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
+        self.tile_rest_blocker(who)
+    }
+
+    #[cfg(test)]
     pub(crate) fn simulate_rest_answer(&mut self, id: &str, taken: Result<(), String>) {
         let record = self.party.sheet(id).cloned();
         if let Some((_, sending)) = self.rests.sending.iter().find(|(one, _)| one == id) {
@@ -616,7 +604,6 @@ mod tests {
         connect(&mut app, Account::NotConnected);
         let offline = Some("Connect to D&D Beyond in Settings to send rests to the sheets.");
         assert!(!app.rest_on_sheets(&party));
-        assert_eq!(app.rest_blocker(&party).as_deref(), offline);
         expect(&mut app, "offline", None, offline, None);
 
         connect(&mut app, Account::Connected);

@@ -363,9 +363,11 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     reader.selected = Some("12".into());
     reader.note_change("13");
     assert!(reader.refresh_requested);
-    assert_eq!(reader.take_changed(), ["13"]);
-    assert_eq!(reader.take_changed(), ["13"]);
-    assert!(reader.take_changed().is_empty());
+    let taken = |reader: &mut Reader| reader.take_changed().into_iter().collect::<Vec<_>>();
+    assert_eq!(taken(&mut reader), ["13"]);
+    reader.followup = None;
+    assert_eq!(taken(&mut reader), ["13"]);
+    assert!(taken(&mut reader).is_empty());
     let ctx = StateContext::new();
     let session = Session::for_test(INTERVAL, SAFETY_READ);
     reader.link_for_test("12");
@@ -383,11 +385,12 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
         Some(2),
         "item sharing refreshes the open inventory"
     );
-    assert_eq!(reader.take_changed(), ["12", "13", "14"]);
+    assert_eq!(taken(&mut reader), ["12", "13", "14"]);
     // Someone new: the roster is read, and no sheet is owed yet.
-    reader.take_changed();
+    reader.followup = None;
+    taken(&mut reader);
     reader.note_change("99");
-    assert!(reader.take_changed().is_empty());
+    assert!(taken(&mut reader).is_empty());
 }
 #[test]
 fn replacing_one_characters_sheet_keeps_the_other_characters_edits() {

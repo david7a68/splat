@@ -30,8 +30,6 @@ const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 const INTERVAL: Duration = Duration::from_secs(15);
 /// The longest any sheet goes without a read, even if the stream reports nothing.
 const SAFETY_READ: Duration = Duration::from_secs(60);
-/// D&D Beyond can announce a change before its computed sheet has it.
-const READS_OF_A_CHANGE: u8 = 2;
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
 const PORTRAIT_RETRY: Duration = Duration::from_secs(60 * 60);
 const LIMITED: &str = "D&D Beyond is limiting requests. Updates will retry after a delay.";
@@ -391,8 +389,9 @@ pub struct Reader {
     by_hand: bool,
     /// The Party page shows: with no stream, it reads each 15 seconds.
     pub on_page: bool,
-    /// The members that changed on D&D Beyond, each with the reads still owed.
-    changed: BTreeMap<String, u8>,
+    /// The members that changed on D&D Beyond. Its computed sheet can come later than the news,
+    /// so they stay for the follow-up read.
+    changed: BTreeSet<String>,
     followup: Option<Instant>,
     last_check: Option<Instant>,
     cooldown: Option<Instant>,
@@ -572,7 +571,7 @@ impl Reader {
             self.inventory.invalidate();
         }
         let changed = self.members.iter().filter(|m| id == "*" || m.id == id);
-        let owed: Vec<_> = changed.map(|m| (m.id.clone(), READS_OF_A_CHANGE)).collect();
+        let owed: Vec<_> = changed.map(|m| m.id.clone()).collect();
         self.refresh_requested = true;
         self.next = None;
         if owed.is_empty() && id != "*" {
@@ -584,14 +583,11 @@ impl Reader {
         self.changed.extend(owed);
     }
 
-    /// The members to read for a change, with one read fewer owed for each.
-    fn take_changed(&mut self) -> Vec<String> {
-        let changed = self.changed.keys().cloned().collect();
-        self.changed.retain(|_, owed| {
-            *owed -= 1;
-            *owed > 0
-        });
-        changed
+    fn take_changed(&mut self) -> BTreeSet<String> {
+        if self.followup.is_some() {
+            return self.changed.clone();
+        }
+        std::mem::take(&mut self.changed)
     }
 
     fn wants_refresh(&self, now: Instant) -> bool {

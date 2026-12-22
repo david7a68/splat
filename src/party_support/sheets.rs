@@ -426,52 +426,43 @@ impl SyncStopped {
     }
 }
 
+fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
+    let hp = record.initial.hp;
+    (hp, record.stat("max_hp").unwrap_or(hp))
+}
+
+/// The level, the slots left and the most of each spell and pact pool.
+fn sheet_slots(record: &EntitySnapshot) -> Vec<(i64, i64, i64)> {
+    let pools = record.definition.splat_resources.iter();
+    let pools = pools.filter(|(_, pool)| pool.kind.as_deref() == Some("spell_slot"));
+    let slots = pools.map(|(key, pool)| {
+        let left = record.initial.resources.get(key).unwrap_or(&pool.max);
+        (pool.level.unwrap_or(0), *left, pool.max)
+    });
+    let mut slots: Vec<_> = slots.collect();
+    slots.sort_unstable();
+    slots
+}
+
 /// What a sheet says a character has left.
-pub struct SheetNow<'a>(&'a EntitySnapshot);
-
-impl<'a> SheetNow<'a> {
-    pub fn of(record: &'a EntitySnapshot) -> Self {
-        Self(record)
+pub fn sheet_line(record: &EntitySnapshot) -> String {
+    let (hp, max) = sheet_hp(record);
+    let mut parts = vec![format!("HP {}", fraction(hp, max))];
+    match design::hp_state(Some(hp), Some(max)) {
+        design::HpState::Zero => parts.push("0 HP".to_owned()),
+        design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
+        _ => {}
     }
-
-    fn hp(&self) -> (i64, i64) {
-        let hp = self.0.initial.hp;
-        (hp, self.0.stat("max_hp").unwrap_or(hp))
-    }
-
-    /// The level, the slots left and the most of each spell and pact pool.
-    fn slots(&self) -> Vec<(i64, i64, i64)> {
-        let pools = self.0.definition.splat_resources.iter();
-        let mut slots: Vec<_> = pools
-            .filter(|(_, pool)| pool.kind.as_deref() == Some("spell_slot"))
-            .map(|(key, pool)| {
-                let left = self.0.initial.resources.get(key).unwrap_or(&pool.max);
-                (pool.level.unwrap_or(0), *left, pool.max)
-            })
-            .collect();
-        slots.sort_unstable();
-        slots
-    }
-
-    pub fn line(&self) -> String {
-        let (hp, max) = self.hp();
-        let mut parts = vec![format!("HP {}", fraction(hp, max))];
-        match design::hp_state(Some(hp), Some(max)) {
-            design::HpState::Zero => parts.push("0 HP".to_owned()),
-            design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
-            _ => {}
-        }
-        let temp = self.0.initial.temporary_hp;
-        parts.extend((temp > 0).then(|| format!("Temp {temp}")));
-        parts.extend(self.0.stat("armor_class").map(|ac| format!("AC {ac}")));
-        parts.extend(sheet_conditions(self.0));
-        let slots = self.slots().into_iter();
-        let slots: Vec<_> = slots
-            .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
-            .collect();
-        parts.extend((!slots.is_empty()).then(|| format!("Slots {}", slots.join(", "))));
-        parts.join(" · ")
-    }
+    let temp = record.initial.temporary_hp;
+    parts.extend((temp > 0).then(|| format!("Temp {temp}")));
+    parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
+    parts.extend(sheet_conditions(record));
+    let slots = sheet_slots(record).into_iter();
+    let slots: Vec<_> = slots
+        .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
+        .collect();
+    parts.extend((!slots.is_empty()).then(|| format!("Slots {}", slots.join(", "))));
+    parts.join(" · ")
 }
 
 /// The party together, or `None` with no sheet to go on.
@@ -481,10 +472,9 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
         let (left, max) = values.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         (max > 0).then(|| fraction(left, max))
     };
-    let now = || sheets.iter().map(|record| SheetNow::of(record));
-    let slots = now().flat_map(|sheet| sheet.slots());
+    let slots = sheets.iter().flat_map(|record| sheet_slots(record));
     let slots = sum(slots.map(|(_, left, max)| (left, max)).collect());
-    let hp = sum(now().map(|sheet| sheet.hp()).collect()).unwrap_or_default();
+    let hp = sum(sheets.iter().map(|record| sheet_hp(record)).collect()).unwrap_or_default();
     let mut parts = vec![format!("Saved sheets · HP {hp}")];
     parts.extend(slots.map(|slots| format!("Slots {slots}")));
     parts.push(freshness(oldest, connected).word);
@@ -1049,7 +1039,7 @@ pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence)
 
 #[cfg(test)]
 mod sheet_now_tests {
-    use super::{EntitySnapshot, SheetNow, party_line};
+    use super::{EntitySnapshot, party_line, sheet_line};
     use serde_json::json;
 
     #[test]
@@ -1263,12 +1253,12 @@ mod sheet_now_tests {
     fn a_sheet_says_what_is_left_and_the_party_line_adds_it_up() {
         let record = wizard(10);
         assert_eq!(
-            SheetNow::of(&record).line(),
+            sheet_line(&record),
             "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
         );
         let mut hurt = wizard(10);
         hurt.initial.hp = 9;
-        assert!(SheetNow::of(&hurt).line().starts_with("HP 9/25 · Bloodied"));
+        assert!(sheet_line(&hurt).starts_with("HP 9/25 · Bloodied"));
         let older = wizard(5);
         let line = party_line(&[&record, &older], false).unwrap();
         assert!(

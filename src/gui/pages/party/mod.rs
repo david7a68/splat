@@ -506,13 +506,6 @@ impl Widths {
     fn stats(&self) -> Pixels {
         (self.room * 0.45).clamp(px(384.), px(608.))
     }
-
-    fn inventory_right(&self, count: usize) -> Option<Pixels> {
-        (self.room >= px(1400.)).then(|| {
-            let fraction = if count >= 12 { 0.46 } else { 0.25 };
-            (self.room * fraction).clamp(px(400.), LIST_MEASURE)
-        })
-    }
 }
 
 /// The empty states, or the list and the sheet.
@@ -623,32 +616,17 @@ fn body(
         form
     } else if inventory_open && root.app.party.selected_sheet().is_none() {
         inventory::pane(root, widths.room, window, cx)
-    } else if inventory_open
-        && let Some(bag) =
-            widths.inventory_right(root.app.party.reader.inventory.count().unwrap_or(0))
-    {
-        // Keep stock fixed while switching sheets. Two attack tiles or a
-        // spell column beside actions use at most two reading measures.
-        let sheet_limit = widths.stats() + READER_MEASURE * 2. + L * 3.;
-        let rest = Widths::new((widths.room - bag - L).min(sheet_limit));
-        kit::flex_row()
-            .size_full()
-            .gap(L)
-            .child(
-                div()
-                    .w(rest.room)
-                    .flex_none()
-                    .h_full()
-                    .child(sheet::view(root, connected, rest, None, window, cx)),
-            )
-            .child(
-                div()
-                    .w(bag)
-                    .flex_none()
-                    .h_full()
-                    .child(inventory::pane(root, bag, window, cx)),
-            )
-            .into_any_element()
+    } else if inventory_open && widths.room >= px(1400.) {
+        let bag = (widths.room * 0.3).clamp(px(400.), LIST_MEASURE);
+        let rest = Widths::new(widths.room - bag - L);
+        let sheet = sheet::view(root, connected, rest, None, window, cx);
+        let bag = div()
+            .w(bag)
+            .flex_none()
+            .child(inventory::pane(root, bag, window, cx));
+        let sheet = div().flex_1().min_w_0().child(sheet);
+        let row = kit::flex_row().size_full().gap(L);
+        row.child(sheet).child(bag).into_any_element()
     } else {
         let bag = inventory_open.then(|| inventory::pane(root, widths.stats(), window, cx));
         sheet::view(root, connected, widths, bag, window, cx)

@@ -398,11 +398,8 @@ fn choose(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
     let change = if let Some(definition) = inv.definition(at).filter(|_| free) {
-        Some(Change::Add(
-            definition.clone(),
-            1,
-            inv.catalog_bag().cloned(),
-        ))
+        let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
+        Some(Change::Add(definition.clone(), 1, bag.cloned()))
     } else {
         let held = inv
             .stack(at)
@@ -467,11 +464,10 @@ fn catalog_row(
         0 => String::new(),
         _ => crate::design::count(held as usize, "copy", "copies"),
     };
-    let action = if loose_only { "Choose…" } else { "Add…" };
     let id = named("row", format!("definition-{}-{}", d.kind, d.id));
     let active = root.pages.party.inventory.catalog.active(inv.visible()) == Some(at);
     let c = colors();
-    let row = kit::Row::new(id, format!("{} · {hint} {holding} · {action}", d.name))
+    let row = kit::Row::new(id, format!("{} · {hint} {holding} · Add…", d.name))
         .bind(keys, at, cx.weak_entity())
         .selected(active)
         .height(Density::Read.row())
@@ -491,7 +487,7 @@ fn catalog_row(
                 .flex_none()
                 .child(kit::secondary_text(holding)),
         )
-        .child(kit::text(Type::Small, c.accent, action).flex_none());
+        .child(kit::text(Type::Small, c.accent, "Add…").flex_none());
     Some(row.into_any_element())
 }
 
@@ -796,15 +792,8 @@ fn destination(
     cx: &Context<SplatRoot>,
 ) -> (kit::Dialog, Option<&'static str>) {
     if d.loose_only() {
-        let switch = selected.is_some().then(|| {
-            Button::secondary("inventory-loose", "Switch to Loose items")
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.party.reader.inventory.destination(None)
-                }))
-        });
-        let blocked = switch.as_ref().map(|_| "Choose Loose items first.");
-        let help = kit::help("Containers and packs go in Loose items.");
-        return (dialog.children(switch).child(help), blocked);
+        let help = "Containers and packs go in Loose items.";
+        return (dialog.child(kit::help(help)), None);
     }
     if bags.is_empty() && selected.is_none() {
         return (dialog, None);

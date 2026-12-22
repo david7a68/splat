@@ -108,51 +108,55 @@ pub enum Field {
     Investigation,
 }
 
-/// The numbers of `splat_stats`.
-const STATS: [(&str, Field); 6] = [
-    ("armor_class", Field::ArmorClass),
-    ("max_hp", Field::MaxHp),
-    ("initiative", Field::Initiative),
-    ("passive_perception", Field::Perception),
-    ("passive_insight", Field::Insight),
-    ("passive_investigation", Field::Investigation),
-];
+/// Each field's label, its key in `splat_stats`, its limits and its words in the form. A number
+/// outside its limits is a slip, in the form and in a note.
+type Row = (
+    Field,
+    &'static str,
+    &'static str,
+    std::ops::RangeInclusive<i64>,
+    fn(&mut Form) -> &mut String,
+);
+const FIELDS: [Row; 9] = {
+    use Field::*;
+    [
+        (Name, "Name", "", 0..=0, |f| &mut f.name),
+        (Level, "Level", "", 1..=20, |f| &mut f.level),
+        (Class, "Class", "", 0..=0, |f| &mut f.class),
+        (ArmorClass, "Armor class", "armor_class", 1..=50, |f| {
+            &mut f.armor_class
+        }),
+        (MaxHp, "Maximum HP", "max_hp", 1..=9_999, |f| &mut f.max_hp),
+        (
+            Initiative,
+            "Initiative modifier",
+            "initiative",
+            -20..=20,
+            |f| &mut f.initiative,
+        ),
+        (
+            Perception,
+            "Passive perception",
+            "passive_perception",
+            1..=50,
+            |f| &mut f.perception,
+        ),
+        (Insight, "Passive insight", "passive_insight", 1..=50, |f| {
+            &mut f.insight
+        }),
+        (
+            Investigation,
+            "Passive investigation",
+            "passive_investigation",
+            1..=50,
+            |f| &mut f.investigation,
+        ),
+    ]
+};
 
 impl Field {
-    pub const ALL: [Self; 9] = [
-        Self::Name,
-        Self::Level,
-        Self::Class,
-        Self::ArmorClass,
-        Self::MaxHp,
-        Self::Initiative,
-        Self::Perception,
-        Self::Insight,
-        Self::Investigation,
-    ];
-
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Name => "Name",
-            Self::Level => "Level",
-            Self::Class => "Class",
-            Self::ArmorClass => "Armor class",
-            Self::MaxHp => "Maximum HP",
-            Self::Initiative => "Initiative modifier",
-            Self::Perception => "Passive perception",
-            Self::Insight => "Passive insight",
-            Self::Investigation => "Passive investigation",
-        }
-    }
-
-    /// A number outside its limits is a slip, in the form and in a note.
-    fn limits(self) -> std::ops::RangeInclusive<i64> {
-        match self {
-            Self::Level => 1..=20,
-            Self::MaxHp => 1..=9_999,
-            Self::Initiative => -20..=20,
-            _ => 1..=50,
-        }
+        FIELDS[self as usize].1
     }
 }
 
@@ -165,89 +169,71 @@ impl Form {
             Some(Value::Bool(b)) => b.to_string(),
             _ => String::new(),
         };
-        let stat = |key| {
-            let value = splat_content::content::stat_blocks::stat_value(&entry.fields, key);
-            raw(value)
-        };
         let sheet = entry.fields.get("splat_character");
-        let classes = classes(entry);
-        let classes = classes
-            .iter()
-            .filter_map(|class| class.get("name")?.as_str());
-        let initiative = stat("initiative");
+        let names = classes(entry).iter();
+        let names = names.filter_map(|class| class.get("name")?.as_str());
         let party = entry.fields.get("splat_party");
-        Self {
+        let mut form = Self {
             name: entry.name.clone(),
             level: raw(sheet.and_then(|sheet| sheet.get("level"))),
-            class: classes.collect::<Vec<_>>().join(" / "),
-            armor_class: stat("armor_class"),
-            max_hp: stat("max_hp"),
-            initiative: crate::design::parse_signed(&initiative)
-                .map_or(initiative, |n| format!("{n:+}")),
-            perception: stat("passive_perception"),
-            insight: stat("passive_insight"),
-            investigation: stat("passive_investigation"),
+            class: names.collect::<Vec<_>>().join(" / "),
             guest: party.is_some_and(|party| party["guest"] == true),
+            ..Self::default()
+        };
+        for (.., key, _, slot) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
+            use splat_content::content::stat_blocks::stat_value;
+            *slot(&mut form) = raw(stat_value(&entry.fields, key));
         }
-    }
-
-    fn slot(&mut self, field: Field) -> &mut String {
-        match field {
-            Field::Name => &mut self.name,
-            Field::Level => &mut self.level,
-            Field::Class => &mut self.class,
-            Field::ArmorClass => &mut self.armor_class,
-            Field::MaxHp => &mut self.max_hp,
-            Field::Initiative => &mut self.initiative,
-            Field::Perception => &mut self.perception,
-            Field::Insight => &mut self.insight,
-            Field::Investigation => &mut self.investigation,
+        if let Some(n) = crate::design::parse_signed(&form.initiative) {
+            form.initiative = format!("{n:+}");
         }
+        form
     }
 
     pub fn value(&self, field: Field) -> String {
-        self.clone().slot(field).clone()
+        FIELDS[field as usize].4(&mut self.clone()).clone()
+    }
+
+    /// The typed number, `None` for an empty field, or why the field is wrong.
+    fn number(&self, field: Field) -> Result<Option<i64>, (Field, String)> {
+        let typed = self.value(field);
+        let (_, label, _, limits, _) = &FIELDS[field as usize];
+        if typed.trim().is_empty() {
+            return match field {
+                Field::ArmorClass | Field::MaxHp | Field::Level => {
+                    let words = format!("Enter {}{}.", label[..1].to_lowercase(), &label[1..]);
+                    Err((field, words))
+                }
+                _ => Ok(None),
+            };
+        }
+        let number = crate::design::parse_signed(&typed).filter(|n| limits.contains(n));
+        number.map(Some).ok_or_else(|| {
+            let low = match *limits.start() {
+                low if low < 0 => crate::design::signed(low),
+                low => low.to_string(),
+            };
+            let high = crate::design::grouped_number(limits.end().unsigned_abs() as usize);
+            let words = format!("{label} must be a whole number from {low} to {high}.");
+            (field, words)
+        })
     }
 
     /// The facts, or the first field that is wrong and why.
     pub fn check(&self) -> Result<Facts, (Field, String)> {
-        let enter = |field: Field| {
-            let label = field.label();
-            let words = format!("Enter {}{}.", label[..1].to_lowercase(), &label[1..]);
-            (field, words)
-        };
         if self.name.trim().is_empty() {
             return Err((Field::Name, "Enter a name.".into()));
         }
-        let number = |field: Field| {
-            let typed = self.value(field);
-            if typed.trim().is_empty() && field != Field::Level {
-                return Ok(None);
-            }
-            let limits = field.limits();
-            let number = crate::design::parse_signed(&typed).filter(|n| limits.contains(n));
-            number.map(Some).ok_or_else(|| {
-                let low = match *limits.start() {
-                    low if low < 0 => crate::design::signed(low),
-                    low => low.to_string(),
-                };
-                let high = crate::design::grouped_number(limits.end().unsigned_abs() as usize);
-                let label = field.label();
-                let words = format!("{label} must be a whole number from {low} to {high}.");
-                (field, words)
-            })
-        };
-        let required = |field| number(field)?.map(Some).ok_or_else(|| enter(field));
         Ok(Facts {
             name: self.name.trim().to_owned(),
-            level: number(Field::Level)?.map(i64::unsigned_abs),
+            level: self.number(Field::Level)?.map(i64::unsigned_abs),
             class: self.class.trim().to_owned(),
-            armor_class: required(Field::ArmorClass)?,
-            max_hp: required(Field::MaxHp)?,
-            initiative: number(Field::Initiative)?,
-            perception: number(Field::Perception)?,
-            insight: number(Field::Insight)?,
-            investigation: number(Field::Investigation)?,
+            armor_class: self.number(Field::ArmorClass)?,
+            max_hp: self.number(Field::MaxHp)?,
+            initiative: self.number(Field::Initiative)?,
+            perception: self.number(Field::Perception)?,
+            insight: self.number(Field::Insight)?,
+            investigation: self.number(Field::Investigation)?,
         })
     }
 }
@@ -258,17 +244,6 @@ fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
 }
 
 impl Facts {
-    fn stat(&self, field: Field) -> Option<i64> {
-        match field {
-            Field::ArmorClass => self.armor_class,
-            Field::MaxHp => self.max_hp,
-            Field::Initiative => self.initiative,
-            Field::Perception => self.perception,
-            Field::Insight => self.insight,
-            _ => self.investigation,
-        }
-    }
-
     fn level(&self) -> Value {
         self.level.unwrap_or(1).into()
     }
@@ -299,9 +274,10 @@ pub fn new_note(form: &Form) -> Result<(String, String), String> {
         ("features", empty()),
         ("spells", empty()),
     ]);
-    let stats = STATS.into_iter().filter_map(|(key, field)| {
-        let value = facts.stat(field)?;
-        Some((key.into(), map([("value", value.into())])))
+    let stats = FIELDS.iter().filter(|row| !row.2.is_empty());
+    let stats = stats.filter_map(|(field, _, key, ..)| {
+        let value = form.number(*field).ok()??;
+        Some(((*key).into(), map([("value", value.into())])))
     });
     let note = map([
         ("splat_id", Uuid::new_v4().to_string().into()),
@@ -377,11 +353,13 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
             (vec!["splat_character", "classes"], Some(facts.classes()))
         });
     }
-    for (key, field) in STATS.into_iter().filter(|(_, field)| changed(*field)) {
-        changes.push(match facts.stat(field) {
-            Some(n) => (vec!["splat_stats", key, "value"], Some(n.into())),
-            None => (vec!["splat_stats", key], None),
-        });
+    for (field, _, key, ..) in &FIELDS {
+        if !key.is_empty() && changed(*field) {
+            changes.push(match form.number(*field).ok().flatten() {
+                Some(n) => (vec!["splat_stats", key, "value"], Some(n.into())),
+                None => (vec!["splat_stats", key], None),
+            });
+        }
     }
     if saved.guest != form.guest {
         changes.push((vec!["splat_party", "guest"], Some(form.guest.into())));
@@ -689,7 +667,7 @@ impl ByHand {
 
     pub fn edit(&mut self, field: Field, words: &str) {
         if let Some(draft) = &mut self.form {
-            words.clone_into(draft.form.slot(field));
+            words.clone_into(FIELDS[field as usize].4(&mut draft.form));
             draft.error = None;
         }
     }
@@ -740,9 +718,9 @@ impl ByHand {
         };
         self.select(id);
         if let Some(draft) = &mut self.form {
-            for field in Field::ALL {
-                if old.form.value(field) != old.saved.value(field) {
-                    *draft.form.slot(field) = old.form.value(field);
+            for (.., slot) in &FIELDS {
+                if slot(&mut old.form) != slot(&mut old.saved) {
+                    slot(&mut draft.form).clone_from(slot(&mut old.form));
                 }
             }
             if old.form.guest != old.saved.guest {

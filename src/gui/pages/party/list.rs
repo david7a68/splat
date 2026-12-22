@@ -121,7 +121,7 @@ pub(super) fn list(
                 && keys.active(root) == Some(at)
                 && root.pages.party.members.keys.focused(window)
                 && window.last_input_was_keyboard();
-            member.card((step, height), (&keys, at), focused, window, cx)
+            member.card((step, height), (&keys, at), focused, cx)
         },
         window,
         cx,
@@ -351,54 +351,38 @@ impl<'a> Member<'a> {
         line.child(small(c.muted, &summary.clone().into()).min_w_0())
     }
 
-    /// HP, its state, the conditions that fit, and AC.
-    fn health(&self, conditions: &[String], room: Pixels, window: &Window) -> gpui::Div {
+    /// HP, its state, the conditions and AC.
+    fn health(&self, conditions: &[String], room: Pixels) -> gpui::Div {
         let c = colors();
         let g = self.glance;
-        let measure = |words: &str| kit::measure::width(window, Type::Small, words);
-        let temp = (g.temp > 0).then(|| format!("+{}", g.temp));
-        let ac = format!("AC {}", known(g.ac));
-        let slot = measure(&fraction("", known(g.max_hp)));
-        let current = kit::hp::current_type(g.hp, g.max_hp);
-        let mut space = room
-            - slot
-            - kit::measure::width(window, current, &known(g.hp))
-            - temp
-                .as_deref()
-                .map_or(Pixels::ZERO, |words| measure(words) + XS)
-            - measure(&ac)
-            - XS * 2.;
+        let small = |color, words: String| kit::text(Type::Small, color, words).flex_none();
         let hp = kit::h_flex()
             .gap(XS)
             .flex_none()
-            .child(kit::hp::readout_in_slot(g.hp, g.max_hp, Type::Small, slot))
-            .children(temp.map(|words| kit::text(Type::Small, c.hp.temp, words)));
-        let mut line = kit::h_flex()
+            .child(kit::hp::readout(g.hp, g.max_hp, Type::Small))
+            .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
+        let named = room >= px(190.) || g.hp == Some(0);
+        let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
+            if named {
+                small(color, word.to_owned())
+            } else {
+                kit::icon(icon, Type::Small, color)
+            }
+        });
+        let words = (!conditions.is_empty()).then(|| {
+            let words = conditions.join(" · ");
+            let words = kit::text::one_line(Type::Small, c.participant.condition, words);
+            kit::target(words.min_w_0(), self.part("conditions"))
+        });
+        let ac = small(c.muted, format!("AC {}", known(g.ac)));
+        kit::h_flex()
             .w_full()
             .gap(XS)
             .justify_between()
-            .child(kit::target(hp, self.part("HP")));
-        if let Some((icon, word, color)) = kit::hp::word(g.hp, g.max_hp) {
-            let first = conditions.first();
-            let extra = first.map_or(Pixels::ZERO, |words| measure(words) + XS);
-            let small = kit::measure::icon_width(window, Type::Small, icon);
-            if measure(word) + extra <= space || g.hp == Some(0) {
-                line = line.child(kit::text(Type::Small, color, word).flex_none());
-                space -= measure(word) + XS;
-            } else if small + extra <= space {
-                line = line.child(kit::icon(icon, Type::Small, color));
-                space -= small + XS;
-            }
-        }
-        if !conditions.is_empty() && space > XS {
-            let words = conditions.join(" · ");
-            let words = kit::text::one_line(Type::Small, c.participant.condition, words);
-            line = line.child(kit::target(words.min_w_0(), self.part("conditions")));
-        }
-        line.child(kit::target(
-            kit::secondary_text(ac).flex_none(),
-            self.part("AC"),
-        ))
+            .child(kit::target(hp, self.part("HP")))
+            .children(state)
+            .children(words)
+            .child(kit::target(ac, self.part("AC")))
     }
 
     fn card(
@@ -406,7 +390,6 @@ impl<'a> Member<'a> {
         (width, height): (Pixels, Pixels),
         (keys, at): (&kit::Keys<SplatRoot>, usize),
         focused: bool,
-        window: &mut Window,
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
         let c = colors();
@@ -438,7 +421,7 @@ impl<'a> Member<'a> {
             .whitespace_nowrap()
             .child(name)
             .child(self.subtitle(condition))
-            .child(self.health(rest, room, window))
+            .child(self.health(rest, room))
             .child(kit::hp::bar(g.hp, g.max_hp, g.temp, room))
             .child(kit::h_flex().w_full().justify_between().children(stats));
         let id = format!("party-member-{}", g.id);
@@ -473,36 +456,29 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     let party = &root.app.party;
     let record = party.sheet(id);
     let sync = party.combat_for(id);
-    let state = sync.map_or(SyncState::Off, |sync| sync.state());
     let shown = |state| crate::encounter_run::view::sync_status(state);
     let stale = |word: &str| {
         let age = record.map(|r| format!(" · {}", splat_party::party::record_age(r)));
         let words = format!("{word}{}", age.unwrap_or_default());
-        kit::Status::new(icons::ERROR, words, c.result.error)
-    };
-    let read_only = || {
-        party.connected()
-            && party.combat_sync()
-            && record.is_some_and(|record| record.source.raw["canEdit"] == false)
+        Some(kit::Status::new(icons::ERROR, words, c.result.error))
     };
     if party.sheet_read_failed(id) {
-        Some(stale("Read failed"))
+        return stale("Read failed");
     } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
-        Some(stale(shown(SyncState::Error).word))
+        return stale(shown(SyncState::Error).word);
     } else if party.reader.conflicts.contains_key(id) {
-        Some(kit::Status::new(
-            icons::WARN,
-            "Local edits",
-            c.result.warning,
-        ))
-    } else {
-        let state = match state {
-            SyncState::Off if read_only() => SyncState::ReadOnly,
-            SyncState::Off | SyncState::Matching => return None,
-            state => state,
-        };
-        Some(kit::Status::of(&shown(state)))
+        let status = kit::Status::new(icons::WARN, "Local edits", c.result.warning);
+        return Some(status);
     }
+    let read_only = party.connected()
+        && party.combat_sync()
+        && record.is_some_and(|record| record.source.raw["canEdit"] == false);
+    let state = match sync.map_or(SyncState::Off, |sync| sync.state()) {
+        SyncState::Off if read_only => SyncState::ReadOnly,
+        SyncState::Off | SyncState::Matching => return None,
+        state => state,
+    };
+    Some(kit::Status::of(&shown(state)))
 }
 
 /// A direct route to a player beyond the right edge of the ribbon.
