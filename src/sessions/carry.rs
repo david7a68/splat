@@ -577,11 +577,9 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
+    use super::super::tests::{note_in as note, says, typed, undo};
     use super::*;
-    use crate::{
-        sessions::{Draft, NewNote, create_note},
-        timeline::Kind,
-    };
+    use crate::{sessions::Draft, timeline::Kind};
 
     const LAST: &str = "## Recap of last time\n\nThe party left at dawn.\n\n\
         ## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Ford Ambush]]\n- [x] [[Shrine of Cinders]]\n\
@@ -597,20 +595,6 @@ mod tests {
             name.into(),
             format!("Encounters/{name}.md"),
         )
-    }
-
-    fn note(dir: &Path, number: u32, title: &str, template: &str) -> Note {
-        create_note(
-            dir,
-            &NewNote {
-                number,
-                title,
-                date: "2026-11-01",
-                campaign: "Marches",
-                template,
-            },
-        )
-        .unwrap()
     }
 
     const FORD_RUN: Uuid = Uuid::from_u128(7);
@@ -650,7 +634,6 @@ mod tests {
             static STILL: crate::design::memo::Revision =
                 crate::design::memo::Revised::new(()).revision();
         }
-        let still = STILL.with(|still| *still);
         let mut runs = saved_runs.to_vec();
         for (name, id) in [
             ("Bridge Ambush", Uuid::from_u128(6)),
@@ -659,26 +642,21 @@ mod tests {
             if let Some(fight) = fights.iter().find(|fight| fight.name == name)
                 && !runs.iter().any(|run| run.id == Some(id))
             {
+                let ended = crate::encounter_run::Standing::Ended;
                 runs.push(crate::encounter_run::SavedRunInfo {
                     id: Some(id),
                     source: fight.id,
-                    ..crate::encounter_run::SavedRunInfo::fixture(
-                        format!("{name}.json"),
-                        name,
-                        crate::encounter_run::Standing::Ended,
-                    )
+                    ..crate::encounter_run::SavedRunInfo::fixture(name, name, ended)
                 });
             }
         }
-        let saved_runs = &crate::saved_runs::SavedRuns::new(runs);
-        let plan = Plan {
+        add(&Plan {
             targets: super::super::plan::targets(fights, &[]),
             fights,
             fight_of_run: &crate::encounters::fight_of_run(fights),
-            saved_runs,
-            ..Plan::empty(still)
-        };
-        add(&plan)
+            saved_runs: &crate::saved_runs::SavedRuns::new(runs),
+            ..Plan::empty(STILL.with(|still| *still))
+        })
     }
 
     fn with_plan<R>(fights: &[PlanFight], add: impl FnOnce(&Plan<'_>) -> R) -> R {
@@ -719,34 +697,31 @@ mod tests {
         let text = format!("{}{body}", fs::read_to_string(&tonight.path).unwrap());
         fs::write(&tonight.path, &text).unwrap();
         let mut page = Sessions {
-            selected: Some(tonight.id),
-            notes: crate::design::memo::Revised::new(crate::sessions::list_notes(&dir)),
-            folder: Some(dir.clone()),
-            draft: Some(Draft::open(&tonight.path, tonight.id).unwrap()),
+            folder: Some(dir),
             campaign: Some(campaign.clone()),
             ..Sessions::default()
         };
+        page.refresh();
+        page.select(Some(tonight.id));
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
-            with_plan(&[], |plan| {
-                let previews = page.gv_note_previews(Some(index), plan, true, 0).unwrap();
-                let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
-                for preview in previews.iter().rev() {
-                    let words = match &preview.content {
-                        PreviewContent::Header
-                        | PreviewContent::Hidden
-                        | PreviewContent::EmptySection => String::new(),
-                        PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
-                            format!("{words}\n")
-                        }
-                        PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
-                    };
-                    shown.replace_range(preview.range.clone(), &words);
-                }
-                crate::note_editor::comments::without_comments(&shown).into_owned()
-            })
+            let previews = with_plan(&[], |plan| {
+                page.gv_note_previews(Some(index), plan, true, 0)
+            });
+            let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
+            for preview in previews.unwrap().iter().rev() {
+                let words = match &preview.content {
+                    PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
+                        format!("{words}\n")
+                    }
+                    PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
+                    _ => String::new(),
+                };
+                shown.replace_range(preview.range.clone(), &words);
+            }
+            crate::note_editor::comments::without_comments(&shown).into_owned()
         };
-        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let shown = read(&mut page, &index);
+        let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let shown = read(&mut page, &load());
         for words in [
             "Rune \u{E000}0\u{E000} here.",
             "Wolves at the ford.",
@@ -754,14 +729,18 @@ mod tests {
             "Gate\nThe gate is iron.",
             "After the comment.",
             "The recap’s source is gone: Recent/Same › No such part.",
+            // The same line in a code block stays.
+            "The recap’s source is gone: Sessions/Deleted/Same › What happened.",
+            "![[Sessions/Deleted/Same#What happened]]",
             "![[Archive/Same#What happened]]",
             "Gate has no heading “Nobody”, so its embed shows nothing.",
             "2 notes are named Twin, so its embed shows nothing.",
             "No note is named Nowhere, so its embed shows nothing.",
             "This note embeds itself (",
         ] {
-            assert!(shown.contains(words), "{words}: {shown}");
+            assert_eq!(shown.matches(words).count(), 1, "{words}: {shown}");
         }
+        assert_eq!(shown.matches("Two guards stand watch.").count(), 2);
         for words in [
             "A twin.",
             "The Recent session.",
@@ -771,29 +750,16 @@ mod tests {
         ] {
             assert!(!shown.contains(words), "{words}: {shown}");
         }
-        assert_eq!(shown.matches("Two guards stand watch.").count(), 2);
-        let gone = "The recap’s source is gone: Sessions/Deleted/Same › What happened.";
-        assert_eq!(
-            shown.matches(gone).count(),
-            1,
-            "a code block stays: {shown}"
-        );
         // The files change: the embed reads them now, also with an old index.
         write("Gate.md", "The gate is bronze.\n");
-        fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
-        let rescan = |page: &mut Sessions| {
-            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
-        };
-        rescan(&mut page);
-        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        fs::rename(&last.path, last.path.with_file_name("The Old Road.md")).unwrap();
+        page.refresh();
+        let index = load();
         let shown = read(&mut page, &index);
         assert!(shown.contains("Gate\nThe gate is bronze."), "{shown}");
-        assert!(
-            shown.contains(&format!("source is gone: {} ›", last.link())),
-            "{shown}"
-        );
+        assert!(shown.contains(&format!("source is gone: {} ›", last.link())));
         fs::remove_file(root.path().join("Gate.md")).unwrap();
-        rescan(&mut page);
+        page.refresh();
         let shown = read(&mut page, &index);
         assert!(shown.contains("Gate cannot be read now, so its embed shows nothing."));
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), text);
@@ -912,51 +878,35 @@ mod tests {
             "---\nsummary_model: \"test\"\n---\n\n> This is a draft from an LLM. Check it against your own memory.\n\n## Recap\n\nThe wolves came at dusk.\n",
         )
         .unwrap();
-        let read = |book: &Book| {
-            with_plan(&[], |plan| {
-                Source::read(&last, dir.path(), plan, book).unwrap()
-            })
-        };
-        let source = read(&Book::default());
-        assert_eq!(
-            source.processed.as_deref(),
-            Some("The wolves came at dusk.")
-        );
         let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
-        let mut words = String::new();
-        draft
-            .apply_with_properties(tonight.id, |text| {
+        // The source of the act, the note after it, what it said and its Undo.
+        let press = |draft: &mut Draft| {
+            let source = with_plan(&[], |plan| {
+                Source::read(&last, dir.path(), plan, &Book::default()).unwrap()
+            });
+            let mut words = String::new();
+            let undo = draft.apply_with_properties(tonight.id, |text| {
                 let (text, done) = carry(text, &source).ok()?;
                 words = done;
                 Some(text)
-            })
-            .unwrap();
+            });
+            let text = fs::read_to_string(&tonight.path).unwrap();
+            (source, text, words, undo.unwrap())
+        };
+        let (source, drafted, words, _) = press(&mut draft);
         assert!(words.starts_with("Carried over from Session 1: recap, 1 plan line"));
-        let drafted = fs::read_to_string(&tonight.path).unwrap();
         assert!(drafted.contains(&format!(
             "## Recap of last time\n\n{DRAFT_LINE}\n\nThe wolves came at dusk.\n\n## Plan"
         )));
         assert_eq!(Offer::of(&drafted, &source), None);
 
         // The DM writes What happened in the last note: the draft gives way to the embed.
-        fs::write(
-            &last.path,
-            fs::read_to_string(&last.path).unwrap().replace(
-                "## What happened\n\n",
-                "## What happened\n\nWolves at the ford.\n\n",
-            ),
-        )
-        .unwrap();
-        let source = read(&Book::default());
-        let undo = draft
-            .apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source).ok()?;
-                words = done;
-                Some(text)
-            })
-            .unwrap();
+        let heading = "## What happened\n\n";
+        let written = fs::read_to_string(&last.path).unwrap();
+        let written = written.replace(heading, &format!("{heading}Wolves at the ford.\n\n"));
+        fs::write(&last.path, written).unwrap();
+        let (source, swapped, words, undo) = press(&mut draft);
         assert_eq!(words, "Carried over from Session 1: recap link.");
-        let swapped = fs::read_to_string(&tonight.path).unwrap();
         assert!(swapped.contains(&format!(
             "## Recap of last time\n\n![[{}#What happened]]\n\n## Plan",
             last.link()
@@ -976,6 +926,7 @@ mod tests {
         let fights = [fight("Bridge Ambush"), fight("Shrine of Cinders")];
         let read = || fs::read_to_string(&tonight.path).unwrap();
         let before = read();
+        let label = "Undo carry over from Session 1";
         let open_page = || {
             let mut page = Sessions {
                 folder: Some(dir.path().to_owned()),
@@ -994,18 +945,6 @@ mod tests {
                 let view = page.gv_last_time(book, plan).expect("the Last time line");
                 view.carry.is_some()
             })
-        };
-        let said = |page: &Sessions, words: &str| {
-            let mut acts = page.acts.newest_first();
-            acts.any(|act| act.words.contains(words))
-        };
-        let undo = |page: &mut Sessions| {
-            let mut acts = page.acts.newest_first();
-            let label = Some("Undo carry over from Session 1");
-            let act = acts.find(|act| act.undo.as_deref() == label);
-            let id = act.expect("its Undo").id;
-            drop(acts);
-            design::acts::undo(page, |page| &mut page.acts, id);
         };
 
         // A played fight of tonight ends the offer; a planned Travel or rest does not. A press
@@ -1031,46 +970,42 @@ mod tests {
         fs::write(&last.path, format!("{last_text}The bridge burned.\n")).unwrap();
         carry_over(&mut page, &book);
         assert_eq!(read(), before);
-        assert!(said(&page, "The last session changed."));
+        assert!(says(&page, "The last session changed."));
         fs::write(&last.path, &last_text).unwrap();
         page.refresh();
         assert!(offers(&mut page, &book));
 
         // An edit on disk a moment before is in the words that the act changes.
-        let outside = before.replace(
-            "## What happened\n\n",
-            "## What happened\n\nFrom Obsidian.\n\n",
-        );
+        let heading = "## What happened\n\n";
+        let outside = before.replace(heading, &format!("{heading}From Obsidian.\n\n"));
         fs::write(&tonight.path, &outside).unwrap();
         carry_over(&mut page, &book);
         let carried = read();
         assert!(carried.contains("From Obsidian.") && carried.contains("Who burned the ropes?"));
-        assert!(said(
-            &page,
-            "Carried over from Session 1: recap, 2 plan lines and 2 open threads."
-        ));
+        let done = "Carried over from Session 1: recap, 2 plan lines and 2 open threads.";
+        assert!(says(&page, done));
         assert!(!offers(&mut page, &book), "nothing is left to carry");
         assert!(!offers(&mut open_page(), &book), "nor after a restart");
 
         // An act on another session, then back: the Undo is this session's.
         page.select(Some(last.id));
-        typed(&mut page, "More.\n");
+        typed(page.draft.as_mut().unwrap(), "More.\n");
         page.flush();
         page.follow_left();
         page.select(Some(tonight.id));
         page.follow_left();
-        undo(&mut page);
+        assert_eq!(undo(&mut page, label), None);
         assert_eq!(read(), outside);
-        assert!(!said(&page, "Carried over from"));
+        assert!(!says(&page, "Carried over from"));
 
         // Unsaved words meet a changed file: nothing is written, and the line says why.
         assert!(offers(&mut page, &book));
-        typed(&mut page, "Typed.\n");
+        typed(page.draft.as_mut().unwrap(), "Typed.\n");
         let changed = outside.replace("From Obsidian.", "Changed in Obsidian.");
         fs::write(&tonight.path, &changed).unwrap();
         carry_over(&mut page, &book);
         assert_eq!(read(), changed);
-        assert!(said(&page, "Nothing was carried over."));
+        assert!(says(&page, "Nothing was carried over."));
 
         // A save that failed: the lines wait in the draft, and Undo takes them out of it.
         let mut page = open_page();
@@ -1081,21 +1016,15 @@ mod tests {
         assert_eq!(read(), changed);
         let words = |page: &Sessions| page.draft.as_ref().unwrap().text();
         assert!(words(&page).contains("Who burned the ropes?"));
-        undo(&mut page);
+        undo(&mut page, label);
         assert_eq!(words(&page), changed);
         carry_over(&mut page, &book);
         fail(None);
         page.draft.as_mut().unwrap().save();
         assert!(read().contains("Who burned the ropes?"));
         page.follow_left();
-        undo(&mut page);
+        undo(&mut page, label);
         assert_eq!(read(), changed, "a later save keeps the Undo");
-    }
-
-    fn typed(page: &mut Sessions, words: &str) {
-        let draft = page.draft.as_mut().unwrap();
-        draft.body.own(|body| body.push_str(words));
-        draft.edited();
     }
 
     #[test]

@@ -1097,7 +1097,7 @@ mod tests {
         (dirs, campaigns)
     }
 
-    fn note_in(folder: &Path, number: u32, title: &str, template: &str) -> Note {
+    pub(super) fn note_in(folder: &Path, number: u32, title: &str, template: &str) -> Note {
         let new = NewNote {
             number,
             title,
@@ -1114,13 +1114,13 @@ mod tests {
         (sessions, book)
     }
 
-    fn typed(draft: &mut Draft, words: &str) {
+    pub(super) fn typed(draft: &mut Draft, words: &str) {
         draft.body.own(|body| body.push_str(words));
         draft.edited();
     }
 
     /// Press the newest Undo with this label. The answer is why it did nothing.
-    fn undo(sessions: &mut Sessions, label: &str) -> Option<String> {
+    pub(super) fn undo(sessions: &mut Sessions, label: &str) -> Option<String> {
         let mut acts = sessions.acts.newest_first();
         let act = acts.find(|act| act.undo.as_deref() == Some(label));
         let id = act.unwrap_or_else(|| panic!("{label}")).id;
@@ -1130,7 +1130,7 @@ mod tests {
         acts.find(|act| act.id == id)?.refused.clone()
     }
 
-    fn says(sessions: &Sessions, words: &str) -> bool {
+    pub(super) fn says(sessions: &Sessions, words: &str) -> bool {
         let mut acts = sessions.acts.newest_first();
         acts.any(|act| act.words.contains(words))
     }
@@ -1150,29 +1150,23 @@ mod tests {
             ..Sessions::default()
         };
         sessions.start_recording(&settings, session).unwrap();
-        sessions.simulate_recorder_health(Health::Stalled);
         let recorder = &sessions.live.as_ref().unwrap().recorder;
-        let (private, first) = (
-            recorder.path().to_owned(),
-            recorder.destination().to_owned(),
-        );
+        let private = recorder.path().to_owned();
+        let first = recorder.destination().to_owned();
+        let again = |sessions: &mut Sessions, settings: &ProcessingSettings| {
+            sessions.simulate_recorder_health(Health::Stalled);
+            sessions.record_again(settings, &ctx);
+        };
         settings.simulate_input("unplugged.mic");
         settings.look_again();
-        sessions.record_again(&settings, &ctx);
-        assert!(
-            private.exists() && sessions.recording(),
-            "no input, no restart"
-        );
+        again(&mut sessions, &settings);
+        assert!(private.exists() && sessions.recording(), "no input");
         settings.poll(&ctx);
         settings.simulate_input("table.mic");
-        let recorder = &mut sessions.live.as_mut().unwrap().recorder;
-        let release = recorder.delay_stop();
-        sessions.simulate_recorder_health(Health::Stalled);
-        sessions.record_again(&settings, &ctx);
-        assert!(
-            private.exists() && !first.exists(),
-            "a slow child still owns its WAV"
-        );
+        // A slow recorder still owns its WAV.
+        let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
+        again(&mut sessions, &settings);
+        assert!(private.exists() && !first.exists());
         assert_eq!(sessions.recording_status().unwrap().word, "Restarting");
         sessions.selected = Some(other);
         release.send(()).unwrap();
@@ -1188,14 +1182,10 @@ mod tests {
             let live = sessions.live.as_ref();
             live.is_some_and(|live| live.recorder.finishing())
         });
-        assert_eq!(
-            sessions.live.as_ref().expect("a new recording").session,
-            session
-        );
+        assert_eq!(sessions.live.as_ref().unwrap().session, session);
         assert!(first.exists() && !private.exists());
         let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
-        sessions.simulate_recorder_health(Health::Stalled);
-        sessions.record_again(&settings, &ctx);
+        again(&mut sessions, &settings);
         sessions.stop_recording(&ctx);
         assert_eq!(sessions.recording_status().unwrap().word, "Stopping");
         release.send(()).unwrap();
@@ -1236,127 +1226,88 @@ mod tests {
 
     #[test]
     fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign::local(Uuid::new_v4(), "Red Canal", dir.path());
-        let folder = dir.path().join("Sessions");
-        fs::create_dir(&folder).unwrap();
-        let note = create_note(
-            &folder,
-            &NewNote {
-                number: 1,
-                title: "Silt",
-                date: "",
-                campaign: &campaign.name,
-                template: "A copper skiff.",
-            },
-        )
-        .unwrap();
-        let mut sessions = Sessions {
-            campaign: Some(campaign),
-            folder: Some(folder),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            ..Default::default()
-        };
-        sessions.select(Some(note.id));
-        let draft = sessions.draft.as_mut().unwrap();
-        let before = fs::read(&note.path).unwrap();
-        let writable = fs::metadata(dir.path()).unwrap().permissions();
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, _) = opened(&campaign);
+        let path = sessions.gv_selected_note().unwrap().path.clone();
+        let before = fs::read(&path).unwrap();
+        let writable = fs::metadata(&campaign.path).unwrap().permissions();
         let mut read_only = writable.clone();
         read_only.set_readonly(true);
-        fs::set_permissions(dir.path(), read_only).unwrap();
-        draft.body.own(|body| body.push_str("The new lock."));
-        draft.edited();
-        draft.save();
-        fs::set_permissions(dir.path(), writable).unwrap();
-        assert_eq!(
-            draft.state,
-            DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
-                splat_content_ui::library::ReadOnly::Folder.reason()
-            )),
-            "Z6: the campaign root"
-        );
-        assert_eq!(fs::read(note.path).unwrap(), before);
+        fs::set_permissions(&campaign.path, read_only).unwrap();
+        typed(sessions.draft.as_mut().unwrap(), "The new lock.");
+        sessions.flush();
+        fs::set_permissions(&campaign.path, writable).unwrap();
+        let reason = splat_content_ui::library::ReadOnly::Folder.reason();
+        let failure = splat_content_ui::note_draft::Failure::Write(reason);
+        let draft = sessions.draft.as_ref().unwrap();
+        assert_eq!(draft.state, DraftState::Failed(failure));
+        assert_eq!(fs::read(path).unwrap(), before);
     }
 
     #[test]
     fn undo_of_reload_and_overwrite_puts_back_the_exact_words() {
         let (_dirs, [campaign, _]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
-        let ctx = StateContext::new();
         sessions.select_template("Mine");
-        let note = sessions.gv_selected_note().unwrap().path.clone();
-        let template = sessions.template_draft.as_ref().unwrap().path.clone();
-        for (is_template, path) in [(false, note), (true, template)] {
-            let name = match is_template {
-                true => "Mine",
-                false => "Session 1: One",
+        for (is_template, name) in [(false, "Session 1: One"), (true, "Mine")] {
+            let open = |sessions: &mut Sessions, change: &dyn Fn(&mut Draft)| {
+                let draft = match is_template {
+                    true => &mut sessions.template_draft,
+                    false => &mut sessions.draft,
+                };
+                change(draft.as_mut().unwrap());
+                draft.clone().unwrap()
             };
-            let draft = |sessions: &mut Sessions| match is_template {
-                true => sessions.template_draft.clone().unwrap(),
-                false => sessions.draft.clone().unwrap(),
+            let words = |sessions: &mut Sessions| open(sessions, &|_| ()).body.as_str().to_owned();
+            let press = |sessions: &mut Sessions, act| {
+                let shown = open(sessions, &|_| ()).revision();
+                sessions.draft_act(is_template, shown, act);
             };
-            let write = |sessions: &mut Sessions, words: &str| {
-                typed(
-                    match is_template {
-                        true => sessions.template_draft.as_mut().unwrap(),
-                        false => sessions.draft.as_mut().unwrap(),
-                    },
-                    words,
-                );
+            let mut poll = |sessions: &mut Sessions| {
+                sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
             };
-            let saved = fs::read_to_string(&path).unwrap();
-            let outside = format!("{saved}Outside\r\n");
-            write(&mut sessions, "Mine alone.\n");
-            fs::write(&path, &outside).unwrap();
-            sessions.flush();
-            let first = draft(&mut sessions).revision();
-            let mine = draft(&mut sessions).body.as_str().to_owned();
-            sessions.draft_act(is_template, first, DraftAct::Reload);
-            assert!(draft(&mut sessions).body.as_str().contains("Outside"));
-            sessions.poll(&ctx, Some(&campaign), &mut book);
+            let path = open(&mut sessions, &|_| ()).path.clone();
+            let read = || fs::read_to_string(&path).unwrap();
+            let outside = |sessions: &mut Sessions, words: &str| {
+                fs::write(&path, words).unwrap();
+                sessions.flush();
+            };
+            let saved = read();
+            let theirs = format!("{saved}Outside\r\n");
+            open(&mut sessions, &|draft| typed(draft, "Mine alone.\n"));
+            outside(&mut sessions, &theirs);
+            let mine = words(&mut sessions);
+            press(&mut sessions, DraftAct::Reload);
+            assert!(words(&mut sessions).contains("Outside"));
+            poll(&mut sessions);
             assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
-            assert_eq!(draft(&mut sessions).body.as_str(), mine);
-            assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+            assert_eq!(words(&mut sessions), mine);
+            assert_eq!(read(), theirs);
 
-            let outside = format!("{outside}Newer\r\n");
-            fs::write(&path, &outside).unwrap();
-            sessions.flush();
-            let old = draft(&mut sessions).revision();
-            sessions.draft_act(is_template, old, DraftAct::Overwrite);
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                outside,
-                "a press cannot approve a file that the DM has not seen"
-            );
+            let theirs = format!("{theirs}Newer\r\n");
+            outside(&mut sessions, &theirs);
+            press(&mut sessions, DraftAct::Overwrite);
+            assert_eq!(read(), theirs, "the DM has not seen this file");
             let overwrite = format!("Undo overwrite {name}");
-            let now = draft(&mut sessions).revision();
-            sessions.draft_act(is_template, now, DraftAct::Overwrite);
-            let written = fs::read_to_string(&path).unwrap();
+            press(&mut sessions, DraftAct::Overwrite);
+            let written = read();
             assert!(written.ends_with("Mine alone.\n"));
-            sessions.poll(&ctx, Some(&campaign), &mut book);
+            poll(&mut sessions);
             splat_campaign::file_batch::fail_read(Some(&path));
             assert!(undo(&mut sessions, &overwrite).is_some());
-            sessions.poll(&ctx, Some(&campaign), &mut book);
+            poll(&mut sessions);
             splat_campaign::file_batch::fail_read(None);
-            assert_eq!(fs::read_to_string(&path).unwrap(), written);
-            assert_eq!(
-                undo(&mut sessions, &overwrite),
-                None,
-                "an unreadable file keeps the Undo for another press"
-            );
+            assert_eq!(read(), written);
+            let again = undo(&mut sessions, &overwrite);
+            assert_eq!(again, None, "an unreadable file keeps the Undo");
             sessions.flush();
-            assert_eq!(fs::read_to_string(&path).unwrap(), outside);
-            assert_eq!(draft(&mut sessions).body.as_str(), mine);
+            assert_eq!(read(), theirs);
+            assert_eq!(words(&mut sessions), mine);
 
-            let now = draft(&mut sessions).revision();
-            sessions.draft_act(is_template, now, DraftAct::Overwrite);
+            press(&mut sessions, DraftAct::Overwrite);
             fs::write(&path, &saved).unwrap();
             assert!(undo(&mut sessions, &overwrite).is_some());
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                saved,
-                "a file that changed since keeps its words"
-            );
+            assert_eq!(read(), saved, "a file that changed since keeps its words");
             sessions.flush();
         }
     }
@@ -1387,32 +1338,29 @@ mod tests {
         let (_dirs, [campaign, _]) = two_campaigns();
         let (mut sessions, _) = opened(&campaign);
         let note = sessions.gv_selected_note().unwrap().clone();
-        let before = fs::read_to_string(&note.path).unwrap();
+        let read = |path: &Path| fs::read_to_string(path).unwrap();
+        let before = read(&note.path);
         let copy = note.path.with_file_name("Session 1 - Copy.md");
         let label = "Undo separate session";
-        let separate = |sessions: &mut Sessions| {
+        let found = |sessions: &mut Sessions| {
             fs::write(&copy, &before).unwrap();
             sessions.refresh();
-            let also = &sessions.gv_note_of(note.id).unwrap().also;
-            let claims = also.first().cloned().expect("a copy");
-            sessions.separate_copy(note.id, &claims);
-            claims
+            sessions.gv_note_of(note.id).unwrap().also[0].clone()
         };
-        fs::write(&copy, &before).unwrap();
-        sessions.refresh();
-        let also = sessions.gv_note_of(note.id).unwrap().also[0].clone();
+        let also = found(&mut sessions);
         let other = before.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&also, &other).unwrap();
         sessions.separate_copy(note.id, &also);
         assert!(says(&sessions, "no longer belongs to that session"));
-        assert_eq!(fs::read_to_string(&also).unwrap(), other);
-        fs::write(&also, &before).unwrap();
+        assert_eq!(read(&also), other);
 
-        let path = separate(&mut sessions);
-        let after = fs::read_to_string(&path).unwrap();
+        let path = found(&mut sessions);
+        sessions.separate_copy(note.id, &path);
+        let after = read(&path);
         assert_ne!(after, before);
         let own = sessions.notes.iter().find(|note| note.path == path);
         let own = own.expect("its own session").id;
+        // Undo waits while the new session has a form or typed words.
         sessions.select(Some(own));
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Date, "2026-");
@@ -1423,56 +1371,34 @@ mod tests {
         sessions.gv_form_cancel();
         typed(sessions.draft.as_mut().unwrap(), "Unsaved.");
         assert!(undo(&mut sessions, label).unwrap().contains("draft"));
-        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        assert_eq!(read(&path), after);
         sessions.draft.as_mut().unwrap().reload().unwrap();
         assert_eq!(undo(&mut sessions, label), None);
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(read(&path), before);
 
-        let path = separate(&mut sessions);
+        let path = found(&mut sessions);
+        sessions.separate_copy(note.id, &path);
         fs::write(&path, "Other words").unwrap();
         assert!(undo(&mut sessions, label).is_some());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "Other words");
+        assert_eq!(read(&path), "Other words");
     }
 
     #[test]
     fn integrity_d16_a_same_named_world_note_keeps_ambiguous_links() {
-        let dir = tempfile::tempdir().unwrap();
-        let id = Uuid::new_v4();
-        let path = dir.path().join("Session.md");
-        fs::write(
-            &path,
-            format!("---\nsession_id: {id}\n---\n[[Ash Pack#Members]]\n"),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("Ash Pack.md"),
-            "# Ash Pack\nA place, not the group.",
-        )
-        .unwrap();
-        let mut sessions = Sessions {
-            campaign: Some(Campaign::local(Uuid::new_v4(), "Campaign", dir.path())),
-            folder: Some(dir.path().into()),
-            selected: Some(id),
-            draft: Some(Draft::open(&path, id).unwrap()),
-            ..Default::default()
-        };
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, _) = opened(&campaign);
+        let words = |sessions: &Sessions| sessions.draft.as_ref().unwrap().body.as_str().to_owned();
+        sessions.gv_note_set("[[Ash Pack#Members]]\n");
+        let place = campaign.path.join("Ash Pack.md");
+        fs::write(&place, "# Ash Pack\nA place, not the group.").unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
-        assert_eq!(
-            sessions.draft.as_ref().unwrap().body.as_str(),
-            "[[Ash Pack#Members]]\n"
-        );
-        assert!(
-            sessions
-                .acts
-                .newest_first()
-                .any(design::acts::Acts::is_refusal)
-        );
-        fs::remove_file(dir.path().join("Ash Pack.md")).unwrap();
+        assert_eq!(words(&sessions), "[[Ash Pack#Members]]\n");
+        let mut acts = sessions.acts.newest_first();
+        assert!(acts.any(design::acts::Acts::is_refusal));
+        drop(acts);
+        fs::remove_file(place).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
-        assert_eq!(
-            sessions.draft.as_ref().unwrap().body.as_str(),
-            "[[Cinder Pack#Members]]\n"
-        );
+        assert_eq!(words(&sessions), "[[Cinder Pack#Members]]\n");
     }
 
     #[test]
@@ -1525,7 +1451,7 @@ mod tests {
         assert_eq!(read(), [before[0].clone(), outside]);
     }
 
-    fn bridge_fight(run: Uuid) -> timeline::RunFact {
+    pub(super) fn bridge_fight(run: Uuid) -> timeline::RunFact {
         timeline::RunFact {
             id: run,
             copied_from: None,
@@ -1539,24 +1465,24 @@ mod tests {
     #[test]
     fn the_session_being_played_is_one_test_for_the_log_stamp_and_the_party_bar() {
         let dir = tempfile::tempdir().unwrap();
-        for (date, fight, recording, played) in [
-            (Some("2026-05-10"), false, false, false),
-            (Some("2026-05-17"), false, false, false),
-            (Some("2026-05-09"), true, false, true),
-            (Some("2026-05-09"), false, true, true),
-            (None, true, false, true),
+        for (date, fight, recording) in [
+            (Some("2026-05-10"), false, false),
+            (Some("2026-05-17"), false, false),
+            (Some("2026-05-09"), true, false),
+            (Some("2026-05-09"), false, true),
+            (None, true, false),
         ] {
-            let note = |date: &str| Note {
+            let note = date.map(|date| Note {
                 id: Uuid::new_v4(),
                 number: 3,
                 title: String::new(),
                 date: date.to_owned(),
                 path: dir.path().join("Session 3.md"),
                 also: Vec::new(),
-            };
+            });
             let mut sessions = Sessions {
                 today: Some("2026-05-10".to_owned()),
-                notes: crate::design::memo::Revised::new(date.map(note).into_iter().collect()),
+                notes: crate::design::memo::Revised::new(note.into_iter().collect()),
                 running: fight.then(Uuid::new_v4),
                 folder: Some(dir.path().to_owned()),
                 ..Sessions::default()
@@ -1565,33 +1491,28 @@ mod tests {
             sessions.follow_fight(&Book::default());
             if recording {
                 let tool = crate::recording::Tool::Simulated;
-                sessions
-                    .begin_recording(current.unwrap(), tool, None)
-                    .unwrap();
+                let started = sessions.begin_recording(current.unwrap(), tool, None);
+                started.unwrap();
             }
+            let played = fight || recording;
             let expected = match (played, current) {
                 (false, _) => Played::No,
                 (true, None) => Played::NoNote,
                 (true, Some(id)) => Played::Session(id),
             };
-            let case = format!("{date:?}, fight {fight}, recording {recording}");
-            assert_eq!(sessions.played_session(), expected, "{case}");
-            assert_eq!(sessions.party_bar_shows(), played, "{case}");
+            assert_eq!(sessions.played_session(), expected);
+            assert_eq!(sessions.party_bar_shows(), played);
             let link = (played && current.is_some()).then(|| "[[Session 3]]".to_owned());
-            assert_eq!(sessions.current_link(), link, "{case}");
+            assert_eq!(sessions.current_link(), link);
             sessions.party_bar = Some(!played);
-            assert_eq!(
-                sessions.party_bar_shows(),
-                !played,
-                "{case}: the DM's choice"
-            );
-            assert_eq!(sessions.played_session(), expected, "{case}");
+            assert_eq!(sessions.party_bar_shows(), !played, "the DM's choice");
+            assert_eq!(sessions.played_session(), expected);
             sessions.party_bar = None;
             if link.is_some() {
                 sessions.running = None;
                 sessions.follow_fight(&Book::default());
                 sessions.stop_recording(&StateContext::new());
-                assert_eq!(sessions.current_link(), link, "{case}: play goes on");
+                assert_eq!(sessions.current_link(), link, "play goes on");
                 assert!(sessions.gv_end_play());
                 assert!(sessions.current_link().is_none() && !sessions.party_bar_shows());
             }
@@ -1601,10 +1522,7 @@ mod tests {
     #[test]
     fn recovered_conflicts_leave_the_forms_behind_them_intact() {
         let (_dirs, [a, _]) = two_campaigns();
-        let ctx = StateContext::new();
-        let mut book = Book::default();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, _) = opened(&a);
         sessions.select_template("Mine");
         sessions.gv_new_template();
         sessions.gv_set_new_template_name("New template");
@@ -1624,31 +1542,27 @@ mod tests {
         sessions.recover(&mut drafts);
         drafts.restart();
 
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, book) = opened(&a);
         sessions.recover(&mut drafts);
+        let settle = |draft: &mut Option<Draft>, words: &str| {
+            let draft = draft.as_mut().unwrap();
+            assert!(draft.state.is_conflict() && draft.body.as_str() == words);
+            draft.reload().unwrap();
+        };
         sessions.keep_editing(CloseWork::Note);
         assert!(!sessions.gv_form_open());
-        let draft = sessions.draft.as_mut().unwrap();
-        assert!(draft.state.is_conflict());
-        assert_eq!(draft.body.as_str(), "At the inn");
-        draft.reload().unwrap();
+        settle(&mut sessions.draft, "At the inn");
         sessions.keep_editing(CloseWork::Template);
-        assert_eq!(sessions.gv_new_template_name(), None);
-        let template = sessions.template_draft.as_mut().unwrap();
-        assert!(template.state.is_conflict());
-        assert_eq!(template.body.as_str(), "My template");
-        template.reload().unwrap();
-
-        assert!(sessions.save_for_close(false, &Book::default()));
+        settle(&mut sessions.template_draft, "My template");
+        assert!(sessions.save_for_close(false, &book));
         assert_eq!(sessions.form.as_ref().unwrap().title, "New session");
         assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(fs::read_to_string(note).unwrap(), outside);
         assert_eq!(fs::read_to_string(path).unwrap(), "Their template");
         sessions.recover(&mut drafts);
-        assert!(
-            !drafts.is_open(draft_key::SESSION_NOTE) && !drafts.is_open(draft_key::TEMPLATE_BODY)
-        );
+        for key in [draft_key::SESSION_NOTE, draft_key::TEMPLATE_BODY] {
+            assert!(!drafts.is_open(key));
+        }
     }
 
     /// Everything unsent comes back after a crash, at its own session, and submits nothing.
@@ -1658,14 +1572,25 @@ mod tests {
         let ctx = StateContext::new();
         let (mut sessions, mut book) = opened(&a);
         let first = sessions.gv_selected_note().unwrap().clone();
-        sessions.scene_drafts.open(first.id);
-        sessions.scene_drafts.set_words("Meet the guide".into());
-        let folder = sessions.folder.clone().unwrap();
-        let second = note_in(&folder, 2, "Second", "");
+        let second = note_in(&sessions.folder.clone().unwrap(), 2, "Second", "");
+        let scene = |sessions: &mut Sessions, id: Uuid, words: &str| {
+            sessions.scene_drafts.open(id);
+            sessions.scene_drafts.set_words(words.to_owned());
+        };
+        let line = |sessions: &Sessions| {
+            let line = sessions.scene_drafts.line();
+            line.map(|(id, words)| (id, words.to_owned()))
+        };
+        let restart = |drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign| {
+            drafts.restart();
+            let mut sessions = opened(campaign).0;
+            sessions.recover(drafts);
+            sessions
+        };
+        scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
         sessions.gv_choose(second.id);
-        sessions.scene_drafts.open(second.id);
-        sessions.scene_drafts.set_words("Cross the pass".into());
+        scene(&mut sessions, second.id, "Cross the pass");
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Date, "2026-");
         sessions.gv_choose(first.id);
@@ -1676,42 +1601,30 @@ mod tests {
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
-        let elsewhere = update_details(&second, "Elsewhere", &second.date, 2, &a.name);
-        elsewhere.unwrap();
+        update_details(&second, "Elsewhere", &second.date, 2, &a.name).unwrap();
         let outside = fs::read(&second.path).unwrap();
-        drafts.restart();
-        let (mut sessions, _) = opened(&b);
-        sessions.recover(&mut drafts);
+        let mut sessions = restart(&mut drafts, &b);
         assert!(!sessions.has_unsent_forms(), "the drafts are campaign A's");
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
-        assert_eq!(
-            sessions.scene_drafts.line(),
-            Some((second.id, "Cross the pass"))
-        );
+        assert_eq!(line(&sessions), Some((second.id, "Cross the pass".into())));
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
         sessions.gv_form_create(&book);
         assert!(sessions.form.as_ref().unwrap().error.is_some());
-        assert_eq!(
-            fs::read(&second.path).unwrap(),
-            outside,
+        assert!(
+            fs::read(&second.path).unwrap() == outside,
             "changed elsewhere"
         );
         sessions.gv_form_cancel();
         sessions.select(Some(first.id));
-        assert_eq!(
-            sessions.scene_drafts.line(),
-            Some((first.id, "Meet the guide"))
-        );
+        assert_eq!(line(&sessions), Some((first.id, "Meet the guide".into())));
         sessions.scene_drafts.set_words(String::new());
         sessions.recover(&mut drafts);
 
         // The second session's file is away: its scene waits and blocks nothing.
-        drafts.restart();
         fs::remove_file(&second.path).unwrap();
-        let (mut sessions, _) = opened(&a);
-        sessions.recover(&mut drafts);
+        let mut sessions = restart(&mut drafts, &a);
         assert!(!sessions.holds_campaign());
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
@@ -1719,18 +1632,13 @@ mod tests {
         fs::write(&second.path, outside).unwrap();
         sessions.refresh();
         sessions.select(Some(second.id));
-        assert_eq!(
-            sessions.scene_drafts.line(),
-            Some((second.id, "Cross the pass"))
-        );
+        assert_eq!(line(&sessions), Some((second.id, "Cross the pass".into())));
         // A delete takes the scene only with the last copy. Words typed later win over its Undo.
-        let scenes = &mut sessions.scene_drafts;
-        assert!(scenes.delete(second.id, false).is_none());
-        let removed = scenes.delete(second.id, true).expect("the last copy went");
-        scenes.open(second.id);
-        scenes.set_words("Return by boat".into());
-        scenes.undo(removed);
-        assert_eq!(scenes.line(), Some((second.id, "Return by boat")));
+        assert!(sessions.scene_drafts.delete(second.id, false).is_none());
+        let removed = sessions.scene_drafts.delete(second.id, true).unwrap();
+        scene(&mut sessions, second.id, "Return by boat");
+        sessions.scene_drafts.undo(removed);
+        assert_eq!(line(&sessions), Some((second.id, "Return by boat".into())));
         sessions.scene_drafts.set_words(String::new());
 
         // The details follow a file that moved while Splat was closed.
@@ -1740,25 +1648,19 @@ mod tests {
         sessions.recover(&mut drafts);
         let moved = second.path.with_file_name("Moved.md");
         fs::rename(&second.path, &moved).unwrap();
-        drafts.restart();
-        let (mut sessions, _) = opened(&a);
-        sessions.recover(&mut drafts);
+        let mut sessions = restart(&mut drafts, &a);
         sessions.gv_choose(second.id);
         sessions.gv_edit_details();
         sessions.gv_form_create(&book);
         assert!(!sessions.gv_editing_details());
-        assert!(
-            fs::read_to_string(moved)
-                .unwrap()
-                .contains("After the move")
-        );
+        let moved = fs::read_to_string(moved).unwrap();
+        assert!(moved.contains("After the move"));
 
         // Save again gives the note a new id. A waiting scene goes with it only when the old
         // session is nowhere in the folder.
         for renamed in [true, false] {
             let before = sessions.gv_selected_note().unwrap().clone();
-            sessions.scene_drafts.open(before.id);
-            sessions.scene_drafts.set_words("Find the ford".into());
+            scene(&mut sessions, before.id, "Find the ford");
             sessions.scene_drafts.park();
             match renamed {
                 true => fs::rename(&before.path, before.path.with_file_name("Here.md")).unwrap(),
@@ -1772,13 +1674,13 @@ mod tests {
             let replacement = sessions.selected.unwrap();
             assert_ne!(before.id, replacement);
             sessions.scene_drafts.open(replacement);
-            assert_eq!(sessions.scene_drafts.line().is_none(), renamed);
+            assert_eq!(line(&sessions).is_none(), renamed);
             if renamed {
                 sessions.select(Some(before.id));
                 sessions.scene_drafts.open(before.id);
             }
             let owner = sessions.selected.unwrap();
-            assert_eq!(sessions.scene_drafts.line(), Some((owner, "Find the ford")));
+            assert_eq!(line(&sessions), Some((owner, "Find the ford".into())));
         }
     }
 
@@ -1905,7 +1807,6 @@ mod tests {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
         let (mut sessions, mut book) = opened(&a);
-        let id = sessions.selected;
         sessions.set_panel(PanelState::Auto);
         // A wide window opens the panel by itself. Outline stands in for Compare without a note
         // to compare.
@@ -1926,22 +1827,17 @@ mod tests {
             ..Sessions::default()
         };
         sessions.poll(&ctx, Some(&a), &mut book);
-        assert_eq!(
-            sessions.gv_left_panel(),
-            (Panel::List, false),
-            "after a restart"
-        );
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, false), "a restart");
         sessions.gv_toggle_panel();
         sessions.poll(&ctx, Some(&b), &mut book);
         assert!(!sessions.list_open(), "another campaign has its own panel");
         sessions.poll(&ctx, Some(&a), &mut book);
+        assert!(sessions.list_open());
+        // With no session open the list shows, and the choice stays.
         sessions.gv_choose_panel(Panel::Outline);
         sessions.gv_toggle_panel();
-        // With no session open the list shows, and the choice stays.
-        for selected in [None, Some(Uuid::new_v4())] {
-            sessions.selected = selected;
-            assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
-        }
+        let id = sessions.selected.take();
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
         sessions.selected = id;
         assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
     }

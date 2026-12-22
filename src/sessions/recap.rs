@@ -348,19 +348,9 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::super::recordings::recording_context;
+    use super::super::tests::bridge_fight;
     use super::*;
     use crate::timeline::Kind;
-
-    fn bridge_fight(run: Uuid) -> timeline::RunFact {
-        timeline::RunFact {
-            id: run,
-            copied_from: None,
-            name: "Bridge Ambush".into(),
-            round: 2,
-            state: timeline::RunState::Running,
-            steps: 1,
-        }
-    }
 
     #[test]
     fn recap_uses_prose_and_skips_link_only_lines() {
@@ -428,19 +418,6 @@ mod tests {
         assert!(!context.contains("miller") && context.contains("- Bridge Ambush"));
     }
 
-    fn bridge_ambush() -> PlanFight {
-        PlanFight::unprepared(uuid::Uuid::nil(), "Bridge Ambush".into(), String::new())
-    }
-
-    fn read_plan(
-        body: &str,
-        fights: &[PlanFight],
-        groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
-        beside: bool,
-    ) -> String {
-        compact_plan_for_reading(body, fights, groups, beside)
-    }
-
     #[test]
     fn read_view_keeps_inline_note_and_event_links() {
         let mut book = Book::default();
@@ -482,7 +459,11 @@ mod tests {
             crate::encounter_run::RunGroup::empty(id, "Group.md".into(), "Ash Pack".into());
         group.side = "enemies".into();
         let groups = [std::sync::Arc::new(group)];
-        let fights = [bridge_ambush()];
+        let fights = [PlanFight::unprepared(
+            Uuid::nil(),
+            "Bridge Ambush".into(),
+            String::new(),
+        )];
         for (links, count) in [
             ("- [[Bridge Ambush]]\n- [[Bridge Ambush]]", "2 fights"),
             ("- [[ash pack|The wolves]]", "1 group"),
@@ -495,10 +476,10 @@ mod tests {
             let recap = format!("## Recap of last time\n\n{links}\n\n");
             let source = format!("{recap}## Plan for tonight\n\n{links}\n\n{after}");
             assert_eq!(
-                read_plan(&source, &fights, &groups, true),
+                compact_plan_for_reading(&source, &fights, &groups, true),
                 format!("{recap}{after}")
             );
-            let summary = read_plan(&source, &fights, &groups, false);
+            let summary = compact_plan_for_reading(&source, &fights, &groups, false);
             assert!(
                 summary.contains(&format!("{count}, in the plan")),
                 "{summary}"
@@ -512,7 +493,10 @@ mod tests {
             "- [ ] [[Bridge Ambush]]",
         ] {
             let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(read_plan(&source, &fights, &groups, true), source);
+            assert_eq!(
+                compact_plan_for_reading(&source, &fights, &groups, true),
+                source
+            );
         }
     }
 }
