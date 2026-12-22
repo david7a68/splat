@@ -624,6 +624,7 @@ impl ContentIndex {
         } else {
             (root, path)
         };
+        // A load reads no symbolic link, and this path refuses one.
         let file = crate::library::note_path(folder, relative).ok()?;
         let folders = self.campaign.iter().map(|c| &c.path);
         let folders = folders
@@ -640,13 +641,12 @@ impl ContentIndex {
         {
             return None;
         }
-        // A symbolic link has no stamp: a load does not read it, so the file is gone.
-        let stamp = world::Stamp::of(&file);
-        match stamp.clone().filter(|_| !external) {
+        let stamp = world::Stamp::of(&file).filter(|_| !external);
+        match stamp {
             Some(stamp) => seen.insert(file.clone(), stamp),
             None => seen.remove(&file),
         };
-        if at.is_some() && stamp.is_none() {
+        if at.is_some() && !file.exists() {
             return (own && old?.in_world()).then_some((at, None));
         }
         if old.is_none() {
