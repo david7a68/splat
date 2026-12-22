@@ -1,5 +1,5 @@
 use super::focus::Ring;
-use super::outcome::{Choices, MessageAction};
+use super::message::{Choices, MessageAction};
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{

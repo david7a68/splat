@@ -50,19 +50,6 @@ pub fn temp_hp_text(temp: i64) -> String {
     format!("{} +{temp}", icons::TEMP_HP)
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct AddField {
-    pub words: String,
-    /// The field takes focus on the next frame.
-    pub focus: bool,
-}
-
-impl AddField {
-    pub fn clear(&mut self) {
-        self.words.clear();
-    }
-}
-
 /// A state as an icon, a word and a colour. Colour is never the only signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status<'a> {
@@ -193,15 +180,6 @@ impl Tone {
     }
 }
 
-/// A footer’s messages in their order.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum FooterRank {
-    Answer,
-    Undo,
-    Reason,
-    Notice,
-}
-
 /// When an action was done: a later one is larger. The default is older than all.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ResultOrder(u64);
@@ -210,11 +188,6 @@ impl ResultOrder {
     pub(crate) fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn numbered(n: u64) -> Self {
-        Self(n)
     }
 }
 
