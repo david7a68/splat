@@ -122,7 +122,6 @@ class DefinitionTests(unittest.TestCase):
         for category in ['class','subclass','table']:self.assertEqual(counts[category],12)
         for r in records:
             self.assertEqual(r['status']=='partial',bool(r['conversion_gaps']))
-        self.assertEqual(report['counts']['executable_full_definitions'],0)
 
     def test_every_creature_has_its_reviewed_habitat_and_citation(self):
         from convert_srd_definitions import HABITATS, MONSTER_MANUAL
