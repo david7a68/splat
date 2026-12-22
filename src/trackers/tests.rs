@@ -192,6 +192,9 @@ fn a_race_runs_between_fights() {
     let rolls = [1, 3].map(|at| entry(t, "race_clock", at));
     assert!(delete(t, &rolls[0]).ends_with(words));
     delete(t, &rolls[1]);
+    roll(t, 0);
+    assert_eq!(undo_delete(t, "Rival Track roll").as_deref(), Some(words));
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
     let typed = t.due_rows[0].rolls[0].key.clone();
     t.type_roll(&typed, "5");
     assert_eq!(undo_act(t, "Rival Track roll"), None);
@@ -202,7 +205,6 @@ fn a_race_runs_between_fights() {
     );
     roll(t, 0);
     roll(t, 0);
-    assert_eq!(undo_delete(t, "Rival Track roll").as_deref(), Some(words));
     let kept = t.ledger.clone();
     roll(t, 0);
     assert!(said(t).ends_with("Each name has its roll."));

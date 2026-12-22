@@ -1,9 +1,9 @@
 //! A campaign's saved runs: the rows of the run folder with their index, and the open run over
 //! its own row.
 use crate::encounter_run::{FindRunFault, RunFolderFault, SavedRunInfo, Standing};
+use crate::walks::run_walked;
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::walks::rows_walked;
-use crate::walks::walked;
+pub use crate::walks::runs_walked as rows_walked;
 use imbl::{HashMap, OrdMap, OrdSet};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -185,7 +185,8 @@ impl SavedRuns {
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.rows.values().map(Arc::as_ref).inspect(|_| walked(1))
+        let rows = self.rows.values().map(Arc::as_ref);
+        rows.inspect(|_| run_walked())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
@@ -207,7 +208,8 @@ impl SavedRuns {
         places: Option<&'a OrdSet<Order>>,
     ) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         let rows = places.into_iter().flatten().map(|at| &*self.rows[at]);
-        rows.inspect(|_| walked(1)).filter(|row| !self.covered(row))
+        rows.inspect(|_| run_walked())
+            .filter(|row| !self.covered(row))
     }
 
     /// Each run with this id: a sync conflict can leave two files.
