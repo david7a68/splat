@@ -36,19 +36,14 @@ pub struct Hero {
     /// STR, DEX, CON, INT, WIS, CHA
     scores: [i64; 6],
     proficient: &'static [&'static str],
-    /// Name, to hit, damage dice, damage type, and where it lands: `Reach` or `Range` and its
-    /// feet. A sheet can give none.
-    #[allow(clippy::type_complexity)]
-    attacks: &'static [(
-        &'static str,
-        i64,
-        &'static str,
-        &'static str,
-        Option<(&'static str, u64)>,
-    )],
-    spells: &'static [(&'static str, u64, &'static str)],
-    features: &'static [(&'static str, &'static str)],
-    items: &'static [(&'static str, u64, bool, &'static str)],
+    /// `name: to-hit dice type`, and `Reach` or `Range` with its feet when the sheet gives one.
+    attacks: &'static [&'static str],
+    /// `level name: text`. Nine spells make the long-list filter show.
+    spells: &'static [&'static str],
+    /// `name: text`
+    features: &'static [&'static str],
+    /// `count name: text`
+    items: &'static [&'static str],
     conditions: &'static [&'static str],
 }
 
@@ -66,36 +61,21 @@ pub const HEROES: [Hero; 5] = [
         scores: [18, 12, 16, 10, 13, 8],
         proficient: &["Athletics", "Intimidation", "Perception", "Survival"],
         attacks: &[
-            ("Longsword", 7, "1d8", "Slashing", Some(("Reach", 5))),
-            (
-                "Heavy Crossbow",
-                4,
-                "1d10",
-                "Piercing",
-                Some(("Range", 100)),
-            ),
+            "Longsword: 7 1d8 Slashing Reach 5",
+            "Heavy Crossbow: 4 1d10 Piercing Range 100",
         ],
         spells: &[],
         features: &[
-            (
-                "Second Wind",
-                "Regain Hit Points as a Bonus Action. Short Rest recovers one use.",
-            ),
-            ("Action Surge", "Take one additional action on your turn."),
-            (
-                "Extra Attack",
-                "Attack twice when you take the Attack action.",
-            ),
-            (
-                "Tactical Mind",
-                "Spend a use of Second Wind to add 1d10 to a failed ability check.",
-            ),
+            "Second Wind: Regain Hit Points as a Bonus Action. Short Rest recovers one use.",
+            "Action Surge: Take one additional action on your turn.",
+            "Extra Attack: Attack twice when you take the Attack action.",
+            "Tactical Mind: Spend a use of Second Wind to add 1d10 to a failed ability check.",
         ],
         items: &[
-            ("Plate Armor", 1, true, "Heavy armor. AC 18."),
-            ("Shield", 1, true, "+2 to Armor Class."),
-            ("Longsword", 1, true, "Versatile (1d10). Sap mastery."),
-            ("Rations", 5, false, "One day of food."),
+            "1 Plate Armor: Heavy armor. AC 18.",
+            "1 Shield: +2 to Armor Class.",
+            "1 Longsword: Versatile (1d10). Sap mastery.",
+            "5 Rations: One day of food.",
         ],
         conditions: &[],
     },
@@ -112,63 +92,28 @@ pub const HEROES: [Hero; 5] = [
         scores: [8, 16, 14, 18, 12, 10],
         proficient: &["Arcana", "History", "Investigation", "Insight"],
         attacks: &[
-            ("Dagger", 6, "1d4", "Piercing", Some(("Reach", 5))),
-            ("Fire Bolt", 7, "2d10", "Fire", Some(("Range", 120))),
+            "Dagger: 6 1d4 Piercing Reach 5",
+            "Fire Bolt: 7 2d10 Fire Range 120",
         ],
         spells: &[
-            (
-                "Fire Bolt",
-                0,
-                "Hurl a mote of fire at a creature or object.",
-            ),
-            ("Mage Hand", 0, "A spectral hand appears within range."),
-            // Nine spells keep the long-list filter covered by the navigation scenarios.
-            ("Light", 0, "A small object gives light."),
-            (
-                "Shield",
-                1,
-                "Reaction. +5 to AC until the start of your next turn.",
-            ),
-            (
-                "Magic Missile",
-                1,
-                "Three glowing darts strike creatures of your choice.",
-            ),
-            (
-                "Misty Step",
-                2,
-                "Teleport up to 30 feet to an unoccupied space you can see.",
-            ),
-            (
-                "Web",
-                2,
-                "Conjure a mass of sticky webbing in a 20-foot Cube.",
-            ),
-            (
-                "Fireball",
-                3,
-                "A bright streak blossoms into an explosion in a 20-foot-radius Sphere.",
-            ),
-            (
-                "Counterspell",
-                3,
-                "Attempt to interrupt a creature casting a spell.",
-            ),
+            "0 Fire Bolt: Hurl a mote of fire at a creature or object.",
+            "0 Mage Hand: A spectral hand appears within range.",
+            "0 Light: A small object gives light.",
+            "1 Shield: Reaction. +5 to AC until the start of your next turn.",
+            "1 Magic Missile: Three glowing darts strike creatures of your choice.",
+            "2 Misty Step: Teleport up to 30 feet to an unoccupied space you can see.",
+            "2 Web: Conjure a mass of sticky webbing in a 20-foot Cube.",
+            "3 Fireball: A bright streak blossoms into an explosion in a 20-foot-radius Sphere.",
+            "3 Counterspell: Attempt to interrupt a creature casting a spell.",
         ],
         features: &[
-            (
-                "Arcane Recovery",
-                "Recover expended spell slots on a Short Rest.",
-            ),
-            (
-                "Ritual Adept",
-                "Cast any Wizard spell with the Ritual tag from your spellbook.",
-            ),
-            ("Scholar", "Gain Expertise in one skill."),
+            "Arcane Recovery: Recover expended spell slots on a Short Rest.",
+            "Ritual Adept: Cast any Wizard spell with the Ritual tag from your spellbook.",
+            "Scholar: Gain Expertise in one skill.",
         ],
         items: &[
-            ("Spellbook", 1, true, "Holds your Wizard spells."),
-            ("Quarterstaff", 1, true, "Versatile (1d8). Topple mastery."),
+            "1 Spellbook: Holds your Wizard spells.",
+            "1 Quarterstaff: Versatile (1d8). Topple mastery.",
         ],
         conditions: &[],
     },
@@ -185,32 +130,18 @@ pub const HEROES: [Hero; 5] = [
         scores: [10, 18, 14, 13, 12, 14],
         proficient: &["Acrobatics", "Deception", "Sleight of Hand", "Stealth"],
         attacks: &[
-            ("Shortsword", 7, "1d6", "Piercing", Some(("Reach", 5))),
-            ("Shortbow", 7, "1d6", "Piercing", Some(("Range", 80))),
+            "Shortsword: 7 1d6 Piercing Reach 5",
+            "Shortbow: 7 1d6 Piercing Range 80",
         ],
         spells: &[],
         features: &[
-            (
-                "Sneak Attack",
-                "Once per turn, deal an extra 3d6 damage to one creature you hit.",
-            ),
-            (
-                "Cunning Action",
-                "Dash, Disengage or Hide as a Bonus Action.",
-            ),
-            (
-                "Uncanny Dodge",
-                "Reaction. Halve the damage of an attack you can see.",
-            ),
+            "Sneak Attack: Once per turn, deal an extra 3d6 damage to one creature you hit.",
+            "Cunning Action: Dash, Disengage or Hide as a Bonus Action.",
+            "Uncanny Dodge: Reaction. Halve the damage of an attack you can see.",
         ],
         items: &[
-            (
-                "Studded Leather Armor",
-                1,
-                true,
-                "Light armor. AC 12 + Dexterity.",
-            ),
-            ("Thieves' Tools", 1, false, "Pick locks and disarm traps."),
+            "1 Studded Leather Armor: Light armor. AC 12 + Dexterity.",
+            "1 Thieves' Tools: Pick locks and disarm traps.",
         ],
         conditions: &["Poisoned"],
     },
@@ -226,39 +157,21 @@ pub const HEROES: [Hero; 5] = [
         initiative: 0,
         scores: [14, 10, 14, 11, 18, 13],
         proficient: &["Insight", "Medicine", "Religion", "Persuasion"],
-        attacks: &[("Mace", 5, "1d6", "Bludgeoning", None)],
+        attacks: &["Mace: 5 1d6 Bludgeoning"],
         spells: &[
-            ("Guidance", 0, "Add 1d4 to one ability check."),
-            ("Cure Wounds", 1, "Touch a creature to restore Hit Points."),
-            (
-                "Bless",
-                1,
-                "Up to three creatures add 1d4 to attack rolls and saving throws.",
-            ),
-            (
-                "Spiritual Weapon",
-                2,
-                "Create a floating spectral weapon within range.",
-            ),
-            (
-                "Spirit Guardians",
-                3,
-                "Protective spirits flit around you in a 15-foot Emanation.",
-            ),
+            "0 Guidance: Add 1d4 to one ability check.",
+            "1 Cure Wounds: Touch a creature to restore Hit Points.",
+            "1 Bless: Up to three creatures add 1d4 to attack rolls and saving throws.",
+            "2 Spiritual Weapon: Create a floating spectral weapon within range.",
+            "3 Spirit Guardians: Protective spirits flit around you in a 15-foot Emanation.",
         ],
         features: &[
-            (
-                "Channel Divinity",
-                "Channel divine energy to fuel magical effects.",
-            ),
-            (
-                "Sear Undead",
-                "Add Wisdom-based Radiant damage when you Turn Undead.",
-            ),
+            "Channel Divinity: Channel divine energy to fuel magical effects.",
+            "Sear Undead: Add Wisdom-based Radiant damage when you Turn Undead.",
         ],
         items: &[
-            ("Chain Mail", 1, true, "Heavy armor. AC 16."),
-            ("Holy Symbol", 1, true, "A spellcasting focus."),
+            "1 Chain Mail: Heavy armor. AC 16.",
+            "1 Holy Symbol: A spellcasting focus.",
         ],
         conditions: &[],
     },
@@ -274,38 +187,19 @@ pub const HEROES: [Hero; 5] = [
         initiative: 2,
         scores: [8, 14, 14, 12, 10, 18],
         proficient: &["Deception", "Intimidation", "Arcana", "Nature"],
-        attacks: &[("Eldritch Blast", 7, "1d10", "Force", Some(("Range", 120)))],
+        attacks: &["Eldritch Blast: 7 1d10 Force Range 120"],
         spells: &[
-            (
-                "Eldritch Blast",
-                0,
-                "A beam of crackling energy streaks toward a creature.",
-            ),
-            ("Hex", 1, "Curse a creature you can see within range."),
-            (
-                "Armor of Agathys",
-                1,
-                "Spectral frost grants Temporary Hit Points.",
-            ),
-            (
-                "Hold Person",
-                2,
-                "A Humanoid makes a Wisdom save or has the Paralyzed condition.",
-            ),
-            (
-                "Hunger of Hadar",
-                3,
-                "Open a gateway to the darkness between the stars.",
-            ),
+            "0 Eldritch Blast: A beam of crackling energy streaks toward a creature.",
+            "1 Hex: Curse a creature you can see within range.",
+            "1 Armor of Agathys: Spectral frost grants Temporary Hit Points.",
+            "2 Hold Person: A Humanoid makes a Wisdom save or has the Paralyzed condition.",
+            "3 Hunger of Hadar: Open a gateway to the darkness between the stars.",
         ],
         features: &[
-            (
-                "Eldritch Invocations",
-                "Fragments of forbidden knowledge grant lasting abilities.",
-            ),
-            ("Pact of the Tome", "Stitch together a Book of Shadows."),
+            "Eldritch Invocations: Fragments of forbidden knowledge grant lasting abilities.",
+            "Pact of the Tome: Stitch together a Book of Shadows.",
         ],
-        items: &[("Leather Armor", 1, true, "Light armor. AC 11 + Dexterity.")],
+        items: &["1 Leather Armor: Light armor. AC 11 + Dexterity."],
         conditions: &[],
     },
 ];
@@ -332,110 +226,106 @@ const SKILLS: [(&str, usize); 18] = [
     ("Persuasion", 5),
 ];
 
+fn described(text: &str) -> (&str, String) {
+    let (name, text) = text.split_once(": ").unwrap();
+    (name, format!("<p>{text}</p>"))
+}
+
+fn numbered(text: &str) -> (u64, &str, String) {
+    let (number, text) = text.split_once(' ').unwrap();
+    let (name, text) = described(text);
+    (number.parse().unwrap(), name, text)
+}
+
 impl Hero {
     pub fn snapshot(&self) -> Result<EntitySnapshot, String> {
         let bonus = 2 + (self.level as i64 - 1) / 4;
         let modifier = |index: usize| (self.scores[index] - 10).div_euclid(2);
-        let abilities: Vec<Value> = ABILITIES
-            .iter()
-            .enumerate()
-            .map(|(index, name)| {
-                json!({
-                    "name": name,
-                    "score": self.scores[index],
-                    "modifier": modifier(index),
-                    "save": modifier(index) + if index == 0 || index == 2 { bonus } else { 0 },
-                })
+        let saves = |index: usize| if index == 0 || index == 2 { bonus } else { 0 };
+        let abilities = ABILITIES.iter().enumerate().map(|(index, name)| {
+            json!({
+                "name": name,
+                "score": self.scores[index],
+                "modifier": modifier(index),
+                "save": modifier(index) + saves(index),
             })
-            .collect();
-        let skills: Vec<Value> = SKILLS
-            .iter()
-            .map(|(name, ability)| {
-                let proficient = self.proficient.contains(name);
-                json!({
-                    "name": name,
-                    "modifier": modifier(*ability) + if proficient { bonus } else { 0 },
-                    "isProficient": proficient,
-                    "isExpert": false,
-                    "isHalfProficient": false,
-                    "isAdvantage": false,
-                    "isDisadvantage": false,
-                })
+        });
+        let abilities: Value = abilities.collect();
+        let trained = |name: &str| self.proficient.contains(&name);
+        let skills = SKILLS.iter().map(|(name, ability)| {
+            json!({
+                "name": name,
+                "modifier": modifier(*ability) + if trained(name) { bonus } else { 0 },
+                "isProficient": trained(name),
+                "isExpert": false,
+                "isHalfProficient": false,
+                "isAdvantage": false,
+                "isDisadvantage": false,
             })
-            .collect();
-        let perception = 10
-            + modifier(4)
-            + if self.proficient.contains(&"Perception") {
-                bonus
-            } else {
-                0
-            };
-        let attacks: Vec<Value> = self
-            .attacks
-            .iter()
-            .map(|(name, hit, dice, kind, lands)| {
-                let range = match lands {
-                    Some(("Reach", feet)) => json!({"label": "Reach", "value": feet}),
-                    Some((_, feet)) => json!({"origin": "Ranged", "value": feet}),
+        });
+        let skills: Value = skills.collect();
+        let perception = 10 + modifier(4) + if trained("Perception") { bonus } else { 0 };
+        let fixed = modifier(0).max(modifier(1));
+        let attacks = self.attacks.iter().map(|attack| {
+            let (name, rest) = attack.split_once(": ").unwrap();
+            let words: Vec<_> = rest.split(' ').collect();
+            let feet = |at: usize| words[at].parse::<u64>().unwrap();
+            json!({
+                "name": name,
+                "toHit": words[0].parse::<i64>().unwrap(),
+                "damage": {"value": {"diceString": words[1], "fixedValue": fixed}, "type": words[2]},
+                "range": match words.get(3) {
+                    Some(&"Reach") => json!({"label": "Reach", "value": feet(4)}),
+                    Some(_) => json!({"origin": "Ranged", "value": feet(4)}),
                     None => Value::Null,
-                };
-                json!({
-                    "name": name,
-                    "toHit": hit,
-                    "damage": {"value": {"diceString": dice, "fixedValue": modifier(0).max(modifier(1))}, "type": kind},
-                    "range": range,
-                })
+                },
             })
-            .collect();
+        });
+        let attacks: Value = attacks.collect();
+        let best = self.scores.iter().max().map_or(0, |score| (score - 10) / 2);
         let casting = if self.spells.is_empty() {
             json!({})
         } else {
             json!({
-                "saveDcs": [{"value": 8 + bonus + self.scores.iter().max().map_or(0, |s| (s - 10) / 2), "sources": [self.class]}],
-                "spellAttacks": [{"value": bonus + self.scores.iter().max().map_or(0, |s| (s - 10) / 2), "sources": [self.class]}],
+                "saveDcs": [{"value": 8 + bonus + best, "sources": [self.class]}],
+                "spellAttacks": [{"value": bonus + best, "sources": [self.class]}],
             })
         };
-        let spells: Vec<Value> = self
-            .spells
-            .iter()
-            .map(|(name, level, text)| {
-                json!({"prepared": true, "definition": {"name": name, "level": level, "description": format!("<p>{text}</p>")}})
+        let spells = self.spells.iter().map(|spell| {
+            let (level, name, text) = numbered(spell);
+            json!({"prepared": true, "definition": {"name": name, "level": level, "description": text}})
+        });
+        let spells: Value = spells.collect();
+        let features = self.features.iter().zip(1..).map(|(feature, id)| {
+            let (name, text) = described(feature);
+            json!({"definition": {"id": id, "name": name, "requiredLevel": 1, "description": text}})
+        });
+        let features: Value = features.collect();
+        let inventory = self.items.iter().zip(1..).map(|(item, id)| {
+            let (quantity, name, text) = numbered(item);
+            json!({
+                "id": id,
+                "quantity": quantity,
+                "equipped": !["Rations", "Thieves' Tools"].contains(&name),
+                "definition": {"id": id, "entityTypeId": 1, "name": name, "description": text},
             })
-            .collect();
-        let features: Vec<Value> = self
-            .features
-            .iter()
-            .enumerate()
-            .map(|(index, (name, text))| {
-                json!({"definition": {"id": index + 1, "name": name, "requiredLevel": 1, "description": format!("<p>{text}</p>")}})
-            })
-            .collect();
-        let inventory: Vec<Value> = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, (name, quantity, equipped, text))| {
-                json!({
-                    "id": index + 1,
-                    "quantity": quantity,
-                    "equipped": equipped,
-                    "definition": {"id": index + 1, "entityTypeId": 1, "name": name, "description": format!("<p>{text}</p>")},
-                })
-            })
-            .collect();
-        let conditions: Vec<Value> = self
-            .conditions
-            .iter()
-            .map(|name| json!({"name": name}))
-            .collect();
+        });
+        let inventory: Value = inventory.collect();
+        let conditions = self.conditions.iter().map(|name| json!({"name": name}));
+        let conditions: Value = conditions.collect();
+        let id: u64 = self
+            .id
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string())?;
+        let campaign: u64 = REMOTE_CAMPAIGN.parse().unwrap();
         // One hero has no portrait, as many D&D Beyond characters have none.
         let portrait = (self.name != "Oren Thistlewick")
             .then(|| format!("https://www.dndbeyond.com/avatars/visual/{}.png", self.id));
         let raw = json!({
-            "id": self.id.parse::<u64>().map_err(|e| e.to_string())?,
+            "id": id,
             "name": self.name,
             "decorations": {"avatarUrl": portrait},
-            "campaign": {"id": REMOTE_CAMPAIGN.parse::<u64>().map_err(|e| e.to_string())?},
+            "campaign": {"id": campaign},
             "race": {"sizeId": 4, "creatureTypeId": 11, "racialTraits": [
                 {"definition": {"name": format!("{} Resilience", self.species), "description": "<p>Your ancestry grants advantage against one kind of harm.</p>"}},
             ]},
@@ -485,9 +375,9 @@ impl Hero {
             },
         });
         let computed = json!({
-            "characterId": self.id.parse::<u64>().map_err(|e| e.to_string())?,
+            "characterId": id,
             "name": self.name,
-            "campaign": {"id": REMOTE_CAMPAIGN.parse::<u64>().map_err(|e| e.to_string())?},
+            "campaign": {"id": campaign},
             "level": self.level,
             "armorClass": self.armor,
             "proficiencyBonus": bonus,
