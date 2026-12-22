@@ -1115,8 +1115,6 @@ pub enum ArmedAction {
     RollForThem,
     /// For a save: roll its damage once, into Amount.
     RollDamage,
-    /// For a save: mark the targets at or above the DC to take half.
-    HalfMade,
     Stop,
 }
 

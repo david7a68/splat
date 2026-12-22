@@ -36,12 +36,11 @@ pub(super) fn view(
             }),
         });
     };
-    let strip = run.strip();
     let mut column = kit::v_flex().gap(XS).w_full();
     for side in crate::screen::fight::of_run(run) {
         column = column.child(kit::text::one_line(Type::Small, c.text, side));
     }
-    if strip.running {
+    if crate::gui::pages::run::is_running(run) {
         if let Some(reminders) = run.turn_reminders() {
             if room.arranging {
                 column = column.child(kit::text::one_line(Type::Strong, c.text, reminders.0));
@@ -86,7 +85,7 @@ pub(super) fn view(
         column = column.child(kit::text::one_line(
             Type::Strong,
             c.text,
-            format!("{} · {}", run.state_words(false), strip.name),
+            format!("{} · {}", run.state_words(false), run.name),
         ));
     }
     if room.arranging {

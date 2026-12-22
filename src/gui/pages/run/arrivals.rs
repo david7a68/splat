@@ -12,11 +12,9 @@ use std::rc::Rc;
 use theme::{Density, Type, TypeFace, colors};
 use uuid::Uuid;
 
-/// More matches scroll.
 const CREATURE_ROWS: usize = 8;
 const TOTAL: Pixels = px(72.0);
 
-/// The matches of the creature search. Up and Down in the search move over them.
 pub(super) struct CreatureList {
     keys: kit::Keys<SplatRoot>,
     list: Option<AnyElement>,
@@ -24,7 +22,6 @@ pub(super) struct CreatureList {
     shown: usize,
 }
 
-/// Two packages can hold one file with one id.
 fn creature_key(creature: &RunCreature) -> String {
     let entry = &creature.entry;
     format!("{:?}|{}|{}", creature.source, entry.path, entry.id)
@@ -169,7 +166,6 @@ fn new_group(run: &mut Run, name: String) {
     run.page.wants_new_group = true;
 }
 
-/// Each party member who is not here, with an initiative total and Add or Mark present.
 fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let joins = run.members_to_join();
     if joins.is_empty() {
@@ -239,7 +235,6 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
 #[derive(Clone)]
 pub(super) struct GroupDrag(Uuid);
 
-/// The list takes a group that the DM drops on it, as Add does.
 pub(super) fn drop_zone(
     zone: gpui::Div,
     id: &'static str,
@@ -288,7 +283,6 @@ fn group_row(
         .h(Density::Read.control())
         .child(kit::icon(icons::DRAG, Type::Strong, color))
         .child(kit::target(title, format!("Arrivals title of {name}")));
-    // A group that cannot join does not drag.
     let ghost = kit::drag::Ghost::new(icons::ADD, name.clone());
     let grip = kit::drag::source(grip, blocked.is_none().then_some((GroupDrag(id), ghost)));
     let (fight, hover) = run.fight_after(group);
@@ -365,7 +359,6 @@ fn group_row(
         .child(div().id(part("faults")).children(faults))
 }
 
-/// Escape clears the field. In an empty field it goes back to the card.
 fn escape(
     cx: &mut Context<SplatRoot>,
     clear: impl Fn(&mut Run) -> String + 'static,

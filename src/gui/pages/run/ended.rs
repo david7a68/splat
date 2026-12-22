@@ -63,7 +63,6 @@ pub(super) fn render(
     if show_panel {
         let id = format!("run-ended-{}-{:?}", run.id(), run.page.panel);
         let scroll = root.pages.run.panel_scroll(&id);
-        // What sync still needs stays above the Log and Prep.
         let mut column = kit::v_flex().gap(theme::XS).children(sync);
         if opened {
             let title = panel::fight_title(run.page.panel).to_owned();
@@ -102,8 +101,7 @@ fn top(run: &Run, room: Pixels, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .child(title)
         .child(kit::secondary_text(run.state().phase.outcome_words()))
         .child(kit::secondary_text(run.rewards().xp_words()));
-    // Undo of the ending continues the fight too.
-    let resume = (!run.undo_continues()).then(|| match run.continue_words() {
+    let resume = (!run.undo_continues()).then(|| match run.continue_blocked {
         Some(reason) => kit::secondary_text(reason)
             .max_w(theme::L * 15.0)
             .into_any_element(),
@@ -135,7 +133,6 @@ fn top(run: &Run, room: Pixels, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .children(run.close_reason().map(kit::secondary_text))
 }
 
-/// One loot line. A note's name in it is a link.
 pub(crate) fn loot_line(
     id: ElementId,
     mark: &'static str,
@@ -162,7 +159,6 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, line) in run.loot_lines(holder).enumerate() {
-        // A table can give the same words twice.
         let id = |n: usize| ElementId::Name(format!("run-loot-{}-{at}-{n}", holder.key).into());
         match line {
             LootLine::Text(words) => {
@@ -216,8 +212,6 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
     column
 }
 
-/// The loot on a creature's card: a summary while it stands, the list with its rolls once it is
-/// down.
 pub(super) fn card_loot(
     run: &Run,
     index: usize,
@@ -276,7 +270,6 @@ pub(crate) fn xp_choice(
     }))
 }
 
-/// The destination belongs to the fight, even if a different session is open.
 pub(crate) fn reward_row(
     sessions: &mut crate::sessions::page::Sessions,
     book: &mut crate::timeline::Book,
@@ -364,44 +357,40 @@ pub(crate) fn reward_row(
     let expected = history
         .map(|(_, rewards, _)| rewards.clone())
         .or_else(|| run.map(Run::rewards));
-    let recorded = shown.recorded.as_deref();
-    let (loot_differs, xp_differs) = recorded
-        .zip(expected.as_ref())
-        .map(|(record, rewards)| {
-            (
-                record.loot != rewards.loot,
-                record
-                    .xp
-                    .as_ref()
-                    .is_some_and(|xp| *xp != rewards.xp_line().0),
-            )
+    let differs = |rewards: &crate::encounter_run::loot::Rewards| {
+        shown.recorded.as_deref().is_some_and(|record| {
+            let xp = record.xp.as_ref();
+            record.loot != rewards.loot || xp.is_some_and(|xp| *xp != rewards.xp_line().0)
         })
-        .unwrap_or_default();
+    };
+    let differs = expected.as_ref().is_some_and(differs);
     let pending = expected.as_ref().map_or(0, |rewards| rewards.not_rolled);
     let note = shown.note();
-    let notice = shown.notice.clone();
     let scope = kit::UndoScope::new("run-rewards");
-    let mut details = scope.column().gap(theme::XS);
-    match shown.status {
-        RewardStatus::InNotes => row = row.child(crate::gui::pages::sessions::in_notes()),
-        RewardStatus::InDraft => row = row.child(kit::secondary_text("In draft")),
-        RewardStatus::Available => {
-            row = row.child(xp_choice("run-reward-xp".into(), &shown.offer, cx));
-            if let Some(review) = shown.offer.review() {
-                details = details.child(kit::secondary_text(review));
-            }
-        }
-    }
-    if let Some(recorded) = recorded {
-        let xp = recorded.xp.as_deref().unwrap_or("No XP");
-        let words = if xp_differs {
-            format!("Recorded · {xp}. XP differs from the fight.")
-        } else {
-            format!("Recorded · {xp}")
-        };
-        details = details.child(kit::secondary_text(words));
-    }
-    let review = shown.offer.review().is_some();
+    let review = shown.offer.review();
+    let recorded = shown.recorded.as_deref().map(|record| {
+        let xp = record.xp.as_deref().unwrap_or("No XP");
+        format!("Recorded · {xp}")
+    });
+    let facts = [
+        review
+            .clone()
+            .filter(|_| add)
+            .map(|words| words.to_string()),
+        recorded,
+        differs.then(|| "The session note differs from the fight.".to_owned()),
+        (add && pending > 0).then(|| {
+            let lines = crate::design::count(pending, "loot line", "loot lines");
+            format!("Add rewards will mark {lines} as not rolled.")
+        }),
+        shown.notice.clone(),
+    ];
+    let opens_note = history.is_some() || differs || review.is_some();
+    row = match shown.status {
+        RewardStatus::InNotes => row.child(crate::gui::pages::sessions::in_notes()),
+        RewardStatus::InDraft => row.child(kit::secondary_text("In draft")),
+        RewardStatus::Available => row.child(xp_choice("run-reward-xp".into(), &shown.offer, cx)),
+    };
     if add || shown.can_undo() {
         let order = shown.undo_order();
         let press = kit::on_window_act(cx, move |root, _, cx| {
@@ -441,7 +430,7 @@ pub(crate) fn reward_row(
             ))
         };
     }
-    if history.is_some() || loot_differs || xp_differs || review {
+    if opens_note {
         row = row.child(
             kit::Button::quiet("run-reward-note", "Open session note")
                 .density(Density::Read)
@@ -453,26 +442,11 @@ pub(crate) fn reward_row(
                 ),
         );
     }
-    Some(
-        details
-            .child(row)
-            .when(add && pending > 0, |column| {
-                let lines = crate::design::count(pending, "loot line", "loot lines");
-                column.child(kit::secondary_text(format!(
-                    "Add rewards will mark {lines} as not rolled."
-                )))
-            })
-            .when(loot_differs, |column| {
-                column.child(kit::secondary_text(
-                    "The loot differs from the session note.",
-                ))
-            })
-            .children(notice.map(kit::secondary_text))
-            .into_any_element(),
-    )
+    let facts = facts.into_iter().flatten().map(kit::secondary_text);
+    let column = scope.column().gap(theme::XS).child(row).children(facts);
+    Some(column.into_any_element())
 }
 
-/// Each fallen creature's loot and the encounter's, then what the standing creatures keep.
 fn loot_section(
     page: &super::State,
     run: &Run,

@@ -5178,7 +5178,7 @@ impl Encounters {
         self.run
             .as_ref()
             .filter(|run| run.needs_save())
-            .map(|run| run.strip().name)
+            .map(|run| run.name.clone())
     }
     pub fn unsaved(&self) -> bool {
         self.run
@@ -5458,16 +5458,11 @@ impl Encounters {
         let unsettled = timeline.conflict();
         let key = (timeline.changes(), ended, read, unsettled);
         if self.continue_key == Some(key) {
-            // A restored or deleted encounter changes no key: the answer checks it each frame.
-            if let Some(run) = self.run.as_mut() {
-                run.answer_still_stands();
-            }
             return;
         }
         let rule = |id| continue_rule(timeline, id);
         if let Some(run) = self.run.as_mut().filter(|run| run.ended()) {
             run.continue_blocked = rule(run.id());
-            run.answer_still_stands();
         }
         self.history_blocked = read.and_then(rule);
         self.continue_key = Some(key);
@@ -12532,7 +12527,7 @@ mod tests {
         // Review of PR 666 (P1): with an edit that waits for its save over a Timeline.md that
         // changed on disk, the refusal says so, and the app's next working-out (the new run
         // changed its key) keeps it until the DM settles the file.
-        let reason = |editor: &Encounters| editor.run().unwrap().unend_refused;
+        let reason = |editor: &Encounters| editor.run().unwrap().unend_refused();
         let event = timeline.add(crate::timeline::Kind::Event, None);
         timeline.save();
         let mut other = crate::timeline::Book::default();
@@ -12580,7 +12575,7 @@ mod tests {
         run.source = fight;
         run.content = index(&campaign);
         answer(&mut editor, &mut timeline);
-        let words = |editor: &Encounters| editor.run().unwrap().unend_refused;
+        let words = |editor: &Encounters| editor.run().unwrap().unend_refused();
         assert!(
             words(&editor).is_some_and(|words| !words.contains("Start another")),
             "{:?}",

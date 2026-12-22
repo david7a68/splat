@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Arrival, Command, Fault, FaultKind, MemberFault, Phase, Run, RunGroup, SavedHp, arrival_name,
-    roll_block_first, roll_block_name, view::STAT_BLOCK_UNREAD,
+    Arrival, Command, Fault, FaultKind, MemberFault, Phase, Run, RunGroup, arrival_name,
+    roll_block_first, view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -19,7 +19,6 @@ pub enum Fix {
     Dismiss,
     Packages,
     EditGroup(uuid::Uuid),
-    UseSavedHp,
     UseSheets,
     Move(usize, usize),
     Read(crate::lookup::EntryFile),
@@ -52,10 +51,9 @@ impl Run {
             notes.push(Note::new(Tone::Error, words));
         }
         let problem = self.save_problem();
-        let refused = [self.unend_refused.as_deref(), self.undo_refused()];
+        let refused = [self.unend_refused(), self.undo_refused()];
         let mut refused: Vec<&str> = refused.into_iter().flatten().collect();
         if let Some(problem) = &problem {
-            // One message: the act that was refused, and the problem that it ends with.
             let act = refused.iter().position(|words| words.ends_with(problem));
             let words = act.map_or(problem.as_str(), |at| refused.remove(at));
             let note = Note::new(Tone::Error, words);
@@ -82,62 +80,48 @@ impl Run {
         if self.state.phase != Phase::Setup {
             return notes;
         }
-        if let Some(words) = self.carry_missing() {
+        let Some(carried) = &self.carried else {
+            return notes;
+        };
+        if !carried.missing.is_empty() {
+            let words = format!(
+                "Could not read the run of {}, so that fight’s HP did not carry over.",
+                carried.missing.join(", ")
+            );
             notes.push(Note::new(Tone::Warning, words));
         }
-        match self.saved_hp() {
-            SavedHp::Offered => notes.push(
-                Note::new(Tone::Info, "Party HP is full after the long rest.")
-                    .choice("Use the saved HP", Fix::UseSavedHp),
-            ),
-            SavedHp::Used => notes.push(Note::new(Tone::Success, super::SAVED_HP_USED)),
-            SavedHp::None => {
-                if let Some((from, _)) = self.back_to_sheets() {
-                    notes.push(
-                        Note::new(Tone::Info, format!("Party HP carries over from {from}."))
-                            .choice("Use the sheets’ HP", Fix::UseSheets),
-                    );
-                }
-            }
+        if !self.back_to_sheets().is_empty() {
+            let (words, choice) = if carried.saved {
+                (
+                    "Party HP is full after the long rest.".into(),
+                    "Use the saved HP",
+                )
+            } else {
+                let from = &carried.from;
+                (
+                    format!("Party HP carries over from {from}."),
+                    "Use the sheets’ HP",
+                )
+            };
+            notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
         }
         notes
     }
 
     pub fn arrival_note(&self) -> Option<Note> {
-        let arrival = self.arrival_now()?;
-        let state = &self.state;
-        let said = |words: &str| Note::new(Tone::Success, words);
-        let line = state.log.last()?;
-        if arrival == Arrival::Moved {
-            return Some(said(line));
-        }
-        let start = self.steps.last()?.state.participants.len();
-        let group = self.group_arrival_notice(start);
-        let line = group.as_ref().unwrap_or(line);
-        let Some((first, before)) = self.arrival_tie(start) else {
-            return Some(said(line));
+        let step = self.steps.last()?;
+        let moved = step.arrival? == Arrival::Moved;
+        let note = Note::new(Tone::Success, self.state.log.last()?);
+        let tie = self.arrival_tie(step.state.participants.len());
+        let Some((first, before)) = tie.filter(|_| !moved) else {
+            return Some(note);
         };
-        let name = roll_block_name(state, &self.rows()[before]);
-        let arrived = arrival_name(state, first, &name);
-        let mut words = line.clone();
-        if group.is_some()
-            && let Some(total) = self.rows()[first].initiative
-        {
-            words.push_str(&format!(" Tied with {name} at\u{a0}{total}, placed after."));
-        }
-        let place = state.order.iter().position(|i| *i == before);
-        if state.phase == Phase::Running && place.is_some_and(|at| at <= state.cursor) {
-            words.push_str(&format!(
-                " If you move {arrived} ahead of {name}, it acts next round."
-            ));
-        }
-        Some(said(&words).choice(
-            format!("Move {arrived} before {name}"),
-            Fix::Move(first, before),
-        ))
+        let rows = self.rows();
+        let (arrived, name) = (arrival_name(&rows[first]), rows[before].shown_name());
+        let words = format!("Move {arrived} before {name}");
+        Some(note.choice(words, Fix::Move(first, before)))
     }
 
-    /// The first new row from `start` on with the total of an older row, and that older row.
     fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
         let rows = self.rows();
         rows.iter()
@@ -150,21 +134,6 @@ impl Run {
                     |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
                 Some((first, roll_block_first(&self.state, order.find(tied)?)))
             })
-    }
-
-    fn group_arrival_notice(&self, start: usize) -> Option<String> {
-        let added = self.rows().get(start..)?;
-        let origin = added.first()?.added_from.as_ref()?;
-        let who = if origin.group.is_empty() {
-            let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
-            splat_campaign::and_list(&names)
-        } else {
-            origin.group.clone()
-        };
-        let totals: std::collections::BTreeSet<_> =
-            added.iter().filter_map(|p| p.initiative).collect();
-        let totals: Vec<_> = totals.iter().map(i64::to_string).collect();
-        Some(format!("{who} joined at\u{a0}{}.", totals.join(", ")))
     }
 
     pub fn group_faults(&self, group: &RunGroup) -> Vec<Note> {
@@ -223,7 +192,7 @@ impl Run {
             Fix::Dismiss => {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
-                (self.error, self.unend_refused, self.undo_refused) = (None, None, None);
+                (self.error, self.unend_asked, self.undo_refused) = (None, false, None);
             }
             Fix::Packages => self.page.wants_packages = true,
             Fix::EditGroup(id) => {
@@ -232,15 +201,14 @@ impl Run {
                     .find(|group| group.id == id)
                     .map(|group| group.path.clone());
             }
-            Fix::UseSavedHp => {
-                if let Err(error) = self.use_saved_hp() {
-                    self.error = Some(error);
-                }
-            }
             Fix::UseSheets => {
-                if let Some((_, back)) = self.back_to_sheets() {
-                    self.run_command(back);
-                }
+                let saved = self.carried.as_ref().is_some_and(|carried| carried.saved);
+                let (label, line) = if saved {
+                    ("use saved HP", "Party HP set to the saved values.")
+                } else {
+                    ("HP from the sheets", "Party HP set from the sheets.")
+                };
+                self.party_hp(label, line, self.back_to_sheets());
             }
             Fix::Move(first, before) => {
                 let note = self.arrival_note();
@@ -296,8 +264,6 @@ pub(super) fn snapshot_words(
         .file_name()
         .unwrap_or_default()
         .to_string_lossy();
-    let source = |key: &str| copy.fields.get(key).and_then(|value| value.as_str());
-    let source_path = source("splat_run_source_path");
     let change = match current {
         Some(now) => {
             let fields = |entry: &Entry| {
@@ -318,11 +284,6 @@ pub(super) fn snapshot_words(
             format!("{file} has changed.")
         }
         None if unreadable => format!("{file} cannot be read now."),
-        None if source_path.is_some_and(|path| std::path::Path::new(path).is_file()) => {
-            let owner = source("splat_run_source_owner").unwrap_or("This package");
-            format!("{owner} is not used in this campaign now.")
-        }
-        None if source_path.is_some() => format!("{file} was deleted."),
         None => format!("{file} is not available in this campaign now."),
     };
     Some(format!(

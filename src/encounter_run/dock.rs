@@ -1,7 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::{Command, FocusTarget, Panel, Recharged, Run};
 
-/// The last roll without a target.
 #[derive(Clone, Debug)]
 pub(super) enum StandaloneRoll {
     Dice(crate::rolls::Rolled),
@@ -25,27 +24,17 @@ impl EffectField {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Amount {
-    Plain(i64),
-    Heal(i64),
-    Damage(i64),
-    SetHp(i64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Press {
-    Enter,
-    Damage,
-    Heal,
-    TempHp,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Damage,
     Heal,
     TempHp,
     SetHp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Amount {
+    sign: Option<Act>,
+    n: i64,
 }
 
 pub const AMOUNT_HELP: &str = "Try 7, 3+4, +5 to heal, or =20 to set HP.";
@@ -57,21 +46,15 @@ impl Amount {
             return Err("Type an amount first.".into());
         }
         let unread = || format!("Splat cannot read \u{201c}{words}\u{201d}. {AMOUNT_HELP}");
-        let (make, rest): (fn(i64) -> Self, &str) = if let Some(rest) = words.strip_prefix('+') {
-            (Self::Heal, rest)
-        } else if let Some(rest) = words
-            .strip_prefix('-')
-            .or_else(|| words.strip_prefix('\u{2212}'))
-        {
-            (Self::Damage, rest)
-        } else if let Some(rest) = words.strip_prefix('=') {
-            if rest.contains('+') {
-                return Err(unread());
-            }
-            (Self::SetHp, rest)
-        } else {
-            (Self::Plain, words)
+        let sign = match words.chars().next() {
+            Some('+') => Some(Act::Heal),
+            Some('-' | '\u{2212}') => Some(Act::Damage),
+            Some('=') => Some(Act::SetHp),
+            _ => None,
         };
+        let rest = sign.map_or(words, |_| {
+            words.trim_start_matches(['+', '-', '\u{2212}', '='])
+        });
         let mut total: i64 = 0;
         for part in rest.split('+').map(str::trim) {
             let digits = part.chars().all(|c| c.is_ascii_digit());
@@ -79,34 +62,28 @@ impl Amount {
             let sum = value.and_then(|value| total.checked_add(value));
             total = sum.ok_or_else(unread)?;
         }
-        Ok(make(total))
+        Ok(Self { sign, n: total })
     }
 
-    pub fn act(self, press: Press) -> Result<(Act, i64), String> {
-        match (self, press) {
-            (Self::Plain(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
-            (Self::Plain(n), Press::Heal) => Ok((Act::Heal, n)),
-            (Self::Plain(n), Press::TempHp) => Ok((Act::TempHp, n)),
-            (Self::Heal(n), Press::Enter | Press::Heal) => Ok((Act::Heal, n)),
-            (Self::Damage(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
-            (Self::SetHp(n), Press::Enter) => Ok((Act::SetHp, n)),
-            (Self::Heal(n), _) => Err(format!(
-                "+{n} heals. Press Enter or choose Heal, or type the amount without a sign."
-            )),
-            (Self::Damage(n), _) => Err(format!(
-                "\u{2212}{n} deals damage. Press Enter or Damage, or type the amount without a sign."
-            )),
-            (Self::SetHp(n), _) => Err(format!(
-                "={n} sets HP. Press Enter, or type the amount without =."
-            )),
-        }
+    pub fn act(self, press: Option<Act>) -> Result<(Act, i64), String> {
+        let act = match (self.sign, press) {
+            (Some(sign), Some(press)) if sign != press => {
+                let does = match sign {
+                    Act::Heal => "+ heals",
+                    Act::SetHp => "= sets HP",
+                    _ => "\u{2212} deals damage",
+                };
+                return Err(format!(
+                    "{does}. Press Enter, or type the amount without a sign."
+                ));
+            }
+            (sign, press) => sign.or(press).unwrap_or(Act::Damage),
+        };
+        Ok((act, self.n))
     }
 
     pub fn damage(self) -> Option<i64> {
-        match self.act(Press::Enter) {
-            Ok((Act::Damage, n)) => Some(n),
-            _ => None,
-        }
+        matches!(self.sign, None | Some(Act::Damage)).then_some(self.n)
     }
 }
 
@@ -122,7 +99,7 @@ impl Act {
 }
 
 impl Run {
-    pub fn use_amount(&mut self, press: Press) {
+    pub fn use_amount(&mut self, press: Option<Act>) {
         if self.dock.amount.trim().is_empty() {
             return;
         }
@@ -137,7 +114,7 @@ impl Run {
         self.follow_with_keyboard();
     }
 
-    fn spend_amount(&mut self, press: Press) -> Result<(), String> {
+    fn spend_amount(&mut self, press: Option<Act>) -> Result<(), String> {
         let (act, amount) = Amount::read(&self.dock.amount)?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
@@ -188,7 +165,6 @@ impl Run {
         })
     }
 
-    /// A roll that no participant owns: its total, its line and its short words.
     pub fn dock_roll(&self) -> Option<(i64, String, String)> {
         if let Some(Recharged {
             die, name, words, ..
@@ -222,15 +198,52 @@ mod tests {
     #[test]
     fn amount_reads_a_sign_as_its_verb_and_a_sum_as_its_total() {
         let read = |text: &str| Amount::read(text);
-        assert_eq!(read("12"), Ok(Amount::Plain(12)));
-        assert_eq!(read(" 3 + 4 "), Ok(Amount::Plain(7)));
-        assert_eq!(read("12+5+3"), Ok(Amount::Plain(20)));
-        assert_eq!(read("+5"), Ok(Amount::Heal(5)));
-        assert_eq!(read("+2+3"), Ok(Amount::Heal(5)));
-        assert_eq!(read("-7"), Ok(Amount::Damage(7)));
-        assert_eq!(read("\u{2212}7"), Ok(Amount::Damage(7)));
-        assert_eq!(read("=20"), Ok(Amount::SetHp(20)));
-        assert_eq!(read("- 7"), Ok(Amount::Damage(7)), "spaces around a part");
+        assert_eq!(read("12"), Ok(Amount { sign: None, n: 12 }));
+        assert_eq!(read(" 3 + 4 "), Ok(Amount { sign: None, n: 7 }));
+        assert_eq!(read("12+5+3"), Ok(Amount { sign: None, n: 20 }));
+        assert_eq!(
+            read("+5"),
+            Ok(Amount {
+                sign: Some(Act::Heal),
+                n: 5
+            })
+        );
+        assert_eq!(
+            read("+2+3"),
+            Ok(Amount {
+                sign: Some(Act::Heal),
+                n: 5
+            })
+        );
+        assert_eq!(
+            read("-7"),
+            Ok(Amount {
+                sign: Some(Act::Damage),
+                n: 7
+            })
+        );
+        assert_eq!(
+            read("\u{2212}7"),
+            Ok(Amount {
+                sign: Some(Act::Damage),
+                n: 7
+            })
+        );
+        assert_eq!(
+            read("=20"),
+            Ok(Amount {
+                sign: Some(Act::SetHp),
+                n: 20
+            })
+        );
+        assert_eq!(
+            read("- 7"),
+            Ok(Amount {
+                sign: Some(Act::Damage),
+                n: 7
+            }),
+            "spaces around a part"
+        );
         for unread in [
             // A point, a space inside a number, a digit of another script, a letter: each is
             // refused, never read as another number.
@@ -258,16 +271,71 @@ mod tests {
         }
         assert_eq!(read(" ").unwrap_err(), "Type an amount first.");
         // The sign decides; a press that says another verb is refused.
-        assert_eq!(Amount::Plain(4).act(Press::Enter), Ok((Act::Damage, 4)));
-        assert_eq!(Amount::Plain(4).act(Press::Heal), Ok((Act::Heal, 4)));
-        assert_eq!(Amount::Plain(4).act(Press::TempHp), Ok((Act::TempHp, 4)));
-        assert_eq!(Amount::Heal(4).act(Press::Enter), Ok((Act::Heal, 4)));
-        assert_eq!(Amount::Damage(4).act(Press::Enter), Ok((Act::Damage, 4)));
-        assert_eq!(Amount::SetHp(4).act(Press::Enter), Ok((Act::SetHp, 4)));
-        assert!(Amount::Heal(4).act(Press::Damage).is_err());
-        assert!(Amount::Damage(4).act(Press::Heal).is_err());
-        assert!(Amount::Damage(4).act(Press::TempHp).is_err());
-        assert!(Amount::SetHp(4).act(Press::Heal).is_err());
+        assert_eq!(Amount { sign: None, n: 4 }.act(None), Ok((Act::Damage, 4)));
+        assert_eq!(
+            Amount { sign: None, n: 4 }.act(Some(Act::Heal)),
+            Ok((Act::Heal, 4))
+        );
+        assert_eq!(
+            Amount { sign: None, n: 4 }.act(Some(Act::TempHp)),
+            Ok((Act::TempHp, 4))
+        );
+        assert_eq!(
+            Amount {
+                sign: Some(Act::Heal),
+                n: 4
+            }
+            .act(None),
+            Ok((Act::Heal, 4))
+        );
+        assert_eq!(
+            Amount {
+                sign: Some(Act::Damage),
+                n: 4
+            }
+            .act(None),
+            Ok((Act::Damage, 4))
+        );
+        assert_eq!(
+            Amount {
+                sign: Some(Act::SetHp),
+                n: 4
+            }
+            .act(None),
+            Ok((Act::SetHp, 4))
+        );
+        assert!(
+            Amount {
+                sign: Some(Act::Heal),
+                n: 4
+            }
+            .act(Some(Act::Damage))
+            .is_err()
+        );
+        assert!(
+            Amount {
+                sign: Some(Act::Damage),
+                n: 4
+            }
+            .act(Some(Act::Heal))
+            .is_err()
+        );
+        assert!(
+            Amount {
+                sign: Some(Act::Damage),
+                n: 4
+            }
+            .act(Some(Act::TempHp))
+            .is_err()
+        );
+        assert!(
+            Amount {
+                sign: Some(Act::SetHp),
+                n: 4
+            }
+            .act(Some(Act::Heal))
+            .is_err()
+        );
     }
 
     #[test]
@@ -278,13 +346,13 @@ mod tests {
         run.fixture_row(0).temporary_hp = 0;
         run.page.select_row(0);
         run.dock.amount = "-5".into();
-        run.use_amount(Press::Enter);
+        run.use_amount(None);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(run.dock.amount, "");
         // =8 sets HP on each target, as one step of Undo; the other row stays.
         run.page.add_target(1);
         run.dock.amount = "=8".into();
-        run.use_amount(Press::Enter);
+        run.use_amount(None);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
         assert_eq!(hp(&run, 2), Some(start));
         assert_eq!(run.undo_label(), "Undo: HP set to 8 on 2 participants");
@@ -293,7 +361,7 @@ mod tests {
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
         let steps = run.step_count();
         run.dock.amount = "+3".into();
-        run.use_amount(Press::Damage);
+        run.use_amount(Some(Act::Damage));
         assert_eq!(run.step_count(), steps);
         assert_eq!(run.dock.amount, "+3");
         assert!(
@@ -326,7 +394,7 @@ mod tests {
         );
         let targets = run.targets();
         assert_eq!(targets.len(), 2);
-        run.use_amount(Press::Enter);
+        run.use_amount(None);
         assert_eq!(run.dock.amount, "=9");
         assert_eq!(run.targets(), targets);
         assert!(run.page.halved.contains(&0));
@@ -339,7 +407,7 @@ mod tests {
         run.toggle_target(1);
         assert_eq!(run.amount_refusal(), None);
         assert_eq!(run.dock.amount, "=9");
-        run.use_amount(Press::Enter);
+        run.use_amount(None);
         assert_eq!(hp(&run, 0), Some(9));
         assert!(run.dock.amount.is_empty());
         run.offer_for_test(6);

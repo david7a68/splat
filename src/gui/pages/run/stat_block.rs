@@ -124,8 +124,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// What the encounter or group changed on this creature. Above the stat block, the values that the
-/// block shows itself are left out.
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {
     let c = colors();
     let origin = view::change_origin(p);
@@ -140,7 +138,6 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
     };
     let rows = changes.map(|changes| changes.overrides.rows(&changes.base));
     let rows = rows.into_iter().flatten().filter(shown);
-    // What the DM must do comes first, in larger type.
     let (by_hand, applied): (Vec<_>, Vec<_>) = rows.partition(|row| row.by_hand);
     let line = |row: &Row| {
         let ty = if row.by_hand { Type::Body } else { Type::Small };
@@ -188,7 +185,6 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
     Some(block.into_any_element())
 }
 
-/// The entry view with the row as the roller, while it builds and at a press inside it.
 #[derive(IntoElement)]
 struct RunReader {
     view: EntryView,
@@ -216,7 +212,6 @@ impl RenderOnce for RunReader {
         div()
             .id("run-reader")
             .w_full()
-            // Before the tile under the pointer asks. The next frame's poll clears it.
             .capture_any_mouse_up(move |_, _, cx| {
                 if let Some(ctx) = host(cx) {
                     rolls::set_roller(&ctx, Some(row));

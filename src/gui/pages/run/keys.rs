@@ -1,5 +1,5 @@
 //! The run's keys: one table for the dispatch here and for the Keys panel.
-use crate::encounter_run::dock::Press;
+use crate::encounter_run::dock::Act;
 use crate::encounter_run::{FocusTarget, Panel, Phase, Run};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Chord, Held};
@@ -54,7 +54,6 @@ enum Place {
     Control,
 }
 
-/// The run takes no key while a dialog or a menu is open.
 pub(crate) fn listener(
     cx: &mut Context<SplatRoot>,
     handle: impl Fn(&mut SplatRoot, &KeyDownEvent, &mut Window, &mut Context<SplatRoot>) + 'static,
@@ -75,7 +74,6 @@ pub(crate) enum KeySource {
     Beside,
 }
 
-/// The page hears its own keys. The root hears those from beside it, such as Ctrl+G in Lookup.
 pub(crate) fn key_listener(
     cx: &mut Context<SplatRoot>,
     source: KeySource,
@@ -123,7 +121,6 @@ fn take_key(
     };
     let keys = &event.keystroke;
     let ctrl = keys.modifiers.secondary(cx);
-    // The same sign can need Shift on one keyboard and a plain key on another.
     let mut modifiers = keys.modifiers;
     let key = match keys.key_char.as_deref() {
         Some(sign @ ("+" | "-" | "\u{2212}" | "=")) => {
@@ -149,7 +146,6 @@ fn take_key(
             kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
         Took::SetupMenu(key) => {
-            // Tab can focus another row without changing the selected card.
             let row = stack
                 .iter()
                 .rev()
@@ -166,7 +162,6 @@ fn take_key(
 enum Took {
     No,
     Yes,
-    /// Open the menu of the row with this key, in the fight or in Setup.
     Menu(String),
     SetupMenu(String),
 }
@@ -174,7 +169,6 @@ enum Took {
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
-    // Ctrl keys a text field does not use: the run's wherever the keyboard is.
     match action {
         RunKey::AddToFight if !ended => {
             run.show_arrivals();
@@ -189,13 +183,11 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     if place == Place::FieldOrSide {
         return Took::No;
     }
-    // Beside Notes, words typed at the page and letters in Amount are the note's.
     let free = matches!(place, Place::Roster | Place::Amount);
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
     if letter && free && run.page.notes_open {
         return Took::No;
     }
-    // Escape backs out of a footer's second step, in every phase.
     if action == RunKey::Escape && run.footer_step_open() {
         run.back_to_fight();
         return Took::Yes;
@@ -204,7 +196,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.close_arrivals();
         return Took::Yes;
     }
-    // In setup, the row menu key opens the keyboard's row's Setup menu (`Correct…`, `Heal…`).
     if setup && action == RunKey::RowMenu {
         return run
             .state()
@@ -212,7 +203,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
     }
-    // Setup can redo the start of a fight. Results can redo loot rolls.
     if (setup || ended) && action == RunKey::Redo {
         run.redo();
         return Took::Yes;
@@ -220,7 +210,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     if run.state().phase != Phase::Running {
         return Took::No;
     }
-    // Arrivals owns the entire card. Never apply an amount the DM cannot see.
     if run.page.panel == Panel::Groups && !run.page.hide_panel {
         match action {
             RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
@@ -230,10 +219,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             _ => {}
         }
     }
-    // Enter and Space press a focused control; they are the run's in Amount or at the page.
     match action {
         RunKey::Escape => {
-            // Only the initiative field's own Escape can cancel its draft.
             if run.page.panel == Panel::Record {
                 run.page.show(Panel::Reference);
                 run.follow_with_keyboard();
@@ -251,7 +238,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                     || !run.page.also.is_empty()
                     || run.keyboard_mark().is_some())
             {
-                // Back to whose turn it is, after a look at someone else.
                 run.select(current);
                 run.page.show(Panel::Reference);
             } else {
@@ -263,15 +249,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.arm_by_number(number);
             }
         }
-        // A history key leaves the keyboard where it was, so Undo, Undo, Redo, Redo work in a
-        // row; only a click on the control sends it to Amount.
         RunKey::Undo => run.undo(),
         RunKey::Redo => run.redo(),
         RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),
-        RunKey::Heal if free => run.use_amount(Press::Heal),
+        RunKey::Heal if free => run.use_amount(Some(Act::Heal)),
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => run.toggle_key_row_half(),
         RunKey::RowMenu => {
@@ -280,8 +264,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::FocusAmount => run.page.focus = Some(FocusTarget::Amount),
         RunKey::TypeAmount if place != Place::Amount => {
-            // Outside the field a sign starts a fresh instruction. Appending
-            // +5 to an old 3 would turn healing into 8 damage.
             let words = if key.chars().all(|c| c.is_ascii_digit()) {
                 format!("{}{key}", run.amount())
             } else {
@@ -292,7 +274,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
-        RunKey::TempHp => run.use_amount(Press::TempHp),
+        RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
         RunKey::Concentration => {
             let row = run.key_row();
             let on = run.state().participants[row].concentrates();

@@ -34,7 +34,6 @@ pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
-/// Open Correct or the card that `find` chooses, at its top.
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = find(run)
@@ -58,7 +57,6 @@ enum CopyOf {
     Loot,
 }
 
-/// What the window keeps of the page: `root.pages.run`.
 #[derive(Default)]
 pub struct State {
     copied: Option<kit::Copied<(uuid::Uuid, u64, usize, CopyOf)>>,
@@ -67,7 +65,6 @@ pub struct State {
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
-    /// The rows' room of the last frame: a new one brings the turn into view.
     roster_room: f32,
     side_open: bool,
     begin_focus: Option<gpui::FocusHandle>,
@@ -123,7 +120,6 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     keys::sections()
 }
 
-/// Once per frame before anything draws: the last frame's requests, the save and the keyboard.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Run {
         return;
@@ -140,7 +136,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     };
     run.refresh_portraits();
     run.autosave();
-    // A question opens its row's menu once; closing that menu cancels the question.
     if let Some(row) = run.asking().map(|asking| asking.row)
         && let Some(p) = run.state().participants.get(row)
     {
@@ -153,20 +148,18 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
-/// The run's keys, on the page area.
 pub(crate) fn page_keys(
     root: &SplatRoot,
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    // A running fight takes Ctrl+Z itself (`keys::take`).
     let running = root.app.encounters.run().is_some_and(is_running);
     page_scope()
         .surface_claimed(area, "RunPage", running)
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 
-fn is_running(run: &Run) -> bool {
+pub(crate) fn is_running(run: &Run) -> bool {
     run.state().phase == Phase::Running
 }
 
@@ -190,7 +183,6 @@ pub(crate) fn render(
     };
     let ended = run.ended();
     let running = is_running(run);
-    // A wide window gives the Log or Prep a column of its own, past the roster and the card.
     let card = Side::Live.width(room, whole, cx);
     let spare = available
         - px(theme::RUN_LARGE.max_width)
@@ -223,7 +215,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// The run panel's column, by the id its width is saved under.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
     Live,
@@ -257,7 +248,6 @@ impl Side {
     }
 }
 
-/// The list's width beside the panel.
 fn list_width(run: &Run, side: Side, room: Pixels, window: &Window, cx: &App) -> Pixels {
     if run.page.hide_panel {
         (room - theme::M).min(px(theme::RUN_LARGE.max_width))
@@ -266,7 +256,6 @@ fn list_width(run: &Run, side: Side, room: Pixels, window: &Window, cx: &App) ->
     }
 }
 
-/// The list with the run's panel, and the reading column of a wide window.
 fn with_panel(
     root: &mut SplatRoot,
     side: Side,
@@ -301,7 +290,6 @@ fn with_panel(
         .into_any_element()
 }
 
-/// Look up the run at the press.
 fn in_run(act: impl Fn(&mut Run)) -> impl Fn(&mut SplatRoot) {
     move |root| {
         if let Some(run) = root.app.encounters.run_mut() {
@@ -325,7 +313,6 @@ fn on_command(cx: &Context<SplatRoot>, command: Command) -> OnClick {
     on_run(cx, move |run| run.run_command(command.clone()))
 }
 
-/// A control's new value goes to the run.
 fn on_value<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut Run, &E) + 'static,
@@ -337,12 +324,10 @@ fn on_value<E: ?Sized + 'static>(
     })
 }
 
-/// A field outside Amount: the run's letters are its words.
 fn run_field(field: impl IntoElement) -> gpui::Div {
     div().key_context("RunField").min_w_0().child(field)
 }
 
-/// A small line of words that the row cuts, whole on hover.
 fn cut(
     id: impl Into<gpui::ElementId>,
     words: gpui::Div,
@@ -351,7 +336,6 @@ fn cut(
     kit::WithTooltip::with_tooltip(div().id(id).min_w_0().child(words), whole)
 }
 
-/// Pause by the normal path, back at the session that asks to record.
 pub(crate) fn pause_for_recording(
     root: &mut SplatRoot,
     id: uuid::Uuid,
@@ -365,7 +349,6 @@ pub(crate) fn pause_for_recording(
     }
 }
 
-/// The run has words that its file cannot keep, and the draft file does not have them either.
 fn loses_draft(root: &SplatRoot) -> bool {
     root.app.encounters.run().is_some_and(Run::has_inputs)
         && root
@@ -393,7 +376,6 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
     root.app.run_page_end(true);
 }
 
-/// The save state with the file's path or the problem on hover.
 fn save_status(run: &Run) -> impl IntoElement {
     let value = run.save_status_value();
     let mut words = value.word.to_string();

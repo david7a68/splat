@@ -26,7 +26,6 @@ pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
-/// `Start combat sync` or `Stop sync` while the run has linked characters.
 pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
     if run.linked_participants().is_empty() {
         return None;
@@ -67,7 +66,6 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
     )
 }
 
-/// The model's messages, each with its choices.
 pub(super) fn notes(
     id: &'static str,
     notes: impl IntoIterator<Item = Note>,
@@ -159,7 +157,6 @@ fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> An
         .present(window, cx)
 }
 
-/// What closing would lose, the ways to keep it, and the choices, safe first.
 fn close_dialog(
     root: &SplatRoot,
     run: &Run,
@@ -172,7 +169,7 @@ fn close_dialog(
     } else {
         ("Close", "Closing", "close")
     };
-    let not_saved = run.strip().not_saved;
+    let not_saved = run.save_problem().is_some();
     let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
     let loss = run.sync_loss();
@@ -203,7 +200,11 @@ fn close_dialog(
         }
     } else if conflict.is_some() {
         if loss.is_none() {
-            words.extend(run.conflict_advice(block.is_some()).map(str::to_owned));
+            words.extend(
+                block
+                    .is_none()
+                    .then(|| crate::encounter_run::view::CONFLICT_ADVICE.to_owned()),
+            );
         }
     } else if stranded.is_empty() {
         words.push(run.close_note(root.app.run_has_pending_forms()).to_owned());
@@ -309,7 +310,6 @@ fn close_dialog(
     dialog.present(window, cx)
 }
 
-/// Close by `act`, then leave the page.
 fn close(
     act: fn(&mut Run) -> bool,
     discard: bool,

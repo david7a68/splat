@@ -3,7 +3,6 @@ use super::{Command, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus
 use crate::combat_sync::SyncState;
 use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
-use std::collections::{BTreeSet, HashMap};
 
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
@@ -58,53 +57,13 @@ pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
         return "D&D Beyond has not confirmed this request. Check the sheet before trying again."
             .into();
     }
-    let max = sync.max_hp().unwrap_or(0);
-    let mut changed: Vec<String> = Vec::new();
-    for (key, value) in sync.values() {
-        let sheet = sync.confirmed().and_then(|sheet| sheet.get(key));
-        if sheet == Some(value) {
-            continue;
-        }
-        let words = match key.as_str() {
-            "hp" => {
-                let field = |value: Option<&serde_json::Value>, name: &str| {
-                    value.and_then(|value| value[name].as_i64())
-                };
-                let removed = field(Some(value), "removedHitPoints");
-                if removed != field(sheet, "removedHitPoints") {
-                    let hp = (max - removed.unwrap_or(0)).max(0);
-                    changed.push(format!("{} HP", crate::combat_sync::fraction(hp, max)));
-                }
-                let temporary = field(Some(value), "temporaryHitPoints");
-                if temporary != field(sheet, "temporaryHitPoints") {
-                    changed.push(format!("{} temporary HP", temporary.unwrap_or(0)));
-                }
-                continue;
-            }
-            "death" => "death saves",
-            "conditions" => "conditions",
-            "slots" => "spell slots",
-            "pact" => "pact slots",
-            "inspiration" => "Heroic Inspiration",
-            "hp_bonus" => "the maximum HP modifier",
-            "currency" => "currency",
-            key if key.starts_with("item/") => "an item",
-            key if key.starts_with("creature/") => "companion HP",
-            _ => "a limited-use resource",
-        };
-        if !changed.iter().any(|known| known == words) {
-            changed.push(words.to_owned());
-        }
-    }
-    let tail = "D&D Beyond yet. Splat tries again by itself.";
-    match changed.as_slice() {
-        [] => format!("Its changes have not reached {tail}"),
-        [one] => format!("Its change to {one} has not reached {tail}"),
-        [first @ .., last] => format!(
-            "Its changes to {} and {last} have not reached {tail}",
-            first.join(", ")
-        ),
-    }
+    let groups = sync.unsent_group_names().join(", ");
+    let what = if groups.is_empty() {
+        String::new()
+    } else {
+        format!(" ({groups})")
+    };
+    format!("Its changes{what} have not reached D&D Beyond yet. Splat tries again by itself.")
 }
 
 pub fn sync_status(state: SyncState) -> Status<'static> {
@@ -125,13 +84,6 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
         SyncState::Error => (icons::ERROR, "Sync error", s.error),
     };
     Status { icon, word, color }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowClick {
-    Plain,
-    Shift,
-    Ctrl,
 }
 
 impl Run {
@@ -155,7 +107,6 @@ impl Run {
         self.try_command(command);
     }
 
-    /// Do the command, and show why when it is refused.
     pub(super) fn try_command(&mut self, command: Command) -> bool {
         use Command as C;
         let turn = matches!(command, C::Begin | C::Next | C::Continue);
@@ -262,7 +213,7 @@ impl Run {
             }
             return;
         }
-        self.use_amount(super::dock::Press::Enter);
+        self.use_amount(None);
     }
 
     pub fn invalid_total(text: &str) -> bool {
@@ -367,21 +318,17 @@ impl Run {
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    pub fn row_click(&mut self, index: usize, click: RowClick) {
+    pub fn row_click(&mut self, index: usize, mode: Option<crate::rolls::Mode>) {
         if let Some(open) = self.page.live_initiative.filter(|open| *open != index) {
             self.leave_total(open);
         }
-        let mode = match click {
-            RowClick::Plain => None,
-            RowClick::Shift => Some(crate::rolls::Mode::Advantage),
-            RowClick::Ctrl => Some(crate::rolls::Mode::Disadvantage),
-        };
         if self.target(index, mode) {
             return;
         }
-        match click {
-            RowClick::Ctrl => self.toggle_target(index),
-            RowClick::Plain | RowClick::Shift => self.select(index),
+        if mode == Some(crate::rolls::Mode::Disadvantage) {
+            self.toggle_target(index);
+        } else {
+            self.select(index);
         }
     }
 
@@ -438,17 +385,12 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        if let Some(fixed) = self.fixed_damage(row) {
-            return fixed;
-        }
-        let exact = self.save_caster().is_some()
-            && self.page.also.is_empty()
-            && self.dock.source == super::rolling::AmountSource::Action;
-        if self.takes_half(row) && !exact {
+        let part = if self.takes_half(row) {
             amount / 2
         } else {
             amount
-        }
+        };
+        self.fixed_damage(row).unwrap_or(part)
     }
 
     pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
@@ -512,50 +454,41 @@ impl Run {
         self.state.conc_check(index)
     }
 
-    /// What the rows above and below the shown ones need.
     pub fn overflow_words(&self, above: &[usize], below: &[usize]) -> Option<String> {
-        let side = |word: &str, rows: &[usize]| {
-            let mut text = format!("{} {word}", rows.len());
-            let mut add = |label: &str, test: &dyn Fn(usize) -> bool| {
-                let n = rows.iter().filter(|i| test(**i)).count();
-                if n > 0 {
-                    text.push_str(&format!(", {n} {label}"));
-                }
-            };
-            let sync = |wanted| move |i: usize| self.sync_word(i) == Some(wanted);
-            let hp = |wanted| {
-                let row = |i: usize| &self.rows()[i];
-                move |i: usize| design::hp_state(row(i).hp(), row(i).max_hp) == wanted
-            };
-            add("Conflict", &sync(SyncState::Conflict));
-            add(
-                crate::combat_sync::UNSENT_SHEET_CHANGES,
-                &sync(SyncState::NotSent),
-            );
-            add("Sync error", &sync(SyncState::Error));
-            add("0 HP", &hp(design::HpState::Zero));
-            add("Bloodied", &hp(design::HpState::Bloodied));
-            if self.state.phase == Phase::Setup {
-                let missing =
-                    |i: usize| self.rows()[i].present && self.rows()[i].initiative.is_none();
-                let one = rows.iter().filter(|i| missing(**i)).count() == 1;
-                add(
-                    if one {
-                        "needs initiative"
-                    } else {
-                        "need initiative"
-                    },
-                    &missing,
-                );
-                let tied = self.tied_among(rows.iter().copied());
-                add("tied", &|i| tied.contains(&i));
-            }
-            text
+        use design::HpState;
+        let needs = |index: usize| {
+            let p = &self.rows()[index];
+            let (sync, hp) = (self.sync_word(index), design::hp_state(p.hp(), p.max_hp));
+            [
+                sync == Some(SyncState::Conflict),
+                sync == Some(SyncState::NotSent),
+                sync == Some(SyncState::Error),
+                hp == HpState::Zero,
+                hp == HpState::Bloodied,
+            ]
         };
+        let labels = [
+            "Conflict",
+            crate::combat_sync::UNSENT_SHEET_CHANGES,
+            "Sync error",
+            "0 HP",
+            "Bloodied",
+        ];
         let sides = [("above", above), ("below", below)].into_iter();
         let sides = sides.filter(|(_, rows)| !rows.is_empty());
-        let words: Vec<_> = sides.map(|(word, rows)| side(word, rows)).collect();
-        (!words.is_empty()).then(|| words.join(" · "))
+        let words = sides.map(|(side, rows)| {
+            let needs: Vec<_> = rows.iter().map(|index| needs(*index)).collect();
+            let mut words = format!("{} {side}", rows.len());
+            for (at, label) in labels.iter().enumerate() {
+                match needs.iter().filter(|needs| needs[at]).count() {
+                    0 => {}
+                    count => words.push_str(&format!(", {count} {label}")),
+                }
+            }
+            words
+        });
+        let words = words.collect::<Vec<_>>().join(" · ");
+        (!words.is_empty()).then_some(words)
     }
 
     pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
@@ -684,7 +617,6 @@ impl Run {
         Ok(())
     }
 
-    /// Start or stop the party's sync. A stop that loses changes asks first.
     pub fn toggle_party_sync(&mut self) {
         let plan = self.party_sync_plan();
         if let PartySync::Stop(_) = plan {
@@ -732,9 +664,9 @@ impl Run {
             return Err("Already at full HP.".to_owned());
         }
         let words = self.heal_fields.get(key).map_or("", String::as_str);
-        match super::dock::Amount::read(words)?.act(super::dock::Press::Heal)? {
-            (super::dock::Act::Heal, amount) if amount > 0 => Ok((index, amount)),
-            _ => Err("Type a whole number above 0 to heal.".to_owned()),
+        match super::dock::Amount::read(words)?.act(Some(super::dock::Act::Heal))? {
+            (_, 0) => Err("Type a whole number above 0 to heal.".to_owned()),
+            (_, amount) => Ok((index, amount)),
         }
     }
 
@@ -746,6 +678,15 @@ impl Run {
                 }
             }
             Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    pub fn add_note(&mut self, key: &str) {
+        if let Some(index) = self.row_of(key).filter(|_| !self.ended())
+            && let Some(words) = self.note_fields.get(key).cloned()
+            && !words.trim().is_empty()
+        {
+            self.run_command(Command::Note(index, words));
         }
     }
 
@@ -788,29 +729,6 @@ impl Run {
         self.rows().iter().position(|p| p.key == key)
     }
 
-    pub fn tied_rows(&self) -> Vec<usize> {
-        self.tied_among(self.state.order.iter().copied())
-    }
-
-    /// The rows with a total that another roll also has.
-    fn tied_among(&self, rows: impl Iterator<Item = usize>) -> Vec<usize> {
-        if self.initiative.roster_ties {
-            return Vec::new();
-        }
-        let mut rolls: HashMap<i64, BTreeSet<&str>> = HashMap::new();
-        let present = self.rows().iter().filter(|p| p.present);
-        for (total, p) in present.filter_map(|p| Some((p.initiative?, p))) {
-            let roll = p.shared_roll.as_ref().unwrap_or(&p.key);
-            rolls.entry(total).or_default().insert(roll);
-        }
-        rows.filter(|&index| {
-            let p = &self.rows()[index];
-            p.present && p.initiative.is_some_and(|total| rolls[&total].len() > 1)
-        })
-        .collect()
-    }
-
-    /// The tied rows before and after this one, where the DM can move it.
     pub fn setup_tie_directions_at(
         &self,
         index: usize,
@@ -882,16 +800,7 @@ pub fn ordinal(place: usize) -> String {
 
 pub(crate) const STAT_BLOCK_UNREAD: &str = "stat block could not be read";
 
-impl Run {
-    pub fn conflict_advice(&self, blocked: bool) -> Option<&'static str> {
-        let hp_only = self.syncs.values().all(|sync| sync.hp_conflicts_only());
-        (!blocked).then_some(if hp_only {
-            "Choose which HP to keep, or close and choose next time."
-        } else {
-            "Choose which values to keep, or close and choose next time."
-        })
-    }
-}
+pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
 
 pub fn presence_action(present: bool) -> (&'static str, &'static str) {
     if present {

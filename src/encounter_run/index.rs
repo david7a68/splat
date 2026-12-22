@@ -32,7 +32,6 @@ struct Row {
     source: Uuid,
     copy: u64,
     original: Option<Uuid>,
-    /// Its label in the list starts with a warning.
     marked: bool,
 }
 
@@ -179,7 +178,6 @@ impl Files {
         Ok((recover || self.changed).then(|| self.folder()))
     }
 
-    /// The list, with a warning on each run that shares its identity or that a copy replaced.
     fn folder(&mut self) -> RunFolder {
         if !std::mem::take(&mut self.changed) {
             return self.listing.clone();
@@ -243,7 +241,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         .unwrap();
     }
     outside::write(directory.join("unknown.json"), b"{").unwrap();
-    // Prime the index one file-system tick after the writes, without sleeping.
     let later = SystemTime::now() + Duration::from_secs(60);
     run.run_index
         .files()
@@ -287,7 +284,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         before,
         "three fights use the index at 2001 saves"
     );
-    // A sync can replace a file in the same clock tick with one of the same size.
     let path = directory.join("2000.json");
     saved.id = Uuid::from_u128(1999);
     outside::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -295,8 +291,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         rows.recheck(directory, campaign, saved.id).is_err(),
         "recheck unsettled bytes before acting"
     );
-    // A directory named like a save stays in the warning list without forcing
-    // all the fight rows to be published again on each window activation.
     std::fs::create_dir(directory.join("backup.json")).unwrap();
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();

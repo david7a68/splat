@@ -35,11 +35,9 @@ pub enum Command {
     Concentrate(usize, String),
     DeathSaves(usize, u8, u8),
     Note(usize, String),
-    AddGroup(Arc<RunGroup>, Option<i64>),
-    AddCreature(Arc<RunGroup>, Option<i64>),
-    MemberJoins(Arc<RunGroup>, Option<i64>, Option<Carry>),
+    Join(Arc<RunGroup>, Option<i64>, Joins),
     Several(Vec<Command>),
-    FromSheets(Vec<Command>),
+    PartyHp(&'static str, &'static str, Vec<Command>),
     ConcSave(usize, bool),
     TableRoll(TableStep),
     Loot(Vec<loot::LootRoll>),
@@ -52,8 +50,24 @@ pub struct TableStep {
     pub line: String,
 }
 
-/// The step's Undo label and its Log line.
+#[derive(Clone)]
+pub enum Joins {
+    Group,
+    Creature,
+    Member(Option<Carry>),
+}
+
 type Did = (String, String);
+
+fn said(label: String, detail: &str) -> Did {
+    let mut letters = label.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    let mut line = format!("{}{}{detail}", first.unwrap_or_default(), letters.as_str());
+    if !line.ends_with(['.', '!', '?']) {
+        line.push('.');
+    }
+    (label, line)
+}
 
 impl Run {
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
@@ -80,14 +94,12 @@ impl Run {
             _ => None,
         };
         let (arrival, joins) = match &command {
-            C::AddCreature(group, _) => (Some(Arrival::Creature), Some(("creature", group))),
-            C::AddGroup(group, _) => (Some(Arrival::Joined), Some(("group", group))),
-            C::MemberJoins(group, ..) => (Some(Arrival::Joined), Some(("character", group))),
+            C::Join(group, _, Joins::Creature) => (Some(Arrival::Creature), Some(&group.name)),
+            C::Join(group, ..) => (Some(Arrival::Joined), Some(&group.name)),
             C::MoveArrivalBefore(..) => (Some(Arrival::Moved), None),
             _ => (None, None),
         };
-        let joins = joins.map(|(what, group)| format!("{what} {}", group.name));
-        // Two edits of one total before the fight are one step.
+        let joins = joins.cloned();
         let edited = edit.filter(|_| edit == self.last_initiative);
         let edited = edited.and_then(|_| self.steps.last().cloned());
         let before = match &edited {
@@ -100,6 +112,7 @@ impl Run {
         let mut recharged = None;
         let mut next = before.clone();
         let (label, line) = self.stage(&mut next, command, &mut recharged)?;
+        next.last_change = Some(line.clone());
         let max = |rows: &[Participant], at: usize| rows.get(at).and_then(|p| p.max_hp);
         for (&at, sync) in self.syncs.iter().filter(|(_, sync)| sync.ready()) {
             let max = (max(self.rows(), at), max(&next.participants, at));
@@ -118,7 +131,6 @@ impl Run {
         }
         next.roll_results.extend(results);
         next.take_damage(damage);
-        next.last_change = Some(change_words(&next, &label));
 
         let mut step = Step::new(before, label);
         step.file = edited
@@ -126,10 +138,9 @@ impl Run {
             .map_or_else(|| self.file_now(), |step| step.file.clone());
         step.arrival = arrival;
         if let Some(what) = &joins {
-            // An add names other files, so the run file has it before the page shows it.
             let name = self.name.clone();
             self.write_state(&next, None)
-                .map_err(|why| format!("The {what} was not added to {name}. {why}"))?;
+                .map_err(|why| format!("{what} was not added to {name}. {why}"))?;
         }
         self.unsaved = joins.is_none() || self.storage.is_none();
         if edited.is_some() {
@@ -138,15 +149,7 @@ impl Run {
         self.state = next;
         self.undone.clear();
         let ended = step.state.phase == Phase::Running && self.ended();
-        let placed = live.map(|(index, total)| {
-            placed(
-                &step.state,
-                &self.state,
-                index,
-                total,
-                self.initiative.roster_ties,
-            )
-        });
+        let placed = live.map(|(index, total)| placed(&step.state, &self.state, index, total));
         let cast_done = cast.is_some();
         step.cast = cast;
         self.push_step(step);
@@ -154,7 +157,6 @@ impl Run {
         (self.dock.reroll, self.dock.offer) = (None, None);
         (self.notice, self.notice_summary, self.error) = (placed, None, None);
         if let Some(roll) = recharged {
-            self.forget_copy();
             self.standalone = None;
             self.recharged = Some(Recharged {
                 die: i64::from(roll.die),
@@ -186,13 +188,13 @@ impl Run {
     ) -> Result<Did, String> {
         use Command as C;
         let ties = self.initiative.roster_ties;
-        let name = |index: usize| match self.rows().get(index) {
-            Some(p) => p.name.clone(),
-            None => "a participant".to_owned(),
+        let name = |index: usize| {
+            let row = self.rows().get(index);
+            row.map_or_else(|| "a participant".to_owned(), Participant::shown_name)
         };
         let effect = |index: usize, at: usize| {
-            let p = self.rows().get(index)?;
-            p.conditions.get(at)
+            let conditions = &self.rows().get(index)?.conditions;
+            conditions.get(at).map(Condition::name)
         };
         Ok(match command {
             C::RollNpcs(grouping) => {
@@ -204,16 +206,20 @@ impl Run {
                 let line = start::initiative_by(next, index, by)?;
                 State::sort_initiative(next, ties);
                 let by = start::initiative_word(by);
-                (format!("initiative by {by} for {}", name(index)), line)
+                said(
+                    format!("initiative by {by} for {}", name(index)),
+                    &format!(". {line}"),
+                )
             }
             C::HpBy(index, by) => {
                 if let Some(reason) = self.hp_choice_refusal(index, by) {
                     return Err(reason);
                 }
                 let line = start::hp_by(next, index, by)?;
-                (
-                    format!("{} HP for {}", start::hp_word(by), name(index)),
-                    line,
+                let word = start::hp_word(by);
+                said(
+                    format!("{word} HP for {}", name(index)),
+                    &format!(": {line}"),
                 )
             }
             C::Begin => ("start round 1".into(), next.begin(ties)?),
@@ -222,112 +228,78 @@ impl Run {
             C::Continue => (CONTINUE_STEP.into(), next.continue_fight()?),
             C::MoveArrivalBefore(first, before) => move_arrival(next, first, before)?,
             C::Move(from, to) => {
-                if ties {
-                    return Err("This campaign resolves initiative ties in roster order.".into());
-                }
-                let (Some(&a), Some(&b), Phase::Setup) =
-                    (next.order.get(from), next.order.get(to), &next.phase)
+                let rows = (next.order.get(from).copied(), next.order.get(to).copied());
+                let (Some(a), Some(b), Phase::Setup, false) = (rows.0, rows.1, &next.phase, ties)
                 else {
-                    return Err("Set turn order before combat begins.".into());
+                    return Err("The turn order cannot change here.".into());
                 };
                 if next.participants[a].initiative != next.participants[b].initiative {
-                    return Err(
-                        "Change initiative totals to move across different initiatives.".into(),
-                    );
+                    return Err("Only rows with the same initiative can change places.".into());
                 }
                 next.order.swap(from, to);
                 let way = if to < from { "up" } else { "down" };
-                (
-                    format!("move {} {way}", name(a)),
-                    "DM changed tied initiative order.".into(),
-                )
+                said(format!("move {} {way}", name(a)), "")
             }
-            C::AddGroup(group, total) => {
-                let (added, initiative) =
-                    join_group(next, &group, total, &self.initiative, |from, round| {
-                        from.round = round;
-                    })?;
-                (
-                    format!("add {}", group.name),
-                    format!(
-                        "Encounter group {} added: {added}. {initiative}.",
-                        group.name
-                    ),
-                )
-            }
-            C::AddCreature(group, total) => {
-                let (added, initiative) =
-                    join_group(next, &group, total, &self.initiative, |from, _| {
-                        from.group.clear();
-                    })?;
-                let count: u64 = group.members.iter().map(|member| member.count).sum();
-                let count = if count > 1 {
+            C::Join(group, total, how) => {
+                let first = next.participants.len();
+                let by_hand = !matches!(how, Joins::Group);
+                let mut rule = self.initiative.clone();
+                if matches!(how, Joins::Member(_)) {
+                    rule.grouping = Grouping::Individual;
+                }
+                let (added, initiative) = join_group(next, &group, total, &rule, by_hand)?;
+                if let Joins::Member(Some(carry)) = &how {
+                    for p in &mut next.participants[first..] {
+                        p.carry_over(carry);
+                    }
+                }
+                let count = next.participants.len() - first;
+                let times = if by_hand && count > 1 {
                     format!("{count} × ")
                 } else {
                     String::new()
                 };
-                (
-                    format!("add {count}{}", group.name),
-                    format!("Added by hand: {added}. {initiative}."),
-                )
+                let label = format!("add {times}{}", group.name);
+                let who = if by_hand { "" } else { "Encounter group " };
+                let line = format!("{who}{} joined: {added}. {initiative}.", group.name);
+                (label, line)
             }
-            C::MemberJoins(group, total, carry) => {
-                let first = next.participants.len();
-                let rule = Initiative {
-                    grouping: Grouping::Individual,
-                    ..self.initiative.clone()
-                };
-                let (added, initiative) = join_group(next, &group, total, &rule, |from, round| {
-                    from.group.clear();
-                    from.round = round;
-                })?;
-                for (p, carry) in next.participants[first..]
-                    .iter_mut()
-                    .zip(carry.iter().cycle())
-                {
-                    p.carry_over(carry);
-                }
-                (
-                    format!("add {}", group.name),
-                    format!("Joins the fight: {added}. {initiative}."),
-                )
+            C::PartyHp(label, line, commands) => {
+                several(next, commands, ties)?;
+                (label.into(), line.into())
             }
-            C::FromSheets(commands) => {
-                ("HP from the sheets".into(), several(next, commands, ties)?)
-            }
-            C::Several(commands) => {
-                let label = several_words(&commands, name);
-                (label, several(next, commands, ties)?)
-            }
+            C::Several(commands) => several(next, commands, ties)?,
             C::TableRoll(roll) => {
                 next.random = roll.random;
                 (format!("roll {}", roll.dice), roll.line)
             }
             C::ConcSave(index, made) => {
                 let word = if made { "made" } else { "failed" };
-                (
-                    format!("concentration save {word} for {}", name(index)),
-                    next.record_conc_save(index, made)?,
-                )
+                let label = format!("concentration save {word} for {}", name(index));
+                (label, next.record_conc_save(index, made)?)
             }
             C::Recharge(index, at) => {
-                let ready = effect(index, at).filter(|c| {
-                    matches!(c.time(), Some(effect::Time::Recharge { spent: false, .. }))
-                });
-                let label = match ready {
-                    Some(effect) => format!("{} spent", effect.name()),
-                    None => format!("recharge roll for {}", name(index)),
-                };
                 let done = effect::press(next, index, at, effect::Move::Recharge)?;
+                let label = match (&done.roll, effect(index, at)) {
+                    (None, Some(effect)) => format!("{effect} spent"),
+                    _ => format!("recharge roll for {}", name(index)),
+                };
                 *recharged = done.roll;
                 (label, done.line)
             }
             C::Refill(index, at) => {
-                let what = effect(index, at).map_or("an effect", Condition::name);
+                let what = effect(index, at).unwrap_or("an effect");
+                let label = format!("refill {what} on {}", name(index));
                 (
-                    format!("refill {what} on {}", name(index)),
+                    label,
                     effect::press(next, index, at, effect::Move::Refill)?.line,
                 )
+            }
+            C::Spend(index, at) => {
+                let what = effect(index, at).unwrap_or("a use");
+                let label = format!("spend {what} on {}", name(index));
+                let line = effect::press(next, index, at, effect::Move::Spend)?.line;
+                (label, format!("{}: {line}", name(index)))
             }
             C::Loot(rolls) => {
                 let label = loot::describe(&rolls);
@@ -355,110 +327,56 @@ impl Run {
     }
 }
 
-/// The step's label, with the HP that its one target has left.
-pub(super) fn change_words(state: &State, label: &str) -> String {
-    let target = label.rsplit_once("damage to ").and_then(|(_, name)| {
-        let mut rows = state.participants.iter();
-        rows.find(|p| p.name == name)?.hp()
-    });
-    target.map_or_else(|| label.to_owned(), |hp| format!("{label} ({hp} HP left)"))
-}
-
-/// Where a new total in the fight puts a row, and when it acts.
-fn placed(before: &State, state: &State, index: usize, total: i64, ties: bool) -> String {
+fn placed(before: &State, state: &State, index: usize, total: i64) -> String {
     let p = &state.participants[index];
-    let name = p.shown_name();
     let place = |state: &State| state.order.iter().position(|i| *i == index);
-    let at = place(state);
-    if at == Some(state.cursor) {
-        if State::moves_after_turn(state).is_none() {
-            return format!("{name} moved to\u{a0}{total}. The turn stays.");
-        }
-        let moves = format!("{name} moves to\u{a0}{total} when this turn ends.");
-        if !p.present {
-            return moves;
-        }
-        let mut after = state.clone();
-        let later = State::end_turn(&mut after, ties).is_ok()
-            && after.round == state.round
-            && place(&after).is_some_and(|at| at >= after.cursor);
-        let when = if later {
-            "later this round"
-        } else {
-            "next round"
-        };
-        return format!("{moves} It acts {when}.");
-    }
+    let at = place(state).unwrap_or_default();
     let acted = place(before).is_some_and(|at| at < before.cursor);
-    let when = if !p.present {
+    let when = if at == state.cursor && State::moves_after_turn(state).is_some() {
+        " It moves when this turn ends."
+    } else if at == state.cursor {
+        " The turn stays."
+    } else if !p.present {
         ""
-    } else if at.is_some_and(|at| at < state.cursor) {
+    } else if at < state.cursor {
         " It acts next round."
     } else if acted {
         " It acts again this round."
     } else {
         ""
     };
-    let had = before.participants[index].initiative.is_some();
-    let verb = if had { "moved to" } else { "joined at" };
-    format!("{name} {verb}\u{a0}{total}.{when}")
+    format!("{} is at\u{a0}{total}.{when}", p.shown_name())
 }
 
-fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<String, String> {
-    let mut lines = Vec::new();
-    for command in commands {
-        lines.push(participant(next, command, ties)?.1);
-    }
-    let last = lines.pop().ok_or("Choose a target first.")?;
-    next.log.append(&mut lines);
-    Ok(last)
-}
-
-fn several_words(commands: &[Command], name: impl Fn(usize) -> String) -> String {
-    use Command as C;
-    match commands {
-        [C::Concentrate(_, spell), C::Damage(row, amount)] => {
-            return format!("{spell} and {amount} damage to {}", name(*row));
+pub(super) fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
+    let same = |two: &[Command]| std::mem::discriminant(&two[0]) == std::mem::discriminant(&two[1]);
+    let alike = commands.len() > 1 && commands.windows(2).all(same);
+    let mut labels: Vec<String> = Vec::new();
+    let mut most = (0, 0);
+    for (at, command) in commands.into_iter().enumerate() {
+        if let Command::Damage(_, amount) = command {
+            most = most.max((amount, at));
         }
-        [C::Initiative(i, Some(total)), C::Presence(..)] => {
-            return format!("mark {} present at {total}", name(*i));
-        }
-        _ => {}
+        let (label, line) = participant(next, command, ties)?;
+        labels.push(label);
+        next.log.push(line);
     }
-    let count = commands.len();
-    let damage = |command: &C| match command {
-        C::Damage(_, amount) => Some(*amount),
-        _ => None,
+    let last = next.log.pop().filter(|_| !labels.is_empty());
+    let last = last.ok_or("Choose a target first.")?;
+    let label = if alike {
+        let one = &labels[most.1];
+        let what = one.split_once(" to ").or_else(|| one.split_once(" on "));
+        let what = what.map_or(one.as_str(), |(what, _)| what);
+        format!("{what} for {} participants", labels.len())
+    } else {
+        labels.join(" and ")
     };
-    let shares: Vec<i64> = commands.iter().filter_map(damage).collect();
-    let most = shares.iter().copied().max().unwrap_or(0);
-    let word = match commands.first() {
-        Some(C::Health(_, hp, _)) => format!("HP set to {} on", display(*hp)),
-        Some(C::Heal(_, amount)) => format!("{amount} healing to"),
-        Some(C::TempHp(_, amount)) => format!("{amount} temporary HP on"),
-        Some(C::Damage(..)) => format!("{most} damage to"),
-        _ => "a change to".to_owned(),
-    };
-    if shares.iter().any(|&n| n > 0 && n != most && n != most / 2) {
-        return format!("damage to {count} participants");
-    }
-    let half = shares.iter().filter(|&&n| n > 0 && n < most).count();
-    let none = shares.iter().filter(|&&n| n == 0).count();
-    let mut words = format!("{word} {count} participants");
-    if half > 0 {
-        words.push_str(&format!(", half for {half}"));
-    }
-    if none > 0 {
-        words.push_str(&format!(", none for {none}"));
-    }
-    words
+    Ok((label, last))
 }
 
-/// A command on one row.
 fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, String> {
     use Command as C;
     let setup = state.phase == Phase::Setup;
-    let running = state.phase == Phase::Running;
     let waiting = State::moves_after_turn(state);
     let (C::Npc(index, ..)
     | C::RollMode(index, ..)
@@ -472,7 +390,6 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
     | C::Presence(index, ..)
     | C::Condition(index, ..)
     | C::RemoveCondition(index, ..)
-    | C::Spend(index, ..)
     | C::Concentration(index, ..)
     | C::Concentrate(index, ..)
     | C::DeathSaves(index, ..)
@@ -490,39 +407,26 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
         C::Condition(_, typed) => Some(Condition::read_for(typed, find)?),
         _ => None,
     };
-    if let C::Spend(_, at) = command {
-        let row = state.participants.get(index);
-        let row = row.ok_or("Participant is missing.")?;
-        let effect = row.conditions.get(at).map_or("a use", Condition::name);
-        let label = format!("spend {effect} on {}", row.name);
-        let shown = row.shown_name();
-        let line = effect::press(state, index, at, effect::Move::Spend)?.line;
-        return Ok((label, format!("{shown}: {line}")));
+    if !setup
+        && matches!(
+            command,
+            C::Npc(..) | C::RollMode(..) | C::Bonus(..) | C::RollInitiative(_)
+        )
+    {
+        return Err("Initiative is fixed during combat.".into());
     }
     let p = state.participants.get_mut(index);
     let p = p.ok_or("Participant is missing.")?;
-    let (name, shown) = (p.name.clone(), p.shown_name());
-    let kind = |c: &Condition| if c.is_effect() { "Effect" } else { "Condition" };
-    let (label, line) = match command {
+    let name = p.shown_name();
+    let (label, detail) = match command {
         C::Npc(_, value) => {
-            if !setup {
-                return Err("Set NPC control before combat.".into());
-            }
             p.npc = value;
-            (
-                format!("NPC control on {name}"),
-                format!("NPC control: {value}."),
-            )
+            (format!("NPC control on {name}"), format!(": {value}"))
         }
         C::RollMode(_, value) => {
-            if !setup || !(-1..=1).contains(&value) {
-                return Err("Set initiative roll mode before combat.".into());
-            }
             p.initiative_mode = value;
-            (
-                format!("roll mode on {name}"),
-                format!("Initiative mode: {}.", mode_label(value)),
-            )
+            let mode = mode_label(value);
+            (format!("roll mode on {name}"), format!(": {mode}"))
         }
         C::Tag(_, typed) => {
             let tag = start::tag_words(&typed)?;
@@ -530,48 +434,38 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Err("The row already has this tag.".into());
             }
             p.tag = tag;
-            let line = match p.tag.as_str() {
-                "" => "Tag removed.".into(),
-                tag => format!("Tagged “{tag}”."),
+            let tag = match p.tag.as_str() {
+                "" => " removed".into(),
+                tag => format!(": “{tag}”"),
             };
-            (format!("tag on {name}"), line)
+            (format!("tag on {}", p.name), tag)
         }
         C::Health(_, hp, max) => {
             p.set_health(hp, max).map_err(|reason| match max {
-                Some(limit) if limit > 0 => format!("{shown} needs 0 to {limit} HP."),
-                _ => format!("{shown} · {reason}"),
+                Some(limit) if limit > 0 => format!("{name} needs 0 to {limit} HP."),
+                _ => format!("{name} · {reason}"),
             })?;
-            (
-                format!("HP correction on {name}"),
-                format!("HP set to {}, maximum {}.", display(hp), display(max)),
-            )
+            let hp = crate::design::fraction(display(hp), display(max));
+            (format!("HP set to {hp} on {name}"), String::new())
         }
         C::TempHp(_, amount) => {
             p.set_temporary_hp(amount)?;
-            (
-                format!("{amount} temporary HP on {name}"),
-                format!("Temporary HP replaced with {amount}."),
-            )
+            (format!("{amount} temporary HP on {name}"), String::new())
         }
         C::Damage(_, amount) => {
-            let line = if amount == 0 {
-                "0 damage applied.".into()
-            } else {
-                let refused = |reason| format!("{shown} · {reason}");
-                let (absorbed, left) = p.damage(amount).map_err(refused)?;
-                let absorbed = match absorbed {
-                    0 => String::new(),
-                    absorbed => format!(" ({absorbed} absorbed by temporary HP)"),
-                };
-                format!("{amount} damage applied{absorbed}; {left} HP remains.")
+            let (absorbed, left) = p.damage(amount).map_err(|why| format!("{name} · {why}"))?;
+            let absorbed = match absorbed {
+                0 => String::new(),
+                absorbed => format!(", {absorbed} from temporary HP"),
             };
-            (format!("{amount} damage to {name}"), line)
+            let detail = format!("{absorbed}; {left} HP left");
+            (format!("{amount} damage to {name}"), detail)
         }
         C::Heal(_, amount) => {
             let left = p.heal(amount)?;
             (
                 format!("{amount} healing to {name}"),
-                format!("{amount} healing applied; {left} HP remains."),
+                format!("; {left} HP now"),
             )
         }
         C::Initiative(_, total) => {
@@ -581,24 +475,19 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             p.initiative = total;
             p.shared_roll = None;
             let at = state.order.iter().position(|i| *i == index);
-            let elsewhere = at.filter(|at| running && *at != state.cursor);
+            let elsewhere = at.filter(|at| !setup && *at != state.cursor);
             if elsewhere.is_some_and(|at| !State::in_place(state, at, ties, waiting)) {
                 State::take_place_in_order(state, index, ties, waiting);
             }
             (
                 format!("initiative for {name}"),
-                format!("Initiative set to {}.", display(total)),
+                format!(": {}", display(total)),
             )
-        }
-        C::Bonus(..) | C::RollInitiative(_) if !setup => {
-            return Err("Initiative is fixed during combat.".into());
         }
         C::Bonus(_, bonus) => {
             p.initiative_bonus = bonus;
-            (
-                format!("initiative bonus on {name}"),
-                format!("Initiative bonus set to {}.", display(bonus)),
-            )
+            let label = format!("initiative bonus on {name}");
+            (label, format!(": {}", display(bonus)))
         }
         C::RollInitiative(_) => {
             let bonus = p.initiative_bonus;
@@ -606,20 +495,18 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let (die, total) = roll_initiative(&mut state.random, bonus, p.initiative_mode)?;
             p.initiative = Some(total);
             p.shared_roll = None;
-            (
-                format!("initiative for {name}"),
-                format!("Initiative: {die} + {bonus} = {total}."),
-            )
+            let label = format!("initiative for {name}");
+            (label, format!(": {die} + {bonus} = {total}"))
         }
         C::Presence(_, present) => {
             p.present = present;
             let word = if present { "present" } else { "absent" };
-            let line = if present && !setup && p.initiative.is_none() {
-                "Marked present with no initiative: last in the order until you set it.".into()
-            } else {
-                format!("Marked {word}; retains initiative and state.")
-            };
-            (format!("mark {name} {word}"), line)
+            let last = present && !setup && p.initiative.is_none();
+            let last = last.then_some(" with no initiative: last in the order until you set it");
+            (
+                format!("mark {name} {word}"),
+                last.unwrap_or_default().into(),
+            )
         }
         C::Condition(..) => {
             let condition = typed.filter(|condition| !condition.name().is_empty());
@@ -627,36 +514,26 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let new = condition.name().to_owned();
             let own = condition.is_effect()
                 || (recognized_condition(&new).is_none() && !new.starts_with("Exhaustion"));
-            let mut label = format!("add {}{new} on {name}", if own { "effect " } else { "" });
-            let at = p.conditions.iter().position(|c| c.named(&new));
-            let line = if let Some(at) = at {
-                let old = p.conditions[at].clone();
-                let level =
-                    old.name() != new && old.name().to_lowercase().starts_with("exhaustion");
-                let kept = if level {
-                    new.clone()
-                } else {
-                    old.name().to_owned()
-                };
-                if condition.is_effect() {
-                    p.conditions[at] = condition.renamed(kept);
-                    format!("Effect changed: {}.", p.conditions[at].words())
-                } else if level {
-                    let from = view::exhaustion_level(old.name());
-                    let to = view::exhaustion_level(&new);
-                    label = format!("exhaustion {from} → {to} on {name}");
-                    p.conditions[at] = old.clone().renamed(kept);
-                    let now = p.conditions[at].words();
-                    format!("Condition changed: {} → {now}.", old.words())
-                } else {
-                    return Err("That condition is already recorded.".into());
-                }
-            } else {
-                let line = format!("{} added: {}.", kind(&condition), condition.words());
+            let words = format!(": {}", condition.words());
+            let Some(at) = p.conditions.iter().position(|c| c.named(&new)) else {
                 p.conditions.push(condition);
-                line
+                let kind = if own { "effect " } else { "" };
+                return Ok(said(format!("add {kind}{new} on {name}"), &words));
             };
-            (label, line)
+            let old = p.conditions[at].clone();
+            let level = old.name() != new && old.name().to_lowercase().starts_with("exhaustion");
+            if condition.is_effect() {
+                let kept = if level { &new } else { old.name() };
+                p.conditions[at] = condition.renamed(kept.to_owned());
+                (format!("change {kept} on {name}"), words)
+            } else if level {
+                let level = view::exhaustion_level;
+                let (from, to) = (level(old.name()), level(&new));
+                p.conditions[at] = old.renamed(new);
+                (format!("exhaustion {from} → {to} on {name}"), String::new())
+            } else {
+                return Err("That condition is already recorded.".into());
+            }
         }
         C::RemoveCondition(_, at) => {
             if at >= p.conditions.len() {
@@ -669,66 +546,40 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             } else {
                 format!("remove {} from {name}", old.name())
             };
-            (label, format!("{} removed: {}.", kind(&old), old.words()))
+            (label, String::new())
         }
         C::Concentration(_, on) => {
             p.concentrate(if on { ConcMove::Mark } else { ConcMove::End });
-            let (act, word) = if on {
-                ("start", "marked")
-            } else {
-                ("stop", "cleared")
-            };
-            (
-                format!("{act} concentration for {name}"),
-                format!("Concentration {word}."),
-            )
+            let act = if on { "start" } else { "stop" };
+            (format!("{act} concentration for {name}"), String::new())
         }
         C::Concentrate(_, spell) => {
-            let line = match p.concentrate(ConcMove::Cast(&spell)) {
-                Some(old) => format!("Concentration on {old} ends. Concentrating on {spell}."),
-                None => format!("Concentrating on {spell}."),
-            };
-            (format!("concentration on {spell} for {name}"), line)
+            let old = p.concentrate(ConcMove::Cast(&spell));
+            let ends = old.map(|old| format!("; concentration on {old} ends"));
+            let label = format!("concentration on {spell} for {name}");
+            (label, ends.unwrap_or_default())
         }
         C::DeathSaves(_, successes, failures) => {
             if successes > 3 || failures > 3 {
                 return Err("Death save counts must be from zero to three.".into());
             }
-            let label = match (successes > p.successes, failures > p.failures) {
-                (true, false) => "add death save success",
-                (false, true) => "add death save failure",
-                _ => "change death saves",
-            };
             (p.successes, p.failures) = (successes, failures);
-            let count = |n: u8, one, many| match n {
-                0 => format!("0 {many}"),
-                n => crate::design::count(n.into(), one, many),
-            };
-            (
-                format!("{label} on {name}"),
-                format!(
-                    "Death saves: {}, {}.",
-                    count(successes, "success", "successes"),
-                    count(failures, "failure", "failures")
-                ),
-            )
+            let words = view::death_save_words(successes, failures);
+            (format!("death saves of {name}"), format!(": {words}"))
         }
         C::Note(_, note) => {
             if note.trim().is_empty() {
                 return Err("Enter a note.".into());
             }
             append_note(&mut p.notes, &note);
-            (
-                format!("note on {name}"),
-                format!("DM note: {}", note.trim()),
-            )
+            (format!("note on {name}"), format!(": {}", note.trim()))
         }
         _ => return Err("Invalid participant command.".into()),
     };
     if setup {
         State::sort_initiative(state, ties);
     }
-    Ok((label, format!("{shown}: {line}")))
+    Ok(said(label, &detail))
 }
 
 pub(super) fn append_note(notes: &mut String, words: &str) {
@@ -773,7 +624,6 @@ fn roll_npcs(next: &mut State, grouping: Grouping) -> Result<String, String> {
     ))
 }
 
-/// One roll by the first row for all of them.
 pub(super) fn roll_block(
     state: &mut State,
     rows: &[usize],
@@ -795,7 +645,6 @@ pub(super) fn roll_block(
     Ok(format!("{}: {die} {bonus} = {total}", names.join(", ")))
 }
 
-/// Rows with one key share one initiative roll.
 pub(super) fn roll_key(p: &Participant, grouping: Grouping) -> String {
     match (grouping, &p.added_from) {
         (Grouping::Identical, Some(added)) => added.instance.clone(),
@@ -818,7 +667,6 @@ fn same_roll(a: &Participant, b: &Participant) -> bool {
     a.shared_roll.is_some() && a.shared_roll == b.shared_roll && a.initiative == b.initiative
 }
 
-/// The first row in turn order that shares this row's roll.
 pub(super) fn roll_block_first(state: &State, index: usize) -> usize {
     let p = &state.participants[index];
     let mut order = state.order.iter().copied();
@@ -827,51 +675,10 @@ pub(super) fn roll_block_first(state: &State, index: usize) -> usize {
         .unwrap_or(index)
 }
 
-pub(super) fn roll_block_name(state: &State, p: &Participant) -> String {
-    if state
-        .participants
-        .iter()
-        .filter(|other| same_roll(p, other))
-        .count()
-        < 2
-    {
-        return p.name.clone();
-    }
-    match (&p.added_from, &p.shared_roll) {
-        (Some(origin), _) => origin.group.clone(),
-        (_, Some(key)) if key.starts_with("side:") => crate::design::reader::human_label(&p.side),
-        _ => p.definition.name.clone(),
-    }
-}
-
-/// The name of an arrival beside the row `before`: its group, with the member where another
-/// group has the same name.
-pub(super) fn arrival_name(state: &State, first: usize, before: &str) -> String {
-    let p = &state.participants[first];
-    let Some(origin) = &p.added_from else {
-        return roll_block_name(state, p);
-    };
-    let rows = || {
-        let rows = state.participants.iter();
-        rows.filter_map(|p| Some((p, p.added_from.as_ref()?)))
-    };
-    if origin.group.is_empty() {
-        let same = |(other, from): &(&Participant, &AddedFrom)| {
-            from.instance == origin.instance && other.initiative == p.initiative
-        };
-        let names: Vec<_> = rows().filter(same).map(|(p, _)| p.name.as_str()).collect();
-        return match names.as_slice() {
-            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
-            _ => p.name.clone(),
-        };
-    }
-    let twin = |(_, from): (&Participant, &AddedFrom)| {
-        from.group == origin.group && from.instance != origin.instance
-    };
-    if origin.group == before || rows().any(twin) {
-        format!("{} ({})", origin.group, p.name)
-    } else {
-        origin.group.clone()
+pub(super) fn arrival_name(p: &Participant) -> String {
+    match &p.added_from {
+        Some(from) if !from.group.is_empty() => format!("{} ({})", from.group, p.name),
+        _ => p.name.clone(),
     }
 }
 
@@ -881,27 +688,16 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     if before >= first || !rows[before].present || total != Some(rows[before].initiative) {
         return Err("Choose a present participant with the same initiative.".into());
     }
-    let instance = rows[first]
-        .added_from
-        .as_ref()
-        .map(|from| from.instance.clone());
+    let instance = rows[first].added_from.clone().map(|from| from.instance);
     let instance = instance.ok_or("This arrival is no longer here.")?;
-    let running = next.phase == Phase::Running;
-    let label_target = roll_block_name(next, &rows[before]);
-    let label = format!(
-        "move {} before {label_target}",
-        arrival_name(next, first, &label_target)
-    );
     let before = roll_block_first(next, before);
-    let target = roll_block_name(next, &next.participants[before]);
-    let current = running.then(|| next.order[next.cursor]);
+    let current = (next.phase == Phase::Running).then(|| next.order[next.cursor]);
     let place = |next: &State, row| next.order.iter().position(|i| *i == row);
-    let waits = running && place(next, before).is_some_and(|at| at <= next.cursor);
-    let total = next.participants[before].initiative;
+    let waits = current.is_some() && place(next, before).is_some_and(|at| at <= next.cursor);
     let moves = |i: &usize| {
         let p = &next.participants[*i];
         let from = p.added_from.as_ref();
-        p.initiative == total && from.is_some_and(|from| from.instance == instance)
+        Some(p.initiative) == total && from.is_some_and(|from| from.instance == instance)
     };
     let (members, mut order): (Vec<_>, Vec<_>) = next.order.iter().partition(|i| moves(i));
     let at = order.iter().position(|i| *i == before);
@@ -911,14 +707,13 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     if let Some(at) = current.and_then(|current| place(next, current)) {
         next.cursor = at;
     }
-    let line = format!(
-        "{} moved before {} at\u{a0}{}.{}",
-        arrival_name(next, first, &target),
-        next.participants[before].shown_name(),
-        display(total),
-        if waits { " It acts next round." } else { "" }
+    let rows = &next.participants;
+    let label = format!(
+        "move {} before {}",
+        arrival_name(&rows[first]),
+        rows[before].shown_name()
     );
-    Ok((label, line))
+    Ok(said(label, if waits { ". It acts next round" } else { "" }))
 }
 
 fn group_member(
@@ -1018,14 +813,12 @@ fn group_initiative(
     Ok(words.join("; "))
 }
 
-/// Add the group's members in their places in the order. Answers their names and how their
-/// initiative was found.
 fn join_group(
     state: &mut State,
     group: &RunGroup,
     total: Option<i64>,
     rule: &Initiative,
-    origin: impl Fn(&mut AddedFrom, u64),
+    by_hand: bool,
 ) -> Result<(String, String), String> {
     let waiting = State::moves_after_turn(state);
     if let Some(problem) = &group.problem {
@@ -1054,7 +847,11 @@ fn join_group(
         let total = new.initiative?;
         let mut rows = state.order.iter().rev().map(|i| &state.participants[*i]);
         let row = rows.find(|p| p.present && p.initiative == Some(total))?;
-        Some((roll_block_name(state, row), total))
+        let first = roll_block_first(
+            state,
+            state.participants.iter().position(|p| p.key == row.key)?,
+        );
+        Some((state.participants[first].shown_name(), total))
     });
     if let Some((name, total)) = tied {
         initiative.push_str(&format!(". Tied with {name} at\u{a0}{total}, placed after"));
@@ -1063,7 +860,10 @@ fn join_group(
     for p in &mut added {
         state.sides.admit(&p.side, &group.sides);
         if let Some(from) = &mut p.added_from {
-            origin(from, state.round);
+            from.round = state.round;
+            if by_hand {
+                from.group.clear();
+            }
         }
     }
     state.participants.extend(added);
@@ -1079,7 +879,6 @@ fn join_group(
     Ok((names.join(", "), initiative))
 }
 
-/// One row for each creature of a line, each with its own key.
 pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> Vec<Participant> {
     let given = rows.iter().map(|(one, _)| one.key.clone());
     let mut taken: HashSet<String> = existing
@@ -1107,8 +906,7 @@ pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> 
     made
 }
 
-/// Number the new rows on from the rows with the same name.
-fn number_added(existing: &[Participant], added: &mut [Participant]) {
+pub(super) fn number_added(existing: &[Participant], added: &mut [Participant]) {
     let number = |name: &str, base: &str| -> Option<u64> {
         if name == base {
             return Some(1);

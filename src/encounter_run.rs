@@ -27,7 +27,7 @@ use crate::design::memo::Revised;
 use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
 pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
-use command::{arrival_name, change_words, roll_block_first, roll_block_name};
+use command::{Joins, arrival_name, roll_block_first};
 use save::{Fault, Step, Storage};
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
@@ -87,26 +87,20 @@ pub struct UnreadRunFile {
 
 impl UnreadRunFile {
     pub fn new(path: &Path, cause: UnreadCause, detail: &str) -> Self {
-        let name: Arc<str> = path
-            .file_name()
-            .map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into(),
-            )
-            .into();
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name: Arc<str> = name.to_string_lossy().into();
         let words = match cause {
-            UnreadCause::Open | UnreadCause::NotAFile => {
-                format!("Splat cannot open {name} in the run folder.")
-            }
-            UnreadCause::NotARun | UnreadCause::Foreign => {
-                format!("Splat cannot read {name} in the run folder as a run of this campaign.")
-            }
+            UnreadCause::Open | UnreadCause::NotAFile => "open",
+            UnreadCause::NotARun | UnreadCause::Foreign => "read",
         };
+        let words = format!(
+            "Splat cannot {words} {name} in the run folder. It can hold an unfinished fight."
+        );
         Self {
             path: path.into(),
             name,
             cause,
-            words: format!("{words} Whether it holds an unfinished fight is unknown.").into(),
+            words: words.into(),
             detail: detail.into(),
         }
     }
@@ -221,7 +215,6 @@ pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup
 type State = splat_campaign::encounter_run::State;
 type SavedRun = splat_campaign::encounter_run::SavedRun;
 
-/// A row's HP and temporary HP from its sheet, before another fight's HP came over them.
 type SheetValues = Vec<(usize, Option<i64>, i64)>;
 
 struct SetupHp {
@@ -234,16 +227,13 @@ fn hp_values(p: &Participant) -> (Option<i64>, i64, Option<i64>) {
     (p.hp(), p.temporary_hp, p.max_hp)
 }
 
-/// The HP that came over from another fight or a rest.
 pub struct CarriedHp {
     saved: bool,
     from: String,
     sheets: SheetValues,
     missing: Vec<String>,
-    used_at: Option<usize>,
 }
 
-/// What the newest step added or moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
     Creature,
@@ -306,14 +296,12 @@ pub struct Run {
     undone: Vec<Step>,
     next_step: u64,
     undo_refused: Option<String>,
-    /// The result of an add from another page, with its Undo, until the next step.
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
-    /// Why there is nothing to undo after a sheet changed the fight.
     undo_boundary: Option<String>,
     last_initiative: Option<usize>,
     automatic_hp: Vec<SetupHp>,
@@ -328,7 +316,6 @@ pub struct Run {
     pub roster_names: BTreeMap<String, String>,
     roster_names_revision: Option<Uuid>,
     dock: rolling::Dock,
-    interrupted: Option<rolling::Interrupted>,
     pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -362,8 +349,7 @@ pub struct Run {
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
     pub continue_blocked: Option<&'static str>,
-    pub unend_refused: Option<&'static str>,
-    reopened: bool,
+    unend_asked: bool,
     pub prep_refusal: Option<PrepRefusal>,
     pub content: Option<Arc<crate::lookup::ContentIndex>>,
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
@@ -393,35 +379,14 @@ pub enum Panel {
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
 const SET_HP_FIRST: &str = "Set current and maximum HP in Correct first.";
-const REST_STEP: &str = "full HP after long rest";
 const REST_LOG: &str = "Party HP is full after the long rest.";
-pub(crate) const SAVED_HP_STEP: &str = "use saved HP";
-const SESSION_HP_STEP: &str = "change starting HP";
-const END_STEP: &str = "end encounter";
+const END_STEP: &str = "end fight";
 pub const NEXT_STEP: &str = "next turn";
 const CONTINUE_STEP: &str = "continue fight";
-const UNDO_NOT_KEPT: &str = "Nothing to undo since reopening";
-pub const SAVED_HP_USED: &str = "Party HP set to the saved values.";
 pub const CLOSE_BLOCKED: &str =
     "Wait for pending sync changes, resolve conflicts, or stop party sync before closing.";
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SavedHp {
-    None,
-    Offered,
-    Used,
-}
-pub const CONTINUE_LATER: &str = "This fight cannot go on: a later fight or rest was played. Start another fight to play it again.";
-const CONTINUE_NO_EVENT: &str =
-    "This fight cannot go on: it is not on the Timeline. Start another fight to play it again.";
-const CONTINUE_LATER_GONE: &str = "This fight cannot go on: a later fight or rest was played.";
-const CONTINUE_NO_EVENT_GONE: &str = "This fight cannot go on: it is not on the Timeline.";
-pub(crate) fn continue_reason(reason: &'static str, encounter_exists: bool) -> &'static str {
-    match reason {
-        CONTINUE_LATER if !encounter_exists => CONTINUE_LATER_GONE,
-        CONTINUE_NO_EVENT if !encounter_exists => CONTINUE_NO_EVENT_GONE,
-        _ => reason,
-    }
-}
+pub const CONTINUE_LATER: &str = "This fight cannot go on: a later fight or rest was played.";
+const CONTINUE_NO_EVENT: &str = "This fight cannot go on: it is not on the Timeline.";
 const CONTINUE_NEEDS_TIMELINE: &str =
     "Splat cannot read Timeline.md. Fix it on the Timeline page to continue this fight.";
 const CONTINUE_DISK_CHANGED: &str =
@@ -468,19 +433,6 @@ pub(crate) fn continue_blocked(
             ContinueFault::LaterPlay => CONTINUE_LATER,
         })
 }
-pub struct Strip {
-    pub round: u64,
-    pub current: Option<String>,
-    pub next: Option<String>,
-    pub conflict: Option<String>,
-    pub sync_stopped: bool,
-    pub unsent: Vec<String>,
-    pub sync_error: Option<String>,
-    pub not_saved: bool,
-    pub running: bool,
-    pub name: String,
-}
-
 #[derive(Clone)]
 pub struct Recharged {
     die: i64,
@@ -489,12 +441,9 @@ pub struct Recharged {
     step: usize,
 }
 
-/// Words that the DM typed and no file of the run has yet, by row key.
 #[derive(Clone, Debug)]
 pub enum Draft {
-    Note(String),
-    Effect(String),
-    Rest(String),
+    Row(String, Panel, Option<RowFocus>),
     Creature,
     Outcome,
 }
@@ -538,24 +487,7 @@ impl Run {
         if participants.is_empty() {
             return Err("Add at least one participant before running the encounter.".into());
         }
-        let mut counts = BTreeMap::new();
-        for p in &participants {
-            *counts.entry(p.name.clone()).or_insert(0) += 1;
-        }
-        let single = |(name, count): (&String, &i32)| (*count == 1).then(|| name.clone());
-        let mut used: BTreeSet<String> = counts.iter().filter_map(single).collect();
-        let mut seen = BTreeMap::new();
-        for p in participants.iter_mut().filter(|p| counts[&p.name] > 1) {
-            let count = seen.entry(p.name.clone()).or_insert(0);
-            loop {
-                *count += 1;
-                let name = format!("{} {count}", p.name);
-                if used.insert(name.clone()) {
-                    p.name = name;
-                    break;
-                }
-            }
-        }
+        command::number_added(&[], &mut participants);
         let (seed, _) = crate::hermetic::new_uuid().as_u64_pair();
         let mut state = State {
             order: (0..participants.len()).collect(),
@@ -587,39 +519,45 @@ impl Run {
         !pending_forms
             && self.state.phase == Phase::Setup
             && self.steps.is_empty()
-            && !self.reopened
             && self.undo_boundary.is_none()
             && !self.has_inputs()
     }
 
-    fn drafts(&self) -> Vec<Draft> {
+    fn drafts(&self) -> Vec<(String, Draft)> {
         let mut drafts = Vec::new();
         for (index, p) in self.rows().iter().enumerate() {
-            let key = || p.key.clone();
-            if self
-                .note_fields
-                .get(&p.key)
-                .is_some_and(|words| !words.is_empty())
+            let note = self.note_fields.get(&p.key);
+            let effect = self.effect_fields.get(&p.key).map(|field| &field.words);
+            let typed = |words: Option<&String>| words.is_some_and(|words| !words.is_empty());
+            let sync = self.syncs.get(&index);
+            let (note, effect) = (typed(note), typed(effect));
+            let rest = sync.is_some_and(|sync| sync.preparing_rest());
+            for (_, what, panel, field) in [
+                (note, "DM note", Panel::Record, Some(RowFocus::Note)),
+                (
+                    effect,
+                    "effect",
+                    Panel::Conditions,
+                    Some(RowFocus::OtherEffect),
+                ),
+                (rest, "rest", Panel::Record, None),
+            ]
+            .into_iter()
+            .filter(|(typed, ..)| *typed)
             {
-                drafts.push(Draft::Note(key()));
-            }
-            if self
-                .effect_fields
-                .get(&p.key)
-                .is_some_and(|field| !field.words.is_empty())
-            {
-                drafts.push(Draft::Effect(key()));
-            }
-            if self
-                .syncs
-                .get(&index)
-                .is_some_and(|sync| sync.preparing_rest())
-            {
-                drafts.push(Draft::Rest(key()));
+                let words = format!("{what} for {}", p.shown_name());
+                drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
             }
         }
-        drafts.extend(self.ad_hoc.has_input().then_some(Draft::Creature));
-        drafts.extend((!self.ended() && !self.outcome.is_empty()).then_some(Draft::Outcome));
+        if self.ad_hoc.has_input() {
+            let form = &self.ad_hoc;
+            let picked = form.picked.as_ref().map(|it| it.entry.name.as_str());
+            let name = picked.unwrap_or(&form.query);
+            drafts.push((format!("new creature “{name}”"), Draft::Creature));
+        }
+        if !self.ended() && !self.outcome.is_empty() {
+            drafts.push(("outcome".to_owned(), Draft::Outcome));
+        }
         drafts
     }
 
@@ -627,39 +565,22 @@ impl Run {
         !self.drafts().is_empty()
     }
 
-    fn draft_words(&self, draft: &Draft) -> String {
-        let (field, key) = match draft {
-            Draft::Note(key) => ("DM note", key),
-            Draft::Effect(key) => ("effect", key),
-            Draft::Rest(key) => ("rest", key),
-            Draft::Creature => return self.ad_hoc.draft_words(),
-            Draft::Outcome => return "outcome".to_owned(),
-        };
-        let name = self
-            .row_of(key)
-            .map(|index| self.rows()[index].shown_name());
-        format!("{field} for {}", name.unwrap_or_default())
-    }
-
     pub fn draft_locations(
         &self,
     ) -> impl Iterator<Item = (String, String, impl Fn(&mut Run) + use<>)> {
-        self.drafts().into_iter().map(|draft| {
+        self.drafts().into_iter().map(|(words, draft)| {
             let id = format!("{draft:?}");
-            (self.draft_words(&draft), id, move |run: &mut Run| {
-                run.review(&draft)
-            })
+            (words, id, move |run: &mut Run| run.review(&draft))
         })
     }
 
     pub fn draft_fields(&self) -> String {
-        let fields = self.drafts();
-        let fields: Vec<_> = fields.iter().map(|draft| self.draft_words(draft)).collect();
+        let fields: Vec<_> = self.drafts().into_iter().map(|(words, _)| words).collect();
         splat_campaign::and_list(&fields)
     }
 
     pub fn review_draft(&mut self) {
-        if let Some(draft) = self.drafts().first() {
+        if let Some((_, draft)) = self.drafts().first() {
             self.review(draft);
         }
     }
@@ -669,22 +590,16 @@ impl Run {
             return;
         }
         self.page.wants_side_closed = true;
-        let (key, panel, field) = match draft {
-            Draft::Creature => return self.show_arrivals(),
-            Draft::Outcome if self.state.phase == Phase::Running => {
-                return self.open_dialog(Dialog::End);
-            }
-            Draft::Outcome => return,
-            Draft::Note(key) => (key, Panel::Record, Some(RowFocus::Note)),
-            Draft::Effect(key) => (key, Panel::Conditions, Some(RowFocus::OtherEffect)),
-            Draft::Rest(key) => (key, Panel::Record, None),
-        };
-        if let Some(index) = self.row_of(key) {
-            self.select(index);
-            self.page.show(panel);
-            self.page.focus = None;
-            if let Some(field) = field {
-                self.focus_row(index, field);
+        match draft {
+            Draft::Creature => self.show_arrivals(),
+            Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
+            Draft::Outcome => {}
+            Draft::Row(key, panel, field) => {
+                if let Some(index) = self.row_of(key) {
+                    self.select(index);
+                    self.page.show(*panel);
+                    self.page.focus = field.map(|field| FocusTarget::Row(key.clone(), field));
+                }
             }
         }
     }
@@ -701,43 +616,59 @@ impl Run {
         }
     }
 
-    /// Take the party's HP from `carry`, and keep each sheet's own HP beside it.
     pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
-        let mut sheets = Vec::new();
-        for index in rows {
-            let p = &mut self.state.participants[index];
-            let sheet = (p.hp(), p.temporary_hp);
-            if carry.is_some_and(|carry| p.carry_over(carry).is_some()) {
-                sheets.push((index, sheet.0, sheet.1));
-            }
-            let assigned = hp_values(p);
-            self.automatic_hp.push(SetupHp {
+        let row = |index: usize| {
+            let assigned = hp_values(&self.rows()[index]);
+            let sheet = (assigned.0, assigned.1);
+            SetupHp {
                 index,
                 sheet,
                 assigned,
-            });
-        }
+            }
+        };
+        self.automatic_hp = rows.into_iter().map(row).collect();
+        let commands = self.carry_hp(carry);
         let Some(carry) = carry else {
             return;
         };
         self.rest_order = carry.rest_order;
-        if !sheets.is_empty() {
-            let (line, last) = if carry.full && carry.values.is_empty() {
-                (REST_LOG.to_owned(), REST_STEP.to_owned())
-            } else {
-                (
-                    format!("Party HP carried over from {}.", carry.from),
-                    format!("party HP carried over from {}", carry.from),
-                )
-            };
-            self.state.log.push(line);
-            self.state.last_change = Some(last);
+        let lines = self.state.log.len();
+        if command::several(&mut self.state, commands, self.initiative.roster_ties).is_ok() {
+            let from = format!("Party HP carried over from {}.", carry.from);
+            let rested = carry.full && carry.values.is_empty();
+            self.state.log.truncate(lines);
+            self.state
+                .log
+                .push(if rested { REST_LOG.into() } else { from });
+            self.state.last_change = self.state.log.last().cloned();
         }
-        self.carried = Some(CarriedHp::over(carry, sheets));
         self.changed();
     }
 
-    /// Another session's fight now comes before this one: use its HP where the DM changed none.
+    fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let mut sheets = Vec::new();
+        for row in &mut self.automatic_hp {
+            let mut next = self.state.participants[row.index].clone();
+            next.set_hp(row.sheet.0);
+            next.temporary_hp = row.sheet.1;
+            if carry.is_some_and(|carry| next.carry_over(carry).is_some()) {
+                sheets.push((row.index, row.sheet.0, row.sheet.1));
+            }
+            if hp_values(&next) != row.assigned {
+                commands.extend(set_hp(row.index, next.hp(), next.max_hp, next.temporary_hp));
+                row.assigned = hp_values(&next);
+            }
+        }
+        self.carried = carry.map(|carry| CarriedHp {
+            saved: false,
+            from: carry.from.clone(),
+            sheets,
+            missing: carry.missing.clone(),
+        });
+        commands
+    }
+
     pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
         if self.state.phase != Phase::Setup
             || self.automatic_hp.is_empty()
@@ -749,30 +680,20 @@ impl Run {
         self.automatic_hp.retain(|row| {
             hp_values(&rows[row.index]) == row.assigned && !syncs.contains_key(&row.index)
         });
-        let mut commands = Vec::new();
-        let mut sheets = Vec::new();
-        for row in &self.automatic_hp {
-            let mut next = rows[row.index].clone();
-            next.set_hp(row.sheet.0);
-            next.temporary_hp = row.sheet.1;
-            if carry.is_some_and(|carry| next.carry_over(carry).is_some()) {
-                sheets.push((row.index, row.sheet.0, row.sheet.1));
-            }
-            if hp_values(&next) != row.assigned {
-                commands.extend(set_hp(row.index, next.hp(), next.max_hp, next.temporary_hp));
-            }
+        let commands = self.carry_hp(carry);
+        self.party_hp(
+            "change starting HP",
+            "Starting HP changed with the session.",
+            commands,
+        );
+    }
+
+    fn party_hp(&mut self, label: &'static str, line: &'static str, commands: Vec<Command>) {
+        if !commands.is_empty()
+            && let Err(error) = self.apply(Command::PartyHp(label, line, commands))
+        {
+            self.error = Some(error);
         }
-        if !commands.is_empty() {
-            let line = "Starting HP changed with the session.";
-            if let Err(error) = self.hp_step(commands, SESSION_HP_STEP, line) {
-                self.error = Some(error);
-                return;
-            }
-            for row in &mut self.automatic_hp {
-                row.assigned = hp_values(&self.state.participants[row.index]);
-            }
-        }
-        self.carried = carry.map(|carry| CarriedHp::over(carry, sheets));
     }
 
     pub fn remember_rest(&mut self, order: u64) {
@@ -782,38 +703,24 @@ impl Run {
         }
     }
 
-    /// The party had a long rest since this setup was saved.
     pub fn rest_saved_setup(&mut self, order: u64) {
         if self.state.phase != Phase::Setup || order <= self.rest_order {
             return;
         }
-        let mut sheets = Vec::new();
-        for (index, p) in self.state.participants.iter_mut().enumerate() {
-            if is_player(p) && p.max_hp.is_some() {
-                sheets.push((index, p.hp(), p.temporary_hp));
-                p.set_hp(p.max_hp);
-                p.temporary_hp = 0;
-            }
-        }
-        for step in &mut self.steps {
-            for (index, ..) in &sheets {
-                let old = step.state.participants.get_mut(*index);
-                let now = &self.state.participants[*index];
-                if let Some(old) = old.filter(|old| old.name == now.name && old.max_hp.is_some()) {
-                    old.set_hp(old.max_hp);
-                    old.temporary_hp = 0;
-                }
-            }
-        }
-        self.undone.clear();
-        self.state.last_change = Some(REST_STEP.into());
-        self.state.log.push(REST_LOG.into());
+        let rows = self.rows().iter().enumerate();
+        let rows = rows.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
+        let sheets = rows
+            .clone()
+            .map(|(index, p)| (index, p.hp(), p.temporary_hp));
+        let sheets = sheets.collect();
+        let commands = rows.flat_map(|(index, p)| set_hp(index, p.max_hp, p.max_hp, 0));
+        let commands = commands.collect();
+        self.party_hp("full HP after long rest", REST_LOG, commands);
         self.carried = Some(CarriedHp {
             saved: true,
             from: "the long rest".into(),
             sheets,
             missing: Vec::new(),
-            used_at: None,
         });
         self.rest_order = order;
         self.changed();
@@ -823,81 +730,24 @@ impl Run {
         self.steps.last()?.arrival
     }
 
-    fn saved_hp(&self) -> SavedHp {
-        let Some(carried) = self.carried.as_ref().filter(|carried| carried.saved) else {
-            return SavedHp::None;
-        };
-        if carried.used_at == Some(self.steps.len()) && self.last_step() == Some(SAVED_HP_STEP) {
-            return SavedHp::Used;
-        }
-        let full = |(index, ..): &(usize, Option<i64>, i64)| {
-            let p = self.rows().get(*index);
-            p.is_some_and(|p| p.hp() == p.max_hp && p.temporary_hp == 0)
-        };
-        if !carried.sheets.is_empty() && carried.sheets.iter().all(full) {
-            SavedHp::Offered
-        } else {
-            SavedHp::None
-        }
-    }
-
-    fn use_saved_hp(&mut self) -> Result<(), String> {
-        if self.saved_hp() != SavedHp::Offered {
-            return Err("The party’s HP changed after the long rest.".into());
-        }
-        let commands = self.sheet_hp(false);
-        self.hp_step(commands, SAVED_HP_STEP, SAVED_HP_USED)?;
-        let len = self.steps.len();
-        if let Some(carried) = &mut self.carried {
-            carried.used_at = Some(len);
-        }
-        Ok(())
-    }
-
-    /// Several HP changes as one step with its own name and Log line.
-    fn hp_step(&mut self, commands: Vec<Command>, name: &str, line: &str) -> Result<(), String> {
-        let start = self.state.log.len();
-        self.apply(Command::FromSheets(commands))?;
-        self.state.log.insert(start, line.into());
-        self.state.last_change = Some(name.into());
-        if let Some(step) = self.steps.last_mut() {
-            step.label = name.into();
-        }
-        Ok(())
-    }
-
-    /// The carried rows back at their own HP; with `differs`, only the ones that differ now.
-    fn sheet_hp(&self, differs: bool) -> Vec<Command> {
+    fn back_to_sheets(&self) -> Vec<Command> {
+        let carried = self.carried.iter();
         let mut commands = Vec::new();
-        for (index, hp, temp) in self.carried.iter().flat_map(|carried| &carried.sheets) {
+        for (carried, (index, hp, temp)) in
+            carried.flat_map(|carried| carried.sheets.iter().map(move |row| (carried, row)))
+        {
             let Some(p) = self.rows().get(*index) else {
                 continue;
             };
+            if carried.saved && (p.hp() != p.max_hp || p.temporary_hp != 0) {
+                return Vec::new();
+            }
             let reading = self.syncs.get(index).is_some_and(|sync| sync.ready());
-            if !differs || (!reading && (p.hp(), p.temporary_hp) != (*hp, *temp)) {
+            if !reading && (p.hp(), p.temporary_hp) != (*hp, *temp) {
                 commands.extend(set_hp(*index, *hp, p.max_hp, *temp));
             }
         }
         commands
-    }
-
-    fn back_to_sheets(&self) -> Option<(String, Command)> {
-        let carried = self.carried.as_ref()?;
-        if carried.saved && self.saved_hp() != SavedHp::Offered {
-            return None;
-        }
-        let commands = self.sheet_hp(true);
-        (!commands.is_empty()).then(|| (carried.from.clone(), Command::FromSheets(commands)))
-    }
-
-    fn carry_missing(&self) -> Option<String> {
-        let missing = &self.carried.as_ref()?.missing;
-        (!missing.is_empty()).then(|| {
-            format!(
-                "Could not read the run of {}, so that fight’s HP did not carry over.",
-                missing.join(", ")
-            )
-        })
     }
 
     pub fn prep(&self) -> (&str, Option<&str>) {
@@ -940,16 +790,15 @@ impl Run {
         Ok(result)
     }
     pub fn add_group(&mut self, group: Arc<RunGroup>, total: Option<i64>) -> Result<(), String> {
-        self.apply(Command::AddGroup(group, total))
+        self.apply(Command::Join(group, total, Joins::Group))
     }
 
-    /// Add a planned group from another page. The page shows the result with its Undo.
     pub fn join_from_plan(&mut self, group: Arc<RunGroup>) -> Result<(), String> {
         if let Some(why) = group.blocked_for(Some(self.source)) {
             return Err(why.to_owned());
         }
         let name = group.name.clone();
-        self.apply(Command::AddGroup(group, None))?;
+        self.add_group(group, None)?;
         if let Some(step) = self.steps.last_mut() {
             step.planned = true;
         }
@@ -957,7 +806,6 @@ impl Run {
         Ok(())
     }
 
-    /// The newest step was an add from the page `from`.
     pub fn say_added(&mut self, from: &str, name: &str) {
         let step = self.steps.last().map(|step| step.id);
         self.added.done(
@@ -973,18 +821,6 @@ impl Run {
         );
     }
 
-    fn encounter_exists(&self) -> bool {
-        self.content.as_ref().is_none_or(|index| {
-            index
-                .position(self.source)
-                .is_some_and(|at| index.items[at].entry.kind == "encounter")
-        })
-    }
-    pub fn continue_words(&self) -> Option<&'static str> {
-        self.continue_blocked
-            .map(|reason| continue_reason(reason, self.encounter_exists()))
-    }
-
     pub fn unend(&mut self, timeline: &mut crate::timeline::Book) {
         if !self.ended() {
             return;
@@ -994,17 +830,14 @@ impl Run {
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
-        self.unend_refused = self.continue_words();
-        if self.unend_refused.is_none() {
+        self.unend_asked = self.continue_blocked.is_some();
+        if !self.unend_asked {
             self.run_command(Command::Continue);
         }
     }
 
-    /// The answer to Continue ends when its reason does.
-    pub fn answer_still_stands(&mut self) {
-        if self.unend_refused != self.continue_words() {
-            self.unend_refused = None;
-        }
+    pub fn unend_refused(&self) -> Option<&'static str> {
+        self.continue_blocked.filter(|_| self.unend_asked)
     }
 
     pub(crate) const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
@@ -1117,13 +950,12 @@ impl Run {
     }
 
     fn follow_turn(&mut self) {
-        self.interrupted = None;
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }
         self.page.scroll = true;
         self.clear_targets();
-        self.dock.turn();
+        self.dock = rolling::Dock::default();
     }
 
     pub fn roll_choices(&self) -> Vec<Grouping> {
@@ -1135,21 +967,24 @@ impl Run {
             .collect()
     }
 
-    pub fn strip(&self) -> Strip {
-        use crate::combat_sync::SyncState;
-        let name = |index: usize| self.rows()[index].shown_name();
-        Strip {
-            round: self.state.round,
-            current: self.current().map(name),
-            next: self.next_up().map(name),
-            conflict: self.first_sync_in(SyncState::Conflict).map(name),
-            sync_stopped: self.syncs.values().any(|sync| sync.session_lost()),
-            unsent: self.stranded_names(),
-            sync_error: self.first_sync_in(SyncState::Error).map(name),
-            not_saved: self.fault.is_some(),
-            running: self.state.phase == Phase::Running,
-            name: self.name.clone(),
-        }
+    fn name_of(&self, row: Option<usize>) -> Option<String> {
+        Some(self.rows()[row?].shown_name())
+    }
+
+    pub fn current_name(&self) -> Option<String> {
+        self.name_of(self.current())
+    }
+
+    pub fn next_name(&self) -> Option<String> {
+        self.name_of(self.next_up())
+    }
+
+    pub fn sync_name(&self, state: crate::combat_sync::SyncState) -> Option<String> {
+        self.name_of(self.first_sync_in(state))
+    }
+
+    pub fn sync_stopped(&self) -> bool {
+        self.syncs.values().any(|sync| sync.session_lost())
     }
 
     pub fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
@@ -1204,18 +1039,6 @@ impl Run {
             if let Some(record) = record {
                 self.note_sheet_inspiration(row, record.initial.inspiration);
             }
-        }
-    }
-}
-
-impl CarriedHp {
-    fn over(carry: &Carry, sheets: SheetValues) -> Self {
-        Self {
-            saved: false,
-            from: carry.from.clone(),
-            sheets,
-            missing: carry.missing.clone(),
-            used_at: None,
         }
     }
 }
@@ -1380,7 +1203,7 @@ impl Run {
         run.spent_inspiration = saved.spent_inspiration;
         run.rest_order = saved.rest_order;
         run.keep_party_synced = saved.keep_party_synced;
-        run.reopened = true;
+        run.undo_boundary = Some("Nothing to undo since reopening".into());
         run.page.scroll = true;
         let state = &run.state;
         let (panel, row) = match state.phase {
@@ -1536,15 +1359,16 @@ impl Run {
     }
     pub fn note_sheet_update(&mut self, lines: &[String]) {
         let before = self.state.clone();
-        let named = |(at, p): (usize, &Participant)| {
-            lines
-                .iter()
-                .any(|line| line.starts_with(&p.name))
-                .then_some(at)
-        };
-        let rows: Vec<_> = self.rows().iter().enumerate().filter_map(named).collect();
+        let (mut rows, mut sheets) = (Vec::new(), Vec::new());
+        for (at, p) in self.rows().iter().enumerate() {
+            for words in lines.iter().filter_map(|line| line.strip_prefix(&p.name)) {
+                rows.push(at);
+                let words = words.trim_start_matches([':', ' ']);
+                sheets.push((p.shown_name(), words.to_owned()));
+            }
+        }
         let removed = self.reconcile_sync_history(&before, &rows, &[]);
-        self.note_sync_changes(lines, &[], removed);
+        self.note_sheets(&sheets, removed);
     }
     pub fn participant_stats(&self, index: usize) -> (String, Option<i64>, bool) {
         let p = &self.rows()[index];
@@ -1572,7 +1396,6 @@ impl Run {
     pub fn simulate_fresh_live_history(&mut self) {
         assert_eq!(self.state.phase, Phase::Running);
         self.steps.clear();
-        self.reopened = false;
         self.undo_boundary = None;
     }
     pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {

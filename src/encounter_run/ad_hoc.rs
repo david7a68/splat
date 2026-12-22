@@ -1,7 +1,8 @@
 //! A creature or a party member that joins the fight by hand.
 use super::arrivals::BlankInitiative;
+use super::command::Joins;
 use super::{Command, FocusTarget, GroupMember, Phase, Run, RunGroup, grouped_number};
-use crate::design::memo::{Revised, Revision};
+use crate::design::memo::Revised;
 use crate::matching::{LiteralIndex, creature_tier};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
@@ -15,7 +16,6 @@ use std::sync::Arc;
 const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 const DEFAULT_SIDE: &str = "enemies";
 const MATCHES_SHOWN: usize = 5;
-const BUTTON_NAME: usize = 24;
 const MAX_HP: i64 = 1_000_000;
 const MAX_AC: i64 = 1000;
 
@@ -113,67 +113,41 @@ impl CreatureSearch {
 
 pub struct CreatureMatches {
     typed: String,
-    catalogue: Arc<RunCreatures>,
-    positions: Revised<Vec<usize>>,
+    rows: Revised<Vec<Arc<RunCreature>>>,
     pub exact: usize,
 }
 
-impl CreatureMatches {
-    fn find(catalogue: &Arc<RunCreatures>, typed: String) -> Self {
-        let mut positions = if typed.is_empty() {
-            Vec::new()
-        } else {
-            catalogue.names.holding_phrase(&typed)
-        };
-        let name = |&at: &usize| catalogue.rows[at].lower.as_str();
-        let start = positions.partition_point(|at| name(at) < typed.as_str());
-        let tier = |at: &usize| creature_tier(name(at), &typed);
-        let prefix = positions[start..].partition_point(|at| matches!(tier(at), Some(0 | 1)));
-        let exact = positions[start..start + prefix].partition_point(|at| tier(at) == Some(0));
-        positions[..start + prefix].rotate_left(start);
-        Self {
-            typed,
-            catalogue: Arc::clone(catalogue),
-            positions: Revised::new(positions),
-            exact,
-        }
-    }
+impl std::ops::Deref for CreatureMatches {
+    type Target = Revised<Vec<Arc<RunCreature>>>;
 
-    pub fn revision(&self) -> Revision {
-        self.positions.revision()
-    }
-
-    pub fn len(&self) -> usize {
-        self.positions.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.positions.is_empty()
-    }
-
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Arc<RunCreature>> {
-        self.positions.iter().map(|&at| &self.catalogue.rows[at])
-    }
-
-    pub fn get(&self, row: usize) -> Option<&Arc<RunCreature>> {
-        self.positions.get(row).map(|&at| &self.catalogue.rows[at])
-    }
-
-    fn unique_exact(&self) -> Option<&Arc<RunCreature>> {
-        (self.exact == 1).then(|| &self[0])
+    fn deref(&self) -> &Self::Target {
+        &self.rows
     }
 }
 
-impl std::ops::Index<usize> for CreatureMatches {
-    type Output = Arc<RunCreature>;
-
-    fn index(&self, row: usize) -> &Self::Output {
-        &self.catalogue.rows[self.positions[row]]
+impl CreatureMatches {
+    fn find(catalogue: &RunCreatures, typed: String) -> Self {
+        let mut found = match typed.as_str() {
+            "" => Vec::new(),
+            typed => catalogue.names.holding_phrase(typed),
+        };
+        let name = |&at: &usize| catalogue.rows[at].lower.as_str();
+        let start = found.partition_point(|at| name(at) < typed.as_str());
+        let tier = |at: &usize| creature_tier(name(at), &typed);
+        let prefix = found[start..].partition_point(|at| matches!(tier(at), Some(0 | 1)));
+        let exact = found[start..start + prefix].partition_point(|at| tier(at) == Some(0));
+        found[..start + prefix].rotate_left(start);
+        let rows = found.into_iter().map(|at| catalogue.rows[at].clone());
+        Self {
+            rows: Revised::new(rows.collect()),
+            typed,
+            exact,
+        }
     }
 }
 
 pub struct Checked {
-    definition: Definition,
+    creature: Option<Arc<RunCreature>>,
     name: String,
     count: u64,
     hp: Option<i64>,
@@ -181,10 +155,22 @@ pub struct Checked {
     overrides: Overrides,
 }
 
-enum Definition {
-    Chosen(Arc<RunCreature>),
-    Entry(Arc<Entry>),
-    MadeUp,
+fn one_group(
+    id: uuid::Uuid,
+    side: &str,
+    name: String,
+    (entry, count, overrides): (Arc<Entry>, u64, Overrides),
+) -> Arc<RunGroup> {
+    let member = GroupMember {
+        entry,
+        count,
+        overrides,
+    };
+    Arc::new(RunGroup {
+        side: side.to_owned(),
+        members: vec![member],
+        ..RunGroup::empty(id, String::new(), name)
+    })
 }
 
 fn number_in(
@@ -274,35 +260,6 @@ impl AdHoc {
         }
     }
 
-    /// The form's words for the DM, before the run closes.
-    pub(super) fn draft_words(&self) -> String {
-        let picked = self
-            .picked
-            .as_ref()
-            .map(|picked| picked.entry.name.as_str());
-        let name = picked.unwrap_or(&self.query);
-        let mut words = "new creature".to_owned();
-        if !name.is_empty() {
-            words.push_str(&format!(" “{name}”"));
-        }
-        let fields = [
-            (!self.count.is_empty(), "count"),
-            (!self.hp.is_empty(), "HP"),
-            (!self.ac.is_empty(), "AC"),
-            (!self.total.is_empty(), "initiative"),
-            (self.side.is_some(), "side"),
-        ];
-        let typed: Vec<_> = fields
-            .iter()
-            .filter(|(typed, _)| *typed)
-            .map(|(_, word)| *word)
-            .collect();
-        if !typed.is_empty() {
-            words.push_str(&format!(" ({})", typed.join(", ")));
-        }
-        words
-    }
-
     pub fn side(&self) -> &str {
         self.side.as_deref().unwrap_or(DEFAULT_SIDE)
     }
@@ -328,110 +285,75 @@ impl AdHoc {
             catalogue: Arc::new(RunCreatures::new(known.to_vec())),
             kept: Default::default(),
         };
-        self.check_match(&search).1
+        self.read(&search).1
     }
 
-    fn check_match(
-        &self,
-        search: &CreatureSearch,
-    ) -> (Option<Base>, Result<Checked, String>, bool) {
-        let matches = self.picked.is_none().then(|| search.matches(&self.query));
-        if matches.as_ref().is_some_and(|matches| matches.exact > 1) {
-            return (
-                None,
-                Err("Several creatures have this name. Choose one from the list.".to_owned()),
-                false,
-            );
+    fn read(&self, search: &CreatureSearch) -> (Option<Base>, Result<Checked, String>, bool) {
+        let mut creature = self.picked.clone();
+        if creature.is_none() {
+            let matches = search.matches(&self.query);
+            if matches.exact > 1 {
+                let why = "Several creatures have this name. Choose one from the list.";
+                return (None, Err(why.to_owned()), false);
+            }
+            creature = matches.first().filter(|_| matches.exact == 1).cloned();
         }
-        let creature = self
-            .picked
-            .as_ref()
-            .or_else(|| matches.as_ref()?.unique_exact());
-        let base = creature.map(|c| c.base(self.side()));
-        let checked = self.check_source(creature.zip(base.as_ref()));
-        (base, checked, creature.is_none())
+        let base = creature.as_ref().map(|c| c.base(self.side()));
+        let made_up = creature.is_none();
+        let checked = self.checked(creature, base.as_ref());
+        (base, checked, made_up)
     }
 
-    fn check_source(&self, chosen: Option<(&Arc<RunCreature>, &Base)>) -> Result<Checked, String> {
+    fn checked(
+        &self,
+        creature: Option<Arc<RunCreature>>,
+        base: Option<&Base>,
+    ) -> Result<Checked, String> {
         let count = number_in(&self.count, "Count", 1..=MAX_COUNT as i64)?.unwrap_or(1) as u64;
-        let hp = hit_points(&self.hp)?;
-        let ac = armor_class(&self.ac)?;
-        if let Some((creature, base)) = chosen {
-            if hp.is_none() && base.max_hp.is_none() {
-                return Err(format!(
-                    "{} has no maximum HP. Type its HP here.",
-                    creature.entry.name
-                ));
+        let (hp, ac) = (hit_points(&self.hp)?, armor_class(&self.ac)?);
+        let own = creature.as_ref().map(|c| c.entry.name.as_str());
+        let name = own.unwrap_or(self.query.trim()).to_owned();
+        let mut overrides = Overrides::default();
+        if let (Some(creature), Some(base)) = (&creature, base) {
+            if hp.or(base.max_hp).is_none() {
+                return Err(format!("{name} has no maximum HP. Type its HP here."));
             }
             let change = |typed: Option<i64>, was: Option<i64>| {
                 typed.filter(|_| typed != was).map(Change::Set)
             };
-            let overrides = Overrides {
-                name: creature
-                    .npc_stat
-                    .as_ref()
-                    .map(|_| creature.entry.name.clone()),
-                max_hp: change(hp, base.max_hp),
-                armor_class: change(ac, base.armor_class),
-                ..Overrides::default()
-            };
-            return Ok(Checked {
-                definition: Definition::Chosen(Arc::clone(creature)),
-                name: creature.entry.name.clone(),
-                count,
-                hp,
-                ac,
-                overrides,
-            });
-        }
-        let name = self.query.trim();
-        if name.chars().count() > MAX_NAME {
-            return Err(format!("Use at most {MAX_NAME} characters for the name."));
-        }
-        if name.is_empty() {
+            overrides.name = creature.npc_stat.as_ref().map(|_| name.clone());
+            overrides.max_hp = change(hp, base.max_hp);
+            overrides.armor_class = change(ac, base.armor_class);
+        } else if name.is_empty() {
             return Err("Find or name a creature first.".into());
-        }
-        if hp.is_none() {
-            return Err(NEEDS_HP.into());
+        } else if name.chars().count() > MAX_NAME {
+            return Err(format!("Use at most {MAX_NAME} characters for the name."));
+        } else if hp.is_none() {
+            return Err("Type its HP. A creature made up here has no stat block.".into());
         }
         Ok(Checked {
-            definition: Definition::MadeUp,
-            name: name.to_owned(),
+            creature,
+            name,
             count,
             hp,
             ac,
-            overrides: Overrides::default(),
+            overrides,
         })
     }
 
     pub fn group(&self, checked: Checked) -> Arc<RunGroup> {
-        let entry = match checked.definition {
-            Definition::Chosen(creature) => creature.definition(),
-            Definition::Entry(entry) => entry,
-            Definition::MadeUp => Arc::new(made_up_entry(
-                &checked.name,
-                checked.hp.unwrap_or(1),
-                checked.ac,
-            )),
+        let entry = match &checked.creature {
+            Some(creature) => creature.definition(),
+            None => {
+                let hp = checked.hp.unwrap_or(1);
+                Arc::new(made_up_entry(&checked.name, hp, checked.ac))
+            }
         };
-        let group = RunGroup::empty(
-            self.arrival.unwrap_or_else(crate::hermetic::new_uuid),
-            String::new(),
-            checked.name,
-        );
-        Arc::new(RunGroup {
-            side: self.side().to_owned(),
-            members: vec![GroupMember {
-                entry,
-                count: checked.count,
-                overrides: checked.overrides,
-            }],
-            ..group
-        })
+        let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
+        let member = (entry, checked.count, checked.overrides);
+        one_group(id, self.side(), checked.name, member)
     }
 }
-
-const NEEDS_HP: &str = "Type its HP. A creature made up here has no stat block.";
 
 impl Run {
     pub fn takes_arrivals(&self) -> bool {
@@ -499,25 +421,19 @@ impl Run {
         if let Some(reason) = self.add_to_fight_reason(&stat_block) {
             return Err(reason);
         }
-        let command = match npc {
-            Some(npc) => Command::AddGroup(
-                crate::world::npc_group(npc, &stat_block, DEFAULT_SIDE),
-                None,
-            ),
+        let (group, joins) = match npc {
+            Some(npc) => {
+                let group = crate::world::npc_group(npc, &stat_block, DEFAULT_SIDE);
+                (group, Joins::Group)
+            }
             None => {
-                let base = Base::of(&stat_block, DEFAULT_SIDE);
-                let checked = Checked {
-                    definition: Definition::Entry(stat_block),
-                    name: base.name,
-                    count: 1,
-                    hp: None,
-                    ac: None,
-                    overrides: Overrides::default(),
-                };
-                Command::AddCreature(AdHoc::default().group(checked), None)
+                let name = Base::of(&stat_block, DEFAULT_SIDE).name;
+                let member = (stat_block, 1, Overrides::default());
+                let id = crate::hermetic::new_uuid();
+                (one_group(id, DEFAULT_SIDE, name, member), Joins::Creature)
             }
         };
-        self.apply(command)
+        self.apply(Command::Join(group, None, joins))
     }
 
     #[cfg(test)]
@@ -553,7 +469,7 @@ impl CreatureAdd {
 
 impl Run {
     pub fn creature_add(&self) -> CreatureAdd {
-        let (base, checked, made_up) = self.ad_hoc.check_match(&self.creatures);
+        let (base, checked, made_up) = self.ad_hoc.read(&self.creatures);
         let shown = |value: Option<Option<i64>>, none: &str| {
             value
                 .flatten()
@@ -569,7 +485,7 @@ impl Run {
         let name = checked
             .as_ref()
             .map_or_else(|_| "this creature".to_owned(), |it| it.name.clone());
-        let mut short: String = name.chars().take(BUTTON_NAME).collect();
+        let mut short = name.clone();
         if let Some(it) = checked.as_ref().ok().filter(|it| it.count > 1) {
             short.insert_str(0, &format!("{} × ", grouped_number(it.count)));
         }
@@ -603,7 +519,7 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.try_command(Command::AddCreature(group, total)) {
+        if self.try_command(Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
     }
@@ -620,11 +536,12 @@ impl Run {
     pub fn creature_matches(&self) -> (Arc<CreatureMatches>, usize) {
         let matches = self.creatures.matches(&self.ad_hoc.query);
         let count = matches.len();
-        let shown = if self.ad_hoc.show_all || count == MATCHES_SHOWN + 1 {
+        let most = if self.ad_hoc.show_all {
             count
         } else {
-            count.min(MATCHES_SHOWN)
+            MATCHES_SHOWN
         };
+        let shown = count.min(most);
         (matches, shown)
     }
 }
@@ -656,23 +573,10 @@ impl Run {
     }
 
     pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
-        if !self.takes_arrivals() {
-            self.error = Some(ENDED.into());
-            return;
-        }
-        let Some(join) = self
-            .members_to_join()
-            .into_iter()
-            .find(|join| join.member.entry.id == id)
-        else {
+        let mut joins = self.members_to_join().into_iter();
+        let Some(join) = joins.find(|join| join.member.entry.id == id) else {
             return;
         };
-        if let Some(index) = join.absent
-            && self.state().participants[index].initiative.is_some()
-        {
-            self.run_command(Command::Presence(index, true));
-            return;
-        }
         let typed = self.member_totals.get(&id).map_or("", String::as_str);
         let total = match BlankInitiative::Roll.total(typed) {
             Ok(total) => total,
@@ -681,39 +585,25 @@ impl Run {
                 return;
             }
         };
-        if let Some(index) = join.absent {
-            let present = Command::Presence(index, true);
-            let command = match total {
-                Some(value) => {
-                    Command::Several(vec![Command::Initiative(index, Some(value)), present])
-                }
-                None => present,
-            };
-            if self.try_command(command) {
-                self.member_totals.remove(&id);
-                if total.is_some() {
-                    self.setup_inputs.remove(&index);
-                }
+        let command = match (join.absent, total) {
+            (Some(index), None) => Command::Presence(index, true),
+            (Some(index), total) => Command::Several(vec![
+                Command::Initiative(index, total),
+                Command::Presence(index, true),
+            ]),
+            (None, total) => {
+                let entry = join.member.entry.clone();
+                let name = entry.name.clone();
+                let member = (entry, 1, Overrides::default());
+                let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
+                Command::Join(group, total, Joins::Member(carry.cloned()))
             }
-            return;
-        }
-        let entry = join.member.entry.clone();
-        let group = RunGroup::empty(
-            crate::hermetic::new_uuid(),
-            String::new(),
-            entry.name.clone(),
-        );
-        let group = Arc::new(RunGroup {
-            side: PARTY_SIDE.to_owned(),
-            members: vec![GroupMember {
-                entry,
-                count: 1,
-                overrides: Overrides::default(),
-            }],
-            ..group
-        });
-        if self.try_command(Command::MemberJoins(group, total, carry.cloned())) {
+        };
+        if self.try_command(command) {
             self.member_totals.remove(&id);
+            if let Some(index) = join.absent.filter(|_| total.is_some()) {
+                self.setup_inputs.remove(&index);
+            }
         }
     }
 }

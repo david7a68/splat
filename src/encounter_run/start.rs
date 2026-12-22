@@ -8,7 +8,6 @@ pub use splat_campaign::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
 
 const SETUP_ONLY: &str = "Choose how a creature starts before combat.";
 
-/// The rows of the same creature as this row.
 pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
     let Some(row) = state.participants.get(index).filter(|p| p.npc) else {
         return Vec::new();

@@ -8,6 +8,7 @@ use gpui::{
     div,
 };
 use kit::WithTooltip as _;
+use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, colors};
 
 pub(crate) fn back_label(run: &Run) -> &'static str {
@@ -33,24 +34,31 @@ pub(crate) fn render_strip(
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let strip = run.strip();
-    let running = strip.running;
+    let running = super::is_running(run);
     let room = window.viewport_size().width - root.rail_width(window, cx);
     let reminders = run.turn_reminders();
-    let problem = strip.conflict.is_some() || strip.sync_error.is_some() || strip.not_saved;
-    let tight = problem && reminders.is_some();
-    let share = room / if tight { 10.0 } else { 4.0 };
+    let stopped = run.sync_stopped();
+    let unsaved = run.save_problem();
+    let mut syncs = run.syncs().values();
+    let problem = unsaved.is_some()
+        || syncs.any(|sync| matches!(sync.state(), SyncState::Conflict | SyncState::Error));
+    let share = room
+        / if problem && reminders.is_some() {
+            10.0
+        } else {
+            4.0
+        };
     let refusal = run
         .undo_refused()
         .filter(|_| running)
         .map(|why| format!("Not undone: {why}"));
     let line = |ty, color, words: String| kit::text::one_line(ty, color, words);
     let scope = kit::UndoScope::new("run-strip");
-    let name = line(Type::Heading, c.text, strip.name.clone());
-    let turn = strip.current.as_ref().filter(|_| running).map(|turn| {
-        let shown = measure::fit_name(window, Type::Name, turn, share);
+    let name = line(Type::Heading, c.text, run.name.clone());
+    let turn = run.current_name().filter(|_| running).map(|turn| {
+        let shown = measure::fit_name(window, Type::Name, &turn, share);
         let whole = format!("{turn}’s turn");
-        let words = if &shown == turn { whole.clone() } else { shown };
+        let words = if shown == turn { whole.clone() } else { shown };
         kit::named_target(
             kit::text(Type::Name, c.turn.current, words)
                 .id("run-strip-current")
@@ -68,7 +76,7 @@ pub(crate) fn render_strip(
             NOBODY_PRESENT.into(),
         )
     });
-    let next = strip.next.filter(|_| running).map(|next| {
+    let next = run.next_name().filter(|_| running).map(|next| {
         let words = format!("Next: {next}");
         super::cut(
             "run-strip-next",
@@ -76,16 +84,16 @@ pub(crate) fn render_strip(
             words,
         )
     });
-    // Problems take the room of the roll history.
-    let middle = if problem || strip.sync_stopped || reminders.is_some() || refusal.is_some() {
+    let review = super::header::review_link(run, "run-strip-conflict", share, window, cx);
+    let busy = review.is_some() || unsaved.is_some() || refusal.is_some();
+    let middle = if busy || stopped || reminders.is_some() {
         div().flex_1().into_any_element()
     } else {
         crate::gui::live_rolls::space(&root.app.party.reader, cx).into_any_element()
     };
-    let review = super::header::review_link(run, "run-strip-conflict", share, window, cx);
-    let stopped = (strip.sync_stopped && !root.app.party.sync_stopped)
+    let stopped = (stopped && !root.app.party.sync_stopped)
         .then(|| kit::status(&kit::Status::of(&party::SyncStopped::rail())));
-    let unsaved = run.save_problem().filter(|_| strip.not_saved).map(|why| {
+    let unsaved = unsaved.map(|why| {
         let word = crate::design::save_row::SaveWord::NotSaved.status();
         kit::target(
             div()
@@ -110,7 +118,6 @@ pub(crate) fn render_strip(
             window,
         ))
     });
-    // The strip takes back only what the strip does.
     let undo = (running && run.last_step() == Some(NEXT_STEP)).then(|| {
         let label = run.undo_label();
         let button = kit::Button::secondary("run-strip-undo", "Undo turn")
@@ -152,7 +159,7 @@ pub(crate) fn render_strip(
         .px(theme::M)
         .py(theme::XS)
         .bg(c.current_row)
-        .child(super::cut("run-strip-encounter", name, strip.name.clone()))
+        .child(super::cut("run-strip-encounter", name, run.name.clone()))
         .child(kit::text(Type::Strong, c.text, run.state_words(false)).flex_none())
         .children(turn)
         .children(nobody)

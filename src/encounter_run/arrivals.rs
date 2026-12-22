@@ -190,7 +190,7 @@ impl Run {
         match self.group_total(&group) {
             Err(reason) => self.error = Some(reason),
             Ok(total) => {
-                if self.try_command(Command::AddGroup(group, total)) {
+                if self.try_command(Command::Join(group, total, super::command::Joins::Group)) {
                     self.group_totals.remove(&id);
                 }
             }

@@ -333,7 +333,8 @@ impl CloseReview {
         let can_save = items
             .iter()
             .all(|(_, work)| work.offered_write(app).is_some());
-        let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
+        let conflict = splat_party::combat_sync::SyncState::Conflict;
+        let conflict = app.encounters.run().and_then(|run| run.sync_name(conflict));
         let signed_out = app.settings.signed_out();
         let (title, keep, discard_label, advice) = if background {
             (
@@ -385,13 +386,8 @@ impl CloseReview {
                     "Connect and finish sync before closing to keep these changes."
                 } else if sync_loss {
                     "Keep running and finish sync before closing to keep these changes."
-                } else if conflict.is_some()
-                    && let Some(advice) = app
-                        .encounters
-                        .run()
-                        .and_then(|run| run.conflict_advice(false))
-                {
-                    advice
+                } else if conflict.is_some() {
+                    crate::encounter_run::view::CONFLICT_ADVICE
                 } else if signed_out {
                     "Connect to send these changes. Closing keeps the saved run."
                 } else {

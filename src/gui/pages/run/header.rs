@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
+use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, TypeExt, colors};
 
 pub(crate) fn turn_reminder(
@@ -39,7 +40,6 @@ pub(crate) fn turn_reminder(
     )
 }
 
-/// A link to the first sync conflict, else the first sync error, with the name cut to `room`.
 pub(super) fn review_link(
     run: &Run,
     id: &'static str,
@@ -48,10 +48,10 @@ pub(super) fn review_link(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let c = colors();
-    let strip = run.strip();
-    let conflict = strip.conflict.is_some();
-    let name = strip.conflict.or(strip.sync_error)?;
-    let (icon, lead, color) = if conflict {
+    let conflict = run.sync_name(SyncState::Conflict);
+    let in_conflict = conflict.is_some();
+    let name = conflict.or_else(|| run.sync_name(SyncState::Error))?;
+    let (icon, lead, color) = if in_conflict {
         (icons::WARN, "Sync conflict: ", c.sync.conflict)
     } else {
         (icons::ERROR, "Sync error: ", c.result.error)
@@ -62,7 +62,7 @@ pub(super) fn review_link(
     let link = kit::status_link(id, status)
         .hint(format!("{lead}{name}"))
         .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-            if conflict {
+            if in_conflict {
                 super::review_conflict(root, None);
             } else {
                 super::review(root, Run::review_error);
@@ -79,7 +79,6 @@ pub(super) fn review_link(
     )
 }
 
-/// What sync needs from the DM, the most pressing first.
 pub(super) fn sync_alert(
     run: &Run,
     room: Pixels,
@@ -87,18 +86,18 @@ pub(super) fn sync_alert(
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::Div> {
     let c = colors();
-    let strip = run.strip();
+    let stopped = run.sync_stopped();
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
     let signed_out = run.sync_needs_sign_in() && !run.party_sync_off();
-    let state = if strip.conflict.is_some() {
+    let state = if run.first_sync_in(SyncState::Conflict).is_some() {
         None
-    } else if strip.sync_stopped {
+    } else if stopped {
         Some((icons::OFFLINE, "Signed out of D&D Beyond", offline))
     } else if signed_out {
         Some((icons::OFFLINE, "Sync on · Not connected", offline))
-    } else if !strip.unsent.is_empty() {
+    } else if !run.stranded_names().is_empty() {
         Some((
             icons::WARN,
             "Changes kept in Splat, not sent",
@@ -119,7 +118,7 @@ pub(super) fn sync_alert(
         .into_any_element(),
         None => review_link(run, "run-review-sync", room, window, cx)?,
     };
-    let connect = (strip.sync_stopped || signed_out).then(|| {
+    let connect = (stopped || signed_out).then(|| {
         kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_sign_in = true))
@@ -133,7 +132,6 @@ pub(super) fn sync_alert(
     )
 }
 
-/// The way back, the encounter's name, the save state, and Log and Prep.
 pub(super) fn path(
     run: &Run,
     reader: Option<&splat_party::party_sync::Reader>,
@@ -239,7 +237,6 @@ pub(super) fn live(
     let next = next.on_click(cx.listener(
         |root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
             if let Some(run) = root.app.encounters.run_mut() {
-                // The second half of a double click on Start round 1 is not a turn.
                 if event.click_count() > 1 && run.page.started_by_click {
                     return;
                 }
@@ -317,7 +314,7 @@ fn notices(
     let reminder = run
         .turn_reminders()
         .map(|words| turn_reminder("run-turn-reminders", words, half, window));
-    let next = run.strip().next.map(|next| {
+    let next = run.next_name().map(|next| {
         let words = format!("Next: {next}");
         let line = kit::text::one_line(Type::Small, c.turn.next, words.clone());
         super::cut("run-next-up", line, words)
@@ -349,7 +346,6 @@ fn notices(
         )
 }
 
-/// Undo with the newest step's name, and Redo.
 pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let running = super::is_running(run);
     let label = run.undo_label();

@@ -16,7 +16,6 @@ const ROLL: Pixels = px(64.0);
 const HERE: Pixels = px(88.0);
 const PLACE: Pixels = px(40.0);
 
-/// A row's key for Shift+F10 while the keyboard is inside it.
 pub(super) const ROW_KEY: &str = "RunSetupRow";
 
 pub(super) fn row_menu_id(key: &str) -> ElementId {
@@ -160,37 +159,10 @@ fn top(
         .pb(theme::XS)
         .child(header::path(run, None, cx))
         .child(first)
-        // Room for the ties, so the fields below stay in place.
-        .child(
-            kit::v_flex()
-                .min_h(Type::Small.line_px() * 2.)
-                .child(ready)
-                .children(ties(run)),
-        )
+        .child(ready)
         .child(actions)
         .children(header::sync_alert(run, width, window, cx))
         .children(close)
-}
-
-/// The tied rows in their order: an arrow between two of one total.
-fn ties(run: &Run) -> Option<AnyElement> {
-    let tied = run.tied_rows();
-    if tied.is_empty() {
-        return None;
-    }
-    let count = format!("{} tied", tied.len());
-    let mut order = count.clone();
-    let mut last = None;
-    for index in tied {
-        let row = &run.state().participants[index];
-        let same = last == row.initiative;
-        order.push_str(if same { " → " } else { " · " });
-        order.push_str(&row.shown_name());
-        last = row.initiative;
-    }
-    let words = kit::text::one_line(Type::Small, colors().muted, order.clone());
-    let words = super::cut("run-setup-ties", words, order);
-    Some(kit::target(words, count).into_any_element())
 }
 
 fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -212,7 +184,6 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
             line.child(stats(None)).child(div().w(ROLL).flex_none())
         })
         .child(div().w(slots).flex_none().child(initiative));
-    // The places show only when every present row has its total.
     let bad = |index| {
         run.setup_inputs
             .get(&index)
@@ -243,7 +214,6 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
     column
 }
 
-/// AC, passive Perception and HP, as in the fight, or their labels.
 fn stats(row: Option<&Participant>) -> gpui::Div {
     let c = colors();
     let number = |name: &'static str, value: Option<i64>| {
@@ -389,7 +359,6 @@ fn row(
         .into_any_element()
 }
 
-/// Correct and its fields, how the creature's group starts, and how this row rolls.
 fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
     let p = &run.state().participants[index];
     let more = ElementId::Name(format!("run-setup-more-{}", p.key).into());
@@ -464,7 +433,6 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     menu
 }
 
-/// The facts under a name, each with its colour.
 fn detail(run: &Run, p: &Participant, wide: bool) -> Vec<(String, gpui::Hsla)> {
     let c = colors();
     let number = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -511,7 +479,6 @@ fn detail(run: &Run, p: &Participant, wide: bool) -> Vec<(String, gpui::Hsla)> {
     parts
 }
 
-/// A typed total is a step as soon as it is a number. Enter goes on to the next missing one.
 fn initiative(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::TextField {
     let p = &run.state().participants[index];
     let typed = run.setup_inputs.get(&index).filter(|text| {
@@ -538,7 +505,6 @@ fn initiative(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::Text
         }))
 }
 
-/// Move a tied row before or after the one it ties with.
 fn ties_of(
     run: &Run,
     index: usize,

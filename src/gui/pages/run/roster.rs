@@ -2,8 +2,8 @@
 use super::{measure, on_run, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::Time;
-use crate::encounter_run::rolling::{RowAction, RowMenu};
-use crate::encounter_run::view::{self, RowClick};
+use crate::encounter_run::rolling::RowAction;
+use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
 };
@@ -17,9 +17,7 @@ use splat_party::combat_sync::SyncState;
 use theme::{Density, RunScale, Type, TypeExt, colors};
 
 const TURN_BAR: Pixels = px(6.0);
-/// A tight field for three characters.
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
-/// Keeps AC near the name on a wide monitor.
 pub(super) const NAME_LIMIT: Pixels = px(theme::RUN_REGULAR.name * 24.0);
 const NAME_LEFT: f32 = 58.0 + 12.0;
 const LINE: Pixels = px(26.0);
@@ -36,7 +34,6 @@ fn number(value: Option<i64>) -> String {
     value.map_or_else(|| "—".to_owned(), |n| n.to_string())
 }
 
-/// A press on a row finds it by its key: an added creature moves the indexes.
 fn on_row(
     cx: &Context<SplatRoot>,
     p: &Participant,
@@ -50,7 +47,6 @@ fn on_row(
     })
 }
 
-/// The row under the control does not take the click too.
 fn alone(act: super::OnClick) -> super::OnClick {
     Box::new(move |event, window, cx| {
         cx.stop_propagation();
@@ -58,7 +54,6 @@ fn alone(act: super::OnClick) -> super::OnClick {
     })
 }
 
-/// A square for the party, a diamond for enemies, a circle for others.
 fn side_mark(side: &str, size: f32) -> AnyElement {
     let c = colors().side;
     let size = px(size);
@@ -95,12 +90,10 @@ fn side_mark(side: &str, size: f32) -> AnyElement {
     }
 }
 
-/// The columns and the height that every row shares.
 pub(super) struct Plan {
     pub(super) height: f32,
     scale: RunScale,
     aiming: bool,
-    /// The states have a column. Without it they are a second line under the name.
     beside: bool,
     picture: f32,
     name: f32,
@@ -229,7 +222,6 @@ impl Plan {
             })
     }
 
-    /// The rows in view, with a view's height on each side.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn rows(
         &self,
@@ -259,7 +251,6 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
-/// A shared readout for the roster and the selected participant. Selection alone is not a turn.
 pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div {
     let c = colors();
     let state = hp_state(p.hp(), p.max_hp);
@@ -269,30 +260,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
         Type::Numeral
     };
     let words = |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
-    let max = p.max_hp.filter(|n| *n > 0);
-    let share = |n: i64| max.map_or(0.0, |max| (n as f32 / max as f32).clamp(0.0, 1.0));
-    let base = px(scale.hp * 3.1);
-    let bar = kit::h_flex()
-        .w(base)
-        .h(px(3.0))
-        .bg(c.hp.track)
-        .child(
-            div()
-                .h_full()
-                .flex_none()
-                .w(base * share(p.hp().unwrap_or_default()))
-                .bg(kit::hp::hp_color(state)),
-        )
-        .when(p.temporary_hp > 0 && max.is_some(), |bar| {
-            bar.child(
-                div()
-                    .h_full()
-                    .flex_none()
-                    .ml(theme::HAIRLINE_WIDTH)
-                    .w((base * share(p.temporary_hp)).clamp(px(3.0), base / 2.0))
-                    .bg(c.hp.temp),
-            )
-        });
+    let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
     kit::v_flex()
         .flex_none()
         .child(
@@ -321,236 +289,299 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
         .child(bar)
 }
 
-/// What a press on a part of the states does.
-#[derive(Clone, PartialEq)]
-enum Act {
-    None,
-    Conflict,
-    Conditions,
-    More,
-    Initiative,
-    Changes,
-    /// An official condition's rule in Lookup.
-    Rule(String),
-    /// The condition's place and name, which must still be there at the press.
-    Effect(usize, String),
-    ConcSave(Option<i64>),
-}
+type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
 struct Part {
+    icon: gpui::SharedString,
     words: String,
     color: Hsla,
-    act: Act,
-    /// It follows the part before after a space, without a dot.
+    press: Option<(String, Press)>,
+    gives: bool,
     joined: bool,
 }
 
-fn part(words: impl Into<String>, color: Hsla, act: Act) -> Part {
-    let (words, joined) = (words.into(), false);
+fn part(words: impl Into<String>, color: Hsla) -> Part {
     Part {
-        words,
+        icon: "".into(),
+        words: words.into(),
         color,
-        act,
-        joined,
+        press: None,
+        gives: false,
+        joined: false,
     }
 }
 
-/// The states that always show, the conditions (each a group), and the facts that go first.
-fn states(run: &Run, index: usize) -> (Vec<Part>, Vec<Vec<Part>>, Vec<Part>) {
-    let c = colors();
-    let p = &run.state().participants[index];
-    let sync = run.row_sync_word(index);
-    let mut first = Vec::new();
-    if !p.present {
-        first.push(part(
-            format!("{} Absent", icons::ABSENT),
-            c.muted,
-            Act::None,
-        ));
-    } else {
-        if let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
-            first.push(part(
-                format!("{icon} {word}"),
-                theme::color(color),
-                Act::None,
-            ));
-        }
-        if p.initiative.is_none() {
-            first.push(part("No initiative", c.accent, Act::Initiative));
-        }
+impl Part {
+    fn icon(self, icon: impl Into<gpui::SharedString>) -> Self {
+        let icon = icon.into();
+        Self { icon, ..self }
     }
-    if sync == Some(SyncState::Conflict) {
-        let status = sync_status(SyncState::Conflict);
-        first.push(part(status.word.to_string(), status.color, Act::Conflict));
+
+    fn press(
+        self,
+        name: String,
+        act: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) + 'static,
+    ) -> Self {
+        let press = Some((name, Box::new(act) as Press));
+        Self { press, ..self }
     }
-    let conc = c.participant.concentrating;
-    if p.concentrates() {
-        first.push(part(
-            format!("{} Conc", icons::CONCENTRATING),
-            conc,
-            Act::None,
-        ));
+
+    fn act(self, name: String, act: impl Fn(&mut Run, usize) + 'static) -> Self {
+        self.press(name, move |root, index, _, _| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                act(run, index);
+            }
+        })
     }
-    if let Some(dc) = run.conc_save_dc(index) {
-        let words = if p.concentrates() {
-            "save DC"
+
+    fn menu(self, name: String, p: &Participant) -> Self {
+        let menu = row_menu_id(&p.key);
+        self.press(name, move |_, _, window, cx| {
+            kit::menu::open_popup(menu.clone(), window, cx);
+        })
+    }
+
+    fn shown(&self) -> String {
+        format!("{} {}", self.icon, self.words)
+            .trim_start()
+            .to_owned()
+    }
+}
+
+/// The states that always show, the conditions, and the facts that show when there is room.
+struct States {
+    first: Vec<Part>,
+    conditions: Vec<Vec<Part>>,
+    last: Vec<Part>,
+}
+
+impl States {
+    fn new(run: &Run, index: usize) -> Self {
+        let c = colors();
+        let p = &run.state().participants[index];
+        let who = p.shown_name();
+        let sync = run.row_sync_word(index);
+        let conflict = sync == Some(SyncState::Conflict);
+        let sync = sync.map(sync_status);
+        let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
+        let mut first = Vec::new();
+        let mut last = Vec::new();
+        if !p.present {
+            first.push(part("Absent", c.muted).icon(icons::ABSENT));
         } else {
-            "Conc save DC"
-        };
-        first.push(part(
-            format!("{words} {dc}"),
-            conc,
-            Act::ConcSave(run.conc_save_bonus(index)),
-        ));
+            let hp = hp_word(p.hp(), p.max_hp);
+            first.extend(hp.map(|(icon, word, color)| part(word, theme::color(color)).icon(icon)));
+            if p.initiative.is_none() {
+                let name = format!("No initiative for {who}");
+                first.push(part("No initiative", c.accent).act(name, |run, index| {
+                    run.open_initiative(index);
+                }));
+            }
+        }
+        if !["party", "enemies"].contains(&p.side.as_str()) {
+            let side = crate::design::reader::human_label(&p.side);
+            last.push(part(side, c.side.other));
+        }
+        if p.npc_identity() {
+            last.push(part(format!("as {}", p.definition.name), c.muted));
+        }
+        if let Some(changes) = p.changes.as_ref().filter(|_| p.stat_changes()) {
+            let list = changes.overrides.table_bonuses(&changes.base);
+            let words = match list.as_slice() {
+                [] => "Changed".to_owned(),
+                [only] => only.clone(),
+                more => crate::design::count(more.len(), "change", "changes"),
+            };
+            let part = part(words.clone(), c.participant.changed).icon(icons::CHANGED);
+            last.push(part.act(words, |run, index| {
+                run.inspect_record(index, RowFocus::Changes);
+            }));
+        }
+        if p.loot_ready() {
+            last.push(part("Loot", c.accent).icon(icons::LOOT));
+        }
+        if conflict {
+            let key = p.key.clone();
+            let name = format!("Review conflict for {who}");
+            first.extend(sync.map(|sync| {
+                sync.press(name, move |root, _, _, _| {
+                    super::review_conflict(root, Some(&key))
+                })
+            }));
+        } else {
+            last.extend(sync);
+        }
+        let conc = c.participant.concentrating;
+        if p.concentrates() {
+            first.push(part("Conc", conc).icon(icons::CONCENTRATING));
+        }
+        if let Some(dc) = run.conc_save_dc(index) {
+            let conc_word = if p.concentrates() { "" } else { "Conc " };
+            let part = part(format!("{conc_word}save DC {dc}"), conc);
+            first.push(
+                match run.conc_save_bonus(index).map(crate::design::signed) {
+                    Some(bonus) => part.act(
+                        format!("Roll the concentration save of {who} ({bonus})"),
+                        Run::roll_conc_save,
+                    ),
+                    None => part.menu(format!("Record the concentration save of {who}"), p),
+                },
+            );
+        }
+        let turn = run.current() == Some(index);
+        let mut shown: Vec<&Condition> = p.conditions.iter().collect();
+        shown.retain(|condition| {
+            let unused = matches!(condition, Condition::Effect(effect) if effect.from.is_some()
+                && matches!(effect.time, Time::Uses { left, uses } if left == uses));
+            run.state().phase != Phase::Running || !unused
+        });
+        shown.sort_by_key(|condition| {
+            let effect = condition.is_effect();
+            (
+                !effect,
+                effect && turn && !condition.due(),
+                effect && condition.count().is_none(),
+            )
+        });
+        let conditions = shown.into_iter().map(|shown| condition_parts(p, shown));
+        Self {
+            first,
+            conditions: conditions.collect(),
+            last,
+        }
     }
 
-    // Effects lead: one that is due on this turn, then a count that the DM can press.
-    let turn = run.current() == Some(index);
-    let unused = |condition: &Condition| {
-        matches!(condition, Condition::Effect(effect) if effect.from.is_some()
-            && matches!(effect.time, Time::Uses { left, uses } if left == uses))
-    };
-    let mut shown: Vec<(usize, &Condition)> = p.conditions.iter().enumerate().collect();
-    shown.retain(|(_, condition)| run.state().phase != Phase::Running || !unused(condition));
-    shown.sort_by_key(|(_, condition)| {
-        let effect = condition.is_effect();
-        (
-            !effect,
-            effect && turn && !condition.due(),
-            effect && condition.count().is_none(),
-        )
-    });
-    let conditions = shown
-        .into_iter()
-        .map(|(at, condition)| condition_parts(condition, at));
+    fn words(&self) -> Vec<String> {
+        let one = |part: &Part| part.words.clone();
+        let whole = |parts: &Vec<Part>| parts.iter().map(one).collect::<Vec<_>>().join(" ");
+        let words = self.first.iter().map(one);
+        let words = words.chain(self.conditions.iter().map(whole));
+        words.chain(self.last.iter().map(one)).collect()
+    }
 
-    let mut last = Vec::new();
-    if !["party", "enemies"].contains(&p.side.as_str()) {
-        last.push(part(
-            crate::design::reader::human_label(&p.side),
-            c.side.other,
-            Act::None,
-        ));
-    }
-    if p.npc_identity() {
-        last.push(part(
-            format!("as {}", p.definition.name),
-            c.muted,
-            Act::None,
-        ));
-    }
-    if let Some(changes) = p.changes.as_ref().filter(|_| p.stat_changes()) {
-        let list = changes.overrides.table_bonuses(&changes.base);
-        let words = match list.as_slice() {
-            [] => "Changed".to_owned(),
-            [only] => only.clone(),
-            more => crate::design::count(more.len(), "change", "changes"),
+    fn fitted(self, who: &str, room: Pixels, scale: RunScale, window: &Window) -> Vec<Part> {
+        let size = px(scale.condition);
+        let measure = |words: &str| measure::width_at(window, Type::Body, size, words);
+        let dot = measure(" · ");
+        let width = |part: &Part| {
+            let pressed = part.press.is_some();
+            let least = if pressed { theme::MIN_TARGET } else { px(0.0) };
+            measure(&part.shown()).max(least) + dot
         };
-        last.push(part(
-            format!("{} {words}", icons::CHANGED),
-            c.participant.changed,
-            Act::Changes,
-        ));
+        let sum = |parts: &[Part]| parts.iter().fold(px(0.0), |sum, part| sum + width(part));
+        let mut parts = self.first;
+        let mut free = room + dot - sum(&parts);
+        let more = measure("9 more") + dot;
+        let mut hidden = 0;
+        let count = self.conditions.len();
+        for (at, group) in self.conditions.into_iter().enumerate() {
+            let whole = sum(&group);
+            let need = if at == 0 { whole.min(px(64.0)) } else { whole };
+            let keep = if at + 1 < count { more } else { px(0.0) };
+            if hidden == 0 && need + keep <= free {
+                free -= whole;
+                parts.extend(group);
+            } else {
+                hidden += 1;
+            }
+        }
+        if hidden > 0 {
+            let part = part(format!("{hidden} more"), colors().participant.condition);
+            parts.push(part.act(
+                format!("Read all conditions for {who}"),
+                Run::conditions_for,
+            ));
+            free -= more;
+        }
+        for fact in self.last {
+            let need = width(&fact);
+            if need <= free {
+                free -= need;
+                parts.push(fact);
+            }
+        }
+        parts
     }
-    if p.loot_ready() {
-        last.push(part(format!("{} Loot", icons::LOOT), c.accent, Act::None));
-    }
-    if let Some(sync) = sync.filter(|sync| *sync != SyncState::Conflict) {
-        let status = sync_status(sync);
-        last.push(part(
-            format!("{} {}", status.icon, status.word),
-            status.color,
-            Act::None,
-        ));
-    }
-    (first, conditions.collect(), last)
 }
 
-fn official(name: &str) -> bool {
-    let base = name.split(" (").next().unwrap_or(name).trim();
-    crate::encounter_run::effect::CONDITIONS
-        .iter()
-        .any(|(_, official)| official.eq_ignore_ascii_case(base))
-}
-
-/// A condition's name and its count, each its own target.
-fn condition_parts(condition: &Condition, at: usize) -> Vec<Part> {
+fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     let c = colors();
-    let name = condition.name();
-    let act = if official(name) {
-        Act::Rule(name.to_owned())
-    } else {
-        Act::Conditions
-    };
-    let first_words = |words: &str| {
+    let (name, who) = (condition.name().to_owned(), p.shown_name());
+    let first_words = |words: String| {
         let list: Vec<&str> = words.split_whitespace().collect();
         match list.get(..4) {
             Some(first) if list.len() > 4 => format!("{}…", first.join(" ")),
-            _ => words.to_owned(),
+            _ => words,
         }
     };
     let color = c.participant.condition;
-    let Some(count) = condition.count() else {
-        return vec![part(first_words(&condition.words()), color, act)];
+    let count = condition.count();
+    let words = if count.is_some() {
+        name.clone()
+    } else {
+        condition.words()
     };
-    let effect = Act::Effect(at, name.to_owned());
-    // `Bless 9`, but `Bless · last round`.
-    let joined = count.starts_with(|c: char| c.is_ascii_digit())
-        || !matches!(condition.time(), Some(Time::Rounds { .. }));
+    let base = name.split(" (").next().unwrap_or(&name).trim();
+    let mut official = crate::encounter_run::effect::CONDITIONS.iter();
+    let title = part(first_words(words.clone()), color);
+    let title = if official.any(|(_, official)| official.eq_ignore_ascii_case(base)) {
+        let rule = name.clone();
+        title.press(format!("Rule: {name}"), move |root, index, window, cx| {
+            read_rule(root, index, &rule, window, cx);
+        })
+    } else {
+        title.act(words, Run::conditions_for)
+    };
+    let title = Part {
+        gives: true,
+        ..title
+    };
+    let Some(count) = count else {
+        return vec![title];
+    };
+    let rounds = matches!(condition.time(), Some(Time::Rounds { .. }));
+    let joined = !rounds || count.starts_with(|c: char| c.is_ascii_digit());
+    let count = Part {
+        joined,
+        ..part(count, color)
+    };
+    let shown = condition.clone();
+    let command = move |command: fn(usize, usize) -> Command| {
+        move |run: &mut Run, index: usize| {
+            let conditions = &run.state().participants[index].conditions;
+            if let Some(at) = conditions.iter().position(|condition| *condition == shown) {
+                run.run_command(command(index, at));
+            }
+        }
+    };
     let count = match condition.time() {
-        Some(Time::Rounds { left: 0, .. }) => {
-            part(format!("{} {count}", icons::WARN), c.result.warning, effect)
+        Some(Time::Rounds { left: 0, .. }) => Part {
+            color: c.result.warning,
+            ..count
         }
-        Some(Time::Recharge { spent: true, .. }) => {
-            part(format!("{count} {}", icons::DICE), color, effect)
+        .icon(icons::WARN)
+        .act(format!("Remove {name}"), command(Command::RemoveCondition)),
+        Some(Time::Uses { left: 0, .. }) => count.menu(
+            format!("No use of {name} of {who} is left: open its menu"),
+            p,
+        ),
+        Some(Time::Uses { .. }) => count.act(
+            format!("Spend one use of {name} of {who}"),
+            command(Command::Spend),
+        ),
+        Some(Time::Recharge { spent: true, .. }) => count.icon(icons::DICE).act(
+            format!("Roll the recharge of {name}"),
+            command(Command::Recharge),
+        ),
+        Some(Time::Recharge { .. }) => {
+            count.act(format!("Mark {name} spent"), command(Command::Recharge))
         }
-        Some(Time::Uses { .. } | Time::Recharge { .. }) => part(count, color, effect),
-        _ => part(count, color, Act::Conditions),
+        _ => {
+            let words = count.words.clone();
+            count.act(words, Run::conditions_for)
+        }
     };
-    vec![
-        part(first_words(name), color, act),
-        Part { joined, ..count },
-    ]
-}
-
-/// The states in `room`: the plain facts go first, then the last conditions fold to `N more`.
-fn fitted(run: &Run, index: usize, room: Pixels, scale: RunScale, window: &Window) -> Vec<Part> {
-    let (mut parts, mut conditions, mut last) = states(run, index);
-    let size = px(scale.condition);
-    let measure = |words: &str| measure::width_at(window, Type::Body, size, words);
-    let dot = measure(" · ");
-    // The last condition can be cut in its own room.
-    let width = |parts: &mut dyn Iterator<Item = &Part>, cut: bool| {
-        parts.fold(px(0.0), |sum, part| {
-            let words = match part.act {
-                Act::None => measure(&part.words),
-                Act::Conditions | Act::Rule(_) if cut => measure(&part.words).min(px(64.0)),
-                _ => measure(&part.words).max(theme::MIN_TARGET),
-            };
-            sum + words + dot
-        }) - dot
-    };
-    let mut hidden = 0;
-    let more = measure("9 more") + dot;
-    loop {
-        let all = parts.iter().chain(conditions.iter().flatten()).chain(&last);
-        let cut = last.is_empty() && conditions.len() == 1;
-        let used = width(&mut { all }, cut) + if hidden > 0 { more } else { px(0.0) };
-        if used <= room || (last.is_empty() && conditions.is_empty()) {
-            break;
-        }
-        if last.pop().is_none() {
-            conditions.pop();
-            hidden += 1;
-        }
-    }
-    parts.extend(conditions.into_iter().flatten());
-    if hidden > 0 {
-        let color = colors().participant.condition;
-        parts.push(part(format!("{hidden} more"), color, Act::More));
-    }
-    parts.extend(last);
-    parts
+    vec![title, count]
 }
 
 fn draw_states(
@@ -567,101 +598,45 @@ fn draw_states(
         .whitespace_nowrap()
         .min_w_0()
         .overflow_hidden();
-    for (
-        at,
-        Part {
-            words,
-            color,
-            act,
-            joined,
-        },
-    ) in parts.into_iter().enumerate()
-    {
+    for (at, part) in parts.into_iter().enumerate() {
         if at > 0 {
-            let dot = if joined { "\u{a0}" } else { " ·\u{a0}" };
-            line = line.child(
-                kit::text(Type::Body, colors().muted, dot)
-                    .text_size(size)
-                    .flex_none(),
-            );
+            let dot = if part.joined { "\u{a0}" } else { " ·\u{a0}" };
+            let dot = kit::text(Type::Body, colors().muted, dot);
+            line = line.child(dot.text_size(size).flex_none());
         }
-        if act == Act::Conflict {
-            line = line.child(conflict(p, live, cx));
-            continue;
-        }
-        let acts = live && act != Act::None;
-        // The one part that can be too long for the row is a condition's own words.
-        let gives = matches!(act, Act::Conditions | Act::Rule(_));
-        let element = kit::text(Type::Body, color, words.clone())
+        let words = part.shown();
+        let element = kit::text(Type::Body, part.color, words.clone())
             .id(named(format!("run-row-{}-part-{at}", p.key)))
             .text_size(size)
-            .when(gives, |el| el.min_w_0().truncate())
-            .when(!gives, |el| el.flex_none())
-            .when(acts, |el| el.underline());
-        if !acts {
+            .when(part.gives, |el| el.min_w_0().truncate())
+            .when(!part.gives, |el| el.flex_none());
+        let Some((name, press)) = part.press.filter(|_| live) else {
             line = line.child(kit::target(element, words));
             continue;
-        }
-        let name = act_name(p, &act, words);
-        let element = kit::row_control(element)
+        };
+        let key = p.key.clone();
+        let press = move |root: &mut SplatRoot,
+                          _: &ClickEvent,
+                          window: &mut Window,
+                          cx: &mut Context<SplatRoot>| {
+            cx.stop_propagation();
+            cx.notify();
+            if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
+                press(root, index, window, cx);
+            }
+        };
+        let element = kit::row_control(element.underline())
             .min_h(theme::MIN_TARGET)
             .min_w(theme::MIN_TARGET)
             .line_height(theme::MIN_TARGET)
             .cursor_pointer()
-            .on_click(press(p, act, cx))
+            .on_click(cx.listener(press))
             .with_tooltip(name.clone());
         line = line.child(kit::named_target(element, gpui::Role::Button, name));
     }
     line
 }
 
-/// A press on a state acts on its own row, and keeps the selection and the rolled damage.
-fn press(
-    p: &Participant,
-    act: Act,
-    cx: &Context<SplatRoot>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let key = p.key.clone();
-    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
-        cx.stop_propagation();
-        cx.notify();
-        let Some(run) = root.app.encounters.run_mut() else {
-            return;
-        };
-        let Some(index) = run.row_of(&key) else {
-            return;
-        };
-        match &act {
-            Act::Conditions | Act::More => run.conditions_for(index),
-            Act::Changes => run.inspect_record(index, RowFocus::Changes),
-            Act::Initiative => {
-                run.open_initiative(index);
-            }
-            Act::Rule(name) => read_rule(root, index, name, window, cx),
-            Act::Effect(at, name) => {
-                let conditions = &run.state().participants[index].conditions;
-                let condition = conditions
-                    .get(*at)
-                    .filter(|condition| condition.name() == name);
-                match condition.and_then(Condition::time) {
-                    // The menu has Refill: a press gives no use back.
-                    Some(Time::Uses { left: 0, .. }) => {
-                        kit::menu::open_popup(row_menu_id(&key), window, cx);
-                    }
-                    Some(Time::Uses { .. }) => run.run_command(Command::Spend(index, *at)),
-                    Some(Time::Recharge { .. }) => run.run_command(Command::Recharge(index, *at)),
-                    Some(_) => run.run_command(Command::RemoveCondition(index, *at)),
-                    None => {}
-                }
-            }
-            Act::ConcSave(Some(_)) => run.roll_conc_save(index),
-            Act::ConcSave(None) => kit::menu::open_popup(row_menu_id(&key), window, cx),
-            Act::None | Act::Conflict => {}
-        }
-    })
-}
-
-/// Lookup takes the keyboard, so Escape closes the rule before it clears the amount.
 fn read_rule(
     root: &mut SplatRoot,
     index: usize,
@@ -687,43 +662,7 @@ fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
     content.entry_file(content.condition_rule(name)?)
 }
 
-fn act_name(p: &Participant, act: &Act, words: String) -> String {
-    let who = p.shown_name();
-    match act {
-        Act::ConcSave(Some(bonus)) => {
-            let bonus = crate::design::signed(*bonus);
-            format!("Roll the concentration save of {who} ({bonus})")
-        }
-        Act::ConcSave(None) => format!("Record the concentration save of {who}"),
-        Act::Initiative => format!("No initiative for {who}"),
-        Act::Rule(name) => format!("Rule: {name}"),
-        Act::More => format!("Read all conditions for {who}"),
-        Act::Effect(at, name) => match p.conditions.get(*at).and_then(Condition::time) {
-            Some(Time::Uses { left: 0, .. }) => {
-                format!("No use of {name} of {who} is left: open its menu")
-            }
-            Some(Time::Uses { .. }) => format!("Spend one use of {name} of {who}"),
-            Some(Time::Recharge {
-                spent: true,
-                recharge: [low, high],
-            }) if low == high => {
-                format!("Roll 1d6. {low} makes it ready")
-            }
-            Some(Time::Recharge {
-                spent: true,
-                recharge: [low, high],
-            }) => {
-                format!("Roll 1d6. {low}–{high} makes it ready")
-            }
-            Some(Time::Recharge { .. }) => format!("Mark {name} spent"),
-            _ => format!("Remove {name}"),
-        },
-        Act::Conditions | Act::Changes | Act::None | Act::Conflict => words,
-    }
-}
-
-/// Every fact of a row, for the accessibility tree.
-fn row_name(run: &Run, index: usize) -> String {
+fn row_name(run: &Run, index: usize, states: &[String]) -> String {
     let p = &run.state().participants[index];
     let hp = crate::design::fraction(number(p.hp()), number(p.max_hp));
     let mut parts = vec![
@@ -735,36 +674,17 @@ fn row_name(run: &Run, index: usize) -> String {
         format!("Initiative {}", number(p.initiative)),
     ];
     parts.extend(perception(p).map(|value| format!("Passive Perception {value}")));
-    parts.extend(
-        run.row_chance(index)
-            .map(|chance| format!("{chance} to hit")),
-    );
-    let mut also = |on: bool, words: &str| {
-        if on {
-            parts.push(words.to_owned());
-        }
-    };
-    also(run.current() == Some(index), "Current turn");
-    also(
-        run.current() != Some(index) && run.next_up() == Some(index),
-        "Next up",
-    );
-    also(!p.present, "Absent");
-    if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
-        also(true, word);
+    let chance = run.row_chance(index);
+    parts.extend(chance.map(|chance| format!("{chance} to hit")));
+    if run.current() == Some(index) {
+        parts.push("Current turn".into());
+    } else if run.next_up() == Some(index) {
+        parts.push("Next up".into());
     }
-    also(p.concentrates(), "Concentrating");
-    for condition in &p.conditions {
-        also(true, &condition.words());
-    }
-    also(p.loot_ready(), "Loot");
-    if let Some(sync) = run.row_sync_word(index) {
-        also(true, &sync_status(sync).word);
-    }
+    parts.extend_from_slice(states);
     parts.join(", ")
 }
 
-/// A target's damage mark: a check for full, `½` for half.
 fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let p = &run.state().participants[index];
@@ -802,7 +722,6 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
     kit::named_target(mark, gpui::Role::CheckBox, name).into_any_element()
 }
 
-/// The initiative with the turn's mark, or its field while the DM changes it.
 fn initiative(
     run: &Run,
     index: usize,
@@ -873,8 +792,6 @@ fn initiative(
     kit::named_target(column, gpui::Role::Button, name).into_any_element()
 }
 
-/// Between the initiative and the name: the half mark of a target, the menu of a selected or
-/// acting row, or the side's mark and the picture.
 fn identity(
     root: &SplatRoot,
     run: &Run,
@@ -939,7 +856,6 @@ fn identity(
         .into_any_element()
 }
 
-/// The decision and total of a save that waits for damage, then the damage or the defence.
 fn row_result(run: &Run, index: usize) -> Option<String> {
     if run.page.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
@@ -1043,7 +959,9 @@ fn row(
         .map_or(px(0.0), |words| {
             (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
         });
-    let parts = fitted(run, index, room - taken, scale, window);
+    let states = States::new(run, index);
+    let state_words = states.words();
+    let parts = states.fitted(&shown, room - taken, scale, window);
     let has_states = !parts.is_empty();
     let states = has_states.then(|| draw_states(p, parts, scale, live, cx));
     let result = result.map(|words| badge(run, index, words));
@@ -1075,12 +993,7 @@ fn row(
             .child(states)
     };
 
-    let mut facts: Vec<String> = p.conditions.iter().map(Condition::words).collect();
-    facts.extend(
-        run.conc_save_dc(index)
-            .map(|dc| format!("Conc save DC {dc}")),
-    );
-    let mut hover = vec![shown, p.side.clone(), facts.join(" · ")];
+    let mut hover = vec![shown, p.side.clone(), state_words.join(" · ")];
     if live {
         hover.push(run.row_click_words(index).to_owned());
     }
@@ -1113,7 +1026,7 @@ fn row(
             row.child(kit::target(ring, format!("Keyboard on {}", p.name)))
         })
         .with_tooltip(hover.join("\n"));
-    let row = kit::named_target(row, gpui::Role::Group, row_name(run, index));
+    let row = kit::named_target(row, gpui::Role::Group, row_name(run, index, &state_words));
     if !live {
         return row.into_any_element();
     }
@@ -1133,11 +1046,11 @@ fn row(
                 };
                 let modifiers = event.modifiers();
                 let click = if modifiers.secondary(cx) {
-                    RowClick::Ctrl
+                    Some(crate::rolls::Mode::Disadvantage)
                 } else if modifiers.shift {
-                    RowClick::Shift
+                    Some(crate::rolls::Mode::Advantage)
                 } else {
-                    RowClick::Plain
+                    None
                 };
                 run.row_click(index, click);
                 if run.page.panel == Panel::Conditions {
@@ -1161,25 +1074,6 @@ fn row(
         .into_any_element()
 }
 
-/// Review this conflict without a target on the row underneath.
-fn conflict(p: &Participant, live: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let status = sync_status(SyncState::Conflict);
-    if !live {
-        return kit::status(&status).into_any_element();
-    }
-    let key = p.key.clone();
-    let name = format!("Review conflict for {}", p.shown_name());
-    let link = kit::status_link(named(format!("run-conflict-{key}")), status)
-        .hint(name.clone())
-        .on_click(cx.listener(move |root, _: &ClickEvent, _, cx| {
-            cx.stop_propagation();
-            super::review_conflict(root, Some(&key));
-            cx.notify();
-        }));
-    kit::target(kit::row_control(div()).flex_none().child(link), name).into_any_element()
-}
-
-/// The right-click, Shift+F10 and a question all open this menu.
 pub(super) fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
@@ -1199,13 +1093,8 @@ fn row_menu(
     let name = p.shown_name();
     let mut menu =
         kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
-    let RowMenu { question, sections } = run.row_menu(index);
-    let asked = question.is_some();
-    if let Some(question) = question {
-        let block = div().px(theme::S).py(theme::XS).max_w(px(320.0));
-        menu = menu.top(block.child(kit::body_text(question)));
-    }
-    // The heading of a counter already names the participant.
+    let sections = run.row_menu(index);
+    let asked = run.asking().is_some_and(|asking| asking.row == index);
     let counters = sections
         .last()
         .and_then(|(_, items)| items.first())

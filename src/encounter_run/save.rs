@@ -7,14 +7,12 @@ pub(super) struct Storage {
     pub hold: Option<splat_campaign::changes::Live>,
     pub root: PathBuf,
     pub campaign: Uuid,
-    /// The bytes that Splat read or wrote last. Another file at this path is not replaced.
     pub baseline: Option<(Arc<[u8]>, Print)>,
     saved_lines: usize,
 }
 
 #[derive(Clone)]
 pub(super) enum Fault {
-    /// Another program changed the file, and the words for a file that could not go back.
     Changed(Option<String>),
     Failed(String),
 }
@@ -31,7 +29,6 @@ impl Fault {
     }
 }
 
-/// One step of the fight. In `steps` its state is the one before it, in `undone` the one after.
 #[derive(Clone)]
 pub(super) struct Step {
     pub state: State,
@@ -41,7 +38,6 @@ pub(super) struct Step {
     pub arrival: Option<Arrival>,
     pub planned: bool,
     pub cast: Option<rolling::Cast>,
-    /// The file with this state, while nothing else of the run changed.
     pub file: Option<Arc<[u8]>>,
 }
 
@@ -124,8 +120,6 @@ impl Run {
         }
     }
 
-    /// Write `state` as the run's file, or put back the `kept` bytes that hold it. A refusal
-    /// changes nothing but the save state.
     pub(super) fn write_state(
         &mut self,
         state: &State,
@@ -185,7 +179,6 @@ impl Run {
         self.fault.as_ref().map(Fault::words)
     }
 
-    /// A part of the run outside its steps changed, so no step can put back an old file.
     pub fn changed(&mut self) {
         self.unsaved = true;
         for step in self.steps.iter_mut().chain(&mut self.undone) {
@@ -209,7 +202,6 @@ impl Run {
         self.save()
     }
 
-    /// Keep this fight over the file that changed: read that file now, then replace it.
     pub fn keep_this_run(&mut self) -> Result<(), String> {
         self.copy_failure = None;
         let lines = self.state.log.len();
@@ -230,11 +222,7 @@ impl Run {
 
     pub fn save_as_new_run(&mut self) -> Result<(), String> {
         self.write_copy().map_err(|cause| {
-            let folder = self.path().and_then(Path::parent);
-            let folder = folder.map_or_else(String::new, |at| format!(" in {}", at.display()));
-            let why = format!(
-                "Splat could not save a new file{folder}. {cause} Check the folder and try again."
-            );
+            let why = format!("Splat could not save a new file. {cause} Try again.");
             self.copy_failure = Some(why.clone());
             why
         })
@@ -288,14 +276,11 @@ impl Run {
         self.storage.as_ref().map(|storage| storage.path.as_path())
     }
 
-    /// The changes that the file does not have.
     pub fn unsaved_summary(&self) -> Vec<String> {
         let saved = self.storage.as_ref().map_or(0, |file| file.saved_lines);
         let new = |step: &&Step| step.state.log.len() >= saved;
         let steps = self.steps.iter().filter(new);
-        let changes: Vec<_> = steps
-            .map(|step| change_words(&self.state, &step.label))
-            .collect();
+        let changes: Vec<_> = steps.map(|step| step.label.clone()).collect();
         if changes.is_empty() {
             vec!["Everything since the last save.".to_owned()]
         } else {
@@ -308,22 +293,12 @@ fn file_bytes(saved: &SavedRun) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())
 }
 
-pub(super) fn step_name(label: &str) -> &str {
-    if label == END_STEP {
-        "end fight"
-    } else {
-        label
-    }
-}
-
 impl Run {
-    /// The file that holds the state now, for the step that leaves it.
     pub(super) fn file_now(&self) -> Option<Arc<[u8]>> {
         let file = self.storage.as_ref().filter(|_| !self.unsaved)?;
         file.bytes().cloned()
     }
 
-    /// The run is in its new state: keep the way back to the old one.
     pub(super) fn push_step(&mut self, mut step: Step) {
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
@@ -352,7 +327,6 @@ impl Run {
         self.undo_refused = self.travel(true).err();
     }
 
-    /// Go one step back, or forward again. The file goes first, so a refusal changes nothing.
     pub(super) fn travel(&mut self, forward: bool) -> Result<(), String> {
         let from = if forward { &self.undone } else { &self.steps };
         let Some(step) = from.last().cloned() else {
@@ -360,16 +334,9 @@ impl Run {
         };
         let state = self.with_confirmations(&step.state);
         let file = self.file_now();
-        self.write_state(&state, step.file).map_err(|why| {
-            let label = step_name(&step.label);
-            if forward {
-                format!("Nothing was redone for {label}. {why}")
-            } else if step.label == END_STEP {
-                format!("The ending of {} was not undone. {why}", self.name)
-            } else {
-                format!("Nothing was undone for {label}. {why}")
-            }
-        })?;
+        let act = if forward { "redone" } else { "undone" };
+        self.write_state(&state, step.file)
+            .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
         self.unsaved = self.storage.is_none();
         let state = std::mem::replace(&mut self.state, state);
         let started = state.phase != Phase::Running && self.state.phase == Phase::Running;
@@ -395,14 +362,10 @@ impl Run {
             self.undo_refused = None;
             self.added.clear();
             let cast = there.cast.clone();
-            // Undo of an ending or of an add to tonight's plan also changes other files.
             if there.label == END_STEP || there.planned {
                 self.undone.clear();
             } else {
                 self.undone.push(there);
-            }
-            if turn {
-                self.interrupted = None;
             }
             if started {
                 self.page.show(Panel::Reference);
@@ -425,7 +388,6 @@ impl Run {
         Ok(())
     }
 
-    /// Every participant keeps what D&D Beyond confirmed since.
     pub(super) fn with_confirmations(&self, snapshot: &State) -> State {
         let mut state = snapshot.clone();
         for (p, now) in state.participants.iter_mut().zip(self.rows()) {
@@ -464,14 +426,13 @@ impl Run {
 
     pub fn undo_label(&self) -> String {
         match self.last_step() {
-            Some(label) => format!("Undo: {}", step_name(label)),
+            Some(label) => format!("Undo: {label}"),
             None => "Undo".to_owned(),
         }
     }
 
     pub fn redo_label(&self) -> Option<String> {
-        let step = self.undone.last()?;
-        Some(format!("Redo: {}", step_name(&step.label)))
+        Some(format!("Redo: {}", self.undone.last()?.label))
     }
 
     pub fn undo_continues(&self) -> bool {
@@ -479,10 +440,6 @@ impl Run {
     }
 
     pub fn empty_undo_reason(&self) -> &str {
-        match &self.undo_boundary {
-            Some(words) => words,
-            None if self.reopened => UNDO_NOT_KEPT,
-            None => "Nothing to undo",
-        }
+        self.undo_boundary.as_deref().unwrap_or("Nothing to undo")
     }
 }

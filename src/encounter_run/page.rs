@@ -3,7 +3,6 @@ use super::{FocusTarget, Panel, Phase, RowFocus};
 use crate::lookup::EntryFile;
 use std::collections::BTreeSet;
 
-/// Where the DM is on the page: the rows, the open panel and the fields.
 #[derive(Default)]
 pub struct RunPage {
     pub keyboard_row: Option<String>,
@@ -153,18 +152,6 @@ impl RunPage {
             self.also.remove(&row);
         }
         self.halved.remove(&row);
-        true
-    }
-
-    pub(super) fn keep_targets(&mut self, rows: usize) -> bool {
-        self.also.retain(|row| *row < rows);
-        self.halved.retain(|row| *row < rows);
-        if self.selected >= rows {
-            let Some(next) = self.also.pop_first() else {
-                return false;
-            };
-            self.select_row(next);
-        }
         true
     }
 

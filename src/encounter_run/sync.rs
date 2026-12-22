@@ -7,9 +7,7 @@ type Groups = BTreeMap<String, serde_json::Value>;
 const HP: &str = "hp";
 const DEATH: &str = "death";
 const STATES: &str = "conditions";
-const CHANGED: &str = "’s sheet changed:";
 
-/// What pressing the party's sync control does, and to which rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartySync {
     Start(Vec<usize>),
@@ -25,7 +23,6 @@ pub(super) fn remote_identity(p: &Participant) -> Option<(String, String)> {
     Some((id("campaign_id")?, id("character_id")?))
 }
 
-/// The condition's D&D Beyond number and level.
 pub(super) fn recognized_condition(text: &str) -> Option<(u64, serde_json::Value)> {
     let level = |text: &str| {
         let level = text.strip_prefix("Exhaustion (")?.strip_suffix(')')?;
@@ -42,7 +39,6 @@ pub(super) fn recognized_condition(text: &str) -> Option<(u64, serde_json::Value
     })
 }
 
-/// Put the sheet's values on the row. A condition that the sheet keeps also keeps its time.
 pub(super) fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: Option<i64>) {
     if let (Some(max), Some(hp)) = (max_hp, values.get(HP)) {
         p.max_hp = Some(max);
@@ -108,7 +104,6 @@ fn differences(now: &SheetShadow, then: &SheetShadow) -> Vec<&'static str> {
     differs.map(|(group, _)| group).collect()
 }
 
-/// The row's own values in the sheet's form.
 fn local_group(
     p: &Participant,
     group: &str,
@@ -142,7 +137,6 @@ fn death_saves(successes: u8, failures: u8) -> serde_json::Value {
     serde_json::json!({"successCount": successes, "failCount": failures})
 }
 
-/// The first read of a sheet: what the fight changed since the last one is a conflict or waits.
 fn hold_local_changes(p: &Participant, sync: &mut CombatSync) {
     let matched = sync.take_matched().filter(|matched| !matched.is_empty());
     let confirmed = || (!p.combat_values.is_empty()).then(|| p.combat_values.clone());
@@ -168,7 +162,6 @@ fn hold_local_changes(p: &Participant, sync: &mut CombatSync) {
     }
 }
 
-/// Send the row's changes since the last tick.
 fn send_changes(p: &Participant, shadow: &SheetShadow, sync: &mut CombatSync) {
     let now = SheetShadow::of(p);
     if let Some(mut hp) = sync.values().get(HP).cloned() {
@@ -193,7 +186,7 @@ fn send_changes(p: &Participant, shadow: &SheetShadow, sync: &mut CombatSync) {
     }
 }
 
-fn change_line(before: &Participant, now: &Participant) -> String {
+fn change_words(before: &Participant, now: &Participant) -> String {
     let mut parts = Vec::new();
     let mut moved = |what: &str, old: Option<i64>, new: Option<i64>| {
         if old != new {
@@ -217,20 +210,12 @@ fn change_line(before: &Participant, now: &Participant) -> String {
         own.cloned().collect::<Vec<_>>()
     };
     for gone in official(before, now) {
-        let time = match gone.time() {
-            Some(effect::Time::Rounds { left: 0, .. }) => ", time was up".to_owned(),
-            Some(effect::Time::Rounds { left, .. }) => {
-                let left = crate::design::count(left as usize, "round left", "rounds left");
-                format!(", {left}")
-            }
-            _ => String::new(),
-        };
-        parts.push(format!("{}{time} removed", gone.name()));
+        parts.push(format!("{} removed", gone.name()));
     }
     for added in official(now, before) {
         parts.push(format!("{} added", added.name()));
     }
-    format!("{} {}", now.shown_name(), parts.join(", "))
+    parts.join(", ")
 }
 
 impl Run {
@@ -271,9 +256,7 @@ impl Run {
         }
         self.settle_spent_inspiration();
         let mut reads = Vec::new();
-        let mut before: Vec<(usize, Participant)> = Vec::new();
-        let (mut from_sheet, mut from_panel) = (Vec::new(), Vec::new());
-        let (mut sheets, mut choices) = (Vec::new(), Vec::new());
+        let mut before: Vec<(usize, Participant, bool)> = Vec::new();
         let mut identities = BTreeSet::new();
         let mut changed = false;
         for (&index, sync) in &mut self.syncs {
@@ -329,27 +312,15 @@ impl Run {
             p.combat_values = confirmed;
             self.sync_shadows.insert(index, shadow);
             if moved {
-                let line = change_line(&old, p);
-                before.push((index, old));
-                if !sync.chose_remote && (sync.updated || first_read) {
-                    sheets.push(index);
-                    from_sheet.push(line);
-                } else {
-                    choices.push(index);
-                    from_panel.push(line);
-                }
+                let by_sheet = !sync.chose_remote && (sync.updated || first_read);
+                before.push((index, old, by_sheet));
             }
             (sync.updated, sync.chose_remote) = (false, false);
         }
         if changed {
             self.changed();
             if !before.is_empty() {
-                let mut state = self.state.clone();
-                for (index, participant) in before {
-                    state.participants[index] = participant;
-                }
-                let removed = self.reconcile_sync_history(&state, &sheets, &choices);
-                self.note_sync_changes(&from_sheet, &from_panel, removed);
+                self.sheets_changed(before);
             }
             self.count_step();
             self.autosave();
@@ -357,9 +328,28 @@ impl Run {
         reads
     }
 
-    /// The sheets changed `rows`. A step that touched one of them, or a row that shares a step
-    /// with one, cannot be undone. Answers how many steps went. `choices` are the rows where the
-    /// DM chose the sheet's values: that is a step of its own.
+    fn sheets_changed(&mut self, rows: Vec<(usize, Participant, bool)>) {
+        let mut before = self.state.clone();
+        let (mut sheets, mut choices) = (Vec::new(), Vec::new());
+        let mut lines = Vec::new();
+        for (index, old, by_sheet) in rows {
+            let now = &self.rows()[index];
+            let line = (now.shown_name(), change_words(&old, now));
+            if by_sheet {
+                sheets.push(index);
+                lines.push(line);
+            } else {
+                choices.push(index);
+                let (name, words) = line;
+                self.log_everywhere(format!("{name} takes the sheet’s values: {words}."));
+            }
+            before.participants[index] = old;
+        }
+        before.log.clone_from(&self.state.log);
+        let removed = self.reconcile_sync_history(&before, &sheets, &choices);
+        self.note_sheets(&lines, removed);
+    }
+
     pub(super) fn reconcile_sync_history(
         &mut self,
         before: &State,
@@ -419,19 +409,10 @@ impl Run {
             let mut state = before.clone();
             keep(&mut state);
             let who = match choices {
-                &[index] => {
-                    let (old, now) = (&before.participants[index], &now[index]);
-                    let hp_only = old.conditions == now.conditions
-                        && (old.successes, old.failures) == (now.successes, now.failures);
-                    let what = if hp_only { "HP" } else { "values" };
-                    format!("{what} for {}", now.name)
-                }
-                _ => {
-                    let count = crate::design::count(choices.len(), "character", "characters");
-                    format!("values for {count}")
-                }
+                &[index] => now[index].name.clone(),
+                _ => crate::design::count(choices.len(), "character", "characters"),
             };
-            let mut step = Step::new(state, format!("D&D Beyond {who}"));
+            let mut step = Step::new(state, format!("D&D Beyond values for {who}"));
             step.from_sheet = true;
             step
         });
@@ -450,7 +431,6 @@ impl Run {
         dropped.len()
     }
 
-    /// A line that Undo does not take out of the Log.
     fn log_everywhere(&mut self, line: String) {
         for step in &mut self.steps {
             step.state.log.push(line.clone());
@@ -458,57 +438,31 @@ impl Run {
         self.state.log.push(line);
     }
 
-    /// Say what the sheets changed, and that Undo stops there.
-    pub(super) fn note_sync_changes(
-        &mut self,
-        from_sheet: &[String],
-        from_panel: &[String],
-        removed: usize,
-    ) {
-        let part = |from: &str, lines: &[String]| {
-            (!lines.is_empty()).then(|| format!("{from}: {}.", lines.join("; ")))
-        };
-        let what = [
-            part("From D&D Beyond", from_sheet),
-            part("In the sync panel", from_panel),
-        ];
-        let what = what.into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let changed = |line: &String| {
-            let mut rows = self.rows().iter();
-            rows.find(|p| line.starts_with(&p.name))
-                .map(|p| p.name.clone())
-        };
-        let names: Vec<String> = from_sheet.iter().filter_map(changed).collect();
-        let summary = from_sheet.first().map(|first| {
-            let mut summary = match names
-                .first()
-                .and_then(|name| Some((name, first.strip_prefix(name)?)))
-            {
-                Some((name, rest)) => format!("{name}{CHANGED}{}", rest.trim_start_matches(':')),
-                None => first.clone(),
-            };
-            if from_sheet.len() > 1 {
-                let more = crate::design::count(from_sheet.len() - 1, "more sheet", "more sheets");
-                summary.push_str(&format!(" and {more}"));
-            }
-            if removed > 0 {
-                let steps = crate::design::count(removed, "Undo step", "Undo steps");
-                summary.push_str(&format!(" · {steps} removed"));
-            }
-            summary
-        });
-        self.notice = (!from_sheet.is_empty()).then(|| {
-            let stops = names
-                .iter()
-                .map(|name| format!(" Undo for {name} stops here."));
-            what.clone() + &stops.collect::<String>()
-        });
-        self.notice_summary = summary;
-        self.undo_boundary = Some(match names.as_slice() {
-            [name] => format!("Nothing to undo since {name}’s sheet changed"),
+    pub(super) fn note_sheets(&mut self, sheets: &[(String, String)], removed: usize) {
+        self.undo_boundary = Some(match sheets {
+            [(name, _)] => format!("Nothing to undo since {name}’s sheet changed"),
             _ => "Nothing to undo since the sheets changed".to_owned(),
         });
-        self.log_everywhere(what);
+        let line = |(name, words): &(String, String)| format!("{name}’s sheet changed: {words}");
+        let Some(first) = sheets.first() else {
+            return;
+        };
+        let mut summary = line(first);
+        if sheets.len() > 1 {
+            let more = crate::design::count(sheets.len() - 1, "more sheet", "more sheets");
+            summary.push_str(&format!(" and {more}"));
+        }
+        if removed > 0 {
+            let steps = crate::design::count(removed, "Undo step", "Undo steps");
+            summary.push_str(&format!(" · {steps} removed"));
+        }
+        let mut whole = String::new();
+        for sheet in sheets {
+            let line = line(sheet);
+            whole.push_str(&format!("{line}. Undo for {} stops here. ", sheet.0));
+            self.log_everywhere(line + ".");
+        }
+        (self.notice, self.notice_summary) = (Some(whole.trim_end().to_owned()), Some(summary));
     }
 
     pub fn first_sync_in(&self, state: SyncState) -> Option<usize> {
@@ -534,10 +488,8 @@ impl Run {
         if self.sync_word(index) != Some(state) {
             return None;
         }
-        self.interrupt_cast();
-        self.disarm();
         self.select(index);
-        self.dock.review_sync();
+        self.end_action();
         self.page.focus = None;
         self.page.show(if state == SyncState::Error {
             Panel::Record
@@ -599,7 +551,6 @@ impl Run {
             .collect()
     }
 
-    /// The players whose sheet does not have all of the fight's changes.
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
         self.rows().iter().enumerate().filter(|(_, p)| {
             remote_identity(p).is_some()
@@ -652,7 +603,6 @@ impl Run {
         }
     }
 
-    /// Clear the inspiration that a reroll spent on each sheet, until the sheet confirms it.
     pub(super) fn settle_spent_inspiration(&mut self) {
         let mut confirmed = Vec::new();
         for (&row, sync) in &mut self.syncs {

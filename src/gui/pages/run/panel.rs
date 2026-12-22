@@ -16,7 +16,6 @@ use theme::{Density, Type, TypeFace, colors};
 
 pub(super) const MADE_UP: &str = "Made up in this fight";
 
-/// The fight has one Prep and one Log, whatever card is selected.
 pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
     let owner = match panel {
         Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
@@ -25,7 +24,6 @@ pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
     format!("run-panel-body-{panel:?}-{owner}")
 }
 
-/// The frame that every column on the right shares. `row` is the tabs that Ctrl+Tab steps.
 pub(super) fn frame(row: &'static str, width: Pixels) -> gpui::Div {
     kit::tabs::scope(kit::v_flex(), row)
         .h_full()
@@ -153,7 +151,6 @@ pub(super) fn render(
         Panel::Reference if !sheet && p.definition.path != MADE_UP => {
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
-        // A rest that D&D Beyond took, or changes that Stop sync dropped.
         Panel::Record => sync_editor::result(
             sync_editor::Host::Run(index),
             sync,
@@ -182,7 +179,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// Before the fight the panel has its own title and tabs.
 fn setup_top(
     run: &Run,
     panel: Panel,
@@ -349,7 +345,6 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
         ))
 }
 
-/// Each character whose sync has not settled, the selected one and the conflicts first.
 pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let name = |index: usize| Some(run.state().participants.get(index)?.shown_name());
     let ended = run.ended();
@@ -464,7 +459,6 @@ fn reference(
         .into_any_element()
 }
 
-/// The Party page's sheet for a linked character. Its numbers roll for this row.
 fn linked_sheet(
     root: &SplatRoot,
     run: &Run,
@@ -514,7 +508,6 @@ fn linked_sheet(
     let name = &record.definition.splat_name;
     let art = art.map(|path| kit::portrait(Some(path.as_path()), name, theme::XXL));
 
-    // A sheet with no spells has no Spells page.
     let spells = crate::party::has_spells(record);
     let pages = crate::party::SHEET_PAGES.iter().copied();
     let pages: Vec<(usize, &'static str)> =
@@ -563,7 +556,6 @@ fn linked_sheet(
         .into_any_element()
 }
 
-/// A linked sheet's actions as tiles. A press arms an attack, a save or damage, or rolls a check.
 fn tile_list(
     run: &Run,
     index: usize,
@@ -640,7 +632,6 @@ fn tile_list(
     (count, column.into_any_element())
 }
 
-/// A reload can move the shortcuts. The keyboard never follows a slot to another spell.
 fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
     let owner = &run.state().participants[row].key;
     let label = &chip.label;
@@ -661,7 +652,6 @@ fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
     }
 }
 
-/// The armed action or the last roll, in a place that keeps its height while the DM picks targets.
 fn action_status(
     run: &Run,
     actions: bool,
@@ -746,7 +736,6 @@ fn armed_controls(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui:
     .flex_none()
 }
 
-/// The actions as one line while Lookup or Notes hide the panel.
 pub(super) fn compact_actions(
     run: &Run,
     mut room: Pixels,
@@ -829,7 +818,6 @@ pub(super) fn compact_actions(
         .into_any_element()
 }
 
-/// The column of a wide window: Log or Prep when the DM opens it, else the newest log lines.
 pub(super) fn reading_column(
     root: &SplatRoot,
     run: &Run,
@@ -867,7 +855,6 @@ pub(super) fn reading_column(
     )
 }
 
-/// The Log, newest first. `Copy log` copies it oldest first.
 pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
     let copy = page
         .copy_button(run, super::CopyOf::Log, cx)

@@ -103,7 +103,6 @@ pub(crate) fn roll(state: &mut State, rolls: Vec<LootRoll>) -> Result<Vec<String
     Ok(lines)
 }
 
-/// The step's words.
 pub(crate) fn describe(rolls: &[LootRoll]) -> String {
     let words = match rolls.iter().map(|roll| roll.times).sum() {
         1 => "loot roll".to_owned(),

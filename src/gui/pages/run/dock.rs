@@ -1,6 +1,6 @@
 //! The selected participant's fixed controls, and the free dice.
 use super::{on_run, on_run_plain, on_value, run_field};
-use crate::encounter_run::dock::{Act, Amount, Press};
+use crate::encounter_run::dock::{Act, Amount};
 use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -43,7 +43,7 @@ pub(super) fn render(
         .on_key_down(super::keys::listener(cx, amount_keys))
         .child(field);
     let enter = Amount::read(run.amount())
-        .and_then(|amount| amount.act(Press::Enter))
+        .and_then(|amount| amount.act(None))
         .ok()
         .map(|(act, _)| act);
     let button = |id, words: &'static str, hint: &'static str, press, cx: &Context<SplatRoot>| {
@@ -58,21 +58,27 @@ pub(super) fn render(
         "run-damage",
         if saves { "Apply" } else { "Damage" },
         "Apply damage. Temporary HP absorbs it first.",
-        Press::Damage,
+        Some(Act::Damage),
         cx,
     )
     .when(!narrow, |button| {
         button.key_when("Enter", enter == Some(Act::Damage))
     });
-    let heal = button("run-heal", "Heal", "Heal (Shift+Enter)", Press::Heal, cx)
-        .when(!narrow && enter == Some(Act::Heal), |button| {
-            button.key("Enter")
-        });
+    let heal = button(
+        "run-heal",
+        "Heal",
+        "Heal (Shift+Enter)",
+        Some(Act::Heal),
+        cx,
+    )
+    .when(!narrow && enter == Some(Act::Heal), |button| {
+        button.key("Enter")
+    });
     let temp = button(
         "run-temp-hp",
         "Temp HP",
         "Replace temporary HP with this amount (T)",
-        Press::TempHp,
+        Some(Act::TempHp),
         cx,
     )
     .name("Replace temporary HP")
@@ -108,7 +114,6 @@ pub(super) fn render(
     } else {
         selected_line(run, narrow, cx).into_any_element()
     };
-    // The card shows the feedback beside its armed action.
     let hint = (compact || panel != Panel::Reference)
         .then(|| amount_feedback(run, panel, cx))
         .flatten();
@@ -162,7 +167,6 @@ pub(super) fn render(
         .children(hint)
 }
 
-/// Why Amount was refused, the damage if it hits, the action to resume, or what Enter does.
 pub(super) fn amount_feedback(
     run: &Run,
     panel: Panel,
@@ -185,22 +189,10 @@ pub(super) fn amount_feedback(
                 .into_any_element(),
         );
     }
-    if let Some(action) = run.interrupted_action() {
-        let button = kit::Button::secondary("run-resume-action", action)
-            .density(Density::Read)
-            .full_width()
-            .fit();
-        return Some(
-            button
-                .on_click(on_run(cx, Run::resume_action))
-                .into_any_element(),
-        );
-    }
     run.target_hint(panel)
         .map(|hint| kit::secondary_text(hint).into_any_element())
 }
 
-/// Beside Notes, a letter in Amount goes to the note with the digits before it.
 fn amount_keys(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
@@ -221,7 +213,6 @@ fn amount_keys(
     }
 }
 
-/// The free dice: an expression, Roll and the last total.
 pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
     let roll = |run: &mut Run| {
@@ -331,7 +322,6 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     kit::button::line([conditions, concentration, effect]).pl(theme::ICON_SLOT)
 }
 
-/// The effect's words for the keyboard's row, in place of the actions.
 fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.key_row();
     let p = &run.state().participants[index];
@@ -344,7 +334,6 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .children(effect_field(run, index, ("run-effect", &hint, true), cx))
 }
 
-/// The field for an effect's words, and why the last ones were refused.
 pub(super) fn effect_field(
     run: &Run,
     index: usize,

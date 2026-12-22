@@ -12,7 +12,6 @@ pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> S
     fit_name_at(window, ty, ty.size_px(), name, room)
 }
 
-/// A name in `room`: whole, or cut with `…` before its copy number or letter (`Ember Cul… 12`).
 pub(super) fn fit_name_at(
     window: &Window,
     ty: Type,

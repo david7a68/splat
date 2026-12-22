@@ -9,6 +9,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::CONDITIONS;
+use std::collections::BTreeMap;
 use theme::{Density, Type, colors};
 
 const LABEL: Pixels = px(110.0);
@@ -124,7 +125,6 @@ pub(super) fn conditions(
         .into_any_element()
 }
 
-/// The arrows move over the conditions, and a letter goes to the next one that starts with it.
 fn grid_keys(
     root: &mut SplatRoot,
     columns: usize,
@@ -157,7 +157,6 @@ fn grid_keys(
     cx.stop_propagation();
 }
 
-/// HP, initiative, the tag, the DM's notes and the sheet's sync.
 pub(super) fn render(
     run: &Run,
     index: usize,
@@ -169,7 +168,6 @@ pub(super) fn render(
     let connected = run.connected || run.simulate_connection;
     let synced = sync.is_some_and(|sync| sync.ready());
     let setup = run.state().phase == Phase::Setup;
-    // One well for every value, so the values and their Clear start at one x.
     let values = [p.hp(), p.max_hp, p.initiative_bonus.filter(|_| setup)];
     let digits = values.into_iter().flatten().map(kit::stepper::digits).max();
     let well = kit::stepper::well_for(window, digits.unwrap_or(1).max(3) + 1);
@@ -184,7 +182,6 @@ pub(super) fn render(
         well,
     };
     let can_clear = setup || !p.present;
-    // The range of each HP follows the other, so no step makes a pair that cannot be.
     let hp = Number {
         can_clear,
         ..number("Current HP", p.hp(), 0..=p.max_hp.unwrap_or(1_000_000))
@@ -218,7 +215,7 @@ pub(super) fn render(
             index,
         ))
         .when(synced, |column| column.child(kit::help(MAX_FROM_SHEET)))
-        .when(setup, |column| column.child(heal_row(run, index, cx)));
+        .when(setup, |column| column.child(heal_row(run, p, cx)));
     let life = sync
         .filter(|sync| sync.ready() && connected)
         .and_then(|sync| sync_editor::run_life(index, sync, (LABEL + theme::XS, well), window, cx));
@@ -264,9 +261,9 @@ pub(super) fn render(
         column.children(initiative_rows(run, index, window, cx))
     };
     column = column
-        .child(tag_row(run, index, cx))
+        .child(tag_row(run, p, cx))
         .child(kit::group_heading("DM notes", 0, false))
-        .child(note_row(run, index, cx));
+        .child(note_row(run, p, cx));
     if !p.notes.is_empty() {
         column = column
             .child(kit::secondary_text("Notes so far"))
@@ -288,7 +285,6 @@ pub(super) fn render(
     column.into_any_element()
 }
 
-/// The total typed for the initiative, and what a new one does to the order.
 fn initiative_rows(
     run: &Run,
     index: usize,
@@ -347,123 +343,105 @@ fn labelled(label: &'static str) -> gpui::Div {
     kit::h_flex().gap(theme::XS).child(label)
 }
 
-/// A heal before combat, such as a short rest.
-fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let p = &run.state().participants[index];
-    let key = &p.key;
-    let id = |part: &str| ElementId::Name(format!("run-correct-heal{part}-{key}").into());
-    let heal = {
-        let key = key.clone();
-        move |run: &mut Run| run.heal_in_setup(&key)
-    };
-    let field = kit::TextField::new(
-        id(""),
-        run.heal_fields.get(key).cloned().unwrap_or_default(),
-    )
-    .placeholder("Amount")
-    .name(format!("Heal {} by", p.name))
-    .focus(run.page.wants_row(key, RowFocus::Heal))
-    .on_change(on_value(cx, {
-        let key = key.clone();
-        move |run, words: &str| {
-            run.heal_fields.insert(key.clone(), words.to_owned());
-        }
-    }))
-    .on_enter(on_run_plain(cx, heal.clone()))
-    .on_escape(on_run_plain(cx, {
-        let key = key.clone();
-        move |run| {
-            run.heal_fields.remove(&key);
-        }
-    }));
-    let button = kit::Button::secondary(id("-button"), "Heal")
-        .name(format!("Heal {}", p.name))
-        .density(Density::Read)
-        .blocked(run.setup_heal(key).err())
-        .on_click(on_run(cx, heal));
-    labelled("Heal")
-        .child(run_field(field).w(px(72.0)))
-        .child(button)
+struct Words {
+    id: &'static str,
+    text: String,
+    placeholder: &'static str,
+    name: String,
+    focus: RowFocus,
+    width: Option<Pixels>,
+    button: (&'static str, String),
+    blocked: Option<String>,
+    waits: fn(&mut Run) -> &mut BTreeMap<String, String>,
+    set: fn(&mut Run, &str),
 }
 
-/// A short tag that matches a miniature. Empty words take it away.
-fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let p = &run.state().participants[index];
-    let key = &p.key;
-    let id = |part: &str| ElementId::Name(format!("run-correct-tag{part}-{key}").into());
-    let typed = run
-        .tag_fields
-        .get(key)
-        .cloned()
-        .unwrap_or_else(|| p.tag.clone());
-    let unchanged = typed.trim() == p.tag;
-    let set = {
-        let key = key.clone();
-        move |run: &mut Run| run.set_tag(&key)
-    };
-    let field = kit::TextField::new(id(""), typed)
-        .placeholder("Red base")
-        .name(format!("Tag for {}", p.name))
-        .focus(run.page.wants_row(key, RowFocus::Tag))
-        .on_change(on_value(cx, {
-            let key = key.clone();
-            move |run, words: &str| {
-                run.tag_fields.insert(key.clone(), words.to_owned());
-            }
-        }))
-        .on_enter(on_run_plain(cx, set.clone()))
-        .on_escape(on_run_plain(cx, {
-            let key = key.clone();
-            move |run| {
-                run.tag_fields.remove(&key);
-            }
-        }));
-    let button = kit::Button::secondary(id("-button"), "Set tag")
-        .name(format!("Set the tag for {}", p.name))
-        .density(Density::Read)
-        .blocked(unchanged.then_some("Type a new tag first."))
-        .on_click(on_run(cx, set));
-    labelled("Tag")
-        .child(run_field(field).w(px(160.0)))
-        .child(button)
+impl Words {
+    fn draw(self, run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> [gpui::Div; 2] {
+        let Self { waits, set, .. } = self;
+        let id = |part: &str| ElementId::Name(format!("{}{part}-{}", self.id, p.key).into());
+        let on_key = |act: fn(&mut Run, &str)| {
+            let key = p.key.clone();
+            move |run: &mut Run| act(run, &key)
+        };
+        let key = p.key.clone();
+        let field = kit::TextField::new(id(""), self.text)
+            .placeholder(self.placeholder)
+            .name(self.name)
+            .focus(run.page.wants_row(&p.key, self.focus))
+            .on_change(on_value(cx, move |run, words: &str| {
+                waits(run).insert(key.clone(), words.to_owned());
+            }))
+            .on_enter(on_run_plain(cx, on_key(set)));
+        let button = kit::Button::secondary(id("-button"), self.button.0)
+            .name(self.button.1)
+            .density(Density::Read)
+            .blocked(self.blocked)
+            .on_click(on_run(cx, on_key(set)));
+        let field = run_field(field);
+        let field = match self.width {
+            Some(width) => field.w(width),
+            None => field.flex_1(),
+        };
+        [field, gpui::div().child(button)]
+    }
 }
 
-fn note_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let p = &run.state().participants[index];
+fn heal_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let words = Words {
+        id: "run-correct-heal",
+        text: run.heal_fields.get(&p.key).cloned().unwrap_or_default(),
+        placeholder: "Amount",
+        name: format!("Heal {} by", p.name),
+        focus: RowFocus::Heal,
+        width: Some(px(72.0)),
+        button: ("Heal", format!("Heal {}", p.name)),
+        blocked: run.setup_heal(&p.key).err(),
+        waits: |run| &mut run.heal_fields,
+        set: Run::heal_in_setup,
+    };
+    labelled("Heal").children(words.draw(run, p, cx))
+}
+
+fn tag_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let text = run.tag_fields.get(&p.key).unwrap_or(&p.tag).clone();
+    let words = Words {
+        id: "run-correct-tag",
+        blocked: (text.trim() == p.tag).then(|| "Type a new tag first.".to_owned()),
+        text,
+        placeholder: "Red base",
+        name: format!("Tag for {}", p.name),
+        focus: RowFocus::Tag,
+        width: Some(px(160.0)),
+        button: ("Set tag", format!("Set the tag for {}", p.name)),
+        waits: |run| &mut run.tag_fields,
+        set: Run::set_tag,
+    };
+    labelled("Tag").children(words.draw(run, p, cx))
+}
+
+fn note_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let text = run.note_fields.get(&p.key).cloned().unwrap_or_default();
-    let empty = text.trim().is_empty();
-    let add = move |run: &mut Run| {
-        let key = &run.state().participants[index].key;
-        let note = run
-            .note_fields
-            .get(key)
-            .filter(|note| !note.trim().is_empty());
-        if let Some(note) = note.cloned().filter(|_| !run.ended()) {
-            run.run_command(Command::Note(index, note));
-        }
+    let words = Words {
+        id: "run-note",
+        blocked: text
+            .trim()
+            .is_empty()
+            .then(|| "Type a note first.".to_owned()),
+        text,
+        placeholder: "What happened",
+        name: "DM note".to_owned(),
+        focus: RowFocus::Note,
+        width: None,
+        button: ("Add note", "Add note".to_owned()),
+        waits: |run| &mut run.note_fields,
+        set: Run::add_note,
     };
-    let id = ElementId::Name(format!("run-note-{}", p.key).into());
-    let key = p.key.clone();
-    let field = kit::TextField::new(id, text)
-        .placeholder("What happened")
-        .name("DM note")
-        .focus(run.page.wants_row(&p.key, RowFocus::Note))
-        .on_change(on_value(cx, move |run, words: &str| {
-            run.note_fields.insert(key.clone(), words.to_owned());
-        }))
-        .on_enter(on_run_plain(cx, add));
-    let button = kit::Button::secondary("run-add-note", "Add note")
-        .density(Density::Read)
-        .blocked(empty.then_some("Type a note first."))
-        .on_click(on_run(cx, add));
     kit::h_flex()
         .gap(theme::XS)
-        .child(run_field(field).flex_1())
-        .child(button)
+        .children(words.draw(run, p, cx))
 }
 
-/// One value that may be unknown. A typed number is one step, on Enter or when the field loses
-/// the keyboard.
 struct Number {
     label: &'static str,
     id: String,
@@ -484,7 +462,6 @@ impl Number {
     ) -> impl IntoElement {
         let label = self.label;
         let locked = self.locked.then_some(MAX_FROM_SHEET);
-        // The other value is read at the press, after any step before it.
         let set = move |run: &mut Run, value| {
             let command = make(&run.state().participants[index], value);
             run.run_command(command);

@@ -38,7 +38,6 @@ pub(super) fn render(
         window.focus(&focus, cx);
     }
     let order = run.state().order.clone();
-    // The rows take their height from the window, so a message under them moves no row.
     let chrome = if compact { 330.0 } else { 220.0 };
     let guess = f32::from(window.viewport_size().height) - chrome;
     let plan = roster::Plan::new(run, &order, f32::from(width), guess, window);
@@ -47,7 +46,6 @@ pub(super) fn render(
     let shown = if drawn > 1.0 { drawn } else { guess };
     let overflow = total > shown + 1.0;
     let view = if overflow {
-        // Whole rows, so that the last page starts with one too.
         ((shown - OVERFLOW_LINE + 2.0) / plan.height).floor() * plan.height
     } else {
         shown
@@ -56,12 +54,10 @@ pub(super) fn render(
     if reveal || resized {
         let place = |row| order.iter().position(|index| *index == row);
         if let Some(at) = place(run.key_row()) {
-            // With the row after it, so the DM sees who comes next.
             let top = at as f32 * plan.height;
             let next = run.next_up().and_then(place) == Some(at + 1);
             let bottom = top + plan.height * if next { 2.0 } else { 1.0 };
             let now = -f32::from(handle.offset().y);
-            // The first row in view starts at the view's top.
             let least = ((bottom - view) / plan.height).ceil() * plan.height;
             let wanted = now.max(least).min(top).clamp(0.0, (total - view).max(0.0));
             if (wanted - now).abs() > 0.5 {
@@ -120,7 +116,6 @@ pub(super) fn render(
     super::with_panel(root, Side::Live, main, (room, reading), window, cx)
 }
 
-/// What is out of view above and below, and what needs the DM there.
 fn overflow_line(
     run: &Run,
     order: &[usize],
@@ -156,7 +151,6 @@ fn overflow_line(
     )
 }
 
-/// What sync or the run did by itself, with the Log.
 fn notice(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let whole = run.notice.clone()?;
     let (tone, words) = match &run.notice_summary {

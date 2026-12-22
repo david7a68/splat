@@ -688,9 +688,7 @@ impl Encounters {
     /// Both the summary and expanded log follow the same last-play rule.
     pub fn update_recap(read: &mut ReadRun, row: &PastRow, timeline: &crate::timeline::Book) {
         read.continue_blocked = row.continue_blocked;
-        read.not_last = continue_rule(timeline, read.id).map(|reason| {
-            crate::encounter_run::continue_reason(reason, row.template.is_some()).to_owned()
-        });
+        read.not_last = continue_rule(timeline, read.id).map(str::to_owned);
     }
 
     pub fn history_rewards(&self, id: Uuid) -> Option<&splat_session_records::rewards::Rewards> {
@@ -1172,13 +1170,7 @@ fn history_view(
                     let read = read
                         .filter(|read| read.path == run.path && Some(read.summary.id) == run.id)
                         .map(|read| {
-                            let not_last = read.not_last.map(|reason| {
-                                crate::encounter_run::continue_reason(
-                                    reason,
-                                    past.template.is_some(),
-                                )
-                                .to_owned()
-                            });
+                            let not_last = read.not_last.map(str::to_owned);
                             read_run(read.summary, blocked.filter(|_| !here), not_last)
                         });
                     PastRow {
