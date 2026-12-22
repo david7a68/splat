@@ -156,11 +156,8 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_text("Docked");
             shell.update_app(|app| {
                 app.world_page
-                    .open_repair(&campaign, "Factions/Reed Ferry.md");
-                app.world_page
-                    .repair_mut()
-                    .unwrap()
-                    .set_text("Work in progress");
+                    .press_repair(&campaign, "Factions/Reed Ferry.md");
+                app.world_page.edit_repair("Work in progress");
             });
             Case {
                 key: key::WORLD_READER,

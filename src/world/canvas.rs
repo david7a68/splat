@@ -1,5 +1,4 @@
 //! Canvas file discovery and the file references a World rename can update.
-//! The board itself owns layout, placement and editing.
 use super::file_fault::{FileFault, read_note};
 use crate::link_rename::PlannedEdits;
 use serde::Deserialize;
@@ -12,7 +11,6 @@ use uuid::Uuid;
 
 const FOLDER: &str = "Canvases";
 
-/// Discover only names here. A broken canvas can still have its own tab.
 pub fn list(root: &Path) -> Result<Vec<String>, String> {
     let folder = root.join(FOLDER);
     let entries = match fs::read_dir(&folder) {
@@ -47,8 +45,6 @@ pub(crate) fn relative(name: &str) -> Result<String, String> {
     Ok(format!("{FOLDER}/{name}.canvas"))
 }
 
-/// The same checked writes and exact Undo as for Markdown links. A broken
-/// canvas stays untouched and appears by name in the rename's report.
 pub(super) fn plan(root: &Path, from: &str, to: &str, id: Uuid, edits: &mut PlannedEdits) {
     let names = match list(root) {
         Ok(names) => names,
@@ -89,8 +85,6 @@ struct Node<'a> {
     note_id: Option<Uuid>,
 }
 
-/// Borrow the original JSON spans so a rename changes only the path bytes,
-/// including in file nodes with a subpath. Keep all foreign data verbatim.
 fn retarget(text: &str, from: &str, to: &str, id: Uuid) -> Result<Option<String>, String> {
     let board: Canvas<'_> =
         serde_json::from_str(text).map_err(|error| format!("Cannot read the canvas. {error}"))?;
@@ -106,7 +100,6 @@ fn retarget(text: &str, from: &str, to: &str, id: Uuid) -> Result<Option<String>
         if !serde_json::from_str::<String>(raw).is_ok_and(|path| path == from) {
             continue;
         }
-        // RawValue borrows its entire token directly from text, quotes included.
         let start = raw.as_ptr() as usize - text.as_ptr() as usize;
         out.push_str(&text[copied..start]);
         out.push_str(&serde_json::to_string(to).map_err(|error| error.to_string())?);

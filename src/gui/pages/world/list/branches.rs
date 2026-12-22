@@ -1,12 +1,9 @@
 //! The Places tree stays in preorder. A fold changes visibility over one contiguous
-//! interval, without copying the rows or moving the ID of a note below that interval.
 use super::{Flat, kit};
 use crate::world::page::WorldPage;
 use gpui::ListState;
 use std::ops::Range;
 
-/// How many rows are visible in this interval through its children, and how many
-/// folded ancestors hide the entire interval. An inner fold survives an outer one.
 #[derive(Clone, Copy, Default)]
 struct Count {
     visible: usize,
@@ -25,7 +22,6 @@ struct Branch {
     closed: bool,
 }
 
-/// Cached translations for quiet frames. One fold invalidates them all in one step.
 #[derive(Clone, Copy, Default)]
 struct Translation {
     revision: usize,
@@ -34,11 +30,8 @@ struct Translation {
 
 #[derive(Clone)]
 pub(super) struct Branches {
-    /// The first row after each branch, in the unfolded list.
     branches: Vec<Branch>,
-    /// Places and No place, when there are headings.
     headings: Vec<usize>,
-    /// Segment tree. Root at 1, children at 2i and 2i + 1, leaves at base + row.
     counts: Vec<Count>,
     base: usize,
     revision: usize,
@@ -107,7 +100,6 @@ impl Branches {
         self.counts[1].shown()
     }
 
-    /// Translate a visible row to the row of its data and ID.
     pub(super) fn source(&mut self, row: usize) -> Option<usize> {
         if row >= self.len() {
             return None;
@@ -133,7 +125,6 @@ impl Branches {
         Some(at)
     }
 
-    /// Translate a data row to its visible row, or None under any closed ancestor.
     pub(super) fn visible(&mut self, at: usize) -> Option<usize> {
         if self.len() == self.branches.len() {
             return Some(at);
@@ -195,7 +186,6 @@ impl Branches {
             self.counts[2 * node].shown() + self.counts[2 * node + 1].shown();
     }
 
-    /// Only the affected descendants enter or leave GPUI's measured list.
     fn set_open(&mut self, at: usize, open: bool) -> Option<(Range<usize>, usize)> {
         let branch = &mut self.branches[at];
         if branch.closed != open || branch.end <= at + 1 {
@@ -268,7 +258,6 @@ mod tests {
                 &Rc::default(),
             )))
         };
-        // Two children of the same town. The first has many descendants.
         let mut rows = vec![note(0), note(1)];
         rows.resize(19_998, note(2));
         rows.extend([note(1), note(0)]);
@@ -288,7 +277,6 @@ mod tests {
         assert_eq!(tree.set_open(0, true), Some((1..1, 2)));
         assert_eq!(tree.visible(14_000), None);
         assert_eq!(tree.source(2), Some(19_998));
-        // A reveal can open the inner branch while its parent is still folded.
         assert_eq!(tree.set_open(0, false), Some((1..3, 0)));
         assert_eq!(tree.set_open(1, true), None);
         assert_eq!(tree.len(), 2);

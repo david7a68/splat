@@ -781,22 +781,6 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
     root.pages.screen.embedded.extend(results);
 }
 
-pub(crate) fn embedded_results<A: Clone + 'static>(
-    root: &mut SplatRoot,
-    _: &Window,
-    _: &gpui::App,
-    id: impl Into<kit::messages::Footer>,
-    lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
-    press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
-) -> Vec<AnyElement> {
-    let lines = kit::messages::lines(id, &root.pages.lookup.undo_scope(), lines, press);
-    if root.app.page == crate::Page::Screen {
-        embed(root, lines);
-        return Vec::new();
-    }
-    lines
-}
-
 fn encounter_result(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();

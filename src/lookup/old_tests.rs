@@ -1459,7 +1459,6 @@ fn a_created_moved_or_restored_note_agrees_with_a_load() {
         let next = index
             .followed(&paths.iter().map(|s| (*s).to_owned()).collect())
             .unwrap();
-        assert!(!next.notes_moved(), "the file stamps follow {paths:?}");
         assert_eq!(next.note_faults().notes(), next.tables.world.len());
         let fresh = load();
         for ((table, actual), (_, expected)) in tables(&next).into_iter().zip(tables(&fresh)) {

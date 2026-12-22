@@ -1,5 +1,4 @@
 //! Storylines are World entries. Only an explicit reminder calls for attention in a scene.
-//! Ordinary links, including old Log lines, remain ordinary connections.
 use super::{ContentIndex, Go, Item, WorldType, each_link, lines, sessions, world_type};
 use crate::note_draft::headings::{block_id_start, headings};
 use crate::note_editor::comments::Commented;
@@ -12,7 +11,6 @@ pub use super::sections::STORYLINE as TEMPLATE;
 
 pub const SECTION_HELP: &str = "Write the party’s next step under Party plan and any delays under Waiting for. Under Reminders, add a line like “- [[Court]]: Ask about the seal.” Add to Log records what happened.";
 
-/// The prompt is part of the reader, never part of a saved note or a link target.
 pub fn empty_sections(item: &Item) -> bool {
     is_story(item)
         && item
@@ -29,7 +27,6 @@ pub fn is_story(item: &Item) -> bool {
         && world_type(&item.entry) == WorldType::STORYLINE
 }
 
-/// Keep an unfamiliar hand-written status exactly as it is.
 pub fn group(item: &Item) -> (u8, String) {
     let status = super::status(&item.entry).trim();
     let stage = if status.is_empty() { "Lead" } else { status };
@@ -53,7 +50,6 @@ pub struct Reminder {
 }
 
 impl Reminder {
-    /// A move in the source preserves the selection. A write still checks its range.
     pub fn same_prompt(&self, other: &Self) -> bool {
         self.original == other.original
     }
@@ -72,7 +68,6 @@ impl Reminder {
         same.next().is_none().then_some(cue)
     }
 
-    /// Remove just the prompted bullet. A stale form never clears a different reminder.
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
         if self.unique(before).as_ref() != Some(self) {
             return Err(
@@ -84,7 +79,6 @@ impl Reminder {
         lines::add_log(&after, &self.entry(outcome))
     }
 
-    /// Recovery checks for the exact line the Log will contain after a save.
     pub(super) fn entry(&self, outcome: &str) -> String {
         let mut entry = format!("{outcome} · {}", self.link);
         if let Some(at) = block_id_start(&self.original) {
@@ -95,8 +89,6 @@ impl Reminder {
     }
 }
 
-/// A reminder is one plain list line directly under Reminders. Its first link names
-/// the trigger. Do not mistake links in examples, comments or ordinary prose for triggers.
 pub(crate) fn read(file: &str) -> Vec<Reminder> {
     let body = sessions::split_note(file).map_or(file, |(_, body)| body);
     let offset = file.len() - body.len();
@@ -112,13 +104,9 @@ pub(crate) fn read(file: &str) -> Vec<Reminder> {
                     .is_some_and(|i| found.as_slice()[i].words.eq_ignore_ascii_case("Reminders"));
             }
             Event::Start(Tag::Item) if inside && !comments.holds(range.start) => {
-                // The parser starts even a quoted or nested item at its marker.
-                // Clearing it would leave its prefix attached to the next line.
                 if range.start != 0 && !body[..range.start].ends_with('\n') {
                     continue;
                 }
-                // The parser includes nested items and continuation paragraphs in
-                // this span. Leave those to the editor. Keep any blank lines after it.
                 let item = &body[range.clone()];
                 let line = item.trim_end_matches(['\r', '\n']);
                 let Some(text) = line.strip_prefix("- ") else {
@@ -156,10 +144,8 @@ pub(crate) fn read(file: &str) -> Vec<Reminder> {
     reminders
 }
 
-/// A source and the reminder's position on it, both in this index generation.
 pub type Cue = (usize, usize);
 
-/// The first reminders in reader order appear above the note. The rest are in a menu.
 pub const INLINE: usize = 3;
 
 pub fn cues(index: &ContentIndex, at: usize) -> impl Iterator<Item = Cue> + '_ {
@@ -173,7 +159,6 @@ pub fn cues(index: &ContentIndex, at: usize) -> impl Iterator<Item = Cue> + '_ {
         )
 }
 
-/// One decision per reminder, shared by the journal, Reminders and live scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Destination {
     Note(usize),

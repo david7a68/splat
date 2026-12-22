@@ -3,7 +3,7 @@ use super::search::{Hit, Matches, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
-use crate::world::{Nav, Passage, Reader, WorldType, creation};
+use crate::world::{Nav, Passage, Reader, WorldType};
 use splat_content::recovery::Kind;
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -14,7 +14,7 @@ pub const RESULTS_LISTED: usize = 8;
 pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
-pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
+pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
 pub const BUILT_IN_NAMES: &str = "Built-in names.";
 pub const USE_OWN_NAMES: &str = "Use your own names";
@@ -401,7 +401,7 @@ impl Lookup {
             self.error = None;
             self.here = Here::default();
         }
-        self.reader.keep_log_lines();
+        self.reader.clear();
     }
 
     pub fn set_written(&mut self, written: Vec<Written>) {
@@ -456,9 +456,8 @@ impl Lookup {
         if drafts.campaign() != Some(campaign.id) {
             return;
         }
-        let index = self.index.as_deref();
         self.reader
-            .recover(drafts, Kind::LOOKUP_READER, campaign, index);
+            .recover(drafts, Kind::LOOKUP_READER, campaign.id);
         let id = campaign.id;
         let (draft, work) = drafts.claim::<GeneratedCard>(&self.draft_editor, Kind::LOOKUP_NPC);
         if let Some(card) = work.filter(|card| card.campaign == id && self.npc.is_none()) {
@@ -960,23 +959,11 @@ impl Lookup {
     }
 
     pub fn follow_nav(&mut self, nav: Nav) {
-        let index = self.index.clone();
-        let changed = |id: Uuid| {
-            let index = index.as_ref();
-            index.map_or(Changed::Everything, |index| index.changed_note(id))
-        };
-        let (change, id) = match nav {
+        let id = match nav {
             Nav::Item(position) => return self.navigate(position),
             Nav::Missing(words) => return self.search_for(&words),
-            Nav::Return { changed: id, show } => {
-                let index = index.as_ref();
-                let there = index.is_some_and(|index| index.position(show).is_some());
-                (changed(id), if there { show } else { id })
-            }
-            Nav::Renamed(id) => (self.reader.take_written_files(), id),
-            Nav::Reload(id) => (changed(id), id),
+            Nav::Show(id) => id,
         };
-        self.files_written(change);
         self.here.waiting_for = Some(WaitingFor::Id(id));
     }
 
@@ -1369,18 +1356,18 @@ impl Lookup {
         (found.query == query.trim().to_lowercase()).then(|| typed_name(query))
     }
 
-    pub fn create_named(&mut self, kind: &WorldType, creations: &mut creation::Creations) {
+    pub fn create_named(&mut self, kind: &WorldType, files: &mut world::files::Files) {
         if let Some(name) = self.new_name() {
             let place = self.here.place.clone();
-            self.create((&name, kind, ""), place.as_ref(), false, creations);
+            self.create((&name, kind, ""), place.as_ref(), false, files);
         }
     }
 
-    pub fn save_generated(&mut self, creations: &mut creation::Creations) {
+    pub fn save_generated(&mut self, files: &mut world::files::Files) {
         if let Some(card) = self.generated_card().cloned() {
             let (npc, place) = (card.npc, card.place.as_deref());
             let words = (npc.name.as_str(), &WorldType::NPC, npc.details());
-            self.create((words.0, words.1, &words.2), place, true, creations);
+            self.create((words.0, words.1, &words.2), place, true, files);
         }
     }
 
@@ -1389,7 +1376,7 @@ impl Lookup {
         (name, kind, details): (&str, &WorldType, &str),
         place: Option<&world::SuggestedPlace>,
         npc: bool,
-        creations: &mut creation::Creations,
+        files: &mut world::files::Files,
     ) {
         let Some(campaign) = &self.campaign else {
             return;
@@ -1399,8 +1386,8 @@ impl Lookup {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
                 let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
-                let card = card.map(creation::SavedCard::Lookup);
-                let id = creations.record(campaign, made, card);
+                let card = card.map(world::files::SavedCard::Lookup);
+                let id = files.record(campaign, made, card);
                 self.replace_query("");
                 self.here.results_open = false;
                 self.files_written(change);

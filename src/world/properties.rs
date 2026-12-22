@@ -1,15 +1,8 @@
 //! A plain note's properties stay outside the text editor. Splat reads them
-//! once, when the index reads the note. Rename can add the old name on request.
-//! Its `aliases` (or `alias`)
-//! resolve links and feed the search; its `tags` (or `tag`) feed the search; Read shows them all
-//! in a closed `Properties` section. Front matter that does not parse is an ordinary state: the
-//! note opens, and the reader names the fault (`Properties::Unread`).
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::Fields;
 use std::sync::{Arc, OnceLock};
 
-/// One plain note's front matter, shared with the next reading only when
-/// its words match. A failed parse belongs to the same revision.
 #[derive(Debug)]
 pub struct Cached {
     front: Box<str>,
@@ -37,37 +30,21 @@ impl Cached {
         })
     }
 
-    /// Only the open section needs the formatted values.
     pub fn rows(&self) -> &[(String, Vec<String>)] {
         self.rows.get_or_init(|| shown(&self.fields))
     }
 }
 
-/// What a plain note's front matter holds, as the index read it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Properties {
-    /// The note has no front matter, or an empty one.
     #[default]
     None,
-    /// The names and values, in the file's order.
     Read(Mapping),
-    /// The front matter does not parse. `line` is the bad line, counted from the file's top, when
-    /// the parser names one. The DM's words come from [`Properties::unread_words`], so no other
-    /// text (the parser's own message) can stand in for them:
-    ///
-    /// ```compile_fail
-    /// splat_content_ui::world::properties::Properties::Unread("did not find".into());
-    /// ```
-    ///
-    /// Its twin, the line alone, compiles:
-    ///
-    /// ```
-    /// splat_content_ui::world::properties::Properties::Unread { line: Some(2) };
-    /// ```
-    Unread { line: Option<usize> },
+    Unread {
+        line: Option<usize>,
+    },
 }
 
-/// The words Read gives a front matter that does not parse. `line` counts from the file's top.
 fn unread_words(line: Option<usize>) -> String {
     let place = line.map_or_else(String::new, |line| format!(" (line {line})"));
     format!(
@@ -81,13 +58,10 @@ thread_local! {
 }
 
 impl Properties {
-    /// The properties of a note whose front matter (its fences included, as `split_note`
-    /// gives it) is `front`.
     pub fn read(front: Option<&str>) -> Self {
         let Some(front) = front else {
             return Self::None;
         };
-        // Between the fences: the opening fence's line, and the closing fence's line.
         let inner = front
             .split_once('\n')
             .map_or("", |(_, rest)| rest)
@@ -100,14 +74,12 @@ impl Properties {
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,
             Ok(Value::Mapping(map)) => Self::Read(map),
             Ok(_) => Self::Unread { line: None },
-            // The YAML's line, after the opening fence's.
             Err(error) => Self::Unread {
                 line: error.location().map(|place| place.line() + 1),
             },
         }
     }
 
-    /// Why the properties cannot be read, in the DM's words; `None` when they can.
     pub fn unread_words(&self) -> Option<String> {
         match self {
             Self::Unread { line } => Some(unread_words(*line)),
@@ -115,7 +87,6 @@ impl Properties {
         }
     }
 
-    /// The names and values, when they were read.
     pub fn fields(&self) -> Option<&Mapping> {
         match self {
             Self::Read(map) => Some(map),
@@ -124,8 +95,6 @@ impl Properties {
     }
 }
 
-/// A note's tags, as its `tags` (or Obsidian's older `tag`) gives them: one value or a list, a
-/// value of several tags split at commas and spaces, each without its `#`.
 pub fn tags(fields: &Mapping) -> Vec<&str> {
     fields
         .get("tags")
@@ -139,8 +108,6 @@ pub fn tags(fields: &Mapping) -> Vec<&str> {
         .collect()
 }
 
-/// Each property as Read shows it: its name, and its values as words. A list gives each item; a
-/// nested value gives its YAML on one line. An empty value gives none.
 pub fn shown(fields: &Mapping) -> Vec<(String, Vec<String>)> {
     fn words(value: &Value) -> Option<String> {
         match value {
@@ -199,14 +166,12 @@ mod tests {
         );
         let one = Properties::read(Some(&front("tag: '#villain #harbor'")));
         assert_eq!(tags(one.fields().unwrap()), ["villain", "harbor"]);
-        // An empty front matter, and none, are no properties.
         assert_eq!(Properties::read(Some("---\n\n---\n")), Properties::None);
         assert_eq!(Properties::read(None), Properties::None);
     }
 
     #[test]
     fn a_front_matter_that_does_not_parse_names_its_line() {
-        // The line in the file: the fence is line 1, so the bad line here is line 3.
         let read = Properties::read(Some(&front("aliases: [Old Rook\ntags: x")));
         assert_eq!(read, Properties::Unread { line: Some(3) });
         let words = read.unread_words().unwrap_or_default();

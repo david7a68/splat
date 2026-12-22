@@ -1,10 +1,8 @@
 //! Small, lossless edits to one key in `splat_world`. Unsupported YAML stays untouched.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
-/// Rename can add an Obsidian alias to either a plain note or a typed note.
-/// Preserve the property's spelling and every other property as written.
 pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     use super::properties::Properties;
     const UNSAFE: &str = "Check the aliases in Obsidian before keeping the old name.";
@@ -41,8 +39,6 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
         {
             patch_list(text, key, previous, &names)?.ok_or(UNSAFE)?
         } else if let Some(current) = fields.get(key) {
-            // Keep the original scalar, including its quoting and comment.
-            // A later parse checks the complete mapping before we accept it.
             let raw = front
                 .split_inclusive('\n')
                 .find_map(|line| {
@@ -76,7 +72,6 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     Ok(next)
 }
 
-/// Obsidian also reads `tag` and `alias`. Keep the spelling a hand-written note uses.
 fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
     let world = entry
         .fields
@@ -100,11 +95,10 @@ fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
 }
 
 fn refused(entry: &Entry, key: &str) -> Option<String> {
-    // The status editor also repairs an unread status.
     if key == "status" {
         return None;
     }
-    formats::unread_world(entry, key).map(|flag| super::copy_words(flag.short_message()))
+    formats::unread_world(entry, key).map(|flag| flag.short_message().to_owned())
 }
 
 pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
@@ -114,7 +108,6 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
         return Err(reason);
     }
     let (flat, top) = property(&entry, key)?;
-    // An empty list removes its property, unless that would reveal an older spelling.
     let shadows = match flat {
         "tags" => entry.fields.contains_key("tag"),
         "aliases" => entry.fields.contains_key("alias"),
@@ -161,27 +154,21 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
     Ok(output)
 }
 
-/// A Part of list the note reader could not read: the line of the value it names, and the
-/// reader's own message, which quotes that value and says how to write it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Unread {
     pub line: usize,
-    /// The reader's sentence, with a long value cut around `…` (round 25 FD4).
     pub reason: String,
-    /// The same sentence with the value whole, for the warning's hover and accessible name.
     pub whole: String,
 }
 
-/// Identify the list by its parser flag, even when the bad value is on a later line.
 pub fn unread_groups(entry: &Entry) -> Option<Unread> {
     formats::unread_world(entry, "part_of").map(|flag| Unread {
         line: flag.line,
-        reason: super::copy_words(flag.short_message()),
-        whole: super::copy_words(&flag.message),
+        reason: flag.short_message().to_owned(),
+        whole: flag.message.clone(),
     })
 }
 
-/// Retain the source spelling of each kept value, including aliases, quotes and comments.
 fn patch_list(
     text: &str,
     flat: &str,
@@ -217,7 +204,6 @@ fn patch_list(
     let Some(raw_previous) = map.get(flat).and_then(Value::as_sequence) else {
         return Ok(None);
     };
-    // A single, unquoted [[Name]] is one scalar written using YAML list syntax.
     if matches!(raw_previous.as_slice(), [Value::Sequence(inner)] if matches!(inner.as_slice(), [Value::String(_)]))
     {
         return Ok(None);
@@ -242,7 +228,6 @@ fn patch_list(
             .push(at);
     }
     let (prefix, originals, suffix, flow) = if raw[value_start..].starts_with('[') {
-        // List values are strings. Commas and ] inside quotes are part of the string.
         let mut quote = None;
         let mut escaped = false;
         let mut comment = false;
@@ -295,8 +280,6 @@ fn patch_list(
         let Some(first) = starts.first().copied() else {
             return Err(UNSAFE.into());
         };
-        // A standalone comment after the list can describe the next property.
-        // Keep it outside the last item's span, including when that item is removed.
         let mut data_end = raw.len();
         for line in raw.split_inclusive('\n').rev() {
             if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
@@ -322,7 +305,6 @@ fn patch_list(
         } else {
             expected_items.push(item.clone());
             encoded.push(if flow {
-                // A comma or closing bracket in a name must stay inside the scalar.
                 format!(
                     " {}",
                     serde_json::to_string(words).map_err(|e| e.to_string())?
@@ -341,7 +323,6 @@ fn patch_list(
         "{prefix}{}{suffix}",
         encoded.join(if flow { "," } else { "" })
     );
-    // A comment between items cannot safely be assigned to either one.
     let comment = |line: &&str| line.trim_start().starts_with('#');
     if !raw
         .lines()

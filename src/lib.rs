@@ -634,22 +634,20 @@ impl Splat {
         if let Some(path) = self.lookup.open_world_repair.take()
             && let Some(campaign) = self.campaigns.active_campaign()
         {
-            self.world_page.open_repair(&campaign, &path);
+            self.world_page.press_repair(&campaign, &path);
             self.lookup.close();
             self.page = Page::World;
         }
         if std::mem::take(&mut self.lookup.open_world_names) {
             if self.world_page.has_generated() {
-                self.world_page.lookup_kept();
+                if let Some(name) = self.lookup.generated_name() {
+                    self.world_page.refuse_lookup_npc(name);
+                }
             } else if let Some(card) = self.lookup.take_generated() {
                 self.world_page.show_generated(card);
             }
             self.lookup.close();
             self.page = Page::World;
-        }
-        if self.world_page.wants_lookup_npc() {
-            self.world_page
-                .set_lookup_npc(self.lookup.generated_name().map(str::to_owned));
         }
         if let Some(id) = ctx.take(requests::REVEAL_ENCOUNTER_NPC)
             && let Some(campaign) = self.campaigns.active_campaign()
@@ -658,7 +656,7 @@ impl Splat {
             self.page = Page::World;
         }
         if let Some((campaign, made)) = self.library.open_world_npc.take() {
-            let id = self.world_page.creations.record(&campaign, made, None);
+            let id = self.world_page.files.record(&campaign, made, None);
             if self.campaigns.active_id() == Some(campaign.id) {
                 self.world_page.reveal(campaign.id, id);
                 self.lookup.refresh();
@@ -681,7 +679,15 @@ impl Splat {
                 }
             }
         }
+        self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
+        for changed in [
+            &mut self.world_page.files.reload,
+            &mut self.world_page.reader.reload,
+            &mut self.lookup.reader.reload,
+        ] {
+            refresh.add(std::mem::take(changed));
+        }
         let texts = self.world_notes.texts();
         refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
@@ -694,31 +700,19 @@ impl Splat {
             reader.played_id = played_id;
         }
         #[cfg(not(test))]
-        if let Some(index) = self.lookup.index()
-            && let Some(campaign) = index.campaign.as_ref()
-            && self.campaigns.active_id() == Some(campaign.id)
-        {
+        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
             let now = std::time::Instant::now();
-            for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
-                if reader.next_field_save().is_some_and(|due| now >= due) {
-                    refresh.add(reader.save_fields_due(now, &index, campaign));
-                }
-                if let Some(due) = reader.next_field_save() {
-                    ctx.request_repaint_after(due.saturating_duration_since(now));
-                }
+            reader.save_fields_due(now);
+            if let Some(due) = reader.next_field_save() {
+                ctx.request_repaint_after(due.saturating_duration_since(now));
             }
         }
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = self.timeline.shape().day_now();
         let start_blocked = self.encounters.plan_blocked();
-        if let Some(index) = self.lookup.index() {
-            self.world_page.reader.forget_gone_log_lines(&index);
-            self.lookup.reader.forget_gone_log_lines(&index);
-        }
         let mut start_fight = None;
         let mut add_to_fight = None;
-        let mut joined = None;
         let run_owner = self
             .encounters
             .run()
@@ -751,26 +745,18 @@ impl Splat {
                 self.timeline_page.reveal(&id, &self.timeline);
                 self.page = Page::Timeline;
             }
-            if let Some(join) = reader.join.take() {
-                if join.saved {
-                    refresh.add(lookup::Changed::Everything);
-                }
-                if join.owner.0 == run_owner
-                    && let Some(run) = self.encounters.run_mut()
-                {
-                    match run.add_group(join.group, join.total) {
-                        Ok(()) => {
-                            reader.joined(join.owner);
-                            joined = Some(join.owner.1);
-                            self.page = Page::Run;
-                        }
-                        Err(reason) => reader.refuse(join.owner.1, reason, run.save_problem()),
+            if let Some(join) = reader.join.take()
+                && join.run == run_owner
+                && let Some(run) = self.encounters.run_mut()
+            {
+                match run.add_group(join.group, join.total) {
+                    Ok(()) => {
+                        reader.adding = None;
+                        self.page = Page::Run;
                     }
+                    Err(reason) => reader.acts.refuse(refused_join(run, reason)),
                 }
             }
-        }
-        if let Some(entry) = joined {
-            self.added_to_fight(entry);
         }
         self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
@@ -785,11 +771,10 @@ impl Splat {
             } else {
                 &mut self.lookup.reader
             };
-            reader.refuse(
-                add.entry,
-                reason,
-                self.encounters.run().and_then(|run| run.save_problem()),
-            );
+            reader.acts.refuse(match self.encounters.run() {
+                Some(run) => refused_join(run, reason),
+                None => reason,
+            });
         }
         if let Some(request) = roll_table::take_roll(ctx) {
             request.settle(ctx, |roll| match self.encounters.run_mut() {
@@ -840,16 +825,8 @@ impl Splat {
             .flatten()
             .map(|position| &index.items[position].entry);
         let run = self.encounters.run_mut()?;
-        if let Err(reason) = run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc) {
-            return Some(reason);
-        }
-        self.added_to_fight(add.entry);
-        None
-    }
-
-    fn added_to_fight(&mut self, entry: uuid::Uuid) {
-        self.world_page.reader.added_to_fight(entry);
-        self.lookup.reader.added_to_fight(entry);
+        run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc)
+            .err()
     }
 
     fn make_house_rule_note(&mut self) {
@@ -1093,16 +1070,19 @@ impl Splat {
 
     pub fn begin_draw(&mut self) {
         // A write from another page or a worker ends an Undo before it shows.
-        if self.file_writes.changed() {
+        let written = self.file_writes.changed();
+        if written {
             self.campaigns.end_superseded();
             self.sessions.end_superseded();
-            self.world_page.reader.end_superseded();
-            self.lookup.reader.end_superseded();
-            self.world_page.creations.end_superseded();
-            self.world_page.files.end_superseded();
         }
-        self.world_page.reader.begin_draw();
-        self.lookup.reader.begin_draw();
+        let campaign = self.campaigns.active_campaign();
+        let (campaign, index) = (campaign.as_ref(), self.lookup.index());
+        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+            reader.follow_index(campaign, index.as_ref(), written);
+        }
+        self.world_page
+            .files
+            .follow(campaign, index.as_ref(), written);
         self.world_notes.texts().begin_draw();
     }
 
@@ -1536,22 +1516,6 @@ impl Splat {
         let root = open.as_ref().map(|campaign| &*campaign.path);
         self.screen
             .follow(root, self.page == Page::Screen, activated, ctx);
-        let open = self.campaigns.active_campaign();
-        let others_unsaved = self.sessions.has_unsaved_words();
-        let mut written = lookup::Changed::Nothing;
-        let mut refused = false;
-        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
-            if reader.follow_rename(open.as_ref(), others_unsaved)
-                == Some(world::model::RenameEnd::Refused)
-            {
-                refused = true;
-            }
-            written.add(reader.take_written_files());
-        }
-        self.lookup.files_written(written);
-        if refused {
-            self.lookup.check_files();
-        }
         self.lookup.poll(ctx, &self.campaigns);
         let index = self.lookup.index();
         let generation = index.as_ref().map(|index| index.generation());
@@ -1661,7 +1625,6 @@ impl Splat {
         let left = std::mem::replace(&mut self.shown_page, self.page);
         self.rail_preview = None;
         self.sessions.clear_notice();
-        self.world_page.reader.clear_notice();
         match left {
             // Sync never stays paused behind a question that no page shows.
             Page::Party => self.party.answer_stop(false),
@@ -1680,5 +1643,12 @@ impl Splat {
             self.sessions.return_focus_to_note();
         }
         Some(left)
+    }
+}
+
+fn refused_join(run: &encounter_run::Run, reason: String) -> String {
+    match run.save_problem() {
+        Some(problem) => format!("{reason} The fight is not saved. {problem}"),
+        None => reason,
     }
 }

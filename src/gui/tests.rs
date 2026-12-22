@@ -1078,10 +1078,10 @@ fn the_global_keys_open_and_close_panels() {
     shell.expect_index();
     shell.press("f1 ctrl-n");
     assert!(keys_open(&mut shell));
-    assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
+    assert!(shell.read_app(|app| app.world_page.new_form().map(|form| form.kind).is_none()));
     shell.press("escape ctrl-n");
     assert_eq!(
-        shell.read_app(|app| app.world_page.new_kind()),
+        shell.read_app(|app| app.world_page.new_form().map(|form| form.kind)),
         Some("note")
     );
     shell.click("Library");
@@ -4066,11 +4066,9 @@ fn a_list_keeps_its_place_after_a_visit() {
             }
             Page::World => {
                 let index = root.app.lookup.index().expect("the index").clone();
-                let groups = root.app.world_page.list_groups(&index);
-                let row = groups
-                    .first()
-                    .and_then(|group| group.rows.first())
-                    .expect("a note");
+                let groups = root.app.world_page.groups(&index);
+                let rows = groups.values().next().expect("a note");
+                let row = root.app.world_page.list_row(&index, rows[0].0);
                 format!("{} · {}", row.name, row.detail)
             }
             Page::Library => {

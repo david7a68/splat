@@ -352,31 +352,9 @@ fn create(
             None
         }
     };
-    let card = card.map(world::creation::SavedCard::Canvas);
-    root.app.world_page.creations.record(&campaign, made, card);
+    let card = card.map(world::files::SavedCard::Canvas);
+    root.app.world_page.files.record(&campaign, made, card);
     Ok(())
-}
-
-pub(super) fn creation(
-    root: &mut SplatRoot,
-    id: &str,
-    scope: &kit::UndoScope,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
-    use crate::design::outcome::{Messages, PaneFrame};
-    let (Some(index), Some(at)) = (root.app.lookup.index(), super::resolved(root, id)) else {
-        return Vec::new();
-    };
-    let (frame, mut messages) = (PaneFrame::new(), Messages::new());
-    let reader = &root.app.lookup.reader;
-    let creations = &mut root.app.world_page.creations;
-    creations.messages(&frame, &mut messages, &index.items[at], &index, reader);
-    let press = kit::messages::handler(cx, |root, press, _, cx| {
-        if let world::FooterAct::UndoCreation(id) = press.id {
-            root.undo_creation(id, press.ticket, cx);
-        }
-    });
-    kit::messages::lines("canvas-creation", scope, messages.into_plain(), press)
 }
 
 /// Put a link to the note in the session draft, if both still are what the DM saw.
