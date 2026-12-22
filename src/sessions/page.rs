@@ -7666,7 +7666,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "New outside edit");
         assert_eq!(
             sessions.template_error.as_deref(),
-            Some(crate::library::NOTE_CHANGED.as_str())
+            Some("A.md changed on disk. No outside edit was replaced.")
         );
         assert!(sessions.overwrites.is_empty());
 
@@ -7704,7 +7704,7 @@ mod tests {
             sessions
                 .template_error
                 .as_deref()
-                .is_some_and(|error| error == super::super::NOTE_CHANGED),
+                .is_some_and(|error| error.contains("A.md")),
             "Undo overwrite refuses a missing file"
         );
         assert!(!a.exists(), "Undo overwrite leaves the missing file absent");
