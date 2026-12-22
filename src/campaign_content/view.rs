@@ -216,6 +216,7 @@ impl CampaignContent {
     }
 
     pub fn discard_choices(&mut self) {
+        self.answer = None;
         self.clear_choices();
         let Some(s) = &mut self.snapshot else {
             return;
@@ -717,7 +718,8 @@ impl CampaignContent {
             return Some(Review::Applying);
         }
         let rows = self.reconcile.review.clone()?;
-        let count = rows.available.saturating_sub(self.reconcile.declined.len());
+        let count =
+            rows.available + self.reconcile.declined_on_hold - self.reconcile.declined.len();
         let refusal = if self.reconcile.pending.is_some() {
             Some("Checking the campaign package…")
         } else if rows.available == 0 {

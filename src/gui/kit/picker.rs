@@ -793,6 +793,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
         let press = self.clone();
         let item = Row::new(child(&self.id, &id), name.clone())
+            .raised()
             .listed(super::list::Listed::made())
             .height(self.row_height)
             .selected(active)

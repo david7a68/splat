@@ -364,6 +364,23 @@ struct Reconcile {
     review: Option<Arc<view::ReviewRows>>,
     failure: Option<String>,
     declined: BTreeSet<String>,
+    declined_on_hold: usize,
+}
+
+impl Reconcile {
+    fn match_choices(&mut self) {
+        let Some(review) = &self.review else { return };
+        self.declined = review
+            .rows
+            .iter()
+            .filter(|p| self.declined.contains(&p.key))
+            .map(|p| p.key.clone())
+            .collect();
+        self.declined_on_hold = review.rows[review.available..]
+            .iter()
+            .filter(|p| self.declined.contains(&p.key))
+            .count();
+    }
 }
 struct PendingCheck {
     receiver: mpsc::Receiver<Checked>,
@@ -679,14 +696,11 @@ impl CampaignContent {
         r.review = None;
         r.failure = proposals
             .map(|rows| {
-                let keys: BTreeSet<_> = rows
-                    .iter()
-                    .filter(|p| p.blocked.is_none())
-                    .map(|p| &p.key)
-                    .collect();
-                r.declined.retain(|key| keys.contains(key));
-                if !rows.is_empty() {
+                if rows.is_empty() {
+                    r.declined.clear();
+                } else {
                     r.review = Some(Arc::new(view::ReviewRows::new(rows)));
+                    r.match_choices();
                 }
             })
             .err();
