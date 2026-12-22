@@ -1,8 +1,7 @@
 //! The open entry: its draft, its file on disk, and the acts on it.
 use super::*;
 use crate::content_workspace::{
-    Catalogue, ContentEdits, CopyPlan, CopySource, DuplicateCopy, ManifestWrite, note_id,
-    repair_problem,
+    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, note_id, repair_problem,
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{FileAct, Print};
@@ -17,6 +16,10 @@ const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in
 /// What happened to the file under the draft.
 #[derive(Clone, PartialEq)]
 pub enum DiskChange {
+    /// The next load says where the file is. Then a Save goes on.
+    Looking {
+        save: bool,
+    },
     Missing,
     Unreadable(FileFault),
     Changed(Arc<str>),
@@ -32,9 +35,15 @@ impl DiskChange {
         text.map_or(Self::Missing, |text| Self::Changed(text.into()))
     }
 
+    /// A file that no load lists can be there without an entry in it.
+    pub(super) fn in_place(owner: &Owner, path: &str) -> Self {
+        Self::at_path(owner.root().and_then(|root| read_disk(root, path).ok()?))
+    }
+
     /// The buttons: the one that keeps the draft, and the one that loses it.
-    pub fn choices(&self) -> (String, &'static str) {
+    pub fn choices(&self) -> Option<(String, &'static str)> {
         let keep = match self {
+            Self::Looking { .. } => return None,
             Self::Unreadable(_) => "Try again".to_owned(),
             Self::Moved { path, .. } => format!("Save my draft to {path}"),
             Self::Changed(_) => design::OVERWRITE_DRAFT.to_owned(),
@@ -44,13 +53,13 @@ impl DiskChange {
             Self::Missing => "Close entry and lose draft",
             _ => design::RELOAD_DRAFT,
         };
-        (keep, lose)
+        Some((keep, lose))
     }
 
     pub fn text(&self) -> Option<&Arc<str>> {
         match self {
             Self::Moved { text, .. } | Self::Changed(text) => Some(text),
-            Self::Missing | Self::Unreadable(_) => None,
+            _ => None,
         }
     }
 }
@@ -77,13 +86,6 @@ impl Parsed {
             entry,
         }
     }
-}
-
-/// What a package's manifest needs, when it cannot be read.
-pub struct ManifestRepair {
-    module: Module,
-    pub path: String,
-    pub exists: bool,
 }
 
 /// The first line of a note's words, after its properties and its title.
@@ -131,8 +133,8 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     }
 }
 
-fn deleted_words(name: &str, users: &EntryUsers) -> String {
-    let mut words = format!("Deleted “{name}”.");
+/// What the notes that used a lost entry have now.
+fn left_words(mut words: String, users: &EntryUsers) -> String {
     for (names, before, after) in [
         (&users.requires, "", " now needs a missing entry."),
         (&users.links, "Links to it in ", " now lead nowhere."),
@@ -321,37 +323,44 @@ impl Library {
         self.just_saved = false;
     }
 
-    /// The one other file with the entry's id in these folders.
-    fn moved_file(
-        &self,
-        note: &Note,
-        owners: &[&Owner],
-    ) -> Result<Option<(Owner, String, String)>, String> {
+    /// The new load says where the file of the draft is now.
+    pub(super) fn follow_file(&mut self, new: &Loaded) {
+        let Some(DiskChange::Looking { save }) = self.disk.take() else {
+            return;
+        };
+        self.stale = true;
+        let (Some(at), Some(note)) = (self.open, self.open_note().cloned()) else {
+            return;
+        };
         let id = match &note.owner {
             Owner::Package(module) if note.manifest_gone => Some(module.id),
             _ => note_id(&note.text),
         };
-        let mut found = None;
-        for owner in owners {
-            let (Some(root), Some(id)) = (owner.root(), id) else {
-                continue;
-            };
-            let (entries, errors) = content::read_directory(root)?;
-            let entries = entries.into_iter().map(|entry| entry.path.clone());
-            for path in entries.chain(errors.into_iter().map(|error| error.path)) {
-                if **owner == note.owner && path == note.path {
-                    continue;
+        let here = new.file(note.owner.key(), &note.path);
+        let here = here.filter(|&at| !new.notes[at].manifest_gone);
+        let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
+        let mut files = here.map_or_else(moved, |here| vec![here]);
+        files.retain(|&at| !new.notes[at].manifest_gone);
+        match files[..] {
+            [] if save && note.manifest_gone => self.write(true),
+            [] => self.disk = Some(DiskChange::in_place(&note.owner, &note.path)),
+            [file] => {
+                let Note { owner, path, .. } = new.notes[file].clone();
+                let text = Arc::from(&*new.notes[file].text);
+                if note.manifest_gone || *text != *note.text {
+                    self.disk = Some(match here {
+                        Some(_) => DiskChange::Changed(text),
+                        None => DiskChange::Moved { owner, path, text },
+                    });
+                    return;
                 }
-                let text = read_disk(root, &path).map_err(|fault| fault.message())?;
-                let Some(text) = text.filter(|text| note_id(text) == Some(id)) else {
-                    continue;
-                };
-                if found.replace(((*owner).clone(), path, text)).is_some() {
-                    return Err(SEVERAL_FILES.into());
+                self.rebase(at, note.over(owner, &path, text));
+                if save {
+                    self.save();
                 }
             }
+            _ => self.acts.refuse(SEVERAL_FILES),
         }
-        Ok(found)
     }
 
     /// Files in `root` changed outside: look at the file of the open draft.
@@ -363,6 +372,7 @@ impl Library {
         else {
             return;
         };
+        let save = self.disk == Some(DiskChange::Looking { save: true });
         let baseline = (!note.manifest_gone).then_some(note.text.as_str());
         let single = self
             .open
@@ -371,14 +381,7 @@ impl Library {
         self.disk = match read_disk(root, &note.path) {
             Err(fault) => Some(DiskChange::Unreadable(fault)),
             Ok(text) if text.as_deref() == baseline => None,
-            Ok(None) if single => match self.moved_file(note, &[&note.owner]) {
-                Ok(Some((owner, path, text))) => Some(DiskChange::Moved {
-                    owner,
-                    path,
-                    text: text.into(),
-                }),
-                _ => Some(DiskChange::Missing),
-            },
+            Ok(None) if single => Some(DiskChange::Looking { save }),
             Ok(text) => Some(DiskChange::at_path(text)),
         };
     }
@@ -386,6 +389,9 @@ impl Library {
     pub fn disk_words(&self) -> Option<String> {
         let note = self.open_note()?;
         Some(match self.disk.as_ref()? {
+            DiskChange::Looking { .. } => {
+                "This entry’s file is not in its place. Splat is looking for it.".into()
+            }
             DiskChange::Unreadable(fault) => format!(
                 "{} Your draft is safe here until you choose. {}",
                 fault.headline_naming("this file"),
@@ -394,10 +400,20 @@ impl Library {
             DiskChange::Moved { path, .. } => {
                 format!("This entry moved on disk. Saving your draft replaces the text in {path}.")
             }
-            DiskChange::Changed(_) => {
+            DiskChange::Changed(text) => {
                 let name = note.entry.as_ref().map_or("", |entry| entry.name.trim());
                 let name = if name.is_empty() { "This entry" } else { name };
-                format!("{name} changed on disk. Your draft is safe until you choose.")
+                let other = Entry::parse(&note.path, text).ok();
+                let own = |other: &Entry| note.entry.as_ref().is_none_or(|own| own.id == other.id);
+                match other.filter(|other| !own(other)) {
+                    Some(other) => format!(
+                        "{} now has another entry, “{}”. Saving your draft replaces it.",
+                        note.path, other.name
+                    ),
+                    None => {
+                        format!("{name} changed on disk. Your draft is safe until you choose.")
+                    }
+                }
             }
             DiskChange::Missing => {
                 "This entry’s file was deleted on disk. Your draft is safe until you choose.".into()
@@ -411,20 +427,26 @@ impl Library {
             return;
         };
         let Some(note) = self.note(at) else { return };
-        let (owner, path) = (note.owner.clone(), note.path.clone());
+        let note = note.clone();
         let gone = change == DiskChange::Missing;
         match change {
             DiskChange::Unreadable(_) => {
-                if let Some(root) = owner.root() {
+                if let Some(root) = note.owner.root() {
                     self.refresh_destination(root);
                 }
                 return;
             }
+            DiskChange::Looking { .. } => {
+                self.disk = Some(change);
+                return;
+            }
             DiskChange::Missing => {}
-            DiskChange::Changed(text) => self.rebase(at, Note::read(owner, &path, text)),
+            DiskChange::Changed(text) => {
+                self.rebase(at, note.over(note.owner.clone(), &note.path, text));
+            }
             DiskChange::Moved { owner, path, text } => {
                 self.stale = true;
-                self.rebase(at, Note::read(owner, &path, text));
+                self.rebase(at, note.over(owner, &path, text));
             }
         }
         self.write(gone);
@@ -438,17 +460,14 @@ impl Library {
         let (Some(note), Some(loaded)) = (self.note(at).cloned(), &self.loaded) else {
             return;
         };
+        if change.choices().is_none() {
+            return;
+        }
         let name = note.name().to_owned();
         let (words, label) = match &change {
             DiskChange::Missing => {
-                let mut words = format!("Closed “{name}” and discarded its draft.");
-                let users = loaded.users_of(at).requires;
-                if !users.is_empty() {
-                    words.push_str(&format!(
-                        " {} now needs a missing entry.",
-                        name_list(&users)
-                    ));
-                }
+                let words = format!("Closed “{name}” and discarded its draft.");
+                let words = left_words(words, &loaded.users_of(at));
                 (words, format!("Undo close {name}"))
             }
             _ => (
@@ -460,7 +479,7 @@ impl Library {
         self.disk = None;
         self.stale = true;
         let note = match change {
-            DiskChange::Missing => {
+            DiskChange::Missing | DiskChange::Looking { .. } => {
                 self.open = None;
                 self.source = false;
                 self.draft.clear();
@@ -503,41 +522,20 @@ impl Library {
         let Some(root) = note.owner.root().map(Path::to_owned) else {
             return;
         };
-        let mut gone = gone || note.manifest_gone;
-        let absent = gone || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
-        if absent && loaded.duplicates(at).is_empty() {
-            let mut owners = vec![&note.owner];
-            owners.extend(loaded.owners.iter().filter(|owner| **owner != note.owner));
-            match self.moved_file(note, &owners) {
-                Err(why) => return self.acts.refuse(why),
-                Ok(Some((owner, path, text))) if text == *note.text => {
-                    let moved = Note {
-                        owner,
-                        path,
-                        ..note.clone()
-                    };
-                    self.rebase(at, moved);
-                    self.stale = true;
-                    gone = false;
-                }
-                Ok(Some((owner, path, text))) => {
-                    self.disk = Some(DiskChange::Moved {
-                        owner,
-                        path,
-                        text: text.into(),
-                    });
-                    return self.acts.refuse(NOTE_CHANGED.as_str());
-                }
-                Ok(None) => {}
-            }
+        let absent =
+            note.manifest_gone || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
+        if absent && !gone && loaded.duplicates(at).is_empty() {
+            self.disk = Some(DiskChange::Looking { save: true });
+            self.stale = true;
+            return;
         }
+        let gone = gone || note.manifest_gone;
         if self.refusal().is_some() {
             return;
         }
         let Some(note) = self.note(at).cloned() else {
             return;
         };
-        let root = note.owner.root().map_or(root, Path::to_owned);
         let baseline = (!gone).then_some(note.text.as_str());
         #[allow(clippy::disallowed_methods, reason = "the Library owns this draft")]
         let written =
@@ -598,18 +596,10 @@ impl Library {
         if !loaded.can_rename_links(at, &old, &new) {
             return;
         }
-        let count = {
-            let linking = loaded.linking(&old).into_iter();
-            let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-            let link = &by_name(&old, &new);
-            LinkEdits::count(
-                files,
-                Renames {
-                    link,
-                    markdown: None,
-                },
-            )
-        };
+        let linking = loaded.linking(&old).into_iter();
+        let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
+        let (link, markdown) = (&by_name(&old, &new), None);
+        let count = LinkEdits::count(files, Renames { link, markdown });
         if count == 0 {
             return;
         }
@@ -617,8 +607,8 @@ impl Library {
             path: path.to_owned(),
             file: loaded.notes[at].file(),
             saved: self.draft.as_str().to_owned(),
-            old,
-            new,
+            old: old.clone(),
+            new: new.clone(),
             count,
         });
         self.say_links(renamed);
@@ -670,16 +660,9 @@ impl Library {
         });
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let link = &by_name(old, new);
-        let edits = LinkEdits::plan(
-            files,
-            Vec::new(),
-            Renames {
-                link,
-                markdown: None,
-            },
-        )
-        .write(|| Ok(()))?;
+        let (link, markdown) = (&by_name(old, new), None);
+        let plan = LinkEdits::plan(files, Vec::new(), Renames { link, markdown });
+        let edits = plan.write(|| Ok(()))?;
         let details = edits.report.words();
         if edits.files() == 0 {
             return Err(details);
@@ -710,29 +693,28 @@ impl Library {
         self.editable() && self.disk.is_none() && (self.source || self.dirty())
     }
 
+    /// What the package's manifest needs, when it cannot be read.
     pub fn manifest_repair(&self) -> Option<ManifestRepair> {
         let note = self
             .open_note()
-            .filter(|note| note.is_manifest() && note.error.is_some())?;
-        let Owner::Package(module) = &note.owner else {
+            .filter(|note| note.is_manifest() && note.fault.is_none())?;
+        let (Owner::Package(module), Some(problem)) = (&note.owner, &note.error) else {
             return None;
         };
-        let deleted = note.error.as_deref() == Some(crate::content_workspace::DELETED_MANIFEST);
         Some(ManifestRepair {
             module: module.clone(),
             path: note.path.clone(),
-            exists: !deleted && module.path.join(&note.path).exists(),
+            seen: (!note.manifest_gone).then(|| note.text.to_string()),
+            problem: problem.clone(),
         })
     }
 
     pub fn write_manifest(&mut self) {
-        let Some(repair) = self
-            .manifest_repair()
-            .filter(|_| self.page_locked().is_none())
-        else {
+        let locked = self.page_locked().is_some();
+        let Some(repair) = self.manifest_repair().filter(|_| !locked) else {
             return;
         };
-        match ManifestWrite::write_as(&repair.module, &repair.path, repair.exists) {
+        match repair.write() {
             Err(why) => self.acts.refuse(why),
             Ok(write) => {
                 let root = repair.module.path;
@@ -766,7 +748,10 @@ impl Library {
             let refusal = self.refusal().filter(|_| self.dirty())?;
             return Some(problem.unwrap_or(refusal));
         };
-        if self.manifest_repair().is_some_and(|repair| !repair.exists) {
+        if self
+            .manifest_repair()
+            .is_some_and(|repair| repair.seen.is_none())
+        {
             return Some(error.clone());
         }
         let parses = repair_problem(&note.path, &note.text).0.is_none();
@@ -951,37 +936,45 @@ impl Library {
             .map_or_else(Arc::default, |(.., repairs)| Arc::clone(repairs))
     }
 
-    pub fn separate(&mut self, copy: &(DuplicateCopy, String), campaigns: &Campaigns) {
-        if let Err(why) = self.separate_copy(copy, campaigns) {
+    pub fn separate(&mut self, repair: &Repair, campaigns: &Campaigns) {
+        if let Err(why) = self.separate_copies(repair, campaigns) {
             self.acts.refuse(why);
         }
     }
 
-    fn separate_copy(
-        &mut self,
-        seen: &(DuplicateCopy, String),
-        campaigns: &Campaigns,
-    ) -> Result<(), String> {
+    fn separate_copies(&mut self, repair: &Repair, campaigns: &Campaigns) -> Result<(), String> {
+        let Some((first, _)) = repair.copies.first() else {
+            return Ok(());
+        };
         if let Some(why) = self.page_locked() {
             return Err(why.into());
         }
-        let copy = &seen.0;
-        if !copy.key().current(campaigns) {
-            return Err(copy.changed());
+        if !first.key().current(campaigns) {
+            return Err(first.changed());
         }
-        let edits = ContentEdits::new_identity(copy, &seen.1)?;
-        let key = copy.key().clone();
-        let file = Path::new(copy.path()).file_name().unwrap_or_default();
+        let notes = NewIdentities::separate(&repair.copies)?;
+        let key = first.key().clone();
+        let file = Path::new(first.path()).file_name().unwrap_or_default();
+        let (object, words) = match repair.copies.len() {
+            1 => (
+                key.root.join(first.path()),
+                format!("{} is now a separate entry.", file.to_string_lossy()),
+            ),
+            count => (
+                key.root.clone(),
+                format!("{count} files are now separate entries. The links between them follow."),
+            ),
+        };
         self.wrote(key.root.clone());
         self.did(
-            file_object(&key.root.join(copy.path())),
-            format!("{} is now a separate entry.", file.to_string_lossy()),
+            file_object(&object),
+            words,
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("The folder’s registration changed. Nothing was undone.".into());
                 }
-                edits.undo()?;
+                notes.edits.undo()?;
                 library.wrote(key.root.clone());
                 Ok(())
             },
@@ -1042,21 +1035,25 @@ impl Library {
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
             return;
         };
-        let (chosen, words) = match entry.kind == "package" {
-            true => (
-                None,
-                "Every entry in this package is now chosen for this campaign.".to_owned(),
-            ),
-            false => (
-                Some(entry.id),
-                format!("{} is now chosen for this campaign.", entry.name),
-            ),
-        };
+        let chosen = (entry.kind != "package").then_some(entry.id);
+        let what = chosen.map_or("Every entry in this package", |_| &entry.name);
+        let words = format!("{what} is now chosen for this campaign.");
         match campaigns.choose_in_campaign(campaign.id, package, chosen) {
             Ok(choice) => {
-                self.wrote(campaign.path);
-                let (object, label) = (format!("choice {}", campaign.id), "Undo package choice");
-                self.made(object, Made::choice(choice), words, label.to_owned());
+                let (folder, open) = (campaign.path, campaigns.open_at());
+                self.wrote(folder.clone());
+                self.did(
+                    format!("choice {} {package}", campaign.id),
+                    words,
+                    "Undo package choice".to_owned(),
+                    move |library, campaigns| {
+                        campaigns.still_open(&open)?;
+                        campaigns.check_choice()?;
+                        choice.undo()?;
+                        library.wrote(folder.clone());
+                        Ok(())
+                    },
+                );
             }
             Err(why) => self.acts.refuse(why),
         }
@@ -1110,15 +1107,10 @@ impl Library {
             return Ok(());
         };
         let package = package.clone();
-        let linked = loaded
-            .entries_with_id(id)
-            .first()
-            .map(|&at| &loaded.notes[at]);
-        let linked = linked.ok_or("The linked entry cannot be read.")?;
-        let entry = linked
-            .entry
-            .clone()
-            .ok_or("The linked entry cannot be read.")?;
+        let linked = loaded.entries_with_id(id);
+        let linked = linked.first().map(|&at| &loaded.notes[at]);
+        let linked = linked.and_then(|note| Some((note, note.entry.clone()?)));
+        let (linked, entry) = linked.ok_or("The linked entry cannot be read.")?;
         let source = CopySource {
             entry,
             text: linked.text.to_string(),
@@ -1163,7 +1155,7 @@ impl Library {
             return self.acts.refuse(locked.delete_reason());
         }
         let (name, id) = (note.name().to_owned(), campaign.id);
-        let words = deleted_words(&name, &loaded.users_of(at));
+        let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
         let act = match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
@@ -1175,7 +1167,7 @@ impl Library {
             words,
             label,
             move |library, campaigns| {
-                campaigns.original_campaign(id, &root)?;
+                campaigns.still_open(&Some((id, root.clone())))?;
                 act.undo()?;
                 library.wrote(root.clone());
                 library.read_file(file.clone(), Some(id));

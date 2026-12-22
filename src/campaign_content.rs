@@ -352,17 +352,15 @@ impl Snapshot {
             let words = format!("{path} cannot be read. {why}");
             row(words, false, vec![(label, LibraryRepair::file(file))]);
         }
-        for (id, problem) in &catalogue.manifest_problems {
+        for (id, repair) in &catalogue.manifest_problems {
             let Some(module) = modules.iter().find(|module| module.id == *id) else {
                 continue;
             };
             let label = catalogue.package_label(*id);
-            let file = module.path.join(&catalogue.entries[id].entry.path);
-            let repair = (
-                format!("Open {label} in Library"),
-                LibraryRepair::file(file),
-            );
-            row(format!("{label}: {problem}"), false, vec![repair]);
+            let words = format!("{label}: {}", repair.problem);
+            let file = LibraryRepair::file(module.path.join(&repair.path));
+            let open = (format!("Open {label} in Library"), file);
+            row(words, false, vec![open]);
         }
         let missing = &self.closure.missing_dependencies;
         let missing_words: BTreeSet<_> = missing.iter().map(|issue| &issue.message).collect();
@@ -374,8 +372,9 @@ impl Snapshot {
                     error.contains(words.as_deref().unwrap_or(&flag.message))
                 })
                 || (self.unreadable.iter()).any(|(path, _)| error.starts_with(&format!("{path}: ")))
-                || catalogue.manifest_problems.iter().any(|(id, problem)| {
-                    error.contains(problem) || error.contains(&catalogue.entries[id].entry.path)
+                || catalogue.manifest_problems.iter().any(|(id, repair)| {
+                    error.contains(&repair.problem)
+                        || error.contains(&catalogue.entries[id].entry.path)
                 })
         };
         let errors = catalogue.errors.iter().chain(&self.closure.errors);

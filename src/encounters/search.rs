@@ -1,7 +1,7 @@
 //! What the finder beside the roster offers: creatures, the party and saved groups.
 
 use super::*;
-use crate::content_workspace::{DuplicateCopy, Made};
+use crate::content_workspace::DuplicateCopy;
 use crate::lookup::{ContentIndex, EntryFile, Folder};
 use crate::matching::{self, Rank, Typed};
 use crate::world::IdentityNoun;
@@ -491,12 +491,11 @@ impl Encounters {
         let Some(active) = &self.active else { return };
         match campaigns.choose_in_campaign(active.id, package, Some(entry)) {
             Ok(write) => {
-                let act = Made::choice(write).act().clone();
                 let words = format!("{name} is now chosen for this campaign.");
                 let undo = format!("Undo choose {name}");
                 self.acts
                     .done(format!("choice:{entry}"), words, undo, move |world| {
-                        act.undo()?;
+                        write.undo()?;
                         world.read_after_write();
                         Ok(())
                     });
