@@ -3,7 +3,10 @@ use super::Yaml;
 use super::{InventoryRow, local_key, reference};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 const SOURCE_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
@@ -410,6 +413,73 @@ fn check_fence(raw: &str) -> Result<(), String> {
         return Err("Unclosed marked YAML fence".into());
     }
     Ok(())
+}
+
+/// A marked YAML fence where the parser found it. An edit replaces `lines` and nothing else.
+pub struct DataFence {
+    pub block: Range<usize>,
+    pub lines: Range<usize>,
+    pub code: String,
+    prefix: String,
+}
+
+impl DataFence {
+    /// `None` when the note has no such data. Data that the parser does not see is an error, so
+    /// that no caller writes a second copy.
+    pub fn find(text: &str, path: &str) -> Result<Option<Self>, String> {
+        let mark = format!("<!-- splat:yaml path={path} -->");
+        if !text.contains(&mark) {
+            return Ok(None);
+        }
+        Self::parse(text, &mark).map(Some).ok_or_else(|| {
+            "Splat cannot find its data block. Look for a code block that has no end.".into()
+        })
+    }
+
+    fn parse(text: &str, mark: &str) -> Option<Self> {
+        let front = text.trim_start_matches('\u{feff}').strip_prefix("---\n");
+        let body = front
+            .and_then(|rest| Some(text.len() - rest.len() + rest.find("\n---\n")? + 5))
+            .unwrap_or(0);
+        let mut stream = events(&text[body..], Options::ENABLE_TABLES);
+        stream.find(|(event, _)| {
+            matches!(event, Event::Html(raw) | Event::InlineHtml(raw) if raw.trim() == mark)
+        })?;
+        let (_, found) = stream.find(|(event, _)| {
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            )
+        })?;
+        let code = stream
+            .take_while(|(event, _)| !matches!(event, Event::End(TagEnd::CodeBlock)))
+            .filter_map(|(event, _)| match event {
+                Event::Text(words) => Some(words.into_string()),
+                _ => None,
+            })
+            .collect();
+        let start = body + found.start;
+        let raw = text[start..body + found.end].trim_end();
+        let line = &text[text[..start].rfind('\n').map_or(0, |at| at + 1)..start];
+        Some(Self {
+            block: start..start + raw.len(),
+            lines: start + raw.find('\n')? + 1..start + raw.rfind('\n')? + 1,
+            code,
+            prefix: if line.trim() == ">" {
+                "> ".into()
+            } else {
+                line.replace(|c| !matches!(c, '>' | ' ' | '\t'), " ")
+            },
+        })
+    }
+
+    pub fn replace(&self, text: &mut String, yaml: &str) {
+        let lines: String = yaml
+            .lines()
+            .map(|line| format!("{}{line}\n", self.prefix))
+            .collect();
+        text.replace_range(self.lines.clone(), &lines);
+    }
 }
 
 fn inventory(

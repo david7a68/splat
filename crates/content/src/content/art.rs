@@ -216,6 +216,9 @@ mod tests {
             Some(root.path().join("Figures/map.webp").as_path())
         );
         assert_eq!(index.entry("dnd2024:creatures/orc"), None);
+        let other = package(r#"{"splat_art":2,"entries":{}}"#, &[]);
+        let error = ArtIndex::default().add_package(other.path()).unwrap_err();
+        assert!(error.contains("unsupported version"), "{error}");
     }
 
     #[test]
