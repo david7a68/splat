@@ -1,10 +1,6 @@
 use crate::gui::kit;
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, colors};
-use gpui::{AnyElement, Div, ElementId, ParentElement, Pixels, Styled, px, relative};
-
-pub fn footer_width(width: Pixels) -> Pixels {
-    (width - SCROLL_BAR_WIDTH - (FOCUS_WIDTH + HAIRLINE_WIDTH) * 2.).max(px(0.))
-}
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, colors};
+use gpui::{AnyElement, Div, ElementId, ParentElement, Styled, relative};
 
 /// The lines under a pane's body, in at most half of the pane.
 pub fn message_footer(id: impl Into<ElementId>, lines: Vec<AnyElement>) -> Option<Div> {

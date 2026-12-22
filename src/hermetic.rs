@@ -21,11 +21,7 @@ mod open {
         Some(folder.to_path_buf())
     }
 
-    pub fn pick_folder() -> Option<PathBuf> {
-        pick_folder_from(None)
-    }
-
-    pub fn pick_folder_from(parent: Option<&Path>) -> Option<PathBuf> {
+    pub fn pick_folder(parent: Option<&Path>) -> Option<PathBuf> {
         let dialog = rfd::FileDialog::new();
         match parent {
             Some(parent) => dialog.set_directory(parent),
@@ -172,11 +168,7 @@ pub mod closed {
         Some(std::env::temp_dir().join("splat-test-documents"))
     }
 
-    pub fn pick_folder_from(_: Option<&Path>) -> Option<PathBuf> {
-        pick_folder()
-    }
-
-    pub fn pick_folder() -> Option<PathBuf> {
+    pub fn pick_folder(_: Option<&Path>) -> Option<PathBuf> {
         NEXT_FOLDER.with(|folder| folder.borrow_mut().take())
     }
 

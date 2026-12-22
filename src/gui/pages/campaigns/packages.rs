@@ -190,7 +190,7 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
             );
         }
         let browse = kit::clicked(cx, move |root| {
-            if let Some(folder) = crate::hermetic::pick_folder_from(missing.parent.as_deref()) {
+            if let Some(folder) = crate::hermetic::pick_folder(missing.parent.as_deref()) {
                 find(root, at, &folder);
             }
         });

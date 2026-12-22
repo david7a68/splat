@@ -319,59 +319,22 @@ super::key_table::actions!(pub TreeKey, TREE_KEYS {
     Right [Plain("right")] => "Expand or move to the first child",
 });
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowAction {
-    Move,
-    Open,
-    Menu,
-    Alternate,
-    CopyLink,
-    Rename,
-    Earlier,
-    Later,
-    Delete,
-    Beside,
-}
+super::key_table::actions!(pub RowAction, ROW_KEYS {
+    Move [
+        Plain("up"), Plain("down"), Plain("pageup"), Plain("pagedown"), Plain("home"), Plain("end")
+    ] => "Move in the list",
+    Open [Plain("enter"), Plain("space")] => "Open the row",
+    Menu [Shift("f10"), Plain("menu")] => "Show available actions and shortcuts, if any",
+    Alternate [Ctrl("enter")] => "Use the alternate action",
+    CopyLink [Ctrl("c")] => "Copy a link to it",
+    Rename [Plain("f2")] => "Rename",
+    Earlier [Alt("up")] => "Move up",
+    Later [Alt("down")] => "Move down",
+    Delete [Plain("delete")] => "Remove or delete it",
+    Beside [Chord::Click(Held::Ctrl)] => "Open it beside, in Lookup (or a middle click)",
+});
 
-pub(crate) const ALTERNATE_KEY: KeyRow<RowAction> =
-    KeyRow::new(Alternate, &[Ctrl("enter")], "Use the alternate action");
-
-pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
-    KeyRow::new(
-        Move,
-        &[
-            Plain("up"),
-            Plain("down"),
-            Plain("pageup"),
-            Plain("pagedown"),
-            Plain("home"),
-            Plain("end"),
-        ],
-        "Move in the list",
-    ),
-    KeyRow::new(Open, &[Plain("enter"), Plain("space")], "Open the row"),
-    KeyRow::new(
-        Menu,
-        &[Shift("f10"), Plain("menu")],
-        "Show available actions and shortcuts, if any",
-    ),
-    ALTERNATE_KEY,
-    KeyRow::new(CopyLink, &[Ctrl("c")], "Copy a link to it"),
-    KeyRow::new(Rename, &[Plain("f2")], "Rename"),
-    ORDER_KEYS[0],
-    ORDER_KEYS[1],
-    KeyRow::new(Delete, &[Plain("delete")], "Remove or delete it"),
-    KeyRow::new(
-        Beside,
-        &[Chord::Click(Held::Ctrl)],
-        "Open it beside, in Lookup (or a middle click)",
-    ),
-];
-
-pub const ORDER_KEYS: &[KeyRow<RowAction>] = &[
-    KeyRow::new(Earlier, &[Alt("up")], "Move up"),
-    KeyRow::new(Later, &[Alt("down")], "Move down"),
-];
+pub const ORDER_KEYS: &[KeyRow<RowAction>] = &[ROW_KEYS[6], ROW_KEYS[7]];
 
 pub fn move_up(event: &KeyDownEvent, cx: &App) -> Option<bool> {
     let stroke = &event.keystroke;
@@ -401,11 +364,9 @@ pub fn move_item(up: bool) -> super::MenuItem {
     super::MenuItem::new(row.words).icon(icon).key(row.keys())
 }
 
-pub(crate) fn keys_of(key: RowAction) -> Option<String> {
-    ROW_KEYS
-        .iter()
-        .find(|row| row.action == key)
-        .map(KeyRow::keys)
+pub(crate) fn keys_of(key: RowAction) -> String {
+    let row = ROW_KEYS.iter().find(|row| row.action == key);
+    row.map(KeyRow::keys).unwrap_or_default()
 }
 
 pub struct RowCommand<V> {
@@ -451,7 +412,7 @@ impl<V: 'static> RowCommand<V> {
         let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
             .blocked(self.blocked)
             .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
-        if let Some(keys) = self.key.and_then(keys_of) {
+        if let Some(keys) = self.key.map(keys_of) {
             item = item.key(keys);
         }
         if self.key == Some(Delete) {

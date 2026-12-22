@@ -1,32 +1,22 @@
 //! The app's keys and the Keys panel. GPUI binds each row's keys to its action, so a key without a
 //! row cannot exist.
-use super::{Dismiss, Save, ToggleLookup, ToggleNotes, ToggleRolls, ToggleTrackers};
-use crate::Page;
+use super::{Dismiss, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowAction};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
+use crate::{CloseState, Page};
 use gpui::{
-    Action, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
     Window, actions, div, px,
 };
 
-actions!(
-    app_keys,
-    [
-        ToggleKeys,
-        StopRecording,
-        Quit,
-        OpenSettings,
-        NewItem,
-        EntrySource,
-        FullScreen,
-        NextPane,
-        PreviousPane,
-        NextTab,
-        PreviousTab,
-    ]
-);
+actions!(app_keys, [NewItem, EntrySource]);
+
+/// A key of the app that no other part of the window takes.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = app_keys, no_json)]
+pub(super) struct Press(pub AppKey);
 
 kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
@@ -104,39 +94,24 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
 /// listener (`SplatRoot::undo_key`) takes Undo, because a field's own Ctrl+Z comes first.
 fn bound(key: AppKey) -> Vec<Bound> {
     let (root, lookup) = (Some("SplatRoot"), Some("Lookup"));
-    let action: Box<dyn Action> = match key {
-        AppKey::Undo => return Vec::new(),
-        AppKey::Back => {
-            return vec![
-                (Box::new(places::Back), root),
-                (Box::new(pages::lookup::Back), lookup),
-            ];
-        }
-        AppKey::Forward => {
-            return vec![
-                (Box::new(places::Forward), root),
-                (Box::new(pages::lookup::Forward), lookup),
-            ];
-        }
-        AppKey::Save => return vec![(Box::new(Save), root)],
-        AppKey::Escape => return vec![(Box::new(Dismiss), root)],
-        AppKey::Keys => Box::new(ToggleKeys),
-        AppKey::Lookup => Box::new(ToggleLookup),
-        AppKey::Notes => Box::new(ToggleNotes),
-        AppKey::StopRecording => Box::new(StopRecording),
-        AppKey::Rolls => Box::new(ToggleRolls),
-        AppKey::Trackers => Box::new(ToggleTrackers),
-        AppKey::Find => Box::new(kit::find::Find),
-        AppKey::Replace => Box::new(kit::find::FindReplace),
-        AppKey::NextPane => Box::new(NextPane),
-        AppKey::PreviousPane => Box::new(PreviousPane),
-        AppKey::NextTab => Box::new(NextTab),
-        AppKey::PreviousTab => Box::new(PreviousTab),
-        AppKey::Settings => Box::new(OpenSettings),
-        AppKey::FullScreen => Box::new(FullScreen),
-        AppKey::Quit => Box::new(Quit),
-    };
-    vec![(action, None)]
+    match key {
+        AppKey::Undo => Vec::new(),
+        AppKey::Back => vec![
+            (Box::new(places::Back), root),
+            (Box::new(pages::lookup::Back), lookup),
+        ],
+        AppKey::Forward => vec![
+            (Box::new(places::Forward), root),
+            (Box::new(pages::lookup::Forward), lookup),
+        ],
+        AppKey::Save => vec![(Box::new(Save), root)],
+        AppKey::Escape => vec![(Box::new(Dismiss), root)],
+        AppKey::Lookup => vec![(Box::new(ToggleLookup), None)],
+        AppKey::Find => vec![(Box::new(kit::find::Find), None)],
+        AppKey::Replace => vec![(Box::new(kit::find::FindReplace), None)],
+        AppKey::Settings => vec![(Box::new(OpenPage(Page::Settings)), None)],
+        _ => vec![(Box::new(Press(key)), None)],
+    }
 }
 
 pub(crate) fn bind(cx: &mut App) {
@@ -261,7 +236,7 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
     if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
-        root.copied_system = None;
+        root.copied = None;
         let stack = window.context_stack();
         root.keys_for_note = stack.iter().any(|context| context.contains("NoteEditor"));
         kit::menu::open_for_reading(PANEL.into(), window, cx);
@@ -276,44 +251,44 @@ pub(super) fn step_tab(forward: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn open_page(root: &mut SplatRoot, page: Page, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if !root.modal_open(window, cx) {
-        root.show_page(page, cx);
-        window.focus(&root.focus, cx);
+pub(super) fn step_pane(forward: bool, home: &FocusHandle, window: &mut Window, cx: &mut App) {
+    kit::pane_step::step(forward, home, window, cx);
+    window.refresh();
+}
+
+fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    match key {
+        AppKey::Keys => toggle(root, window, cx),
+        AppKey::Notes => root.notes_key(window, cx),
+        AppKey::Rolls => live_rolls::toggle(root, false, window, cx),
+        AppKey::Trackers => root.trackers_key(window, cx),
+        AppKey::StopRecording if root.app.sessions.recording() => {
+            root.app.sessions.stop_recording(&root.ctx);
+            cx.notify();
+        }
+        AppKey::NextPane => step_pane(true, &root.focus, window, cx),
+        AppKey::PreviousPane => step_pane(false, &root.focus, window, cx),
+        AppKey::NextTab => step_tab(true, window, cx),
+        AppKey::PreviousTab => step_tab(false, window, cx),
+        AppKey::FullScreen => window.toggle_fullscreen(),
+        AppKey::Quit
+            if root.app.close_state == CloseState::Open && root.should_close(window, cx) =>
+        {
+            window.remove_window();
+        }
+        _ => {}
     }
 }
 
 pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
     surface
-        .on_action(cx.listener(|root, _: &ToggleKeys, window, cx| toggle(root, window, cx)))
-        .on_action(cx.listener(|root, _: &Quit, window, cx| {
-            if root.app.close_state == crate::CloseState::Open && root.should_close(window, cx) {
-                window.remove_window();
+        .on_action(cx.listener(|root, &Press(key), window, cx| press(root, key, window, cx)))
+        .on_action(cx.listener(|root, &OpenPage(page), window, cx| {
+            if !root.modal_open(window, cx) {
+                root.show_page(page, cx);
+                window.focus(&root.focus, cx);
             }
         }))
-        .on_action(cx.listener(|root, page: &OpenPage, window, cx| {
-            open_page(root, page.0, window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &OpenSettings, window, cx| {
-            open_page(root, Page::Settings, window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &StopRecording, _, cx| {
-            if root.app.sessions.recording() {
-                root.app.sessions.stop_recording(&root.ctx);
-                cx.notify();
-            }
-        }))
-        .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
-        .on_action(cx.listener(|root, _: &NextPane, window, cx| {
-            kit::pane_step::step(true, &root.focus, window, cx);
-            cx.notify();
-        }))
-        .on_action(cx.listener(|root, _: &PreviousPane, window, cx| {
-            kit::pane_step::step(false, &root.focus, window, cx);
-            cx.notify();
-        }))
-        .on_action(|_: &NextTab, window, cx| step_tab(true, window, cx))
-        .on_action(|_: &PreviousTab, window, cx| step_tab(false, window, cx))
 }
 
 pub(crate) fn layer(
@@ -381,13 +356,15 @@ pub(crate) fn report_section(
         .density(Density::Read)
         .hint(REPORT_HINT)
         .on_click(|_, _, cx| cx.open_url(&issue_page()));
-    let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
-    let copy = kit::Button::quiet(format!("{id}-copy"), "Copy system details")
+    let owner = format!("{id}-copy");
+    let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
+    let copy = kit::Button::quiet(owner.clone(), "Copy system details")
         .copied(copied)
         .density(Density::Read)
         .hint("Copy the Splat version and operating system to the clipboard")
         .on_click(cx.listener(move |root, _, window, cx| {
-            root.copied_system = Some(kit::Copied::write(id, system_words(), window, cx));
+            let owner = owner.clone();
+            root.copied = Some(kit::Copied::write(owner, system_words(), window, cx));
             cx.notify();
         }));
     let words = format!("If no browser opened, go to {}", issue_page());

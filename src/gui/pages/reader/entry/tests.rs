@@ -58,9 +58,12 @@ fn show(shell: &mut Shell, width: f32, entries: Vec<Entry>) -> (ScrollHandle, Op
             let title = title_with_art(&entry.name, "Fixture", Some(entry), cx);
             reader = reader.child(title).child(view);
         }
-        let reader = crate::gui::kit::scroll::taking_asks(&column, reader);
+        let (before, after) = crate::gui::kit::scroll::takes_asks(&column, gpui::Axis::Vertical);
         let page = div().size_full().bg(colors().page).p(L);
-        page.child(reader).into_any_element()
+        page.child(before)
+            .child(reader)
+            .child(after)
+            .into_any_element()
     });
     shell.show_preview(preview);
     (scroll, opened)

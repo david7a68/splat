@@ -66,20 +66,22 @@ fn the_current_match_is_kept_by_what_it_is() {
         ..State::default()
     };
     state.search("ash".into(), FindOptions::default());
-    let id = || ElementId::Name("note".into());
+    let held_after = |from| {
+        Some(Held {
+            part: Owner::Part(ElementId::Name("note".into())),
+            from,
+            moved: true,
+        })
+    };
     for (held, drawing, current) in [
         (None, [&[0, 9][..], &[4, 40, 70]], Some(0)),
-        (
-            Some(Held::After(id(), 40)),
-            [&[0, 9], &[4, 40, 70]],
-            Some(3),
-        ),
+        (held_after(40), [&[0, 9], &[4, 40, 70]], Some(3)),
         // A match before it appears, and then the match itself goes.
         (None, [&[0, 9], &[4, 20, 40, 70]], Some(4)),
         (None, [&[0, 9], &[4, 20, 70]], Some(4)),
         (None, [&[0, 9], &[4, 20]], Some(3)),
         // After the last match only the DM starts over.
-        (Some(Held::After(id(), 23)), [&[0, 9], &[4, 20]], None),
+        (held_after(23), [&[0, 9], &[4, 20]], None),
         (None, [&[0], &[4, 20]], None),
     ] {
         state.held = held.or(state.held.take());
@@ -88,7 +90,7 @@ fn the_current_match_is_kept_by_what_it_is() {
         assert_eq!(state.current, current, "{drawing:?}");
     }
     let reversed = vec![part("note", &[4]), part("other", &[0, 9])];
-    state.held = Some(Held::After(id(), 7));
+    state.held = held_after(7);
     state.drawing = reversed;
     state.count();
     assert_eq!(state.current, Some(1), "the next document");

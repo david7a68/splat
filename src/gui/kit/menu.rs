@@ -44,8 +44,10 @@ fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
     &mut super::layer::of(window, cx).popup
 }
 
-fn state_ref<'a>(window: &Window, cx: &'a App) -> Option<&'a OpenPopup> {
-    super::layer::get(window, cx).map(|layers| &layers.popup)
+/// The layer that is open.
+fn open<'a>(window: &Window, cx: &'a App) -> Option<&'a OpenPopup> {
+    let popup = &super::layer::get(window, cx)?.popup;
+    popup.open.is_some().then_some(popup)
 }
 
 type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -53,20 +55,14 @@ type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
     if popup.open.is_some() && !popup.drawn {
-        popup.open = None;
-        popup.mode = PopupMode::Popover;
-        popup.row = None;
+        *popup = OpenPopup::default();
         window.refresh();
     }
     popup.drawn = false;
-    let first = std::mem::take(&mut popup.first_stop)
-        .then(|| popup.frame_focus.clone())
-        .flatten();
     popup.outside.clear();
     popup.triggers.clear();
-    let open = popup.open.is_some();
-    if open
-        && let Some(frame) = first
+    if std::mem::take(&mut popup.first_stop)
+        && let Some(frame) = popup.frame_focus.clone()
         && frame.is_focused(window)
     {
         step_in(&frame, true, window, cx);
@@ -99,15 +95,10 @@ pub fn press_outside(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(popup) = state_ref(window, cx) else {
-        return false;
-    };
-    if popup.outside.is_empty()
-        || popup
-            .outside
-            .iter()
-            .any(|(bounds, _)| bounds.contains(&position))
-    {
+    let popup = state(window, cx);
+    let inside = popup.outside.iter();
+    let inside = inside.map(|(bounds, _)| bounds);
+    if popup.outside.is_empty() || inside.clone().any(|bounds| bounds.contains(&position)) {
         return false;
     }
     let switch = button == gpui::MouseButton::Left
@@ -128,23 +119,20 @@ pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
 }
 
 pub(super) fn stand_in(id: &ElementId, window: &Window, cx: &App) -> Option<super::layer::Anchor> {
-    let popup = state_ref(window, cx)?;
+    let popup = open(window, cx)?;
     popup.stand_in.filter(|_| popup.open.as_ref() == Some(id))
 }
 
 pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
-    state_ref(window, cx).is_some_and(|popup| popup.open.as_ref() == Some(id))
+    open(window, cx).is_some_and(|popup| popup.open.as_ref() == Some(id))
 }
 
 pub fn any_open(window: &Window, cx: &App) -> bool {
-    state_ref(window, cx).is_some_and(|popup| popup.open.is_some())
+    open(window, cx).is_some()
 }
 
 pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> {
-    state_ref(window, cx)
-        .filter(|popup| popup.open.is_some())?
-        .undo
-        .clone()
+    open(window, cx)?.undo.clone()
 }
 
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
@@ -157,15 +145,10 @@ pub(super) fn open_row(id: ElementId, items: Vec<MenuItem>, window: &mut Window,
 }
 
 pub(super) fn row_menu(key: impl FnOnce() -> ElementId, window: &Window, cx: &App) -> Option<Div> {
-    let popup = state_ref(window, cx)?;
-    let rows = popup.row.as_ref()?;
-    let id = key();
-    (popup.open.as_ref() == Some(&id)).then(|| {
-        rows.iter()
-            .cloned()
-            .fold(LayerMenu::new(id), LayerMenu::item)
-            .on_row()
-    })
+    let rows = open(window, cx)?.row.clone()?;
+    let mut menu = LayerMenu::new(key());
+    menu.items = rows;
+    is_open(&menu.id, window, cx).then(|| menu.on_row())
 }
 
 pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
@@ -198,10 +181,8 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
-    state_ref(window, cx)
-        .filter(|popup| popup.open.is_some())
-        .and_then(|popup| popup.frame_focus.as_ref())
-        .is_some_and(|frame| frame.contains_focused(window, cx))
+    let frame = open(window, cx).and_then(|popup| popup.frame_focus.as_ref());
+    frame.is_some_and(|frame| frame.contains_focused(window, cx))
 }
 
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
@@ -238,7 +219,7 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
 }
 
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(PopupMode::Menu(rows)) = state_ref(window, cx).map(|popup| &popup.mode) else {
+    let Some(PopupMode::Menu(rows)) = open(window, cx).map(|popup| &popup.mode) else {
         return popover_key(keystroke, window, cx);
     };
     let rows = rows.clone();
@@ -277,16 +258,15 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 const WALK: usize = 4096;
 
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let popup = state_ref(window, cx).filter(|popup| popup.open.is_some());
-    let Some((popup, frame)) = popup.and_then(|popup| Some((popup, popup.frame_focus.clone()?)))
-    else {
+    let Some(popup) = open(window, cx) else {
         return false;
     };
     let scroll = popup.scroll.clone();
     let reading = matches!(popup.mode, PopupMode::Reading);
-    if !frame.contains_focused(window, cx) {
+    let frame = popup.frame_focus.clone();
+    let Some(frame) = frame.filter(|frame| frame.contains_focused(window, cx)) else {
         return false;
-    }
+    };
     let key = keystroke.key.as_str();
     if key == "tab" {
         super::focus::show_again(window, cx);
@@ -300,13 +280,11 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     }
     let steps = matches!(key, "down" | "up") && !reading && !frame.is_focused(window);
     steps && step_in(&frame, key == "down", window, cx)
-        || super::scroll::key_step(&scroll, key, window)
+        || super::scroll::key_step(&scroll, gpui::Axis::Vertical, key, window)
 }
 
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
-    state_ref(window, cx)
-        .filter(|popup| popup.open.is_some())
-        .map(|popup| popup.scroll.clone())
+    open(window, cx).map(|popup| popup.scroll.clone())
 }
 
 /// Moves the keyboard to the next stop inside `frame`.
@@ -584,6 +562,10 @@ impl MenuItem {
             Some(note) => format!("{name}. {note}").into(),
             None => name.clone(),
         };
+        let words = div().ty(ty).child(self.label.clone());
+        let words = v_flex().flex_1().min_w_0().child(words);
+        let shortcut = self.key.map(|key| super::text(Type::Small, c.faint, key));
+        let shortcut = shortcut.map(|key| key.flex_none().pl(S));
         let mut row = super::h_flex()
             .id(key.clone())
             .min_h(Density::Read.control())
@@ -596,35 +578,14 @@ impl MenuItem {
             .when_some(checked, |row, on| {
                 row.aria_toggled(gpui::accesskit::Toggled::from(on))
             })
-            .when(icon_slot, |row| {
-                row.child(
-                    div()
-                        .w(ICON_SLOT)
-                        .flex_none()
-                        .icon_font(Type::Body)
-                        .when_some(mark, |slot, mark| {
-                            #[cfg(test)]
-                            let slot = super::shown_text(slot, mark);
-                            slot.child(SharedString::new_static(mark))
-                        }),
-                )
-            })
-            .child(
-                super::v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().ty(ty).child(self.label.clone()))
-                    .when_some(note, |words, note| {
-                        words.child(super::text::secondary_text(note))
-                    }),
-            )
-            .when_some(self.key, |row, key| {
-                row.child(
-                    super::text::text(Type::Small, c.faint, key)
-                        .flex_none()
-                        .pl(S),
-                )
-            })
+            .children(icon_slot.then(|| {
+                let slot = div().w(ICON_SLOT).flex_none().icon_font(Type::Body);
+                #[cfg(test)]
+                let slot = slot.when_some(mark, super::shown_text);
+                slot.children(mark)
+            }))
+            .child(words.children(note.map(super::secondary_text)))
+            .children(shortcut)
             .relative()
             .when(reveal, |row| row.child(super::on_prepaint(reveal_row)));
         row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
@@ -675,16 +636,9 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     let popup = state(window, cx);
     let open = popup.open.as_ref() == Some(menu);
     let reveal = open && popup.reveal;
-    let target = if open && popup.focus_in {
-        items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.enabled())
-            .min_by_key(|(_, item)| item.checked != Some(true))
-            .map(|(i, _)| i)
-    } else {
-        None
-    };
+    let enabled = items.iter().enumerate().filter(|(_, item)| item.enabled());
+    let first = enabled.min_by_key(|(_, item)| item.checked != Some(true));
+    let target = first.filter(|_| open && popup.focus_in).map(|(i, _)| i);
     let mut rows = Vec::new();
     let elements = v_flex().children(items.into_iter().enumerate().map(|(i, item)| {
         let take = target == Some(i);
@@ -709,11 +663,8 @@ impl super::IconButton {
     }
 
     pub fn more(id: impl Into<ElementId>, subject: &str) -> Self {
-        let subject = if subject.trim().is_empty() {
-            "the unnamed item"
-        } else {
-            subject
-        };
+        let subject = Some(subject).filter(|subject| !subject.trim().is_empty());
+        let subject = subject.unwrap_or("the unnamed item");
         Self::overflow(id, format!("More actions for {subject}"))
     }
 
@@ -870,19 +821,18 @@ impl RenderOnce for MenuButton {
             Some(field) => v_flex().w_full().child(field.trailing(trigger)),
             None => v_flex().child(trigger),
         };
-        if open {
-            if let Some(make) = self.popover {
-                return open_from(menu, &self.id, false, make(window, cx), window, cx);
-            }
-            state(window, cx).undo = self.undo;
-            let mut shown = self.items;
-            shown.extend(self.made.into_iter().flat_map(|make| make()));
-            let shown = items(&self.id, shown, window, cx);
-            let shown = v_flex().children(heading).child(shown);
-            open_from(menu, &self.id, self.match_width, shown, window, cx)
-        } else {
-            menu
+        if !open {
+            return menu;
         }
+        if let Some(make) = self.popover {
+            return open_from(menu, &self.id, false, make(window, cx), window, cx);
+        }
+        state(window, cx).undo = self.undo;
+        let mut shown = self.items;
+        shown.extend(self.made.into_iter().flat_map(|make| make()));
+        let shown = items(&self.id, shown, window, cx);
+        let shown = v_flex().children(heading).child(shown);
+        open_from(menu, &self.id, self.match_width, shown, window, cx)
     }
 }
 
@@ -899,7 +849,6 @@ pub struct Dropdown<K: PartialEq + 'static> {
     options: Vec<(K, SharedString)>,
     chosen: Option<K>,
     extra: Vec<MenuItem>,
-    remedies: Vec<MenuItem>,
     group_at: Option<usize>,
     locks: Vec<(K, SharedString)>,
     on_select: Option<super::OnSelect<K>>,
@@ -912,12 +861,8 @@ impl Dropdown<&'static str> {
         options: impl IntoIterator<Item = &'static str>,
         chosen: Option<&'static str>,
     ) -> Self {
-        Self::keyed(
-            id,
-            name,
-            options.into_iter().map(|words| (words, words)),
-            chosen,
-        )
+        let options = options.into_iter().map(|words| (words, words));
+        Self::keyed(id, name, options, chosen)
     }
 }
 
@@ -940,7 +885,6 @@ impl<K: PartialEq + 'static> Dropdown<K> {
             options,
             chosen,
             extra: Vec::new(),
-            remedies: Vec::new(),
             group_at: None,
             locks: Vec::new(),
             on_select: None,
@@ -971,7 +915,6 @@ impl<K: PartialEq + 'static> Dropdown<K> {
     }
 
     properties! {
-        remedies(Vec<MenuItem>),
         /// A rule lies before this choice.
         group_at(usize),
     }
@@ -1147,17 +1090,12 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
                 })
             })
             .collect();
-        choices.extend(self.extra);
         if blocked.is_some() {
-            for item in &mut choices {
-                item.held = true;
-            }
-            if !self.remedies.is_empty() {
-                if let Some(first) = choices.first_mut() {
-                    first.rule_before = true;
-                }
-                choices.splice(0..0, self.remedies);
-            }
+            // The commands end the block; the choices only show.
+            choices.iter_mut().for_each(|item| item.held = true);
+            choices.splice(0..0, self.extra);
+        } else {
+            choices.extend(self.extra);
         }
         for item in &mut choices {
             item.small = small;
