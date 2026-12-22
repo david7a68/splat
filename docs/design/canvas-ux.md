@@ -45,14 +45,13 @@ Switching canvases returns to the last view of each one during this visit.
 4. **Draw arrow** on Mara starts “Arrow from Mara”. Choose the target
    card or use **Target**. Press A on a title to open the target picker
    directly. Keep the board still. Type a label such as “Goes home?” and press
-   Enter. Escape keeps an unfinished label. **Resume arrow** restores its
-   canvas, endpoints and words. Only **Add arrow** commits it.
+   Enter. Escape or **Cancel** drops the arrow. Only **Add arrow** commits it.
    Show outgoing arrows by label and destination on the source, with
    **Remove arrow** for each.
 5. **Insert link** on a card writes into the visible session draft in one
    action. Name both ends in the hint, for example “Insert Mara Venn in
    Session 18”. Keep the action available during editing. Return focus to
-   the draft after the link. Use the [editor’s link action](../../src/gui/kit/note_editor/moves/links.rs)
+   the draft after the link. Use the [editor’s link action](../../src/gui/kit/note_editor/links.rs)
    to preserve selected words as the link text. If the selection cannot
    serve as a label, leave it intact and explain how to select a phrase.
 6. **Remove from canvas** removes this placement and its arrows. Undo

@@ -1,7 +1,6 @@
 # Rolling from the stat block and the sheet
 
-Status: implemented. This is the fifth design; "History" says what the earlier
-ones were and why they changed.
+Status: built.
 
 The DM rolls a creature's or a character's attacks, saves, checks and damage
 without leaving the run, as in a tactics game. A stat block's or a sheet's
@@ -81,7 +80,7 @@ character has it.
 
 A right-click on a target row opens a menu under the row, headed `Bite against
 Cinder Wolf 2`: `Roll`, `Roll with advantage`, `Roll with disadvantage`. For a
-save it rolls that creature's save another way; for a player's attack it rolls
+save it has the same choices for that creature's save; for a player's attack it rolls
 for them. Shift+F10 on the focused row, tile or number opens the same menu, so
 every choice in it, the inspiration reroll too, works from the keyboard.
 
@@ -93,8 +92,8 @@ if the attack roll had Advantage` adds to it. The run settles what it can tell:
 the roll's advantage, and whether the target or the attacker is Bloodied. For
 anything else, such as `if the goat moved 20+ feet straight toward the target`,
 the click on the target opens a question under the row before anything rolls:
-the condition, then `Yes · 2d8+2 bludgeoning`, `No · 2d6+2 bludgeoning` and
-`Cancel`. In the built-in creatures, 16 attacks have such damage; 3 need the
+`Which applies?`, the condition with `2d8+2 bludgeoning`, `None applies ·
+2d6+2 bludgeoning` and `Cancel`. In the built-in creatures, 16 attacks have such damage; 3 need the
 question.
 
 ### A save's damage
@@ -102,9 +101,7 @@ question.
 A save's damage is what a failure takes at once: the damage in the first
 sentence after `Failure:`. Damage in a later sentence is another effect at
 another time (`takes 10 (3d6) Acid damage at the start of each of its turns`),
-so it is not rolled with the save; it stays in the tile's hover. Before this,
-26 of the 143 built-in saves with damage rolled something else, such as 6d6 for
-the gelatinous cube's 3d6 Engulf; 124 saves have damage now. Older text without
+so it is not rolled with the save; it stays in the tile's hover.  Older text without
 the label uses the damage after the DC in its sentence, and never the damage
 before it, which is the hit's.
 
@@ -151,8 +148,8 @@ in the panel that still waits to be sent is spent with it.
   result shows `Inspiration: reroll one die` and each die of that roll: `4 on
   the d20`, `8 on 1d8+4 slashing`. Equal faces of one roll are one line, lowest
   first, at most 8. The new die stands, its keep and totals are made again
-  (`Dice::reroll`), Amount takes the new damage, and the Log says `1 becomes 6`
-  and only the roll that changed. On an attack, the damage rolls again only when
+  (`Dice::reroll`), Amount takes the new damage, and the Log gives the old and the
+  new face and only the roll that changed. On an attack, the damage rolls again only when
   the d20 begins or ends a critical hit. A save's damage rolled for a player is
   one roll for all of its targets: each target's row offers its dice, and the
   targets and half marks stay. That roll stands only while the same save is
@@ -172,8 +169,8 @@ in the panel that still waits to be sent is spent with it.
    with advantage or disadvantage. Record a player's or missing save there.
 2. A success can mean half damage, rounded down, or no damage. If the rule
    is unclear, wait for the DM to choose full, half or no damage.
-   A new save changes only that row's mark. `Half for those at or above DC`
-   restores the marks for all rolled saves.
+   A new save changes only that row's mark. The row menu also has `Save made`,
+   `Save failed`, `No damage` and `Full damage`.
 3. `Roll damage` makes one roll for all targets. Each row shows its share,
    such as `Saved · 1 damage (half)` or `Failed · 3 damage`. Click a mark or
    press H to change it. For one target, Amount shows the exact share. For
@@ -205,9 +202,8 @@ the tiles, and nothing is saved.
   single d20 or dice roll, with the run's changes and a bonus. Each roll keeps
   every die, which were dropped, the natural d20 and the total; the Log line and
   the row's result are made from it.
-- `Run::record` writes a roll's Log lines in `state.log` and in every state in
-  `history`, and moves the dice there too, so Undo keeps the lines and never
-  repeats the dice.
+- `Run::record` writes a roll's Log lines outside the steps, so Undo keeps the
+  lines and never repeats the dice.
 - The run keeps the armed action (`Armed`), each row's result (`badges`) and each
   save (`saves`). Next turn, Escape or `Stop` disarms; Next turn clears the rows.
   A save's damage step keeps its applied results in the run's state
@@ -232,10 +228,8 @@ the tiles, and nothing is saved.
 ## Transitions
 
 What each event does to an armed action, the results on the rows, a save's
-rolls in the AC cells, and Amount. Each line has a focused test in
-`src/encounter_run/rolling.rs` (`a_save_finishes_…`, `an_attacks_results_end_…`,
-`a_result_stays_with_its_participant_…`); the `run-rolls` scenario checks the
-save's lines in the app.
+rolls in the AC cells, and Amount. The tests are in
+`src/encounter_run/rolling.rs`.
 
 | Event | Armed action | Results on rows | Saves in AC cells | Amount and targets |
 | --- | --- | --- | --- | --- |
@@ -254,46 +248,6 @@ save's lines in the app.
 | Undo of Next turn | Stays disarmed | A save's applied results come back with their step | — | — |
 | A row moved (tie order, an arrival moved before) | Unchanged | Stay with their participant | Stay | Unchanged |
 | A row taken away (Undo of its arrival) | Ends if it was the actor's | That row's go; others keep theirs | That row's go | That row leaves the targets |
-
-## Tasks
-
-The `run-rolls` visual scenario measures these:
-
-| ID | Task | Target |
-| --- | --- | --- |
-| T16.1 | Arm the selected creature's attack; rows show the chance to hit | 1 |
-| T16.2 | Roll against a target and apply the damage | 2 |
-| T16.3 | A second attack against the same target, applied | 2 |
-| T16.4 | An area save against two creatures, then its damage | ≤ 6 |
-| T16.5 | Arm an action by Ctrl+number | 1 |
-| T16.6 | A player's attack with their own typed damage | ≤ 4 |
-| T16.7 | Preview an attack in the Library | 1 |
-| T16.8 | Arm an attack with advantage from its menu | 2 |
-| T16.9 | Roll against one target with disadvantage from its menu | 2 |
-| T16.10 | Attack when its damage depends on a condition | 3 |
-| T16.11 | Reroll one die of a player's roll with inspiration | 3 |
-
-## History
-
-1. **Dice links in prose, a roll strip above the side panel, and a call view.**
-   Every printed number was a link; results popped over beside the link and
-   stayed in a strip above the panel with `Use` and `Back to`; a save DC opened a
-   view that replaced the panel. Review: a click on the target's row replaced the
-   attacker's text, `Use` was far from Amount, and the call view was a second
-   roster without HP.
-2. **A held panel.** An open result held the panel on its roller; saves showed
-   on the rows; damage filled Amount. Review: the result cards still covered
-   the text they were about, the hold line moved the stat block, and one roll
-   showed in three or four places.
-3. **A richer right-click menu** (header, click hints, damage, bonus). The user
-   found it worse and reverted it.
-4. **A turn strip.** Two concept reviews (Fable and Opus) recommended taking
-   rolling out of the prose and the panel; the user chose a strip of chips, first
-   under the selected row, then one line above the dock. The user then asked for
-   more of a game's feel.
-5. **This design: action tiles.** The user chose tiles in the stat block with
-   text in hover, arming and clicking rows, typed player rolls, the chance to hit
-   on rows, and number keys (Ctrl+number, as plain digits type into Amount).
 
 ## Later
 
