@@ -196,7 +196,8 @@ impl Encounters {
         draft.doc.include_sides(from);
         let sides = draft.more.sides.iter();
         let new = sides.filter(|(side, _)| !known.contains_key(side));
-        new.map(|(side, data)| (side.clone(), data.clone())).collect()
+        new.map(|(side, data)| (side.clone(), data.clone()))
+            .collect()
     }
 
     /// The unfinished text of a row, or of a whole draft under its `key`.
@@ -360,10 +361,7 @@ impl Encounters {
             return;
         };
         let name = self.row_title(key);
-        let said = (
-            format!("Removed “{name}”."),
-            format!("Undo remove {name}"),
-        );
+        let said = (format!("Removed “{name}”."), format!("Undo remove {name}"));
         self.row_act(table, key, said, &Sides::default(), |rows| {
             rows.retain(|row| row.key != key);
         });
@@ -760,6 +758,23 @@ impl Encounters {
                     sides::set(&mut draft.more.sides, side, hostile);
                 }
             }
+        }
+    }
+
+    /// The new name of the open group or encounter.
+    pub fn rename(&mut self, words: &str) {
+        match self.open.group.as_ref().map(|open| open.id) {
+            Some(id) => self.edit_group(id, |group| words.clone_into(&mut group.name)),
+            None => self.edit_encounter(|draft| words.clone_into(&mut draft.name)),
+        }
+    }
+
+    /// `key`: that of the open group.
+    pub fn set_default_side(&mut self, key: &str, side: &str) {
+        let mut groups = self.all_groups();
+        if let Some(id) = groups.find(|g| g.key.to_string() == key).map(|g| g.id) {
+            drop(groups);
+            self.edit_group(id, |group| side.clone_into(&mut group.more.side));
         }
     }
 

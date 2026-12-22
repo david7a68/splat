@@ -183,6 +183,36 @@ fn press(cx: &Context<SplatRoot>, act: impl Fn(&mut SplatRoot) + 'static) -> Cli
     Box::new(kit::clicked(cx, act))
 }
 
+/// `kit::clicked` for one act of the model.
+fn page_act<T>(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut Encounters) -> T + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    kit::clicked(cx, move |root: &mut SplatRoot| {
+        act(&mut root.app.encounters);
+    })
+}
+
+/// `kit::on_edit` for one edit of the model.
+fn page_edit<V: ?Sized, T>(
+    cx: &Context<SplatRoot>,
+    edit: impl Fn(&mut Encounters, &V) -> T + 'static,
+) -> impl Fn(&V, &mut Window, &mut gpui::App) + 'static {
+    kit::on_edit(cx, move |root: &mut SplatRoot, value: &V| {
+        edit(&mut root.app.encounters, value);
+    })
+}
+
+/// `page_edit` for the row, or the draft, with this key.
+fn on_row<V: ?Sized, T>(
+    key: &str,
+    cx: &Context<SplatRoot>,
+    edit: impl Fn(&mut Encounters, &str, &V) -> T + 'static,
+) -> impl Fn(&V, &mut Window, &mut gpui::App) + 'static {
+    let key = key.to_owned();
+    page_edit(cx, move |page, value: &V| edit(page, &key, value))
+}
+
 fn small_icon(glyph: &'static str, color: gpui::Hsla) -> Div {
     kit::icon(glyph, Type::Small, color)
 }

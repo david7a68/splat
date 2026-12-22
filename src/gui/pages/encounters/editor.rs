@@ -235,22 +235,13 @@ fn head(
     let focus = std::mem::take(&mut root.app.encounters.focus_name);
     let page = &root.app.encounters;
     let group = which == Roster::Group;
-    let (id, title, doc) = if group {
-        let doc = page
-            .open
-            .group
-            .as_ref()
-            .map(|doc| (doc.key, doc.name.clone()));
-        ("group", "Group name", doc)
+    let (id, title, target, label) = if group {
+        ("group", "Group name", SaveTarget::Group, "Save group")
     } else {
-        let doc = page
-            .open
-            .draft
-            .as_ref()
-            .map(|doc| (doc.key, doc.name.clone()));
-        ("encounter", "Encounter name", doc)
+        let target = SaveTarget::Encounter;
+        ("encounter", "Encounter name", target, "Save encounter")
     };
-    let Some((key, name)) = doc else {
+    let Some((key, name)) = page.open.title() else {
         return div();
     };
     let (word, back_name, held) = page.back_to();
@@ -258,47 +249,23 @@ fn head(
         .icon(icons::HISTORY_BACK)
         .name(back_name)
         .blocked(held.map(|held| held.reason()))
-        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.encounters.back();
-        }));
+        .on_click(page_act(cx, |page| page.back()));
     let name = kit::TextField::new(name_id(format!("{id}-name:{key}")), name)
         .name(title)
         .placeholder(title)
         .text_type(Type::Title)
         .focus_selected(focus)
-        .on_change(kit::on_edit(
-            cx,
-            move |root: &mut SplatRoot, words: &str| {
-                let page = &mut root.app.encounters;
-                match page
-                    .open
-                    .group
-                    .as_ref()
-                    .map(|open| open.id)
-                    .filter(|_| group)
-                {
-                    Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
-                    None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
-                }
-            },
-        ))
+        .on_change(page_edit(cx, |page, words: &str| page.rename(words)))
         .on_enter(kit::on_act(cx, |root| {
             finder::reset(root);
             root.app.encounters.ask_focus_search();
         }));
-    let (target, label) = if group {
-        (SaveTarget::Group, "Save group")
-    } else {
-        (SaveTarget::Encounter, "Save encounter")
-    };
     let state = page.save_state(fault);
     let bar = kit::SaveBar::new(id, label, &state)
         .local_draft()
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
-        .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.discard();
-        }));
+        .on_discard(page_act(cx, move |page| page.discard()));
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
     let start = page.start_button().filter(|_| !group);
@@ -606,27 +573,15 @@ fn roster(
     let file = active.zip(draft);
     let file = file.map(|(active, draft)| (active.path.clone(), draft.path.clone()));
     column = column.children(unread_rows("roster", &faults, file.as_ref()));
-    let Some((key, words)) = root
-        .app
-        .encounters
-        .open
-        .draft
-        .as_ref()
-        .map(|draft| (draft.key, draft.notes.as_str().to_owned()))
-    else {
+    let Some(draft) = root.app.encounters.open.draft.as_ref() else {
         return (column, pinned);
     };
+    let (key, words) = (draft.key, draft.notes.as_str().to_owned());
+    let loot_owned = draft.loot_owned();
     let placeholder = "What you read to the table, then your tactics. The fight shows this before the first turn.";
     let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
     let groups = owned_groups(root, window, cx);
-    let loot = if root
-        .app
-        .encounters
-        .open
-        .draft
-        .as_ref()
-        .is_some_and(|draft| draft.loot_owned())
-    {
+    let loot = if loot_owned {
         let beside =
             !matches!(layout, Layout::Tabs(_)) && root.app.encounters.creature_form().is_none();
         loot::list(root, &key.to_string(), "the encounter", beside, window, cx)
@@ -702,11 +657,8 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         });
         options = options.child(tick).children(line);
     }
-    let keep = page
-        .open
-        .draft
-        .as_ref()
-        .is_some_and(|draft| draft.more.repeatable);
+    let draft = page.open.draft.as_ref();
+    let keep = draft.is_some_and(|draft| draft.more.repeatable);
     let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)
         .hint("Keep this encounter ready for another fight. History keeps each fight.")
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
@@ -835,12 +787,8 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             block = block.child(kit::group_heading("Moving on save", moving, false));
         }
         let adding = target == Some(id);
-        let to_any = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.set_owner(id, None);
-        });
-        let delete = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.delete_owned(id);
-        });
+        let to_any = page_act(cx, move |page| page.set_owner(id, None));
+        let delete = page_act(cx, move |page| page.delete_owned(id));
         let items = vec![
             kit::MenuItem::new("Move to another encounter…")
                 .on_click(move |_, window, cx| kit::picker::open(owner_picker(id), window, cx)),
@@ -914,43 +862,19 @@ fn members(
     let (key, side, owner) = (group.key, group.more.side.clone(), group.owner());
     let words = group.notes.as_str().to_owned();
     let path = group.path.clone();
-    let label = |words: &'static str| {
-        div()
-            .w(px(120.0))
-            .flex_none()
-            .child(kit::secondary_text(words))
-    };
+    let (ids, owner_key) = (format!("group-side:{id}"), key.to_string());
     let choice = row::side_choice(
         root,
-        (
-            format!("group-side:{id}"),
-            &key.to_string(),
-            "side",
-            "Default side",
-        ),
+        (ids.clone(), &owner_key, "side", "Default side"),
         &side,
-        move |root, side| {
-            let page = &mut root.app.encounters;
-            page.edit_group(id, |group| side.clone_into(&mut group.more.side));
-        },
+        |page, key, side| page.set_default_side(key, side),
         cx,
     );
     let mut column = kit::v_flex()
         .gap(XS)
         .w_full()
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .child(label("Default side"))
-                .child(choice),
-        )
-        .children(row::hostility(
-            root,
-            format!("group-side:{id}"),
-            table,
-            &side,
-            cx,
-        ));
+        .child(row::labelled("Default side", choice))
+        .children(row::hostility(root, ids, table, &side, cx));
     if alone || kit::menu::is_open(&owner_picker(id), window, cx) {
         const ANY: &str = "Any encounter";
         let page = &root.app.encounters;
@@ -975,12 +899,7 @@ fn members(
                 kit::Answer::Took
             });
         let picker = div().flex_1().child(picker);
-        column = column.child(
-            kit::h_flex()
-                .gap(S)
-                .child(label("Belongs to"))
-                .child(picker),
-        );
+        column = column.child(row::labelled("Belongs to", picker));
         column = column.child(match (gone, owner) {
             (true, _) => {
                 let words = "Its encounter was deleted, so no fight offers this group. Choose another encounter, or Any encounter.";

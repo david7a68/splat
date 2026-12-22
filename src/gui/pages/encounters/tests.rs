@@ -2597,7 +2597,9 @@ fn an_npc_is_found_and_added_by_its_name() {
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
     let mut entries = catalogue.entries.values().map(|entry| &entry.entry);
     let guard = entries.find(|entry| entry.kind == "creature" && entry.name == "Guard");
-    let guard = campaign.path.join(&guard.expect("the stat block of Rook").path);
+    let guard = campaign
+        .path
+        .join(&guard.expect("the stat block of Rook").path);
     std::fs::remove_file(guard).unwrap();
     reload(&mut shell);
     reads_done(&mut shell);

@@ -49,12 +49,12 @@ impl Open {
         self.draft.as_ref().map(|draft| draft.id).or(group)
     }
 
-    pub(super) fn name(&self) -> Option<String> {
-        let group = self.group.as_ref().map(|group| group.name.clone());
-        self.draft
-            .as_ref()
-            .map(|draft| draft.name.clone())
-            .or(group)
+    /// The key and the name of the open draft.
+    pub fn title(&self) -> Option<(Uuid, String)> {
+        let group = self.group.as_ref();
+        let group = group.map(|group| (group.key, group.name.clone()));
+        let draft = self.draft.as_ref();
+        group.or_else(|| draft.map(|draft| (draft.key, draft.name.clone())))
     }
 
     /// The object that the result of a discard belongs to.
@@ -140,7 +140,7 @@ impl Encounters {
                 false
             }
         };
-        let name = open.name().unwrap_or_default();
+        let name = open.title().map(|(_, name)| name).unwrap_or_default();
         let (words, undo) = save::discarded(&name, gone);
         let open = Cell::new(Some(open));
         self.acts.done(object, words, undo, move |world| {

@@ -390,7 +390,7 @@ impl Encounters {
     }
 
     pub fn draft_name(&self) -> Option<String> {
-        self.open.name()
+        self.open.title().map(|(_, name)| name)
     }
 
     pub fn draft_word(&self) -> &'static str {

@@ -48,9 +48,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         _ => None,
     };
     let new_row = (target == Some(CopyTo::Choose)).then(|| {
-        let press = kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.encounters.copy_to_new_row();
-        });
+        let press = page_act(cx, |page| page.copy_to_new_row());
         let button = kit::Button::secondary("creature-new-row", "Use a new row");
         kit::h_flex().child(button.density(Density::Read).on_click(press))
     });
