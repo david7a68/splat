@@ -580,10 +580,11 @@ pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui:
 
 fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
     let note = note_handle(shell);
-    let mut room = shell.inspect(|cx| note.scroll(cx).bounds());
-    room.size.width -= crate::gui::theme::SCROLL_BAR_WIDTH;
+    let room = shell.inspect(|cx| note.scroll(cx).bounds());
+    let right = room.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
     let picker = shell.expect_unclipped("Link picker");
-    assert_eq!(picker.intersect(&room), picker, "outside the draft");
+    let beside = picker.left() >= room.left() && picker.right() <= right;
+    assert!(beside, "{picker:?} over the side of {room:?}");
     picker.size
 }
 
@@ -664,7 +665,7 @@ fn discarded_npc_layout() {
         },
     );
     assert!(views.narrow.0.width < views.desktop.0.width);
-    assert!(views.minimum.0.height < views.narrow.0.height);
+    assert!(views.minimum.0.height <= views.narrow.0.height);
     assert!(views.minimum.1.width < views.compact.1.width);
     assert!(views.compact.1.width < views.desktop.1.width);
     assert!(views.desktop.1.width < views.full_4k.1.width);

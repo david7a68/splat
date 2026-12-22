@@ -91,20 +91,10 @@ impl Chord {
 
     pub fn is(self, key: &str, modifiers: Modifiers, ctrl: bool) -> bool {
         let (prefix, name) = self.parts();
-        let held = match prefix {
-            "" => !modifiers.modified(),
-            "Shift+" => {
-                modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform
-            }
-            "Alt+" => {
-                modifiers.alt && !modifiers.shift && !modifiers.control && !modifiers.platform
-            }
-            "Ctrl+" => ctrl && !modifiers.shift && !modifiers.alt,
-            "Ctrl+Shift+" => ctrl && modifiers.shift && !modifiers.alt,
-            "Ctrl+Alt+" => ctrl && !modifiers.shift && modifiers.alt,
-            _ => false,
-        };
-        held && !matches!(self, Self::Click(_))
+        let held = ["Ctrl", "Shift", "Alt"].map(|name| prefix.contains(name));
+        let ctrl = ctrl || modifiers.control || modifiers.platform;
+        held == [ctrl, modifiers.shift, modifiers.alt]
+            && !matches!(self, Self::Click(_))
             && match self.keys() {
                 [] => name == key,
                 keys => keys.contains(&key),
@@ -141,22 +131,19 @@ impl<A> KeyRow<A> {
     }
 
     pub fn keys(&self) -> String {
-        self.chords
-            .iter()
-            .map(|chord| chord.words())
-            .collect::<Vec<_>>()
-            .join(" or ")
+        words(self.chords)
     }
 }
 
+fn words(chords: &[Chord]) -> String {
+    let words: Vec<_> = chords.iter().map(|chord| chord.words()).collect();
+    words.join(" or ")
+}
+
 pub fn find<A: Copy>(rows: &[KeyRow<A>], key: &str, modifiers: Modifiers, ctrl: bool) -> Option<A> {
-    rows.iter()
-        .find(|row| {
-            row.chords
-                .iter()
-                .any(|chord| chord.is(key, modifiers, ctrl))
-        })
-        .map(|row| row.action)
+    let pressed = |chord: &Chord| chord.is(key, modifiers, ctrl);
+    let row = rows.iter().find(|row| row.chords.iter().any(pressed));
+    row.map(|row| row.action)
 }
 
 pub type Bound = (Box<dyn Action>, Option<&'static str>);
@@ -186,55 +173,36 @@ pub fn bindings<A: Copy>(
     out
 }
 
-#[derive(Clone, Debug)]
-pub struct Line {
-    keys: String,
-    words: &'static str,
-    #[cfg(test)]
-    chords: &'static [Chord],
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Section {
     pub heading: &'static str,
     mode: Option<&'static str>,
     field: bool,
-    lines: Vec<Line>,
+    lines: Vec<(&'static [Chord], &'static str)>,
     note: Option<&'static str>,
     orders: &'static [Chord],
 }
 
 impl Section {
     pub(crate) fn push<A>(&mut self, row: &KeyRow<A>) {
-        self.lines.push(Line {
-            keys: row.keys(),
-            words: row.words,
-            #[cfg(test)]
-            chords: row.chords,
-        });
+        self.lines.push((row.chords, row.words));
     }
 
     pub fn new<A>(heading: &'static str, rows: &[KeyRow<A>]) -> Self {
-        let mut section = Self {
+        Self {
             heading,
+            lines: rows.iter().map(|row| (row.chords, row.words)).collect(),
             ..Default::default()
-        };
-        for row in rows {
-            section.push(row);
         }
-        section
     }
 
-    properties! { orders(&'static [Chord]), }
+    properties! { orders(&'static [Chord]), note(&'static str), }
 
     #[cfg(test)]
     fn orders_stroke(&self, stroke: &str) -> bool {
-        self.orders
-            .iter()
-            .any(|chord| chord.strokes().iter().any(|key| key == stroke))
+        let mut orders = self.orders.iter().flat_map(|chord| chord.strokes());
+        orders.any(|key| key == stroke)
     }
-
-    properties! { note(&'static str), }
 
     pub fn in_mode<A>(heading: &'static str, mode: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
@@ -251,22 +219,18 @@ impl Section {
         }
     }
 
-    pub fn lines(&self) -> impl Iterator<Item = (&str, &'static str)> {
-        self.lines
-            .iter()
-            .map(|line| (line.keys.as_str(), line.words))
+    pub fn lines(&self) -> impl Iterator<Item = (String, &'static str)> {
+        self.lines.iter().map(|(keys, line)| (words(keys), *line))
     }
 }
 
 #[cfg(test)]
 pub fn clashes(sections: &[Section]) -> Vec<String> {
-    let mut rows: Vec<(&Section, &Line, String)> = Vec::new();
+    let mut rows = Vec::new();
     for section in sections {
-        for line in &section.lines {
-            for chord in line.chords {
-                for stroke in chord.strokes() {
-                    rows.push((section, line, stroke));
-                }
+        for (chords, line) in &section.lines {
+            for stroke in chords.iter().flat_map(|chord| chord.strokes()) {
+                rows.push((section, line, stroke));
             }
         }
     }
@@ -282,10 +246,10 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
             };
             // A page's step under the app's order of that key.
             let ordered = section.orders_stroke(stroke) != other_section.orders_stroke(stroke);
-            if live_together && !ordered && stroke == other_stroke && !std::ptr::eq(*line, *other) {
+            if live_together && !ordered && stroke == other_stroke && line != other {
                 found.push(format!(
                     "{stroke:?}: \u{201c}{}\u{201d} and \u{201c}{}\u{201d}",
-                    line.words, other.words
+                    line, other
                 ));
             }
         }
@@ -302,21 +266,14 @@ pub fn panel(sections: &[Section]) -> gpui::Div {
                 .gap(px(2.0))
                 .child(super::text(Type::Heading, c.text, section.heading))
                 .children(section.lines().map(|(keys, words)| {
+                    let keys = super::text(Type::Body, c.muted, keys);
                     super::flex_row()
                         .items_start()
                         .gap(XS)
-                        .child(
-                            super::text(Type::Body, c.muted, keys.to_owned())
-                                .w(px(136.))
-                                .flex_none(),
-                        )
+                        .child(keys.w(px(136.)).flex_none())
                         .child(super::body_text(words).flex_1().min_w_0())
                 }))
-                .children(
-                    section
-                        .note
-                        .map(|note| super::text(Type::Small, c.muted, note)),
-                )
+                .children(section.note.map(super::secondary_text))
         }))
 }
 

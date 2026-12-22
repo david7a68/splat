@@ -95,11 +95,6 @@ pub(crate) fn rest_pointer(shell: &mut Shell, at: Point<Pixels>) {
     });
 }
 
-/// The window's link card (`kit::link_card`).
-pub(crate) fn card_state(shell: &mut Shell) -> kit::link_card::State {
-    shell.read(|root| kit::link_card::state(&root.cards))
-}
-
 fn line(shell: &mut Shell, words: &str) -> gpui::Bounds<Pixels> {
     let found = shell.text_bounds(|text| text == words);
     found.unwrap_or_else(|| panic!("no {words} in {:?}", shell.texts()))
@@ -1101,10 +1096,8 @@ fn a_link_card_names_what_its_press_opens() {
         rest_pointer(shell, link);
         shell.wait(shown_after);
         shell.expect_unclipped("Link card");
-        match card_state(shell) {
-            kit::link_card::State::Shown { card, .. } => (*card).clone(),
-            other => panic!("{words}: {other:?}"),
-        }
+        let card = shell.read_window(kit::link_card::shown_card);
+        (*card.expect(words)).clone()
     };
     for (words, drawn) in [
         (

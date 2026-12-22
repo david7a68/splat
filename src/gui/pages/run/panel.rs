@@ -157,7 +157,9 @@ pub(super) fn render(
         log(&root.pages.run, run, cx)
     } else {
         let id = named(id.clone());
-        kit::scroll::scroll_column_with(id, &scroll, body).into_any_element()
+        kit::scroll_column(id, body)
+            .tracked(&scroll)
+            .into_any_element()
     };
     frame(row, width)
         .child(top)
@@ -436,7 +438,6 @@ fn tile_list(
         let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = named(format!("run-tile-{}", chip_key(run, index, at)));
-        let style = kit::action_tile::appearance(marked);
         let ask = chip_ask(&chip, index, &name);
         let icon = if marked {
             icons::ARMED
@@ -444,10 +445,10 @@ fn tile_list(
             rolls::icon(&chip.link)
         };
         let label = rolls::link_label(&chip.link).to_owned();
-        let words = kit::text::one_line(style.title, c.text, label.clone());
+        let words = kit::action_tile::title(marked, label.clone());
         let title = kit::h_flex()
             .gap(theme::XS)
-            .child(kit::icon(icon, Type::Body, style.icon))
+            .child(kit::icon(icon, Type::Body, c.accent))
             .child(words.flex_1().min_w_0())
             .when(at < 9, |line| {
                 line.child(kit::text(Type::Small, c.faint, format!("Ctrl+{}", at + 1)))
@@ -460,17 +461,16 @@ fn tile_list(
             .flex_col()
             .gap(px(2.0))
             .p(theme::S)
-            .map(|tile| style.frame(tile))
+            .map(|tile| kit::action_tile::frame(tile, marked))
             .child(title)
             .child(kit::secondary_text(detail.clone()))
-            .children(facts.map(kit::secondary_text))
-            .on_click(kit::roll_link::press(ask.clone(), None));
+            .children(facts.map(kit::secondary_text));
         let inspired = run.can_buy_advantage(index);
-        let tile = kit::roll_link::modes(tile.relative(), id.clone(), ask, None, inspired);
+        let tile = kit::roll_link::bind(tile, id.clone(), ask, None, inspired);
         let tile = kit::target(tile, chip.label.clone());
         column = if let Some(display) = spell(at) {
             let preview = kit::spell::Preview {
-                action: kit::spell::Action::Target,
+                press: kit::spell::CHOOSE_TARGET,
                 roll: Some(detail),
                 hint: rolls::with_mode_hint(&chip.link, String::new()),
             };
@@ -483,7 +483,7 @@ fn tile_list(
             ))
         } else {
             let tile = tile.with_tooltip(rolls::with_mode_hint(&chip.link, chip.text));
-            column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
+            column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Border))
         };
     }
     (count, column.into_any_element())
@@ -603,7 +603,7 @@ pub(super) fn compact_actions(
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
-        room -= saves.leading_width(window) + theme::XS;
+        room -= saves.width(window) + theme::XS;
         line = line.child(kit::button::toolbar(saves));
     }
     let more = |count| {
@@ -665,14 +665,18 @@ pub(super) fn reading_column(
         Panel::Log => log(&root.pages.run, run, cx),
         Panel::Encounter => {
             let prep = prep(run, &scroll, cx);
-            kit::scroll::scroll_column_with(named(id), &scroll, prep).into_any_element()
+            kit::scroll_column(named(id), prep)
+                .tracked(&scroll)
+                .into_any_element()
         }
         _ => {
             let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
             let lines = run.state().log.iter().rev().take(rows as usize);
             let lines = lines.map(|line| log_line(line));
             let lines = kit::v_flex().gap(px(2.0)).children(lines);
-            kit::scroll::scroll_column_with(named(id), &scroll, lines).into_any_element()
+            kit::scroll_column(named(id), lines)
+                .tracked(&scroll)
+                .into_any_element()
         }
     };
     let column = frame("run-panel-fight-tabs", width)

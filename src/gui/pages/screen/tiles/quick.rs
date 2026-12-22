@@ -119,7 +119,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             hint = format!("{hint} · {effect}");
         }
         let button = kit::Button::secondary(id, words)
-            .key_before(Some((n + 1).to_string()), holds && !paused)
+            .key_when((n + 1).to_string(), holds && !paused)
             .density(Density::Read);
         let button = match room.content_width() < button.width(window) {
             true => button.compact(),

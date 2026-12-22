@@ -78,7 +78,6 @@ pub struct Party {
     pub opened: BTreeMap<Uuid, String>,
     pub stopping: Option<Vec<String>>,
     pub acts: design::Acts<Party>,
-    parked: BTreeMap<Option<Uuid>, design::Acts<Party>>,
     pub sync_stopped: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
@@ -119,11 +118,9 @@ impl Party {
         let local = campaign.map(|campaign| campaign.id);
         let opened = local.and_then(|local| self.opened.get(&local)).cloned();
         if local != self.campaign {
-            self.parked
-                .insert(self.campaign, std::mem::take(&mut self.acts));
-            self.acts = self.parked.remove(&local).unwrap_or_default();
             self.campaign = local;
             self.linked.clear();
+            self.acts.campaign(local);
             self.stopping = None;
             self.sync_stopped = false;
             let member = opened.as_ref().and_then(|id| id.parse().ok());

@@ -12,9 +12,8 @@ use splat_session_records::encounters::PlanNames;
 pub(super) struct GroupList {
     by_id: HashMap<Uuid, (usize, Option<Print>)>,
     rows: Arc<Vec<Arc<RunGroup>>>,
-    for_any: Vec<usize>,
-    by_encounter: HashMap<Uuid, Vec<usize>>,
-    orphans: Vec<usize>,
+    /// By the encounter that they belong to; `None` holds those for any encounter.
+    by_owner: HashMap<Option<Uuid>, Vec<usize>>,
 }
 
 impl GroupList {
@@ -24,15 +23,7 @@ impl GroupList {
             let print = catalogue.text_of(group.id);
             let print = print.map(|text| Print::of(text.as_bytes()));
             list.by_id.insert(group.id, (at, print));
-            match group.encounter {
-                None => list.for_any.push(at),
-                Some(encounter) => {
-                    list.by_encounter.entry(encounter).or_default().push(at);
-                    if group.encounter_name.is_none() {
-                        list.orphans.push(at);
-                    }
-                }
-            }
+            list.by_owner.entry(group.encounter).or_default().push(at);
         }
         list.rows = Arc::new(rows);
         list
@@ -50,17 +41,9 @@ impl GroupList {
         &self.rows
     }
 
-    pub fn for_any(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
-        self.for_any.iter().map(|&at| &self.rows[at])
-    }
-
-    pub fn for_encounter(&self, id: Uuid) -> impl Iterator<Item = &Arc<RunGroup>> {
-        let places = self.by_encounter.get(&id);
+    pub fn of(&self, encounter: Option<Uuid>) -> impl Iterator<Item = &Arc<RunGroup>> {
+        let places = self.by_owner.get(&encounter);
         places.into_iter().flatten().map(|&at| &self.rows[at])
-    }
-
-    pub fn orphans(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
-        self.orphans.iter().map(|&at| &self.rows[at])
     }
 }
 
@@ -335,14 +318,15 @@ impl Encounters {
         if let Some(reason) = self.held() {
             return PlanOpen::Refused(reason);
         }
-        self.begin_group("");
-        self.group_in_plan = true;
-        PlanOpen::Opened
+        let group = self.named_group("");
+        self.show_in_plan(group)
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
         if self.held().is_none() {
-            self.begin_group(name);
+            let group = self.named_group(name);
+            self.show(group.into());
+            self.focus_name = true;
         }
     }
 
@@ -350,7 +334,7 @@ impl Encounters {
         self.new_group_from_run("");
     }
 
-    fn begin_group(&mut self, name: &str) {
+    fn named_group(&self, name: &str) -> Doc<Team> {
         let base = if name.trim().is_empty() {
             "New group"
         } else {
@@ -362,45 +346,35 @@ impl Encounters {
                 |s: &Snapshot| s.group_names.taken(name, id) || s.encounter_names.taken(name, id);
             self.snapshot.as_ref().is_some_and(taken)
         });
-        self.show(None, Some(Doc::new_group(&name, None)));
-        self.focus_name = true;
+        Doc::new_group(&name, None)
     }
 
-    /// Put these editors on screen in place of what was open.
-    pub(super) fn show(&mut self, draft: Option<Encounter>, group: Option<Doc<Team>>) {
-        let empty = group.as_ref().is_some_and(|group| group.rows.is_empty());
-        self.pane = [NarrowPane::Roster, NarrowPane::Add][usize::from(empty)];
-        self.draft = draft;
-        self.group = group;
-        self.creature = None;
-        self.group_in_plan = false;
-        self.from_session = None;
-        self.plan_on_save = false;
-        self.expanded = None;
-        self.search.clear();
-        self.row_acts.clear();
-        self.acts.changed(SAVED);
-        self.take_refusal();
+    fn show_in_plan(&mut self, group: Doc<Team>) -> PlanOpen {
+        self.focus_name = group.baseline.is_none();
+        self.show(Open {
+            in_plan: true,
+            ..group.into()
+        });
+        PlanOpen::Opened
     }
 
     pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {
         if let Some(reason) = self.held() {
             return PlanOpen::Refused(reason);
         }
-        if !self.open_group_file(path, active, None) {
-            return PlanOpen::Failed;
+        match self.read_group(path, active, None) {
+            Some(group) => self.show_in_plan(group),
+            None => PlanOpen::Failed,
         }
-        self.group_in_plan = true;
-        PlanOpen::Opened
     }
 
     pub fn group_open_in_plan(&self) -> bool {
-        self.group_in_plan && self.group.is_some()
+        self.open.in_plan && self.open.group.is_some()
     }
 
     /// The discarded group of the plan can come back.
     pub fn group_discard_in_plan(&self) -> Option<&design::acts::Act<Self>> {
-        let open = self.group_in_plan && self.group.is_none();
+        let open = self.open.in_plan && self.open.group.is_none();
         let mut acts = self.acts.newest_first().filter(|_| open);
         acts.find(|act| act.object.starts_with(GROUP_DRAFT))
     }
@@ -410,8 +384,8 @@ impl Encounters {
             return PlanOpen::Refused(reason);
         }
         self.new_encounter();
-        self.from_session = session;
-        self.plan_on_save = true;
+        self.open.from_session = session;
+        self.open.plan_on_save = true;
         PlanOpen::Opened
     }
 
@@ -419,12 +393,9 @@ impl Encounters {
         if self.held().is_some() {
             return;
         }
-        let mut draft = Encounter::new();
-        if let Some(snapshot) = &self.snapshot {
-            let party = snapshot.creatures.iter().filter(|c| c.party);
-            draft.rows.extend(party.map(|c| Row::slot(c.id, "party")));
-        }
-        self.show(Some(draft), None);
+        let snapshot = self.snapshot.as_ref();
+        let draft = snapshot.map_or_else(Encounter::new, Encounter::for_party);
+        self.show(draft.into());
         self.focus_name = true;
     }
 
@@ -445,13 +416,13 @@ impl Encounters {
         if draft.id != id {
             return Err(GONE.to_owned());
         }
-        self.show(Some(draft), None);
-        self.from_session = session;
+        self.show(draft.into());
+        self.open.from_session = session;
         Ok(())
     }
 
     pub fn open_group_id(&self) -> Option<Uuid> {
-        let open = self.group.as_ref().filter(|_| !self.group_in_plan);
+        let open = self.open.group.as_ref().filter(|_| !self.open.in_plan);
         open.filter(|group| group.baseline.is_some())
             .map(|group| group.id)
     }
@@ -475,20 +446,31 @@ impl Encounters {
         active: &Campaign,
         expected: Option<Uuid>,
     ) -> bool {
-        let read = Doc::open_group(&active.path, path, self.snapshot.as_ref());
-        match read {
-            Ok(group) if expected.is_none_or(|id| group.id == id) => {
-                self.show(None, Some(group));
-                return true;
-            }
-            Ok(_) => self.fail("The group file changed. Open it from Groups."),
-            Err(error) => self.fail(error),
+        let group = self.read_group(path, active, expected);
+        let read = group.is_some();
+        if let Some(group) = group {
+            self.show(group.into());
         }
-        false
+        read
+    }
+
+    fn read_group(
+        &mut self,
+        path: &str,
+        active: &Campaign,
+        expected: Option<Uuid>,
+    ) -> Option<Doc<Team>> {
+        let why = match Doc::open_group(&active.path, path, self.snapshot.as_ref()) {
+            Ok(group) if expected.is_none_or(|id| group.id == id) => return Some(group),
+            Ok(_) => "The group file changed. Open it from Groups.".into(),
+            Err(error) => error,
+        };
+        self.fail(why);
+        None
     }
 
     pub fn open_encounter(&self) -> Option<Uuid> {
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         draft.baseline.as_ref().map(|_| draft.id)
     }
 
@@ -506,15 +488,16 @@ impl Encounters {
     }
 
     pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
-        let open = self.draft.is_some() || self.group.is_some();
-        if self.group.is_none() && self.open_encounter() == id && (id.is_some() || !open) {
+        let open = self.open.draft.is_some() || self.open.group.is_some();
+        if self.open.group.is_none() && self.open_encounter() == id && (id.is_some() || !open) {
             return true;
         }
         if self.held().is_some() {
             return false;
         }
         let Some(id) = id else {
-            self.show(None, None);
+            self.aside = Open::default();
+            self.show(Open::default());
             return true;
         };
         match self.edit_from_plan(id, None, active) {
@@ -527,14 +510,14 @@ impl Encounters {
     }
 
     pub fn end_session_route(&mut self) {
-        self.from_session = None;
+        self.open.from_session = None;
     }
 
     /// The name of an encounter, with its folder when another one has the same name.
     pub fn encounter_label(&self, id: Uuid) -> Option<String> {
         let templates = &self.snapshot.as_ref()?.templates;
         let row = templates.first_with_id(id);
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.id == id) {
+        if let Some(draft) = self.open.draft.as_ref().filter(|draft| draft.id == id) {
             let same = usize::from(row.is_some_and(|row| row.name == draft.name));
             return Some(match row {
                 _ if templates.named_count(&draft.name) <= same => draft.name.clone(),
@@ -545,6 +528,7 @@ impl Encounters {
         let row = row?;
         let alone = templates.named_count(&row.name) < 2
             && self
+                .open
                 .draft
                 .as_ref()
                 .is_none_or(|draft| draft.name != row.name);
@@ -563,7 +547,7 @@ impl Encounters {
         let words = words.trim().to_lowercase();
         let held = snapshot.templates.holding(&words);
         let places = (0..held.len()).filter_map(|row| held.at(row));
-        let open = self.draft.as_ref();
+        let open = self.open.draft.as_ref();
         let own = open.filter(|draft| draft.name.to_lowercase().contains(&words));
         let ids = places
             .map(|place| snapshot.templates[place].id)

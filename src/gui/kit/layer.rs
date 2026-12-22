@@ -5,23 +5,23 @@ use gpui::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 thread_local! {
-    static ROOMS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+    static ROOMS: RefCell<Vec<Range<Pixels>>> = const { RefCell::new(Vec::new()) };
 }
 
 #[derive(Default)]
 pub(super) struct Layers {
-    pub(super) filters: HashMap<ElementId, super::creature_filter::Open>,
-    pub(super) cards: super::link_card::Owner,
+    pub(super) cards: super::link_card::Cards,
     pub(super) tab_out: Option<gpui::FocusHandle>,
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,
+    pub(super) find: super::find::Drawn,
     pub(super) undo: super::undo_key::Drawn,
-    pub(super) splitter: Option<ElementId>,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
-    pub(super) primary: super::button::Primary,
+    pub(super) primary: Option<ElementId>,
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
     pub(super) popup: super::menu::OpenPopup,
@@ -48,6 +48,7 @@ pub(super) fn get<'a>(window: &Window, cx: &'a App) -> Option<&'a Layers> {
         .get(&window.window_handle().window_id())
 }
 
+/// A pane that holds menus: they stay clear of its scroll bar.
 pub fn scroll_room(column: impl IntoElement, inset: Pixels) -> Div {
     gpui::div()
         .relative()
@@ -61,81 +62,11 @@ pub fn scroll_room_start(inset: Pixels) -> impl IntoElement {
     room_start(inset + crate::gui::theme::SCROLL_BAR_WIDTH)
 }
 
-pub fn column_menu<const N: usize>(
-    menu: super::MenuButton,
-    columns: [std::ops::Range<Pixels>; N],
-) -> Div {
-    gpui::div()
-        .relative()
-        .child(super::on_prepaint(move |trigger, window, _| {
-            ROOMS.with(|rooms| {
-                let mut rooms = rooms.borrow_mut();
-                let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
-                let x = trigger.center().x - room.left();
-                if let Some(column) = columns
-                    .into_iter()
-                    .filter(|column| !column.is_empty())
-                    .min_by_key(|column| (x - x.clamp(column.start, column.end)).abs())
-                {
-                    room.origin.x += column.start;
-                    room.size.width = column.end - column.start;
-                }
-                rooms.push(room);
-            });
-        }))
-        .child(menu)
-        .child(room_end())
-}
-
+/// The layers of what follows, up to `room_end`, stay between the sides of this place.
 pub fn room_start(right: Pixels) -> impl IntoElement {
-    body_room_start(right, px(0.))
-}
-
-pub(super) fn body_room_start(right: Pixels, below: Pixels) -> impl IntoElement {
     super::on_prepaint(move |bounds, _, _| {
-        let mut room = bounds;
-        room.size.width = (room.size.width - right).max(px(0.0));
-        room.size.height += below;
-        ROOMS.with(|rooms| rooms.borrow_mut().push(room));
+        push_room(bounds.left()..(bounds.right() - right).max(bounds.left()));
     })
-}
-
-pub fn body_height_start(gap: Pixels) -> impl IntoElement {
-    body_height_start_inset(gap, px(0.))
-}
-
-pub fn body_height_start_inset(gap: Pixels, right: Pixels) -> impl IntoElement {
-    super::on_prepaint(move |trigger, window, _| {
-        ROOMS.with(|rooms| {
-            let mut rooms = rooms.borrow_mut();
-            let mut room = rooms.last().copied().unwrap_or_else(|| window_room(window));
-            if let [.., body, _] = rooms.as_slice()
-                && trigger.top() < room.bottom()
-                && trigger.bottom() > room.top()
-            {
-                room.origin.y = body.origin.y;
-                room.size.height = body.size.height;
-                if trigger.left() >= body.right() + gap {
-                    let left = body.right() + gap;
-                    room.size.width = (room.right() - left - right).max(px(0.));
-                    room.origin.x = left;
-                } else {
-                    room = room.intersect(body);
-                }
-            }
-            rooms.push(room);
-        });
-    })
-}
-
-pub fn in_window(menu: impl IntoElement) -> Div {
-    gpui::div()
-        .relative()
-        .child(super::on_prepaint(|_, window, _| {
-            ROOMS.with(|rooms| rooms.borrow_mut().push(window_room(window)));
-        }))
-        .child(menu)
-        .child(room_end())
 }
 
 pub fn room_end() -> impl IntoElement {
@@ -144,8 +75,55 @@ pub fn room_end() -> impl IntoElement {
     })
 }
 
+fn push_room(room: Range<Pixels>) {
+    ROOMS.with_borrow_mut(|rooms| rooms.push(room));
+}
+
+/// The menu of a line over several columns stays in the column under its button.
+pub fn column_menu(
+    menu: super::MenuButton,
+    columns: impl IntoIterator<Item = Range<Pixels>> + 'static,
+) -> Div {
+    let start = super::on_prepaint(move |trigger, window, _| {
+        let left = room(window).left();
+        let x = trigger.center().x - left;
+        let away = |column: &Range<Pixels>| (x - x.clamp(column.start, column.end)).abs();
+        let columns = columns.into_iter().filter(|column| !column.is_empty());
+        let column = columns.min_by_key(away).unwrap_or_default();
+        push_room(left + column.start..left + column.end);
+    });
+    gpui::div()
+        .relative()
+        .child(start)
+        .child(menu)
+        .child(room_end())
+}
+
+/// A menu that can lie over the whole window.
+pub fn in_window(menu: impl IntoElement) -> Div {
+    let start = super::on_prepaint(|_, window, _| push_room(S..window.viewport_size().width - S));
+    gpui::div()
+        .relative()
+        .child(start)
+        .child(menu)
+        .child(room_end())
+}
+
+/// Where a layer can lie: the height of the window, between the sides of its pane.
+fn room(window: &Window) -> Bounds<Pixels> {
+    let size = window.viewport_size();
+    let window = S..(size.width - S).max(S);
+    let pane = ROOMS.with_borrow(|rooms| rooms.last().cloned());
+    let sides = pane.unwrap_or_else(|| window.clone());
+    Bounds::from_corners(
+        point(sides.start.max(window.start), S),
+        point(sides.end.min(window.end), (size.height - S).max(S)),
+    )
+}
+
+/// The control that a layer opens from, and the room of the layer.
 #[derive(Clone, Copy)]
-struct Anchor {
+pub(super) struct Anchor {
     trigger: Bounds<Pixels>,
     room: Bounds<Pixels>,
 }
@@ -165,33 +143,10 @@ pub fn attach(
     )
 }
 
+/// A layer that only shows: the pointer and the keys go to what is under it.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
-    let over = gpui::div().absolute().top_0().left_0().size_full();
+    let over = gpui::div().absolute().inset_0();
     placed(over, id, false, Origin::Passive, layer)
-}
-
-pub(super) fn focus_tip(layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
-    const ID: &str = "focused-row-hint";
-    gpui::div()
-        .absolute()
-        .inset_0()
-        .child(super::on_prepaint(|bounds, window, cx| {
-            let mask = window.content_mask().bounds;
-            let room = window_room(window);
-            let anchors = &mut of(window, cx).anchors;
-            if bounds.intersects(&mask) {
-                anchors.insert(
-                    ID.into(),
-                    Anchor {
-                        trigger: bounds.intersect(&mask),
-                        room,
-                    },
-                );
-            } else {
-                anchors.remove(&ElementId::from(ID));
-            }
-        }))
-        .child(placed_layer(&ID.into(), false, Origin::Passive, layer))
 }
 
 fn placed(
@@ -203,19 +158,21 @@ fn placed(
 ) -> Div {
     let placed_id = id.clone();
     container
-        .child(super::on_prepaint(move |trigger, window, cx| {
-            let viewport = window_room(window);
-            let room = ROOMS
-                .with_borrow(|rooms| rooms.last().copied())
-                .unwrap_or(viewport)
-                .intersect(&viewport);
-            let mut anchor = Anchor { trigger, room };
-            if out_of_view(&anchor)
-                && let Some((trigger, room)) = super::menu::stand_in(&placed_id, window, cx)
-            {
-                anchor = Anchor { trigger, room };
-            }
-            of(window, cx).anchors.insert(placed_id, anchor);
+        .child(super::on_prepaint(move |bounds, window, cx| {
+            let trigger = bounds.intersect(&window.content_mask().bounds);
+            let room = room(window);
+            // A menu at a point has an empty trigger; one out of view has a negative size.
+            let hidden = trigger.size.width < px(0.) || trigger.size.height < px(0.);
+            let anchor = if hidden {
+                super::menu::stand_in(&placed_id, window, cx)
+            } else {
+                Some(Anchor { trigger, room })
+            };
+            let anchors = &mut of(window, cx).anchors;
+            match anchor {
+                Some(anchor) => anchors.insert(placed_id, anchor),
+                None => anchors.remove(&placed_id),
+            };
         }))
         .child(placed_layer(id, match_width, origin, layer))
 }
@@ -231,7 +188,6 @@ pub(super) fn at_line(
     id: &ElementId,
     line: Option<Bounds<Pixels>>,
     column: gpui::ScrollHandle,
-    short: bool,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> AnyElement {
     let key = id.clone();
@@ -239,21 +195,18 @@ pub(super) fn at_line(
         .absolute()
         .inset_0()
         .child(super::on_prepaint(move |_, window, cx| {
-            let mut room = column.bounds();
-            room.size.width -= crate::gui::theme::SCROLL_BAR_WIDTH;
+            let mut view = column.bounds();
+            view.size.width -= crate::gui::theme::SCROLL_BAR_WIDTH;
             if let Some((grid, _)) = &of(window, cx).grid_columns {
-                room = *grid;
-            } else if short && let Some(form) = ROOMS.with(|rooms| rooms.borrow().last().copied()) {
-                room.origin.y = form.top();
-                room.size.height = form.size.height;
+                view = *grid;
             }
-            let room = room.intersect(&window_room(window));
             // The start of a long selection can be outside the viewport.
-            let mut trigger = line.unwrap_or(Bounds::new(room.origin, gpui::size(px(0.), XS)));
-            trigger.origin.y = trigger.top().clamp(
-                room.top(),
-                (room.bottom() - trigger.size.height).max(room.top()),
-            );
+            let mut trigger = line.unwrap_or(Bounds::new(view.origin, gpui::size(px(0.), XS)));
+            let last = (view.bottom() - trigger.size.height).max(view.top());
+            trigger.origin.y = trigger.top().clamp(view.top(), last);
+            let mut room = room(window);
+            room.origin.x = view.left();
+            room.size.width = view.size.width;
             of(window, cx).anchors.insert(key, Anchor { trigger, room });
         }))
         .child(placed_layer(id, false, Origin::Line, layer))
@@ -271,28 +224,23 @@ fn placed_layer(
     let draw = canvas(
         move |_, window, cx| {
             use gpui::AvailableSpace::MaxContent;
-            let anchor = anchor(&id, window, cx)?;
-            if out_of_view(&anchor) {
-                return None;
-            }
-            let Anchor { trigger, room } = anchor;
+            let Anchor { trigger, room } = trigger_of(&id, window, cx)?;
             let width = room.size.width;
-            let (below, above) = spaces(&anchor);
+            let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));
+            let above = (trigger.top() - room.top() - XS).max(px(0.));
             let min = if match_width {
-                trigger.size.width.min(width)
+                trigger.size.width
             } else {
                 px(0.)
             };
             let mut child = gpui::div()
-                .min_w(min)
+                .min_w(min.min(width))
                 .max_w(width)
                 .child(layer(width, below.max(above)))
                 .into_any_element();
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
-            let x = trigger
-                .left()
-                .min(room.right() - size.width)
-                .max(room.left());
+            let right = room.right() - size.width;
+            let x = trigger.left().min(right).max(room.left());
             let y = if size.height <= below || below >= above {
                 trigger.bottom() + XS
             } else {
@@ -300,7 +248,7 @@ fn placed_layer(
             };
             let position = point(x.round(), y.round());
             if at_line {
-                ROOMS.with_borrow_mut(|rooms| rooms.push(room));
+                push_room(room.left()..room.right());
             }
             child.prepaint_at(position, window, cx);
             if at_line {
@@ -327,43 +275,13 @@ fn placed_layer(
     deferred(draw).with_priority(if at_line { 1 } else { 3 })
 }
 
-fn window_room(window: &Window) -> Bounds<Pixels> {
-    let size = window.viewport_size();
-    Bounds::new(
-        point(S, S),
-        gpui::size(
-            (size.width - S * 2.0).max(px(0.0)),
-            (size.height - S * 2.0).max(px(0.0)),
-        ),
-    )
-}
-
-fn spaces(anchor: &Anchor) -> (Pixels, Pixels) {
-    let below = anchor.room.bottom() - anchor.trigger.bottom() - XS;
-    let above = anchor.trigger.top() - anchor.room.top() - XS;
-    (below.max(px(0.0)), above.max(px(0.0)))
-}
-
-pub(super) fn trigger_of(
-    id: &ElementId,
-    window: &Window,
-    cx: &App,
-) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-    let anchor = anchor(id, window, cx)?;
-    Some((anchor.trigger, anchor.room))
-}
-
-fn anchor(id: &ElementId, window: &Window, cx: &App) -> Option<Anchor> {
+pub(super) fn trigger_of(id: &ElementId, window: &Window, cx: &App) -> Option<Anchor> {
     get(window, cx)?.anchors.get(id).copied()
-}
-
-fn out_of_view(anchor: &Anchor) -> bool {
-    anchor.trigger.top() >= anchor.room.bottom() || anchor.trigger.bottom() <= anchor.room.top()
 }
 
 pub fn begin_frame(window: &Window, cx: &mut App) {
     let layers = of(window, cx);
-    layers.primary = super::button::Primary::default();
+    layers.primary = None;
     layers.raised = false;
     layers.dialog = None;
 }
@@ -380,10 +298,4 @@ pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
     if cx.has_global::<Windows>() {
         cx.global_mut::<Windows>().0.remove(&id);
     }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.contains_key(&id))
 }

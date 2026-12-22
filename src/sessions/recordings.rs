@@ -780,10 +780,13 @@ impl Sessions {
             (Some(true), _) => {
                 let words = format!("Recording saved: {}.", recording_title(&path));
                 self.acts.say(session, words.clone());
+                self.acts.owned_by(session);
                 self.raise(Ended::Saved, session, words, Some(&path));
             }
             (Some(false), _) => {
-                self.acts.say(session, format!("Nothing was recorded for “{label}”."));
+                let words = format!("Nothing was recorded for “{label}”.");
+                self.acts.say(session, words);
+                self.acts.owned_by(session);
             }
         }
         self.refresh_recordings();
@@ -1003,6 +1006,7 @@ impl Sessions {
                     Some(_) => Ended::Warned,
                     None => {
                         self.acts.say(processed_key(session), words.clone());
+                        self.acts.owned_by(session);
                         Ended::Processed
                     }
                 };
@@ -1163,7 +1167,10 @@ impl Sessions {
         }
         match (deleted, self.selected) {
             (Err(why), _) => self.acts.refuse(why),
-            (Ok(words), Some(session)) => self.acts.say(session, words),
+            (Ok(words), Some(session)) => {
+                self.acts.say(session, words);
+                self.acts.owned_by(session);
+            }
             (Ok(_), None) => {}
         }
         self.refresh_recordings();

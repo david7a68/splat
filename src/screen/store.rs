@@ -5,6 +5,7 @@ use crate::design::Acts;
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::state_context::StateContext;
 use splat_campaign::file_batch::{remove_read, write};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -239,6 +240,8 @@ pub struct DmScreen {
     follow: Follow,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
+    /// The screens of the campaigns that were open before, with their results.
+    others: HashMap<PathBuf, DmScreen>,
     pub select: Option<(TileKey, Option<String>, bool)>,
 }
 
@@ -254,6 +257,7 @@ impl Default for DmScreen {
             follow: Follow::default(),
             revision: Revised::new(0),
             acts: Acts::default(),
+            others: HashMap::new(),
             select: None,
         }
     }
@@ -262,10 +266,14 @@ impl Default for DmScreen {
 impl DmScreen {
     pub fn follow(&mut self, root: Option<&Path>, shown: bool, look: bool, ctx: &StateContext) {
         if root != self.root.as_deref() {
-            *self = Self {
-                root: root.map(Path::to_path_buf),
-                ..Self::default()
-            };
+            let mut old = std::mem::take(self);
+            old.acts.take_refusal();
+            let mut others = std::mem::take(&mut old.others);
+            if let Some(root) = old.root.clone() {
+                others.insert(root, old);
+            }
+            *self = root.and_then(|r| others.remove(r)).unwrap_or_default();
+            (self.root, self.others) = (root.map(Path::to_path_buf), others);
             self.read_file();
         } else if root.is_some() && self.follow.due(shown, look, ctx) {
             self.read_file();
@@ -451,8 +459,8 @@ impl DmScreen {
         let object_key = format!("{grid}{parts}");
         let stale = self.acts.newest_first();
         let stale = stale.filter(|act| overlap(&act.object, &object_key));
-        for id in stale.map(|act| act.id).collect::<Vec<_>>() {
-            self.acts.dismiss(id);
+        for object in stale.map(|act| act.object.clone()).collect::<Vec<_>>() {
+            self.acts.changed(object);
         }
         let words = format!("{} {object}{place}.", past(verb));
         let label = match verb {
@@ -468,9 +476,7 @@ impl DmScreen {
     fn put_back(&mut self, id: &str, was: &Was, shows: Option<Selection>) -> Result<(), String> {
         let nothing = |screen: &mut Self| {
             screen.acts.clear();
-            let words = "Nothing was put back. DM screen.json changed since.";
-            screen.acts.refuse(words);
-            Err(words.to_owned())
+            Err("Nothing was put back. DM screen.json changed since.".to_owned())
         };
         match self.fresh() {
             Err(why) if why == CHANGED => return nothing(self),

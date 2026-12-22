@@ -405,11 +405,14 @@ impl Reader {
             path,
         });
         if scope != self.scope {
+            let acts = std::mem::take(&mut self.inventory.acts);
             *self = Self {
                 scope,
                 selected: opened.map(str::to_owned),
                 ..Self::default()
             };
+            self.inventory.acts = acts;
+            self.inventory.acts.campaign(self.local_scope());
             self.load_cache(ctx);
         }
         self.on_page = visible;

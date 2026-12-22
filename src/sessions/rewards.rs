@@ -50,6 +50,14 @@ impl Rewards {
         }
     }
 
+    /// Another campaign is open. The parked notes wait for an Undo in their own.
+    pub(super) fn close(&mut self) {
+        *self = Self {
+            parked: std::mem::take(&mut self.parked),
+            ..Self::default()
+        };
+    }
+
     pub(super) fn open(&mut self, note: &Note) -> Result<Draft, String> {
         if let Some(mut draft) = self.parked.remove(&note.id)
             && draft.follow_rewards(note)
@@ -373,7 +381,8 @@ impl Sessions {
     ) {
         self.rewards.fault = None;
         if let Some(order) = shown.undo {
-            return design::acts::undo(self, |sessions| &mut sessions.acts, order);
+            design::acts::undo(self, |sessions| &mut sessions.acts, order);
+            return;
         }
         if shown.status == RewardStatus::Available
             && let Err(why) = self.add_rewards(&shown.offer, book, directory, saved, expected)
@@ -475,6 +484,7 @@ impl Sessions {
                 undone.map(drop).map_err(failed)
             },
         );
+        self.acts.owned_by(note);
         Ok(Some(at + end))
     }
 

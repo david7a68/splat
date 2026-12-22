@@ -43,7 +43,7 @@ pub(super) fn follow(
     window: &mut Window,
     cx: &mut App,
 ) {
-    crate::gui::kit::link_card::followed(window, cx);
+    crate::gui::kit::link_card::escape(window, cx);
     window.refresh();
     if let Some(on_target) = &doc.on_target {
         return on_target(target, window, cx);

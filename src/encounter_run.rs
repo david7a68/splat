@@ -2969,6 +2969,7 @@ mod tests {
         linked(&mut setup, 0, "11");
         setup.fixture_row(0).npc = true;
         first_sync(&mut setup, 30, 0);
+        setup.fixture_state().random = Random::controlled([1; 9]);
         let before = json(&setup);
         let refused = setup.apply(Command::HpBy(1, start::HpBy::Rolled));
         assert_eq!(

@@ -13,44 +13,63 @@ use std::{
 use uuid::Uuid;
 
 pub mod key {
-    pub const ENCOUNTERS: &str = "encounters";
-    pub const ENCOUNTER_CHOICES: &str = "encounter-choices";
-    pub const ENCOUNTER_LOOT_ROLLS: &str = "encounter-loot-rolls";
-    pub const ENTRY_NAMES: &str = "entry-names";
-    pub const LIBRARY_COPY: &str = "library-copy";
-    pub const LIBRARY_FORMS: &str = "library-forms";
-    pub const LIBRARY_SOURCE: &str = "library-source/";
-    pub const LOOKUP_NPC: &str = "lookup-npc";
-    pub const LOOKUP_READER: &str = "lookup-reader";
-    pub const LOOT: &str = "loot";
-    pub const PACKAGE_CHOICES: &str = "package-choices";
-    pub const PACKAGE_REVIEW: &str = "package-review";
-    pub const PARTY_CHARACTER: &str = "party/character";
-    pub const PARTY_SHEET_EDITS: &str = "party/sheet-edits";
-    pub const RECORDING: &str = "recording";
-    pub const RUN_SETTINGS: &str = "run-settings";
-    pub const SCREEN_SETTINGS: &str = "screen-settings";
-    pub const SESSION_FORM: &str = "session-form";
-    pub const SESSION_NOTE: &str = "session-note";
-    pub const SESSION_SCENES: &str = "session-scenes";
-    pub const SLASH_NPCS: &str = "slash-npcs";
-    pub const TEMPLATE_BODY: &str = "template-body";
-    pub const TIMELINE_FAILED: &str = "timeline-failed";
-    pub const TRACKER_CHOICES: &str = "tracker-choices";
-    pub const WORLD_ANSWER: &str = "world-answer";
-    pub const WORLD_ANSWERS_KEPT: &str = "world-answers-kept";
-    pub const WORLD_NPC: &str = "world-npc";
-    pub const WORLD_READER: &str = "world-reader";
-    pub const WORLD_REPAIRS: &str = "world-repairs";
-    pub const WORLD_TEXT: &str = "world-text";
-    pub const WORLD_THREADS: &str = "world-threads";
+    macro_rules! keys {
+        ($($name:ident = $key:literal;)*) => {
+            $(pub const $name: &str = $key;)*
+            const ALL: &[&str] = &[$($key),*];
+        };
+    }
+
+    keys! {
+        ENCOUNTERS = "encounters";
+        ENTRY_NAMES = "entry-names";
+        LIBRARY_COPY = "library-copy";
+        LIBRARY_FORMS = "library-forms";
+        LIBRARY_SOURCE = "library-source/";
+        LOOKUP_NPC = "lookup-npc";
+        LOOKUP_READER = "lookup-reader";
+        PACKAGE_CHOICES = "package-choices";
+        PACKAGE_REVIEW = "package-review";
+        PARTY_CHARACTER = "party/character";
+        PARTY_SHEET_EDITS = "party/sheet-edits";
+        RECORDING = "recording";
+        RUN_SETTINGS = "run-settings";
+        SCREEN_SETTINGS = "screen-settings";
+        SESSION_FORM = "session-form";
+        SESSION_NOTE = "session-note";
+        SESSION_SCENES = "session-scenes";
+        SLASH_NPCS = "slash-npcs";
+        TEMPLATE_BODY = "template-body";
+        TIMELINE_FAILED = "timeline-failed";
+        TRACKER_CHOICES = "tracker-choices";
+        WORLD_ANSWER = "world-answer";
+        WORLD_ANSWERS_KEPT = "world-answers-kept";
+        WORLD_NPC = "world-npc";
+        WORLD_READER = "world-reader";
+        WORLD_REPAIRS = "world-repairs";
+        WORLD_TEXT = "world-text";
+        WORLD_THREADS = "world-threads";
+    }
+
+    /// A form of this version asks for `key`. Another key is from another version of Splat.
+    pub(super) fn known(key: &str) -> bool {
+        let mut parts = key.rsplit('/');
+        let (last, group) = (parts.next().unwrap_or_default(), parts.next());
+        let field = matches!(last, "note" | "effect" | "arrival" | "outcome");
+        let slot = last.parse::<u64>().is_ok();
+        ALL.contains(&key)
+            || field && key.starts_with("run/")
+            || slot && (group == Some("rest") || key.starts_with(LIBRARY_SOURCE))
+    }
 
     pub fn source(slot: usize) -> String {
         format!("{LIBRARY_SOURCE}{slot}")
     }
 
     pub fn run(owner: &str, field: &str) -> String {
-        format!("{owner}/{field}")
+        let key = format!("{owner}/{field}");
+        debug_assert!(known(&key), "{key}");
+        key
     }
 
     pub fn rest(owner: &str, character: u64) -> String {
@@ -362,6 +381,16 @@ impl Drafts {
             revision,
         };
         (claim, work)
+    }
+
+    /// Keep the work that no form of this version can show, and name it to the DM.
+    pub fn set_aside_unknown(&mut self) {
+        for key in self.keys("").iter().filter(|key| !key::known(key)) {
+            match self.entries[key].value().cloned() {
+                Some(value) => self.set_aside(key, value),
+                None => drop(self.entries.remove(key)),
+            }
+        }
     }
 
     fn set_aside(&mut self, key: &str, value: Value) {

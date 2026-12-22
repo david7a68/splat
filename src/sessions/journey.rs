@@ -26,6 +26,11 @@ pub struct RoadFight {
     pub runs: SavedRuns,
 }
 
+/// The object of the result, for `Acts`.
+pub fn road_key(journey: &str) -> String {
+    format!("road:{journey}")
+}
+
 fn read(body: &str, session: Uuid, events: &[timeline::Event], files: Files<'_>) -> Rows {
     let words = Words {
         session: Some(session),
@@ -177,11 +182,12 @@ impl Sessions {
             .map_err(|fault: ActFault| format!("Plan line not added. {}", fault.words()))?;
         let name = &chosen.name;
         self.acts.done(
-            format!("road:{note}:{journey}"),
+            road_key(journey),
             format!("“{name}” is in the plan."),
             format!("Undo add {name}"),
             move |sessions| sessions.undo_write(note, &undo),
         );
+        self.acts.owned_by(note);
         Ok(())
     }
 

@@ -270,12 +270,14 @@ fn step_row(
         step.range.clone(),
     )
     .well(well.max(stepper::well_for(window, digits)))
-    .inline_note(step.note.clone())
+    .beside()
     .blocked((!writable).then_some(READ_ONLY))
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.with(root, |sync| sync.step(&changed, *value));
     }));
-    row(&step.label, label, kit::h_flex().child(stepper))
+    let note = step.note.clone().map(kit::help);
+    let stepper = kit::h_flex().gap(S).child(stepper).children(note);
+    row(&step.label, label, stepper)
 }
 
 pub(crate) fn run_life(

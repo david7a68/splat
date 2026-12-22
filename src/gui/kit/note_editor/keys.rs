@@ -371,8 +371,6 @@ impl Ed<'_, '_> {
         find::Replaced::Done {
             count: count.unwrap_or(0),
             after: after.map(|selection| selection.head.get()),
-            kept_cells: replaced.kept_cells,
-            kept_links: replaced.kept_links,
         }
     }
 

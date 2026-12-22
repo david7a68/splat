@@ -1035,7 +1035,7 @@ fn links_list(
         });
     };
     let types = act.clone();
-    let list = Hosted::with_search_words(
+    let list = Hosted::new(
         id,
         name,
         (Rows, view),

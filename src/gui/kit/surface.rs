@@ -1,12 +1,5 @@
 use crate::gui::theme::colors;
-use gpui::{
-    Div, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement,
-    Styled,
-};
-
-pub fn raised(frame: impl IntoElement) -> impl IntoElement {
-    frame
-}
+use gpui::{Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled};
 
 pub fn hovered(row: Stateful<Div>, hovers: bool) -> Stateful<Div> {
     if !hovers {

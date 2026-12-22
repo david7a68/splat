@@ -511,8 +511,6 @@ pub struct ByHand {
     pub selected: Option<Uuid>,
     pub form: Option<Draft>,
     pub acts: Acts<ByHand>,
-    /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
-    parked: BTreeMap<Option<Uuid>, Acts<ByHand>>,
     portraits_for: Option<(Option<u64>, Revision)>,
 }
 
@@ -546,15 +544,14 @@ impl ByHand {
 
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
-            let id = |root: &Option<(Uuid, PathBuf)>| root.as_ref().map(|(id, _)| *id);
-            let shown = std::mem::take(&mut self.acts);
-            self.parked.insert(id(&self.root), shown);
-            self.acts = self.parked.remove(&id(&campaign)).unwrap_or_default();
+            self.acts.campaign(campaign.as_ref().map(|(id, _)| *id));
             self.root = campaign;
             self.selected = None;
             self.form = None;
             self.reload();
         }
+        let open = self.form.as_ref().map(Draft::key);
+        self.acts.open(open.unwrap_or_default());
     }
 
     pub fn reload(&mut self) {

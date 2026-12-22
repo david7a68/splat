@@ -170,7 +170,7 @@ fn item(
     let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
     let details = format!("party-bar-details-{}", glance.id);
     let tip = (keyboard && !kit::menu::any_open(window, cx))
-        .then(|| kit::tooltip::focus_tip(hover.clone(), details));
+        .then(|| kit::tooltip::anchored_named("party-bar-tip", hover.clone(), details));
     let row = cell(ElementId::Name(id))
         .w(width)
         .overflow_hidden()
@@ -223,7 +223,7 @@ pub(crate) fn parts(
     });
     let (now, max) = (glance.hp, glance.max_hp);
     let width = hp_width(window, glance);
-    let readout = kit::hp::readout_in_slot(now, max, Type::Small, max_slot(window, glance));
+    let readout = kit::hp::readout_in_slot(now, max, max_slot(window, glance));
     let hp = kit::v_flex()
         .flex_none()
         .w(width)
@@ -261,7 +261,7 @@ pub(crate) fn parts(
                 .into_any_element()
         });
     let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT);
-    let temp = || kit::hp::temp(glance.temp, Type::Small);
+    let temp = || kit::hp::temp(glance.temp);
     Parts {
         portrait: step.portrait.then(|| portrait().into_any_element()),
         name,

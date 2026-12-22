@@ -26,8 +26,6 @@ pub(super) trait Host: 'static {
     fn page_focus(&self) -> &gpui::FocusHandle;
 }
 
-pub(crate) struct Sample(());
-
 #[cfg(test)]
 impl Host for super::SplatRoot {
     fn page_focus(&self) -> &gpui::FocusHandle {
@@ -59,9 +57,8 @@ pub(crate) struct Gallery {
     pub pressed: Vec<&'static str>,
 
     pub fights: Option<usize>,
-    pub gone: Option<u32>,
-    pub revision: u64,
     pub fight: Option<u32>,
+    pub gone: Option<u32>,
     pub picked: Option<kit::Pick<u32>>,
 
     pub rematch: Option<u32>,
@@ -92,10 +89,10 @@ fn fight(key: u32) -> (String, Option<String>) {
 impl<V: Host> kit::PickerSource<V> for Fights {
     type Key = u32;
     type Matches = Vec<u32>;
-    type Revision = u64;
+    type Revision = (Option<usize>, Option<u32>);
 
-    fn revision(&self, root: &V) -> u64 {
-        root.gallery().revision
+    fn revision(&self, root: &V) -> Self::Revision {
+        (root.gallery().fights, root.gallery().gone)
     }
 
     fn find(&self, root: &V, words: &str) -> Vec<u32> {
@@ -273,24 +270,24 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
     ]);
-    const KINDS: [(&str, &str); 17] = [
-        ("Creature", "A monster or ally"),
-        ("Spell", "A magical effect"),
-        ("Item", "Equipment or treasure"),
-        ("Condition", "An effect on a creature"),
-        ("Action", "A move during a turn"),
-        ("Feat", "A special talent"),
-        ("Background", "Life before adventuring"),
-        ("Class", "A character’s calling"),
-        ("Species", "A character’s ancestry"),
-        ("NPC", "Someone in the world"),
-        ("Location", "A place to visit"),
-        ("Organization", "A group in the world"),
-        ("Storyline", "A thread to follow"),
-        ("Encounter", "A planned fight"),
-        ("Group", "Creatures that act together"),
-        ("Session", "A day of play"),
-        ("Event", "A moment on the timeline"),
+    const KINDS: [&str; 17] = [
+        "Creature",
+        "Spell",
+        "Item",
+        "Condition",
+        "Action",
+        "Feat",
+        "Background",
+        "Class",
+        "Species",
+        "NPC",
+        "Location",
+        "Organization",
+        "Storyline",
+        "Encounter",
+        "Group",
+        "Session",
+        "Event",
     ];
     let field = |label: &'static str, width, control: AnyElement| {
         div()
@@ -303,9 +300,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
-    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
+    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS, gallery.kind)
         .placeholder("Choose a kind")
-        .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
         .on_select(kit::on_edit(cx, |root, kind: &&str| {
             root.gallery_mut().kind = Some(*kind)
         }));

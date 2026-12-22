@@ -37,8 +37,8 @@ impl Ribbon {
     }
 
     #[cfg(test)]
-    pub(super) fn focus_handle(&mut self, cx: &gpui::App, tab_stop: bool) -> gpui::FocusHandle {
-        self.keys.focus_handle(cx, tab_stop)
+    pub(super) fn focus_handle(&mut self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.keys.focus_handle(cx)
     }
 }
 
@@ -62,7 +62,7 @@ pub(super) fn list(
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
-    let (index, _) = state.index.of_changed(&glances, ids);
+    let index = state.index.of(&glances, ids);
     let count = index.len();
     let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
     let step = (room / page as f32).min(px(320.));
@@ -88,22 +88,17 @@ pub(super) fn list(
         },
     )
     .start_at(chosen.clone())
-    .row_menus(move |_| menus.clone(), |id| id.parse().ok(), commands);
+    .rows(move |_| menus.clone(), commands);
     let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
     }
-    let (line, _) = keys.strip(
-        ("party_members_list", "Party members"),
-        root,
-        (room, step),
-        |root, at, _, cx| {
-            let member = Member::of(root, &glances[at]);
-            member.card((step, height), (&keys, at), cx)
-        },
-        window,
-        cx,
-    );
+    let mut cards = Vec::new();
+    for (at, glance) in glances.iter().enumerate() {
+        cards.push(Member::of(root, glance).card((step, height), (&keys, at), cx));
+    }
+    let name = ("party_members_list", "Party members");
+    let (line, _) = keys.strip(name, root, (room, step), cards, window, cx);
     let inventory = shared.then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()
@@ -167,7 +162,10 @@ fn inventory(
     kit::target(button, "id:party-shared").into_any_element()
 }
 
-fn commands(root: &mut SplatRoot, id: Uuid) -> Vec<kit::RowCommand<SplatRoot>> {
+fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Ok(id) = id.parse::<Uuid>() else {
+        return Vec::new();
+    };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
         .dirty_for(id)
@@ -281,7 +279,7 @@ impl<'a> Member<'a> {
         let hp = kit::h_flex()
             .gap(XS)
             .flex_none()
-            .child(kit::hp::readout(g.hp, g.max_hp, Type::Small))
+            .child(kit::hp::readout(g.hp, g.max_hp))
             .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
         let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {

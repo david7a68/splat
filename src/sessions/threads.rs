@@ -221,6 +221,7 @@ impl Sessions {
         if !entries.contains(&subject) {
             self.thread_acts
                 .refuse("Include a link to this note in the thread.");
+            self.thread_acts.owned_by(subject);
             return false;
         }
         let result = self.with_thread_note(session, |draft| {
@@ -229,11 +230,13 @@ impl Sessions {
         let undo = match result {
             Err(ActFault::NotSaved(why, _)) if self.session_draft(session).is_none() => {
                 self.thread_acts.refuse(why);
+                self.thread_acts.owned_by(subject);
                 return false;
             }
             Ok(undo) | Err(ActFault::NotSaved(_, undo)) => undo,
             Err(fault) => {
                 self.thread_acts.refuse(fault.words());
+                self.thread_acts.owned_by(subject);
                 return false;
             }
         };
