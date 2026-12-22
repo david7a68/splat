@@ -2907,7 +2907,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.wait(std::time::Duration::from_secs(2));
     let waiting = shell.shows_text(message);
     edit(&mut shell, &path);
-    let url = crate::design::outcome::obsidian_url(&path);
+    let url = crate::gui::kit::file::obsidian_url(&path);
     assert_eq!(
         (
             warned,
@@ -2923,7 +2923,7 @@ fn world_text_is_written_where_it_is_read() {
             true,
             vec![
                 url.clone(),
-                crate::design::outcome::file_url(&path).unwrap(),
+                crate::gui::kit::file::file_url(&path).unwrap(),
                 url
             ],
             false,

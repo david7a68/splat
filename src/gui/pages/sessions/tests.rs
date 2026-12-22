@@ -2030,7 +2030,7 @@ fn session_recording_states() {
     shell.choose_menu("Left panel view", "Outline");
     shell.click("Stop recording");
     let show = shell.expect_unclipped("Show recordings");
-    let dismiss = shell.expect_unclipped(crate::design::outcome::DISMISS_NAME);
+    let dismiss = shell.expect_unclipped("Dismiss this message");
     assert!(
         dismiss.left() > show.right() + crate::gui::theme::LIST_MEASURE / 2.0,
         "Dismiss stays at the right end of the saved message"
@@ -2242,7 +2242,7 @@ fn session_recording_states() {
     shell.click("Open audio");
     assert_eq!(
         shell.read(|root| root.opened_files.last().cloned()),
-        crate::design::outcome::file_url(&recording),
+        crate::gui::kit::file::file_url(&recording),
         "the reader opens its own WAV"
     );
     shell.focus_window_again();
@@ -2416,13 +2416,13 @@ fn session_recording_states() {
     shell.click_through(&[&menu, "Open audio"]);
     assert_eq!(
         shell.read(|root| root.opened_files.get(opened).cloned()),
-        crate::design::outcome::file_url(&recording),
+        crate::gui::kit::file::file_url(&recording),
         "Open audio names this WAV"
     );
     shell.click_through(&[&menu, "Show in folder"]);
     assert_eq!(
         shell.read(|root| root.opened_files.get(opened + 1).cloned()),
-        crate::design::outcome::file_url(&recording),
+        crate::gui::kit::file::file_url(&recording),
         "Show in folder names this WAV"
     );
     shell.click(&menu);
@@ -2550,7 +2550,7 @@ fn session_recording_states() {
     shell.click_through(&[&menu, "Show in folder"]);
     assert_eq!(
         shell.read(|root| root.opened_files.last().cloned()),
-        crate::design::outcome::file_url(recording.parent().unwrap())
+        crate::gui::kit::file::file_url(recording.parent().unwrap())
     );
     let kept = format!("to the Trash. Kept {name}: changed after you chose Delete.");
     assert!(
