@@ -43,7 +43,6 @@ struct Roll {
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
 const LOOT: &str = "loot";
 const QUANTITY: &str = "quantity";
-const ROLL: &str = "roll";
 
 impl State {
     pub(super) fn close(&mut self) {
@@ -109,10 +108,11 @@ impl List {
         root.app.encounters.type_in(&self.key, ROLL, pending);
     }
 
-    /// How many of the typed item, or the rejected words.
-    fn quantity(&self, root: &SplatRoot) -> Result<u32, String> {
-        let typed = root.app.encounters.typed(&self.key, QUANTITY);
-        typed.map_or(Ok(1), |typed| typed.parse().map_err(|_| typed.to_owned()))
+    /// How many of the typed item, or the words that the stepper rejected.
+    fn quantity(&self, root: &SplatRoot) -> Result<i64, String> {
+        let kept = root.app.encounters.typed(&self.key, QUANTITY);
+        kept.and_then(|kept| serde_json::from_str(kept).ok())
+            .unwrap_or(Ok(1))
     }
 
     fn typed(&self, root: &SplatRoot) -> String {
@@ -186,13 +186,8 @@ impl List {
             same.then_some(*at)
                 .or_else(|| lines.iter().position(|other| other == line))
         });
-        let refusal = if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
-            Some(loot_editor::NO_SEPARATOR)
-        } else {
-            (at == Some(None)).then_some("The loot changed. Choose the roll again.")
-        };
-        if let Some(why) = refusal {
-            self.state(root).reason = Some(why.into());
+        if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
+            self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
             return false;
         }
         let (words, undo) = match (at, rewards.as_slice()) {
@@ -594,7 +589,7 @@ fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
         state.reason = Some("Set quantity to 1 before adding a roll.".into());
         return;
     }
-    if list.add(root, vec![Reward::new(&line).line(count)], None) {
+    if list.add(root, vec![Reward::new(&line).line(count as u32)], None) {
         root.app.encounters.type_in(&list.key, LOOT, None);
         root.app.encounters.type_in(&list.key, QUANTITY, None);
         list.state(root).turn(0);
@@ -649,15 +644,12 @@ fn items(
     let blocked = wrong.as_ref().map(|_| "Correct the count first.");
     if browse || quantity > 1 || wrong.is_some() || !typed.trim().is_empty() {
         let review = list.edit(cx, |root, list, number: &Result<i64, String>| {
-            let words = match number {
-                Ok(1) => None,
-                Ok(number) => Some(number.to_string()),
-                Err(words) => Some(words.clone()),
-            };
-            root.app.encounters.type_in(&list.key, QUANTITY, words);
+            let kept = (*number != Ok(1)).then(|| serde_json::to_string(number).ok());
+            let page = &mut root.app.encounters;
+            page.type_in(&list.key, QUANTITY, kept.flatten());
         });
         let (id, most) = (list.id("quantity"), i64::from(MAX_QTY));
-        let stepper = kit::Stepper::new(id, "loot quantity", quantity.into(), 1..=most)
+        let stepper = kit::Stepper::new(id, "loot quantity", quantity, 1..=most)
             .well(XXL + L + S)
             .review(wrong.as_deref(), review);
         let empty = typed.trim().is_empty();
@@ -790,6 +782,13 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool) {
     let Some(mut roll) = list.roll(root) else {
         return;
     };
+    let lines = root.app.encounters.loot(&list.key);
+    let gone = |(_, line): &mut (usize, String)| !lines.contains(line);
+    if roll.replace.take_if(gone).is_some() {
+        list.set_roll(root, Some(roll));
+        list.state(root).reason = Some("The loot changed. Review the roll as new loot.".into());
+        return;
+    }
     let rewards: Vec<_> = if later {
         let (times, key) = (roll.times, roll.table.clone());
         vec![Loot::Roll { times, key }.line()]

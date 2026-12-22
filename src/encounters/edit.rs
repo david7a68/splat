@@ -31,12 +31,8 @@ pub(super) type Typed = BTreeMap<String, String>;
 
 /// Whether this row holds words that are not a value yet.
 pub(super) fn half_typed(typed: &Typed, key: &str) -> bool {
-    let mine = |field: &String| {
-        field
-            .strip_prefix(key)
-            .is_some_and(|rest| rest.starts_with(':'))
-    };
-    typed.keys().any(mine)
+    let mut rows = typed.keys().filter_map(|name| name.rsplit_once(':'));
+    rows.any(|(row, _)| row == key)
 }
 
 /// The neighbours of a row, to put it back beside them.
@@ -58,7 +54,7 @@ impl Place {
     }
 }
 
-fn index(rows: &[Row], key: &str) -> Option<usize> {
+pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
     rows.iter().position(|row| row.key == key)
 }
 
@@ -200,28 +196,17 @@ impl Encounters {
             .collect()
     }
 
+    pub(super) fn all_typed(&self) -> impl Iterator<Item = &Typed> {
+        let groups = self.all_groups().map(|group| &group.typed);
+        let own = self.open.draft.iter().map(|draft| &draft.typed);
+        own.chain(groups)
+    }
+
     /// The unfinished text of a row, or of a whole draft under its `key`.
     pub fn typed(&self, key: &str, field: &str) -> Option<&str> {
         let name = format!("{key}:{field}");
-        let groups = self.all_groups().map(|group| &group.typed);
-        let mut all = self
-            .open
-            .draft
-            .iter()
-            .map(|draft| &draft.typed)
-            .chain(groups);
+        let mut all = self.all_typed();
         all.find_map(|typed| typed.get(&name)).map(String::as_str)
-    }
-
-    fn half_typed(&self, key: &str) -> bool {
-        let groups = self.all_groups().map(|group| &group.typed);
-        let mut all = self
-            .open
-            .draft
-            .iter()
-            .map(|draft| &draft.typed)
-            .chain(groups);
-        all.any(|typed| half_typed(typed, key))
     }
 
     pub fn type_in(&mut self, key: &str, field: &str, words: Option<String>) {
@@ -534,7 +519,7 @@ impl Encounters {
         let id = new.creature.as_ref().and_then(|creature| creature.id);
         let last = rows.last().filter(|last| {
             more && !copying(last)
-                && !self.half_typed(&last.key)
+                && !self.all_typed().any(|typed| half_typed(typed, &last.key))
                 && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
         });
         let label = format!("Undo add {name}");

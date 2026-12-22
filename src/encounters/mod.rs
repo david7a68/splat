@@ -57,7 +57,7 @@ mod tests;
 mod view;
 
 use check::{NameIndex, member_problem, shown_as, unread_member_name};
-use doc::{GroupSetup, Setup, changed_name, notes_and_loot};
+use doc::{GroupSetup, Setup, changed_name, is_roll, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
@@ -69,7 +69,7 @@ pub use check::{
 pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
-pub use doc::{Doc, Encounter, Form, Kind, Plan, Row, Team};
+pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team};
 pub use edit::{Roster, RowMove, Table};
 pub use list::*;
 pub use open::Open;
@@ -118,6 +118,7 @@ pub struct Encounters {
     pub open: Open,
     /// The clean editor that a group of a plan took the place of.
     aside: Open,
+    rolls: open::Rolls,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
     /// The unsaved settings of the other campaigns.
@@ -198,6 +199,7 @@ impl Encounters {
         self.show(Open::default());
         if !same {
             self.recent.clear();
+            self.rolls.clear();
             self.acts.campaign(Some(campaign.id));
             let settings = self.parked.remove(&campaign.id).unwrap_or_default();
             let kept = std::mem::replace(&mut self.settings, settings);
@@ -359,6 +361,7 @@ impl Encounters {
             && !self.reading.busy()
         {
             draft.read_groups(&root, snapshot);
+            self.take_rolls();
         }
     }
 

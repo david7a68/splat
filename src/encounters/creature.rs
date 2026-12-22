@@ -40,8 +40,8 @@ struct Copy {
     was: EntryRef,
     from: Uuid,
     from_name: String,
-    /// The text of the creature that the DM copied.
-    from_text: String,
+    /// The text of the creature that the DM copied. None: the DM knows that it is gone.
+    from_text: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -368,7 +368,7 @@ impl Encounters {
             was: was.clone(),
             from: id,
             from_name: entry.name.clone(),
-            from_text: source.text,
+            from_text: Some(source.text),
         });
         Ok(form)
     }
@@ -391,12 +391,13 @@ impl Encounters {
             return Err("Choose where to put the copy first.".into());
         }
         if let Some(copy) = &mut form.copy
-            && let Some(now) = snapshot.catalogue.text_of(copy.from)
+            && let now = snapshot.catalogue.text_of(copy.from)
             && now != copy.from_text
         {
+            let what = now.as_ref().map_or("is gone", |_| "changed");
             copy.from_text = now;
             return Err(format!(
-                "{} changed since you copied it. Save again to keep your copy as it is, or discard the copy and make a new one.",
+                "{} {what} since you copied it. Save again to keep your copy as it is, or discard it.",
                 copy.from_name
             ));
         }

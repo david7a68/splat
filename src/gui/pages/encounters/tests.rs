@@ -1661,9 +1661,11 @@ fn the_encounters_loot_list() {
         ["A smoky quartz (50 gp)", "A smoky quartz (50 gp)"]
     );
     assert_eq!(loot(&mut shell), before, "a preview adds no line");
-    // The results are part of the draft: they hold Save and come back with it.
+    // The results hold nothing, and stay with their encounter.
+    assert!(shell.read_app(|app| !app.encounters.unsaved()));
+    shell.replace_in("Encounter name", "Bridge Fight");
     shell.click("Save encounter");
-    assert!(shown(&mut shell, "Add or clear the rolled loot first."));
+    assert!(shell.read_app(|app| !app.encounters.unsaved()));
     shell.show_page(crate::Page::Timeline);
     shell.show_page(crate::Page::Encounters);
     assert_eq!(results(&mut shell), preview);
@@ -1671,17 +1673,16 @@ fn the_encounters_loot_list() {
     ready(&mut shell);
     reads_done(&mut shell);
     assert_eq!(results(&mut shell), preview);
-    shell.click_through(&["Clear roll", "id:encounter-back"]);
+    shell.click("id:encounter-back");
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     shell.expect_no_target("Roll now", "the picker belongs to Bridge Ambush");
     shell.click("id:encounter-back");
+    shell = shell.reopen("run-loot");
     ready(&mut shell);
+    reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
-    shell.click("Roll on a table for the encounter");
-    shell.type_in("Find a roll table", "gem");
-    shell.press("enter");
-    shell.click_through(&["Increase loot rolls", "Roll now"]);
+    assert_eq!(results(&mut shell), preview);
     shell.click("Add to loot");
     let found = loot(&mut shell);
     assert_eq!(found.len(), before.len() + 2,);
@@ -1773,10 +1774,28 @@ fn the_encounters_loot_list() {
     shell.click("loot quantity");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("several", "a rejected quantity is part of the draft");
+    let kept = loot(&mut shell);
+    shell.replace_in("loot quantity", "0");
+    shell.click("Add as text");
+    shell.click("Add loot to the encounter");
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), kept, "the stepper refuses 0");
     shell.replace_in("loot quantity", "1");
     shell.click("Add loot to the encounter");
     shell.press("enter");
     assert_eq!(loot(&mut shell).last().unwrap(), "a painted token");
+    // The line that the roll replaces is gone: the roll is new loot.
+    shell.click_starting("Roll gems now for the encounter loot line 1");
+    shell.click("Remove the encounter loot line 1");
+    let left = loot(&mut shell);
+    shell.click("Replace roll");
+    assert!(shown(
+        &mut shell,
+        "The loot changed. Review the roll as new loot."
+    ));
+    assert_eq!(loot(&mut shell), left);
+    shell.click("Add to loot");
+    assert_eq!(loot(&mut shell).len(), left.len() + 1);
 }
 
 /// The item browser: its quantity, its filter and its link are those of the saved line.
@@ -1965,6 +1984,10 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(shell.creature_open());
     let why = "Ember Cultist changed since you copied it.";
     assert!(shell.has_text(|words| words.starts_with(why)));
+    std::fs::remove_file(&source).unwrap();
+    shell.click("Save creature");
+    let why = "Ember Cultist is gone since you copied it.";
+    assert!(shell.creature_open() && shell.has_text(|words| words.starts_with(why)));
     shell.click("Save creature");
     assert!(!shell.creature_open(),);
     assert_eq!(walk_md(&campaign).len(), notes + 1, "Save writes the copy");

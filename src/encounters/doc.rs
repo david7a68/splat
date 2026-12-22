@@ -331,6 +331,13 @@ impl Kind for Team {
     }
 }
 
+/// The rolled loot of a list, as typed words that hold nothing: they wait in the local draft.
+pub const ROLL: &str = "roll";
+
+pub(super) fn is_roll(typed: &str) -> bool {
+    typed.rsplit(':').next() == Some(ROLL)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Doc<M> {
     /// This opening of the note. A reload gets another one, so state on screen does not cross over.
@@ -401,7 +408,17 @@ impl<M: Kind> Doc<M> {
         self.baseline.is_none()
             || self.now != self.saved
             || self.notes.as_str() != self.saved_notes
-            || !self.typed.is_empty()
+            || self.half_typed().is_some()
+    }
+
+    /// The first typed words that a save would leave behind.
+    pub(super) fn half_typed(&self) -> Option<&String> {
+        self.typed.keys().find(|name| !is_roll(name))
+    }
+
+    /// Its id, the key of its opening, its rows and what is typed in it.
+    pub(super) fn lists(&mut self) -> (Uuid, Uuid, &[Row], &mut BTreeMap<String, String>) {
+        (self.id, self.key, &self.now.rows, &mut self.typed)
     }
 
     /// The file as the draft read it.
@@ -481,7 +498,7 @@ impl<M: Kind> Doc<M> {
         if self.baseline.as_ref() == Some(&text) {
             return;
         }
-        if self.typed.is_empty() && self.text(snapshot).as_ref() == Ok(&text) {
+        if self.half_typed().is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
             self.is_saved(text);
         } else if self.baseline.is_none() {
