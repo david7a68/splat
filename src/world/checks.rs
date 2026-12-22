@@ -715,7 +715,7 @@ mod tests {
         }
         let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let checks = run(&index);
+        let checks = run(&index, None);
         let name = |page: &usize| index.items[*page].entry.name.as_str();
         let names = |pages: &[usize]| pages.iter().map(name).collect::<Vec<_>>();
 

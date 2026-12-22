@@ -1565,5 +1565,5 @@ pub fn search_hint(width: f32) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "old_tests.rs"]
+#[path = "tests.rs"]
 mod tests;
