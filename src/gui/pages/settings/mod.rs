@@ -6,7 +6,7 @@ mod recording;
 mod tests;
 use crate::gui::SplatRoot;
 use crate::gui::kit;
-use crate::gui::theme::L;
+use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 #[derive(Default)]
 pub struct State {
@@ -165,16 +165,14 @@ pub(crate) fn render_account(
 ) -> AnyElement {
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
-    let layout = kit::FormLayout::new(root.page_width(window, cx)).settings(
-        "settings-campaigns",
-        "settings-account",
-        "settings-narrow",
-        &root.pages.settings.scroll,
-    );
+    let split = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2. + XL;
+    let scope = kit::UndoScope::new(match split {
+        true => "settings-campaigns",
+        false => "settings-narrow",
+    });
     let list = campaign_list::list(root, session, window, cx);
-    let account = account::render(root, layout.split(), window, cx);
-    let (campaign_scope, _) = layout.scopes();
-    let results = footer(root, campaign_scope, true, cx);
+    let account = account::render(root, split, window, cx);
+    let results = footer(root, &scope, true, cx);
     let results = revealed(
         root,
         Reveal::CampaignResults,
@@ -186,7 +184,27 @@ pub(crate) fn render_account(
     );
     let campaigns = kit::v_flex().child(list).child(results);
     let account = kit::v_flex().child(account).child(about(root, cx));
-    let body = layout.draw(campaigns, account);
+    let pane = kit::Pane::form("settings-campaigns", &scope).scroll(&root.pages.settings.scroll);
+    let body = if split {
+        let scope = kit::UndoScope::new("settings-account");
+        let half = || div().flex_1().min_w_0().h_full();
+        let side = kit::Pane::form("settings-account", &scope).child(account);
+        kit::flex_row()
+            .size_full()
+            .pt(L)
+            .gap(XL)
+            .child(
+                half()
+                    .max_w(FORM_WIDTH + SCROLL_BAR_WIDTH)
+                    .child(pane.child(campaigns)),
+            )
+            .child(half().child(side))
+    } else {
+        let column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(L);
+        div()
+            .size_full()
+            .child(pane.child(column.child(campaigns).child(account)))
+    };
     root.pages.settings.reveal = None;
     div()
         .size_full()

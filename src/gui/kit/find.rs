@@ -1,7 +1,7 @@
 //! Find (Ctrl+F). A host keeps one [`FindHandle`] for its text and draws a [`FindBar`]; each
 //! document of the text reports its matches as it is drawn, and the end of the frame counts them.
 use super::markdown::found::{Match, Place};
-use super::{Button, Chord, IconButton, KeyRow, MenuButton, MenuItem, TextField, target};
+use super::{Button, Chord, IconButton, MenuButton, MenuItem, TextField, target};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::icons;
 use crate::gui::theme::{CONTROL_HEIGHT, LIST_MEASURE, S, XS, colors};
@@ -26,54 +26,31 @@ pub const BAR: &str = "FindBar";
 const REPLACE: &str = "FindReplaceField";
 const FIELD_WIDTH: Pixels = px(160.0);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BarKey {
-    Next,
-    Previous,
-    Edit,
-    Close,
-    Replace,
-    ReplaceAll,
-}
+super::key_table::actions!(pub BarKey, KEYS {
+    Next [Chord::Plain("enter")] => "The next match",
+    Previous [Chord::Shift("enter")] => "The match before",
+    Edit [Chord::Ctrl("enter")] => "Edit the current match in the note",
+    Close [Chord::Plain("escape")] => "Close the bar; the keyboard goes back to the words",
+    ReplaceAll [Chord::CtrlAlt("enter")] => "Replace every editable match",
+});
+
+super::key_table::actions!(pub ReplaceKey, REPLACE_KEYS {
+    Replace [Chord::Plain("enter")] => "Replace this match and go to the next",
+});
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = find_bar, no_json)]
 struct Press(BarKey);
 
-pub const KEYS: &[KeyRow<BarKey>] = &[
-    KeyRow::new(BarKey::Next, &[Chord::Plain("enter")], "The next match"),
-    KeyRow::new(
-        BarKey::Previous,
-        &[Chord::Shift("enter")],
-        "The match before",
-    ),
-    KeyRow::new(
-        BarKey::Edit,
-        &[Chord::Ctrl("enter")],
-        "Edit the current match in the note",
-    ),
-    KeyRow::new(
-        BarKey::Close,
-        &[Chord::Plain("escape")],
-        "Close the bar; the keyboard goes back to the words",
-    ),
-    KeyRow::new(
-        BarKey::ReplaceAll,
-        &[Chord::CtrlAlt("enter")],
-        "Replace every editable match",
-    ),
-];
-
-pub const REPLACE_KEYS: &[KeyRow<BarKey>] = &[KeyRow::new(
-    BarKey::Replace,
-    &[Chord::Plain("enter")],
-    "Replace this match and go to the next",
-)];
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = find_bar, no_json)]
+struct ReplaceOne;
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
-    let bind = |context| move |key| vec![(Box::new(Press(key)) as Box<dyn Action>, Some(context))];
-    let mut all = super::key_table::bindings(KEYS, bind(BAR), cx);
-    all.extend(super::key_table::bindings(REPLACE_KEYS, bind(REPLACE), cx));
+    let press = |key| vec![(Box::new(Press(key)) as Box<dyn Action>, Some(BAR))];
+    let replace = |_| vec![(Box::new(ReplaceOne) as Box<dyn Action>, Some(REPLACE))];
+    let mut all = super::key_table::bindings(KEYS, press, cx);
+    all.extend(super::key_table::bindings(REPLACE_KEYS, replace, cx));
     all
 }
 
@@ -142,13 +119,33 @@ struct Part {
     replace: Option<Replacer>,
 }
 
-/// How to find the current match again when the matches are counted.
+/// The current match is the next one from this byte on, when the matches are counted.
 #[derive(Clone)]
-enum Held {
-    Match(ElementId, Match),
-    /// The first match from this byte on, after a replace.
-    After(ElementId, usize),
-    Selected(EntityId, Range<usize>),
+struct Held {
+    part: Owner,
+    from: usize,
+    /// A replace or a search of the selection chose it; it was not drawn yet.
+    moved: bool,
+}
+
+#[derive(Clone)]
+enum Owner {
+    Part(ElementId),
+    Editor(EntityId),
+}
+
+impl Owner {
+    fn of(part: &Part) -> Self {
+        let editor = part.replace.as_ref().map(|replace| replace.editor);
+        editor.map_or_else(|| Self::Part(part.id.clone()), Self::Editor)
+    }
+
+    fn owns(&self, part: &Part) -> bool {
+        match self {
+            Self::Part(id) => part.id == *id,
+            Self::Editor(editor) => part.replace.as_ref().is_some_and(|r| r.editor == *editor),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -189,42 +186,22 @@ impl State {
         })
     }
 
-    fn place(&self, part: impl Fn(&Part) -> bool, test: impl Fn(&Match) -> bool) -> Option<usize> {
-        let mut before = 0;
-        self.shown.iter().find_map(|shown| {
-            let at = shown.found.iter().position(&test).filter(|_| part(shown));
-            let at = at.map(|at| before + at);
-            before += shown.found.len();
-            at
-        })
-    }
-
     fn held_at(&self, held: &Held) -> Option<usize> {
-        match held {
-            Held::Match(id, at) => {
-                let of = |part: &Part| part.id == *id;
-                let last = || {
-                    let count = self.shown.iter().find(|part| of(part))?.found.len();
-                    Some(self.place(of, |_| true)? + count - 1)
-                };
-                self.place(of, |found| found == at)
-                    .or_else(|| self.place(of, |found| found.start() >= at.start()))
-                    .or_else(last)
+        let (mut before, mut next) = (0, None);
+        for part in &self.shown {
+            if held.part.owns(part) {
+                let at = part
+                    .found
+                    .iter()
+                    .position(|found| found.start() >= held.from);
+                if let Some(at) = at {
+                    return Some(before + at);
+                }
+                next = Some(before + part.found.len());
             }
-            Held::After(id, byte) => {
-                let part = self.shown.iter().position(|part| part.id == *id)?;
-                let here = self.place(|part| part.id == *id, |found| found.start() >= *byte);
-                here.or_else(|| {
-                    let before = &self.shown[..=part];
-                    let next = before.iter().map(|part| part.found.len()).sum();
-                    (next < self.total()).then_some(next)
-                })
-            }
-            Held::Selected(editor, range) => self.place(
-                |part| part.replace.as_ref().is_some_and(|r| r.editor == *editor),
-                |found| range.contains(&found.start()),
-            ),
+            before += part.found.len();
         }
+        next.filter(|next| *next < before)
     }
 
     fn search(&mut self, words: String, options: FindOptions) {
@@ -255,7 +232,7 @@ impl State {
         let same = drawing.len() == self.shown.len() && pairs.all(same);
         self.shown = drawing;
         let held = self.held.take();
-        let moved = !matches!(held, None | Some(Held::Match(..)));
+        let moved = held.as_ref().is_some_and(|held| held.moved);
         self.current = match &held {
             Some(held) if moved => self.held_at(held),
             Some(held) if !same => self.held_at(held).or(self.current),
@@ -263,8 +240,11 @@ impl State {
         };
         let last = self.total().checked_sub(1);
         self.current = self.current.zip(last).map(|(at, last)| at.min(last));
-        let held = self.at_current();
-        self.held = held.map(|(part, found)| Held::Match(part.id.clone(), found.clone()));
+        self.held = self.at_current().map(|(part, found)| Held {
+            part: Owner::Part(part.id.clone()),
+            from: found.start(),
+            moved: false,
+        });
         moved || !same
     }
 }
@@ -374,7 +354,11 @@ impl FindHandle {
             let options = state.options;
             state.search(words, options);
             state.current = None;
-            state.held = Some(Held::Selected(editor, range));
+            state.held = Some(Held {
+                part: Owner::Editor(editor),
+                from: range.start,
+                moved: true,
+            });
         }
     }
 
@@ -397,7 +381,7 @@ impl FindHandle {
 
     fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
         let state = self.state();
-        if matches!(state.held, Some(Held::Selected(..))) {
+        if state.current.is_none() && state.held.is_some() {
             return None;
         }
         let words = state.query.clone().zip(state.with.clone())?;
@@ -457,9 +441,13 @@ impl FindHandle {
         let mut state = self.state();
         state.held = current.filter(|_| !all).map(|(part, found)| {
             let end = found.source.as_ref().map_or(found.anchor + 1, |r| r.end);
-            match told.changed {
-                true => Held::Match(part.id, found),
-                false => Held::After(part.id, caret.unwrap_or(end)),
+            Held {
+                part: Owner::of(&part),
+                from: match told.changed {
+                    true => found.start(),
+                    false => caret.unwrap_or(end),
+                },
+                moved: true,
             }
         });
         (state.told, state.reveal) = (Some(told), true);
@@ -569,11 +557,8 @@ impl FindHandle {
         self.schedule(window, cx);
         let mut state = self.state();
         // Wait for the count when it finds the current match again.
-        let wait = match state.held {
-            Some(Held::Match(..)) => state.shown.is_empty(),
-            Some(_) => true,
-            None => false,
-        };
+        let wait = state.held.as_ref();
+        let wait = wait.is_some_and(|held| held.moved || state.shown.is_empty());
         let before = state.drawn;
         state.drawn += found.len();
         let current = state.current.filter(|_| state.open && !wait);
@@ -845,13 +830,14 @@ impl RenderOnce for FindBar {
             .key_context(BAR)
             .on_action(handle.on_find())
             .on_action(handle.on_replace())
+            .on_action(on::<ReplaceOne>(handle, |f, window, cx| {
+                f.replace(false, window, cx)
+            }))
             .on_action(move |Press(key), window, cx| match key {
                 BarKey::Next | BarKey::Previous => pressed.go(*key == BarKey::Next, window),
                 BarKey::Edit => pressed.edit_match(window, cx),
                 BarKey::Close => pressed.close(window, cx),
-                BarKey::Replace | BarKey::ReplaceAll => {
-                    pressed.replace(*key == BarKey::ReplaceAll, window, cx);
-                }
+                BarKey::ReplaceAll => pressed.replace(true, window, cx),
             })
             .w_full()
             .when(self.editable, |bar| bar.max_w(LIST_MEASURE));

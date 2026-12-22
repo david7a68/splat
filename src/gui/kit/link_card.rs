@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
     ScrollHandle, Stateful, Styled, Task, Window, div, prelude::*,
 };
-use std::rc::Rc;
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_millis(500);
@@ -43,67 +42,35 @@ struct Preview {
 
 enum Phase {
     Waiting { _timer: Task<()> },
-    Shown(Shown, Option<u64>),
+    Shown(ScrollHandle),
     Hidden,
 }
 
 /// A card on screen.
 #[derive(Clone)]
 pub struct Shown {
-    card: Rc<Card>,
+    card: Card,
     link: ElementId,
     to: Subject,
     scroll: ScrollHandle,
 }
 
-impl Shown {
-    fn spell(&self) -> Option<&crate::library::reader::SpellDisplay> {
-        match &*self.card {
-            Card::Object(facts) => facts.spell.as_ref(),
+impl Preview {
+    fn shown(&self) -> Option<&ScrollHandle> {
+        match &self.phase {
+            Phase::Shown(scroll) => Some(scroll),
             _ => None,
         }
     }
-}
 
-fn generation(cx: &App) -> Option<u64> {
-    super::markdown::link_index_of(cx).map(|index| index.generation())
-}
-
-impl Preview {
-    fn show(&mut self, cx: &App) {
-        #[cfg(test)]
-        BUILDS.set(BUILDS.get() + 1);
-        let card = match &self.to {
-            Subject::Link(to) => super::markdown::link_index_of(cx).and_then(|i| i.card(to)),
+    fn card(&self, cx: &App) -> Option<Card> {
+        match &self.to {
+            Subject::Link(to) => super::markdown::link_index_of(cx)?.card(to),
             Subject::Spell { name, display, .. } => Some(Card::Object(
                 crate::lookup::card::Facts::for_spell(name.clone(), (**display).clone()),
             )),
-        };
-        let scroll = self
-            .shown()
-            .map_or_else(ScrollHandle::new, |shown| shown.scroll.clone());
-        self.phase = card.map_or(Phase::Hidden, |card| {
-            let shown = Shown {
-                card: Rc::new(card),
-                link: self.link.clone(),
-                to: self.to.clone(),
-                scroll,
-            };
-            Phase::Shown(shown, generation(cx))
-        });
-    }
-
-    fn shown(&self) -> Option<&Shown> {
-        match &self.phase {
-            Phase::Shown(shown, _) => Some(shown),
-            _ => None,
         }
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
@@ -117,9 +84,9 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
 }
 
 #[cfg(test)]
-pub(crate) fn shown_card(window: &Window, cx: &App) -> Option<Rc<Card>> {
+pub(crate) fn shown_card(window: &Window, cx: &App) -> Option<Card> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
-    Some(active.shown()?.card.clone())
+    active.shown().and_then(|_| active.card(cx))
 }
 
 fn enter(
@@ -150,9 +117,8 @@ fn enter(
             if super::menu::any_open(window, cx) {
                 return;
             }
-            if let Some(mut p) = layer::of(window, cx).cards.active.take() {
-                p.show(cx);
-                layer::of(window, cx).cards.active = Some(p);
+            if let Some(p) = &mut layer::of(window, cx).cards.active {
+                p.phase = Phase::Shown(ScrollHandle::new());
                 window.refresh();
             }
         })
@@ -183,15 +149,17 @@ pub fn escape(window: &mut Window, cx: &mut App) -> bool {
 
 fn spell_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
-    let shown = active.shown().filter(|shown| shown.spell().is_some())?;
-    (active.by_key || !by_key).then(|| shown.scroll.clone())
+    let card = active.shown().and_then(|_| active.card(cx));
+    let spell = matches!(card, Some(Card::Object(facts)) if facts.spell.is_some());
+    (spell && (active.by_key || !by_key)).then(|| active.shown().cloned())?
 }
 
 pub fn page_key(key: &gpui::Keystroke, window: &mut Window, cx: &App) -> bool {
     !key.modifiers.modified()
         && matches!(key.key.as_str(), "pageup" | "pagedown")
-        && spell_scroll(window, cx, true)
-            .is_some_and(|scroll| super::scroll::key_step(&scroll, &key.key, window))
+        && spell_scroll(window, cx, true).is_some_and(|scroll| {
+            super::scroll::key_step(&scroll, gpui::Axis::Vertical, &key.key, window)
+        })
 }
 
 pub fn pressed(window: &mut Window, cx: &mut App) {
@@ -222,14 +190,17 @@ pub fn prepare(
     if p.by_key && !keyboard {
         return None;
     }
-    let changed = p.to != *to;
-    if changed {
-        p.to = to.clone();
-    }
-    if matches!(&p.phase, Phase::Shown(_, seen) if changed || *seen != generation(cx)) {
-        p.show(cx);
-    }
-    let shown = p.shown().cloned();
+    p.to = to.clone();
+    let shown = p.shown().cloned().and_then(|scroll| {
+        let (link, to) = (link.clone(), to.clone());
+        let card = p.card(cx)?;
+        Some(Shown {
+            card,
+            link,
+            to,
+            scroll,
+        })
+    });
     layer::of(window, cx).cards.active = Some(p);
     shown
 }
@@ -305,7 +276,7 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
         .rounded(RADIUS_LAYER);
     let base = super::target(base, "Link card");
     let short = base.max_w(TOOLTIP_WIDTH.min(widest));
-    let facts = match &*shown.card {
+    let facts = match &shown.card {
         Card::Many => return short.child(small(LINK_MANY.into())).children(edit),
         Card::Missing => return short.child(small(LINK_MISSING.into())).children(edit),
         Card::Object(facts) => facts,

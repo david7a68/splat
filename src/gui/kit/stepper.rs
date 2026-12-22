@@ -1,6 +1,6 @@
 use super::{IconButton, TextField};
 use crate::gui::icons;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS, colors};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, Window, px,
@@ -10,12 +10,10 @@ use std::rc::Rc;
 
 pub const MIN_WELL: Pixels = px(40.0);
 
-fn gap() -> Pixels {
-    XS / 2.0
-}
+const GAP: Pixels = px(2.0);
 
 pub(crate) fn well_offset() -> Pixels {
-    Density::Read.control() + gap()
+    Density::Read.control() + GAP
 }
 
 pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui::Div {
@@ -38,12 +36,10 @@ struct Entry {
 
 impl Entry {
     fn current(&self, shown: Shown, range: &RangeInclusive<i64>) -> Option<i64> {
-        match &self.typed {
-            Some(words) => {
-                parse(words).filter(|n| range.contains(n) && (*n != 0 || shown != Shown::Change))
-            }
-            None => Some(self.value),
-        }
+        let Some(words) = &self.typed else {
+            return Some(self.value);
+        };
+        parse(words).filter(|n| range.contains(n) && (*n != 0 || shown != Shown::Change))
     }
 }
 
@@ -99,18 +95,14 @@ impl Stepper {
         }
     }
 
-    pub fn step(mut self, step: i64) -> Self {
-        self.step = step.max(1);
-        self
-    }
-
     properties! {
         beside,
         well(Pixels),
         blocked(reason),
+        /// How much one press changes; 1 or more.
+        step(i64),
+        on_escape(fn()),
     }
-
-    event_handler!(on_escape());
 
     pub fn on_change(mut self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
         self.report = Some(Rc::new(move |value, window, cx| {
@@ -197,9 +189,7 @@ impl RenderOnce for Stepper {
         let field = self;
         let (shown, live) = (field.shown, field.live);
         let (kept, report) = (field.kept, field.report);
-        let child = |name: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(field.id.clone()), name.into())
-        };
+        let child = |name: &'static str| ElementId::from((field.id.clone(), name));
         let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::default());
         let range = field.range;
         let (low, high) = (*range.start(), *range.end());
@@ -268,31 +258,22 @@ impl RenderOnce for Stepper {
             }
             window.refresh();
         };
-        let button = |by, id, icon, verb, limit: i64, reason| {
+        let button = |by, id, icon, name: &str, end: Option<String>| {
             let action = edit.clone();
-            let blocked = field
-                .blocked
-                .clone()
-                .or_else(|| warning.clone())
-                .or_else(|| {
-                    current
-                        .filter(|n| if by < 0 { *n <= limit } else { *n >= limit })
-                        .map(|_| format!("{reason} {}", shown.words(limit)).into())
-                });
-            IconButton::new(child(id), icon, format!("{verb} {}", field.name))
-                .blocked(blocked)
+            let locked = field.blocked.clone().or_else(|| warning.clone());
+            IconButton::new(child(id), icon, format!("{name} {}", field.name))
+                .blocked(locked.or(end.map(Into::into)))
                 .on_click(move |_, window, cx| action(Edit::Step(by), window, cx))
         };
+        let least = current.is_some_and(|n| n <= low);
+        let least = least.then(|| format!("Minimum {}", shown.words(low)));
+        let most = current.is_some_and(|n| n >= high);
+        let most = most.then(|| format!("Maximum {}", shown.words(high)));
+        let less = button(-1, "less", icons::SUBTRACT, "Decrease", least);
+        let more = button(1, "more", icons::ADD, "Increase", most);
         let on_change = edit.clone();
-        let key = |by| {
-            let edit = edit.clone();
-            move |window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                edit(Edit::Step(by), window, cx);
-            }
-        };
-        let (up, down) = (key(1), key(-1));
-        let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit.clone());
+        let (up, down) = (edit.clone(), edit.clone());
+        let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
             .name(field.name.clone())
             .warning(warning.clone())
@@ -303,21 +284,19 @@ impl RenderOnce for Stepper {
             .on_blur(move |w, c| leave(Edit::Accept, w, c))
             .on_escape(move |w, c| cancel(Edit::Cancel, w, c));
         let controls = super::h_flex()
-            .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| up(window, cx))
-            .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
+            .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| {
+                cx.stop_propagation();
+                up(Edit::Step(1), window, cx);
+            })
+            .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| {
+                cx.stop_propagation();
+                down(Edit::Step(-1), window, cx);
+            })
             .flex_none()
-            .gap(gap())
+            .gap(GAP)
             .h(Density::Read.control())
-            .child(button(
-                -1,
-                "less",
-                icons::SUBTRACT,
-                "Decrease",
-                low,
-                "Minimum",
-            ))
-            .child(well)
-            .child(button(1, "more", icons::ADD, "Increase", high, "Maximum"));
+            .children([less.into_any_element(), well.into_any_element()])
+            .child(more);
         let reason =
             warning.map(|reason| super::text(Type::Small, colors().result.warning, reason));
         if field.beside {

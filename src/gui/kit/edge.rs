@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 const PAGE_KEEPS: Pixels = px(320.0);
+const KEY_HELP: &str =
+    "Left and Right move the edge. Home or a double-click restores the natural width.";
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct ColumnWidths(pub BTreeMap<String, f32>);
@@ -80,10 +82,10 @@ struct EdgeDrag {
 
 #[derive(Clone)]
 pub struct EdgeColumn {
-    key: &'static str,
-    side: Side,
+    pub(super) key: &'static str,
+    pub(super) side: Side,
     natural: Pixels,
-    range: RangeInclusive<Pixels>,
+    pub(super) range: RangeInclusive<Pixels>,
     page_keeps: Pixels,
     name: SharedString,
 }
@@ -103,6 +105,12 @@ impl EdgeColumn {
             page_keeps: PAGE_KEEPS,
             name: SharedString::new_static(column.words),
         }
+    }
+
+    /// A list of a `ListDetail`.
+    pub fn list(column: ColumnId, natural: Pixels, range: std::ops::Range<Pixels>) -> Self {
+        let natural = natural.clamp(range.start, range.end);
+        Self::new(column, Side::Left, natural, range.start..=range.end)
     }
 
     properties! { page_keeps(Pixels), }
@@ -227,8 +235,8 @@ fn splitter(
         })
         .role(Role::Splitter)
         .aria_label(SharedString::from(name.clone()))
-        .aria_description(super::panes::KEY_HELP)
-        .tooltip(super::tooltip::tip(super::panes::KEY_HELP.into()))
+        .aria_description(KEY_HELP)
+        .tooltip(super::tooltip::tip(KEY_HELP.into()))
         .map(|band| super::drag::in_place(band, drag, |_, _, _| {}))
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() {

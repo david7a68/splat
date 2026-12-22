@@ -61,7 +61,7 @@ impl State {
 
 pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
-        kit::ListCommand::ROWS,
+        kit::list_input::LIST_KEYS,
         |key| vec![(Box::new(key), Some("Library"))],
         cx,
     )
@@ -78,7 +78,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     let mut list = kit::key_table::Section::in_mode(
         "In the Library list",
         "nothing else on the page has the keyboard",
-        kit::ListCommand::ROWS,
+        kit::list_input::LIST_KEYS,
     );
     for menu in kit::ROW_KEYS
         .iter()
@@ -244,7 +244,7 @@ fn list_key(
     let Some(keys) = root.pages.library.entry_keys.clone() else {
         return;
     };
-    let row = kit::ListCommand::ROWS
+    let row = kit::list_input::LIST_KEYS
         .iter()
         .find(|row| row.action == command);
     if let Some(Some(kit::Chord::Plain(key))) = row.map(|row| row.chords.first())
@@ -321,7 +321,7 @@ fn body(
             true => reader::pane(root, index, width, window, cx),
             false => {
                 let size = px(150.0) + lane..px(280.) + lane;
-                let size = kit::ListSize::new(kit::edge::CATEGORIES, px(sections_width), size);
+                let size = kit::EdgeColumn::list(kit::edge::CATEGORIES, px(sections_width), size);
                 let sections = list::sections_column(root, window, cx);
                 let columns = kit::ListDetail::new("library-columns-sections", size, sections);
                 let room = f32::from(columns.detail_width(px(width), cx));
@@ -348,12 +348,12 @@ fn body(
     let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
     let entries = list::entries_column(root, index, compact, window, cx);
     let size = px(list_min)..px(list_max);
-    let size = kit::ListSize::new(kit::edge::ENTRIES, px(list_width), size);
+    let size = kit::EdgeColumn::list(kit::edge::ENTRIES, px(list_width), size);
     let columns = if compact {
         kit::ListDetail::new("library-columns-list", size, entries)
     } else {
         let range = px(150.0) + lane..px(sections_max);
-        let first = kit::ListSize::new(kit::edge::CATEGORIES, px(sections_width), range);
+        let first = kit::EdgeColumn::list(kit::edge::CATEGORIES, px(sections_width), range);
         let sections = list::sections_column(root, window, cx);
         kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };

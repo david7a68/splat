@@ -111,7 +111,6 @@ pub mod text;
 pub mod title;
 pub mod tooltip;
 pub mod undo_key;
-pub mod value_block;
 pub mod virtual_list;
 pub mod world_type;
 
@@ -142,7 +141,7 @@ pub use note_editor::{
     Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
     NoteKey, NoteLink, NoteLinks, NoteRead,
 };
-pub use panes::{FormLayout, ListDetail, ListSize, Pane};
+pub use panes::{FormLayout, ListDetail, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use roll_link::RollNumber;
@@ -158,7 +157,6 @@ pub use text::{
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use undo_key::{Undo, UndoScope};
-pub use value_block::{HeadingNote, HeadingRow, ValueBlock};
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
 use gpui::{ParentElement, SharedString, Styled};
@@ -319,20 +317,6 @@ pub(crate) mod probe {
     thread_local! {
         static REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static ALL_REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-        static MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-        static MOST_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
-
-    pub(crate) fn note_scroll_move() {
-        let moves = MOVES.with(|moves| {
-            moves.set(moves.get() + 1);
-            moves.get()
-        });
-        MOST_MOVES.set(MOST_MOVES.get().max(moves));
-    }
-
-    pub(crate) fn most_scroll_moves() -> usize {
-        MOST_MOVES.with(|most| most.replace(0))
     }
 
     pub(crate) fn note_reveal() {
@@ -454,7 +438,6 @@ pub(crate) mod probe {
     pub(crate) fn layout_changed() -> bool {
         REDRAW.get()
             || REVEALS.get() > 0
-            || MOVES.get() > 0
             || TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
             || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
     }
@@ -468,7 +451,6 @@ pub(crate) mod probe {
         PAINTED.with_borrow_mut(Vec::clear);
         FOCUSED.set(None);
         REVEALS.set(0);
-        MOVES.set(0);
         DRAWN.set(Some(window));
     }
 
