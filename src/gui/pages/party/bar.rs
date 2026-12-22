@@ -259,12 +259,8 @@ pub(crate) fn parts(
             || "No successful read yet".to_owned(),
             |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
         );
-        let failed = party.sheet_read_failed(&glance.id);
-        facts.push(if failed {
-            format!("Read failed · {age}")
-        } else {
-            age
-        });
+        let fault = party.sheet_fault(&glance.id);
+        facts.push(fault.map_or(age.clone(), |fault| format!("{fault} · {age}")));
     }
     let name = match step.names {
         Names::Initial => &glance.short_name,

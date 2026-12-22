@@ -115,7 +115,7 @@ enum Dialog {
     None,
     Close,
     End,
-    Stop(crate::combat_sync::StopSync),
+    Stop(Vec<String>),
 }
 
 impl Run {
@@ -145,7 +145,7 @@ impl Run {
         matches!(self.dialog, Dialog::End)
     }
 
-    pub fn stopping(&self) -> Option<&crate::combat_sync::StopSync> {
+    pub fn stopping(&self) -> Option<&[String]> {
         match &self.dialog {
             Dialog::Stop(review) => Some(review),
             _ => None,
@@ -2479,7 +2479,7 @@ mod tests {
             assert_eq!(run.close_block(), Some(CLOSE_BLOCKED));
             run.toggle_party_sync();
             let review = run.stopping().expect("review the action before stopping");
-            assert!(review.queued[0].contains("long rest"));
+            assert!(review[0].contains("long rest"));
             run.answer_stop(true);
             if run.ended() {
                 run.syncs.insert(0, resting());

@@ -21,7 +21,6 @@ use gpui::{
 use splat_campaign::encounter_run::FightRow;
 use splat_party::party::SheetOwner;
 use splat_party::party_bar::Glance;
-use splat_party_page::PartyHeader;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -306,17 +305,9 @@ pub(crate) fn render(
     let showing_sheet = !reviewing
         && (!widths.narrow()
             || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
-    let header = PartyHeader::of(&root.app.party, connected, linked, showing_sheet);
-    let color = match header.icon {
-        icons::BUSY => c.connection.busy,
-        icons::ERROR => c.result.error,
-        _ => c.muted,
-    };
-    let context = kit::status(&kit::Status::new(
-        header.icon,
-        header.context.clone(),
-        color,
-    ));
+    let (icon, words) =
+        splat_party_page::page_status(&root.app.party, connected, linked, showing_sheet);
+    let context = kit::status(&kit::Status::new(icon, words, c.muted));
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
     let context = if linked && showing_sheet && root.app.party.selected_sheet().is_some() {
@@ -350,13 +341,11 @@ pub(crate) fn render(
         );
     }
     if !reviewing && !empty {
-        if header.connect {
-            actions.push(connect("party-connect-to-refresh", cx).into());
-        } else if connected && !linked {
-            actions.push(link_campaign(cx).into());
-        } else if header.refresh {
-            actions.push(refresh_party(root, cx).into());
-        }
+        actions.push(match (connected, linked) {
+            (false, _) => connect("party-connect-to-refresh", cx).into(),
+            (true, false) => link_campaign(cx).into(),
+            (true, true) => refresh_party(root, cx).into(),
+        });
         if root.app.party.has_members() {
             actions.push(new_character("party-add", false, cx).into());
         }
@@ -368,7 +357,7 @@ pub(crate) fn render(
         .child(kit::page_header_with("Party", jump, actions));
     let scope = kit::UndoScope::new("party-page");
     let body = if reviewing {
-        pending::pane(root, &header, cx)
+        pending::pane(root, connected, linked, cx)
     } else if empty {
         empty_page(root, connected, linked, cx)
     } else {

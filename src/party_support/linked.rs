@@ -2,7 +2,7 @@
 //! sheet gets a reply.
 use super::Party;
 use crate::auth::Session;
-use crate::combat_sync::{CombatSync, SheetEdits, StopSync, SyncState};
+use crate::combat_sync::{CombatSync, SheetEdits, SyncState, unfinished};
 use crate::state_context::StateContext;
 use splat_content::recovery::{Drafts, Kind};
 use uuid::Uuid;
@@ -148,7 +148,7 @@ impl Party {
         if !enabled {
             let sheets = self.linked.iter();
             let sheets = sheets.map(|(owner, sheet)| (self.label(owner, sheet), &sheet.sync));
-            self.stopping = StopSync::review(sheets);
+            self.stopping = unfinished(sheets);
         }
         if self.stopping.is_none() {
             self.set_combat_sync(enabled);

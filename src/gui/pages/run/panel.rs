@@ -355,15 +355,7 @@ fn linked_sheet(
         },
         death_saves_shown: p.shows_death_saves(),
     };
-    let freshness = crate::party::freshness(record, run.connected);
-    let known = || {
-        let words = if run.connected {
-            "Connected"
-        } else {
-            "Not connected"
-        };
-        kit::Status::new(freshness.icon, words, theme::color(freshness.color))
-    };
+    let known = || kit::Status::of(&crate::party::connection(run.connected));
     let state = run.row_sync_word(index);
     let status = state.map_or_else(known, super::roster::sync_status);
     let age = splat_party::party::record_age(record);

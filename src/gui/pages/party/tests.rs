@@ -172,7 +172,7 @@ fn list_and_sheet() {
     // Offline, the connection link replaces Refresh.
     shell.expect_unclipped("Connect D&D Beyond");
     shell.expect_no_target("Refresh party", "one way to connect");
-    shell.expect_words("Not connected · Sync paused · Last read 3 h ago");
+    shell.expect_words("Not connected · Last read 3 h ago");
     shell = shell.reopen("party");
     shell.wait_until("the roster on restart", sheet_ready);
     shell.expect_member(&members[1], "the second sheet opens again after a restart");
@@ -954,7 +954,7 @@ fn party_sync_editor() {
     shell.press("escape");
     assert!(!waiting(&mut shell), "a review sends nothing");
     read_sheet(&mut shell);
-    shell.expect_words("Connected · Combat sync on · Last read 3 h ago");
+    shell.expect_words("Connected · Last read 3 h ago");
     shell.expect_no_target("Spell slots spent", "this fighter has no spell slots");
     shell.capture("signed-in__07-party-sync-editable__960x640");
     // A read, its reply and a failed read leave every control in its place.
@@ -980,12 +980,11 @@ fn party_sync_editor() {
             .simulate_read_error("No reply from this sheet.")
     });
     assert_eq!(controls(&mut shell), before, "a failed read");
-    shell.expect_words("Read failed · Last read 3 h ago");
     shell.expect_words("No reply from this sheet.");
     shell.capture("signed-in__09-sync-error__960x640");
     let other = shell.read_app(|app| app.party.reader.members[1].id.clone());
     shell.click(&format!("id:party-member-{other}"));
-    shell.expect_words("Read failed · 3 h ago");
+    shell.expect_words("Sync error · 3 h ago");
     assert!(!shell.shows_text("No reply from this sheet."));
     shell.click(&format!("id:party-member-{}", owner.character));
     shell.click("Read now");
@@ -998,7 +997,7 @@ fn party_sync_editor() {
         sync.take_rest().unwrap();
         sync.simulate_lost_action();
     });
-    shell.expect_words("Sync error · Last read 3 h ago");
+    shell.expect_words("Sync error · 3 h ago");
     shell.expect_contains("No reply about the rest");
     let follow_up = shell.update_app(|app| {
         app.party
@@ -1045,12 +1044,12 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("home enter");
     read_sheet(&mut shell);
-    shell.expect_words("Connected · Combat sync on · Last read 3 h ago");
+    shell.expect_words("Connected · Last read 3 h ago");
     focus_ribbon(&mut shell);
     shell.press("end enter");
     shell.click_through(&["New character…", "Cancel"]);
     shell.expect_words("Bex Hand");
-    assert!(!shell.has_text(|s| s.contains("Combat sync on") || s.contains("Last read")));
+    assert!(!shell.has_text(|s| s.contains("Last read")));
     shell.expect_bounds("Refresh party", "refresh stays on the manual form");
     assert!(shell.read_app(|app| app.party.selected_sheet().is_none()
         && app.party.by_hand.selected == Some(id)
@@ -1318,7 +1317,6 @@ fn party_sheet_review() {
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
     shell.expect_words("HP conflict");
-    shell.expect_words("Connected · Conflict · Last read 3 h ago");
     shell.expect_words("57/62 HP, 5 temporary HP");
     shell.expect_words("60/62 HP, 1 temporary HP");
     shell.capture("party-sheet-review__04-permission__960x1080");

@@ -5,7 +5,7 @@ use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
     auth::Login,
-    combat_sync::fraction,
+    combat_sync::{CombatSync, fraction},
     design::{self, Status, colors, icons, memo},
     party_sync::Reader,
 };
@@ -76,7 +76,7 @@ pub struct Party {
     campaign: Option<Uuid>,
     pub sync_off: BTreeSet<Uuid>,
     pub opened: BTreeMap<Uuid, String>,
-    pub stopping: Option<crate::combat_sync::StopSync>,
+    pub stopping: Option<Vec<String>>,
     pub acts: design::Acts<Party>,
     parked: BTreeMap<Option<Uuid>, design::Acts<Party>>,
     pub sync_stopped: bool,
@@ -92,9 +92,15 @@ pub struct CurrentHp {
 }
 
 impl Party {
-    pub fn sheet_read_failed(&self, id: &str) -> bool {
-        let sync = self.combat_for(id);
-        self.reader.errors.contains_key(id) || sync.is_some_and(|sync| sync.read_failed())
+    /// Why the words of this sheet can be old.
+    pub fn sheet_fault(&self, id: &str) -> Option<&'static str> {
+        let failed = |sync: &CombatSync| sync.enabled && sync.error.is_some();
+        if self.reader.errors.contains_key(id) {
+            return Some("Read failed");
+        }
+        self.combat_for(id)
+            .is_some_and(failed)
+            .then_some("Sync error")
     }
 
     pub fn busy(&self) -> bool {
@@ -299,7 +305,7 @@ impl Party {
                 let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
                 let oldest = sheets.min_by_key(|record| record.source.fetched_at);
                 if let Some(oldest) = oldest {
-                    let fresh = freshness(oldest, self.connected);
+                    let fresh = connection(self.connected);
                     return Source {
                         icon: fresh.icon,
                         word: format!("Oldest sheet read {}", record_age(oldest)),
@@ -376,22 +382,6 @@ pub struct LiveValues {
     pub death_saves_shown: bool,
 }
 
-pub struct SyncStopped;
-
-impl SyncStopped {
-    pub fn hover() -> &'static str {
-        "Party sync stopped when D&D Beyond disconnected. Connect, and it starts again."
-    }
-
-    pub fn rail() -> Status<'static> {
-        Status {
-            icon: icons::SYNC_OFF,
-            word: "Sync stopped",
-            color: colors().result.warning,
-        }
-    }
-}
-
 fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
     let hp = record.initial.hp;
     (hp, record.stat("max_hp").unwrap_or(hp))
@@ -440,28 +430,19 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
     let hp = sum(sheets.iter().map(|record| sheet_hp(record)).collect()).unwrap_or_default();
     let mut parts = vec![format!("Saved sheets · HP {hp}")];
     parts.extend(slots.map(|slots| format!("Slots {slots}")));
-    parts.push(freshness(oldest, connected).word);
+    parts.push(connection(connected).word.to_owned());
+    parts.push(format!("Last read {}", record_age(oldest)));
     Some(parts.join(" · "))
 }
 
-pub struct Freshness {
-    pub word: String,
-    pub icon: &'static str,
-    pub color: design::Color,
-}
-
-pub fn freshness(record: &EntitySnapshot, connected: bool) -> Freshness {
+pub fn connection(connected: bool) -> Status<'static> {
     let c = colors().connection;
     let (word, icon, color) = if connected {
         ("Connected", icons::ONLINE, c.connected)
     } else {
         ("Not connected", icons::OFFLINE, c.offline)
     };
-    Freshness {
-        word: format!("{word} · Last read {}", record_age(record)),
-        icon,
-        color,
-    }
+    Status { icon, word, color }
 }
 
 fn age(record: &EntitySnapshot) -> u64 {

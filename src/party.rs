@@ -4,63 +4,32 @@ use splat_character::character::EntitySnapshot;
 use splat_character::character::check::{self, FindingKind};
 use splat_content::content::character::{CampaignOptionState, Sheet};
 use splat_content::content::{Entry, adapters};
-use splat_party::combat_sync::SyncState;
 use splat_party::party::{Party, calendar_time, record_age, text};
 
-pub struct PartyHeader {
-    pub context: String,
-    pub icon: &'static str,
-    pub connect: bool,
-    pub refresh: bool,
-}
-
-impl PartyHeader {
-    pub fn of(party: &Party, connected: bool, linked: bool, showing_sheet: bool) -> Self {
-        let reader = &party.reader;
-        let selected = party.selected_sheet().filter(|_| showing_sheet);
-        let sync = selected.and_then(|id| party.combat_for(id));
-        let state = sync.map(|sync| sync.state());
-        let failed =
-            reader.error.is_some() || selected.is_some_and(|id| party.sheet_read_failed(id));
-        let paused = linked && party.combat_sync() && !reader.members.is_empty();
-        let (icon, word) = if !connected {
-            let paused = if paused { " · Sync paused" } else { "" };
-            (icons::OFFLINE, ["Not connected", paused].concat())
-        } else {
-            let (icon, word) = if !linked {
-                (icons::OFFLINE, "Campaign not linked")
-            } else if reader.loading() {
-                (icons::BUSY, "Reading…")
-            } else if failed {
-                (icons::ERROR, "Read failed")
-            } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
-                (icons::ERROR, "Sync error")
-            } else if state == Some(SyncState::Conflict) {
-                (icons::WARN, "Connected · Conflict")
-            } else if state == Some(SyncState::ReadOnly) {
-                (icons::READ_ONLY, "Connected · Read only")
-            } else if state == Some(SyncState::NotSent) {
-                (icons::DRAFT, "Connected · Unsent sheet changes")
-            } else if sync.is_some_and(|sync| sync.ready()) {
-                (icons::ONLINE, "Connected · Combat sync on")
-            } else if selected.is_some() && reader.stream_open() {
-                (icons::ONLINE, "Connected · Live updates")
-            } else {
-                (icons::ONLINE, "Connected")
-            };
-            (icon, word.to_owned())
-        };
-        let read = selected.and_then(|id| party.sheet(id));
-        let read = read.map(|record| format!(" · Last read {}", record_age(record)));
-        let writer = reader.writer_elsewhere.as_ref();
-        let writer = writer.map(|name| format!(" · Sheets save on {name}"));
-        Self {
-            context: [word, read.unwrap_or_default(), writer.unwrap_or_default()].concat(),
-            icon,
-            connect: !connected,
-            refresh: linked && connected,
-        }
-    }
+/// The connection and the age of the shown sheet. A sheet's card and its Sync say the rest.
+pub fn page_status(
+    party: &Party,
+    connected: bool,
+    linked: bool,
+    showing_sheet: bool,
+) -> (&'static str, String) {
+    let reader = &party.reader;
+    let (icon, word) = if !connected {
+        (icons::OFFLINE, "Not connected")
+    } else if !linked {
+        (icons::OFFLINE, "Campaign not linked")
+    } else if reader.loading() {
+        (icons::BUSY, "Reading…")
+    } else {
+        (icons::ONLINE, "Connected")
+    };
+    let shown = party.selected_sheet().filter(|_| showing_sheet);
+    let read = shown.and_then(|id| party.sheet(id));
+    let read = read.map(|record| format!("Last read {}", record_age(record)));
+    let writer = reader.writer_elsewhere.as_ref();
+    let writer = writer.map(|name| format!("Sheets save on {name}"));
+    let words = std::iter::once(word.to_owned()).chain(read).chain(writer);
+    (icon, words.collect::<Vec<_>>().join(" · "))
 }
 
 pub fn tonight_words(party: &Party) -> Option<String> {

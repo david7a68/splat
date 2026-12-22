@@ -9,7 +9,7 @@ use crate::world::{self, Reader, texts::Place};
 use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
 pub(crate) use settings::SettingsForm;
 use splat_content::recovery::key;
-use splat_party::combat_sync::UNSENT_SHEET_CHANGES;
+use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -565,7 +565,10 @@ impl Splat {
                 root.app.page = Page::Party;
                 pages::party::show_sync(root);
             });
-            lines.push(RailLine::fault(crate::party::SyncStopped::rail(), work));
+            lines.push(RailLine::fault(
+                crate::encounter_run::view::sync_status(SyncState::Stopped),
+                work,
+            ));
         }
         if let Some(owner) = party.conflicted_sheet() {
             let word = match party.unconfirmed() {
@@ -707,7 +710,7 @@ impl Splat {
         if run.pending_sync() {
             let loss = run.sync_loss();
             let loses = loss.is_some();
-            let conflict = run.sync_name(splat_party::combat_sync::SyncState::Conflict);
+            let conflict = run.sync_name(SyncState::Conflict);
             let conflict = conflict.filter(|_| !loses);
             let advice = conflict.map(|_| crate::encounter_run::view::CONFLICT_ADVICE);
             let mut words: Vec<_> = loss.into_iter().chain(advice.map(str::to_owned)).collect();

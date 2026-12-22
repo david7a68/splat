@@ -137,8 +137,8 @@ fn death_saves(successes: u8, failures: u8) -> serde_json::Value {
     serde_json::json!({"successCount": successes, "failCount": failures})
 }
 
-fn hold_local_changes(p: &Participant, sync: &mut CombatSync) {
-    let matched = sync.take_matched().filter(|matched| !matched.is_empty());
+fn hold_local_changes(p: &Participant, sync: &mut CombatSync, matched: Groups) {
+    let matched = Some(matched).filter(|matched| !matched.is_empty());
     let confirmed = || (!p.combat_values.is_empty()).then(|| p.combat_values.clone());
     let last_read = matched.or_else(confirmed);
     let changed = match &last_read {
@@ -294,9 +294,10 @@ impl Run {
                 send_changes(p, shadow, sync);
             }
             reads.extend(sync.tick(ctx, session.clone(), &campaign, &id).sheet);
-            let first_read = sync.take_first_read();
-            if first_read {
-                hold_local_changes(p, sync);
+            let matched = sync.take_matched();
+            let first_read = matched.is_some();
+            if let Some(matched) = matched {
+                hold_local_changes(p, sync, matched);
             }
             if !sync.ready() {
                 self.sync_shadows.remove(&index);

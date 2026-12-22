@@ -92,34 +92,26 @@ enum ActionState {
     Sent(&'static str),
 }
 
-#[derive(Default)]
-pub struct StopSync {
-    pub changes: Vec<String>,
-    pub queued: Vec<String>,
-    pub sent: Vec<String>,
+/// What D&D Beyond has not confirmed, a line for each. A stop with none of it asks nothing.
+pub fn unfinished<'a>(
+    sheets: impl Iterator<Item = (String, &'a CombatSync)>,
+) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    for (name, sync) in sheets {
+        lines.extend(match &sync.action {
+            ActionState::Queued(action) => {
+                Some(format!("{name}: the {} has not gone.", action.name()))
+            }
+            ActionState::Sent(action) => Some(format!("{name}: the {action} is on its way.")),
+            ActionState::Idle => None,
+        });
+        lines.extend(sync.pending_changes().then(|| unsent(&name)));
+    }
+    (!lines.is_empty()).then_some(lines)
 }
 
-impl StopSync {
-    pub fn review<'a>(sheets: impl Iterator<Item = (String, &'a CombatSync)>) -> Option<Self> {
-        let mut review = Self::default();
-        for (name, sync) in sheets {
-            match &sync.action {
-                ActionState::Queued(action) => {
-                    review.queued.push(format!("{name} · {}", action.name()));
-                }
-                ActionState::Sent(action) => review.sent.push(format!("{name} · {action}")),
-                ActionState::Idle if sync.writing() => {
-                    review.sent.push(format!("{name} · sheet update"));
-                }
-                ActionState::Idle => {}
-            }
-            if sync.pending_changes() {
-                review.changes.push(name);
-            }
-        }
-        let empty = review.changes.is_empty() && review.queued.is_empty() && review.sent.is_empty();
-        (!empty).then_some(review)
-    }
+pub fn unsent(name: &str) -> String {
+    format!("{name}: D&D Beyond has not confirmed the changes.")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -142,8 +134,7 @@ pub struct ConflictRow {
     pub message: String,
     pub splat: String,
     pub beyond: String,
-    pub use_label: String,
-    pub keep_label: String,
+    pub keep: &'static str,
     pub busy: Option<&'static str>,
     pub keep_blocked: Option<&'static str>,
 }
@@ -181,7 +172,7 @@ pub struct CombatSync {
     pub updated: bool,
     /// The DM chose the sheet's value in a conflict. The run makes it a named Undo step.
     pub chose_remote: bool,
-    first_read: bool,
+    /// What was last matched, from the first read until the fight compares it.
     matched: Option<Groups>,
     action: ActionState,
     pub notice: Option<Result<&'static str, String>>,
@@ -308,10 +299,6 @@ impl CombatSync {
         edits.names.into_values().collect()
     }
 
-    pub fn hp_conflicts_only(&self) -> bool {
-        self.blocked.keys().all(|key| key == "hp")
-    }
-
     fn sheet(&self) -> Option<&Remote> {
         self.remote.as_ref().filter(|_| self.fresh)
     }
@@ -371,10 +358,6 @@ impl CombatSync {
     pub fn separate_error(&self) -> Option<&str> {
         let said = matches!(&self.notice, Some(Err(words)) if Some(words) == self.error.as_ref());
         self.error.as_deref().filter(|_| !said)
-    }
-
-    pub fn read_failed(&self) -> bool {
-        self.enabled && self.error.is_some() && !self.dirty() && !self.failed_action()
     }
 
     pub(crate) fn has_work(&self) -> bool {
@@ -642,10 +625,6 @@ impl CombatSync {
         self.scope = Some(scope);
     }
 
-    pub fn take_first_read(&mut self) -> bool {
-        std::mem::take(&mut self.first_read)
-    }
-
     pub fn take_matched(&mut self) -> Option<Groups> {
         self.matched.take()
     }
@@ -715,7 +694,6 @@ impl CombatSync {
         }
         self.blocked.extend(outcome.blocked);
         if first {
-            self.first_read = true;
             self.matched = Some(old.groups);
         }
         self.remote = Some(outcome.remote);
@@ -726,32 +704,23 @@ impl CombatSync {
 
     pub fn conflict_rows(&self) -> Vec<ConflictRow> {
         let max = self.max_hp().unwrap_or(0);
-        let busy = if self.busy() {
-            Some(WAIT_FOR_READ)
-        } else {
-            let failed = self.error.is_some();
-            failed.then_some("Wait for a fresh sheet read before choosing.")
-        };
+        let waits = self.busy() || self.error.is_some();
+        let busy = waits.then_some(WAIT_FOR_READ);
         let read_only = self.read_only();
         self.blocked
             .iter()
             .map(|(key, message)| {
                 let (splat, sheet) = (self.desired.get(key), self.sheet_value(key));
-                let mine = describe_change(key, splat, sheet, max);
                 ConflictRow {
                     key: key.clone(),
                     title: format!("{} conflict", self.group_name(key)),
                     message: message.clone(),
-                    splat: describe(key, splat, max),
-                    beyond: describe(key, sheet, max),
-                    use_label: match sheet {
-                        None => format!("Discard {mine} in Splat"),
-                        _ => format!("Use {} in Splat", describe_change(key, sheet, splat, max)),
-                    },
-                    keep_label: if read_only {
-                        format!("Keep {mine} in Splat only")
+                    splat: describe_change(key, splat, sheet, max),
+                    beyond: describe_change(key, sheet, splat, max),
+                    keep: if read_only {
+                        "Keep Splat’s value here"
                     } else {
-                        format!("Send {mine} to D&D Beyond")
+                        "Send Splat’s value"
                     },
                     busy,
                     keep_blocked: busy.or_else(|| {

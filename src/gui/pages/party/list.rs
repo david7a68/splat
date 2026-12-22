@@ -221,10 +221,6 @@ impl<'a> Member<'a> {
         let conditions = id
             .map(|id| super::conditions(root, id, record))
             .unwrap_or_default();
-        let attention = match by_hand {
-            Some(_) => None,
-            None => self::attention(root, &glance.id),
-        };
         let source = glance.hp_from.words();
         let source = source.map(|source| format!("HP from {source}"));
         let class = splat_party_page::classes_and_level;
@@ -241,7 +237,7 @@ impl<'a> Member<'a> {
             summary,
             source,
             conditions,
-            attention,
+            attention: attention(root, &glance.id),
             guest: by_hand.is_some_and(|member| member.guest),
             manual: by_hand.is_some() && !party.reader.members.is_empty(),
             selected: selected(root).as_deref() == Some(&glance.id),
@@ -405,31 +401,21 @@ impl<'a> Member<'a> {
 fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     let c = colors();
     let party = &root.app.party;
-    let record = party.sheet(id);
-    let sync = party.combat_for(id);
-    let shown = |state| crate::encounter_run::view::sync_status(state);
-    let stale = |word: &str| {
-        let age = record.map(|r| format!(" · {}", splat_party::party::record_age(r)));
-        let words = format!("{word}{}", age.unwrap_or_default());
-        Some(kit::Status::new(icons::ERROR, words, c.result.error))
-    };
-    if party.sheet_read_failed(id) {
-        return stale("Read failed");
-    } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
-        return stale(shown(SyncState::Error).word);
+    if let Some(fault) = party.sheet_fault(id) {
+        let age = party.sheet(id).map(splat_party::party::record_age);
+        let words = std::iter::once(fault.to_owned()).chain(age);
+        let words = words.collect::<Vec<_>>().join(" · ");
+        return Some(kit::Status::new(icons::ERROR, words, c.result.error));
     } else if party.reader.conflicts.contains_key(id) {
         let status = kit::Status::new(icons::WARN, "Local edits", c.result.warning);
         return Some(status);
     }
-    let read_only = party.connected()
-        && party.combat_sync()
-        && record.is_some_and(|record| record.source.raw["canEdit"] == false);
-    let state = match sync.map_or(SyncState::Off, |sync| sync.state()) {
-        SyncState::Off if read_only => SyncState::ReadOnly,
-        SyncState::Off | SyncState::Matching => return None,
-        state => state,
-    };
-    Some(kit::Status::of(&shown(state)))
+    match party.combat_for(id)?.state() {
+        SyncState::Off | SyncState::Matching => None,
+        state => Some(kit::Status::of(&crate::encounter_run::view::sync_status(
+            state,
+        ))),
+    }
 }
 
 pub(super) fn jump(

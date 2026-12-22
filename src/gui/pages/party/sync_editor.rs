@@ -49,35 +49,17 @@ impl Host {
 }
 
 pub(crate) fn stop_dialog(
-    pending: &splat_party::combat_sync::StopSync,
+    unfinished: &[String],
     title: &'static str,
     answer: impl Fn(&mut SplatRoot, bool) + Copy + 'static,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let lines = [
-        (
-            &pending.changes,
-            "D&D Beyond has not confirmed changes for #. Splat keeps the edits here. When you start sync again, Splat reads each sheet and asks about differences.",
-        ),
-        (
-            &pending.queued,
-            "Splat will cancel these requests before sending them. #.",
-        ),
-        (
-            &pending.sent,
-            "These requests may still finish. #. Check the sheets before you try again.",
-        ),
-    ];
-    let lines = lines.into_iter().filter(|(names, _)| !names.is_empty());
-    lines
-        .fold(
-            kit::Dialog::new("stop-sync", title)
-                .on_escape(kit::on_act(cx, move |root| answer(root, false))),
-            |dialog, (names, words)| {
-                dialog.child(kit::body_text(words.replace('#', &names.join(", "))))
-            },
-        )
+    let help = "Splat keeps the changes and asks about them when sync starts again. A rest that has not gone is cancelled. One on its way may still finish: check that sheet before you try again.";
+    kit::Dialog::new("stop-sync", title)
+        .on_escape(kit::on_act(cx, move |root| answer(root, false)))
+        .children(unfinished.iter().cloned().map(kit::body_text))
+        .child(kit::help(help))
         .action(
             Button::secondary("cancel-stop-sync", "Cancel")
                 .on_click(kit::clicked(cx, move |root| answer(root, false))),
@@ -202,6 +184,8 @@ pub(crate) fn panel(
         .into_any_element()
 }
 
+pub(crate) const USE_SHEET: &str = "Use D&D Beyond’s value";
+
 pub(crate) fn conflicts(
     host: Host,
     sync: &CombatSync,
@@ -225,15 +209,10 @@ pub(crate) fn conflicts(
         } else {
             format!("{name} · {}", row.title)
         };
-        let button = |part: &str, label: &str| {
-            Button::secondary(
-                host.id(format!("conflict-{part}-{}", row.key)),
-                label.to_owned(),
-            )
-            .name(format!("{name} · {} · {label}", row.title))
-            .hint(label.to_owned())
-            .fit()
-            .density(Density::Read)
+        let button = |part: &str, label: &'static str| {
+            Button::secondary(host.id(format!("conflict-{part}-{}", row.key)), label)
+                .name(format!("{name} · {} · {label}", row.title))
+                .density(Density::Read)
         };
         let (used, kept) = (row.key.clone(), row.key.clone());
         block = block
@@ -246,10 +225,10 @@ pub(crate) fn conflicts(
             .child(value("Splat", row.splat.clone()))
             .child(value("D&D Beyond", row.beyond.clone()))
             .child(kit::button::line([
-                button("use", &row.use_label)
+                button("use", USE_SHEET)
                     .blocked(row.busy)
                     .on_click(host.press(cx, move |sync| sync.use_remote(&used))),
-                button("keep", &row.keep_label)
+                button("keep", row.keep)
                     .blocked(row.keep_blocked)
                     .on_click(host.press(cx, move |sync| sync.keep_local(&kept))),
             ]));

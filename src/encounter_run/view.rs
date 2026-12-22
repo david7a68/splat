@@ -490,12 +490,12 @@ impl Run {
             let syncs = self.syncs.iter();
             let named = syncs
                 .filter_map(|(index, sync)| Some((self.rows().get(*index)?.shown_name(), sync)));
-            let mut review = crate::combat_sync::StopSync::review(named);
+            let mut review = crate::combat_sync::unfinished(named);
             for (index, player) in self.unsent_players() {
                 let sync = self.syncs.get(&index);
                 if sync.is_none_or(|sync| !sync.ready() && !sync.pending_changes()) {
                     let review = review.get_or_insert_default();
-                    review.changes.push(player.shown_name());
+                    review.push(crate::combat_sync::unsent(&player.shown_name()));
                 }
             }
             if let Some(review) = review {

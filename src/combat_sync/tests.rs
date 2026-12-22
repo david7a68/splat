@@ -166,7 +166,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         party.recover(&mut drafts);
         party.sync_off.remove(&campaign.id);
         party.request_combat_sync(false);
-        assert_eq!(party.stopping.as_ref().unwrap().sent.len(), 2);
+        assert_eq!(party.stopping.as_ref().unwrap().len(), 2);
         party.answer_stop(false);
         for id in [first, last] {
             let wire = release(id);
@@ -700,9 +700,9 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.desired = sent.clone();
         sync.check_now();
         sync.dispatch(|_, _| mpsc::channel().1);
-        let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-        assert!(review.sent.is_empty(), "Read now cannot send edits");
-        assert_eq!(review.changes, ["Mira"]);
+        assert!(!sync.writing(), "Read now cannot send edits");
+        let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+        assert_eq!(asks.unwrap(), [unsent("Mira")]);
         sync.blocked = ["hp", "slots"]
             .map(|key| (key.to_owned(), "Conflict".into()))
             .into();
@@ -793,11 +793,8 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
     sync.desired.get_mut("hp").unwrap()["temporaryHitPoints"] = 5.into();
     let row = &sync.conflict_rows()[0];
-    assert_eq!(row.use_label, "Use 18/30 HP, 3 temporary HP in Splat");
-    assert_eq!(
-        row.keep_label,
-        "Send 18/30 HP, 5 temporary HP to D&D Beyond"
-    );
+    assert_eq!(row.beyond, "18/30 HP, 3 temporary HP");
+    assert_eq!(row.splat, "18/30 HP, 5 temporary HP");
     assert_eq!(
         describe_change(
             "slots",
@@ -1047,9 +1044,8 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     assert!(sync.request(long.clone()).is_ok());
     // One is queued, so another waits.
     assert!(sync.request(long).is_err());
-    let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-    assert_eq!(review.queued, ["Mira · long rest"]);
-    assert!(review.sent.is_empty());
+    let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+    assert_eq!(asks.unwrap(), ["Mira: the long rest has not gone."]);
     // Stopping sync drops a rest that has not gone, and the panel says so.
     sync.stop();
     assert!(matches!(sync.action, ActionState::Idle));
@@ -1063,9 +1059,8 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     // A rest on its way when sync stops has an unknown result, and the panel says so.
     sync.dispatch(|_, _| mpsc::channel().1);
     sync.action = ActionState::Sent("long rest");
-    let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-    assert_eq!(review.sent, ["Mira · long rest"]);
-    assert!(review.queued.is_empty());
+    let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+    assert_eq!(asks.unwrap(), ["Mira: the long rest is on its way."]);
     sync.stop();
     assert!(matches!(&sync.notice, Some(Err(words)) if words.contains("Check the sheet")));
     sync.start();

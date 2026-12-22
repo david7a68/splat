@@ -5,7 +5,8 @@ use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled};
 
 pub(super) fn pane(
     root: &SplatRoot,
-    header: &super::PartyHeader,
+    connected: bool,
+    linked: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let party = &root.app.party;
@@ -48,16 +49,15 @@ pub(super) fn pane(
         .name("Back to the party")
         .icon(super::icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.pages.party.reviewing = false));
-    let connect = header
-        .connect
-        .then(|| super::connect("party-review-connect", cx));
+    let connect = (!connected).then(|| super::connect("party-review-connect", cx));
+    let refresh = (connected && linked).then(|| super::refresh_party(root, cx));
     let title = splat_party::combat_sync::UNSENT_SHEET_CHANGES;
     kit::v_flex()
         .size_full()
         .child(
             kit::button::inset_toolbar(back)
                 .flex_wrap()
-                .children(header.refresh.then(|| super::refresh_party(root, cx)))
+                .children(refresh)
                 .children(link.then(|| super::link_campaign(cx)))
                 .children(connect),
         )
