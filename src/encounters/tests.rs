@@ -1220,6 +1220,10 @@ fn a_comparison_names_what_differs_in_the_dms_words() {
     // Another target under the same identity, and a value in another cell, are changes.
     let other = draft.replace("Characters/Bran", "Characters/Ada");
     assert_eq!(DiskView::compare([&draft, &other]).changed, 1);
+    let link = format!("[[Characters/Bran\\|Bran]] %% splat id={id} %%");
+    let lost = draft.replace(&link, &format!("[[{id}]]"));
+    assert_ne!(lost, draft);
+    assert_eq!(DiskView::compare([&draft, &lost]).changed, 0);
     let table = "## Hazards\n| Trigger | Effect |\n| --- | --- |\n| Poison ||";
     let moved = table.replace("| Poison ||", "|| Poison |");
     assert_eq!(DiskView::compare([table, &moved]).changed, 1);
@@ -1528,6 +1532,14 @@ fn settings_are_the_edited_fields_over_the_file() {
         !desk.page.settings_unsaved(),
         "{:?}",
         desk.page.run_settings_notes().len()
+    );
+    // A save of one field keeps the others that the file holds.
+    desk.page.set_grouping(Grouping::Individual);
+    desk.page.save_run_settings(&active);
+    let form = desk.page.run_form().unwrap();
+    assert_eq!(
+        (form.roster_ties, form.grouping),
+        (!ties, Grouping::Individual)
     );
     // A value that both sides changed waits for the DM, also when the file’s is not valid.
     for theirs in ["Theirs", "12"] {
