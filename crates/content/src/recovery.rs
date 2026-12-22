@@ -71,11 +71,19 @@ pub struct Editor(Arc<()>);
 pub struct Drafts {
     campaign: Option<Uuid>,
     entries: BTreeMap<String, Entry>,
+    /// Work that its editor could not read. It stays in the file for the DM.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    unread: BTreeMap<String, Value>,
+    /// The forms whose work this session put in `unread`.
+    #[serde(skip)]
+    unread_forms: Vec<String>,
     #[serde(skip)]
     changed: bool,
 }
 
-type Words = LazyLock<Value, Box<dyn FnOnce() -> Value + Send>>;
+/// The work, or the last copy of it that could be encoded, with the fault of the newer one.
+type Encoded = (Option<Value>, Option<String>);
+type Words = LazyLock<Encoded, Box<dyn FnOnce() -> Encoded + Send>>;
 
 #[derive(Clone)]
 struct Entry {
@@ -84,21 +92,22 @@ struct Entry {
     /// The editor that shows this work. A dead one leaves it waiting.
     owner: Weak<()>,
     seen: bool,
-    /// No editor could read it. It stays in the file as it is.
-    invalid: bool,
     revision: u64,
 }
 
 impl Entry {
-    fn new(value: impl FnOnce() -> Value + Send + 'static, owner: Weak<()>) -> Self {
+    fn new(value: impl FnOnce() -> Encoded + Send + 'static, owner: Weak<()>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             value: Arc::new(LazyLock::new(Box::new(value))),
             owner,
             seen: true,
-            invalid: false,
             revision: NEXT.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    fn value(&self) -> Option<&Value> {
+        self.value.0.as_ref()
     }
 
     fn open(&self) -> bool {
@@ -108,26 +117,21 @@ impl Entry {
 
 impl Serialize for Entry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.value.serialize(serializer)
+        self.value().serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Entry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        Ok(Self::new(move || value, Weak::new()))
+        Ok(Self::new(move || (Some(value), None), Weak::new()))
     }
-}
-
-fn encode(work: impl Serialize) -> Value {
-    serde_json::to_value(work).unwrap_or_default()
 }
 
 pub struct Claim {
     key: Key,
     editor: Weak<()>,
-    /// The entry's revision, 0 when there is no entry. `None`: another editor has it, or no
-    /// editor can read it.
+    /// The entry's revision, 0 when there is no entry. `None`: another editor has it.
     revision: Option<u64>,
 }
 
@@ -153,12 +157,12 @@ impl Claim {
         if !self.can_write(drafts) {
             return;
         }
-        let value = encode(work);
+        let value = serde_json::to_value(work);
         let old = drafts.entries.get(self.key.as_ref());
-        if old.is_some_and(|old| **old.value == value) {
+        if old.is_some_and(|old| old.value.1.is_none() && old.value() == value.as_ref().ok()) {
             self.unchanged(drafts);
         } else {
-            drafts.insert(self.key, Entry::new(move || value, self.editor));
+            drafts.write(self.key, || value, self.editor);
         }
     }
 
@@ -168,7 +172,7 @@ impl Claim {
         work: impl FnOnce() -> T + Send + 'static,
     ) {
         if self.can_write(drafts) {
-            drafts.insert(self.key, Entry::new(|| encode(work()), self.editor));
+            drafts.write(self.key, || serde_json::to_value(work()), self.editor);
         }
     }
 
@@ -240,10 +244,28 @@ impl Drafts {
         self.changed = true;
     }
 
+    fn write(
+        &mut self,
+        key: Key,
+        work: impl FnOnce() -> serde_json::Result<Value> + Send + 'static,
+        owner: Weak<()>,
+    ) {
+        let last = self.entries.get(key.as_ref());
+        let last = last.map(|entry| entry.value.clone());
+        let words = move || match work() {
+            Ok(value) => (Some(value), None),
+            Err(error) => {
+                let last = last.and_then(|last| last.0.clone());
+                (last, Some(error.to_string()))
+            }
+        };
+        self.insert(key, Entry::new(words, owner));
+    }
+
     pub fn multiple_owners(&self, key: &str) -> bool {
-        let rows = |entry: &Entry| match &**entry.value {
-            Value::Array(rows) => rows.len(),
-            Value::Object(rows) => rows.len(),
+        let rows = |entry: &Entry| match entry.value() {
+            Some(Value::Array(rows)) => rows.len(),
+            Some(Value::Object(rows)) => rows.len(),
             _ => 0,
         };
         self.entries.get(key).map_or(0, rows) > 1
@@ -269,8 +291,7 @@ impl Drafts {
     }
 
     pub fn is_pending(&self, key: &str) -> bool {
-        let waits = |entry: &Entry| !entry.open() && !entry.invalid;
-        self.entries.get(key).is_some_and(waits)
+        self.entries.get(key).is_some_and(|entry| !entry.open())
     }
 
     pub fn is_open(&self, key: &str) -> bool {
@@ -285,15 +306,15 @@ impl Drafts {
     pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
         let key = key::source(slot);
         let entry = self.entries.get(&key).filter(|_| self.is_pending(&key))?;
-        T::deserialize(&**entry.value).ok()
+        T::deserialize(entry.value()?).ok()
     }
 
     pub fn restore_source(&mut self, source: impl Serialize) {
-        let (slot, value) = (self.free_source(), encode(source));
-        self.insert(
-            key::source(slot).into(),
-            Entry::new(move || value, Weak::new()),
+        let (key, value) = (
+            key::source(self.free_source()),
+            serde_json::to_value(source),
         );
+        self.write(key.into(), || value, Weak::new());
     }
 
     pub fn free_source(&self) -> usize {
@@ -320,14 +341,20 @@ impl Drafts {
     ) -> (Claim, Option<T>) {
         let (key, editor) = (key.into(), Arc::downgrade(&editor.0));
         let mut work = None;
-        let revision = match self.entries.get_mut(key.as_ref()) {
+        let revision = match self.entries.get(key.as_ref()) {
             None => Some(0),
-            Some(entry) if entry.invalid => None,
             Some(entry) if entry.open() => entry.owner.ptr_eq(&editor).then_some(entry.revision),
             Some(entry) => {
-                work = T::deserialize(&**entry.value).ok();
-                entry.invalid = work.is_none();
-                work.is_some().then_some(entry.revision)
+                let revision = entry.revision;
+                let value = entry.value().cloned();
+                work = value.as_ref().and_then(|value| T::deserialize(value).ok());
+                match value.filter(|_| work.is_none()) {
+                    Some(value) => {
+                        self.set_aside(&key, value);
+                        Some(0)
+                    }
+                    None => Some(revision),
+                }
             }
         };
         let claim = Claim {
@@ -336,6 +363,20 @@ impl Drafts {
             revision,
         };
         (claim, work)
+    }
+
+    fn set_aside(&mut self, key: &str, value: Value) {
+        let mut spare = key.to_owned();
+        while self.unread.contains_key(&spare) {
+            spare.push('+');
+        }
+        self.unread.insert(spare, value);
+        self.entries.remove(key);
+        self.changed = true;
+        let named = |part: &&str| part.parse::<u64>().is_err() && Uuid::try_parse(part).is_err();
+        let form: Vec<_> = key.split('/').filter(named).collect();
+        let form = form.join(" ").replace('-', " ").replace("npc", "NPC");
+        self.unread_forms.push(form);
     }
 
     /// The end of one round of claims. An entry its editor did not claim waits again.
@@ -349,13 +390,24 @@ impl Drafts {
 
     pub fn restart(&mut self) {
         for entry in self.entries.values_mut() {
-            (entry.owner, entry.invalid) = (Weak::new(), false);
+            entry.owner = Weak::new();
         }
     }
 
-    pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
-        let file = self.clone();
-        move || serde_json::to_vec(&file)
+    /// Makes the file's bytes, with the fault of an entry that they hold an older copy of or not
+    /// at all.
+    pub fn writer(
+        &self,
+    ) -> impl FnOnce() -> (serde_json::Result<Vec<u8>>, Option<String>) + Send + use<> {
+        let mut file = self.clone();
+        move || {
+            let fault = file
+                .entries
+                .values()
+                .find_map(|entry| entry.value.1.clone());
+            file.entries.retain(|_, entry| entry.value().is_some());
+            (serde_json::to_vec(&file), fault)
+        }
     }
 
     pub fn changed(&self) -> bool {
@@ -378,8 +430,8 @@ impl Drafts {
         self.entries.is_empty()
     }
 
-    pub fn invalid(&self) -> bool {
-        self.entries.values().any(|entry| entry.invalid)
+    pub fn unread_forms(&self) -> &[String] {
+        &self.unread_forms
     }
 }
 
@@ -393,7 +445,7 @@ mod tests {
         let (editor, other) = (Editor::default(), Editor::default());
         let note = |drafts: &mut Drafts, editor: &Editor| drafts.claim::<String>(editor, "note");
         let saved = |drafts: &Drafts| {
-            let file: Value = serde_json::from_slice(&drafts.writer()().unwrap()).unwrap();
+            let file: Value = serde_json::from_slice(&drafts.writer()().0.unwrap()).unwrap();
             file["entries"]["note"].clone()
         };
         note(&mut drafts, &editor).0.update(&mut drafts, "before");
@@ -413,12 +465,19 @@ mod tests {
         assert_eq!(again, None, "offered once");
         drop(other);
         stale.update(&mut drafts, "after the editor closed");
-        let (claim, words) = drafts.claim::<u64>(&editor, "note");
-        assert!(words.is_none() && drafts.invalid());
-        claim.resolved(&mut drafts);
-        assert_eq!(saved(&drafts), "edited", "unreadable work stays");
-
-        drafts.restart();
+        // Work in an older form moves aside each time, and stays in the file.
+        for (at, form) in ["note", "note+"].into_iter().enumerate() {
+            let (claim, words) = drafts.claim::<u64>(&editor, "note");
+            assert!(words.is_none() && drafts.unread_forms().len() == at + 1);
+            claim.update(&mut drafts, 7);
+            let file = drafts.writer()().0.unwrap();
+            let mut reopened: Drafts = serde_json::from_slice(&file).unwrap();
+            assert_eq!(reopened.claim::<u64>(&editor, "note").1, Some(7));
+            assert_eq!(reopened.unread[form], "edited");
+            let claim = drafts.claim::<u64>(&editor, "note").0;
+            claim.update(&mut drafts, "edited");
+            drafts.restart();
+        }
         note(&mut drafts, &editor).0.resolved(&mut drafts);
         let mut cache = Checkpoint::default();
         let mut capture = |drafts: &mut Drafts| {
@@ -432,5 +491,30 @@ mod tests {
             .update(&mut drafts, "other words");
         capture(&mut drafts);
         assert_eq!(saved(&drafts), "same words", "another editor wrote it");
+
+        // Work that JSON cannot hold leaves the last copy, and stops no other entry.
+        let bad = || std::collections::BTreeMap::from([((), "new words")]);
+        for later in [false, true] {
+            for key in ["note", "map"] {
+                let claim = drafts.claim::<String>(&editor, key).0;
+                if later {
+                    claim.defer(&mut drafts, bad);
+                } else {
+                    claim.update(&mut drafts, bad());
+                }
+            }
+            let (file, fault) = drafts.writer()();
+            let file: Value = serde_json::from_slice(&file.unwrap()).unwrap();
+            assert_eq!(file["entries"], serde_json::json!({"note": "same words"}));
+            assert!(fault.is_some() && drafts.changed());
+        }
+        note(&mut drafts, &editor)
+            .0
+            .update(&mut drafts, "same words");
+        drafts
+            .claim::<String>(&editor, "map")
+            .0
+            .update(&mut drafts, 1);
+        assert!(drafts.writer()().1.is_none(), "the next good copy");
     }
 }

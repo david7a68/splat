@@ -566,7 +566,7 @@ impl SplatRoot {
 
     fn place_lookup(&mut self, window: &Window, cx: &App) {
         let host = pages::screen::lookup_host(self, window, cx);
-        self.app.lookup.set_host(host);
+        self.app.lookup.host = host;
     }
 
     fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1115,8 +1115,12 @@ impl SplatRoot {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(pages::lookup::back))
-            .on_action(cx.listener(pages::lookup::forward));
+            .on_action(cx.listener(|root, _: &pages::lookup::Back, window, cx| {
+                pages::lookup::press_step(root, crate::history::Step::Back, window, cx);
+            }))
+            .on_action(cx.listener(|root, _: &pages::lookup::Forward, window, cx| {
+                pages::lookup::press_step(root, crate::history::Step::Forward, window, cx);
+            }));
         places::listeners(keys::listeners(surface, cx), cx)
             .on_key_down(cx.listener(pages::screen::key_down))
             .when(self.app.page == Page::Screen, |root| {

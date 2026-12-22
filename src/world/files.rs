@@ -61,7 +61,7 @@ pub struct Note {
 impl Note {
     pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
         let item = &index.items[index.position(id)?];
-        if !edit::editable_text(item, index) || !item.is_campaign_file() {
+        if !edit::editable_text(item, index) || !item.is_private() {
             return None;
         }
         Some(Self {
@@ -147,7 +147,7 @@ impl Target {
     pub(super) fn made(made: &MadeNote, index: &ContentIndex) -> Result<Self, String> {
         let at = index
             .at_file(made.id, &made.relative)
-            .filter(|&at| index.items[at].is_campaign_file())
+            .filter(|&at| index.items[at].is_private())
             .ok_or_else(|| {
                 let path = &made.relative;
                 format!("Splat cannot find {path}. Reload from disk and try again.")
@@ -546,7 +546,6 @@ impl Files {
         Target::of(entry, &index).unused(&campaign, &index, &self.texts, None, None)?;
         let text = index
             .read_as_seen(&note.path)?
-            .filter(|text| crate::lookup::text_hash(text) == note.seen)
             .ok_or_else(|| note.changed())?;
         let change = batch::Change {
             path: path.clone(),
@@ -631,9 +630,6 @@ impl Files {
             return Err(format!("{file} links to this note. Remove the link first."));
         }
         let plan = plan_move(campaign, index, at, to, retitle)?;
-        if crate::lookup::text_hash(&plan.before) != note.seen {
-            return Err(note.changed());
-        }
         if self.texts.writing_files(campaign.id, plan.edits.paths()) {
             return Err("Save or discard the unsaved text in the linked notes first.".into());
         }
@@ -803,7 +799,7 @@ fn plan_move(
     for source in index.linking_candidates(&old_stem.to_lowercase()) {
         let item = &index.items[source];
         let path = item.entry.path.as_str();
-        if path == from || !item.is_campaign_file() || links.sources.contains_key(path) {
+        if path == from || !item.is_private() || links.sources.contains_key(path) {
             continue;
         }
         let in_properties = item
@@ -953,9 +949,7 @@ impl MovedLinks<'_> {
     }
 
     fn timeline(&self, campaign: &Campaign, edits: &mut PlannedEdits) {
-        let Some(folder) = &self.index.timeline_folder else {
-            return;
-        };
+        let folder = sessions_folder(campaign, self.index);
         let file = folder.join(timeline::FILE);
         if matches!(file.try_exists(), Ok(false)) {
             return;

@@ -8,13 +8,14 @@ use std::{cell::OnceCell, ops::Range, sync::Arc};
 pub mod callout;
 pub mod comments;
 mod display;
+pub(crate) use display::normalised_at;
 pub use display::{CopiedNote, NotePaste};
 pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod projection;
 pub mod table;
-use history::{Change, Edit, Joining, LinkEdit};
+use history::{Change, Edit, Joining, LinkEdit, Placement};
 pub use table::excess as excess_cells;
 
 pub fn web_link(destination: &str) -> bool {
@@ -106,7 +107,7 @@ impl Selection {
         self.head < self.anchor
     }
 
-    fn map(self, at: impl Fn(usize) -> usize) -> Self {
+    pub(crate) fn map(self, at: impl Fn(usize) -> usize) -> Self {
         Self {
             anchor: NoteByte(at(self.anchor.0)),
             head: NoteByte(at(self.head.0)),
@@ -423,12 +424,6 @@ pub enum Taken {
     Same,
     Moved,
     Edited(Edit),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum Follow<'a> {
-    Changes(&'a [(Change, Option<history::Placement>)]),
-    Whole,
 }
 
 pub type Revision = u64;
@@ -948,28 +943,19 @@ impl NoteModel {
     }
 
     /// Take the draft's words. A note at rest opens only for a selection that a change states.
-    pub fn follow(&mut self, words: &str, follow: Follow<'_>) {
+    pub fn follow(&mut self, words: &str, changes: &[(Change, Option<Placement>)]) {
         let words = normalise_line_endings(words);
         let same = words == self.source;
+        let cells = self.uses_cells();
         let mut own = self.selection();
         let mut after = own;
         let mut stated = None;
-        let mut change = None;
-        match follow {
-            Follow::Changes(changes) => {
-                for (next, states) in changes {
-                    own = own.map(|own| next.kept(own));
-                    stated = states.or(stated);
-                    after = states.map_or(after.map(|after| next.kept(after)), |states| {
-                        Some(states.selection)
-                    });
-                }
-                if let [(only, _)] = changes {
-                    change = Some(*only);
-                }
-            }
-            Follow::Whole if !same => after = own.map(|own| Selection::caret(own.head.0)),
-            Follow::Whole => {}
+        for (next, states) in changes {
+            own = own.map(|own| next.kept(own));
+            stated = states.or(stated);
+            after = states.map_or(after.map(|after| next.kept(after)), |states| {
+                Some(states.selection)
+            });
         }
         if same {
             self.revision += 1;
@@ -977,7 +963,10 @@ impl NoteModel {
         } else {
             self.source = words.into_owned();
             self.resplit();
-            self.last_change = change;
+            self.last_change = match changes {
+                [(only, _)] => Some(*only),
+                _ => None,
+            };
             if let Some(part) = &self.part
                 && matches!(part.rule, PartRule::Bounded(_))
             {
@@ -996,8 +985,14 @@ impl NoteModel {
         if stated.is_none() || !matches!(self.since, Since::Edit | Since::Move) {
             self.since = Since::Move;
         }
-        let after = after.unwrap_or_default().map(|at| self.in_words(at));
-        let cells = stated.map_or(self.active_cell().is_some(), |stated| stated.cell);
+        let mut after = after.unwrap_or_default().map(|at| self.in_words(at));
+        let table = self.table_at(after.head.0).filter(|_| cells);
+        if let Some(table) = table.filter(|_| stated.is_none() && after.range().is_empty()) {
+            // A change can put the caret between two cells: it goes back into the first.
+            let mut before = (table.range.start..=after.head.0).rev();
+            after = (before.find(|at| table.at(*at).is_some())).map_or(after, Selection::caret);
+        }
+        let cells = stated.map_or(cells, |stated| stated.cell);
         self.go_after_edit(after, cells, stated.is_some());
     }
 

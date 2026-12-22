@@ -33,7 +33,7 @@ pub(super) fn render(
     column = column.children(changes(p, true));
     let links = run.content.clone().map_or_else(
         || Arc::new(NoLinks) as Arc<dyn crate::library::view::Links>,
-        entry::index_links,
+        |index| index as _,
     );
     let speed = p.changes.as_ref().and_then(|changes| {
         changes
@@ -79,7 +79,7 @@ pub(super) fn render(
                     .app
                     .lookup
                     .index()
-                    .and_then(|index| link.place_in(&index));
+                    .and_then(|index| index.at_file(link.id, &link.path));
                 if let Some(at) = at {
                     root.app.notes_give_way();
                     root.app.lookup.open_position(at);

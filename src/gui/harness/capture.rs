@@ -96,18 +96,6 @@ impl Shell {
         self.render_pixels("screenshot")
     }
 
-    #[track_caller]
-    pub(crate) fn expect_layer_thumb(&mut self, picture: &RgbaImage, scroll: &gpui::ScrollHandle) {
-        use crate::gui::theme;
-        // The panel opens at the top. Look for the thumb inside its right edge.
-        let bounds = scroll.bounds();
-        let x = bounds.right() - theme::HAIRLINE_WIDTH - theme::SCROLL_BAR_WIDTH / 2.0;
-        let y = bounds.top() + theme::L;
-        let thumb = self.has_ink(picture, gpui::point(x, y), theme::colors().field_border);
-        let scrolls = scroll.max_offset().y > gpui::px(0.);
-        assert_eq!(thumb, scrolls, "the thumb at {x:?}, {y:?}");
-    }
-
     fn render_pixels(&mut self, name: &str) -> RgbaImage {
         let started = profile::start();
         let image = self
