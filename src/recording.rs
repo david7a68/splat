@@ -460,15 +460,15 @@ impl Recorder {
         }
     }
 
-    pub(crate) fn finishing(&self) -> bool {
+    pub fn finishing(&self) -> bool {
         matches!(self.capture, Capture::Finishing { .. })
     }
 
-    pub(crate) fn stalled(&self) -> bool {
+    pub fn stalled(&self) -> bool {
         !self.finishing() && matches!(self.health, Health::Stalled | Health::Stopped(_))
     }
 
-    pub(crate) fn restarting(&self) -> bool {
+    pub fn restarting(&self) -> bool {
         matches!(&self.capture, Capture::Finishing { restart, .. } if restart.is_some())
     }
 

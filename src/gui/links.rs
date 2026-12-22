@@ -211,7 +211,7 @@ impl Host {
             Self::Session(Some(id)) => app.sessions.gv_note_of(*id).is_some(),
             Self::Session(None) => app.sessions.gv_selected().is_none(),
             Self::Template(path) => {
-                let templates = app.sessions.gv_templates();
+                let templates = &app.sessions.templates;
                 let mut paths = templates.iter().map(|template| template.path.as_deref());
                 paths.any(|other| other == Some(path.as_ref()))
             }

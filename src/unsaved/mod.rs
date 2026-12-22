@@ -4,7 +4,7 @@ mod settings;
 
 use crate::design::{Color, Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
-use crate::sessions::page::{CampaignForm, CloseWork as Session, NotTonight};
+use crate::sessions::page::{CampaignForm, CloseWork as Session};
 use crate::world::{self, Reader, texts::Place};
 use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
 pub(crate) use settings::SettingsForm;
@@ -554,7 +554,10 @@ impl Splat {
         }
         let fight = self.timeline.open_fight.as_ref();
         if self.old_session && fight.is_some_and(|fact| !matches!(fact.state, RunState::Ended(_))) {
-            lines.push(RailLine::fault(NotTonight::rail(), sessions()));
+            lines.push(RailLine::fault(
+                crate::sessions::page::old_session(),
+                sessions(),
+            ));
         }
         if party.sync_stopped {
             let work = CloseWork::new(Page::Party.name(), None, |root| {

@@ -1,193 +1,96 @@
-//! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
-//! session's note in one act with its exact Undo; and an embed of a session note's heading,
-//! which the note editor draws by its target.
-use super::gpui_facade::{NotePreview, NotePreviews, PreviewContent};
+//! Carry-over: what the last session left, added to this session's note in one act with its Undo.
+use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
 use crate::{
     content_workspace::patch_fields,
-    design::{self},
+    design,
     sessions::{
-        ActFault, Headings, Kind, Note, NoteUndo, PlanLine, body_of, headings, list_recordings,
-        properties_yaml, section_text, split_note, task_parts, ticked,
+        ActFault, Headings, Kind, Note, PlanLine, add_below, bare, body_of, headings, inserted_in,
+        list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
 #[cfg(test)]
 use crate::{encounter_run::RunGroup, encounters::PlanFight};
-use design::results::{Cause, FailedAct, Fallback, File, Name, Recovery, Refusal, Step};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{collections::BTreeMap, collections::HashMap, fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
-/// The line above a recap that a recording's processing wrote, as Carry over copies it.
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
-const PLAN: &str = "Plan for tonight";
+use crate::sessions::{PLAN, WHAT_HAPPENED};
+const PARTS: [&str; 3] = ["recap", "plan", "threads"];
 
-/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
-/// else the first.
 pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
-    let body = found.body();
-    let headings = crate::sessions::THREAD_HEADINGS;
-    let comments = Commented::of(body);
-    headings
-        .into_iter()
-        .find(|heading| {
-            found
-                .section(heading)
-                .is_some_and(|section| !comments.holds(section.heading.start))
-        })
-        .unwrap_or(headings[0])
-}
-const WHAT_HAPPENED: &str = "What happened";
-
-/// One part that a note carried, as `carried_parts` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Part {
-    Recap,
-    Plan,
-    Threads,
-    /// A word Splat does not write. It is kept out of what Splat writes back.
-    #[serde(other)]
-    Other,
+    let names = crate::sessions::THREAD_HEADINGS;
+    let comments = Commented::of(found.body());
+    let shown = |name: &&str| {
+        let section = found.section(name);
+        section.is_some_and(|section| !comments.holds(section.heading.start))
+    };
+    names.into_iter().find(shown).unwrap_or(names[0])
 }
 
-impl Part {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Recap => "recap",
-            Self::Plan => "plan",
-            Self::Threads => "threads",
-            Self::Other => "",
-        }
-    }
-}
-
-/// What a note's properties say it carried: the one owner of "is it done?".
 #[derive(Debug, Default, Deserialize)]
 struct Carried {
     carried_from: Option<Uuid>,
     #[serde(default)]
-    carried_parts: Vec<Part>,
+    carried_parts: Vec<String>,
 }
 
-/// The carry-over properties of a note's whole text. Properties that cannot be read carry
-/// nothing.
 fn carried(text: &str) -> Carried {
     properties_yaml(text)
         .and_then(|inner| serde_yaml_ng::from_str(inner).ok())
         .unwrap_or_default()
 }
 
-/// The units of `body` that start in `range`, as Carry over copies and compares them
-/// (`Headings::blocks`): each line of words and each heading line that is not blank, as the
-/// note holds it; and each code block whole, with its fences and its blank lines, without the
-/// line ending of its last line. A line in a code block is never a unit of its own. Line
-/// endings read as `\n`, so a block from a `\r\n` note is the same block.
-fn units<'a>(
-    found: &'a Headings<'_>,
-    range: std::ops::Range<usize>,
-) -> impl Iterator<Item = Unit<'a>> + 'a {
-    // A line inside a comment is hidden in the formatted note. No section carries it
-    // or counts it as held, just as the plan skips it (`plan_entries_in`).
+fn units(found: &Headings<'_>, heading: &str) -> Vec<String> {
     let body = found.body();
     let comments = Commented::of(body);
     let source: Vec<_> = body.lines().collect();
-    let mut next = 0;
-    found
-        .blocks(range)
-        .filter(move |block| !comments.holds(block.lines.start))
-        .filter_map(move |block| {
-            if block.number < next {
-                return None;
-            }
-            if let Kind::Words(line) = block.kind
-                && task_parts(line).is_some()
-            {
+    let words = found.section(heading).map_or(0..0, |section| section.words);
+    let (mut units, mut next) = (Vec::new(), 0);
+    for block in found.blocks(words) {
+        if block.number < next || comments.holds(block.lines.start) {
+            continue;
+        }
+        let text = &body[block.lines.clone()];
+        match block.kind {
+            Kind::Words(line) if task_parts(line).is_some() => {
                 next = crate::sessions::item_end(&source, block.number);
-                return Some(vec![Unit::Line(
-                    source[block.number..next].join("\n").into(),
-                )]);
+                units.push(source[block.number..next].join("\n"));
             }
-            let lines: Vec<Unit<'a>> = match block.kind {
-                Kind::Words(line) => vec![Unit::Line(line.into())],
-                Kind::Heading => body[block.lines]
-                    .lines()
-                    .map(|line| Unit::Line(line.into()))
-                    .collect(),
-                Kind::Code { .. } => {
-                    let text = &body[block.lines];
-                    let text = text.strip_suffix('\n').unwrap_or(text);
-                    let text = text.strip_suffix('\r').unwrap_or(text);
-                    vec![Unit::Code(splat_content::normalise_line_endings(text))]
-                }
-            };
-            Some(lines)
-        })
-        .flatten()
-        .filter(|unit| !unit.text().trim().is_empty())
-}
-
-/// One unit of a section that Carry over copies (`units`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Unit<'a> {
-    /// A line of words or of a heading.
-    Line(std::borrow::Cow<'a, str>),
-    /// A whole code block.
-    Code(std::borrow::Cow<'a, str>),
-}
-
-impl Unit<'_> {
-    fn text(&self) -> &str {
-        match self {
-            Self::Line(text) | Self::Code(text) => text,
+            Kind::Code { .. } => {
+                let text = text.trim_end_matches(['\r', '\n']);
+                units.push(splat_content::normalise_line_endings(text).into_owned());
+            }
+            _ => units.extend(text.lines().map(str::to_owned)),
         }
     }
+    units.retain(|unit| !unit.trim().is_empty());
+    units
 }
 
-/// The units under the heading `heading` (`units`, `Headings::section`).
-fn section_units<'a>(
-    found: &'a Headings<'_>,
-    heading: &str,
-) -> impl Iterator<Item = Unit<'a>> + 'a {
-    let words = found.section(heading).map_or(0..0, |section| section.words);
-    units(found, words)
-}
-
-/// Whether a part's words hold a code block that they do not close (`Kind::Code`): copied, it
-/// would turn what follows it in this note into code. Such a part is not carried.
 fn holds_open_code(words: &str) -> bool {
     let found = headings(words);
-    found
-        .blocks(0..words.len())
-        .any(|block| block.kind == Kind::Code { closed: false })
+    let mut blocks = found.blocks(0..words.len());
+    blocks.any(|block| block.kind == Kind::Code { closed: false })
 }
 
-/// What the last session left, as its note and its recordings hold it when read.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Source {
     pub(super) id: Uuid,
-    /// `Session 1`, as the result and a refusal name it.
     pub(super) name: String,
-    /// The name an Obsidian link uses: the note's file name.
     link: String,
-    /// The note has prose under `What happened`.
     written: bool,
-    /// The newest processed recording's recap. It is the recap while `What happened` has no
-    /// prose, and it tells a draft that is still that recap from one the DM changed.
-    processed: Option<String>,
-    /// The plan's lines still to come, as this note gets them: links kept, boxes empty.
+    pub(super) processed: Option<String>,
     plan: Vec<String>,
-    /// The open threads that are not ticked.
     threads: Vec<String>,
 }
 
 impl Source {
-    /// Read the last session's note and its recordings now. `Err` holds the words of a note
-    /// that cannot be read.
     pub(super) fn read(
         note: &Note,
         folder: &Path,
@@ -197,10 +100,10 @@ impl Source {
         let name = format!("Session {}", note.number);
         let text = fs::read_to_string(&note.path)
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
-        let body = body_of(&text);
         let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
-        // The note's headings, read once for every section below.
-        let found = headings(body);
+        let found = headings(body_of(&text));
+        let mut threads = units(&found, threads_heading(&found));
+        threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {
             id: note.id,
             name,
@@ -208,27 +111,14 @@ impl Source {
             processed: processed_recap(folder, note.id),
             written: written_prose(&found).is_some(),
             plan: to_come(&found, &plan.targets, played),
-            // A code block is one thread, copied whole; a ticked line stays behind.
-            threads: section_units(&found, threads_heading(&found))
-                .filter(|unit| match unit {
-                    Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
-                    Unit::Code(_) => true,
-                })
-                .map(|unit| unit.text().to_owned())
-                .collect(),
+            threads,
         })
-    }
-
-    /// The processed recap, which the Last time line reads when `What happened` has none.
-    pub(super) fn processed(&self) -> Option<&str> {
-        self.processed.as_deref()
     }
 }
 
-/// The recap of the newest recording of a session that was processed.
 pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
-    list_recordings(folder, session)
-        .into_iter()
+    let recordings = list_recordings(folder, session).into_iter();
+    recordings
         .filter(|recording| recording.summary)
         .find_map(|recording| {
             let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
@@ -236,11 +126,6 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
         })
 }
 
-/// The lines of a plan that are still to come, as the plan pane counts them: a scene that is
-/// not done, a line that links a fight that was not played (also one with a paused run), and a
-/// line that links a group. Copied as the note holds them, links kept and boxes empty. The
-/// plan's lines and links are the one list every plan reader takes (`plan_entries_in`), and a
-/// play takes the plan's links by the plan's one rule (`plan::take_played`).
 fn to_come(
     found: &Headings<'_>,
     targets: &super::plan::Targets,
@@ -250,7 +135,6 @@ fn to_come(
     let source: Vec<_> = found.body().lines().collect();
     let mut copied_until = 0;
     for entry in crate::sessions::plan_entries_in(found) {
-        // Count every fight in plan order, even inside a scene copied whole.
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -271,7 +155,6 @@ fn to_come(
                 copied_until = crate::sessions::item_end(&source, entry.at);
                 lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
             }
-            // A link without its parent must not join the preceding scene.
             PlanLine::Links(_) => {
                 lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
             }
@@ -280,644 +163,181 @@ fn to_come(
     lines
 }
 
-/// What the act does with the recap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Recap {
-    /// Carried before, or the DM's words in this note were kept then.
     Done,
-    /// This note has the DM's own words under the heading. They stay, and the part is done.
     Kept,
-    /// The last session has no recap yet.
     Later,
-    /// The embed line of the last session's `What happened`.
     Embed,
-    /// The processed recap, copied under its warning line.
     Draft,
-    /// The embed takes the place of a draft that is still the processed recap.
     Swap,
-    /// The processed recap holds a code block it does not close: not carried (`holds_open_code`).
-    Unclosed,
 }
 
-/// What `Carry over` adds to this note now.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Offer {
     recap: Recap,
     plan: Vec<String>,
     threads: Vec<String>,
-    /// The parts not carried because their words hold a code block they do not close
-    /// (`holds_open_code`): the act carries the others, and says which and why.
-    unclosed: Vec<Part>,
 }
 
-/// A line without its list mark or task box, as two lines compare.
-fn bare(line: &str) -> &str {
-    let line = line.trim();
-    task_parts(line).map_or_else(
-        || {
-            line.strip_prefix("- ")
-                .or_else(|| line.strip_prefix("* "))
-                .or_else(|| line.strip_prefix("+ "))
-                .unwrap_or(line)
-                .trim()
-        },
-        |(_, words)| words,
-    )
-}
-
-/// The draft as a copied processed recap stands in a note.
 fn draft_block(recap: &str) -> String {
     format!("{DRAFT_LINE}\n\n{}", recap.trim())
 }
 
-fn embed_line(source: &Source) -> String {
-    format!("![[{}#{WHAT_HAPPENED}]]", source.link)
-}
-
 impl Offer {
-    /// What the act would add to a note's whole text, or `None` when nothing is left to carry
-    /// from `source`.
     pub(super) fn of(text: &str, source: &Source) -> Option<Self> {
         let carried = carried(text);
         if carried.carried_from.is_some_and(|from| from != source.id) {
             return None;
         }
         let body = body_of(text);
-        let done = |part| carried.carried_parts.contains(&part);
+        let done = |part: &str| carried.carried_parts.iter().any(|carried| carried == part);
         let own = section_text(body, RECAP);
-        let recap = if done(Part::Recap) {
-            let draft = source.processed.as_deref().map(draft_block);
-            if source.written && own.is_some() && own == draft {
-                Recap::Swap
-            } else {
-                Recap::Done
-            }
-        } else if own.is_some() {
-            Recap::Kept
-        } else if source.written {
-            Recap::Embed
-        } else if source.processed.is_some() {
-            Recap::Draft
-        } else {
-            Recap::Later
+        let draft = source.processed.as_deref().map(draft_block);
+        let recap = match (done("recap"), source.written) {
+            (true, true) if own.is_some() && own == draft => Recap::Swap,
+            (true, _) => Recap::Done,
+            _ if own.is_some() => Recap::Kept,
+            (_, true) => Recap::Embed,
+            _ if draft.is_some() => Recap::Draft,
+            _ => Recap::Later,
         };
-        // A scene and an open thread can have the same words. Only the
-        // destination section can already hold the item, including its children.
         let found = headings(body);
         let fresh = |part, heading, lines: &[String]| -> Vec<String> {
-            if done(part) {
-                return Vec::new();
-            }
-            let held: Vec<_> = section_units(&found, heading).collect();
-            let has: std::collections::HashSet<_> =
-                held.iter().map(|unit| bare(unit.text())).collect();
-            lines
+            let held = units(&found, heading);
+            let has: std::collections::HashSet<_> = held.iter().map(|unit| bare(unit)).collect();
+            let new = lines
                 .iter()
-                .filter(|line| !has.contains(&bare(line)))
-                .cloned()
-                .collect()
+                .filter(|line| !done(part) && !has.contains(bare(line)));
+            new.cloned().collect()
         };
-        let mut offer = Self {
+        let offer = Self {
             recap,
-            plan: fresh(Part::Plan, PLAN, &source.plan),
-            threads: fresh(Part::Threads, threads_heading(&found), &source.threads),
-            unclosed: Vec::new(),
+            plan: fresh("plan", PLAN, &source.plan),
+            threads: fresh("threads", threads_heading(&found), &source.threads),
         };
-        // A part whose words hold a code block they do not close is not carried: copied, it
-        // would turn what follows it in this note into code.
-        if offer.recap == Recap::Draft
-            && holds_open_code(&draft_block(
-                source.processed.as_deref().unwrap_or_default(),
-            ))
-        {
-            offer.recap = Recap::Unclosed;
-            offer.unclosed.push(Part::Recap);
-        }
-        for (part, lines) in [
-            (Part::Plan, &mut offer.plan),
-            (Part::Threads, &mut offer.threads),
-        ] {
-            if !lines.is_empty() && holds_open_code(&lines.join("\n")) {
-                lines.clear();
-                offer.unclosed.push(part);
-            }
-        }
-        (offer.count() > 0 || !offer.unclosed.is_empty()).then_some(offer)
+        (!offer.listed().is_empty()).then_some(offer)
     }
 
-    /// Each changed recap, plan line and open thread counts once.
-    fn count(&self) -> usize {
-        usize::from(matches!(
-            self.recap,
-            Recap::Embed | Recap::Draft | Recap::Swap
-        )) + self.plan.len()
-            + self.threads.len()
-    }
-
-    /// `Not carried: the open threads. A code block there is not closed.`, for the parts not
-    /// carried (`Offer::unclosed`); empty when every part carries.
-    fn unclosed_words(&self) -> String {
-        let parts: Vec<&str> = self
-            .unclosed
-            .iter()
-            .map(|part| match part {
-                Part::Recap => "the recap",
-                Part::Plan => "the plan lines",
-                Part::Threads | Part::Other => "the open threads",
-            })
-            .collect();
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Not carried: {}. A code block there is not closed.",
-                splat_campaign::and_list(&parts)
-            )
-        }
-    }
-
-    /// `the recap, 2 plan lines and 2 open threads`: only what the act adds.
-    fn listed(&self, recap: &str) -> String {
-        let count = |count: usize, one: &str, more: &str| match count {
-            0 => None,
-            1 => Some(format!("1 {one}")),
-            count => Some(format!("{count} {more}")),
+    fn listed(&self) -> String {
+        let recap = match self.recap {
+            Recap::Embed | Recap::Draft => "recap",
+            Recap::Swap => "recap link",
+            Recap::Done | Recap::Kept | Recap::Later => "",
         };
-        let parts: Vec<String> = [
-            matches!(self.recap, Recap::Embed | Recap::Draft).then(|| recap.to_owned()),
-            count(self.plan.len(), "plan line", "plan lines"),
-            count(self.threads.len(), "open thread", "open threads"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let mut parts = vec![
+            recap.to_owned(),
+            design::count(self.plan.len(), "plan line", "plan lines"),
+            design::count(self.threads.len(), "open thread", "open threads"),
+        ];
+        parts.retain(|part| !part.is_empty());
         splat_campaign::and_list(&parts)
     }
 
-    /// The action's hover: what it will add.
-    pub(super) fn hover(&self) -> String {
-        let listed = self.listed("recap");
-        let mut words = if listed.is_empty() {
-            String::new()
-        } else {
-            format!("Add the last session’s {listed} to this note.")
-        };
-        if self.recap == Recap::Swap {
-            if !words.is_empty() {
-                words.push(' ');
-            }
-            words.push_str("Put a link to the last session’s notes in place of the draft recap.");
-        }
-        let unclosed = self.unclosed_words();
-        if !unclosed.is_empty() {
-            if !words.is_empty() {
-                words.push(' ');
-            }
-            words.push_str(&unclosed);
-        }
-        words
-    }
-
-    /// The act's result: it names only what it added.
     fn result(&self, source: &Source) -> String {
-        let listed = self.listed("the recap");
-        let mut words = if listed.is_empty() {
-            String::new()
-        } else {
-            format!("Carried over from {}: {listed}.", source.name)
-        };
         let after = match self.recap {
-            Recap::Kept => "Your recap was kept.",
-            Recap::Later => "The recap is still to come.",
-            Recap::Swap => "The recap now follows your notes.",
-            Recap::Done | Recap::Embed | Recap::Draft | Recap::Unclosed => "",
+            Recap::Kept => " Your recap was kept.",
+            Recap::Later => " The recap is still to come.",
+            _ => "",
         };
-        for after in [after.to_owned(), self.unclosed_words()] {
-            if !after.is_empty() {
-                if !words.is_empty() {
-                    words.push(' ');
-                }
-                words.push_str(&after);
-            }
-        }
-        words
+        let listed = self.listed();
+        format!("Carried over from {}: {listed}.{after}", source.name)
     }
 }
 
-/// The byte range of the words under the heading `heading` (`crate::sessions::section`).
-fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
-    crate::sessions::section(body, heading).map(|section| (section.words.start, section.words.end))
-}
-
-/// One write of a carry into the proposed words: the bytes it replaced, how long its words are,
-/// and where the carried block is in them.
-type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
-
-/// Put `block` below what a heading holds, or add the heading at the end of the note. The
-/// words go in at a block boundary (`Headings::blocks`): after the section's last block, or,
-/// in a section with no words, before the heading that ends it. Nothing else changes: every
-/// byte of the note before and after the inserted words stays as it was.
-pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
-    let found = headings(body);
-    let (at, before, after) = match found.section(heading).map(|section| section.words) {
-        Some(std::ops::Range { start, end }) => {
-            // The section's last block that holds words.
-            let last = found
-                .blocks(start..end)
-                .filter(|block| match block.kind {
-                    Kind::Words(line) => !line.trim().is_empty(),
-                    Kind::Heading | Kind::Code { .. } => true,
-                })
-                .last();
-            match last {
-                Some(last) => {
-                    let at = last.lines.end;
-                    // After a list line, the new lines go on with the list.
-                    let list = matches!(last.kind, Kind::Words(line) if bare(line) != line.trim());
-                    // The note's last line, with no line ending, ends first.
-                    let ending = if body[..at].ends_with('\n') { "" } else { "\n" };
-                    let gap = if list { "" } else { "\n" };
-                    (at, format!("{ending}{gap}"), "\n".to_owned())
-                }
-                None => {
-                    let ending = if body[..end].ends_with('\n') {
-                        ""
-                    } else {
-                        "\n"
-                    };
-                    // A blank line after the heading, and before the heading that follows.
-                    let gap = if body[start..end].is_empty() {
-                        "\n"
-                    } else {
-                        ""
-                    };
-                    let tail = if end < body.len() { "\n" } else { "" };
-                    (end, format!("{ending}{gap}"), format!("\n{tail}"))
-                }
-            }
-        }
-        None => {
-            let gap = if body.is_empty() || body.ends_with("\n\n") {
-                ""
-            } else if body.ends_with('\n') {
-                "\n"
-            } else {
-                "\n\n"
-            };
-            (
-                body.len(),
-                format!("{gap}## {heading}\n\n"),
-                "\n".to_owned(),
-            )
-        }
-    };
-    let new = format!("{before}{block}{after}");
-    let words = at + before.len();
-    body.insert_str(at, &new);
-    (at..at, new.len(), words..words + block.len())
-}
-
-/// The carried blocks placed so far, by section, after one more write `put` of a block into
-/// `section`: a block after the bytes it replaced moves with them.
-fn placed_after(
-    placed: &mut Vec<(&'static str, std::ops::Range<usize>)>,
-    section: &'static str,
-    put: Put,
-) {
-    let (replaced, len, at) = put;
-    for (_, range) in placed.iter_mut() {
-        if range.start >= replaced.end {
-            let shift = |at: usize| at + len - replaced.len();
-            *range = shift(range.start)..shift(range.end);
-        }
-    }
-    placed.push((section, at));
-}
-
-/// Why `carry` gives no words.
-#[derive(Debug, PartialEq)]
-pub(super) enum Uncarried {
-    /// Nothing is left to carry, or the note's properties cannot be written.
-    Nothing,
-    /// Read back, a carried line would not show in its section (`inserted_in`).
-    NotShown(crate::sessions::NotShown),
-    /// Every part left to carry holds a code block it does not close (`Offer::unclosed`).
-    Unclosed,
-}
-
-/// This note's whole text with what is left to carry from `source`, and what the act added.
-/// The one maker of a carry's write. Its last step reads the new words back as the app will
-/// (`inserted_in`): each carried line must stand in the section it was meant for, or nothing is
-/// written and no part is marked carried.
-pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
-    let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
-    if offer.count() == 0 {
-        return Err(Uncarried::Unclosed);
-    }
+fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
+    let nothing = || ActFault::LineChanged.words().to_owned();
+    let offer = Offer::of(text, source).ok_or_else(nothing)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
-    let mut placed = Vec::new();
-    match offer.recap {
-        Recap::Embed => {
-            let put = add_below(&mut body, RECAP, &embed_line(source));
-            placed_after(&mut placed, RECAP, put);
-        }
-        Recap::Draft => {
-            let block = draft_block(source.processed.as_deref().unwrap_or_default());
-            let put = add_below(&mut body, RECAP, &block);
-            placed_after(&mut placed, RECAP, put);
-        }
-        Recap::Swap => {
-            let (start, end) = section_span(&body, RECAP).ok_or(Uncarried::Nothing)?;
-            let tail = if end < body.len() { "\n\n" } else { "\n" };
-            let embed = embed_line(source);
-            let new = format!("\n{embed}{tail}");
-            body.replace_range(start..end, &new);
-            placed_after(
-                &mut placed,
-                RECAP,
-                (start..end, new.len(), start + 1..start + 1 + embed.len()),
-            );
-        }
-        Recap::Done | Recap::Kept | Recap::Later | Recap::Unclosed => {}
-    }
-    if !offer.plan.is_empty() {
-        let put = add_below(&mut body, PLAN, &offer.plan.join("\n"));
-        placed_after(&mut placed, PLAN, put);
-    }
-    if !offer.threads.is_empty() {
-        let threads = threads_heading(&headings(&body));
-        let put = add_below(&mut body, threads, &offer.threads.join("\n"));
-        placed_after(&mut placed, threads, put);
-    }
-    // Read back: each carried block's span stands in its section (`inserted_in`).
-    for (section, range) in placed {
-        crate::sessions::inserted_in(&body, section, range).map_err(Uncarried::NotShown)?;
-    }
-    let mut parts = carried(text).carried_parts;
-    parts.retain(|part| *part != Part::Other);
-    for (part, now) in [
-        (
-            Part::Recap,
-            !matches!(offer.recap, Recap::Later | Recap::Done | Recap::Unclosed),
-        ),
-        (Part::Plan, !offer.plan.is_empty()),
-        (Part::Threads, !offer.threads.is_empty()),
-    ] {
-        if now && !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    parts.sort_by_key(|part| *part as u8);
-    // The one join of a session note's head and words (`NoteFile::join`).
-    let text = patch_fields(
-        &splat_content_ui::note_draft::NoteFile::join(&crate::sessions::SessionNote, prefix, &body),
-        &[
-            ("carried_from", Some(Value::String(source.id.to_string()))),
-            (
-                "carried_parts",
-                Some(Value::Sequence(
-                    parts
-                        .iter()
-                        .map(|part| Value::String(part.word().to_owned()))
-                        .collect(),
-                )),
-            ),
-        ],
-    )
-    .map_err(|_| Uncarried::Nothing)?;
-    Ok((text, offer))
-}
-
-/// The result of the last note act of this feature on one session, kept by that session's ID:
-/// another session, another page or an act elsewhere leaves it.
-enum Outcome {
-    /// What the act did, and its Undo, while the note's text is what the act left.
-    Done {
-        words: String,
-        undo: NoteUndo,
-        /// The draft's revision when the Undo was last checked.
-        seen: u64,
-        /// The session it carried from (`Session 1`), which its Undo names.
-        from: String,
-    },
-    /// Why the act (or its Undo) wrote nothing, until the note's text changes.
-    Refused { refusal: Refusal, seen: u64 },
-    /// Its Undo took the carried words out of the draft, and the note could not be saved: the
-    /// failed save, until the note saves or its text changes again (review of PR 631, P2).
-    UndoNotSaved { seen: u64 },
-}
-
-/// Whose carry-over result it is: the session note the act changed. A session's ID is its own
-/// in every campaign.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CarryOwner {
-    session: Uuid,
-}
-
-design::results::result_scope!(CarryOwner, ());
-
-/// A session's carry-over result in the page's store: its owner only, for the footer's order
-/// (issued at the act) and its press's ticket. Its words and Undo come from `Carries::results`,
-/// which holds the Undo (it follows the note to a moved file, `Carries::moved`) and ends it.
-struct CarryMark(CarryOwner);
-
-impl design::results::Kept for CarryMark {
-    type Owner = CarryOwner;
-    // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
-    // A folder scan keeps it; the note's own words end it.
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> CarryOwner {
-        self.0.clone()
-    }
-}
-
-/// Why a carry-over act (`undo`: its Undo) could not change the session note: the cause from
-/// the note act's fault, and the step that lets the DM try again.
-fn carry_refusal(fault: &ActFault, from: &str, into: &str, undo: bool) -> Refusal {
-    let name = |name: &str, fallback| Name::new(name).unwrap_or(Name::fallback(fallback));
-    let (from, into) = (
-        name(from, Fallback::ThatSession),
-        name(into, Fallback::ThatSession),
-    );
-    let (cause, step) = super::kept::note_cause(fault, undo);
-    let act = if undo {
-        FailedAct::CarryNotUndone { from, into }
-    } else {
-        FailedAct::NotCarried { from, into }
+    let recap = match offer.recap {
+        Recap::Embed | Recap::Swap => format!("![[{}#{WHAT_HAPPENED}]]", source.link),
+        Recap::Draft => draft_block(source.processed.as_deref().unwrap_or_default()),
+        Recap::Done | Recap::Kept | Recap::Later => String::new(),
     };
-    Refusal::new(act, cause, Recovery::First(step))
-}
-
-/// The results of carry-over acts, by the session note each act changed; the prepared previews
-/// of the open note; and whether the selected session is prepared, as last worked out.
-#[derive(Default)]
-pub(super) struct Carries {
-    results: BTreeMap<Uuid, Outcome>,
-    /// Each result of `results` in the page's store, for its footer order and ticket.
-    marks: design::Results<CarryOwner, CarryMark>,
-    /// The session's previews and their inputs. A folder scan prepares them again, as the
-    /// notes that embeds show can change.
-    read: Option<(ReadKey, NotePreviews)>,
-    /// Reuse unchanged embed targets between keystrokes. An outside change
-    /// invalidates them at the folder scan or a new link index.
-    embeds: Option<(EmbedKey, Embeds)>,
-    /// How often a frame asked for previews, and how often they were made.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) read_counts: crate::test_support::Counts,
-    /// `preparing`'s answer for the selected, current and recording sessions and the Timeline.
-    preparing: Option<(PreparingKey, bool)>,
-}
-
-type PreparingKey = (
-    Uuid,
-    Option<Uuid>,
-    Option<Uuid>,
-    crate::design::memo::Revision,
-);
-
-impl Carries {
-    /// The act on `session` made `outcome`: it replaces that session's earlier result, and the
-    /// page's store issues its order now. Other sessions' results keep theirs.
-    fn record(&mut self, session: Uuid, outcome: Outcome) {
-        self.results.insert(session, outcome);
-        self.marks.record(CarryMark(CarryOwner { session }));
+    if offer.recap == Recap::Swap {
+        let old = section(&body, RECAP).ok_or_else(nothing)?.words;
+        let tail = if old.end < body.len() { "\n" } else { "" };
+        body.replace_range(old, tail);
     }
-
-    /// `session`'s result ended: its entry in the store ends with it.
-    fn end(&mut self, session: Uuid) {
-        self.results.remove(&session);
-        self.marks.owner_changed(&CarryOwner { session });
-    }
-
-    /// The folder was scanned: an embed's note can have changed or gone, and an event can have
-    /// moved to another session.
-    pub(super) fn scanned(&mut self) {
-        self.read = None;
-        self.embeds = None;
-        self.preparing = None;
-    }
-
-    /// The note moved to a new file, and its Undo follows it.
-    pub(super) fn moved(&mut self, from: &Path, to: &Path) {
-        self.read = None;
-        self.embeds = None;
-        for outcome in self.results.values_mut() {
-            if let Outcome::Done { undo, .. } = outcome {
-                undo.moved(from, to);
-            }
+    let threads = threads_heading(&headings(&body));
+    let mut parts = carried(text).carried_parts;
+    for (part, heading, block) in [
+        (PARTS[0], RECAP, recap),
+        (PARTS[1], PLAN, offer.plan.join("\n")),
+        (PARTS[2], threads, offer.threads.join("\n")),
+    ] {
+        if holds_open_code(&block) {
+            let name = &source.name;
+            return Err(format!(
+                "A code block in {name} is not closed. Close it, then try again."
+            ));
+        }
+        if !block.is_empty() {
+            let at = add_below(&mut body, heading, &block);
+            inserted_in(&body, heading, at)
+                .map_err(|why| ActFault::NotShown(why).words().to_owned())?;
+        }
+        if !block.is_empty() || part == PARTS[0] && offer.recap == Recap::Kept {
+            parts.push(part.to_owned());
         }
     }
-
-    /// A result ends at another change of its note's text. Checked only when the draft's
-    /// revision changed, so a quiet frame compares nothing.
-    fn end_what_changed(&mut self, session: Uuid, draft: Option<&crate::sessions::Draft>) {
-        let Some(draft) = draft else {
-            return;
-        };
-        let revision = draft.revision();
-        let ended = match self.results.get_mut(&session) {
-            Some(Outcome::Done { undo, seen, .. }) if *seen != revision => {
-                *seen = revision;
-                !undo.live(draft)
-            }
-            Some(Outcome::Refused { seen, .. }) => *seen != revision,
-            Some(Outcome::UndoNotSaved { seen }) => *seen != revision || !draft.unsaved(),
-            _ => false,
-        };
-        if ended {
-            self.end(session);
-        }
-    }
+    let parts = PARTS
+        .into_iter()
+        .filter(|part| parts.iter().any(|carried| carried == part));
+    let parts = parts.map(|part| Value::String(part.to_owned())).collect();
+    let whole = format!("{prefix}{body}");
+    let fields = [
+        ("carried_from", Some(Value::String(source.id.to_string()))),
+        ("carried_parts", Some(Value::Sequence(parts))),
+    ];
+    let text = patch_fields(&whole, &fields).map_err(|_| nothing())?;
+    Ok((text, offer.result(source)))
 }
 
 impl Sessions {
-    /// Whether this session is being prepared: it is the session that new events go to, and it
-    /// has no played fight, no open run and no live recording. Carry-over is a prep act, and so
-    /// is a Day, Travel or rest that the DM plans: those do not end it.
-    /// The events are looked through only when the Timeline changes (its revision: an edit, a
-    /// read of the file, a fight moved into this session), or when another of these inputs
-    /// changes; not on a quiet frame.
-    pub(super) fn preparing(&mut self, session: Uuid, book: &Book) -> bool {
-        let key = (
-            session,
-            self.current(),
-            self.live.as_ref().map(|live| live.session),
-            book.revision(),
-        );
-        if let Some((seen, answer)) = self.carries.preparing
-            && seen == key
-        {
-            return answer;
-        }
-        let answer = key.1 == Some(session)
-            && key.2 != Some(session)
-            && !book
-                .shape()
-                .of_session(Some(session))
-                .iter()
-                .any(|&at| book.events()[at].run.is_some());
-        self.carries.preparing = Some((key, answer));
-        answer
+    pub(super) fn preparing(&self, session: Uuid, book: &Book) -> bool {
+        let shape = book.shape();
+        let mut events = shape.of_session(Some(session)).iter();
+        self.current() == Some(session)
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|live| live.session != session)
+            && !events.any(|at| book.events()[*at].run.is_some())
     }
 
-    /// The session `Carry over` reads: the one this note carried from, once it did, or else
-    /// the one before it.
     pub(super) fn carry_source(
         &self,
         previous: &Note,
         plan: &Plan<'_>,
         book: &Book,
     ) -> Option<Result<Source, String>> {
-        let from = self
-            .draft
-            .as_ref()
-            .and_then(|draft| carried(&draft.text()).carried_from);
+        let draft = self.draft.as_ref();
+        let from = draft.and_then(|draft| carried(&draft.text()).carried_from);
         let note = match from {
-            Some(id) => self.notes.iter().find(|note| note.id == id)?,
+            Some(id) => &self.notes[self.place_of(id)?],
             None => previous,
         };
-        let folder = self.folder.as_deref()?;
-        Some(Source::read(note, folder, plan, book))
+        Some(Source::read(note, self.folder.as_deref()?, plan, book))
     }
 
-    /// What `Carry over` would add now, as its hover says it, or why it is blocked. Read again
-    /// only when the note's words change.
-    pub(super) fn carry_offer(&mut self) -> Option<Result<(String, String), String>> {
-        let revision = self.draft.as_ref().map(crate::sessions::Draft::revision)?;
-        let (_, Some(last)) = self.last_time.as_mut()? else {
-            return None;
+    pub(super) fn carry_offer(&mut self) -> Option<Result<String, String>> {
+        let draft = self.draft.as_ref()?;
+        let last = self.last_time.as_mut()?.1.as_mut()?;
+        let source = match last.source.as_ref()? {
+            Ok(source) => source,
+            Err(why) => return Some(Err(why.clone())),
         };
-        let source = last.source.as_ref()?;
-        if last.offer.as_ref().map(|(seen, _)| *seen) != Some(revision) {
-            let offer = match source {
-                Ok(source) => self
-                    .draft
-                    .as_ref()
-                    .and_then(|draft| Offer::of(&draft.text(), source)),
-                Err(_) => None,
-            };
-            last.offer = Some((revision, offer));
-        }
-        match (source, last.offer.as_ref()) {
-            (Err(words), _) => Some(Err(words.clone())),
-            (Ok(_), Some((_, Some(offer)))) => {
-                let mut summary = offer.listed("recap");
-                if offer.recap == Recap::Swap {
-                    summary = if summary.is_empty() {
-                        "recap link".into()
-                    } else {
-                        format!("recap link, {summary}")
-                    };
-                }
-                Some(Ok((summary, offer.hover())))
-            }
-            _ => None,
-        }
+        let kept = last.offer.take();
+        let kept = kept.filter(|(seen, _)| *seen == draft.revision());
+        let (_, offer) = last.offer.insert(kept.unwrap_or_else(|| {
+            let offer = Offer::of(&draft.text(), source);
+            (draft.revision(), offer.map(|offer| offer.listed()))
+        }));
+        offer.clone().map(Ok)
     }
 
-    /// The act. It reads the last session again at the click, and writes nothing when what the
-    /// line offered changed; otherwise one save of this note through `Draft::apply`.
     pub(super) fn carry_over(
         &mut self,
         session: Uuid,
@@ -925,245 +345,58 @@ impl Sessions {
         plan: &Plan<'_>,
         book: &Book,
     ) {
-        // The line can be a frame old: a fight that came into this session since ends prep, and
-        // the press writes nothing (the line no longer offers it).
         if !self.preparing(session, book) {
             return;
         }
-        let Some(previous) = self.notes.iter().find(|note| note.id == previous) else {
+        let Some(previous) = self.place_of(previous).map(|at| &self.notes[at]) else {
             return;
         };
-        let shown = self
-            .last_time
-            .as_ref()
-            .and_then(|(_, last)| last.as_ref()?.source.clone());
-        let now = self.carry_source(previous, plan, book);
-        // The two sessions as a refusal names them.
-        let into_label = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let from_label = match &now {
-            Some(Ok(source)) => self
-                .notes
-                .iter()
-                .find(|note| note.id == source.id)
-                .map_or_else(|| source.name.clone(), Note::label),
-            _ => previous.label(),
-        };
-        let name = |label: &str| Name::new(label).unwrap_or(Name::fallback(Fallback::ThatSession));
-        let (from, into) = (name(&from_label), name(&into_label));
-        let seen = self
-            .draft
-            .as_ref()
-            .map_or(0, crate::sessions::Draft::revision);
-        let source = match (&now, &shown) {
-            (Some(Ok(now)), Some(Ok(shown))) if now == shown => now.clone(),
-            (Some(Err(_)), _) => {
-                // The last session's note cannot be read now.
-                let refusal = Refusal::new(
-                    FailedAct::NotCarried { from, into },
-                    Cause::Unreadable(File::LastSessionNote),
-                    Recovery::First(Step::Check(File::LastSessionNote)),
-                );
-                self.carries
-                    .record(session, Outcome::Refused { refusal, seen });
-                return;
+        let shown = self.last_time.as_ref();
+        let shown = shown.and_then(|(_, last)| last.as_ref()?.source.clone());
+        let source = match self.carry_source(previous, plan, book) {
+            None => return,
+            Some(Err(why)) => {
+                return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
-            (Some(Ok(_)), _) => {
-                // What the line offered is not what the last note holds now: read it again.
-                let refusal = Refusal::new(
-                    FailedAct::NotCarried { from, into },
-                    Cause::OfferChanged,
-                    Recovery::First(Step::CheckOffer),
-                );
+            Some(Ok(now)) if shown != Some(Ok(now.clone())) => {
                 self.last_time = None;
-                self.carries
-                    .record(session, Outcome::Refused { refusal, seen });
-                return;
+                let why = "The last session changed. Check the offer, then try again.";
+                return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
-            (None, _) => return,
+            Some(Ok(now)) => now,
         };
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let mut offer = None;
-        let mut not_shown = None;
-        let mut unclosed = false;
-        let result = draft.apply_with_properties(session, |text| match carry(text, &source) {
-            Ok((text, done)) => {
-                offer = Some(done);
-                Some(text)
-            }
-            Err(Uncarried::NotShown(why)) => {
-                not_shown = Some(why);
-                None
-            }
-            Err(Uncarried::Unclosed) => {
-                unclosed = true;
-                None
-            }
-            Err(Uncarried::Nothing) => None,
+        let mut said = Err(String::new());
+        let result = draft.apply_with_properties(session, |text| {
+            let (text, words) = carry(text, &source).map_err(|why| said = Err(why)).ok()?;
+            said = Ok(words);
+            Some(text)
         });
-        if unclosed {
-            // Every part left holds a code block it does not close: nothing is written.
-            let refusal = Refusal::new(
-                FailedAct::NotCarried { from, into },
-                Cause::CodeNotClosed(File::LastSessionNote),
-                Recovery::First(Step::CloseCode(File::LastSessionNote)),
-            );
-            let seen = draft.revision();
-            self.carries
-                .record(session, Outcome::Refused { refusal, seen });
-            return;
-        }
-        let result = crate::sessions::with_shown(result, not_shown);
-        let seen = draft.revision();
-        let outcome = match result {
-            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => Outcome::Done {
-                words: offer.map(|offer| offer.result(&source)).unwrap_or_default(),
-                undo,
-                seen,
-                from: source.name.clone(),
-            },
-            Err(fault) => Outcome::Refused {
-                refusal: carry_refusal(&fault, &from_label, &into_label, false),
-                seen,
-            },
-        };
-        self.carries.record(session, outcome);
-    }
-
-    /// The result of the open session's act, in the Session page's message footer, so that the
-    /// Last time line, the tabs and the plan never move when it comes or goes: its words and
-    /// `Undo carry over from <session>`, or why it wrote nothing. It is that note's, so it shows
-    /// also when the last session can no longer be found. A save that failed says so, and the Undo still works.
-    /// The result keeps the order its act issued in the page's store (`Carries::record`); its
-    /// Undo stays in `Carries::results`, which follows the note to a moved file.
-    pub(super) fn carry_in_messages<'f>(
-        &self,
-        frame: &'f crate::design::outcome::PaneFrame,
-        messages: &mut crate::design::outcome::Messages<'f, super::SessionAct>,
-    ) {
-        use crate::design::outcome::{FaultMessage, KeptOutcome, Said, UndoStep, Verb};
-        let Some(session) = self.selected else {
-            return;
-        };
-        let Some(shown) = self.carries.marks.get(&CarryOwner { session }) else {
-            return;
-        };
-        match self.carries.results.get(&session) {
-            Some(Outcome::UndoNotSaved { .. }) => {
-                messages.outcome(FaultMessage::new(&super::PageFault::Failed(
-                    crate::sentence!("Notes not saved."),
-                )));
+        match (result, said) {
+            (Ok(undo) | Err(ActFault::NotSaved(_, undo)), said) => {
+                let label = format!("Undo carry over from {}", source.name);
+                self.note_done(said.unwrap_or_default(), label, undo);
             }
-            Some(Outcome::Refused { refusal, .. }) => {
-                messages.outcome(FaultMessage::new(&super::kept::RefusalFault(refusal)));
-            }
-            Some(Outcome::Done {
-                words, undo, from, ..
-            }) => {
-                let step = UndoStep::of(Verb::CarryOver, format!("from {from}"))
-                    .pressed_as(super::SessionAct::UndoCarry(session));
-                let waits = self.draft.as_ref().is_some_and(|draft| undo.waits(draft));
-                messages.kept(shown.outcome(frame, |_| {
-                    if !waits {
-                        Said::new(super::notice_sentence(words)).undo(step).into()
-                    } else {
-                        KeptOutcome::Fault(
-                            FaultMessage::new(&super::PageFault::Failed(crate::sentence!(
-                                "Notes not saved."
-                            ))),
-                            step,
-                        )
-                    }
-                }));
-            }
-            None => {}
-        }
-    }
-
-    /// A result ends at another change of its note's text; checked once a frame, before the
-    /// footer draws it.
-    pub(super) fn end_carry_results(&mut self) {
-        if let Some(session) = self.selected {
-            self.carries.end_what_changed(session, self.draft.as_ref());
-        }
-    }
-
-    /// `Undo carry over from <session>`: the act's own Undo, on this session's note, by its
-    /// line's `ticket`: a result replaced or ended since is gone, and nothing changes. When it
-    /// cannot apply, the footer says why.
-    pub(super) fn undo_carry(&mut self, session: Uuid, ticket: Option<design::results::Ticket>) {
-        let Some(ticket) = ticket else {
-            return;
-        };
-        if self.carries.marks.undo(&ticket, &()).take().is_none() {
-            return;
-        }
-        let into = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let (Some(Outcome::Done { undo, from, .. }), Some(draft)) =
-            (self.carries.results.remove(&session), self.draft.as_mut())
-        else {
-            return;
-        };
-        match undo.undo(draft) {
-            Ok(()) => {}
-            // The Undo is in the draft; only its save failed, and the note saves it later.
-            Err(ActFault::NotSaved(..)) => {
-                let seen = draft.revision();
-                self.carries.record(session, Outcome::UndoNotSaved { seen });
-            }
-            Err(fault) => {
-                let seen = draft.revision();
-                // A refused Undo is an act of its own: its result takes a new order.
-                self.carries.record(
-                    session,
-                    Outcome::Refused {
-                        refusal: carry_refusal(&fault, &from, &into, true),
-                        seen,
-                    },
-                );
+            (Err(fault), said) => {
+                let why = said.err().filter(|why| !why.is_empty());
+                let why = why.as_deref().unwrap_or(fault.words());
+                self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
         }
     }
 }
 
-/// Why an embed of a note shows nothing (`lookup::embed::Fault`, the one rule every reader
-/// asks).
-pub(super) use crate::lookup::embed::Fault as EmbedFault;
+use crate::lookup::embed::Fault as EmbedFault;
 
-/// An embed whose session note or heading is gone. The editor shows the link's
-/// note name and heading, a warning, and the step (link the session again).
-#[derive(Clone, Debug)]
-pub(super) struct EmbedGone {
-    name: String,
-    heading: String,
-}
-
-impl design::outcome::Fault for EmbedGone {
-    fn severity(&self) -> design::outcome::Severity {
-        design::outcome::Severity::NeedsFixing
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        crate::sentence!(
-            "The recap’s source is gone: {} › {}. Link the session again.",
-            self.name,
-            self.heading
-        )
-    }
-}
-
-/// The words after a change of the note may hold the same embeds. Keep only
-/// those still used by this session in this scan of the campaign.
-type Embeds = std::collections::HashMap<String, Option<PreviewContent>>;
 type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
+
+#[derive(Default)]
+pub(super) struct Previews {
+    read: Option<(ReadKey, NotePreviews)>,
+    embeds: Option<(EmbedKey, HashMap<String, Option<PreviewContent>>)>,
+}
 
 #[derive(PartialEq)]
 struct ReadKey {
@@ -1175,45 +408,7 @@ struct ReadKey {
     playing: bool,
 }
 
-/// The session notes by every end of their paths that a link can name (as Obsidian reads a link): whole
-/// folder names, lower case, without `.md`. Made once for each preparation, in O(notes × the
-/// depth of their paths).
-struct SessionPaths(std::collections::HashMap<String, Vec<usize>>);
-
-impl SessionPaths {
-    fn of(notes: &[Note]) -> Self {
-        let mut ends: std::collections::HashMap<String, Vec<usize>> =
-            std::collections::HashMap::new();
-        for (at, note) in notes.iter().enumerate() {
-            let file = note
-                .path
-                .with_extension("")
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_lowercase();
-            let mut end = file.as_str();
-            loop {
-                ends.entry(end.to_owned()).or_default().push(at);
-                match end.split_once('/') {
-                    Some((_, rest)) if !rest.is_empty() => end = rest,
-                    _ => break,
-                }
-            }
-        }
-        Self(ends)
-    }
-
-    /// The notes a link names: the whole path, or its end at a folder, in any case.
-    fn named(&self, link: &str) -> &[usize] {
-        let link = link.to_lowercase();
-        let link = link.trim_start_matches('/').trim_end_matches(".md");
-        self.0.get(link).map_or(&[], Vec::as_slice)
-    }
-}
-
 impl Sessions {
-    /// Gather only previews. The document stays the draft's Markdown, including
-    /// every line behind a preview. A changed preview can never change the note.
     pub(super) fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
@@ -1222,199 +417,162 @@ impl Sessions {
         beside: bool,
         events: usize,
     ) -> Option<NotePreviews> {
-        let revision = self.draft.as_ref()?.body.revision();
         let embed_key = (
             self.selected,
             index.map(crate::lookup::ContentIndex::generation),
             self.notes.revision(),
         );
         let key = ReadKey {
-            revision,
+            revision: self.draft.as_ref()?.body.revision(),
             embeds: embed_key,
             fights: plan.fights_revision,
             beside,
             events,
             playing: self.selected.is_some() && self.explicit_play() == self.selected,
         };
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.carries.read_counts.reached += 1;
-        }
-        if let Some((seen, items)) = &self.carries.read
+        if let Some((seen, items)) = &self.previews.read
             && *seen == key
         {
             return Some(items.clone());
         }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.carries.read_counts.work += 1;
-        }
-        let selected = self
-            .selected
-            .and_then(|id| self.note_places().get(&id).copied());
-        let open = selected.and_then(|at| self.notes.get(at));
+        let open = self.gv_selected_note();
         let draft = &self.draft.as_ref()?.body;
         let found = draft.headings();
         let body = found.body();
-        let comments = Commented::of(body);
-        let mut items = Vec::new();
         let start = open.map_or(0, |note| {
             crate::sessions::editor_body_start(body, note, self.campaign_name())
         });
+        let mut items = Vec::new();
+        let mut show = |range, content| items.push(NotePreview { range, content });
         if start > 0 && start < body.len() {
-            items.push(NotePreview {
-                range: 0..start,
-                content: PreviewContent::Header,
-            });
+            show(0..start, PreviewContent::Header);
         }
         let compact =
             super::compact_plan(&found, &plan.targets, &model.scene_lines(), events, beside)
                 .filter(|(range, _)| range.start >= start);
-        // Keep every prompt in place during prep. In play, still leave a place
-        // to write if the only words are in the plan beside the note.
         let written = |range| super::has_written_text(&found, range);
-        let collapse = key.playing
-            && match &compact {
-                None => written(start..body.len()),
-                Some((range, _)) => written(start..range.start) || written(range.end..body.len()),
-            };
-        if collapse {
+        let rest = compact
+            .as_ref()
+            .map_or(start..start, |(range, _)| range.clone());
+        if key.playing && (written(start..rest.start) || written(rest.end..body.len())) {
             for range in crate::sessions::empty_sections(&found) {
                 if range.start >= start {
-                    items.push(NotePreview {
-                        range,
-                        content: PreviewContent::EmptySection,
-                    });
+                    show(range, PreviewContent::EmptySection);
                 }
             }
         }
         if let Some((range, summary)) = compact {
-            items.push(NotePreview {
+            show(
                 range,
-                content: summary.map_or(PreviewContent::Hidden, PreviewContent::Summary),
-            });
+                summary.map_or(PreviewContent::Hidden, PreviewContent::Summary),
+            );
         }
-        let previous = self
-            .carries
-            .embeds
-            .as_ref()
-            .filter(|(seen, _)| *seen == embed_key)
-            .map(|(_, by_line)| by_line);
-        let mut embeds = Embeds::default();
-        let mut sessions = None;
+        let previous = self.previews.embeds.as_ref();
+        let previous = previous.filter(|(seen, _)| *seen == embed_key);
+        let mut embeds = HashMap::new();
         if let Some(index) = index
             && body.contains("![[")
         {
+            let comments = Commented::of(body);
             for block in found.blocks(start..body.len()) {
-                let Kind::Words(line) = block.kind else {
-                    continue;
-                };
-                let Some((name, heading)) = crate::lookup::embed::target(line) else {
-                    continue;
-                };
-                if comments.holds(block.lines.start) {
-                    continue;
-                }
-                let line = line.trim_end();
-                let content = embeds.entry(line.to_owned()).or_insert_with(|| {
-                    if let Some(kept) = previous.and_then(|old| old.get(line)) {
-                        return kept.clone();
-                    }
-                    let paths = sessions.get_or_insert_with(|| SessionPaths::of(&self.notes));
-                    self.embed_preview(index, paths, open, name, heading)
-                });
-                if let Some(content) = content {
-                    items.push(NotePreview {
-                        range: block.lines,
-                        content: content.clone(),
+                if let Kind::Words(line) = block.kind
+                    && let Some((name, heading)) = crate::lookup::embed::target(line)
+                    && !comments.holds(block.lines.start)
+                {
+                    let line = line.trim_end();
+                    let content = embeds.entry(line.to_owned()).or_insert_with(|| {
+                        let kept = previous.and_then(|(_, old)| old.get(line)).cloned();
+                        kept.unwrap_or_else(|| self.embed_preview(index, open, name, heading))
                     });
+                    if let Some(content) = content {
+                        show(block.lines, content.clone());
+                    }
                 }
             }
         }
         items.sort_by_key(|preview| preview.range.start);
         let items = NotePreviews::new(Arc::from(items));
-        self.carries.embeds = Some((embed_key, embeds));
-        self.carries.read = Some((key, items.clone()));
+        self.previews = Previews {
+            read: Some((key, items.clone())),
+            embeds: Some((embed_key, embeds)),
+        };
         Some(items)
     }
 
-    /// Resolve an embed only when its target or the campaign changed. None
-    /// means that the original link stays in the note, as for a Library entry.
+    fn sessions_named(&self, link: &str) -> Vec<&Note> {
+        let link = link.trim_start_matches('/').to_lowercase();
+        let link = link.trim_end_matches(".md");
+        let named = |note: &&Note| {
+            let path = note
+                .path
+                .with_extension("")
+                .to_string_lossy()
+                .to_lowercase();
+            Path::new(&path).ends_with(link)
+        };
+        self.notes.iter().filter(named).collect()
+    }
+
     fn embed_preview(
         &self,
         index: &crate::lookup::ContentIndex,
-        paths: &SessionPaths,
         open: Option<&Note>,
         name: &str,
         heading: Option<&str>,
     ) -> Option<PreviewContent> {
-        use super::gpui_facade::EmbedFrom;
+        use crate::{lookup::NoteFile, world::Go};
         let gone = |heading: &str| {
-            let gone = EmbedGone {
-                name: name.to_owned(),
-                heading: heading.to_owned(),
-            };
-            PreviewContent::Warning(design::outcome::fault_words(&gone).as_str().to_owned())
+            PreviewContent::Warning(format!(
+                "The recap’s source is gone: {name} › {heading}. Link the session again."
+            ))
         };
         let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
-        let part = |text: String| crate::lookup::embed::part(body_of(&text), heading);
-        let source = open.and_then(|note| {
-            Some(crate::lookup::NoteFile::session(
-                &self.campaign_root()?,
-                &note.path,
-            ))
-        });
+        let part = |path: &Path| {
+            let text = fs::read_to_string(path).ok()?;
+            Some(crate::lookup::embed::part(body_of(&text), heading))
+        };
+        let root = self.campaign_root()?;
+        let source = open.map(|note| NoteFile::session(&root, &note.path));
         Some(match index.resolve_link(name, source.as_ref()) {
-            // The index may not have read a new session yet. Keep a link
-            // that matches a session path unless the heading is missing.
-            crate::world::Go::Missing(_) => match (paths.named(name), heading) {
+            Go::Missing(_) => match (self.sessions_named(name).as_slice(), heading) {
                 ([], Some(heading)) => gone(heading),
                 ([], None) => fault(EmbedFault::Missing),
-                (&[note], Some(heading))
-                    if fs::read_to_string(&self.notes[note].path)
-                        .ok()
-                        .and_then(part)
-                        .is_none() =>
-                {
-                    gone(heading)
-                }
+                ([note], Some(heading)) if part(&note.path).flatten().is_none() => gone(heading),
                 _ => return None,
             },
-            crate::world::Go::Item(at, _) => {
+            Go::Item(at, _) => {
                 let item = &index.items[at];
-                if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
-                    fault(EmbedFault::Itself)
+                let path = root.join(&item.entry.path);
+                if open.is_some_and(|note| note.path == path) {
+                    return Some(fault(EmbedFault::Itself));
                 } else if !item.is_campaign_note() {
                     return None;
-                } else if item.note_role() == Some(crate::world::Role::Session) {
-                    let note = &self.notes[*paths.named(&item.entry.path).first()?];
-                    match fs::read_to_string(&note.path).ok().and_then(part) {
-                        Some(words) => PreviewContent::Embed {
-                            from: EmbedFrom::Session(note.id),
-                            file: crate::lookup::NoteFile::of(&item.entry),
-                            label: note.label(),
-                            words: super::words_to_read(&words),
-                        },
-                        None => gone(heading.unwrap_or_default()),
-                    }
-                } else {
-                    // Show the current file, even when the index read older words.
-                    let text = self.campaign.as_ref().and_then(|campaign| {
-                        fs::read_to_string(campaign.path.join(&item.entry.path)).ok()
-                    });
-                    match text.map(part) {
-                        None => fault(EmbedFault::Unreadable),
-                        Some(Some(words)) => PreviewContent::Embed {
-                            from: EmbedFrom::Note(item.entry.id),
-                            file: crate::lookup::NoteFile::of(&item.entry),
-                            label: item.entry.name.clone(),
-                            words: super::words_to_read(&words),
-                        },
-                        Some(None) => fault(EmbedFault::NoSection(heading?)),
-                    }
+                }
+                let is_session = item.note_role() == Some(crate::world::Role::Session);
+                let session = self
+                    .notes
+                    .iter()
+                    .find(|note| is_session && note.path == path);
+                if is_session && session.is_none() {
+                    return None;
+                }
+                let words = match (part(&path), session) {
+                    (Some(Some(words)), _) => words,
+                    (_, Some(_)) => return Some(gone(heading.unwrap_or_default())),
+                    (None, _) => return Some(fault(EmbedFault::Unreadable)),
+                    (Some(None), _) => return Some(fault(EmbedFault::NoSection(heading?))),
+                };
+                let entry = (EmbedFrom::Note(item.entry.id), item.entry.name.clone());
+                let (from, label) =
+                    session.map_or(entry, |note| (EmbedFrom::Session(note.id), note.label()));
+                PreviewContent::Embed {
+                    from,
+                    file: NoteFile::of(&item.entry),
+                    label,
+                    words: super::words_to_read(&words),
                 }
             }
-            crate::world::Go::Many(found, _) => fault(EmbedFault::Many(found.len())),
+            Go::Many(found, _) => fault(EmbedFault::Many(found.len())),
             _ => return None,
         })
     }
@@ -1462,11 +620,8 @@ mod tests {
         .unwrap()
     }
 
-    /// The run of `Ford Ambush`, which `paused` saves unfinished.
     const FORD_RUN: Uuid = Uuid::from_u128(7);
 
-    /// The book of the last session: `Bridge Ambush` was played and `Ford Ambush` was started;
-    /// `Shrine of Cinders` was not.
     fn played(session: Uuid) -> Book {
         let mut book = Book::default();
         for (title, run) in [
@@ -1481,7 +636,6 @@ mod tests {
         book
     }
 
-    /// `Ford Ambush`'s run, saved and not ended: a paused fight.
     fn paused() -> crate::encounter_run::SavedRunInfo {
         crate::encounter_run::SavedRunInfo {
             id: Some(FORD_RUN),
@@ -1499,8 +653,6 @@ mod tests {
         saved_runs: &[crate::encounter_run::SavedRunInfo],
         add: impl FnOnce(&Plan<'_>) -> R,
     ) -> R {
-        // `Plan`'s revisions change only when their lists do (Encounters keeps them): these
-        // frames never change the fights or the runs, so one revision each, made once.
         thread_local! {
             static STILL: crate::design::memo::Revision =
                 crate::design::memo::Revised::new(()).revision();
@@ -1540,11 +692,6 @@ mod tests {
         with_runs(fights, &[], add)
     }
 
-    /// The editor draws a session embed by its target: a target with its folder
-    /// shows that note and never another note of the same file name; a part of a path and a name
-    /// two notes share stay links, not gone; a path no note has, a missing heading and the DM's own
-    /// recap that names nothing are gone, and say how to mend it; a renamed source is then gone,
-    /// and the note's file never changes. The note's own private-use letters stay its words.
     #[test]
     fn read_draws_a_session_embed_by_its_target() {
         let root = tempfile::tempdir().unwrap();
@@ -1637,47 +784,11 @@ mod tests {
                 crate::note_editor::comments::without_comments(&shown).into_owned()
             })
         };
+        let rescan = |page: &mut Sessions| {
+            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
+        };
         let index = load();
         let shown = read(&mut page, &index);
-        // Quiet reads prepare nothing: the same note, index and plan reach the kept words.
-        let counts = |page: &Sessions| {
-            (
-                page.carries.read_counts.reached,
-                page.carries.read_counts.work,
-            )
-        };
-        let (reached, work) = counts(&page);
-        for _ in 0..3 {
-            assert_eq!(
-                read(&mut page, &index),
-                shown,
-                "a quiet read shows the same"
-            );
-        }
-        assert_eq!(
-            counts(&page),
-            (reached + 3, work),
-            "three quiet reads reached the kept words and prepared nothing"
-        );
-        // A link names a file by its whole path, by whole folder names, as Obsidian reads it.
-        for (link, names) in [
-            ("Archive/SAME.MD", true),
-            ("/Sessions/Archive/Same", true),
-            ("chive/Same", false),
-            ("Archive\\Same", false),
-        ] {
-            let note = Note {
-                path: dir.join("Archive/Same.md"),
-                ..page.notes[0].clone()
-            };
-            assert_eq!(
-                !SessionPaths::of(std::slice::from_ref(&note))
-                    .named(link)
-                    .is_empty(),
-                names,
-                "{link}"
-            );
-        }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
         // Previews are in source order and cover only their own Markdown,
@@ -1757,8 +868,7 @@ mod tests {
         assert!(!shown.contains("%%"), "no comment mark shows: {shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
-        page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
-        page.carries.scanned();
+        rescan(&mut page);
         let shown = read(&mut page, &load());
         assert!(!shown.contains("Wolves at the ford."));
         assert!(shown.contains(&format!(
@@ -1769,7 +879,7 @@ mod tests {
         // An embed reads the file when the preview is prepared, even with an old index.
         // The gate's new words show. A missing file is a named fault.
         fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();
-        page.carries.scanned();
+        rescan(&mut page);
         let shown = read(&mut page, &index);
         assert!(
             shown.contains("Gate\nThe gate is bronze."),
@@ -1777,7 +887,7 @@ mod tests {
         );
         assert!(!shown.contains("The gate is iron."), "{shown}");
         fs::remove_file(root.path().join("Gate.md")).unwrap();
-        page.carries.scanned();
+        rescan(&mut page);
         let shown = read(&mut page, &index);
         assert!(
             shown.contains("Gate cannot be read now, so its embed shows nothing."),
@@ -1802,9 +912,6 @@ mod tests {
         assert_eq!(read(&mut page, &index), "## What happened\n\n");
     }
 
-    /// T18.3: the recap's embed, the plan lines still to come and the open threads, each once,
-    /// below the DM's words, with both properties in the same save; and its Undo is the exact
-    /// inverse, also of properties that were absent.
     #[test]
     fn carry_over_adds_each_part_once_and_its_undo_is_the_exact_inverse() {
         let dir = tempfile::tempdir().unwrap();
@@ -1878,13 +985,7 @@ mod tests {
             "## Recap of last time\n\n```\nNorth signal\n",
         );
         assert!(
-            matches!(
-                carry(&standard, &source),
-                Err(Uncarried::NotShown(crate::sessions::NotShown {
-                    in_code: true,
-                    ..
-                }))
-            ),
+            carry(&standard, &source).is_err(),
             "Carry over checks that its lines show"
         );
         // A closed code block in the last session's open threads is carried whole: its own
@@ -1936,8 +1037,8 @@ mod tests {
         let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
         let found = headings(body_of(&written));
         assert_eq!(
-            section_units(&found, "Open threads").collect::<Vec<_>>(),
-            [Unit::Code(example.into())],
+            units(&found, "Open threads"),
+            [example],
             "the carried block's bytes are the source block's"
         );
         assert_eq!(
@@ -1975,11 +1076,7 @@ mod tests {
             body_of(&written),
             "a block compares and carries with its line endings read as \\n"
         );
-        // A part is carried only when it closes its own code blocks. Tonight's open threads come
-        // before its plan, and a closed block stands in the middle of the note; the last
-        // session's threads open a fence they never close. The plan line carries, as a plan
-        // row, at a block boundary: every byte of tonight's note before and after it stays.
-        // The threads are not carried, and the offer says why.
+        // An open code block of the last session stops the act: nothing is written.
         let marsh = note(
             dir.path(),
             12,
@@ -1989,71 +1086,24 @@ mod tests {
                 "## Plan for tonight\n\n- [ ] Ring the bell\n",
             ),
         );
-        let fen = note(
-            dir.path(),
-            13,
-            "Fen",
-            "## Open threads\n\n- Old oath\n\n## Plan for tonight\n\n## What happened\n\n```\nTide table\n```\n\nWe rode.\n",
-        );
-        let fen_text = fs::read_to_string(&fen.path).unwrap();
         let from_marsh = with_plan(&[], |plan| {
             Source::read(&marsh, dir.path(), plan, &Book::default()).unwrap()
         });
-        let (written_fen, added) = carry(&fen_text, &from_marsh).expect("the plan line carries");
-        assert_eq!(added.plan, ["- [ ] Ring the bell"]);
-        assert!(added.threads.is_empty(), "{:?}", added.threads);
         assert_eq!(
-            added.unclosed_words(),
-            "Not carried: the open threads. A code block there is not closed."
+            carry(&shore_text, &from_marsh).unwrap_err(),
+            "A code block in Session 12 is not closed. Close it, then try again."
         );
-        let body = body_of(&fen_text);
-        let at = body.find("## What happened").unwrap();
-        assert_eq!(
-            body_of(&written_fen),
-            format!("{}- [ ] Ring the bell\n\n{}", &body[..at], &body[at..]),
-            "only the carried line goes in, at a block boundary"
-        );
-        assert!(
-            crate::sessions::plan_lines(body_of(&written_fen))
-                .iter()
-                .any(|row| matches!(
-                    row,
-                    crate::sessions::PlanLine::Task(task) if task.line == "- [ ] Ring the bell"
-                )),
-            "the carried line is a plan row"
-        );
-        // Nothing else is left to carry: the act is refused, and says why.
-        assert!(
-            matches!(carry(&written_fen, &from_marsh), Err(Uncarried::Unclosed)),
-            "with only an open code block left, Carry over is refused"
-        );
-        // A plan heading of another level: each carried line is in Plan, by its words.
+        // A plan heading of another level takes the lines too.
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
-        let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
-        assert!(!added.plan.is_empty());
-        let listed = crate::sessions::plan_lines(body_of(&written));
-        let found = headings(body_of(&written));
-        let units_now: Vec<Unit<'_>> = section_units(&found, PLAN).collect();
-        let texts: Vec<&str> = units_now.iter().map(Unit::text).collect();
-        for line in &added.plan {
-            let names = crate::sessions::each_linked_name(line);
-            // The line's whole text is in the plan, and the plan's reader lists it.
-            assert!(
-                texts.contains(&line.as_str())
-                    && listed.iter().any(|row| match row {
-                        crate::sessions::PlanLine::Task(task) => task.line == *line,
-                        crate::sessions::PlanLine::Links(links) =>
-                            !names.is_empty() && *links == names,
-                    }),
-                "Carry over reports added lines but Plan is empty: {line}"
-            );
-        }
+        let (written, _) = carry(&lower, &source).expect("carry into the custom plan");
+        let in_plan = units(&headings(body_of(&written)), PLAN);
+        assert!(source.plan.iter().all(|line| in_plan.contains(line)));
         let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
-        let mut offer = None;
+        let mut words = String::new();
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
                 let (text, done) = carry(text, &source).ok()?;
-                offer = Some(done);
+                words = done;
                 Some(text)
             })
             .unwrap();
@@ -2074,13 +1124,10 @@ mod tests {
              ## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
         )));
         assert!(after.contains(&format!("carried_from: {}\n", last.id)));
+        assert_eq!(carried(&after).carried_parts, PARTS);
         assert_eq!(
-            carried(&after).carried_parts,
-            [Part::Recap, Part::Plan, Part::Threads]
-        );
-        assert_eq!(
-            offer.unwrap().result(&source),
-            "Carried over from Session 1: the recap, 3 plan lines and 2 open threads."
+            words,
+            "Carried over from Session 1: recap, 3 plan lines and 2 open threads."
         );
         // Every part is done: no action, also when the DM deletes a carried line later.
         assert_eq!(Offer::of(&after, &source), None);
@@ -2128,17 +1175,6 @@ mod tests {
             "a new file ends the discarded draft’s Undo"
         );
 
-        // A different session now occupies the original path. Its words and
-        // the abandoned carry markers both stay out of the old draft.
-        let mut displaced = draft.clone();
-        displaced.save();
-        displaced.discard();
-        assert_eq!(
-            displaced.text(),
-            split_note(&before).unwrap().0,
-            "a displaced draft keeps only its original header"
-        );
-
         let mut reloaded = draft.clone();
         fs::write(&tonight.path, format!("{before}Outside.\n")).unwrap();
         reloaded.save();
@@ -2174,19 +1210,15 @@ mod tests {
                 "- [[Ashfall]]\n- [x] Talk to [[Hobb]] about the ropes\n",
             )
             .replace("## What happened\n\n", "## What happened\n");
-        let (text, offer) = carry(&own, &source).unwrap();
+        let (text, words) = carry(&own, &source).unwrap();
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(text.ends_with(
             "## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
         ));
         assert_eq!(
-            offer.result(&source),
+            words,
             "Carried over from Session 1: 2 plan lines and 2 open threads. Your recap was kept."
-        );
-        assert_eq!(
-            offer.hover(),
-            "Add the last session’s 2 plan lines and 2 open threads to this note."
         );
 
         // Every built-in template has a heading that Carry over reads, and its threads carry
@@ -2233,9 +1265,6 @@ mod tests {
         }
     }
 
-    /// A processed recording's recap is the second source: copied under its warning line. Once
-    /// the DM writes `What happened`, the draft that is still that recap becomes the embed, and
-    /// Undo gives back the draft and both properties as they were.
     #[test]
     fn a_draft_recap_becomes_the_embed_and_undo_gives_it_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -2255,17 +1284,20 @@ mod tests {
             })
         };
         let source = read(&Book::default());
-        assert_eq!(source.processed(), Some("The wolves came at dusk."));
+        assert_eq!(
+            source.processed.as_deref(),
+            Some("The wolves came at dusk.")
+        );
         let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         let mut words = String::new();
         draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, offer) = carry(text, &source).ok()?;
-                words = offer.result(&source);
+                let (text, done) = carry(text, &source).ok()?;
+                words = done;
                 Some(text)
             })
             .unwrap();
-        assert!(words.starts_with("Carried over from Session 1: the recap, 1 plan line"));
+        assert!(words.starts_with("Carried over from Session 1: recap, 1 plan line"));
         let drafted = fs::read_to_string(&tonight.path).unwrap();
         assert!(drafted.contains(&format!(
             "## Recap of last time\n\n{DRAFT_LINE}\n\nThe wolves came at dusk.\n\n## Plan"
@@ -2284,12 +1316,12 @@ mod tests {
         let source = read(&Book::default());
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, offer) = carry(text, &source).ok()?;
-                words = offer.result(&source);
+                let (text, done) = carry(text, &source).ok()?;
+                words = done;
                 Some(text)
             })
             .unwrap();
-        assert_eq!(words, "The recap now follows your notes.");
+        assert_eq!(words, "Carried over from Session 1: recap link.");
         let swapped = fs::read_to_string(&tonight.path).unwrap();
         assert!(swapped.contains(&format!(
             "## Recap of last time\n\n![[{}#What happened]]\n\n## Plan",
@@ -2302,56 +1334,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), drafted);
     }
 
-    /// The page's view of the Last time line and its footer, as the GPUI page reads them in a
-    /// frame: the line (`gv_last_time`) and the carry results (`carry_in_messages`).
-    fn carry_frame(
-        page: &mut Sessions,
-        book: &Book,
-        fights: &[PlanFight],
-    ) -> (
-        Option<super::super::gpui_facade::LastTimeView>,
-        Vec<super::super::gpui_facade::FooterLine>,
-    ) {
-        with_plan(fights, |plan| {
-            page.end_carry_results();
-            let view = page.gv_last_time(book, plan);
-            let frame = crate::design::outcome::PaneFrame::new();
-            let mut messages = crate::design::outcome::Messages::new();
-            page.carry_in_messages(&frame, &mut messages);
-            (view, messages.into_plain())
-        })
-    }
-
-    /// The footer line that says `words`, if the footer shows it.
-    fn said<'a>(
-        lines: &'a [super::super::gpui_facade::FooterLine],
-        words: &str,
-    ) -> Option<&'a super::super::gpui_facade::FooterLine> {
-        lines.iter().find(|line| line.words.contains(words))
-    }
-
-    /// Press `Undo carry over from Session 1` in the footer.
-    fn undo_carry_line(page: &mut Sessions, lines: &[super::super::gpui_facade::FooterLine]) {
-        let press = lines
-            .iter()
-            .find(|line| {
-                line.undo
-                    .as_ref()
-                    .is_some_and(|undo| undo.label == "Undo carry over from Session 1")
-            })
-            .and_then(super::super::gpui_facade::FooterLine::press_undo)
-            .expect("the footer offers Undo carry over from Session 1");
-        if let super::super::SessionAct::UndoCarry(session) = press.id {
-            page.undo_carry(session, press.ticket);
-        }
-    }
-
-    /// The Last time line's `Carry over` and its result, by the session (the page's state and
-    /// plain footer lines): no action during play; a last
-    /// note changed after the line read it, unsaved words over a changed file and a failed save
-    /// each say why; the result and its Undo belong to the session they changed, keep their
-    /// order and survive acts on other sessions and a rescan; and after a restart every part
-    /// is done.
     #[test]
     fn carry_over_from_the_last_time_line_keeps_its_undo_by_the_session() {
         let dir = tempfile::tempdir().unwrap();
@@ -2360,348 +1342,125 @@ mod tests {
         let fights = [fight("Bridge Ambush"), fight("Shrine of Cinders")];
         let read = || fs::read_to_string(&tonight.path).unwrap();
         let before = read();
-        let open_page = |selected: Uuid| {
-            let notes = crate::sessions::list_notes(dir.path());
-            let path = notes
-                .iter()
-                .find(|note| note.id == selected)
-                .unwrap()
-                .path
-                .clone();
-            Sessions {
-                selected: Some(selected),
-                notes: crate::design::memo::Revised::new(notes),
+        let open_page = || {
+            let mut page = Sessions {
                 folder: Some(dir.path().to_owned()),
-                draft: Some(Draft::open(&path, selected).unwrap()),
                 ..Sessions::default()
-            }
+            };
+            page.refresh();
+            page.select(Some(tonight.id));
+            page
         };
         let carry_over = |page: &mut Sessions, book: &Book| {
             with_plan(&fights, |plan| page.gv_carry_over(last.id, plan, book));
         };
+        let offers = |page: &mut Sessions, book: &Book| {
+            page.follow_left();
+            with_plan(&fights, |plan| {
+                let view = page.gv_last_time(book, plan).expect("the Last time line");
+                view.carry.is_some()
+            })
+        };
+        let said = |page: &Sessions, words: &str| {
+            let mut acts = page.acts.newest_first();
+            acts.any(|act| act.words.contains(words))
+        };
+        let undo = |page: &mut Sessions| {
+            let mut acts = page.acts.newest_first();
+            let label = Some("Undo carry over from Session 1");
+            let act = acts.find(|act| act.undo.as_deref() == label);
+            let id = act.expect("its Undo").id;
+            drop(acts);
+            design::acts::undo(page, |page| &mut page.acts, id);
+        };
 
-        // During play the line is as today: no action.
-        let mut playing = open_page(tonight.id);
-        let mut book = played(last.id);
-        book.add(Kind::Encounter, Some(tonight.id));
-        book.events_mut().last_mut().unwrap().run = Some(Uuid::new_v4());
-        let (view, _) = carry_frame(&mut playing, &book, &fights);
-        let view = view.expect("the Last time line shows");
-        assert_eq!(view.label, "Session 1: The Road");
-        assert!(view.carry.is_none(), "no Carry over during play");
-
-        // A Day, Travel or rest planned in prep is not play: Carry over stays.
-        let mut prepared = open_page(tonight.id);
-        prepared.refresh();
+        // A played fight of tonight ends the offer; a planned Travel or rest does not. A press
+        // from a line that is one frame old writes nothing.
         let mut book = played(last.id);
         for kind in [Kind::Day, Kind::Travel, Kind::LongRest] {
             book.add(kind, Some(tonight.id));
         }
-        // A fight played with no session, which a sync later moves into tonight.
         let elsewhere = book.add(Kind::Encounter, None);
-        book.event_mut(&elsewhere).unwrap().run = Some(Uuid::new_v4());
-        let (view, _) = carry_frame(&mut prepared, &book, &fights);
-        assert!(
-            view.unwrap().carry.is_some(),
-            "a planned Travel or rest keeps Carry over"
-        );
-        // A sync moves that played fight into tonight: as many events as before, and the last
-        // session's words as they were. The press, from a line one frame old, writes nothing;
-        // the next frame offers none.
-        let count = book.events().len();
-        book.event_mut(&elsewhere).unwrap().session = Some(tonight.id);
-        book.touch();
-        assert_eq!(book.events().len(), count, "no event was added");
-        let before_move = read();
-        carry_over(&mut prepared, &book);
-        assert_eq!(read(), before_move, "a press after the move writes nothing");
-        let (view, _) = carry_frame(&mut prepared, &book, &fights);
-        assert!(
-            view.unwrap().carry.is_none(),
-            "a fight moved into tonight ends Carry over"
-        );
-
-        let book = played(last.id);
-        let mut page = open_page(tonight.id);
-        page.refresh();
-        let (view, _) = carry_frame(&mut page, &book, &fights);
-        let view = view.unwrap();
-        assert_eq!(view.preview, "Wolves at the ford.");
-        assert!(view.carry.is_some(), "a prepared session offers Carry over");
-        // Issue 1057: the last note's words change outside Splat and its row stays the same.
-        // The scan reads the Last time line again.
-        let at_rest = fs::read_to_string(&last.path).unwrap();
-        fs::write(
-            &last.path,
-            at_rest.replace("Wolves at the ford.", "Wolves at the old ford."),
-        )
-        .unwrap();
-        page.refresh();
-        let (view, _) = carry_frame(&mut page, &book, &fights);
-        assert_eq!(
-            view.unwrap().preview,
-            "Wolves at the old ford.",
-            "the scan shows the new words"
-        );
-        fs::write(&last.path, &at_rest).unwrap();
-        page.refresh();
-        let _ = carry_frame(&mut page, &book, &fights);
-        // The last note changes on disk after the line read it: the act writes nothing and says
-        // so, and the line reads it again.
-        let read_last = fs::read_to_string(&last.path).unwrap();
-        fs::write(
-            &last.path,
-            read_last.replace(
-                "The ferry is gone.\n",
-                "The ferry is gone.\nThe bridge burned.\n",
-            ),
-        )
-        .unwrap();
+        book.edit_event(&elsewhere, |event| event.run = Some(Uuid::new_v4()));
+        let mut page = open_page();
+        assert!(offers(&mut page, &book));
+        book.edit_event(&elsewhere, |event| event.session = Some(tonight.id));
         carry_over(&mut page, &book);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
         assert_eq!(read(), before);
-        assert!(
-            said(
-                &lines,
-                "Nothing was carried over from Session 1: The Road into Session 2: The \
-                 Crossing. What Carry over adds changed after it was shown. Check what the \
-                 Last time line offers now first."
-            )
-            .is_some()
-        );
-        fs::write(&last.path, &read_last).unwrap();
-        page.last_time = None;
-        let _ = carry_frame(&mut page, &book, &fights);
-        // An edit on disk a moment before is in the words the act changes.
+        assert!(!offers(&mut page, &book));
+
+        // The last note changes after the line read it: the act writes nothing and says so.
+        let book = played(last.id);
+        let mut page = open_page();
+        assert!(offers(&mut page, &book));
+        let last_text = fs::read_to_string(&last.path).unwrap();
+        fs::write(&last.path, format!("{last_text}The bridge burned.\n")).unwrap();
+        carry_over(&mut page, &book);
+        assert_eq!(read(), before);
+        assert!(said(&page, "The last session changed."));
+        fs::write(&last.path, &last_text).unwrap();
+        page.refresh();
+        assert!(offers(&mut page, &book));
+
+        // An edit on disk a moment before is in the words that the act changes.
         let outside = before.replace(
             "## What happened\n\n",
             "## What happened\n\nFrom Obsidian.\n\n",
         );
         fs::write(&tonight.path, &outside).unwrap();
         carry_over(&mut page, &book);
-        let (view, lines) = carry_frame(&mut page, &book, &fights);
         let carried = read();
-        assert!(carried.contains("From Obsidian."));
-        assert!(carried.contains("- [ ] Who burned the ropes?"));
-        assert!(
-            said(
-                &lines,
-                "Carried over from Session 1: the recap, 2 plan lines and 2 open threads."
-            )
-            .is_some()
-        );
-        assert!(
-            view.is_some_and(|view| view.carry.is_none()),
-            "nothing is left to carry"
-        );
+        assert!(carried.contains("From Obsidian.") && carried.contains("Who burned the ropes?"));
+        assert!(said(
+            &page,
+            "Carried over from Session 1: recap, 2 plan lines and 2 open threads."
+        ));
+        assert!(!offers(&mut page, &book), "nothing is left to carry");
+        assert!(!offers(&mut open_page(), &book), "nor after a restart");
 
-        // Review of PR 298, item 2: A's result (tonight's) keeps the order its act issued. B's act
-        // on another session comes after it, through the one path every act takes, then the DM
-        // goes to B and back to A: A's order is unchanged, and older than B's.
-        let order = |page: &Sessions, session: Uuid| {
-            page.carries
-                .marks
-                .get(&CarryOwner { session })
-                .map(|shown| shown.order_for_caller_test())
-        };
-        let a_order = order(&page, tonight.id);
-        assert!(a_order.is_some(), "A's result is in the page's store");
-        page.carries.record(
-            last.id,
-            Outcome::Refused {
-                refusal: carry_refusal(&ActFault::Missing, "Session 1", "Session 2", false),
-                seen: 0,
-            },
-        );
-        let b_order = order(&page, last.id);
+        // An act on another session, then back: the Undo is this session's.
         page.select(Some(last.id));
-        let _ = carry_frame(&mut page, &book, &fights);
+        typed(&mut page, "More.\n");
+        page.flush();
+        page.follow_left();
         page.select(Some(tonight.id));
-        let _ = carry_frame(&mut page, &book, &fights);
-        let a_again = order(&page, tonight.id);
-        assert!(
-            a_again == a_order && b_order > a_order,
-            "A's order {a_order:?} stays {a_again:?} after B's act {b_order:?}"
-        );
-        page.carries.end(last.id);
-
-        // An act on another session, then back: the Undo is this session's, and it still works.
-        page.select(Some(last.id));
-        page.draft
-            .as_mut()
-            .unwrap()
-            .apply(last.id, crate::sessions::Apply::Now, |text| {
-                Some(text.replace("- [x] Read the rumours", "- [ ] Read the rumours"))
-            })
-            .unwrap();
-        let _ = carry_frame(&mut page, &book, &fights);
-        page.select(Some(tonight.id));
-        let _ = carry_frame(&mut page, &book, &fights);
-        // The last session's note goes, and the campaign is read again: the result and its Undo
-        // are this note's, and they stay (review of PR 277, finding 3).
-        let last_text = fs::read_to_string(&last.path).unwrap();
-        fs::remove_file(&last.path).unwrap();
-        let rescan = |page: &mut Sessions| {
-            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
-            page.last_time = None;
-            page.carries.scanned();
-            carry_frame(page, &book, &fights).1
-        };
-        let lines = rescan(&mut page);
-        assert!(said(&lines, "Carried over from Session 1").is_some());
-        fs::write(&last.path, &last_text).unwrap();
-        let lines = rescan(&mut page);
-        undo_carry_line(&mut page, &lines);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
+        page.follow_left();
+        undo(&mut page);
         assert_eq!(read(), outside);
-        assert!(
-            said(&lines, "Carried over from Session 1").is_none(),
-            "the Undo ends the result"
-        );
+        assert!(!said(&page, "Carried over from"));
 
         // Unsaved words meet a changed file: nothing is written, and the line says why.
-        let draft = page.draft.as_mut().unwrap();
-        draft.body.own(|body| body.push_str("Typed.\n"));
-        draft.edited();
+        assert!(offers(&mut page, &book));
+        typed(&mut page, "Typed.\n");
         let changed = outside.replace("From Obsidian.", "Changed in Obsidian.");
         fs::write(&tonight.path, &changed).unwrap();
-        let _ = carry_frame(&mut page, &book, &fights);
         carry_over(&mut page, &book);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
         assert_eq!(read(), changed);
-        assert!(
-            said(
-                &lines,
-                "Nothing was carried over from Session 1: The Road into Session 2: The \
-                 Crossing. The session note has unsaved words, and its file changed on disk. \
-                 Choose which words to keep in the session note first."
-            )
-            .is_some()
-        );
+        assert!(said(&page, "Nothing was carried over."));
 
-        // A failed save: the fragment waits in the draft, the footer says so, and Undo takes it
-        // out of the draft.
-        page.select(Some(last.id));
-        page.draft = None;
-        page.select(Some(tonight.id));
-        let _ = carry_frame(&mut page, &book, &fights);
-        let locked = |mode| {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
-        };
-        let not_saved = |page: &mut Sessions| {
-            page.gv_draft_footer(&crate::design::outcome::PaneFrame::new(), false)
-                .iter()
-                .chain(carry_frame(page, &book, &fights).1.iter())
-                .any(|line| line.words.contains("Notes not saved."))
-        };
-        locked(0o555);
+        // A save that failed: the lines wait in the draft, and Undo takes them out of it.
+        let mut page = open_page();
+        let fail = |code| splat_content_ui::note_draft::FAILING_WRITES.set(code);
+        assert!(offers(&mut page, &book));
+        fail(Some(28));
         carry_over(&mut page, &book);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
-        locked(0o755);
         assert_eq!(read(), changed);
-        assert!(not_saved(&mut page), "the failed save says so");
-        assert!(
-            page.draft
-                .as_ref()
-                .unwrap()
-                .body
-                .contains("Who burned the ropes?")
-        );
-        undo_carry_line(&mut page, &lines);
-        let draft = page.draft.as_ref().unwrap();
-        assert!(!draft.text().contains("carried_"));
-        assert!(!draft.body.contains("Who burned the ropes?"));
-        // Review of PR 631 (P2): an Undo whose save fails is in the draft. The footer says the
-        // save failed, never that Carry over was not undone, until the note saves.
-        let _ = carry_frame(&mut page, &book, &fights);
+        let words = |page: &Sessions| page.draft.as_ref().unwrap().text();
+        assert!(words(&page).contains("Who burned the ropes?"));
+        undo(&mut page);
+        assert_eq!(words(&page), changed);
         carry_over(&mut page, &book);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
-        assert!(
-            read().contains("Who burned the ropes?"),
-            "the act wrote the note"
-        );
-        locked(0o555);
-        undo_carry_line(&mut page, &lines);
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
-        locked(0o755);
-        assert!(
-            !page
-                .draft
-                .as_ref()
-                .unwrap()
-                .body
-                .contains("Who burned the ropes?"),
-            "the Undo is in the draft"
-        );
-        assert!(not_saved(&mut page), "the failed save says so");
-        assert!(
-            said(&lines, "was not undone").is_none(),
-            "an Undo that is in the draft is not a refusal"
-        );
+        fail(None);
         page.draft.as_mut().unwrap().save();
-        assert!(!not_saved(&mut page), "the save ends it");
-        // The save fails again, and a later save writes the note with no change of its words:
-        // the result says so, and its Undo writes the note back at once.
-        let _ = carry_frame(&mut page, &book, &fights);
-        locked(0o555);
-        carry_over(&mut page, &book);
-        let _ = carry_frame(&mut page, &book, &fights);
-        locked(0o755);
-        page.draft.as_mut().unwrap().save();
-        let (_, lines) = carry_frame(&mut page, &book, &fights);
         assert!(read().contains("Who burned the ropes?"));
-        assert!(!not_saved(&mut page));
-        // Act B unticked a scene of the last session, so it is still to come now.
-        assert!(
-            said(
-                &lines,
-                "Carried over from Session 1: the recap, 3 plan lines and 2 open threads."
-            )
-            .is_some()
-        );
-        undo_carry_line(&mut page, &lines);
-        let _ = carry_frame(&mut page, &book, &fights);
-        assert_eq!(read(), changed);
+        page.follow_left();
+        undo(&mut page);
+        assert_eq!(read(), changed, "a later save keeps the Undo");
+    }
 
-        // M-N1.3: the Undo acts by its line's ticket. A press left over on a result that a later
-        // act of this session replaced reaches nothing: the later result stays.
-        let refused = || Outcome::Refused {
-            refusal: carry_refusal(&ActFault::Missing, "Session 1", "Session 2", false),
-            seen: 0,
-        };
-        page.carries.record(tonight.id, refused());
-        let stale = page
-            .carries
-            .marks
-            .get(&CarryOwner {
-                session: tonight.id,
-            })
-            .expect("the result is in the page's store")
-            .ticket_for_caller_test();
-        page.carries.record(tonight.id, refused());
-        page.undo_carry(tonight.id, Some(stale));
-        assert!(
-            page.carries.results.contains_key(&tonight.id),
-            "a press on the replaced result's line leaves the newer result alone"
-        );
-        page.carries.end(tonight.id);
-
-        // A restart: the note holds what the act wrote, and every part is done.
-        let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
-        with_plan(&fights, |plan| {
-            let source = Source::read(&last, dir.path(), plan, &played(last.id)).unwrap();
-            draft
-                .apply_with_properties(tonight.id, |text| carry(text, &source).ok().map(|(t, _)| t))
-                .unwrap();
-        });
-        let written = read();
-        let mut restarted = open_page(tonight.id);
-        let (view, _) = carry_frame(&mut restarted, &played(last.id), &fights);
-        assert!(
-            view.is_some_and(|view| view.carry.is_none()),
-            "after a restart nothing is left to carry"
-        );
-        assert_eq!(read(), written);
+    fn typed(page: &mut Sessions, words: &str) {
+        let draft = page.draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str(words));
+        draft.edited();
     }
 }

@@ -299,7 +299,7 @@ pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surfac
         }))
         .on_action(cx.listener(|root, _: &StopRecording, _, cx| {
             if root.app.sessions.recording() {
-                root.app.sessions.gv_stop_recording(&root.ctx);
+                root.app.sessions.stop_recording(&root.ctx);
                 cx.notify();
             }
         }))

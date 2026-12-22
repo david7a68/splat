@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 pub type PlannedGroups = Revised<Arc<HashSet<Uuid>>>;
 
-/// A link to a campaign file by its path, with the name as its label.
 pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     if path.contains(['#', '|', '[', ']', '\n', '\r']) {
         return Err(format!(
@@ -26,7 +25,6 @@ pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     Ok(format!("[[{target}|{}]]", label.join(" ")))
 }
 
-/// One encounter, as a session's plan offers it.
 pub struct PlanFight {
     pub saved: Option<SavedRunInfo>,
     pub id: Uuid,
@@ -38,7 +36,6 @@ pub struct PlanFight {
 }
 
 impl PlanFight {
-    /// A plan row for an encounter whose roster and saved run are unknown.
     pub fn unprepared(id: Uuid, name: String, path: String) -> Self {
         Self {
             id,
@@ -62,12 +59,9 @@ pub fn fight_of_run(fights: &[PlanFight]) -> HashMap<Uuid, usize> {
     by_run
 }
 
-/// The links of a plan line, as the fight rule reads them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanForm {
-    /// A line with no box: every name it links.
     Links(Vec<String>),
-    /// A task line: the link that its words start with, and every name it links.
     Task {
         lead: Option<String>,
         links: Vec<String>,
@@ -75,8 +69,6 @@ pub enum PlanForm {
 }
 
 impl PlanForm {
-    /// Whether the line is a fight line: a list line that links a fight or a group, or a task
-    /// line that starts with one. `- [ ] Warn [[Hobb]] of the [[Bridge Ambush]]` is a scene.
     pub fn is_fight_line(&self, known: impl Fn(&str) -> bool) -> bool {
         match self {
             Self::Links(names) => names.iter().any(|name| known(name)),
@@ -110,7 +102,6 @@ impl PlanForm {
     }
 }
 
-/// What a plan link names, by its place in the lists that `PlanNames` was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlanTarget {
     Fight(usize),
@@ -123,16 +114,13 @@ impl PlanTarget {
     }
 }
 
-/// `Encounters/Bridge Ambush.md#Notes` as `encounters/bridge ambush`.
 fn bare_path(target: &str) -> String {
     let target = target.split('#').next().unwrap_or(target).trim();
     fold(target.strip_suffix(".md").unwrap_or(target))
 }
 
-/// The fights and the groups by the names, the paths and the ids that a link can hold.
 #[derive(Default)]
 pub struct PlanNames {
-    /// Each file's name, path and id: the fights, then the groups.
     files: Vec<(PlanTarget, String, String, Uuid)>,
     fights: usize,
     by_name: HashMap<String, Vec<usize>>,
@@ -166,9 +154,6 @@ impl PlanNames {
         all
     }
 
-    /// The places of the files that the link target `name` names, by name, path or id, with each
-    /// copy that shares an id with one of them. A link that is written as a path names the file
-    /// there before any name.
     fn named(&self, name: &str) -> BTreeSet<usize> {
         let name = name.split('#').next().unwrap_or(name).trim();
         if let Ok(id) = Uuid::parse_str(name) {
@@ -197,7 +182,6 @@ impl PlanNames {
         (&file.1, &file.2)
     }
 
-    /// The target of a picked row, while its file still has that id.
     pub fn picked(&self, group: bool, id: Uuid, path: &str) -> Option<PlanTarget> {
         let mut copies = self.by_id.get(&id)?.iter().map(|&at| &self.files[at]);
         let own = copies.find(|file| file.0.is_group() == group && file.2 == path)?;
@@ -213,7 +197,6 @@ impl PlanNames {
         !self.named(name).is_empty()
     }
 
-    /// Everything the link target names. A name that two files share names neither.
     pub fn resolve(&self, name: &str) -> Resolved<PlanTarget> {
         let named = self.named(name).into_iter();
         Resolved::from_matches(named.map(|at| self.files[at].0))
@@ -228,7 +211,6 @@ impl PlanNames {
         fights.next().filter(|_| fights.next().is_none())
     }
 
-    /// The id of the fight that every match is a copy of.
     pub fn occurrence_id(&self, found: &Resolved<PlanTarget>) -> Option<Uuid> {
         let matches = match found {
             Resolved::One(target) => std::slice::from_ref(target),
@@ -261,7 +243,6 @@ struct PlanSource {
     forms: Arc<[PlanForm]>,
 }
 
-/// Which sessions plan each fight: the plan lines of each session note, by the names they link.
 #[derive(Clone, Debug, Default)]
 pub struct PlannedIn {
     notes: HashMap<Uuid, PlanSource>,
@@ -269,7 +250,6 @@ pub struct PlannedIn {
 }
 
 impl PlannedIn {
-    /// Note `note` (session `number`) holds the lines `forms` now. Whether that changed anything.
     pub fn put(&mut self, note: Uuid, number: u32, file: &Path, forms: Arc<[PlanForm]>) -> bool {
         let same =
             |was: &PlanSource| was.number == number && was.file == file && was.forms == forms;
@@ -318,8 +298,6 @@ impl PlannedIn {
         }
     }
 
-    /// `Planned in Sessions 4, 7, 9 and 2 more`, and each session with its label. A link counts
-    /// only where it names this one fight.
     pub fn links_of(
         &self,
         fight: Uuid,
@@ -373,11 +351,8 @@ pub struct Template {
     pub id: Uuid,
     pub name: String,
     pub summary: Option<Roster>,
-    /// How hard its saved roster is for the party.
     pub difficulty: Difficulty,
-    /// It stays in Ready while a run is unfinished, with Start fight blocked.
     pub repeatable: bool,
-    /// A print of the text this row was drawn from: Remove takes only that file.
     pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
@@ -389,12 +364,10 @@ impl Template {
     }
 }
 
-/// An encounter's roster as the list shows it.
 pub struct Roster {
     pub parts: Summary,
     pub words: String,
     pub participants: usize,
-    /// The words, then the difficulty's form (`… · XP not known`).
     pub hover: String,
     pub revision: Revision,
 }
@@ -415,7 +388,6 @@ impl Roster {
     }
 }
 
-/// The rows a name search found, by their places in the page's order. Cheap to clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held(Arc<[usize]>);
 
@@ -437,14 +409,11 @@ impl Held {
     }
 }
 
-/// The encounter notes the page lists, by name in any case, with their look-ups.
 pub struct Templates {
     rows: Vec<Template>,
-    /// The first row with each id: two files can hold one id.
     by_id: HashMap<Uuid, usize>,
     name_counts: HashMap<String, usize>,
     by_path: HashMap<String, usize>,
-    /// The search of the names, by each row's file. A save changes its own entry.
     names: KeyedNames<Box<str>>,
     revision: Revision,
 }

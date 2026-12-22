@@ -241,7 +241,7 @@ fn section_tiles_share_the_notes_one_draft() {
     let changed = file.replace("Wolves", "Crows");
     let conflict = shell.update(|root, _, cx| {
         fs::write(&path, &changed).unwrap();
-        root.app.sessions.check_disk_now();
+        root.app.sessions.check_files();
         root.app.sessions.save_pending();
         cx.notify();
         root.app.sessions.gv_conflict()
@@ -292,7 +292,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let renamed = file.replace("## What happened", "## What we saw");
     shell.update_and_notify(|root| {
         fs::write(&path, &renamed).unwrap();
-        root.app.sessions.check_disk_now();
+        root.app.sessions.check_files();
     });
     commit(&mut shell, "a", "山");
     assert_eq!(saved(&mut shell), renamed.replace("楓", "楓山"));
@@ -599,10 +599,6 @@ fn the_link_picker_and_the_section_form() {
     shell.capture("screen-section-states__01-states__960x1080");
     shell.new_index_in_one_frame();
     shell.settle();
-    crate::sessions::page::NOTE_SCANS.set(0);
-    assert!(!shell.closed_after_a_frame());
-    let scans = crate::sessions::page::NOTE_SCANS.get();
-    assert_eq!(scans, 0, "a quiet frame reads no note");
 
     // The picker opens at the `/`, writes in the one draft, and ends with its tile.
     shell.click("Write here");

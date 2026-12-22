@@ -4,10 +4,8 @@ use splat::content::sides::Role;
 pub use splat_campaign::and_list;
 use splat_campaign::encounter_run::{Phase, SavedRun, State, read_saved_bytes, reopen_file};
 
-/// Whose loot: the encounter's, or one participant's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Holder {
-    /// `encounter`, or the participant's key.
     pub key: String,
     pub name: String,
     pub lines: Vec<String>,
@@ -18,7 +16,6 @@ pub fn place(holder: &str, line: usize) -> String {
     format!("{holder}#{line}")
 }
 
-/// `gems`, or `2 × gems`.
 pub fn plain_roll(times: u32, key: &str) -> String {
     if times == 1 {
         key.to_owned()
@@ -27,8 +24,6 @@ pub fn plain_roll(times: u32, key: &str) -> String {
     }
 }
 
-/// Everyone with loot: the encounter (the `## Loot` list in `prep`), then the participants in
-/// turn order.
 pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
     let own = Holder {
         key: "encounter".into(),
@@ -49,8 +44,6 @@ pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
         .collect()
 }
 
-/// The loot a fight gives: the encounter's, each creature's at 0 HP, then each standing creature
-/// with a line the DM rolled.
 pub fn reward_holders(holders: Vec<Holder>, state: &State) -> Vec<Holder> {
     let (open, standing): (Vec<_>, Vec<_>) = holders.into_iter().partition(|holder| holder.open);
     let rolled = |holder: &Holder| {
@@ -61,8 +54,6 @@ pub fn reward_holders(holders: Vec<Holder>, state: &State) -> Vec<Holder> {
         .collect()
 }
 
-/// One holder's loot for a session note. The flag marks a roll not made. A standing creature
-/// gives its rolled lines only.
 pub fn note_lines(state: &State, holder: &Holder) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (at, line) in holder.lines.iter().enumerate() {
@@ -83,7 +74,6 @@ pub fn note_lines(state: &State, holder: &Holder) -> Vec<(String, bool)> {
     out
 }
 
-/// What an ended fight gives its session note. An XP that Splat does not know is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rewards {
     pub downed: Vec<(String, Option<u64>)>,
@@ -93,8 +83,6 @@ pub struct Rewards {
     pub not_rolled: usize,
 }
 
-/// The rewards of the run saved at `path`, only while its file is the one that `shown` was drawn
-/// from.
 pub fn checked_rewards(
     path: &std::path::Path,
     campaign: uuid::Uuid,
@@ -148,8 +136,6 @@ impl Rewards {
         out
     }
 
-    /// `XP 400 for 2 at 0 HP · 80 each for 5 · 1 still stood (XP 200)` for a note, with its XP
-    /// and the count of the awards that the DM must enter.
     pub fn xp_line(&self) -> (String, u64, u64) {
         self.xp(": enter an award here.")
     }

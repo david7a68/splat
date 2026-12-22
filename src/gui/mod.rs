@@ -368,7 +368,7 @@ impl SplatRoot {
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
         app.sync_party(ctx);
-        app.sessions.on_page = app.page == Page::Sessions;
+        app.sessions.set_on_page(app.page == Page::Sessions);
         app.sessions.modal = modal;
         pages::canvas::poll(self, activated);
         pages::poll(self, window, cx);
@@ -614,7 +614,7 @@ impl SplatRoot {
             return;
         }
         let sessions = &mut self.app.sessions;
-        if list && sessions.list_toggle_key() {
+        if list && sessions.panel_available() {
             sessions.toggle_list();
         } else if !list && sessions.panel_available() {
             sessions.gv_toggle_panel();
@@ -996,7 +996,6 @@ impl Render for SplatRoot {
         let strip = pages::run::strip_height(self);
         let strip = strip.map(|height| pages::run::render_strip(self, height, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
-        pages::sessions::prepare_banner(self);
         let room = self.work_width(window, cx);
         let column = self.side_column(window, room);
         let side = self.side_panel(window, cx);

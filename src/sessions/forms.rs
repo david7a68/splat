@@ -1,0 +1,698 @@
+//! The forms for a session's details, one for each session and one for a new session. The words
+//! stay when the DM leaves a form, and come back after a close.
+use super::*;
+use splat_content_ui::note_draft::{Backup, FileDraft};
+use splat_content_ui::note_template::Date;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Form {
+    pub editing: Option<Note>,
+    #[serde(skip)]
+    pub date_only: bool,
+    pub number: String,
+    pub title: String,
+    pub date: String,
+    pub template: String,
+    #[serde(skip)]
+    pub error: Option<String>,
+    opened: [String; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormField {
+    Number,
+    Title,
+    Date,
+    Template,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseWork {
+    Form(Option<Uuid>),
+    NewTemplate,
+    Note,
+    Template,
+    Scene,
+}
+
+pub enum CampaignForm {
+    Session(Option<Uuid>),
+    Template,
+    Scene,
+}
+
+impl Form {
+    fn of(editing: Option<Note>, number: u32, template: String) -> Self {
+        let (title, date) = editing.as_ref().map_or_else(
+            || (String::new(), crate::hermetic::today()),
+            |note| (note.title.clone(), note.date.clone()),
+        );
+        let mut form = Self {
+            editing,
+            date_only: false,
+            number: number.to_string(),
+            title,
+            date,
+            template,
+            error: None,
+            opened: Default::default(),
+        };
+        form.opened = form.words().map(str::to_owned);
+        form
+    }
+
+    fn words(&self) -> [&str; 4] {
+        [&self.number, &self.title, &self.date, &self.template]
+    }
+
+    pub fn changed(&self) -> bool {
+        self.words() != self.opened.each_ref().map(String::as_str)
+    }
+
+    pub fn owner(&self) -> Option<Uuid> {
+        self.editing.as_ref().map(|note| note.id)
+    }
+
+    fn check(&self, templates: &[Template]) -> Result<u32, &'static str> {
+        let number = self.number.trim().parse();
+        let number = number.map_err(|_| "Enter the session number as a whole number.")?;
+        if Date::parse(&self.date).is_none() {
+            return Err("Enter a valid date as YYYY-MM-DD.");
+        }
+        if self.editing.is_none() && !templates.is_empty() {
+            let template = templates.iter().find(|t| t.name == self.template);
+            let template =
+                template.ok_or("The chosen template is gone from the folder. Choose another.")?;
+            if template.body.is_err() {
+                return Err("Try again or choose another template.");
+            }
+        }
+        Ok(number)
+    }
+
+    fn label(&self) -> String {
+        let label = self.editing.as_ref().map(Note::label);
+        label.unwrap_or_else(|| "New session".to_owned())
+    }
+
+    fn close_line(&self, label: &str) -> String {
+        match (&self.editing, self.title.trim()) {
+            (Some(_), _) => format!("Changes to “{label}” are not saved."),
+            (None, "") => "A new session is not made yet.".to_owned(),
+            (None, title) => format!("The new session “{title}” is not made yet."),
+        }
+    }
+}
+
+fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
+    let path = draft.path.strip_prefix(folder);
+    path.unwrap_or(&draft.path).to_owned()
+}
+
+impl Sessions {
+    pub fn gv_form_open(&self) -> bool {
+        self.form.is_some() && !self.gv_locked()
+    }
+
+    pub fn gv_form_heading(&self) -> Option<&'static str> {
+        let form = self.form.as_ref().filter(|_| !self.gv_locked())?;
+        Some(match form.editing {
+            Some(_) => "Unsaved changes",
+            None => "New session",
+        })
+    }
+
+    pub fn gv_editing_details(&self) -> bool {
+        self.view == View::Notes
+            && self.gv_form_open()
+            && self.selected.is_some()
+            && self.form.as_ref().and_then(Form::owner) == self.selected
+            && self.session_open()
+            && !self.folder_missing()
+    }
+
+    pub fn gv_date_only(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.date_only)
+    }
+
+    pub fn gv_parked_date(&self) -> bool {
+        let other = |form: &&Form| form.owner() == self.selected && form.date != form.opened[2];
+        self.selected.is_some() && self.other_forms.iter().any(|form| other(&form))
+    }
+
+    pub fn form_ready(&self) -> Result<Option<String>, &'static str> {
+        let Some(form) = &self.form else {
+            return Ok(None);
+        };
+        let number = form.check(&self.templates)?;
+        let folder = self.folder.as_ref().filter(|_| form.editing.is_none());
+        Ok(folder.map(|folder| {
+            let path = super::super::note_path(folder, number, &form.title);
+            let shown = path.strip_prefix(folder).unwrap_or(&path);
+            shown.display().to_string()
+        }))
+    }
+
+    pub fn gv_step_date(&mut self, forward: bool) {
+        if let Some(form) = &mut self.form
+            && let Some(date) = Date::parse(&form.date)
+        {
+            form.date = date.stepped(forward);
+        }
+    }
+
+    pub fn gv_form_set(&mut self, field: FormField, words: &str) {
+        if let Some(form) = &mut self.form {
+            words.clone_into(match field {
+                FormField::Number => &mut form.number,
+                FormField::Title => &mut form.title,
+                FormField::Date => &mut form.date,
+                FormField::Template => &mut form.template,
+            });
+        }
+    }
+
+    pub fn leave_form(&mut self) {
+        self.other_forms
+            .extend(self.form.take().filter(Form::changed));
+    }
+
+    fn resume_form(&mut self, session: Option<Uuid>) -> bool {
+        if self.form.is_none() {
+            self.acts.changed(form_key(session));
+            let mut others = self.other_forms.iter();
+            if let Some(at) = others.position(|form| form.owner() == session) {
+                self.form = Some(self.other_forms.swap_remove(at));
+            }
+        }
+        self.form.is_some()
+    }
+
+    pub fn gv_form_cancel(&mut self) {
+        let Some(form) = self.form.take().filter(Form::changed) else {
+            return;
+        };
+        let owner = form.owner();
+        let name = match &form.editing {
+            Some(note) => format!("details for {}", note.label()),
+            None => "new session".to_owned(),
+        };
+        let words = format!("Discarded {name}.");
+        let undo = format!("Undo discard of {name}");
+        self.acts
+            .done(form_key(owner), words, undo, move |sessions| {
+                if sessions.form.is_some() || sessions.gv_locked() {
+                    return Err("Finish the open form or note first.".to_owned());
+                }
+                if owner.is_some_and(|id| sessions.place_of(id).is_none()) {
+                    return Err("This session is gone from the folder.".to_owned());
+                }
+                sessions.form = Some(Form {
+                    date_only: false,
+                    ..form.clone()
+                });
+                sessions.focus_form = Some(FormField::Title);
+                Ok(())
+            });
+    }
+
+    pub fn gv_open_form(&mut self) {
+        self.focus_form = Some(FormField::Title);
+        if self.resume_form(None) {
+            return;
+        }
+        self.flush();
+        self.refresh();
+        let number = self.notes.iter().map(|note| note.number).max().unwrap_or(0) + 1;
+        let last = self.notebook().and_then(|book| book.template.as_deref());
+        let first = super::super::BUILT_IN_TEMPLATES[0].0;
+        let named = |name| self.templates.iter().find(|template| template.name == name);
+        let template = last.and_then(named).or_else(|| named(first));
+        let template = template.or(self.templates.first());
+        let template = template.map_or_else(String::new, |template| template.name.clone());
+        self.form = Some(Form::of(None, number, template));
+    }
+
+    pub fn gv_edit_details(&mut self) {
+        self.focus_form = Some(FormField::Title);
+        if !self.resume_form(self.selected)
+            && let Some(note) = self.gv_selected_note()
+        {
+            self.form = Some(Form::of(Some(note.clone()), note.number, String::new()));
+        }
+        if let Some(form) = &mut self.form {
+            form.date_only = false;
+        }
+    }
+
+    pub fn gv_edit_date(&mut self) {
+        self.gv_edit_details();
+        if let Some(form) = &mut self.form {
+            form.date_only = form.number == form.opened[0] && form.title == form.opened[1];
+        }
+        self.focus_form = Some(FormField::Date);
+    }
+
+    pub fn gv_form_create(&mut self, book: &Book) {
+        let Some(mut form) = self.form.take() else {
+            return;
+        };
+        if form.editing.is_none()
+            && let Some(folder) = &self.folder
+        {
+            self.templates = list_templates(folder);
+        }
+        let Ok(number) = form.check(&self.templates) else {
+            self.form = Some(form);
+            return;
+        };
+        let made = match form.editing.clone() {
+            Some(note) => self.save_details(note, &form, number),
+            None => self.create_session(&form, number),
+        };
+        let id = match made {
+            Ok(id) => id,
+            Err(error) => {
+                form.error = Some(error);
+                self.focus_form = Some(FormField::Title);
+                self.form = Some(form);
+                return;
+            }
+        };
+        self.refresh();
+        self.select(Some(id));
+        if form.editing.is_none() {
+            self.say_where_the_run_stays(id, book);
+            if self.selected == Some(id) {
+                self.gv_cancel_note_jump();
+                let draft = self.draft.as_ref();
+                self.focus_notes =
+                    draft.map(|draft| note::NoteLine::Created(draft.body.revision()));
+            }
+            if let Some(campaign) = &self.campaign {
+                self.notebooks.entry(campaign.id).or_default().template = Some(form.template);
+            }
+        }
+    }
+
+    fn save_details(&mut self, mut note: Note, form: &Form, number: u32) -> Result<Uuid, String> {
+        let current = self.gv_note_of(note.id).cloned();
+        let current = current
+            .filter(|current| current.also.is_empty() || current.path == note.path)
+            .ok_or("This session is gone from the folder.")?;
+        note.path = current.path;
+        self.flush();
+        if self.gv_locked() {
+            return Err("Choose what to do with the unsaved notes first.".to_owned());
+        }
+        update_details(&note, &form.title, &form.date, number, self.campaign_name())?;
+        self.draft = None;
+        Ok(note.id)
+    }
+
+    fn create_session(&mut self, form: &Form, number: u32) -> Result<Uuid, String> {
+        let folder = self.folder.as_ref().ok_or("No session folder.")?;
+        let template = self.templates.iter().find(|t| t.name == form.template);
+        let template = match template.map(|template| &template.body) {
+            Some(body) => body.as_ref().map_err(Clone::clone)?.source.as_str(),
+            None => "",
+        };
+        let new = NewNote {
+            number,
+            title: &form.title,
+            date: form.date.trim(),
+            campaign: self.campaign_name(),
+            template,
+        };
+        let note = create_note(folder, &new)?;
+        if self.notes.is_empty()
+            && self.running.is_some()
+            && self.run_destination().is_none()
+            && self.resume_offer().is_none()
+            && note.date == self.today()
+        {
+            self.play_for_activity(note.id, note.label());
+        } else if self.resume_offer().is_none()
+            && self.explicit_play().is_none()
+            && self.play_lock().is_none()
+        {
+            self.choose(None);
+        }
+        Ok(note.id)
+    }
+
+    fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
+        if let Some(fight) = &book.open_fight
+            && let Some(session) = book.run_session(fight.id).filter(|session| *session != new)
+            && let Some(note) = self.gv_note_of(session)
+        {
+            let words = format!("{} stays in {}.", fight.name, note.label());
+            let run = fight.id;
+            self.acts.say(new, words);
+            self.acts.offer("Move it here", move |sessions| {
+                sessions.wants_move_run = Some((run, new));
+            });
+        }
+    }
+
+    pub(super) fn move_run_here(&mut self, book: &mut Book) {
+        let Some((run, session)) = self.wants_move_run.take() else {
+            return;
+        };
+        if book.open_id() == Some(run) && self.selected == Some(session) {
+            let name = self.added_to_name(Some(session));
+            let name = name.unwrap_or_else(|| "Session 1".to_owned());
+            if book.move_run_to_session(run, session, &name) {
+                self.event_act = book.acts.newest_first().next().map(|act| act.id);
+                self.acts.changed(session);
+            }
+        }
+    }
+
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let campaign = self.campaign_id();
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        if campaign.is_none() || drafts.campaign() != campaign {
+            return;
+        }
+        type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
+        let (scenes, work) = drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
+        if let Some((active, mut others)) = work {
+            if let Some((id, words)) = active {
+                others.insert(id, words);
+                if self.gv_note_of(id).is_some() {
+                    self.select(Some(id));
+                    self.agenda = Agenda::Open;
+                }
+            }
+            self.scene_drafts.restore(others, self.selected);
+        }
+        let (session, work) =
+            drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
+        if let Some((active, others)) = work {
+            self.other_forms = others;
+            if let Some(form) = active {
+                let owner = form.owner();
+                if let Some(id) = owner.filter(|id| self.place_of(*id).is_some()) {
+                    self.select(Some(id));
+                }
+                self.form = Some(form);
+                self.keep_editing(CloseWork::Form(owner));
+            }
+        }
+        self.recover_note(drafts, &folder);
+        self.recover_template(drafts, &folder.join(super::super::TEMPLATES));
+        let form = self.form.as_ref().filter(|form| form.changed());
+        let any = form.is_some() || !self.other_forms.is_empty();
+        session.changes(drafts, any, || (form, &self.other_forms));
+        let lines = self.scene_drafts.backup();
+        scenes.changes(drafts, lines.is_some(), || lines);
+    }
+
+    fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
+        let (copy, work) =
+            drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
+        if let Some((id, relative, backup)) = work {
+            let note = self.gv_note_of(id).filter(|note| note.also.is_empty());
+            let path = note.map_or_else(|| folder.join(relative), |note| note.path.clone());
+            if !path.starts_with(folder) || self.has_unsaved_words() {
+                return;
+            }
+            let file = FileDraft::recover(&path, crate::sessions::SessionNote, Some(id), backup);
+            self.select(Some(id));
+            let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
+            if draft.needs_attention() {
+                self.gv_cancel_note_jump();
+            }
+            self.draft = Some(draft);
+        }
+        let note = self.selected.zip(self.draft.as_ref());
+        let note = note.filter(|(_, draft)| draft.unsaved());
+        let key =
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
+        self.note_copy.capture(copy, drafts, key, || {
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
+        });
+    }
+
+    fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
+        let (copy, work) =
+            drafts.claim::<(String, PathBuf, Backup)>(&self.draft_editor, DraftKind::TEMPLATE_BODY);
+        if let Some((name, file, backup)) = work {
+            let path = folder.join(file);
+            if path.parent() != Some(folder) || self.template_unsaved() {
+                return;
+            }
+            let file = FileDraft::recover(&path, crate::sessions::SessionNote, None, backup);
+            self.template = Some(name);
+            self.template_draft = Some(Draft::from_core(file));
+        }
+        let template = self.template.as_ref().zip(self.template_draft.as_ref());
+        let template = template.filter(|(_, draft)| draft.unsaved());
+        let key = template.map(|(name, draft)| {
+            let path = relative_path(draft, folder);
+            (name.clone(), path, draft.backup_revision())
+        });
+        self.template_copy.capture(copy, drafts, key, || {
+            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
+        });
+    }
+
+    fn template_unsaved(&self) -> bool {
+        self.template_draft
+            .as_ref()
+            .is_some_and(|draft| draft.unsaved())
+    }
+
+    fn unsent_form(&self) -> Option<&Form> {
+        self.form.as_ref().filter(|form| form.changed())
+    }
+
+    fn unsent_template(&self) -> bool {
+        let name = self.new_template.as_ref().or(self.other_template.as_ref());
+        name.is_some_and(|name| !name.is_empty())
+    }
+
+    pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
+        let scene = self.scene_drafts.line().is_some();
+        [
+            self.unsent_form()
+                .map(|form| CampaignForm::Session(form.owner())),
+            self.unsent_template().then_some(CampaignForm::Template),
+            scene.then_some(CampaignForm::Scene),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
+        let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
+        forms().map(move |form| {
+            let mut label = form.label();
+            if let Some(note) = &form.editing
+                && forms().filter(|other| other.label() == label).count() > 1
+            {
+                label.push_str(&format!(" · {}", note.link()));
+            }
+            (form, label)
+        })
+    }
+
+    pub fn form_drafts(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
+        self.named_forms()
+            .map(|(form, label)| (form.owner(), label))
+    }
+
+    pub(super) fn has_unsent_forms(&self) -> bool {
+        self.campaign_forms().next().is_some()
+    }
+
+    pub fn holds_campaign(&self) -> bool {
+        self.has_unsent_forms() || self.holds_files()
+    }
+
+    pub fn holds_files(&self) -> bool {
+        self.folder_unsaved() || self.has_unsaved_words() || self.template_unsaved()
+    }
+
+    pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
+        let mut items: Vec<_> = self
+            .named_forms()
+            .map(|(form, label)| (form.close_line(&label), CloseWork::Form(form.owner()), None))
+            .collect();
+        for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
+            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+            let line = if item == CloseWork::Note {
+                let label = self.note_name().unwrap_or_else(|| name.to_string());
+                format!("Notes in “{label}” are not saved.")
+            } else {
+                format!("Template “{name}” is not saved.")
+            };
+            let remedy = match &draft.state {
+                DraftState::Failed(_) => draft.problem().map(|error| {
+                    let words = error.strip_prefix("Not saved. ");
+                    words.unwrap_or(&error).to_owned()
+                }),
+                DraftState::Conflict { .. } => {
+                    Some("The file changed on disk. Compare both copies before saving.".to_owned())
+                }
+                DraftState::Missing { .. } => Some(
+                    "The file moved or disappeared. Choose where to save your draft.".to_owned(),
+                ),
+                _ => None,
+            };
+            items.push((line, item, remedy));
+        }
+        if self.scene_drafts.backup().is_some() {
+            let line = "The new scene is not added to the plan yet.".to_owned();
+            items.push((line, CloseWork::Scene, None));
+        }
+        items
+    }
+
+    pub fn can_save_on_close(&self, item: CloseWork) -> bool {
+        match item {
+            CloseWork::Form(owner) => self.form.as_ref().is_some_and(|form| {
+                self.other_forms.is_empty()
+                    && owner.is_some()
+                    && form.owner() == owner
+                    && form.check(&self.templates).is_ok()
+            }),
+            CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
+            CloseWork::Template => {
+                let draft = self.template_draft.as_ref();
+                draft.is_some_and(|draft| draft.can_save())
+            }
+            CloseWork::NewTemplate | CloseWork::Scene => false,
+        }
+    }
+
+    pub fn save_for_close(&mut self, save_details: bool, book: &Book) -> bool {
+        self.flush();
+        if self.busy_with_edit() {
+            return false;
+        }
+        if save_details {
+            if !self.can_save_on_close(CloseWork::Form(self.selected)) {
+                return false;
+            }
+            self.gv_form_create(book);
+        }
+        !save_details || self.form.is_none()
+    }
+
+    pub fn keep_editing(&mut self, item: CloseWork) {
+        match item {
+            CloseWork::NewTemplate | CloseWork::Template => {
+                self.view = View::Templates;
+                self.templates_list_only = false;
+                if item == CloseWork::NewTemplate {
+                    self.gv_new_template();
+                } else if !self.unsent_template() {
+                    self.new_template = None;
+                }
+            }
+            CloseWork::Form(owner) => {
+                if self.form.as_ref().is_none_or(|form| form.owner() != owner) {
+                    if !self.other_forms.iter().any(|form| form.owner() == owner) {
+                        return;
+                    }
+                    if owner.is_some() {
+                        self.select(owner);
+                        if self.selected != owner {
+                            return;
+                        }
+                    }
+                    self.leave_form();
+                    self.resume_form(owner);
+                }
+                self.view = View::Notes;
+                let date = self.gv_date_only() && self.gv_editing_details();
+                self.focus_form = Some(if date {
+                    FormField::Date
+                } else {
+                    FormField::Title
+                });
+            }
+            CloseWork::Scene | CloseWork::Note => {
+                self.view = View::Notes;
+                if self.unsent_form().is_none() {
+                    self.form = None;
+                }
+                if item == CloseWork::Note {
+                    self.gv_cancel_note_jump();
+                    self.refocus_note = true;
+                    return;
+                }
+                let mut ids = self.notes.iter().map(|note| note.id);
+                if self.scene_drafts.line().is_none()
+                    && let Some(id) = ids.find(|id| self.scene_drafts.has_parked(*id))
+                {
+                    self.select(Some(id));
+                }
+                self.agenda = Agenda::Open;
+                self.scenes.focus_now = true;
+            }
+        }
+    }
+
+    pub fn form_not_saved(&self) -> Option<String> {
+        let form = self.unsent_form()?;
+        Some(form.close_line(&form.label()))
+    }
+
+    pub fn edited_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {
+        let note = self.draft.iter().map(|draft| (CloseWork::Note, draft));
+        let template = self.template_draft.iter();
+        note.chain(template.map(|draft| (CloseWork::Template, draft)))
+    }
+
+    pub fn busy_with_edit(&self) -> bool {
+        self.edited_files()
+            .any(|(_, draft)| draft.needs_attention())
+    }
+
+    pub fn attention_files(
+        &self,
+    ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str, String)> {
+        let files = self
+            .edited_files()
+            .filter(|(_, draft)| draft.needs_attention());
+        files.map(|(owner, draft)| {
+            let conflict = draft.state.is_conflict();
+            let word = match (owner, conflict) {
+                (CloseWork::Template, true) => "Template changed",
+                (CloseWork::Template, false) => "Template not saved",
+                (_, true) => "Notes changed",
+                (_, false) => "Notes not saved",
+            };
+            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+            let change = if conflict { " on disk" } else { "" };
+            let hover = format!("{word}{change} · {name}");
+            (owner, Self::note_state_status(&draft.state), word, hover)
+        })
+    }
+
+    pub fn note_state_status(state: &DraftState) -> Status<'static> {
+        let c = colors().document;
+        let (icon, word, color) = match state {
+            DraftState::Clean | DraftState::Saved => (icons::OK, SaveWord::Saved, c.clean),
+            DraftState::Unsaved => return SaveWord::Saving.status(),
+            DraftState::Conflict { .. } => return SaveWord::ChangedOnDisk.status(),
+            DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.external),
+            DraftState::Failed(_) => return SaveWord::NotSaved.status(),
+        };
+        Status {
+            icon,
+            word: word.words(),
+            color,
+        }
+    }
+}
+
+fn form_key(session: Option<Uuid>) -> String {
+    let session = session.map(|id| id.to_string());
+    format!("form:{}", session.as_deref().unwrap_or("new"))
+}
