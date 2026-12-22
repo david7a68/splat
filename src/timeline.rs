@@ -2254,7 +2254,7 @@ mod tests {
             (markers[1].kind, markers[1].title.as_str()),
             (Kind::Day, "")
         );
-        let reading = markers_for_reading_with_ranges(text).0;
+        let reading = markers_for_reading(text).0;
         assert!(
             reading.contains("**Long rest: Rest at the mill**\n\nWe sleep."),
             "{reading}"

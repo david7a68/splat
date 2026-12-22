@@ -2051,6 +2051,18 @@ fn process_read_and_add_markers() {
     };
     assert!(drawn(&mut shell, "Second watch.") && !drawn(&mut shell, "First watch."));
     shell.capture("recording__04-marker__1200x800");
+    let at_top = |shell: &mut Shell| {
+        let column = shell.expect_unclipped("Recording text");
+        let line = shell.expect_unclipped("Marker line");
+        assert!((line.top() - column.top()).abs() < px(1.0), "{line:?}");
+        let add = shell.expect_unclipped("Add to Timeline: Camp (1)");
+        assert!(line.contains(&add.center()));
+    };
+    at_top(&mut shell);
+    // The event goes on the Timeline from its place in the text, with the Undo of the list.
+    let before = shell.event_count();
+    shell.click_through(&["Add to Timeline: Camp (1)", "Undo add Camp"]);
+    assert_eq!(shell.event_count(), before);
     shell.click("Open audio");
     let opened = shell.read(|root| root.opened_files.last().cloned());
     assert_eq!(opened, crate::gui::kit::file::file_url(&recording));
@@ -2058,7 +2070,23 @@ fn process_read_and_add_markers() {
     shell.type_in("Find in recording", "ferry");
     shell.click("Go to match");
     assert!(drawn(&mut shell, "The ferry arrived."));
-    shell.click("Back to recordings");
+    shell.expect_no_target("Marker line", "the match is not an event");
+    shell.type_in("Find in recording", "Camp");
+    shell.click_through(&["Next match", "Go to match"]);
+    at_top(&mut shell);
+    // The marker of the text on the screen is not in the file now: its line adds nothing.
+    let before = shell.event_count();
+    write(ford, &mill);
+    shell.click("Add to Timeline: Camp (1)");
+    assert_eq!(shell.event_count(), before);
+    shell.expect_no_target("Marker line", "the text is older than the list");
+    write(&mill, ford);
+    refresh(&mut shell);
+    shell.click("Add to Timeline: Camp (1)");
+    shell.click("On the Timeline");
+    assert_eq!(shell.page(), crate::Page::Timeline);
+    shell.click("Undo add Camp");
+    shell.click_through(&["Session", "Back to recordings"]);
     // The file changes after the row was drawn: the old row adds nothing.
     let before = shell.event_count();
     write(ford, &mill);
@@ -2719,7 +2747,11 @@ fn the_page_uses_the_window() {
         shell.expect_unclipped(&process);
         shell.capture_layout("session-recordings");
         shell.click(&process);
-        shell.click("Final transcript");
+        let (recording, _) = first_recording(shell);
+        shell.click(&format!("id:marker-at-{}-0", recording.display()));
+        shell.expect_unclipped("Add to Timeline: Wolves at the bridge (0)");
+        shell.capture_layout("session-marker");
+        shell.click_through(&["Back to recordings", "Final transcript"]);
         shell.expect_unclipped("Recording text");
         shell.capture_layout("session-transcript");
         let rows = shell

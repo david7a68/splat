@@ -483,20 +483,21 @@ pub fn parse_markers(text: &str) -> Vec<Marker> {
     markers
 }
 
-pub fn markers_for_reading_with_ranges(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
-    let mut ranges = Vec::new();
+/// The text as the DM reads it, and each marker with the place of its words there.
+pub fn markers_for_reading(text: &str) -> (String, Vec<(std::ops::Range<usize>, Marker)>) {
+    let mut markers = Vec::new();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     each_marker(text, |start, end, marker| {
         out.push_str(&text[copied..start]);
         let at = out.len();
         out.push_str(&marker.reading_words());
-        ranges.push(at..out.len());
+        markers.push((at..out.len(), marker));
         out.push('\n');
         copied = end;
     });
     out.push_str(&text[copied..]);
-    (out, ranges)
+    (out, markers)
 }
 
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {
