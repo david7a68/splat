@@ -56,6 +56,7 @@ fn keys(
         |id| id.parse::<uuid::Uuid>().ok(),
         |root, id| {
             let delete = root.app.sessions.delete_label(id);
+            let seen = root.app.sessions.session_files(id);
             let sessions = &root.app.sessions;
             let blocked = sessions
                 .gv_locked()
@@ -82,7 +83,9 @@ fn keys(
                     kit::RowAction::Delete,
                     delete,
                     move |root: &mut SplatRoot, _, cx| {
-                        root.app.sessions.ask_to_delete(&root.app.timeline, id);
+                        root.app
+                            .sessions
+                            .ask_to_delete(&root.app.timeline, id, &seen);
                         cx.notify();
                     },
                 )

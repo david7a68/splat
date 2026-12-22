@@ -104,7 +104,9 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
             .removal()
             .on_click(kit::clicked(cx, move |root| {
                 if root.app.sessions.gv_selected() == Some(id) {
-                    root.app.sessions.ask_to_delete(&root.app.timeline, id);
+                    let app = &mut root.app;
+                    let seen = app.sessions.session_files(id);
+                    app.sessions.ask_to_delete(&app.timeline, id, &seen);
                 }
             })),
     )

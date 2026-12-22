@@ -1,8 +1,8 @@
 //! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
 //! The recorder and the processing job keep going while the DM uses other pages.
 use super::{
-    ActFault, Apply, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template,
-    body_of, clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
+    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
+    clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
     list_templates, parts_of, plain_links, recording_title, update_details, without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
@@ -601,9 +601,7 @@ impl Sessions {
     }
 
     pub fn gv_locked(&self) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(|draft| draft.needs_attention())
+        self.draft.as_ref().is_some_and(Draft::locks)
     }
 
     pub fn gv_conflict(&self) -> bool {
@@ -1331,9 +1329,13 @@ mod tests {
     fn a_deleted_template_waits_for_its_folder_and_ends_with_its_campaign() {
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
+        let delete = |sessions: &mut Sessions| {
+            let seen = sessions.template_print("Mine");
+            sessions.gv_delete_template("Mine", seen);
+        };
         sessions.select_template("Mine");
         let path = sessions.template_draft.as_ref().unwrap().path.clone();
-        sessions.gv_delete_template("Mine");
+        delete(&mut sessions);
         assert!(!path.exists());
         let folder = path.parent().unwrap();
         let away = folder.with_file_name("Offline");
@@ -1342,8 +1344,42 @@ mod tests {
         assert!(!folder.exists());
         fs::rename(away, folder).unwrap();
         assert_eq!(undo(&mut sessions, "Undo delete Mine"), None);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "Mine");
-        sessions.gv_delete_template("Mine");
+        let read = || fs::read_to_string(&path).unwrap();
+        assert_eq!(read(), "Mine");
+
+        // The file goes away under typed words: they stay on screen, and each choice works.
+        let ctx = StateContext::new();
+        let mut gone = |sessions: &mut Sessions, words: &str| {
+            typed(sessions.template_draft.as_mut().unwrap(), words);
+            fs::remove_file(&path).unwrap();
+            sessions.last_check = None;
+            sessions.poll(&ctx, Some(&a), &mut book);
+            sessions.flush();
+            sessions.refresh();
+            assert_eq!(sessions.open_template().as_deref(), Some("Mine"));
+            let draft = sessions.editor_draft(true).unwrap();
+            assert!(draft.state.is_missing() && draft.body.ends_with(words));
+        };
+        let act = |sessions: &mut Sessions, act| {
+            let shown = sessions.editor_draft(true).unwrap().revision();
+            sessions.draft_act(true, shown, act);
+        };
+        gone(&mut sessions, " A mill.");
+        act(&mut sessions, DraftAct::SaveAgain);
+        assert_eq!(read(), "Mine A mill.");
+        gone(&mut sessions, " Rain.");
+        fs::write(&path, "Theirs").unwrap();
+        sessions.template_draft.as_mut().unwrap().follow_disk();
+        act(&mut sessions, DraftAct::Overwrite);
+        assert_eq!(read(), "Mine A mill. Rain.");
+        gone(&mut sessions, " Fog.");
+        act(&mut sessions, DraftAct::Discard);
+        sessions.select_template("Standard session");
+        assert_eq!(sessions.open_template().unwrap(), "Standard session");
+        fs::write(&path, "Mine").unwrap();
+        sessions.refresh();
+        sessions.select_template("Mine");
+        delete(&mut sessions);
         sessions.poll(&StateContext::new(), Some(&b), &mut book);
         assert!(sessions.acts.is_empty() && !path.exists());
     }
@@ -1453,6 +1489,27 @@ mod tests {
             "the rest comes back later"
         );
         assert_eq!(read(), before);
+        // A write that fails names its note, in the update and in its Undo.
+        let failing = |on: bool| {
+            let file = on.then(|| (paths[0].clone(), 28));
+            splat_content_ui::note_draft::FAILING_FILE.set(file);
+        };
+        let file = crate::sessions::path_name(&paths[0]);
+        failing(true);
+        sessions.update_event_links(&book, &id);
+        failing(false);
+        assert_eq!(read(), [before[0].clone(), new[1].clone()]);
+        assert!(says(&sessions, &format!("{file} was not written.")));
+        sessions.update_event_links(&book, &id);
+        assert_eq!(read(), new);
+        failing(true);
+        assert!(undo(&mut sessions, label).unwrap().contains(&file));
+        failing(false);
+        assert_eq!(read()[0], new[0]);
+        assert_eq!(undo(&mut sessions, label), None);
+        assert_eq!(read()[0], before[0]);
+        fs::write(&paths[1], &before[1]).unwrap();
+        sessions.refresh();
 
         // The open note is in conflict, so no note changes.
         let second = sessions.notes.iter().find(|note| note.path == paths[1]);

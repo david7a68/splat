@@ -1,7 +1,6 @@
 //! The list of templates beside the open one: a built-in template to read, or a campaign
 //! template in an editor.
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::Template;
 use crate::sessions::page::Sessions;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -36,7 +35,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let width = root.page_width(window, cx);
     let narrow = width < super::TWO_COLUMNS_FROM;
-    let template = root.app.sessions.open_template().cloned();
+    let template = root.app.sessions.open_template();
     if narrow && root.app.sessions.templates_list_only {
         return list(root, true, cx);
     }
@@ -105,11 +104,11 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
             let own = |(row, kind): &(String, &str)| *row == name.as_str() && *kind == "Campaign";
             kinds.iter().any(own).then(|| name.clone())
         },
-        |_, name| {
-            let word = delete_word(&name);
+        |root, name| {
+            let (word, seen) = (delete_word(&name), root.app.sessions.template_print(&name));
             let delete =
                 move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-                    root.app.sessions.gv_delete_template(&name);
+                    root.app.sessions.gv_delete_template(&name, seen);
                     cx.notify();
                 };
             let action = kit::RowAction::Delete;
@@ -165,7 +164,7 @@ pub(super) fn read_fault(why: String, cx: &mut Context<SplatRoot>) -> gpui::Div 
 
 fn editor(
     root: &mut SplatRoot,
-    template: Option<Template>,
+    template: Option<String>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -175,18 +174,21 @@ fn editor(
     let pane = if let Some(name) = new_form {
         let owns_save = super::form::owns_save(root);
         kit::Pane::form("template", &scope).child(new_template(name, focus, owns_save, cx))
-    } else if let Some(template) = template {
-        let name = template.name.clone();
+    } else if let Some(name) = template {
+        let listed = root.app.sessions.listed_template(&name).cloned();
+        let own = listed
+            .as_ref()
+            .is_some_and(|template| template.path.is_some());
         let line = kit::h_flex()
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, colors().text, name.clone()).flex_1());
         let (line, words) = match (
             root.app.sessions.editor_draft(true).is_some(),
-            template.body,
+            listed.map(|template| template.body),
         ) {
             (true, _) => template_editor(root, line, name.clone(), focus, window, cx),
-            (false, Ok(body)) if template.path.is_none() => {
+            (false, Some(Ok(body))) if !own => {
                 let muted = colors().document.read_only;
                 let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", muted);
                 let customize = kit::Button::secondary("template-customize", "Customize")
@@ -202,7 +204,7 @@ fn editor(
                 (line, text.into_any_element())
             }
             (false, body) => {
-                let why = body.err();
+                let why = body.and_then(Result::err);
                 let why = why.unwrap_or_else(|| format!("Could not open {name}.md."));
                 (line, read_fault(why, cx).into_any_element())
             }
@@ -263,10 +265,13 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
-    let delete = kit::Button::quiet("template-delete", delete_word(&name))
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.gv_delete_template(&name)
-        }));
+    let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
+        cx,
+        move |root| {
+            let seen = root.app.sessions.template_print(&name);
+            root.app.sessions.gv_delete_template(&name, seen)
+        },
+    ));
     let line = line.flex_wrap().child(status).child(source).child(delete);
     let revision = now.revision;
     let (edited, stepped) = (path.clone(), path.clone());

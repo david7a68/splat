@@ -2,7 +2,7 @@
 //! event moves in the Timeline's order. An item of the note moves whole, with the lines nested
 //! under it, and no other byte changes.
 use super::{Sessions, files, plan::Rows};
-use crate::timeline::Book;
+use crate::{sessions::ActFault, timeline::Book};
 use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 use uuid::Uuid;
 
@@ -122,7 +122,7 @@ impl Sessions {
     ) {
         let Some(session) = self.selected else { return };
         let moved = match &ids[from] {
-            RowId::Event(_) => place_event(book, session, ids, (from, to)),
+            RowId::Event(_) => place_event(book, session, ids, (from, to)).map_err(str::to_owned),
             RowId::Item { .. } => self.move_item(session, rows, name, (&ids[from], &ids[to])),
         };
         match moved {
@@ -137,7 +137,7 @@ impl Sessions {
         rows: &Rc<Rows>,
         name: &str,
         (row, onto): (&RowId, &RowId),
-    ) -> Result<RowId, &'static str> {
+    ) -> Result<RowId, String> {
         let items = rows.list.iter();
         let mut items: Vec<_> = items
             .filter_map(|row| row.id.as_ref().zip(row.item.as_ref()))
@@ -150,8 +150,10 @@ impl Sessions {
         order.insert(to, moved);
         let items: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
         let wrote = self
-            .write_note(session, |body| reorder(body, &items, &order))
-            .map_err(|fault| fault.words())?;
+            .write_note(session, |body| {
+                reorder(body, &items, &order).ok_or(ActFault::LineChanged)
+            })
+            .map_err(|fault| fault.words().to_owned())?;
         let mut seen = HashMap::new();
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;

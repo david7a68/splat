@@ -1,7 +1,7 @@
 //! The open note: its focus, its caret, the edits of the page's editor, and the lines that
 //! other pages add to it.
 use super::*;
-use crate::sessions::{NoteUndo, NoteView};
+use crate::sessions::{NotShown, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
 
 pub type NotePreviews = design::memo::Revised<Arc<[NotePreview]>>;
@@ -301,27 +301,17 @@ impl Sessions {
         &mut self,
         words: String,
         undo: String,
-        insert: impl FnOnce(&mut String) -> Result<(), crate::sessions::NotShown>,
+        insert: impl FnOnce(&mut String) -> Result<(), NotShown>,
     ) -> Result<(), String> {
         let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
             return Err("Open a session first, then add it.".to_owned());
         };
-        let mut not_shown = None;
-        let result = draft.insert_checked(session, |body| {
+        let act = draft.insert(session, |body| {
             let mut body = body.to_owned();
-            match insert(&mut body) {
-                Ok(()) => Some(body),
-                Err(why) => {
-                    not_shown = Some(why);
-                    None
-                }
-            }
+            insert(&mut body)?;
+            Ok(body)
         });
-        let act: NoteUndo = match crate::sessions::with_shown(result, not_shown) {
-            Ok(act) | Err(ActFault::NotSaved(_, act)) => act,
-            Err(fault) => return Err(fault.words().to_owned()),
-        };
-        self.note_done(words, undo, act);
+        self.note_done(words, undo, act.map_err(|fault| fault.words().to_owned())?);
         Ok(())
     }
 

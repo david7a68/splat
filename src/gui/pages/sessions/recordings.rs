@@ -580,6 +580,9 @@ fn reading(
             }))
             .into_any_element()
     });
+    let row = sessions.recordings.iter().find(|row| row.path == path);
+    let clip = row.map(|row| sessions.clip_of(row));
+    let clip = clip.filter(|clip| clip.needs_dm() || *clip == Clip::Warned);
     let title = &reading.title;
     let owner = id(format!("reading-{title}-{}-{part}", made as usize));
     let search = find.clone();
@@ -587,6 +590,7 @@ fn reading(
         .flex_wrap()
         .max_w(READER_MEASURE)
         .child(kit::secondary_text(title.clone()).min_w_0().flex_grow(1.0))
+        .children(clip.map(|clip| kit::status(&clip_status(clip))))
         .children(sessions.can_open_audio(&path).then(|| {
             kit::Link::new("reading-audio", "Open audio")
                 .small()
@@ -598,7 +602,6 @@ fn reading(
                 .hint("Find in recording (Ctrl+F)")
                 .on_click(move |_, window, cx| search.open(window, cx)),
         );
-    let row = sessions.recordings.iter().find(|row| row.path == path);
     let views: Vec<_> = row.map(|row| row.made.clone()).unwrap_or_default();
     let labels = views.iter().map(|made| made.word());
     let chosen = views.iter().position(|view| *view == made).unwrap_or(0);

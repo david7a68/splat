@@ -234,7 +234,7 @@ impl Sessions {
             && self
                 .draft
                 .as_mut()
-                .is_some_and(|draft| draft.check_for_act(id, super::Apply::Now).is_ok())
+                .is_some_and(|draft| draft.check_for_act(id).is_ok())
             && self.begin_play(id, offer.section.clone())
     }
 

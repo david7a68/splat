@@ -4,7 +4,7 @@ use super::{Played, Sessions, carry, plan::NoteSource};
 use crate::{
     lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},
-    sessions::{ActFault, Apply, Draft, Kind, headings, task_mark, task_parts},
+    sessions::{ActFault, Draft, Kind, headings, task_mark, task_parts},
     world::{self, Go},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -224,14 +224,12 @@ impl Sessions {
             return false;
         }
         let result = self.with_thread_note(session, |draft| {
-            draft.apply(session, Apply::Now, |body| change.patch(body))
+            draft.apply(session, |body| {
+                change.patch(body).ok_or(ActFault::LineChanged)
+            })
         });
         let undo = match result {
-            Err(ActFault::NotSaved(why, _)) if self.session_draft(session).is_none() => {
-                self.thread_acts.refuse(why);
-                return false;
-            }
-            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => undo,
+            Ok(undo) => undo,
             Err(fault) => {
                 self.thread_acts.refuse(fault.words());
                 return false;
@@ -244,18 +242,12 @@ impl Sessions {
         let words = format!("{done} the thread in {label}.");
         let act = format!("Undo {verb} thread");
         let entries = entries.iter().map(Uuid::to_string).collect::<Vec<_>>();
-        self.thread_acts.done(
-            entries.join(" "),
-            words,
-            act,
-            move |sessions| match sessions.with_thread_note(session, |draft| undo.undo(draft)) {
-                Ok(()) | Err(ActFault::NotSaved(..)) => {
-                    sessions.wants_index_refresh = true;
-                    Ok(())
-                }
-                Err(fault) => Err(fault.words().to_owned()),
-            },
-        );
+        self.thread_acts
+            .done(entries.join(" "), words, act, move |sessions| {
+                let undone = sessions.with_thread_note(session, |draft| undo.undo(draft));
+                sessions.wants_index_refresh |= undone.is_ok();
+                undone.map_err(|fault| fault.words().to_owned())
+            });
         true
     }
 }

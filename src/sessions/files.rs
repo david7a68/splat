@@ -2,10 +2,12 @@
 //! changed, a separate copy, deletion, the templates and the session folder.
 use super::*;
 use crate::sessions::{NoteUndo, WriteUndo};
-use splat_campaign::file_batch::{self, Change, FileAct, Print, trash::Bin};
+use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
 use splat_content_ui::requests::Ask;
 use std::cell::RefCell;
 
+const FILES_CHANGED: &str =
+    "Not deleted. The session files changed. Check the files and try again.";
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
 pub(super) enum Left {
@@ -27,11 +29,10 @@ impl Left {
 
     fn undo(&self, draft: &mut Draft) -> Result<(), String> {
         match self {
-            Self::Act(undo) => match undo.undo(draft) {
-                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                Err(ActFault::LineChanged) => Err(CHANGED_SINCE.to_owned()),
-                Err(fault) => Err(format!("{} Nothing was put back.", fault.words())),
-            },
+            Self::Act(undo) => undo.undo(draft).map_err(|fault| match fault {
+                ActFault::LineChanged => CHANGED_SINCE.to_owned(),
+                fault => format!("{} Nothing was put back.", fault.words()),
+            }),
             Self::Dropped if draft.dropped.is_some() => {
                 draft.undo_dropped();
                 Ok(())
@@ -52,11 +53,13 @@ pub enum DraftAct {
     Save,
 }
 
+pub type SeenFile = (PathBuf, Option<Print>);
+
 #[derive(Clone, PartialEq)]
 pub struct SessionRemoval {
     pub id: Uuid,
     pub label: String,
-    pub files: Vec<(PathBuf, Option<Print>)>,
+    pub files: Vec<SeenFile>,
     pub stays: String,
     pub permanent: bool,
 }
@@ -282,23 +285,33 @@ impl Sessions {
         }
     }
 
+    /// The files of a session with the words that its row and menu show now.
+    pub fn session_files(&mut self, id: Uuid) -> Vec<SeenFile> {
+        self.flush();
+        let note = self.gv_note_of(id).cloned();
+        let paths = note
+            .into_iter()
+            .flat_map(|note| [vec![note.path], note.also]);
+        let print = |path: PathBuf| {
+            let print = self.folder_read.note_print(&path);
+            (path, print)
+        };
+        paths.flatten().map(print).collect()
+    }
+
     fn removal(&mut self, book: &Book, id: Uuid) -> Result<SessionRemoval, String> {
         if let Some(words) = self.delete_blocked(book, id) {
             return Err(words.to_owned());
         }
-        self.flush();
-        let note = self
-            .gv_note_of(id)
-            .ok_or("This session is gone from the folder.")?;
-        let (label, note) = (note.label(), note.clone());
+        let files = self.session_files(id);
+        let note = self.gv_note_of(id);
+        let label = note.ok_or("This session is gone from the folder.")?.label();
         if self.has_unsaved_words() {
             return Err(format!(
                 "Not deleted. “{label}” has words that are not saved. Save them first."
             ));
         }
         let folder = self.folder.as_deref().ok_or("No session folder.")?;
-        let paths = std::iter::once(&note.path).chain(&note.also);
-        let files = paths.map(|path| (path.clone(), self.folder_read.note_print(path)));
         let shape = book.shape();
         let of_session = shape.of_session(Some(id));
         let fights = of_session
@@ -328,13 +341,14 @@ impl Sessions {
         Ok(SessionRemoval {
             id,
             label,
-            files: files.collect(),
+            files,
             stays,
             permanent: !Bin::of(folder).is_trash(),
         })
     }
 
-    pub fn ask_to_delete(&mut self, book: &Book, id: Uuid) {
+    /// `seen`: the files as the menu showed them.
+    pub fn ask_to_delete(&mut self, book: &Book, id: Uuid, seen: &[SeenFile]) {
         if self.form.is_some() || self.gv_locked() {
             return;
         }
@@ -344,6 +358,7 @@ impl Sessions {
         }
         match self.removal(book, id) {
             Err(why) => self.acts.refuse(why),
+            Ok(ask) if ask.files != seen => self.acts.refuse(FILES_CHANGED),
             Ok(ask) if ask.permanent || ask.files.len() > 1 => self.deleting = Some(ask),
             Ok(ask) => self.delete_session(book, &ask),
         }
@@ -357,10 +372,7 @@ impl Sessions {
         }
         match self.removal(book, id) {
             Ok(now) if now.files == ask.files && now.permanent == ask.permanent => {}
-            Ok(_) => {
-                let why = "Not deleted. The session files changed. Check the files and try again.";
-                return self.acts.refuse(why);
-            }
+            Ok(_) => return self.acts.refuse(FILES_CHANGED),
             Err(why) => return self.acts.refuse(why),
         }
         let Some(bin) = self.folder.as_deref().map(Bin::of) else {
@@ -438,29 +450,32 @@ impl Sessions {
 
     pub(super) fn select_template(&mut self, name: &str) {
         self.flush();
-        if self
-            .template_draft
-            .as_ref()
-            .is_some_and(|draft| draft.needs_attention())
-        {
+        if self.template_draft.as_ref().is_some_and(Draft::locks) {
             return;
         }
         self.template = Some(name.to_owned());
-        let template = self.templates.iter().find(|template| template.name == name);
-        let path = template.and_then(|template| template.path.as_deref());
+        let path = self
+            .listed_template(name)
+            .and_then(|template| template.path.as_deref());
         self.template_draft = path.and_then(|path| Draft::without_id(path).ok());
     }
 
-    pub fn open_template(&mut self) -> Option<&Template> {
-        if self.template.is_none()
+    pub fn listed_template(&self, name: &str) -> Option<&Template> {
+        self.templates.iter().find(|template| template.name == name)
+    }
+
+    /// The name of the open template. Its draft stays open while it holds words that no file has.
+    pub fn open_template(&mut self) -> Option<String> {
+        let draft = self.template_draft.as_ref();
+        let keeps = draft.is_some_and(|draft| draft.unsaved() || draft.dropped.is_some());
+        let name = self.template.as_ref();
+        if !keeps
+            && name.is_none_or(|name| self.listed_template(name).is_none())
             && let Some(first) = self.templates.first().map(|t| t.name.clone())
         {
             self.select_template(&first);
         }
-        let name = self.template.as_ref()?;
-        self.templates
-            .iter()
-            .find(|template| &template.name == name)
+        self.template.clone()
     }
 
     pub fn gv_choose_template(&mut self, name: &str) {
@@ -479,10 +494,7 @@ impl Sessions {
     }
 
     pub fn gv_new_template_name(&self) -> Option<&str> {
-        let locked = self
-            .template_draft
-            .as_ref()
-            .is_some_and(|draft| draft.needs_attention());
+        let locked = self.template_draft.as_ref().is_some_and(Draft::locks);
         self.new_template.as_deref().filter(|_| !locked)
     }
 
@@ -505,10 +517,11 @@ impl Sessions {
     }
 
     pub fn gv_customize_template(&mut self) {
-        if let Some(template) = self.open_template()
+        if let Some(name) = self.open_template()
+            && let Some(template) = self.listed_template(&name)
             && let Ok(body) = &template.body
         {
-            let (name, source) = (template.name.clone(), body.source.clone());
+            let source = body.source.clone();
             self.write_template(&name, &source);
         }
     }
@@ -543,34 +556,36 @@ impl Sessions {
         }
     }
 
-    pub fn gv_delete_template(&mut self, name: &str) {
-        let Some(template) = self.templates.iter().find(|template| template.name == name) else {
-            return;
-        };
-        let (Some(path), Ok(body)) = (template.path.clone(), &template.body) else {
-            return;
-        };
-        let mut read = body.source.clone();
-        let open = self
-            .template_draft
-            .as_mut()
-            .filter(|draft| draft.path == path);
-        let is_open = open.is_some();
-        if let Some(draft) = open {
-            draft.save();
-            if draft.unsaved() {
-                return self.acts.refuse(format!(
-                    "Not deleted. “{name}” has words that are not saved. Save them first."
-                ));
+    /// The words of a campaign's template that its row and menu show now.
+    pub fn template_print(&mut self, name: &str) -> Option<Print> {
+        let template = self.listed_template(name)?;
+        let source = template.body.as_ref().ok().map(|body| body.source.clone());
+        let path = template.path.clone()?;
+        let words = match self.template_draft.as_mut().filter(|d| d.path == path) {
+            Some(draft) => {
+                draft.save();
+                draft.file_text().map(str::to_owned)
             }
-            read = draft.file_text().unwrap_or_default().to_owned();
-        }
-        let change = Change {
-            path,
-            before: Some(read.into_bytes()),
-            after: None,
+            None => source,
         };
-        let act = match FileAct::write(vec![change]) {
+        words.map(|words| Print::of(words.as_bytes()))
+    }
+
+    /// `seen`: the words as the menu or the page showed them.
+    pub fn gv_delete_template(&mut self, name: &str, seen: Option<Print>) {
+        let template = self.listed_template(name);
+        let path = template.and_then(|template| template.path.clone());
+        let (Some(path), Some(seen)) = (path, seen) else {
+            return;
+        };
+        let open = self.template_draft.as_ref().filter(|d| d.path == path);
+        if open.is_some_and(|draft| draft.unsaved()) {
+            return self.acts.refuse(format!(
+                "Not deleted. “{name}” has words that are not saved. Save them first."
+            ));
+        }
+        let is_open = open.is_some();
+        let act = match FileAct::delete_seen(&path, &seen) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
         };

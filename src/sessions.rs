@@ -1390,6 +1390,11 @@ impl Draft {
         Ok(())
     }
 
+    /// The DM must choose before another note opens in its place.
+    pub fn locks(&self) -> bool {
+        self.needs_attention() && self.dropped.is_none()
+    }
+
     pub fn undo_dropped(&mut self) {
         if let Some(undo) = self.dropped.take() {
             self.core.undo_reload(undo);
@@ -1406,81 +1411,53 @@ impl Draft {
     pub fn apply(
         &mut self,
         note: Uuid,
-        write: Apply,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, write, false, |prefix, body| {
-            patch(body).map(|body| (prefix.to_owned(), body))
+        self.change(note, false, |prefix, body| {
+            Ok((prefix.to_owned(), patch(body)?))
         })
     }
 
-    pub(super) fn insert_checked(
+    /// `apply` that Ctrl+Z takes back too.
+    pub(super) fn insert(
         &mut self,
         note: Uuid,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, true, |prefix, body| {
-            patch(body).map(|body| (prefix.to_owned(), body))
+        self.change(note, true, |prefix, body| {
+            Ok((prefix.to_owned(), patch(body)?))
         })
-    }
-
-    pub fn apply_own(
-        &mut self,
-        note: Uuid,
-        write: Apply,
-        patch: impl FnOnce(&str) -> Option<String>,
-    ) -> Result<(), ActFault> {
-        self.check_for_act(note, write)?;
-        let after = patch(&self.body).ok_or(ActFault::LineChanged)?;
-        let _ = self.body.own(|body| body.replace(after));
-        self.edited();
-        if write == Apply::WithTyping {
-            return Ok(());
-        }
-        self.save_now()
-            .map(|_| ())
-            .ok_or_else(|| ActFault::KeptInDraft(self.problem().unwrap_or_default()))
     }
 
     pub fn apply_with_properties(
         &mut self,
         note: Uuid,
-        patch: impl FnOnce(&str) -> Option<String>,
+        patch: impl FnOnce(&str) -> Result<String, ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, false, |prefix, body| {
+        self.change(note, false, |prefix, body| {
             let text = patch(&SessionNote.join(prefix, body))?;
             let (prefix, body) = split_note(&text).unwrap_or(("", &text));
-            Some((prefix.to_owned(), body.to_owned()))
+            Ok((prefix.to_owned(), body.to_owned()))
         })
     }
 
-    fn check_for_act(&mut self, note: Uuid, write: Apply) -> Result<(), ActFault> {
-        if write == Apply::Now {
-            self.core.check_for_act(note)?;
-        }
-        Ok(())
-    }
-
-    fn apply_parts(
+    /// The words of an act that cannot be saved wait in the draft, which says so.
+    fn change(
         &mut self,
         note: Uuid,
-        write: Apply,
         typed: bool,
-        patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
+        patch: impl FnOnce(&str, &str) -> Result<(String, String), ActFault>,
     ) -> Result<NoteUndo, ActFault> {
-        self.check_for_act(note, write)?;
-        let (prefix, after) = patch(self.header(), &self.body).ok_or(ActFault::LineChanged)?;
-        let act = self.core.act(Some(prefix), &after, typed);
+        self.check_for_act(note)?;
+        let (prefix, after) = patch(self.header(), &self.body)?;
+        let act = Box::new(self.core.act(Some(prefix), &after, typed));
         self.dropped = None;
-        let undo = NoteUndo {
+        self.save_now();
+        Ok(NoteUndo {
             path: self.path.as_path().into(),
             note,
-            act: Box::new(act),
-        };
-        if write == Apply::Now && self.save_now().is_none() {
-            return Err(ActFault::NotSaved(self.problem().unwrap_or_default(), undo));
-        }
-        Ok(undo)
+            act,
+        })
     }
 
     fn rewards_now(&self) -> Option<&RewardsRecord> {
@@ -1496,8 +1473,8 @@ impl Draft {
         &mut self,
         note: Uuid,
         block: impl FnOnce(&str) -> Option<RewardsBlock>,
-    ) -> Result<(usize, Option<String>), RewardsFault> {
-        self.check_for_act(note, Apply::Now)?;
+    ) -> Result<(usize, Option<String>), ActFault> {
+        self.check_for_act(note)?;
         let mut record = self
             .rewards_now()
             .cloned()
@@ -1511,15 +1488,15 @@ impl Draft {
         Ok((at, self.save_notice()))
     }
 
-    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, RewardsFault> {
+    pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, ActFault> {
         if !self
             .rewards_now()
             .is_some_and(|record| record.live.iter().any(|block| block.id == id))
         {
-            return Err(ActFault::LineChanged.into());
+            return Err(ActFault::LineChanged);
         }
         if !self.unsaved() {
-            self.check_for_act(note, Apply::Now)?;
+            self.check_for_act(note)?;
         }
         let mut record = self
             .rewards_now()
@@ -1531,8 +1508,9 @@ impl Draft {
         Ok(self.save_notice())
     }
 
-    fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, RewardsFault> {
-        let (text, at) = rewards_file(&record.base, &record.live).map_err(RewardsFault::NotRead)?;
+    fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, ActFault> {
+        let (text, at) = rewards_file(&record.base, &record.live)
+            .map_err(|why| ActFault::Why(why.to_owned()))?;
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
         let _undo = self.core.act(Some(prefix.to_owned()), body, false);
         self.dropped = None;
@@ -1542,14 +1520,6 @@ impl Draft {
     }
 }
 
-pub const NOT_SAVED: &str = "Notes not saved";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Apply {
-    Now,
-    WithTyping,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActFault {
     Changed,
@@ -1557,21 +1527,19 @@ pub enum ActFault {
     OtherNote,
     Unreadable,
     LineChanged,
-    NotSaved(String, NoteUndo),
-    KeptInDraft(String),
-    TypingNotSaved(String),
+    Why(String),
     NotShown(NotShown),
 }
 
 impl ActFault {
-    pub fn words(&self) -> &'static str {
+    pub fn words(&self) -> &str {
         match self {
             Self::Changed => "The note changed on disk. Choose in the note first.",
             Self::Missing => "The note is gone from its folder.",
             Self::OtherNote => "The file now holds another note.",
             Self::Unreadable => "The note cannot be read.",
             Self::LineChanged => "That line changed on disk.",
-            Self::NotSaved(..) | Self::KeptInDraft(_) | Self::TypingNotSaved(_) => NOT_SAVED,
+            Self::Why(why) => why,
             Self::NotShown(NotShown { in_code: true, .. }) => {
                 "A code block in the note is not closed, so nothing was written."
             }
@@ -1587,18 +1555,14 @@ impl From<Refused> for ActFault {
             Refused::Missing(_) => Self::Missing,
             Refused::OtherNote => Self::OtherNote,
             Refused::Unreadable(_) => Self::Unreadable,
-            Refused::NotSaved(error) => Self::TypingNotSaved(error),
+            Refused::NotSaved(error) => Self::Why(error),
         }
     }
 }
 
-pub fn with_shown<T>(
-    result: Result<T, ActFault>,
-    not_shown: Option<NotShown>,
-) -> Result<T, ActFault> {
-    match (result, not_shown) {
-        (Err(ActFault::LineChanged), Some(why)) => Err(ActFault::NotShown(why)),
-        (result, _) => result,
+impl From<NotShown> for ActFault {
+    fn from(why: NotShown) -> Self {
+        Self::NotShown(why)
     }
 }
 
@@ -1619,18 +1583,6 @@ pub struct RewardsRecord {
 pub struct RewardsBlock {
     pub id: String,
     pub block: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum RewardsFault {
-    Act(ActFault),
-    NotRead(&'static str),
-}
-
-impl From<ActFault> for RewardsFault {
-    fn from(fault: ActFault) -> Self {
-        Self::Act(fault)
-    }
 }
 
 impl NoteUndo {
@@ -1664,18 +1616,13 @@ impl NoteUndo {
         if !waits {
             draft.core.check_for_act(self.note)?;
         }
-        let act = draft.core.undo_act(&self.act);
-        let act = act.ok_or(ActFault::LineChanged)?;
+        draft
+            .core
+            .undo_act(&self.act)
+            .ok_or(ActFault::LineChanged)?;
         draft.dropped = None;
-        if !waits && draft.save_now().is_none() {
-            let undo = NoteUndo {
-                act: Box::new(act),
-                ..self.clone()
-            };
-            return Err(ActFault::NotSaved(
-                draft.problem().unwrap_or_default(),
-                undo,
-            ));
+        if !waits {
+            draft.save_now();
         }
         Ok(())
     }
@@ -2027,7 +1974,7 @@ mod tests {
         draft.save();
         let words = read();
         for at in [0, 1] {
-            let refused = Err(RewardsFault::Act(ActFault::LineChanged));
+            let refused = Err(ActFault::LineChanged);
             assert_eq!(undo(&mut draft, at), refused);
         }
         assert_eq!(read(), words);
@@ -2483,13 +2430,9 @@ mod tests {
         let mut draft = Draft::open(&note.path, note.id).unwrap();
         write(&outside);
         replace_draft(&mut draft, "Mine\n");
-        let act = |words: &str| Some(format!("{words}- [[Act]]\n"));
-        let refused = draft.apply(note.id, Apply::Now, act);
+        let act = |words: &str| Ok(format!("{words}- [[Act]]\n"));
+        let refused = draft.apply(note.id, act);
         assert_eq!(refused, Err(ActFault::Changed));
-        // A line for the plan joins the draft, as typed words do.
-        let undo = draft.apply(note.id, Apply::WithTyping, act).unwrap();
-        assert_eq!(draft.body.as_str(), "Mine\n- [[Act]]\n");
-        undo.undo(&mut draft).unwrap();
         draft.save();
         typed(&mut draft, "And more\n");
         draft.save();
@@ -2561,10 +2504,10 @@ mod tests {
         let (note, other) = (make(1), make(2));
         let act = |draft: &mut Draft, line: &str| {
             let owner = draft.owner().unwrap();
-            draft.apply(owner, Apply::Now, |words| {
+            draft.apply(owner, |words| {
                 let mut words = words.to_owned();
-                insert_in_plan(&mut words, line).unwrap();
-                Some(words)
+                insert_in_plan(&mut words, line)?;
+                Ok(words)
             })
         };
         let read = |note: &Note| fs::read_to_string(&note.path).unwrap();
@@ -2603,24 +2546,19 @@ mod tests {
         let words = draft.text();
         let cairn = act(&mut draft, "- [[Cairn]]").unwrap();
         FAILING_WRITES.set(Some(28));
-        assert!(matches!(
-            cairn.undo(&mut draft),
-            Err(ActFault::NotSaved(..))
-        ));
+        cairn.undo(&mut draft).unwrap();
+        assert!(draft.problem().is_some());
         typed(&mut draft, "The raft held.\n");
         draft.save();
         let before = read(&note);
         let failed = act(&mut draft, "- [[Ash Pack]]");
-        assert!(
-            matches!(failed, Err(ActFault::TypingNotSaved(_))),
-            "{failed:?}"
-        );
+        assert!(matches!(failed, Err(ActFault::Why(_))), "{failed:?}");
         assert_eq!(read(&note), before);
         FAILING_WRITES.set(None);
         draft.save();
         assert_eq!(read(&note), format!("{words}The raft held.\n"));
 
-        let gone = draft.apply(note.id, Apply::Now, |_| None);
+        let gone = draft.apply(note.id, |_| Err(ActFault::LineChanged));
         assert_eq!(gone, Err(ActFault::LineChanged));
         fs::rename(&note.path, dir.path().join("Away.txt")).unwrap();
         assert_eq!(act(&mut draft, "- [[Lost]]"), Err(ActFault::Missing));
@@ -2640,14 +2578,12 @@ mod tests {
         let third = make(3);
         let mut pending = Draft::open(&third.path, third.id).unwrap();
         let outside = read(&third).replace("happened\n", "happened\n\nOutside.\n");
-        let result = pending.apply(third.id, Apply::Now, |words| {
+        let undo = pending.apply(third.id, |words| {
             fs::write(&third.path, &outside).unwrap();
-            Some(format!("{words}Pending\n"))
+            Ok(format!("{words}Pending\n"))
         });
-        let Err(ActFault::NotSaved(_, undo)) = result else {
-            panic!("{result:?}");
-        };
-        undo.undo(&mut pending).unwrap();
+        assert!(pending.state.is_conflict());
+        undo.unwrap().undo(&mut pending).unwrap();
         assert!(!pending.body.contains("Pending") && pending.state.is_conflict());
         assert_eq!(read(&third), outside);
     }

@@ -611,9 +611,12 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn follow_disk(&mut self) {
-        if !self.unsaved()
+        let back = self.waits_for_file() && self.holds_file();
+        if self.waits_for_file() && !back {
+            self.meet_file();
+        } else if (back || !self.unsaved())
             && let Ok(disk) = self.read_file()
-            && !self.holds_base(&disk)
+            && (back || !self.holds_base(&disk))
         {
             self.load(disk);
         }

@@ -1475,12 +1475,26 @@ fn session_delete_and_undo() {
     assert!(!ford.path.exists() && read(&gone) == ford_bytes);
     assert_eq!(shell.selected_session(), Some(mill.id), "the next row");
     shell.capture("session-delete__02-deleted__1200x800");
+    // A sync changes a session while the menu of its row is open.
+    let gate_bytes = read(&gate.path);
+    let synced = [gate_bytes.as_slice(), b"More words.\n"].concat();
+    shell.press("ctrl-\\");
+    shell.right_click(&format!("id:session-row-{}", gate.id));
+    std::fs::write(&gate.path, &synced).unwrap();
+    refresh(&mut shell);
+    shell.click(Query::menu("Delete session"));
+    assert_eq!(std::fs::read(&gate.path).ok(), Some(synced));
+    shell.expect_contains("The session files changed.");
+    std::fs::write(&gate.path, &gate_bytes).unwrap();
+    shell.press("ctrl-\\");
     // A sync changed the file after the read.
     let mill_bytes = read(&mill.path);
     let synced = b"---\nsession_id: 7\n---\n\nAnother note's words.\n";
     shell.update_and_notify(|root| {
         std::fs::write(&mill.path, synced).unwrap();
-        root.app.sessions.ask_to_delete(&root.app.timeline, mill.id);
+        let app = &mut root.app;
+        let seen = app.sessions.session_files(mill.id);
+        app.sessions.ask_to_delete(&app.timeline, mill.id, &seen);
     });
     assert_eq!(read(&mill.path), synced);
     shell.expect_contains("changed on disk");
@@ -1591,7 +1605,8 @@ fn templates_keep_their_words() {
     let synced = "# Downtime\r\n\nSynced words.\n";
     shell.update_and_notify(|root| {
         std::fs::write(&path, synced).unwrap();
-        root.app.sessions.gv_delete_template("Downtime");
+        let seen = root.app.sessions.template_print("Downtime");
+        root.app.sessions.gv_delete_template("Downtime", seen);
     });
     assert_eq!(read(&path), synced);
     shell.expect_contains("Downtime.md changed on disk.");
@@ -1610,6 +1625,15 @@ fn templates_keep_their_words() {
     std::fs::write(&hand, market).unwrap();
     refresh(&mut shell);
     shell.click(&row("Downtime"));
+    // The words that arrive while its menu is open stay.
+    let later = "# Town  notes\n\nMarket stalls and a well.\n";
+    shell.right_click(&row("Town  notes"));
+    std::fs::write(&hand, later).unwrap();
+    refresh(&mut shell);
+    shell.click(Query::menu("Delete"));
+    assert_eq!(read(&hand), later);
+    std::fs::write(&hand, market).unwrap();
+    refresh(&mut shell);
     shell.right_click(&row("Town  notes"));
     shell.click(Query::menu("Delete"));
     assert!(!hand.exists() && read(&path) == synced);

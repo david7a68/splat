@@ -5,8 +5,8 @@ use crate::{
     encounter_run::{FindRunFault, RunTarget},
     saved_runs::SavedRuns,
     sessions::{
-        ActFault, Draft, ListedLoot, NOT_SAVED, Note, RecordedRewards, RewardsBlock, RewardsFault,
-        listed_loot, rewards_with_xp,
+        ActFault, Draft, ListedLoot, Note, RecordedRewards, RewardsBlock, listed_loot,
+        rewards_with_xp,
     },
     timeline::{self, Book},
 };
@@ -475,14 +475,11 @@ impl Sessions {
     fn write_rewards<R>(
         &mut self,
         note: Uuid,
-        act: impl FnOnce(&mut Draft) -> Result<R, RewardsFault>,
+        act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, String> {
-        let why = |fault: RewardsFault| match fault {
-            RewardsFault::Act(ActFault::LineChanged) => {
-                "The note changed after they were added.".to_owned()
-            }
-            RewardsFault::Act(fault) => fault.words().to_owned(),
-            RewardsFault::NotRead(why) => why.to_owned(),
+        let why = |fault| match fault {
+            ActFault::LineChanged => "The note changed after they were added.".to_owned(),
+            fault => fault.words().to_owned(),
         };
         let folder = self
             .folder
@@ -510,14 +507,15 @@ impl Sessions {
         let mut draft = draft.in_campaign(root.as_deref());
         let before = draft.rewards_now().is_some().then(|| draft.clone());
         let done = act(&mut draft).map_err(why);
-        let failed = draft.unsaved();
-        if let Some(keep) = if failed { before } else { Some(draft) } {
+        let failed = draft.unsaved().then(|| draft.problem().unwrap_or_default());
+        if let Some(keep) = if failed.is_some() {
+            before
+        } else {
+            Some(draft)
+        } {
             self.rewards.park(note, keep);
         }
         self.read_note_again(note, &file.path);
-        match failed {
-            true => Err(NOT_SAVED.to_owned()),
-            false => done,
-        }
+        failed.map_or(done, Err)
     }
 }
