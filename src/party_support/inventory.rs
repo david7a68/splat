@@ -3,10 +3,10 @@
 #[path = "inventory/wire.rs"]
 mod wire;
 
-use crate::{auth::Session, party_sync::Reader, state_context::StateContext};
+use crate::{auth::Session, design::Acts, party_sync::Reader, state_context::StateContext};
 use splat_content::matching::{NameList, Shown};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
@@ -73,16 +73,6 @@ pub enum Change {
 }
 
 impl Change {
-    /// Remove one, or all of a custom item.
-    pub fn remove(item: Item) -> Self {
-        let left = if item.whole_only() {
-            0
-        } else {
-            item.quantity.saturating_sub(1)
-        };
-        Self::Leave(item, left)
-    }
-
     pub fn name(&self) -> &str {
         match self {
             Self::Add(definition, ..) => &definition.name,
@@ -90,25 +80,10 @@ impl Change {
         }
     }
 
-    /// How many to add, or to take off the stack.
-    pub fn quantity(&self) -> u32 {
-        match self {
-            Self::Add(_, count, _) => *count,
-            Self::Leave(item, left) => item.quantity.saturating_sub(*left),
-        }
-    }
-
     pub fn pieces(&self) -> u64 {
         match self {
             Self::Add(definition, count, _) => u64::from(*count) * u64::from(definition.bundle),
-            Self::Leave(..) => self.quantity().into(),
-        }
-    }
-
-    pub fn limit(&self) -> u32 {
-        match self {
-            Self::Add(..) => 10,
-            Self::Leave(item, _) => item.quantity,
+            Self::Leave(item, left) => item.quantity.abs_diff(*left).into(),
         }
     }
 
@@ -119,7 +94,7 @@ impl Change {
                 item.blocked.is_none() && whole && *left != item.quantity && items.contains(item)
             }
             Self::Add(definition, count, bag) => {
-                (1..=self.limit()).contains(count)
+                (1..=MOST).contains(count)
                     && bag.as_ref().is_none_or(|bag| {
                         let mut bags = items.iter().filter_map(Item::bag);
                         !definition.loose_only() && bags.any(|now| now == *bag)
@@ -199,10 +174,13 @@ enum Request {
 }
 
 enum Reply {
-    Items(Vec<Item>, Option<Result<String, String>>),
-    Catalog(Vec<Definition>, NameList),
+    Items(Vec<Item>, Option<Result<(), String>>),
+    Catalog(Result<(Vec<Definition>, NameList), String>),
 }
 
+/// The most bundles in one add.
+pub const MOST: u32 = 10;
+const REFRESH: &str = "Refresh the party to check the inventory.";
 const CHANGED: &str =
     "The item or container changed on D&D Beyond. Check the inventory and try again.";
 
@@ -210,9 +188,10 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
     let (character, change) = match request {
         Request::Refresh => return Ok(Reply::Items(service.read()?, None)),
         Request::Catalog => {
-            let catalog = service.catalog()?;
-            let names = NameList::new(catalog.iter().map(|definition| &*definition.name));
-            return Ok(Reply::Catalog(catalog, names));
+            return Ok(Reply::Catalog(service.catalog().map(|catalog| {
+                let names = NameList::new(catalog.iter().map(|definition| &*definition.name));
+                (catalog, names)
+            })));
         }
         Request::Send(character, change) => (character, change),
     };
@@ -232,7 +211,7 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
     })?;
     let result = match sent {
         Err(why) => Err(format!("{name}. {why}")),
-        Ok(added) if change.confirmed(&before, &after, &added) => Ok(change.done()),
+        Ok(added) if change.confirmed(&before, &after, &added) => Ok(()),
         Ok(_) => Err(format!(
             "D&D Beyond has not confirmed the change to {name}. Check the quantity before trying again."
         )),
@@ -240,7 +219,14 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
     Ok(Reply::Items(after, Some(result)))
 }
 
-/// A change that the DM has not confirmed. Bad input stays with it.
+/// A count that the DM set, until D&D Beyond took it. `from` is the stack it was set on.
+struct Count {
+    from: Item,
+    left: u32,
+    at: Instant,
+}
+
+/// An add, or the removal of a stack, that waits for the DM. Bad input stays with it.
 pub struct Review {
     pub change: Change,
     pub rejected: Option<String>,
@@ -262,8 +248,7 @@ pub struct Inventory {
     /// The DM looks for an item to add.
     adding: Option<Visit>,
     question: Option<Review>,
-    /// A count typed in a row. It waits when the DM goes back to the roster.
-    count: Option<Review>,
+    counts: BTreeMap<u64, Count>,
     items: Option<Vec<Item>>,
     visible: Arc<StackOrder>,
     catalog: Option<(Vec<Definition>, NameList)>,
@@ -272,7 +257,7 @@ pub struct Inventory {
     next: Option<Instant>,
     pending: Option<(Request, mpsc::Receiver<Result<Reply, String>>)>,
     pub error: Option<String>,
-    pub result: Option<Result<String, String>>,
+    pub acts: Acts<Inventory>,
     #[cfg(any(test, feature = "test-support"))]
     fixture: Option<fixture::Shop>,
 }
@@ -283,7 +268,7 @@ impl Inventory {
     }
 
     pub fn browsing_items(&self) -> bool {
-        self.open && !self.adding() && self.question.is_none() && self.count.is_none()
+        self.open && !self.adding() && self.question.is_none()
     }
 
     pub fn adding(&self) -> bool {
@@ -299,9 +284,7 @@ impl Inventory {
         self.open = false;
         self.question = None;
         self.adding = None;
-        if self.count.is_none() {
-            self.query.clear();
-        }
+        self.query.clear();
     }
 
     pub fn leave_catalog(&mut self) {
@@ -326,58 +309,31 @@ impl Inventory {
     }
 
     pub fn confirm(&mut self, change: Change) {
-        if self.open && self.count.is_none() {
-            let rejected = None;
-            self.question = Some(Review { change, rejected });
-        }
+        let rejected = None;
+        self.question = self.open.then_some(Review { change, rejected });
     }
 
-    /// The stack with a new count, and that count.
-    pub fn adjustment(&self) -> Option<(&Item, u32)> {
-        match self.count.as_ref()? {
-            Review {
-                change: Change::Leave(item, left),
-                ..
-            } => Some((item, *left)),
-            _ => None,
-        }
+    /// The count to show for a stack: the DM's own, until D&D Beyond took it.
+    pub fn amount(&self, item: &Item) -> u32 {
+        let count = self.counts.get(&item.id);
+        count.map_or(item.quantity, |count| count.left)
     }
 
-    pub fn rejected_count(&self) -> Option<&str> {
-        let review = self.question.as_ref().or(self.count.as_ref())?;
-        review.rejected.as_deref()
-    }
-
-    pub fn review_stack(&mut self, item: Item, amount: &Result<i64, String>) {
-        let original = self.adjustment().map(|(item, _)| item.clone());
-        let other = original.as_ref().is_some_and(|first| first.id != item.id);
-        if other || !(self.count.is_some() || self.browsing_items()) || !item.can_adjust() {
-            return;
-        }
-        let item = original.unwrap_or(item);
-        let (left, rejected) = match amount {
-            Ok(count) => (u32::try_from(*count).unwrap_or(item.quantity), None),
-            Err(words) => (item.quantity, Some(words.clone())),
-        };
-        let staged = rejected.is_some() || left != item.quantity;
-        self.count = staged.then_some(Review {
-            change: Change::Leave(item, left),
-            rejected,
+    pub fn set_count(&mut self, item: &Item, left: u32) {
+        let count = self.counts.entry(item.id).or_insert_with(|| Count {
+            from: item.clone(),
+            left,
+            at: Instant::now(),
         });
+        (count.left, count.at) = (left, Instant::now());
     }
 
     pub fn review_quantity(&mut self, amount: &Result<i64, String>) {
-        let Some(review) = &mut self.question else {
-            return;
-        };
-        let limit = review.change.limit();
-        review.rejected = amount.as_ref().err().cloned();
-        if let Ok(count) = amount {
-            let count = (*count).clamp(1, limit.into()) as u32;
-            match &mut review.change {
-                Change::Add(_, quantity, _) => *quantity = count,
-                Change::Leave(item, left) => *left = item.quantity - count,
-            }
+        if let Some(review) = &mut self.question
+            && let Change::Add(_, quantity, _) = &mut review.change
+        {
+            review.rejected = amount.as_ref().err().cloned();
+            *quantity = amount.as_ref().map_or(*quantity, |count| *count as u32);
         }
     }
 
@@ -389,9 +345,7 @@ impl Inventory {
     }
 
     pub fn cancel(&mut self) {
-        if self.question.take().is_none() {
-            self.count = None;
-        }
+        self.question = None;
     }
 
     pub fn query(&self) -> &str {
@@ -492,7 +446,7 @@ impl Inventory {
     }
 
     pub fn writing(&self) -> bool {
-        matches!(self.pending, Some((Request::Send(..), _)))
+        !self.counts.is_empty() || matches!(self.pending, Some((Request::Send(..), _)))
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -500,52 +454,99 @@ impl Inventory {
     }
 
     fn accept(&mut self, reply: Result<Reply, String>) {
-        let task = self.pending.take().map(|(task, _)| task);
-        let failed = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
-        // A background read can fail while the DM reviews an add. That review stays.
-        if failed && !matches!(task, Some(Request::Refresh)) {
+        let sent = match self.pending.take().map(|(task, _)| task) {
+            Some(Request::Send(_, change)) => Some(change),
+            _ => None,
+        };
+        let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
+        if let Some(Change::Add(_, _, bag)) = sent.as_ref().filter(|_| refused) {
+            // Show where the uncertain item would be.
             self.adding = None;
-            self.question = None;
-            if let Some(Request::Send(_, Change::Add(_, _, bag))) = &task {
-                // Show where the uncertain item would be.
-                self.query.clear();
-                self.collapsed
-                    .retain(|id| bag.as_ref().is_none_or(|bag| bag.id != *id));
+            self.query.clear();
+            if let Some(bag) = bag {
+                self.collapsed.remove(&bag.id);
             }
         }
-        if reply.is_err() {
-            self.next = Some(Instant::now() + Duration::from_secs(60));
-        }
-        match (reply, task) {
-            (Ok(Reply::Items(items, result)), _) => {
-                self.result = result.or(self.result.take());
-                if let Some((item, _)) = self.adjustment()
-                    && !items.contains(item)
-                {
-                    self.result = Some(Err(format!(
-                        "{} changed on D&D Beyond. Check the stack and set the quantity again.",
-                        item.name
-                    )));
-                    self.count = None;
-                }
-                self.collapsed.retain(|id| {
-                    let mut items = items.iter();
-                    items.any(|item| item.id == *id && item.contents.is_some_and(|n| n > 0))
-                });
+        match reply {
+            Ok(Reply::Catalog(Ok(catalog))) => self.catalog = Some(catalog),
+            Ok(Reply::Catalog(Err(why))) => {
+                self.adding = None;
+                self.question = None;
+                let why = format!("Could not load items to add. {why}");
+                self.acts.refuse(why);
+            }
+            Ok(Reply::Items(items, result)) => {
+                self.settle(&items, sent.as_ref().filter(|_| !refused));
                 self.items = Some(items);
                 self.error = None;
+                match (sent, result) {
+                    (Some(change), Some(Ok(()))) => self.say(&change),
+                    (Some(change), Some(Err(why))) => self.refuse(&change, why),
+                    _ => {}
+                }
             }
-            (Ok(Reply::Catalog(catalog, names)), _) => self.catalog = Some((catalog, names)),
-            (Err(why), Some(Request::Catalog)) => {
-                self.result = Some(Err(format!("Could not load items to add. {why}")));
+            Err(why) => {
+                self.next = Some(Instant::now() + Duration::from_secs(60));
+                self.error = Some(match sent {
+                    Some(change) => {
+                        self.refuse(&change, why);
+                        REFRESH.into()
+                    }
+                    None => why,
+                });
             }
-            (Err(why), Some(Request::Send(..))) => {
-                self.result = Some(Err(why));
-                self.error = Some("Refresh the party to check the inventory.".into());
-            }
-            (Err(why), _) => self.error = Some(why),
         }
         self.refilter();
+    }
+
+    /// A count stays while its stack is as the DM saw it, or as Splat's own change left it. A
+    /// count set after that change went is the next change.
+    fn settle(&mut self, items: &[Item], sent: Option<&Change>) {
+        let mut changed = Vec::new();
+        self.counts.retain(|id, count| {
+            let now = items.iter().find(|item| item.id == *id);
+            if let (Some(Change::Leave(item, left)), Some(now)) = (sent, now)
+                && item.id == *id
+            {
+                count.from = now.clone();
+                return count.left != *left;
+            }
+            let same = now == Some(&count.from);
+            if !same {
+                changed.push(count.from.name.clone());
+            }
+            same
+        });
+        if !changed.is_empty() {
+            self.acts.refuse(format!(
+                "{} changed on D&D Beyond. Check the stack and set the quantity again.",
+                changed.join(", ")
+            ));
+        }
+    }
+
+    fn refuse(&mut self, change: &Change, why: String) {
+        if let Change::Leave(item, _) = change {
+            self.counts.remove(&item.id);
+        }
+        self.acts.refuse(why);
+    }
+
+    fn say(&mut self, change: &Change) {
+        let (item, left) = match change {
+            Change::Leave(item, left) if *left > 0 => (item, *left),
+            _ => return self.acts.say(change.name(), change.done()),
+        };
+        let (id, old) = (item.id, item.quantity);
+        let undo = format!("Undo set {}", item.name);
+        self.acts.done(id, change.done(), undo, move |inv| {
+            let mut items = inv.items.iter().flatten();
+            let now = items.find(|item| item.id == id && item.quantity == left);
+            let now = now.filter(|_| !inv.counts.contains_key(&id)).cloned();
+            let now = now.ok_or("Not put back. The stack changed since then.")?;
+            inv.set_count(&now, old);
+            Ok(())
+        });
     }
 }
 
@@ -568,8 +569,13 @@ impl Reader {
         if !inventory.refreshing() && inventory.pending.is_some() {
             return inventory.progress();
         }
-        if inventory.error.is_some() || inventory.items.is_none() {
-            return Some("Refresh the party to check the inventory.");
+        self.counts_blocked()
+    }
+
+    /// Why no count can change. A change on its way does not stop the next one.
+    pub fn counts_blocked(&self) -> Option<&'static str> {
+        if self.inventory.error.is_some() || self.inventory.items.is_none() {
+            return Some(REFRESH);
         }
         self.inventory_character().is_none().then_some(
             "To change the inventory, you need permission to edit a character in this campaign.",
@@ -587,24 +593,23 @@ impl Reader {
         free
     }
 
-    /// Send the change that the DM saw. False when another one is under review now.
-    pub fn send_inventory(&mut self, shown: &Change, session: Session, ctx: &StateContext) -> bool {
-        let inventory = &self.inventory;
-        let review = inventory.question.as_ref().or(inventory.count.as_ref());
-        let same = |review: &&Review| review.rejected.is_none() && review.change == *shown;
-        let ready = inventory.open && inventory.pending.is_none();
-        let character = self.inventory_character();
-        let Some(character) = character.filter(|_| ready && review.is_some_and(|r| same(&r)))
-        else {
-            return false;
-        };
-        if self.inventory_blocked().is_some() {
-            return false;
+    /// Send the add or the removal that the DM confirmed.
+    pub fn send_inventory(&mut self, session: Session, ctx: &StateContext) -> bool {
+        let ready = self.inventory.pending.is_none() && self.inventory_blocked().is_none();
+        let review = self.inventory.question.as_ref();
+        let review = review.filter(|review| ready && review.rejected.is_none());
+        let change = review.map(|review| review.change.clone());
+        if let Some(change) = &change {
+            self.inventory.question = None;
+            self.send_change(change.clone(), session, ctx);
         }
-        self.inventory.cancel();
-        self.inventory.result = None;
-        self.request_inventory(session, ctx, Request::Send(character, shown.clone()));
-        true
+        change.is_some()
+    }
+
+    fn send_change(&mut self, change: Change, session: Session, ctx: &StateContext) {
+        if let Some(character) = self.inventory_character() {
+            self.request_inventory(session, ctx, Request::Send(character, change));
+        }
     }
 
     pub(crate) fn tick_inventory(&mut self, session: &Session, ctx: &StateContext) {
@@ -616,8 +621,17 @@ impl Reader {
             };
             self.inventory.accept(reply);
         }
-        let inventory = &self.inventory;
-        if !self.on_page || !inventory.open {
+        let blocked = self.inventory_blocked().is_some();
+        let inventory = &mut self.inventory;
+        let counts = &mut inventory.counts;
+        counts.retain(|_, count| count.left != count.from.quantity);
+        // The presses of one moment are one change.
+        let mut counts = counts.values();
+        let ready = counts.find(|count| !blocked && count.at.elapsed().as_millis() >= 500);
+        if let Some(count) = ready {
+            let change = Change::Leave(count.from.clone(), count.left);
+            self.send_change(change, session.clone(), ctx);
+        } else if !self.on_page || !inventory.open {
         } else if inventory.next.is_none_or(|next| Instant::now() >= next) {
             self.request_inventory(session.clone(), ctx, Request::Refresh);
         } else if inventory.adding() && inventory.catalog.is_none() {

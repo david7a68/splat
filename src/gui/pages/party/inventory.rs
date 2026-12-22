@@ -1,5 +1,4 @@
-//! The party inventory, beside the sheet or in its place. A quantity stays local until the DM
-//! confirms it.
+//! The party inventory, beside the sheet or in its place.
 use super::{Button, SplatRoot, icons, kit};
 use crate::gui::kit::list::TreeRow;
 use crate::gui::theme::{Density, LIST_MEASURE, MIN_TARGET, S, Type, XS, colors};
@@ -8,23 +7,15 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::{RowCommand, RowIds};
-use splat_party::inventory::{Bag, Change, Inventory, Item, Review};
+use splat_party::inventory::{Bag, Change, Definition, Inventory, Item, MOST, Review};
 
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
-#[derive(Default, PartialEq)]
-enum View {
-    #[default]
-    Closed,
-    Hidden,
-    BesideSheet,
-    Selected,
-}
-
 #[derive(Default)]
 pub(crate) struct State {
-    view: View,
+    /// The inventory is on screen.
+    pub(super) shown: bool,
     pub(super) keys: kit::KeyList,
     catalog: kit::KeyList,
     pub(super) stacks: kit::KeptIndex,
@@ -34,23 +25,13 @@ pub(crate) struct State {
     pub(super) focus: bool,
 }
 
-impl State {
-    pub(super) fn visible(&self) -> bool {
-        matches!(self.view, View::Selected | View::BesideSheet)
-    }
-}
-
 /// A closed inventory keeps no place. Another campaign or account closes it too.
 pub(super) fn poll(root: &mut SplatRoot) {
     let state = &mut root.pages.party.inventory;
     if !root.app.party.reader.inventory.open {
-        if state.view != View::Closed {
-            *state = State::default();
-        }
+        *state = State::default();
     } else if root.app.page != crate::Page::Party {
-        state.view = View::Hidden;
-        state.hovered = None;
-        state.focus = false;
+        (state.shown, state.focus, state.hovered) = (false, false, None);
     }
 }
 
@@ -62,19 +43,11 @@ pub(super) fn show(
     cx: &mut Context<SplatRoot>,
 ) {
     let covered = root.pages.party.reviewing || root.app.party.by_hand.form.is_some();
+    let sheet = root.app.party_sheet_open;
     let inv = &root.app.party.reader.inventory;
-    let view = if !inv.open {
-        View::Closed
-    } else if covered || (root.app.party_sheet_open && !beside) {
-        View::Hidden
-    } else if root.app.party_sheet_open {
-        View::BesideSheet
-    } else {
-        View::Selected
-    };
-    let returned = view == View::Selected && root.pages.party.inventory.view != View::Selected;
-    root.pages.party.inventory.view = view;
-    let count = root.app.party.reader.inventory.visible();
+    let (shown, count) = (inv.open && !covered && (beside || !sheet), inv.visible());
+    let returned = shown && !sheet && !root.pages.party.inventory.shown;
+    root.pages.party.inventory.shown = shown;
     if returned && key_list(root).active(count).is_some() {
         key_list(root).focus(window, cx);
     }
@@ -106,17 +79,16 @@ fn leave_catalog(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
     cx.notify();
 }
 
-/// End the open question or count.
 fn cancel(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.app.party.reader.inventory.cancel();
     key_list(root).focus(window, cx);
     cx.notify();
 }
 
-fn send(root: &mut SplatRoot, shown: &Change, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn send(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let session = root.app.settings.campaign_session().1;
     let reader = &mut root.app.party.reader;
-    if session.is_some_and(|session| reader.send_inventory(shown, session, &root.ctx)) {
+    if session.is_some_and(|session| reader.send_inventory(session, &root.ctx)) {
         key_list(root).focus(window, cx);
         cx.notify();
     }
@@ -128,12 +100,10 @@ pub(crate) fn escape(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let inv = &root.app.party.reader.inventory;
-    if !inv.open || !root.pages.party.inventory.visible() {
+    if !inv.open || !root.pages.party.inventory.shown {
         return false;
     }
-    if inv.adjustment().is_some() {
-        cancel(root, window, cx);
-    } else if inv.adding() {
+    if inv.adding() {
         leave_catalog(root, window, cx);
     } else {
         close(root);
@@ -143,29 +113,28 @@ pub(crate) fn escape(
     true
 }
 
-pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+pub(super) fn footer(
+    root: &SplatRoot,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
-    let error = inv
-        .error
-        .as_ref()
-        .filter(|_| root.pages.party.inventory.visible());
+    let shown = root.pages.party.inventory.shown;
+    let error = inv.error.as_ref().filter(|_| shown);
     let error = error.map(|error| kit::Message::new(kit::Tone::Error, error.clone()));
-    let result = inv.result.as_ref().map(|result| {
-        let (tone, words) = match result {
-            Ok(words) => (kit::Tone::Success, words),
-            Err(words) => (kit::Tone::Warning, words),
-        };
-        let dismiss = "Dismiss inventory result";
-        let dismiss = kit::IconButton::new("inventory-dismiss", icons::CLOSE, dismiss).on_click(
-            kit::clicked(cx, |root| root.app.party.reader.inventory.result = None),
-        );
-        kit::Message::new(tone, words.clone()).dismiss(dismiss)
-    });
-    error
+    let mut lines: Vec<_> = error
         .into_iter()
-        .chain(result)
         .map(IntoElement::into_any_element)
-        .collect()
+        .collect();
+    lines.extend(kit::acts(
+        "inventory-acts",
+        scope,
+        inv.acts.newest_first(),
+        cx,
+        |root| &mut root.app.party.reader.inventory,
+        |inv| &mut inv.acts,
+    ));
+    lines
 }
 
 fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
@@ -266,7 +235,7 @@ pub(super) fn pane(
     }
     let waits = inv.progress().or(blocked);
     if let Some(review) = inv.question() {
-        let dialog = question(review, &inv.bags(), waits, window, cx);
+        let dialog = question(review, inv, waits, window, cx);
         pane = pane.child(dialog.present(window, cx));
     }
     if count == 0 {
@@ -282,12 +251,7 @@ pub(super) fn pane(
     } else {
         pane = pane.child(rows(root, keys, title, (adding, wide, lines), window, cx));
     }
-    // The question stays in view when a filter, a closed bag or a scroll hides its row.
-    let inv = &root.app.party.reader.inventory;
-    let count = inv
-        .adjustment()
-        .map(|(item, left)| confirm_count(item, left, inv, waits, cx));
-    pane.children(count).into_any_element()
+    pane.into_any_element()
 }
 
 /// Add item or the way back, the title where it has room, and the search.
@@ -307,13 +271,10 @@ fn header(
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| leave_catalog(root, window, cx)))
     } else {
-        let count = inv
-            .adjustment()
-            .map(|_| "Confirm or cancel the count first.");
         Button::secondary("inventory-add", "Add item")
             .opens_form()
             .icon(icons::ADD)
-            .blocked(count.or(blocked))
+            .blocked(blocked)
             .on_click(kit::clicked(cx, |root| add_item(root, None)))
     };
     let searches = adding || inv.count().is_some_and(|n| n > 8) || !inv.query().is_empty();
@@ -389,14 +350,7 @@ fn rows(
     let draw =
         cx.processor(move |root, at, window, cx| stock_row(root, &row_keys, at, digit, window, cx));
     let list = keys.measured("inventory-rows", title, root, &list, draw, cx);
-    let inv = &root.app.party.reader.inventory;
-    // The count's question follows a short list. Only the edited row can grow, for its reason.
-    let extra = inv
-        .rejected_count()
-        .map_or(Pixels::ZERO, |_| Density::Read.row());
-    let height = kit::KeyList::height_for_rows(MIN_TARGET, lines) + extra;
-    rows.when(inv.adjustment().is_some(), |rows| rows.max_h(height))
-        .child(list)
+    rows.child(list)
 }
 
 /// What a stack offers from its row's menu and keys.
@@ -413,7 +367,7 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
             cx.notify();
         })
     }));
-    if root.app.party.reader.inventory_blocked().is_some() || inv.adjustment().is_some() {
+    if root.app.party.reader.inventory_blocked().is_some() {
         return commands;
     }
     commands.extend(item.bag().map(|bag| {
@@ -429,7 +383,7 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
                 .party
                 .reader
                 .inventory
-                .confirm(Change::remove(item.clone()));
+                .confirm(Change::Leave(item.clone(), 0));
             cx.notify();
         };
         let remove = RowCommand::keyed(kit::RowAction::Delete, "Remove…", ask);
@@ -453,7 +407,7 @@ fn choose(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
         let held = inv
             .stack(at)
             .filter(|item| !inv.adding() && item.blocked.is_some());
-        held.cloned().map(Change::remove)
+        held.cloned().map(|item| Change::Leave(item, 0))
     };
     if let Some(change) = change {
         inv.confirm(change);
@@ -572,30 +526,22 @@ fn stock_row(
             .selected(active)
     };
     let line = if let Some(stacks) = item.contents {
-        let add = revealed && free && inv.adjustment().is_none();
+        let add = revealed && free;
         bag_line(&item, stacks, inv, add, row, cx).into_any_element()
     } else {
-        let staged = inv.adjustment().filter(|(stack, _)| stack.id == id);
-        let staged = staged.map(|(_, left)| left);
-        let steps = free && (staged.is_some() || (inv.browsing_items() && revealed));
-        let well = |count: u32| {
-            let digits = kit::stepper::digits(count.into()).max(3);
-            kit::stepper::well_for_digit_width(digit, digits)
-        };
-        let well = well(staged.unwrap_or(item.quantity));
-        let count = if steps && item.can_adjust() {
-            stepper(&item, staged, inv, well, keys, at, cx).into_any_element()
+        let amount = inv.amount(&item);
+        let steps = root.app.party.reader.counts_blocked().is_none() && revealed;
+        let digits = kit::stepper::digits(amount.into()).max(3);
+        let well = kit::stepper::well_for_digit_width(digit, digits);
+        let count = if steps && inv.browsing_items() && item.can_adjust() {
+            stepper(&item, amount, well, keys, at, cx).into_any_element()
         } else {
-            let count = kit::text(Type::Strong, colors().text, item.quantity.to_string());
+            let count = kit::text(Type::Strong, colors().text, amount.to_string());
             kit::stepper::resting(well, item.can_adjust(), count).into_any_element()
         };
-        // The warning of a wrong count grows its row.
-        let grows = staged.is_some() && inv.rejected_count().is_some();
         // The counts of a short group align with the first column of a long one.
         let short = root.pages.party.inventory.keys.full_line_in_columns(at);
-        stack_line(&item, inv, row)
-            .when(staged.is_some(), |line| line.selected(true))
-            .when(grows, |line| line.grows())
+        stack_line(&item, amount, inv, row)
             .child(count)
             .when(short, |line| {
                 line.child(div().w(gpui::relative(0.5)).flex_none())
@@ -662,7 +608,12 @@ fn bag_line(
 }
 
 /// A stack's name and detail. A search result also names its place.
-fn stack_line(item: &Item, inv: &Inventory, row: impl Fn(String) -> kit::Row) -> kit::Row {
+fn stack_line(
+    item: &Item,
+    amount: u32,
+    inv: &Inventory,
+    row: impl Fn(String) -> kit::Row,
+) -> kit::Row {
     let c = colors();
     let query = inv.query().trim().to_lowercase();
     let place = item.place();
@@ -677,7 +628,7 @@ fn stack_line(item: &Item, inv: &Inventory, row: impl Fn(String) -> kit::Row) ->
         None => item.detail.clone(),
     };
     let (name, facts) = (&item.name, &item.detail);
-    let line = row(format!("{} × {name} in {place} · {facts}", item.quantity)).height(MIN_TARGET);
+    let line = row(format!("{} × {name} in {place} · {facts}", amount)).height(MIN_TARGET);
     let nested = !place_shows && inv.containers() > 0;
     let (line, indent) = if nested {
         (TreeRow::Fold(None).compact(line, 1), Pixels::ZERO)
@@ -706,39 +657,26 @@ fn stack_line(item: &Item, inv: &Inventory, row: impl Fn(String) -> kit::Row) ->
 
 fn stepper(
     item: &Item,
-    staged: Option<u32>,
-    inv: &Inventory,
+    amount: u32,
     well: Pixels,
     keys: &kit::Keys<SplatRoot>,
     at: usize,
     cx: &Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
-    let stage = item.clone();
-    let change = move |root: &mut SplatRoot, amount: &Result<i64, String>| {
-        let inv = &mut root.app.party.reader.inventory;
-        let first = inv.adjustment().is_none();
-        inv.review_stack(stage.clone(), amount);
-        let state = &root.pages.party.inventory;
-        // Keep the stepper above the new confirmation line.
-        if first
-            && inv.adjustment().is_some()
-            && let Some(list) = &state.list
-            && let Some(row) = list.bounds_for_item(state.keys.line_for(at))
-        {
-            let bottom = row.bottom() + Density::Read.control() + XS * 2. + S;
-            list.scroll_by((bottom - list.viewport_bounds().bottom()).max(px(0.)));
-        }
-    };
+    let (stack, keys) = (item.clone(), keys.clone());
     let stepper = kit::Stepper::new(
         named("amount", item.id),
         format!("{} count in {}", item.name, item.place()),
-        staged.unwrap_or(item.quantity).into(),
-        0..=u32::MAX.into(),
+        amount.into(),
+        1..=u32::MAX.into(),
     )
     .well(well)
     .compact()
-    .review(inv.rejected_count(), kit::on_edit(cx, change));
-    let keys = keys.clone();
+    .inline_note(None)
+    .on_enter_or_leave(kit::on_edit(cx, move |root, left: &i64| {
+        let inv = &mut root.app.party.reader.inventory;
+        inv.set_count(&stack, *left as u32);
+    }));
     div()
         .id(named("controls", item.id))
         .flex_none()
@@ -754,53 +692,9 @@ fn stepper(
         .on_click(|_, _, cx| cx.stop_propagation())
 }
 
-/// The question about a count typed in a row.
-fn confirm_count(
-    item: &Item,
-    left: u32,
-    inv: &Inventory,
-    waits: Option<&'static str>,
-    cx: &Context<SplatRoot>,
-) -> impl IntoElement + use<> {
-    const WRONG: &str = "Correct the count first.";
-    let rejected = inv.rejected_count().is_some();
-    let place = item.place();
-    let (words, action) = if rejected {
-        let words = format!("{} in {place} · {WRONG}", item.name);
-        (words, Button::primary("stock-save", "Set count"))
-    } else {
-        let words = format!("{} in {place} · {} → {left}", item.name, item.quantity);
-        let action = if left == 0 {
-            Button::destructive("stock-save", format!("Remove all {}", item.quantity))
-        } else {
-            Button::primary("stock-save", format!("Set to {left}"))
-        };
-        (words, action)
-    };
-    let shown = Change::Leave(item.clone(), left);
-    let action = action
-        .density(Density::Read)
-        .blocked(waits.or(rejected.then_some(WRONG)))
-        .on_click(cx.listener(move |root, _, window, cx| send(root, &shown, window, cx)));
-    let cancel = Button::quiet("stock-cancel", "Cancel")
-        .density(Density::Read)
-        .on_click(cx.listener(|root, _, window, cx| cancel(root, window, cx)));
-    let controls = kit::wrapping_row()
-        .px(S)
-        .py(XS)
-        .gap(S)
-        .child(kit::secondary_text(words))
-        .child(kit::button::inline_form_actions(cancel, action));
-    kit::v_flex()
-        .flex_none()
-        .child(kit::rule())
-        .children((!rejected).then(|| kit::help(WARNING)))
-        .child(controls)
-}
-
 fn question(
     review: &Review,
-    bags: &[Bag],
+    inv: &Inventory,
     waits: Option<&'static str>,
     window: &Window,
     cx: &Context<SplatRoot>,
@@ -825,37 +719,55 @@ fn question(
             Button::secondary("inventory-cancel", keep)
                 .on_click(cx.listener(|root, _, window, cx| cancel(root, window, cx))),
         );
-    let (dialog, mut blocked) = match change {
-        Change::Add(..) => destination(dialog, change, bags, cx),
-        Change::Leave(item, _) => (stack_facts(dialog, item), None),
-    };
-    if let Some(reason) = held {
-        return dialog.child(kit::help(reason.clone()));
-    }
-    let rejected = review.rejected.as_deref();
-    blocked = waits
-        .filter(|_| blocked.is_none())
-        .or(blocked)
-        .or(rejected.map(|_| "Correct the quantity first."));
-    let send_button = match change {
-        Change::Add(..) if rejected.is_some() => Button::primary("inventory-send", "Add"),
-        Change::Add(..) => Button::primary("inventory-send", format!("Add {}", change.pieces())),
-        Change::Leave(..) if change.limit() == 1 || rejected.is_some() => {
-            Button::destructive("inventory-send", "Remove item")
+    let (dialog, blocked, button) = match change {
+        Change::Leave(item, _) => {
+            let dialog = stack_facts(dialog, item);
+            if let Some(reason) = held {
+                return dialog.child(kit::help(reason.clone()));
+            }
+            let label = match item.quantity {
+                1 => "Remove item".to_owned(),
+                n => format!("Remove all {n}"),
+            };
+            (dialog, None, Button::destructive("inventory-send", label))
         }
-        Change::Leave(..) => {
-            let label = format!("Remove {} of {}", change.quantity(), change.limit());
-            Button::destructive("inventory-send", label)
+        Change::Add(d, count, bag) => {
+            let dialog = dialog.child(kit::secondary_text(d.detail.clone()));
+            let (dialog, blocked) = destination(dialog, d, bag.as_ref(), &inv.bags(), cx);
+            let rejected = review.rejected.as_deref();
+            let label =
+                rejected.map_or_else(|| format!("Add {}", change.pieces()), |_| "Add".into());
+            let total = (d.bundle > 1 && rejected.is_none())
+                .then(|| kit::secondary_text(format!("{} items in total", change.pieces())));
+            let label_of = if d.bundle > 1 { "Bundles" } else { "Quantity" };
+            let stepper = kit::Stepper::new(
+                "inventory-count",
+                label_of,
+                (*count).into(),
+                1..=MOST.into(),
+            )
+            .well(kit::stepper::well_for(window, 2))
+            .review(
+                rejected,
+                kit::on_edit(cx, |root, amount| {
+                    root.app.party.reader.inventory.review_quantity(amount);
+                }),
+            );
+            let row = kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text(label_of))
+                .child(stepper);
+            let row = row.child(kit::secondary_text(format!("Up to {MOST} at a time")));
+            let blocked = blocked.or(rejected.map(|_| "Correct the quantity first."));
+            let dialog = dialog.children(total).child(row);
+            (dialog, blocked, Button::primary("inventory-send", label))
         }
     };
-    let shown = change.clone();
-    amount(dialog, review, window, cx)
-        .child(kit::help(WARNING))
-        .action(
-            send_button
-                .blocked(blocked)
-                .on_click(cx.listener(move |root, _, window, cx| send(root, &shown, window, cx))),
-        )
+    dialog.child(kit::help(WARNING)).action(
+        button
+            .blocked(blocked.or(waits))
+            .on_click(cx.listener(|root, _, window, cx| send(root, window, cx))),
+    )
 }
 
 fn stack_facts(dialog: kit::Dialog, item: &Item) -> kit::Dialog {
@@ -878,14 +790,11 @@ fn stack_facts(dialog: kit::Dialog, item: &Item) -> kit::Dialog {
 /// Where a new item goes, and why it cannot go there.
 fn destination(
     dialog: kit::Dialog,
-    change: &Change,
+    d: &Definition,
+    selected: Option<&Bag>,
     bags: &[Bag],
     cx: &Context<SplatRoot>,
 ) -> (kit::Dialog, Option<&'static str>) {
-    let Change::Add(d, _, selected) = change else {
-        return (dialog, None);
-    };
-    let dialog = dialog.child(kit::secondary_text(d.detail.clone()));
     if d.loose_only() {
         let switch = selected.is_some().then(|| {
             Button::secondary("inventory-loose", "Switch to Loose items")
@@ -906,61 +815,15 @@ fn destination(
         "inventory-destination",
         "Put in",
         choices,
-        Some(selected.clone()),
+        Some(selected.cloned()),
     )
     .placeholder("Choose a new destination")
     .on_select(kit::on_edit(cx, |root, bag: &Option<Bag>| {
         root.app.party.reader.inventory.destination(bag.clone());
     }));
-    let gone = selected.as_ref().is_some_and(|bag| !bags.contains(bag));
+    let gone = selected.is_some_and(|bag| !bags.contains(bag));
     (
         dialog.child(kit::field("Put in", None, None, menu)),
         gone.then_some("This container changed. Choose where to put the item."),
     )
-}
-
-fn amount(
-    dialog: kit::Dialog,
-    review: &Review,
-    window: &Window,
-    cx: &Context<SplatRoot>,
-) -> kit::Dialog {
-    let change = &review.change;
-    let limit = change.limit();
-    let bundles = matches!(change, Change::Add(d, ..) if d.bundle > 1);
-    let total = (bundles && review.rejected.is_none())
-        .then(|| kit::secondary_text(format!("{} items in total", change.pieces())));
-    let dialog = dialog.children(total);
-    if matches!(change, Change::Leave(item, _) if item.whole_only()) {
-        return dialog.child(kit::help("Remove all copies of this custom item together."));
-    }
-    if limit <= 1 {
-        return dialog;
-    }
-    let label = if bundles { "Bundles" } else { "Quantity" };
-    let well = kit::stepper::well_for(window, kit::stepper::digits(limit.into()).max(2));
-    let count = change.quantity().into();
-    let review_count = |root: &mut SplatRoot, amount: &Result<i64, String>| {
-        root.app.party.reader.inventory.review_quantity(amount);
-    };
-    let stepper = kit::Stepper::new("inventory-count", label, count, 1..=limit.into())
-        .well(well)
-        .review(review.rejected.as_deref(), kit::on_edit(cx, review_count));
-    let beside = if matches!(change, Change::Add(..)) {
-        kit::secondary_text("Up to 10 at a time").into_any_element()
-    } else {
-        let all = move |root: &mut SplatRoot| {
-            root.app
-                .party
-                .reader
-                .inventory
-                .review_quantity(&Ok(limit.into()));
-        };
-        let all = kit::clicked(cx, all);
-        Button::quiet("inventory-all", "All copies")
-            .on_click(all)
-            .into_any_element()
-    };
-    let row = kit::h_flex().gap(S).child(kit::secondary_text(label));
-    dialog.child(row.child(stepper).child(beside))
 }

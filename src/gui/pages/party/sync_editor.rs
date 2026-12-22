@@ -577,9 +577,9 @@ fn form(
     };
     let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
     // A refused amount says so beside its own well.
-    let shown = blocker.filter(|_| {
-        !matches!(form, SheetAction::ShortRest { rejected, .. } if !rejected.is_empty())
-    });
+    let shown = blocker.filter(
+        |_| !matches!(form, SheetAction::ShortRest { rejected, .. } if !rejected.is_empty()),
+    );
     let dialog = kit::Dialog::new(host.id("recovery"), title)
         .on_escape(close)
         .child(fields)

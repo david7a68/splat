@@ -352,8 +352,7 @@ pub(crate) fn render(
     let widths = Widths::new(root.page_width(window, cx));
     inventory::show(root, !widths.narrow(), window, cx);
     let showing_sheet = !reviewing
-        && (!widths.narrow()
-            || (root.app.party_sheet_open && !root.pages.party.inventory.visible()));
+        && (!widths.narrow() || (root.app.party_sheet_open && !root.pages.party.inventory.shown));
     let header = PartyHeader::of(&root.app.party, connected, linked, showing_sheet);
     let color = match header.icon {
         icons::BUSY => c.connection.busy,
@@ -475,7 +474,7 @@ pub(crate) fn render(
         .on_click(kit::clicked(cx, review_changes));
         results.push(kit::button::flush_line([review]).into_any_element());
     }
-    results.extend(inventory::footer(root, cx));
+    results.extend(inventory::footer(root, &scope, cx));
     results.extend(footer(root, connected, linked, &scope, cx));
     page.child(
         scope
@@ -537,7 +536,7 @@ fn body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let narrow = widths.narrow();
-    let inventory_open = root.pages.party.inventory.visible();
+    let inventory_open = root.pages.party.inventory.shown;
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
@@ -605,7 +604,7 @@ fn body(
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
-                if root.pages.party.inventory.visible() {
+                if root.pages.party.inventory.shown {
                     inventory::close(root);
                 }
                 root.app.party.by_hand.leave();

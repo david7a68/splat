@@ -1738,9 +1738,8 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(std::fs::read(ana).unwrap(), outside, "the other file stays");
     assert!(
-        shell.has_text(|words| words.contains(
-            "Not put back. A file named “Ana Brightwater.md” is in its place now."
-        )),
+        shell.has_text(|words| words
+            .contains("Not put back. A file named “Ana Brightwater.md” is in its place now.")),
         "the Undo says why"
     );
     shell.expect_bounds("Undo delete Ana Brightwater", "a retry stays available");
