@@ -658,11 +658,7 @@ impl Lookup {
     }
 
     /// The search words and place belong to this creation only.
-    pub fn create_named(
-        &mut self,
-        kind: &world::WorldType,
-        creations: &mut world::creation::Creations,
-    ) {
+    pub fn create_named(&mut self, kind: &world::WorldType, files: &mut world::files::Files) {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
@@ -677,7 +673,7 @@ impl Lookup {
         match made {
             Ok(made) => {
                 let change = super::Changed::note(campaign.id, &made.relative);
-                self.made(creations.record(&campaign, made, None), change);
+                self.made(files.record(&campaign, made, None), change);
             }
             Err(error) => self.query.create_error = Some(error),
         }
@@ -787,7 +783,7 @@ impl Lookup {
     }
 
     /// `Save` on the card.
-    pub fn save_generated(&mut self, creations: &mut world::creation::Creations) {
+    pub fn save_generated(&mut self, files: &mut world::files::Files) {
         let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
             return;
         };
@@ -802,11 +798,8 @@ impl Lookup {
         let result = made.map(|made| {
             let card = self.held.end(super::HeldEnd::Saved);
             let change = super::Changed::note(campaign.id, &made.relative);
-            let id = creations.record(
-                &campaign,
-                made,
-                card.map(world::creation::SavedCard::Lookup),
-            );
+            let card = card.map(world::files::SavedCard::Lookup);
+            let id = files.record(&campaign, made, card);
             (id, change)
         });
         match result {

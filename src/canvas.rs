@@ -77,6 +77,7 @@ enum CardCheck<'a> {
 
 /// Only the original Add owns the layout before a placement. A later edit
 /// releases it without keeping a copy of each earlier layout in World.
+#[derive(Clone)]
 pub struct Placement(Weak<FileAct>);
 
 impl Placement {

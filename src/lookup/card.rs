@@ -169,7 +169,7 @@ impl ContentIndex {
             },
             Go::Many(positions, heading) => self.several(&positions, target, heading),
             Go::Timeline(id) => Destination::Timeline(id),
-            Go::Missing(_) | Go::Reload(_) | Go::Join(_) => Destination::Nothing {
+            Go::Missing(_) => Destination::Nothing {
                 words: target.to_owned(),
             },
         }

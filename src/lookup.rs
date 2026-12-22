@@ -5613,7 +5613,7 @@ impl Lookup {
                 }
                 // A copied note in the new campaign can have the same id. Its reader must
                 // start without the previous campaign's forms.
-                self.reader.keep_log_lines();
+                self.reader.clear();
             }
         }
     }
@@ -5684,8 +5684,7 @@ impl Lookup {
         self.reader.recover(
             drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
-            active,
-            self.index.as_deref(),
+            campaign,
         );
         let (draft, draft_work) = drafts.claim::<GeneratedCard>(
             &self.draft_editor,
@@ -5990,32 +5989,7 @@ impl Lookup {
                 self.query.clear();
             }
             Nav::Missing(words) => self.search_for(&words),
-            Nav::Return { changed, show } => {
-                let destination = self
-                    .index
-                    .as_ref()
-                    .and_then(|index| index.position(show))
-                    .map_or(changed, |_| show);
-                let changed = self
-                    .index
-                    .as_ref()
-                    .map_or(Changed::Everything, |index| index.changed_note(changed));
-                self.files_written(changed);
-                self.waiting_for = Some(WaitingFor::Id(destination));
-            }
-            Nav::Renamed(id) => {
-                let changes = self.reader.take_written_files();
-                self.files_written(changes);
-                self.waiting_for = Some(WaitingFor::Id(id));
-            }
-            Nav::Reload(id) => {
-                let changed = self
-                    .index
-                    .as_ref()
-                    .map_or(Changed::Everything, |index| index.changed_note(id));
-                self.files_written(changed);
-                self.waiting_for = Some(WaitingFor::Id(id));
-            }
+            Nav::Show(id) => self.waiting_for = Some(WaitingFor::Id(id)),
         }
     }
 
@@ -6340,6 +6314,7 @@ impl Lookup {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedCard {
     /// The campaign whose tables rolled it, and where it will be saved.
+    #[serde(default)]
     pub campaign: Uuid,
     #[serde(default)]
     pub place: Option<Arc<world::SuggestedPlace>>,
@@ -9659,27 +9634,6 @@ mod tests {
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
             walked.push(PLACES_WALKED.with(std::cell::Cell::get) - before);
             visited.push(TARGETS_VISITED_BY_NAME.with(std::cell::Cell::get) - looked);
-            // The reader makes the loop's warning once for the note and the index, however
-            // many frames draw it.
-            let made = LOOP_WORDS_MADE.with(std::cell::Cell::get);
-            let mut reader = crate::world::Reader::default();
-            let item = &index.items[index.position(a).unwrap()];
-            for _ in 0..3 {
-                let facts = reader.body_facts(item, &index, Some(&campaign));
-                assert!(
-                    facts
-                        .warnings
-                        .iter()
-                        .any(|words| words.starts_with("A is in B")),
-                    "the reader shows the loop: {:?}",
-                    facts.warnings
-                );
-            }
-            assert_eq!(
-                LOOP_WORDS_MADE.with(std::cell::Cell::get) - made,
-                1,
-                "the warning is made once, not in each frame"
-            );
             assert!(index.errors.is_empty(), "{:?}", index.errors);
             assert_eq!(
                 index.place_loop_words(a).as_deref(),

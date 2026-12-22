@@ -61,6 +61,11 @@ text_fields! {
 }
 
 impl InlineField {
+    /// Whether half of a value may be saved while the DM still writes it.
+    pub(super) fn autosaves(self) -> bool {
+        !matches!(self, Self::Visibility | Self::Relationships)
+    }
+
     pub fn label(self, item: &Item) -> &'static str {
         match self {
             Self::Status if stories::is_story(item) => "Party status",

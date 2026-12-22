@@ -1,48 +1,48 @@
-//! A world entry's text while the DM writes it where it is read: one draft per note, shared by
+//! A world note's text while the DM writes it where it is read: one draft per note, shared by
+//! every place that shows the note.
 use super::Change;
 use crate::file_act::WriteUndo;
-use crate::lookup::Item;
+use crate::library::ReadOnly;
+use crate::lookup::{Changed, ContentIndex, Item, NoteFile as IndexedFile};
 use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
+use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
-
 const RECENT_EDITS: usize = 32;
-
 pub const CHOOSE_FIRST: &str =
     "The note changed on disk. Choose between your text and the file first.";
-
 const SAVE_FIRST: &str = "This note has words that are not saved. Save them first, then undo.";
+pub const CHANGED_AGAIN: &str =
+    "The file changed again. Nothing was written. Look at its words below, then choose.";
+const NOT_OPEN: &str = "This text is no longer open.";
 
 pub fn managed_block(block: &str) -> Option<String> {
+    use crate::note_editor::callout;
     let block = block.trim_start();
-    if let Some(found) = crate::note_editor::callout::callout(block)
-        && found.fold == crate::note_editor::callout::Fold::Folded
+    if let Some(found) = callout::callout(block)
+        && found.fold == callout::Fold::Folded
         && block[found.kind.clone()].eq_ignore_ascii_case("note")
         && found.title_words(block).starts_with("Splat data")
     {
         return Some("Splat data".to_owned());
     }
-    let tag = block.trim_start().strip_prefix("<!-- splat:")?;
-    let tag: String = tag
-        .chars()
-        .take_while(|letter| letter.is_alphanumeric() || *letter == '_' || *letter == '-')
-        .collect();
+    let tag = block.strip_prefix("<!-- splat:")?;
+    let named = |letter: char| letter.is_alphanumeric() || letter == '_' || letter == '-';
+    let tag = &tag[..tag.find(|letter| !named(letter)).unwrap_or(tag.len())];
     Some(if tag.is_empty() {
         "Splat data".to_owned()
     } else {
         format!("Splat {}", tag.replace(['_', '-'], " "))
     })
 }
-
-pub const CHANGED_AGAIN: &str =
-    "The file changed again. Nothing was written. Look at its words below, then choose.";
 
 pub(super) fn file_id(relative: &str, text: &str) -> Option<Uuid> {
     splat::content::file_id(text).whole().or_else(|| {
@@ -54,7 +54,7 @@ pub(super) fn file_id(relative: &str, text: &str) -> Option<Uuid> {
 
 #[derive(Clone, Debug)]
 pub struct WorldFile {
-    root: std::path::PathBuf,
+    root: PathBuf,
     name: String,
 }
 
@@ -84,18 +84,34 @@ pub enum TextState {
 
 #[derive(Clone, Debug)]
 pub struct TextView {
-    pub snapshot: crate::note_editor::history::Snapshot,
+    pub snapshot: Snapshot,
     pub words: Arc<str>,
     pub state: TextState,
     pub read_only: Option<&'static str>,
     pub saved: bool,
 }
 
+/// Unsaved words outside the shared texts: the note that they belong to, and its file.
+pub struct DraftUse {
+    pub note: Option<Uuid>,
+    pub path: String,
+    pub words: String,
+}
+
+impl DraftUse {
+    pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
+        let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
+        Self {
+            note,
+            path: path.cloned().unwrap_or_default(),
+            words: words.to_owned(),
+        }
+    }
+}
+
 struct Text {
     draft: FileDraft<WorldFile>,
-    read_only: Option<crate::library::ReadOnly>,
-    #[cfg(any(test, feature = "test-support"))]
-    save_attempts: usize,
+    read_only: Option<ReadOnly>,
     campaign: Uuid,
     id: Uuid,
     relative: String,
@@ -107,22 +123,20 @@ struct Text {
 }
 
 impl Text {
-    fn open(campaign: &Campaign, item: &Item) -> Result<Self, String> {
-        let text = super::file_fault::read_note(&campaign.path, &item.entry.path)?;
-        let draft = FileDraft::of_text(
-            &campaign.path.join(&item.entry.path),
-            WorldFile {
-                root: campaign.path.clone(),
-                name: item.entry.name.clone(),
-            },
-            Some(item.entry.id),
-            text,
-        )?;
+    fn open(campaign: &Campaign, item: &Item, place: Place) -> Result<Self, String> {
+        let entry = &item.entry;
+        let text = super::file_fault::read_note(&campaign.path, &entry.path)?;
+        let file = WorldFile {
+            root: campaign.path.clone(),
+            name: entry.name.clone(),
+        };
+        let path = campaign.path.join(&entry.path);
+        let draft = FileDraft::of_text(&path, file, Some(entry.id), text)?;
         Ok(Self::with_draft(
             campaign,
-            item.entry.id,
-            item.entry.path.clone(),
-            Place::World,
+            entry.id,
+            entry.path.clone(),
+            place,
             draft,
         ))
     }
@@ -136,10 +150,8 @@ impl Text {
     ) -> Self {
         draft.root = Some(campaign.path.clone());
         Self {
-            read_only: crate::library::ReadOnly::of(&campaign.path, &draft.path),
+            read_only: ReadOnly::of(&campaign.path, &draft.path),
             draft,
-            #[cfg(any(test, feature = "test-support"))]
-            save_attempts: 0,
             campaign: campaign.id,
             id,
             relative,
@@ -156,12 +168,20 @@ impl Text {
         TextView {
             words: snapshot.words.clone(),
             snapshot,
-            state: self.state(),
+            state: match &self.draft.state {
+                DraftState::Conflict { words, seen_at, .. } => TextState::Conflict {
+                    disk: words.clone(),
+                    seen_at: *seen_at,
+                },
+                DraftState::Missing { .. } => TextState::Missing,
+                _ => match self.draft.problem() {
+                    Some(why) => TextState::Failed(why),
+                    None => TextState::Writing,
+                },
+            },
             read_only: self.read_only.map(|why| match why {
-                crate::library::ReadOnly::File => {
-                    "This file is read only. Changes stay in your local draft."
-                }
-                crate::library::ReadOnly::Folder => {
+                ReadOnly::File => "This file is read only. Changes stay in your local draft.",
+                ReadOnly::Folder => {
                     "The campaign folder is read only. Changes stay in your local draft."
                 }
             }),
@@ -169,26 +189,14 @@ impl Text {
         }
     }
 
-    fn ahead_of_index(&self) -> bool {
-        self.draft.unsaved() || (self.stale && self.draft.state == DraftState::Saved)
-    }
-
-    fn state(&self) -> TextState {
-        match &self.draft.state {
-            DraftState::Conflict { words, seen_at, .. } => TextState::Conflict {
-                disk: words.clone(),
-                seen_at: *seen_at,
-            },
-            DraftState::Missing { .. } => TextState::Missing,
-            _ => self
-                .draft
-                .problem()
-                .map_or(TextState::Writing, TextState::Failed),
-        }
+    fn changed(&mut self, place: Place) {
+        self.draft.edited();
+        self.dropped = None;
+        self.place = place;
     }
 
     fn check_access(&mut self) {
-        self.read_only = crate::library::ReadOnly::of(&self.draft.file.root, &self.draft.path);
+        self.read_only = ReadOnly::of(&self.draft.file.root, &self.draft.path);
     }
 
     fn recheck(&mut self) {
@@ -209,18 +217,12 @@ impl Text {
     }
 
     fn save(&mut self) -> bool {
-        if self.draft.can_save() {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.save_attempts += 1;
-            }
-            if self.draft.save().is_some() {
-                self.read_only = None;
-                self.stale = true;
-                return true;
-            }
+        let saved = self.draft.can_save() && self.draft.save().is_some();
+        if saved {
+            self.read_only = None;
+            self.stale = true;
         }
-        false
+        saved
     }
 }
 
@@ -229,14 +231,6 @@ pub struct Discarded(Box<Text>);
 impl Discarded {
     pub fn name(&self) -> &str {
         &self.0.draft.file.name
-    }
-
-    pub fn campaign(&self) -> Uuid {
-        self.0.campaign
-    }
-
-    pub fn id(&self) -> Uuid {
-        self.0.id
     }
 }
 
@@ -257,16 +251,15 @@ impl Written {
         campaign: Uuid,
         path: &str,
         word: String,
-        kind: super::ChangeKind,
-    ) -> Result<super::Change, String> {
-        Ok(super::Change {
+        label: String,
+    ) -> Result<Change, String> {
+        Ok(Change {
             campaign,
             path: path.to_owned(),
             undo: self.undo.ok_or("Nothing changed.")?,
             word,
-            kind,
+            label,
             created: Vec::new(),
-            link_refusal: None,
         })
     }
 }
@@ -276,9 +269,9 @@ struct Store {
     draft_editor: splat_content::recovery::Editor,
     checkpoint: splat_content::recovery::Checkpoint<Vec<TextStamp>>,
     texts: Vec<Text>,
-    recent: std::collections::VecDeque<Text>,
-    names: std::collections::HashMap<(Uuid, Uuid), String>,
-    answer_sources: std::collections::HashMap<(Uuid, Uuid), usize>,
+    recent: VecDeque<Text>,
+    answer_sources: HashMap<(Uuid, Uuid), usize>,
+    drafts: Vec<DraftUse>,
     draw: u64,
     checked: Option<Instant>,
     writes: u64,
@@ -293,15 +286,27 @@ impl Store {
         self.recent.remove(at)
     }
 
-    fn find(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
+    fn position(&self, campaign: Uuid, id: Uuid) -> Option<usize> {
         self.texts
-            .iter_mut()
-            .find(|text| text.campaign == campaign && text.id == id)
+            .iter()
+            .position(|text| text.campaign == campaign && text.id == id)
     }
 
-    fn for_undo(&mut self, campaign: Uuid, id: Uuid, path: &Path) -> Option<&mut Text> {
+    fn find(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
+        self.position(campaign, id).map(|at| &mut self.texts[at])
+    }
+
+    fn at_path(&mut self, campaign: Uuid, id: Uuid, path: &Path) -> Option<&mut Text> {
         self.find(campaign, id)
             .filter(|text| text.draft.path == path)
+    }
+
+    fn save_each(&mut self, save: impl Fn(&mut Text) -> bool) {
+        let wrote = self
+            .texts
+            .iter_mut()
+            .filter_map(|text| save(text).then_some(()));
+        self.writes += wrote.count() as u64;
     }
 }
 
@@ -317,17 +322,13 @@ impl ExternalEdit {
 
     pub fn can_retry(&self, texts: &Texts) -> bool {
         texts
-            .store
-            .borrow_mut()
-            .find(self.campaign, self.id)
-            .is_some_and(|text| text.draft.can_save())
+            .with(self.campaign, self.id, |text| text.draft.can_save())
+            .unwrap_or_default()
     }
 
     pub fn words(&self, texts: &Texts, path: &Path) -> Option<String> {
-        let store = texts.store.borrow();
-        let text = store.texts.iter().find(|text| {
-            text.campaign == self.campaign && text.id == self.id && text.draft.path == path
-        })?;
+        let mut store = texts.store.borrow_mut();
+        let text = store.at_path(self.campaign, self.id, path)?;
         match &text.draft.state {
             DraftState::Conflict { .. } => {
                 Some("Splat kept your draft because the file changed outside Splat.".into())
@@ -344,20 +345,9 @@ impl ExternalEdit {
     }
 }
 
+#[derive(Default)]
 pub struct WorldNotes {
     texts: Texts,
-    renames: super::rename_file::Renames,
-    pending: super::Pending,
-}
-
-impl Default for WorldNotes {
-    fn default() -> Self {
-        Self {
-            texts: Texts::for_window(),
-            renames: Default::default(),
-            pending: Default::default(),
-        }
-    }
 }
 
 impl WorldNotes {
@@ -366,19 +356,16 @@ impl WorldNotes {
     }
 
     pub fn reader(&self) -> super::Reader {
-        super::Reader::new(
-            self.texts.clone(),
-            self.renames.clone(),
-            self.pending.clone(),
-        )
+        super::Reader::new(self.texts.clone())
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
 }
 
+/// While it lives, the note keeps its file: answers wait for it.
 pub struct AnswerSource {
     texts: Texts,
     key: (Uuid, Uuid),
@@ -393,11 +380,6 @@ impl Drop for AnswerSource {
             sources.remove(&self.key);
         }
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static STORES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(PartialEq)]
@@ -417,42 +399,35 @@ struct SavedText {
     backup: crate::note_draft::Backup,
 }
 
+/// The open drafts.
 impl Texts {
     pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
-        use std::collections::BTreeMap;
         let mut store = self.store.borrow_mut();
-        let (texts, texts_work) = drafts.claim::<BTreeMap<Uuid, SavedText>>(
+        let (claim, saved) = drafts.claim::<BTreeMap<Uuid, SavedText>>(
             &store.draft_editor,
             splat_content::recovery::Kind::WORLD_TEXT,
         );
-        if let Some(mut saved) = texts_work {
-            store.texts.retain(|text| {
-                if text.campaign != campaign.id {
-                    return true;
+        for (id, item) in saved.into_iter().flatten() {
+            if let Some(at) = store.position(campaign.id, id) {
+                if store.texts[at].draft.unsaved() {
+                    continue;
                 }
-                if text.draft.unsaved() {
-                    saved.remove(&text.id);
-                }
-                !saved.contains_key(&text.id)
-            });
-            for (id, item) in saved {
-                store.take_recent(campaign.id, id);
-                let path = campaign.path.join(&item.relative);
-                let file = WorldFile {
-                    root: campaign.path.clone(),
-                    name: item.name,
-                };
-                let draft = FileDraft::recover(&path, file, Some(id), item.backup);
-                let text = Text::with_draft(campaign, id, item.relative, item.place, draft);
-                store.texts.push(text);
+                store.texts.remove(at);
             }
+            store.take_recent(campaign.id, id);
+            let path = campaign.path.join(&item.relative);
+            let file = WorldFile {
+                root: campaign.path.clone(),
+                name: item.name,
+            };
+            let draft = FileDraft::recover(&path, file, Some(id), item.backup);
+            let text = Text::with_draft(campaign, id, item.relative, item.place, draft);
+            store.texts.push(text);
         }
         let Store {
-            texts: open,
-            checkpoint,
-            ..
+            texts, checkpoint, ..
         } = &mut *store;
-        let dirty = open
+        let dirty = texts
             .iter()
             .filter(|text| text.campaign == campaign.id && text.draft.unsaved());
         let key: Vec<_> = dirty
@@ -465,48 +440,38 @@ impl Texts {
                 revision: text.draft.backup_revision(),
             })
             .collect();
-        checkpoint.capture(texts, drafts, (!key.is_empty()).then_some(key), || {
-            dirty
-                .map(|text| {
-                    (
-                        text.id,
-                        SavedText {
-                            relative: text.relative.clone(),
-                            name: text.draft.file.name.clone(),
-                            place: text.place,
-                            backup: text.draft.backup(),
-                        },
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
+        checkpoint.capture(claim, drafts, (!key.is_empty()).then_some(key), || {
+            let saved = dirty.map(|text| {
+                let saved = SavedText {
+                    relative: text.relative.clone(),
+                    name: text.draft.file.name.clone(),
+                    place: text.place,
+                    backup: text.draft.backup(),
+                };
+                (text.id, saved)
+            });
+            saved.collect::<BTreeMap<_, _>>()
         });
     }
 
-    #[cfg(test)]
-    pub(super) fn new() -> Self {
-        Self::for_window()
+    fn with<T>(&self, campaign: Uuid, id: Uuid, act: impl FnOnce(&mut Text) -> T) -> Option<T> {
+        self.store.borrow_mut().find(campaign, id).map(act)
     }
 
-    fn for_window() -> Self {
-        #[cfg(any(test, feature = "test-support"))]
-        STORES_MADE.set(STORES_MADE.get() + 1);
-        Self {
-            store: Rc::default(),
-        }
+    fn any_dirty(&self, mut found: impl FnMut(&Text) -> bool) -> bool {
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.unsaved() && found(text))
     }
 
     pub fn view(&self, campaign: &Campaign, item: &Item, place: Place) -> Result<TextView, String> {
         let mut store = self.store.borrow_mut();
         let draw = store.draw;
-        let text = match store
-            .texts
-            .iter()
-            .position(|text| text.campaign == campaign.id && text.id == item.entry.id)
-        {
-            Some(at) => &mut store.texts[at],
+        let at = match store.position(campaign.id, item.entry.id) {
+            Some(at) => at,
             None => {
                 let previous = store.take_recent(campaign.id, item.entry.id);
-                let mut text = Text::open(campaign, item)?;
+                let mut text = Text::open(campaign, item, place)?;
                 if let Some(saved) = previous
                     && saved.draft.path == text.draft.path
                     && saved.draft.file.name == text.draft.file.name
@@ -514,40 +479,27 @@ impl Texts {
                 {
                     text.draft = saved.draft;
                 }
-                text.place = place;
                 store.texts.push(text);
-                store.texts.last_mut().expect("just pushed")
+                store.texts.len() - 1
             }
         };
+        let text = &mut store.texts[at];
         text.follow_item(campaign, item);
         text.drawn_in = draw;
         text.recheck();
         Ok(text.view())
     }
 
-    pub fn held_view(
-        &self,
-        campaign: &Campaign,
-        file: &crate::lookup::NoteFile,
-    ) -> Option<TextView> {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .find(|text| {
-                text.campaign == campaign.id
-                    && text.id == file.id()
-                    && text.draft.path == campaign.path.join(file.path())
-                    && text.ahead_of_index()
-            })
-            .map(Text::view)
+    /// The draft of a file that is ahead of the index.
+    pub fn held_view(&self, campaign: &Campaign, file: &IndexedFile) -> Option<TextView> {
+        let mut store = self.store.borrow_mut();
+        let path = campaign.path.join(file.path());
+        let text = store.at_path(campaign.id, file.id(), &path)?;
+        let saved = text.stale && text.draft.state == DraftState::Saved;
+        (saved || text.draft.unsaved()).then(|| text.view())
     }
 
-    pub fn waiting_at(
-        &self,
-        campaign: Uuid,
-        path: &str,
-    ) -> Option<crate::note_editor::history::Snapshot> {
+    pub fn waiting_at(&self, campaign: Uuid, path: &str) -> Option<Snapshot> {
         let store = self.store.borrow();
         let mut held = store.texts.iter().filter(|text| {
             text.campaign == campaign
@@ -562,14 +514,10 @@ impl Texts {
         &self,
         campaign: Uuid,
         id: Uuid,
-        base: crate::note_editor::history::BodyRevision,
+        base: BodyRevision,
     ) -> Result<(), super::UnmakeError> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
+        self.with(campaign, id, |text| text.draft.check_link(base))
             .ok_or_else(super::UnmakeError::host_changed)?
-            .draft
-            .check_link(base)
     }
 
     pub fn edit(
@@ -577,106 +525,73 @@ impl Texts {
         campaign: Uuid,
         id: Uuid,
         place: Place,
-        base: crate::note_editor::history::BodyRevision,
-        edit: crate::note_editor::history::Edit,
-    ) -> Option<crate::note_editor::history::Applied> {
-        let mut store = self.store.borrow_mut();
-        let text = store.find(campaign, id)?;
-        let applied = text.draft.body.edit(base, edit);
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
-        Some(applied)
+        base: BodyRevision,
+        edit: Edit,
+    ) -> Option<Applied> {
+        self.with(campaign, id, |text| {
+            let applied = text.draft.body.edit(base, edit);
+            text.changed(place);
+            applied
+        })
     }
 
     pub fn step(&self, campaign: Uuid, id: Uuid, place: Place, back: bool) -> bool {
-        let mut store = self.store.borrow_mut();
-        let Some(text) = store.find(campaign, id) else {
-            return false;
-        };
-        if !text.draft.body.step(back) {
-            return false;
-        }
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
-        true
+        self.with(campaign, id, |text| {
+            let stepped = text.draft.body.step(back);
+            if stepped {
+                text.changed(place);
+            }
+            stepped
+        })
+        .unwrap_or_default()
     }
 
-    pub fn snapshot(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-    ) -> Option<crate::note_editor::history::Snapshot> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| text.draft.body.snapshot())
+    pub fn snapshot(&self, campaign: Uuid, id: Uuid) -> Option<Snapshot> {
+        self.with(campaign, id, |text| text.draft.body.snapshot())
     }
 
     pub fn word_count(&self, campaign: Uuid, id: Uuid) -> Option<usize> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| text.draft.body.word_count())
+        self.with(campaign, id, |text| text.draft.body.word_count())
     }
 
     pub fn headings(
         &self,
         campaign: Uuid,
         id: Uuid,
-    ) -> Option<(
-        crate::note_editor::history::Snapshot,
-        crate::note_draft::headings::SharedHeadings,
-    )> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| (text.draft.body.snapshot(), text.draft.body.headings()))
+    ) -> Option<(Snapshot, crate::note_draft::headings::SharedHeadings)> {
+        self.with(campaign, id, |text| {
+            (text.draft.body.snapshot(), text.draft.body.headings())
+        })
     }
 
     pub fn own(&self, campaign: Uuid, id: Uuid, place: Place, words: String, caret: usize) {
-        let mut store = self.store.borrow_mut();
-        let Some(text) = store.find(campaign, id) else {
-            return;
-        };
-        if text
-            .draft
-            .body
-            .own_words(words, Some((caret..caret, false)))
-        {
-            text.draft.edited();
-            text.dropped = None;
-            text.place = place;
-        }
+        self.with(campaign, id, |text| {
+            let caret = Some((caret..caret, false));
+            if text.draft.body.own_words(words, caret) {
+                text.changed(place);
+            }
+        });
     }
 
     pub fn edited(&self, campaign: Uuid, id: Uuid, place: Place, words: &str) {
-        let mut store = self.store.borrow_mut();
-        let Some(text) = store.find(campaign, id) else {
-            return;
-        };
-        if text.draft.body.same_words(words) {
-            return;
-        }
-        let _ = text.draft.body.own_words(words.to_owned(), None);
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
+        self.with(campaign, id, |text| {
+            if !text.draft.body.same_words(words) {
+                let _ = text.draft.body.own_words(words.to_owned(), None);
+                text.changed(place);
+            }
+        });
     }
 
     pub fn writing(&self, campaign: Uuid, id: Uuid) {
-        let mut store = self.store.borrow_mut();
-        let draw = store.draw;
-        if let Some(text) = store.find(campaign, id) {
-            text.writing_in = draw;
-        }
+        let draw = self.store.borrow().draw;
+        self.with(campaign, id, |text| text.writing_in = draw);
     }
 
     pub fn begin_draw(&self) {
         self.store.borrow_mut().draw += 1;
     }
 
+    /// Saves the draft of a file that another program will edit; a draft that stays is returned.
     pub fn prepare_external_edit(&self, path: &Path) -> Option<ExternalEdit> {
         let mut store = self.store.borrow_mut();
         let file = std::cell::LazyCell::new(|| std::fs::read_to_string(path).ok());
@@ -688,135 +603,104 @@ impl Texts {
                     .and_then(|words| file_id(&text.relative, words))
                     .is_none_or(|id| id == text.id)
         })?;
+        let (campaign, id) = (text.campaign, text.id);
         if text.save() {
             store.writes += 1;
             return None;
         }
-        text.draft.unsaved().then_some(ExternalEdit {
-            campaign: text.campaign,
-            id: text.id,
-        })
+        Some(ExternalEdit { campaign, id })
     }
 
     pub fn save_now(&self, campaign: Uuid, id: Uuid) {
         let mut store = self.store.borrow_mut();
-        if let Some(text) = store.find(campaign, id)
-            && text.save()
-        {
-            store.writes += 1;
-        }
+        store.save_each(|text| text.campaign == campaign && text.id == id && text.save());
     }
 
     pub fn save_pending(&self) {
-        self.save_each(|text| text.draft.autosaves() && text.save());
+        let mut store = self.store.borrow_mut();
+        store.save_each(|text| text.draft.autosaves() && text.save());
     }
 
     pub fn flush_for_close(&self) {
-        self.save_each(Text::save);
-    }
-
-    fn save_each(&self, save: impl Fn(&mut Text) -> bool) {
-        let mut store = self.store.borrow_mut();
-        let mut wrote = 0;
-        for text in &mut store.texts {
-            if save(text) {
-                wrote += 1;
-            }
-        }
-        store.writes += wrote;
+        self.store.borrow_mut().save_each(Text::save);
     }
 
     pub fn writes(&self) -> u64 {
         self.store.borrow().writes
     }
 
-    pub fn poll(&self, now: Instant) -> crate::lookup::Changed {
+    /// Once a frame: the saves that are due, the files that changed, and the drafts that no
+    /// place shows.
+    pub fn poll(&self, now: Instant) -> Changed {
         let mut store = self.store.borrow_mut();
+        let store = &mut *store;
         let check = store
             .checked
             .is_none_or(|at| now.duration_since(at) >= CHECK_DISK_EVERY);
         if check {
             store.checked = Some(now);
         }
-        let mut reload = crate::lookup::Changed::Nothing;
         let draw = store.draw;
-        let mut wrote = 0;
+        store.save_each(|text| {
+            let due = !cfg!(any(test, feature = "test-support")) && text.draft.due_at(now);
+            (due || (text.drawn_in != draw && text.draft.autosaves())) && text.save()
+        });
+        let mut reload = Changed::Nothing;
         for text in &mut store.texts {
-            let (shown, writing) = (text.drawn_in == draw, text.writing_in == draw);
-            #[cfg(not(any(test, feature = "test-support")))]
-            if text.draft.due_at(now) && text.save() {
-                wrote += 1;
-            }
-            if !shown && text.draft.autosaves() && text.save() {
-                wrote += 1;
-            }
             if check {
-                if shown {
+                if text.drawn_in == draw {
                     text.check_access();
                     text.draft.follow_disk();
                 }
                 text.recheck();
             }
-            if text.stale && !writing {
+            if text.stale && text.writing_in != draw {
                 text.stale = false;
-                reload.add(crate::lookup::Changed::note(text.campaign, &text.relative));
+                reload.add(Changed::note(text.campaign, &text.relative));
             }
         }
-        store.writes += wrote;
-        let Store { texts, recent, .. } = &mut *store;
-        for text in texts.extract_if(.., |text| {
+        for text in store.texts.extract_if(.., |text| {
             text.drawn_in != draw
                 && text.writing_in != draw
                 && !text.draft.unsaved()
                 && text.dropped.is_none()
         }) {
             if text.draft.state == DraftState::Saved && text.draft.body.steps() != (0, 0) {
-                if recent.len() == RECENT_EDITS {
-                    recent.pop_front();
+                if store.recent.len() == RECENT_EDITS {
+                    store.recent.pop_front();
                 }
-                recent.push_back(text);
+                store.recent.push_back(text);
             }
         }
         reload
     }
 
     pub fn timer_busy(&self) -> bool {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .any(|text| text.draft.autosaves() || text.drawn_in == self.store.borrow().draw)
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.autosaves() || text.drawn_in == store.draw)
+    }
+}
+
+/// A draft and a file that differ.
+impl Texts {
+    pub fn comparison(&self, campaign: Uuid, id: Uuid) -> Option<(u64, Snapshot, Arc<str>)> {
+        self.with(campaign, id, |text| match &text.draft.state {
+            DraftState::Conflict { seen_at, words, .. } => {
+                Some((*seen_at, text.draft.body.snapshot(), words.clone()))
+            }
+            _ => None,
+        })?
     }
 
-    pub fn comparison(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-    ) -> Option<(u64, crate::note_editor::history::Snapshot, Arc<str>)> {
-        let mut store = self.store.borrow_mut();
-        let text = store.find(campaign, id)?;
-        let DraftState::Conflict { seen_at, words, .. } = &text.draft.state else {
-            return None;
-        };
-        Some((*seen_at, text.draft.body.snapshot(), words.clone()))
-    }
-
-    pub fn same_conflict(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-        disk: u64,
-        draft: crate::note_editor::history::BodyRevision,
-    ) -> bool {
+    pub fn same_conflict(&self, campaign: Uuid, id: Uuid, disk: u64, draft: BodyRevision) -> bool {
         self.comparison(campaign, id)
             .is_some_and(|(seen_at, snapshot, _)| seen_at == disk && snapshot.revision == draft)
     }
 
     pub fn overwrite(&self, campaign: &Campaign, id: Uuid) -> Result<Change, String> {
         let mut store = self.store.borrow_mut();
-        let text = store
-            .find(campaign.id, id)
-            .ok_or("This text is no longer open.")?;
+        let text = store.find(campaign.id, id).ok_or(NOT_OPEN)?;
         if !text.draft.state.is_conflict() {
             return Err("Look at the file’s words first.".into());
         }
@@ -824,246 +708,54 @@ impl Texts {
             return Err(text.draft.problem().unwrap_or(CHANGED_AGAIN.into()));
         };
         text.stale = true;
-        let path = text.relative.clone();
-        let word = super::edit::saved(&text.draft.file.name, &path);
+        let (name, path) = (text.draft.file.name.clone(), text.relative.clone());
         store.writes += 1;
         Ok(Change {
             campaign: campaign.id,
-            path,
             undo,
-            word,
-            kind: super::ChangeKind::Edit,
+            word: super::edit::saved(&name, &path),
+            label: format!("Undo save of {name}"),
+            path,
             created: Vec::new(),
-            link_refusal: None,
         })
     }
 
     pub fn reload(&self, campaign: Uuid, id: Uuid) -> Result<(), String> {
-        let mut store = self.store.borrow_mut();
-        let text = store
-            .find(campaign, id)
-            .ok_or("This text is no longer open.")?;
-        text.dropped = Some(text.draft.reload_keeping_undo()?);
-        Ok(())
+        self.with(campaign, id, |text| {
+            text.dropped = Some(text.draft.reload_keeping_undo()?);
+            Ok(())
+        })
+        .ok_or(NOT_OPEN)?
     }
 
     pub fn reloaded(&self, campaign: Uuid, id: Uuid) -> bool {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .is_some_and(|text| text.dropped.is_some())
+        self.with(campaign, id, |text| text.dropped.is_some())
+            .unwrap_or_default()
     }
 
     pub fn undo_reload(&self, campaign: Uuid, id: Uuid) {
-        let mut store = self.store.borrow_mut();
-        let Some(text) = store.find(campaign, id) else {
-            return;
-        };
-        if let Some(undo) = text.dropped.take() {
-            text.draft.undo_reload(undo);
-        }
-    }
-
-    pub fn has_name_draft(&self, campaign: Uuid, note: Uuid) -> bool {
-        self.store.borrow().names.contains_key(&(campaign, note))
-    }
-
-    pub(super) fn rename_draft(&self, campaign: Uuid, note: Uuid) -> Option<String> {
-        self.store.borrow().names.get(&(campaign, note)).cloned()
-    }
-
-    pub(super) fn set_rename(&self, campaign: Uuid, note: Uuid, words: Option<String>) {
-        let mut store = self.store.borrow_mut();
-        if let Some(words) = words {
-            store.names.insert((campaign, note), words);
-        } else {
-            store.names.remove(&(campaign, note));
-        }
-    }
-
-    pub fn answer_source(&self, campaign: Uuid, note: Uuid) -> AnswerSource {
-        let key = (campaign, note);
-        *self
-            .store
-            .borrow_mut()
-            .answer_sources
-            .entry(key)
-            .or_default() += 1;
-        AnswerSource {
-            texts: self.clone(),
-            key,
-        }
-    }
-
-    pub(super) fn guard_identity(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
-        self.guard_rename(campaign, note)?;
-        if self
-            .store
-            .borrow()
-            .answer_sources
-            .contains_key(&(campaign, note))
-        {
-            return Err("Finish or discard this note’s answers in Questions first.".into());
-        }
-        Ok(())
-    }
-
-    pub(super) fn guard_rename(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
-        if self.has_name_draft(campaign, note) {
-            Err(
-                "This note has an unsaved name. Press F2 on its World row to finish or discard it."
-                    .into(),
-            )
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(super) fn writing_files<'a>(
-        &self,
-        campaign: Uuid,
-        mut paths: impl Iterator<Item = &'a str>,
-    ) -> bool {
-        let store = self.store.borrow();
-        let dirty = store
-            .texts
-            .iter()
-            .filter(|text| text.campaign == campaign && text.draft.unsaved())
-            .map(|text| text.relative.as_str())
-            .collect::<std::collections::HashSet<_>>();
-        !dirty.is_empty() && paths.any(|path| dirty.contains(path))
-    }
-
-    pub(super) fn protects_note(&self, campaign: Uuid, id: Uuid, path: &str) -> bool {
-        self.store.borrow().texts.iter().any(|text| {
-            text.campaign == campaign
-                && (text.id == id || text.relative == path)
-                && text.draft.unsaved()
-        })
-    }
-
-    pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
-        self.protects_note(campaign, target.id, &target.path)
-            || self.store.borrow().texts.iter().any(|text| {
-                text.campaign == campaign
-                    && text.draft.unsaved()
-                    && target.linked(&text.relative, text.draft.body.as_str())
-            })
-    }
-
-    pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .filter(|text| text.campaign == campaign && text.draft.unsaved())
-            .map(|text| {
-                (
-                    text.id,
-                    text.relative.clone(),
-                    text.draft.body.as_str().to_owned(),
-                )
-            })
-            .collect()
-    }
-
-    pub fn waiting(
-        &self,
-        campaign: Uuid,
-        place: Place,
-        writable: impl Fn(Uuid) -> bool,
-    ) -> Vec<(Uuid, String, bool)> {
-        let mut waiting: Vec<_> = self
-            .store
-            .borrow()
-            .texts
-            .iter()
-            .filter(|text| {
-                text.campaign == campaign
-                    && text.place == place
-                    && text.draft.unsaved()
-                    && !writable(text.id)
-            })
-            .map(|text| {
-                (
-                    text.id,
-                    text.draft.file.name.clone(),
-                    text.draft.state.is_missing(),
-                )
-            })
-            .collect();
-        waiting.sort_by(|a, b| a.1.cmp(&b.1));
-        waiting
-    }
-
-    pub fn words_of(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| text.draft.body.as_str().to_owned())
-    }
-
-    pub(super) fn any_edit_in(
-        &self,
-        place: Place,
-        mut found: impl FnMut(Uuid, &str) -> bool,
-    ) -> bool {
-        self.store.borrow().texts.iter().any(|text| {
-            text.place == place && text.draft.unsaved() && found(text.id, &text.draft.file.name)
-        })
-    }
-
-    pub fn unsaved_at(&self, id: Uuid, place: Place) -> bool {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .any(|text| text.id == id && text.place == place && text.draft.unsaved())
-    }
-
-    pub fn any_unsaved(&self) -> bool {
-        self.store
-            .borrow()
-            .texts
-            .iter()
-            .any(|text| text.draft.unsaved())
+        self.with(campaign, id, |text| {
+            if let Some(undo) = text.dropped.take() {
+                text.draft.undo_reload(undo);
+            }
+        });
     }
 
     pub fn discard(&self, campaign: Uuid, id: Uuid) -> Option<Discarded> {
         let mut store = self.store.borrow_mut();
-        let at = store
-            .texts
-            .iter()
-            .position(|text| text.campaign == campaign && text.id == id)?;
+        let at = store.position(campaign, id)?;
         Some(Discarded(Box::new(store.texts.remove(at))))
-    }
-
-    pub fn can_restore(&self, discarded: &Discarded) -> Result<(), String> {
-        let mut store = self.store.borrow_mut();
-        match store.find(discarded.0.campaign, discarded.0.id) {
-            Some(text) if text.draft.unsaved() => Err(format!(
-                "{} has unsaved words now. Save or discard them first.",
-                discarded.0.draft.file.name
-            )),
-            _ => Ok(()),
-        }
     }
 
     pub fn restore(&self, discarded: Discarded) -> Result<(), (Discarded, String)> {
         let mut store = self.store.borrow_mut();
         let Discarded(mut text) = discarded;
         store.take_recent(text.campaign, text.id);
-        let open = store
-            .texts
-            .iter()
-            .position(|open| open.campaign == text.campaign && open.id == text.id);
-        if let Some(at) = open {
+        if let Some(at) = store.position(text.campaign, text.id) {
             if store.texts[at].draft.unsaved() {
-                let reason = format!(
-                    "{} has unsaved words now. Save or discard them first.",
-                    text.draft.file.name
-                );
-                return Err((Discarded(text), reason));
+                let name = &text.draft.file.name;
+                let why = format!("{name} has unsaved words now. Save or discard them first.");
+                return Err((Discarded(text), why));
             }
             let open = store.texts.remove(at);
             text.relative = open.relative;
@@ -1074,12 +766,124 @@ impl Texts {
         store.texts.push(*text);
         Ok(())
     }
+}
 
+/// What waits, and what a file act must leave alone.
+impl Texts {
+    pub fn answer_source(&self, campaign: Uuid, note: Uuid) -> AnswerSource {
+        let key = (campaign, note);
+        let sources = &mut self.store.borrow_mut().answer_sources;
+        *sources.entry(key).or_default() += 1;
+        AnswerSource {
+            texts: self.clone(),
+            key,
+        }
+    }
+
+    pub(super) fn guard_identity(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
+        let store = self.store.borrow();
+        if store.answer_sources.contains_key(&(campaign, note)) {
+            return Err("Finish or discard this note’s answers in Questions first.".into());
+        }
+        Ok(())
+    }
+
+    pub fn set_drafts(&self, drafts: Vec<DraftUse>) {
+        self.store.borrow_mut().drafts = drafts;
+    }
+
+    pub(super) fn writing_files<'a>(
+        &self,
+        campaign: Uuid,
+        mut paths: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let store = self.store.borrow();
+        let dirty: HashSet<_> = store
+            .texts
+            .iter()
+            .filter(|text| text.campaign == campaign && text.draft.unsaved())
+            .map(|text| text.relative.as_str())
+            .collect();
+        !dirty.is_empty() && paths.any(|path| dirty.contains(path))
+    }
+
+    pub(super) fn protects(&self, target: &super::files::Target, campaign: Uuid) -> bool {
+        let store = self.store.borrow();
+        store.drafts.iter().any(|draft| target.in_draft(draft))
+            || self.any_dirty(|text| {
+                text.campaign == campaign
+                    && (text.id == target.id
+                        || text.relative == target.path
+                        || target.linked(&text.relative, text.draft.body.as_str()))
+            })
+    }
+
+    pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {
+        let store = self.store.borrow();
+        let dirty = store
+            .texts
+            .iter()
+            .filter(|text| text.campaign == campaign && text.draft.unsaved());
+        dirty
+            .map(|text| {
+                let words = text.draft.body.as_str().to_owned();
+                (text.id, text.relative.clone(), words)
+            })
+            .collect()
+    }
+
+    /// The unsaved texts of a place that no reader can show, and whether each file is gone.
+    pub fn waiting(
+        &self,
+        campaign: Uuid,
+        place: Place,
+        writable: impl Fn(Uuid) -> bool,
+    ) -> Vec<(Uuid, String, bool)> {
+        let mut waiting = Vec::new();
+        self.any_dirty(|text| {
+            if text.campaign == campaign && text.place == place && !writable(text.id) {
+                let gone = text.draft.state.is_missing();
+                waiting.push((text.id, text.draft.file.name.clone(), gone));
+            }
+            false
+        });
+        waiting.sort_by(|a, b| a.1.cmp(&b.1));
+        waiting
+    }
+
+    pub fn words_of(&self, campaign: Uuid, id: Uuid) -> Option<String> {
+        self.with(campaign, id, |text| text.draft.body.as_str().to_owned())
+    }
+
+    pub(super) fn any_edit_in(
+        &self,
+        place: Place,
+        mut found: impl FnMut(Uuid, &str) -> bool,
+    ) -> bool {
+        self.any_dirty(|text| text.place == place && found(text.id, &text.draft.file.name))
+    }
+
+    pub fn unsaved_at(&self, id: Uuid, place: Place) -> bool {
+        self.any_dirty(|text| text.id == id && text.place == place)
+    }
+
+    pub fn any_unsaved(&self) -> bool {
+        self.any_dirty(|_| true)
+    }
+
+    pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {
+        self.with(campaign.id, note, |open| {
+            !open.draft.unsaved() && open.draft.file_text() == Some(text)
+        })
+        .unwrap_or_default()
+    }
+}
+
+/// Writes of one note's file, each checked against the open draft.
+impl Texts {
     pub(super) fn file_written(&self, path: &Path) {
-        self.store
-            .borrow_mut()
-            .recent
-            .retain(|text| text.draft.path != path);
+        let recent = &mut self.store.borrow_mut().recent;
+        recent.retain(|text| text.draft.path != path);
     }
 
     pub fn write(
@@ -1089,8 +893,7 @@ impl Texts {
         note: Uuid,
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
-        self.save_first(campaign, note)?;
-        let before = super::file_fault::read_note(&campaign.path, relative)?;
+        let before = self.whole(campaign, relative, note)?;
         if file_id(relative, &before) != Some(note) {
             return Err(format!(
                 "{relative} now holds another note. Nothing was written."
@@ -1098,10 +901,8 @@ impl Texts {
         }
         let after = patch(&before)?;
         let written = self.commit(campaign, relative, before, after)?;
-        if written.changed()
-            && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
-        {
-            text.draft.follow_disk();
+        if written.changed() {
+            self.with(campaign.id, note, |text| text.draft.follow_disk());
         }
         Ok(written)
     }
@@ -1156,7 +957,7 @@ impl Texts {
         let path = campaign.path.join(relative);
         let owners = [undo.written(), undo.replaced()].map(|text| file_id(relative, text));
         for id in owners.into_iter().flatten() {
-            if let Some(text) = store.for_undo(campaign.id, id, &path) {
+            if let Some(text) = store.at_path(campaign.id, id, &path) {
                 if text.draft.state.is_conflict() {
                     return Err(CHOOSE_FIRST.to_owned());
                 } else if text.draft.unsaved() {
@@ -1167,7 +968,7 @@ impl Texts {
         crate::file_act::restore_entry(undo, &campaign.path, relative)?;
         store.writes += 1;
         if let Some(id) = owners[1]
-            && let Some(text) = store.for_undo(campaign.id, id, &path)
+            && let Some(text) = store.at_path(campaign.id, id, &path)
         {
             text.draft.follow_disk();
             text.stale = true;
@@ -1178,6 +979,7 @@ impl Texts {
         Ok(())
     }
 
+    /// The note's file after its open draft is saved.
     pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
         self.save_first(campaign, note)?;
         super::file_fault::read_note(&campaign.path, relative)
@@ -1188,77 +990,44 @@ impl Texts {
         let Some(text) = store.find(campaign.id, note) else {
             return Ok(());
         };
-        if text.draft.state.is_conflict() {
-            return Err(CHOOSE_FIRST.to_owned());
-        }
-        if !text.draft.can_save() {
-            return Ok(());
-        }
-        if text.save() {
-            store.writes += 1;
-        }
-        let Some(text) = store.find(campaign.id, note) else {
-            return Ok(());
-        };
-        match &text.draft.state {
-            DraftState::Failed(_) => Err(text.draft.problem().unwrap_or_default()),
+        let saved = text.save();
+        let result = match &text.draft.state {
             DraftState::Conflict { .. } => Err(CHOOSE_FIRST.to_owned()),
+            DraftState::Failed(_) => Err(text.draft.problem().unwrap_or_default()),
             _ => Ok(()),
-        }
-    }
-
-    pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {
-        self.store
-            .borrow_mut()
-            .find(campaign.id, note)
-            .is_some_and(|draft| !draft.draft.unsaved() && draft.draft.file_text() == Some(text))
+        };
+        store.writes += u64::from(saved);
+        result
     }
 
     pub fn moved(&self, campaign: &Campaign, note: Option<Uuid>, to: &str) {
         let Some(note) = note else { return };
-        let mut store = self.store.borrow_mut();
-        store.take_recent(campaign.id, note);
-        if let Some(text) = store.find(campaign.id, note) {
+        self.store.borrow_mut().take_recent(campaign.id, note);
+        self.with(campaign.id, note, |text| {
             text.relative = to.to_owned();
             text.draft.path = campaign.path.join(to);
             text.check_access();
             if !text.draft.unsaved() {
                 text.draft.follow_disk();
             }
-        }
+        });
     }
+}
 
-    #[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
+impl Texts {
     pub fn check_next_poll(&self) {
         self.store.borrow_mut().checked = None;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn disk(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .and_then(|text| text.draft.disk().map(str::to_owned))
+        self.with(campaign, id, |text| text.draft.disk().map(str::to_owned))?
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn words(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| text.draft.body.as_str().to_owned())
+        self.words_of(campaign, id)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn save_attempts(&self, campaign: Uuid, id: Uuid) -> usize {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .unwrap()
-            .save_attempts
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn fail_writes(&self, _campaign: Uuid, _id: Uuid, code: Option<i32>) {
         crate::note_draft::FAILING_WRITES.set(code);
     }
@@ -1290,7 +1059,7 @@ mod tests {
         let id = crate::world::note_id(relative);
         let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(id).unwrap()];
-        let texts = Texts::new();
+        let texts = Texts::default();
         let original = fs::metadata(&path).unwrap().permissions();
         let mut locked = original.clone();
         locked.set_readonly(true);
@@ -1333,7 +1102,7 @@ mod tests {
         let outside = format!("{head}From disk.");
         fs::write(&path, &outside).unwrap();
         drafts.restart();
-        let restored = Texts::new();
+        let restored = Texts::default();
         restored.recover(&mut drafts, &campaign);
         let view = restored.view(&campaign, item, Place::Lookup).unwrap();
         assert_eq!(&*view.words, "My draft.");
@@ -1356,7 +1125,7 @@ mod tests {
         );
         restored.recover(&mut drafts, &campaign);
         drafts.restart();
-        let restored = Texts::new();
+        let restored = Texts::default();
         restored.recover(&mut drafts, &campaign);
         let current = restored.view(&campaign, item, Place::Lookup).unwrap();
         assert!(matches!(current.state, TextState::Conflict { .. }));
@@ -1374,7 +1143,7 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
 
-        let observing = Texts::new();
+        let observing = Texts::default();
         observing.view(&campaign, item, Place::Lookup).unwrap();
         observing.edited(campaign.id, id, Place::Lookup, "Leaving.");
         observing.begin_draw();
@@ -1420,9 +1189,9 @@ mod tests {
         assert!(!observing.step(campaign.id, id, Place::World, true));
         fs::write(&path, &outside).unwrap();
 
-        let saved = Texts::new();
-        let single = Texts::new();
-        let pair = Texts::new();
+        let saved = Texts::default();
+        let single = Texts::default();
+        let pair = Texts::default();
         for store in [&saved, &single, &pair] {
             store.view(&campaign, item, Place::Lookup).unwrap();
         }
@@ -1457,7 +1226,7 @@ mod tests {
         }
         fs::write(&path, &outside).unwrap();
 
-        let pending = Texts::new();
+        let pending = Texts::default();
         pending.begin_draw();
         pending.view(&campaign, item, Place::World).unwrap();
         pending.edited(campaign.id, id, Place::World, "Published.");
@@ -1496,7 +1265,7 @@ mod tests {
         );
 
         fs::write(&path, "Start").unwrap();
-        let typed = Texts::new();
+        let typed = Texts::default();
         typed.view(&campaign, item, Place::World).unwrap();
         for words in ["# Ash Cove\n\nWords", "# Ash Cove\n\nWords continued"] {
             typed.edited(campaign.id, id, Place::World, words);
@@ -1512,7 +1281,7 @@ mod tests {
         let mut checkpoint = splat_content::recovery::Drafts::new(Some(campaign.id));
         typed.recover(&mut checkpoint, &campaign);
         checkpoint.restart();
-        let reopened = Texts::new();
+        let reopened = Texts::default();
         reopened.recover(&mut checkpoint, &campaign);
         reopened.save_pending();
         assert_eq!(

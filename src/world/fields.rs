@@ -98,7 +98,7 @@ fn refused(entry: &Entry, key: &str) -> Option<String> {
     if key == "status" {
         return None;
     }
-    formats::unread_world(entry, key).map(|flag| super::copy_words(flag.short_message()))
+    formats::unread_world(entry, key).map(|flag| flag.short_message().to_owned())
 }
 
 pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
@@ -164,8 +164,8 @@ pub struct Unread {
 pub fn unread_groups(entry: &Entry) -> Option<Unread> {
     formats::unread_world(entry, "part_of").map(|flag| Unread {
         line: flag.line,
-        reason: super::copy_words(flag.short_message()),
-        whole: super::copy_words(&flag.message),
+        reason: flag.short_message().to_owned(),
+        whole: flag.message.clone(),
     })
 }
 
