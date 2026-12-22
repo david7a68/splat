@@ -86,9 +86,7 @@ pub(super) fn result(
     let reader = reader(root, &campaign, &index, at);
     let changed = std::mem::take(&mut reader.reload);
     let open = Some(item.entry.id);
-    let acts = reader.acts.newest_first();
-    let acts = acts
-        .filter(|act| crate::design::Acts::is_refusal(act) || reader.shows_act(&act.object, open));
+    let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
     let lines = kit::acts("canvas-place-result", scope, acts, cx, own, |reader| {
         &mut reader.acts
     });

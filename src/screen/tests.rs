@@ -95,6 +95,11 @@ fn each_tile_keeps_its_last_undo() {
     assert!(desk.screen.rename_grid("table", " ").is_err());
     assert!(desk.move_to("party", 0, 6).is_ok(), "the same place");
     assert_eq!((desk.disk(), desk.words().len()), (held, 3));
+    // The results wait while another campaign is open.
+    let other = tempfile::tempdir().unwrap();
+    look(&mut desk.screen, other.path());
+    assert!(desk.screen.acts.is_empty());
+    look(&mut desk.screen, desk.folder.path());
     assert_eq!(desk.undo(again), None);
     assert_eq!(desk.undo(all[2]), None);
     assert_eq!(desk.undo(all[0]), None);

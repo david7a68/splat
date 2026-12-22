@@ -351,6 +351,7 @@ impl WorldPage {
             filter: view.filter.clone(),
             ..Place::default()
         };
+        self.acts.campaign(Some(id));
         self.widened = None;
         self.form = None;
         self.form_shown = false;
@@ -459,14 +460,6 @@ impl WorldPage {
     fn object(&self, part: impl std::fmt::Display) -> String {
         format!("{}/{part}", self.campaign.unwrap_or_default())
     }
-
-    /// The last refusal ends when the DM goes on.
-    fn drop_refusal(&mut self) {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
-        if let Some(id) = refusal.map(|act| act.id) {
-            self.acts.dismiss(id);
-        }
-    }
 }
 
 /// Which note, view and history place is open.
@@ -508,7 +501,8 @@ impl WorldPage {
         self.close_repair();
         self.form_shown = false;
         self.card_shown = false;
-        self.drop_refusal();
+        self.acts.take_refusal();
+        self.files.acts.take_refusal();
     }
 
     pub fn open_view(&mut self, view: View) {
@@ -678,7 +672,7 @@ impl WorldPage {
     pub fn edit_form(&mut self, edit: impl FnOnce(&mut NewForm)) {
         if let Some(form) = &mut self.form {
             edit(form);
-            self.drop_refusal();
+            self.acts.take_refusal();
         }
     }
 
@@ -690,7 +684,7 @@ impl WorldPage {
     pub fn close_form(&mut self) {
         self.form = None;
         self.form_shown = false;
-        self.drop_refusal();
+        self.acts.take_refusal();
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
@@ -785,7 +779,7 @@ impl WorldPage {
     pub fn edit_card(&mut self, edit: impl FnOnce(&mut GeneratedCard)) {
         if let Some(card) = &mut self.card {
             edit(card.edit());
-            self.drop_refusal();
+            self.acts.take_refusal();
         }
     }
 
@@ -798,7 +792,8 @@ impl WorldPage {
             CardAct::Reroll(part) => Reroll::Part(part),
             CardAct::UndoReroll => {
                 open.undo();
-                return self.drop_refusal();
+                self.acts.take_refusal();
+                return;
             }
             CardAct::Save => {
                 let card = open.current().clone();
@@ -818,7 +813,7 @@ impl WorldPage {
             CardAct::Discard => return self.discard_card(),
         };
         match open.reroll(action, index.npc_tables()) {
-            Ok(()) => self.drop_refusal(),
+            Ok(()) => drop(self.acts.take_refusal()),
             Err(why) => self.acts.refuse(why),
         }
     }
