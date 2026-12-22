@@ -507,11 +507,16 @@ impl Run {
         Some(index)
     }
 
+    pub fn synced(
+        &self,
+        wanted: impl Fn(&CombatSync) -> bool,
+    ) -> impl Iterator<Item = &Participant> {
+        let syncs = self.syncs.iter().filter(move |(_, sync)| wanted(sync));
+        syncs.filter_map(|(index, _)| self.rows().get(*index))
+    }
+
     pub fn sync_names(&self, wanted: impl Fn(&CombatSync) -> bool) -> Vec<String> {
-        let syncs = self.syncs.iter().filter(|(_, sync)| wanted(sync));
-        syncs
-            .filter_map(|(index, _)| Some(self.rows().get(*index)?.name.clone()))
-            .collect()
+        self.synced(wanted).map(|p| p.name.clone()).collect()
     }
 
     pub fn pending_sync(&self) -> bool {
