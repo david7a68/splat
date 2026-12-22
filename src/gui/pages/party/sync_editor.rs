@@ -461,17 +461,13 @@ fn form(
 const COINS: &str = "section-currency";
 const INVENTORY: &str = "section-inventory";
 
-pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
-    let party = &root.app.party;
-    let owner = party.selected_owner();
+pub(super) fn personal(cx: &Context<SplatRoot>) -> Div {
     let link = Link::new("party-personal", "Sheet coins and items").small();
-    let link = link.on_click(kit::clicked(cx, move |root| {
-        if root.app.party.selected_owner() == owner {
-            super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
-            let state = &mut root.pages.party;
-            state.open.extend([COINS, INVENTORY].map(str::to_owned));
-            state.reveal.set(Some(COINS.to_owned()));
-        }
+    let link = link.on_click(kit::clicked(cx, |root| {
+        super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
+        let state = &mut root.pages.party;
+        state.open.extend([COINS, INVENTORY].map(str::to_owned));
+        state.reveal.set(Some(COINS.to_owned()));
     }));
     kit::h_flex().child(link)
 }

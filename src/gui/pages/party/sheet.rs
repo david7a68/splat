@@ -25,6 +25,7 @@ use splat_party::party_bar::known;
 use std::sync::Arc;
 
 const SPELLS_PAGE: usize = 2;
+const NONE: &str = "None on this sheet.";
 
 fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
@@ -196,9 +197,14 @@ pub(super) fn view(
     let tabs = if tight { tabs.small() } else { tabs };
     let tabs = kit::h_flex().flex_none().child(tabs);
     column = column.child(tabs).child(kit::rule());
-    if editing {
-        body = body.child(sync_body(root, connected, window, cx));
-    } else if let Some(record) = record {
+    let owner = root.app.party.selected_owner().filter(|_| connected);
+    let sync = root.app.party.combat();
+    if let (true, Some(_), Some(owner)) = (editing, record, owner) {
+        let name = root.app.party.reader.member_name(&selected);
+        let host = super::sync_editor::Host::Party(owner);
+        let panel = super::sync_editor::panel(host, sync, name, Some(state), window, cx);
+        body = body.child(panel);
+    } else if let Some(record) = record.filter(|_| !editing) {
         let hint = match page {
             0 => "Find actions, spells or traits…".to_owned(),
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
@@ -219,14 +225,13 @@ pub(super) fn view(
         } else {
             body = body.child(page_body(root, record, page, None, cx));
         }
-    } else if !root.app.party.reader.loading() {
-        body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
+    } else if editing || !root.app.party.reader.loading() {
+        body = body.child(kit::help(missing_sheet(connected)));
     }
     let scope = kit::UndoScope::new("party-sheet");
-    let owner = root.app.party.selected_owner().filter(|_| connected);
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
-        super::sync_editor::result(host, root.app.party.combat(), cx)
+        super::sync_editor::result(host, sync, cx)
     });
     let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
         .child(body)
@@ -300,29 +305,6 @@ pub(super) fn missing_sheet(connected: bool) -> &'static str {
     } else {
         "Connect to read this sheet."
     }
-}
-
-fn sync_body(
-    root: &SplatRoot,
-    connected: bool,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let party = &root.app.party;
-    let read = connected
-        && party
-            .selected_sheet()
-            .is_some_and(|id| party.sheet(id).is_some());
-    let Some(owner) = party.selected_owner().filter(|_| read) else {
-        return kit::help(missing_sheet(connected)).into_any_element();
-    };
-    let name = party
-        .reader
-        .member_name(&owner.character.to_string())
-        .to_owned();
-    let host = super::sync_editor::Host::Party(owner);
-    let state = Some(&root.pages.party);
-    super::sync_editor::panel(host, party.combat(), &name, state, window, cx)
 }
 
 /// The run's row that shows a sheet's page: its numbers roll there.
@@ -438,7 +420,7 @@ fn background(record: &EntitySnapshot) -> AnyElement {
             .children((!background.feats.is_empty()).then(|| fact("Feats", &background.feats)))
             .children(words.map(|words| prose(None, words)));
     } else {
-        column = column.child(kit::secondary_text("None on this sheet."));
+        column = column.child(kit::help(NONE));
     }
     let details = profile::detail_rows(&who.details);
     if !details.is_empty() {
@@ -531,30 +513,26 @@ fn details(
             search.is_empty() || words.contains(&search)
         })
         .collect();
-    let (title, none) = match page {
-        1 => (
-            "Action descriptions",
-            "No action descriptions for this character.",
-        ),
-        3 => ("Equipment & coins", "This character has none."),
-        _ => ("Features & traits", "This character has none."),
+    let title = match page {
+        1 => "Action descriptions",
+        3 => "Equipment & coins",
+        _ => "Features & traits",
     };
     column = column.child(section(title, shown.len(), first));
     if page == 3 {
         if here {
-            column = column.child(super::sync_editor::personal(root, cx));
+            column = column.child(super::sync_editor::personal(cx));
         }
         let coins = profile::coins(&record.source.raw);
         let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
         column = column.child(fact("Coins", [coins]));
     }
     if shown.is_empty() {
-        let words = if search.is_empty() {
-            none.to_owned()
+        column = column.child(kit::help(if search.is_empty() {
+            NONE.to_owned()
         } else {
             crate::design::no_matches("entries")
-        };
-        column = column.child(kit::text(Type::Body, colors().muted, words));
+        }));
     }
     let row = |(at, entry): (usize, &SheetEntry)| {
         entry_row(root, format!("{owner}-{at}-{:?}", entry.name), entry, cx)
