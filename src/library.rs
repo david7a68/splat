@@ -16,7 +16,7 @@ use crate::{
     content_workspace::Made,
     design::{self, Acts, memo::Revision, text_draft::TextDraft},
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
-    persistence::{Campaign, Module},
+    persistence::Module,
     state_context::StateContext,
     world::file_fault::FileFault,
 };
@@ -98,12 +98,6 @@ pub enum Peek {
     Link(Uuid),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenElsewhere {
-    World(Uuid),
-    Encounter(Uuid),
-}
-
 /// The entry that the reader shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -169,10 +163,7 @@ pub struct Library {
 
     pub content_changed: ContentChanges,
     pub renamed: Option<(Uuid, String)>,
-    pub wants_settings: bool,
-    pub copy: Option<crate::content_workspace::CopySource>,
-    pub open_world_npc: Option<(Campaign, crate::world::MadeNote)>,
-    pub open_elsewhere: Option<OpenElsewhere>,
+    pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
 }
 

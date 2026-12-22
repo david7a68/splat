@@ -614,10 +614,6 @@ impl CampaignContent {
         snapshot.tick(id, checked);
     }
 
-    pub fn open_in_lookup(&mut self, id: Uuid) {
-        self.open_lookup = Some(id);
-    }
-
     fn current_repair(repairs: &mut [super::Repair], key: DraftKey) -> Option<&mut super::Repair> {
         repairs
             .iter_mut()

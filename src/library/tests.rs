@@ -6,6 +6,7 @@
 use super::*;
 use crate::content_workspace::{CampaignDocument, Catalogue, note_id, patch_fields};
 use splat_content::recovery::Drafts;
+use splat_content_ui::persistence::Campaign;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 

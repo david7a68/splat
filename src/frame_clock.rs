@@ -42,27 +42,14 @@ pub fn advance(by: Duration) {
 
 #[cfg(test)]
 mod tests {
-    /// Every read of the frame clock outside this file, by file, outside test modules: a count
-    /// that can only shrink. Ruling L9 (layout PR 2a): a timed result or word ends in its
-    /// owner's update, which also asks for a repaint at its end; a reader or a footer's
-    /// construction never reads the clock. The reads left are the acts that start a timer and
-    /// the owner updates that end one:
-    ///
-    /// - `design::results`: `Results::record_timed` (the act's time), `Results::expire` and
-    ///   the entry's own end check;
-    /// - `gui::recovery`: poll the draft timer and restart it after a checkpoint;
-    /// - `recording`: the recorder's start, a heard sound (`poll`, `simulate_health`), and
-    ///   `Recorder::expire`;
-    /// - `sessions::page`: the stop (`stop_recorder`), `Sessions::settle_words`, and the page's
-    ///   disk look and folder scan (`Sessions::poll`), so a test that holds the clock decides
-    ///   when they come due.
-    /// - `timeline`: the edit that starts a save timer and the poll that saves and checks
-    ///   for file changes.
+    /// The files that read the clock, and how often. A timed result ends in its owner's update,
+    /// never where it is drawn.
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
         ("src/gui/recovery.rs", 2),
         ("src/recording.rs", 3),
-        ("src/sessions/page.rs", 4),
+        ("src/sessions/page.rs", 1),
+        ("src/sessions/recordings.rs", 2),
         ("src/timeline.rs", 2),
     ];
 
@@ -87,10 +74,6 @@ mod tests {
             .iter()
             .map(|(path, reads)| ((*path).to_owned(), *reads))
             .collect();
-        assert_eq!(
-            found, listed,
-            "a timed word ends in its owner's update, not where it is read (ruling L9); a \
-             removed read lowers its row"
-        );
+        assert_eq!(found, listed);
     }
 }

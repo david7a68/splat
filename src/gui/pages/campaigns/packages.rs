@@ -215,10 +215,8 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
                 .action(
                     Button::secondary(id("open-manifest", key), "Open in Library").on_click(
                         kit::clicked(cx, move |r| {
-                            r.ctx.set(
-                                crate::requests::OPEN_LIBRARY_REPAIR,
-                                crate::requests::LibraryRepair::file(file.clone()),
-                            );
+                            r.app
+                                .repair(crate::requests::LibraryRepair::file(file.clone()));
                         }),
                     ),
                 )
@@ -250,9 +248,7 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
                     SharedString::from(format!("open-{key}-{at}")),
                     format!("Open {name}"),
                 )
-                .on_click(kit::clicked(cx, move |r| {
-                    r.app.campaign_content.open_in_lookup(entry)
-                })),
+                .on_click(kit::clicked(cx, move |r| r.app.open_in_lookup(entry))),
             );
         }
         for (label, to) in [
@@ -704,10 +700,7 @@ fn issues(
                         ElementId::Name(SharedString::from(format!("content-repair-{at}-{index}"))),
                         label,
                     )
-                    .on_click(kit::clicked(cx, move |r| {
-                        r.ctx
-                            .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone())
-                    })),
+                    .on_click(kit::clicked(cx, move |r| r.app.repair(repair.clone()))),
                 );
             }
             section = section.child(message);
@@ -724,9 +717,7 @@ fn issues(
             for (entry, name) in issues.affected.iter().cloned() {
                 affected = affected.child(
                     kit::Link::new(id("content-open-affected", entry), format!("Open {name}"))
-                        .on_click(kit::clicked(cx, move |r| {
-                            r.app.campaign_content.open_in_lookup(entry)
-                        })),
+                        .on_click(kit::clicked(cx, move |r| r.app.open_in_lookup(entry))),
                 );
             }
             section = section.child(affected);
@@ -1048,7 +1039,7 @@ fn entries(
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(&entry) = acted.get(row) {
-                root.app.campaign_content.open_in_lookup(entry);
+                root.app.open_in_lookup(entry);
                 cx.notify();
             }
         },
@@ -1070,7 +1061,7 @@ fn entries(
         move |root, entry| {
             let open = move |id| {
                 move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-                    root.app.campaign_content.open_in_lookup(id);
+                    root.app.open_in_lookup(id);
                     cx.notify();
                 }
             };

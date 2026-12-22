@@ -2,9 +2,10 @@
 //! note to a fight.
 use super::choices::{NEEDS_TYPE, ValueChoices};
 use super::{Host, Item, SplatRoot, go, on_note, relationships};
-use crate::gui::pages::world::{on_key, on_words, panes::conflict_message, world};
+use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
+use crate::requests::Ask;
 use crate::world::reader::{Adding, FieldState, PickAct, ValueRow, ValueShown};
 use crate::world::{InlineField, Reader, WorldType, edit, is_link_list, stories, world_type};
 use gpui::{
@@ -197,7 +198,7 @@ pub(super) fn values(
             let status = kit::Status::new(icons::RUN, words, theme::colors().accent);
             let link = kit::status_link(host.id("world-in-run"), status);
             column = column.child(link.on_click(kit::clicked(cx, move |root| {
-                host.reader(root).select_run = Some(arrival);
+                host.reader(root).asks.push(Ask::Arrival(arrival));
             })));
         } else if let Some(form) = reader.join_form(id).cloned() {
             column = column.child(join_form(root, host, item, index, form, cx));
@@ -518,7 +519,13 @@ fn inline_field(
         return visibility(root, host, id, label, words, select, window, cx);
     }
     let refused = reader.field_error(key);
-    let cancel = if unsaved {
+    let conflict = matches!(state, FieldState::Conflict { .. });
+    let cancel = if conflict {
+        kit::Button::quiet(
+            host.id(("world-field-reload", key as u64)),
+            crate::design::RELOAD_DRAFT,
+        )
+    } else if unsaved {
         kit::Button::quiet(host.id(("world-field-discard", key as u64)), "Discard")
             .name(format!("Discard {}", key.key()))
     } else {
@@ -554,59 +561,41 @@ fn inline_field(
         }
         window.focus(&root.focus, cx);
     }));
-    let conflict = match &state {
+    let blocked = refused.clone();
+    let blocked = blocked.or_else(|| (!unsaved).then(|| "No changes to save.".to_owned()));
+    let save = if conflict {
+        let id = host.id(("world-field-overwrite", key as u64));
+        kit::Button::secondary(id, crate::design::OVERWRITE_DRAFT)
+    } else {
+        kit::Button::primary_when(
+            host == Host::World && focused && unsaved,
+            host.id(("world-save-field", key as u64)),
+            format!("Save {}", label.to_lowercase()),
+        )
+        .key_when("Ctrl+S", focused)
+    };
+    let save =
+        save.blocked(blocked)
+            .on_click(on_note(cx, host, id, move |reader, _| match conflict {
+                true => reader.overwrite_field(key),
+                false => reader.save_field(key),
+            }));
+    let error = refused.or(match state {
+        FieldState::Failed(why) => Some(why),
         FieldState::Conflict { theirs, unread } => {
             let now = match (unread, theirs.trim()) {
                 (Some(_), _) => "a value that Splat cannot read".to_owned(),
                 (None, "") => "no value".to_owned(),
                 (None, theirs) => format!("“{theirs}”"),
             };
-            let words = words.clone();
-            let part = format!("{}-{}", change_id(host, key.key()), "field");
-            let message = format!(
+            Some(format!(
                 "The file now has {now} for {label}. Your words are safe until you choose."
-            );
-            Some(conflict_message(
-                message,
-                &part,
-                words,
-                false,
-                None,
-                cx,
-                move |root, _, overwrite| {
-                    let reader = host.reader(root);
-                    if reader.showing() != Some(id) {
-                    } else if overwrite {
-                        reader.overwrite_field(key);
-                    } else {
-                        reader.reload_field(key);
-                    }
-                },
             ))
         }
         _ => None,
-    };
-    let blocked = refused.clone();
-    let blocked = blocked.or_else(|| (!unsaved).then(|| "No changes to save.".to_owned()));
-    let save = kit::Button::primary_when(
-        host == Host::World && focused && unsaved,
-        host.id(("world-save-field", key as u64)),
-        format!("Save {}", label.to_lowercase()),
-    )
-    .key_when("Ctrl+S", focused)
-    .blocked(blocked)
-    .on_click(on_note(cx, host, id, move |reader, _| {
-        reader.save_field(key)
-    }));
-    let error = refused.or(match state {
-        FieldState::Failed(why) => Some(why),
-        _ => None,
     });
     let error = error.map(|error| kit::Message::new(kit::Tone::Error, error).small());
-    let actions = match conflict {
-        Some(message) => div().w_full().child(message),
-        None => kit::button::form_actions(cancel, save).pl(theme::L),
-    };
+    let actions = kit::button::form_actions(cancel, save).pl(theme::L);
     let mut context = gpui::KeyContext::default();
     context.set(host.field_context(), key.key());
     let grow = div().flex_basis(px(120.0)).flex_grow(1.0).min_w_0();

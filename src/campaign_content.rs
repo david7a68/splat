@@ -408,7 +408,6 @@ pub struct CampaignContent {
     saved_selections: Arc<Vec<PackageSelection>>,
     pub module: Option<Uuid>,
     pub search: String,
-    pub open_lookup: Option<Uuid>,
     pub choices_written: bool,
     error: Option<String>,
     disabled_selections: Arc<std::collections::BTreeMap<Uuid, Selection>>,

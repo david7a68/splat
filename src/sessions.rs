@@ -4503,12 +4503,9 @@ mod tests {
                 proptest::prop_assert_eq!(&inserted, &body);
             }
             let _ = fresh_line_in_note(&body);
-            // Read's plan summary: every plan line counts as planned, so it cuts and replaces
-            // the plan's ranges without a panic (`compact_plan_for_reading`).
-            let planned = section_text(&body, PLAN).unwrap_or_default();
-            let scenes: Vec<&str> = planned.lines().map(str::trim_end).collect();
+            // Read's plan summary cuts and replaces the plan's ranges without a panic.
             for beside in [false, true] {
-                let _ = page::compact_plan_for_reading(&body, &[], &[], &scenes, beside);
+                let _ = page::compact_plan_for_reading(&body, &[], &[], beside);
             }
             // Add rewards: a block it writes stands under Loot and rewards, read back.
             let block = RewardsBlock {

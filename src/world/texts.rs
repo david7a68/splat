@@ -8,7 +8,7 @@ use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
 use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -270,7 +270,6 @@ struct Store {
     checkpoint: splat_content::recovery::Checkpoint<Vec<TextStamp>>,
     texts: Vec<Text>,
     recent: VecDeque<Text>,
-    answer_sources: HashMap<(Uuid, Uuid), usize>,
     drafts: Vec<DraftUse>,
     used: HashSet<Uuid>,
     draw: u64,
@@ -364,23 +363,6 @@ impl WorldNotes {
 #[derive(Clone, Default)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
-}
-
-/// While it lives, the note keeps its file: answers wait for it.
-pub struct AnswerSource {
-    texts: Texts,
-    key: (Uuid, Uuid),
-}
-
-impl Drop for AnswerSource {
-    fn drop(&mut self) {
-        let sources = &mut self.texts.store.borrow_mut().answer_sources;
-        let count = sources.get_mut(&self.key).expect("registered answer");
-        *count -= 1;
-        if *count == 0 {
-            sources.remove(&self.key);
-        }
-    }
 }
 
 #[derive(PartialEq)]
@@ -771,22 +753,13 @@ impl Texts {
 
 /// What waits, and what a file act must leave alone.
 impl Texts {
-    pub fn answer_source(&self, campaign: Uuid, note: Uuid) -> AnswerSource {
-        let key = (campaign, note);
-        let sources = &mut self.store.borrow_mut().answer_sources;
-        *sources.entry(key).or_default() += 1;
-        AnswerSource {
-            texts: self.clone(),
-            key,
+    /// Refuses an act that gives a note another id while unsaved words belong to it.
+    pub(super) fn guard_identity(&self, note: Uuid) -> Result<(), String> {
+        let drafts = &self.store.borrow().drafts;
+        match drafts.iter().any(|draft| draft.note == Some(note)) {
+            true => Err("Save or discard the unsaved words of this note first.".into()),
+            false => Ok(()),
         }
-    }
-
-    pub(super) fn guard_identity(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
-        let store = self.store.borrow();
-        if store.answer_sources.contains_key(&(campaign, note)) {
-            return Err("Finish or discard this note’s answers in Questions first.".into());
-        }
-        Ok(())
     }
 
     /// The unsaved words outside this store, and the notes that other pages' drafts use.

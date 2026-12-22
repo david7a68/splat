@@ -4,17 +4,33 @@ use super::super::tile::{self, Body, Room, View};
 use crate::gui::pages::trackers::{self, measure};
 use crate::gui::theme::{DIALOG_INSET, Density, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{QUICK_FULL, QUICK_MOST, TabKey};
-use crate::trackers::ActionRef;
+use crate::screen::{Kind, QUICK_FULL, QUICK_MOST, TabKey};
 use crate::trackers::view::{Asked, QuickAction};
+use crate::trackers::{ActionRef, Trackers};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 
 const NONE_CHOSEN: &str = "No quick actions chosen";
 
-fn more_line(chosen: usize) -> Option<String> {
-    let more = chosen.checked_sub(QUICK_MOST + 1)? + 1;
+const IN_FILE: &str = "The file has this action after the ninth.";
+
+fn more_line(more: usize) -> Option<String> {
     let verb = if more == 1 { "is" } else { "are" };
-    Some(format!("This tile shows nine. {more} more {verb} chosen."))
+    (more > 0).then(|| format!("This tile shows nine. {more} more {verb} chosen."))
+}
+
+/// A sync took the action out of the tile while its amount was open there.
+pub(in crate::gui::pages::screen) fn lost_amount(
+    trackers: &Trackers,
+    key: &TabKey,
+    kind: Option<&Kind>,
+) -> bool {
+    let asking = trackers.asking(&super::asked_in(key));
+    asking.is_some_and(|ask| match (&ask.asked, kind) {
+        (Asked::Amount(of), Some(Kind::QuickActions(chosen))) => {
+            !chosen.iter().take(QUICK_MOST).any(|chosen| chosen == of)
+        }
+        _ => true,
+    })
 }
 
 fn resolve<'a>(root: &'a SplatRoot, chosen: &ActionRef) -> Option<&'a QuickAction> {
@@ -114,7 +130,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         let button = button.hint(hint).on_click(press);
         buttons.push(trackers::quick_button(button, reserved));
     }
-    let more = more_line(chosen.len()).map(|words| {
+    let more = more_line(chosen.len() - shown.len()).map(|words| {
         let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));
         row.child(settings::quick_button(&room.key, room.cx))
     });
@@ -172,12 +188,10 @@ fn change(
 
 pub(crate) fn form(
     root: &SplatRoot,
-    (chosen, rest): (&[ActionRef], usize),
+    (chosen, rest): (&[ActionRef], &[ActionRef]),
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // The `rest` of a long list in the file stays after the actions with a key.
-    let shown = chosen.len().saturating_sub(rest).min(QUICK_MOST);
     let boxes = root.app.trackers.quick_actions.iter().map(|action| {
         let words = action.reference.button_words(action.asks);
         let words = format!("{words} · {}", action.tracker);
@@ -203,23 +217,27 @@ pub(crate) fn form(
         let toggle = change(cx, move |chosen| {
             match chosen.iter().position(|chosen| *chosen == toggled) {
                 Some(at) => drop(chosen.remove(at)),
-                None => chosen.insert(chosen.len().saturating_sub(rest), toggled.clone()),
+                None => chosen.push(toggled.clone()),
             }
         });
-        let full = at.is_none() && shown >= QUICK_MOST;
+        let waits = match at {
+            Some(_) => None,
+            None if rest.contains(action) => Some(IN_FILE),
+            None => (chosen.len() >= QUICK_MOST).then_some(QUICK_FULL),
+        };
         let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
         let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
-            .blocked(full.then_some(QUICK_FULL))
+            .blocked(waits)
             .on_click(toggle);
         choices = choices
             .child(choice)
             .children(effect.clone().map(kit::secondary_text));
     }
-    for (at, action) in chosen.iter().take(shown).enumerate() {
+    for (at, action) in chosen.iter().enumerate() {
         let Some((_, words, _)) = boxes.iter().find(|(other, ..)| other == action) else {
             continue;
         };
-        let last = at + 1 == shown;
+        let last = at + 1 == chosen.len();
         let moves = [
             ("up", icons::MOVE_UP, at.checked_sub(1), "Already first."),
             (
@@ -248,7 +266,7 @@ pub(crate) fn form(
         keys = keys.child(row);
     }
     let help = "Choose up to nine actions. Move an action up or down to change its key.";
-    let more = more_line(chosen.len());
+    let more = more_line(rest.len());
     let more = more.map(|more| {
         kit::help(format!(
             "{more} They stay in the file as they are, after these."
@@ -257,7 +275,8 @@ pub(crate) fn form(
     let none = boxes
         .is_empty()
         .then(|| kit::text(Type::Body, colors().muted, "No quick actions are in play."));
-    let height = window.viewport_size().height - DIALOG_INSET * 2. - XXL * 5.;
+    let height = window.viewport_size().height - DIALOG_INSET * 2.;
+    let height = height - XXL * if rest.is_empty() { 5. } else { 6. };
     let list = |id: &'static str, rows| {
         let rows = kit::scroll_column(id, rows).fit();
         kit::v_flex().min_w_0().flex_1().max_h(height).child(rows)

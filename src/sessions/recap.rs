@@ -158,17 +158,15 @@ pub fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
-    scenes: &[&str],
     beside: bool,
 ) -> String {
     let mut text = body.to_owned();
-    if let Some((range, summary)) = compact_plan(
-        &crate::sessions::headings(body),
-        &plan::targets(fights, groups),
-        scenes,
-        0,
-        beside,
-    ) {
+    let (found, targets) = (
+        crate::sessions::headings(body),
+        plan::targets(fights, groups),
+    );
+    let scenes = plan::scene_lines(&found, &targets);
+    if let Some((range, summary)) = compact_plan(&found, &targets, &scenes, 0, beside) {
         text.replace_range(range, summary.as_deref().unwrap_or_default());
     }
     text
@@ -177,7 +175,7 @@ pub fn compact_plan_for_reading(
 pub(super) fn compact_plan(
     headings: &crate::sessions::Headings<'_>,
     targets: &plan::Targets,
-    scenes: &[&str],
+    scenes: &[String],
     events: usize,
     beside: bool,
 ) -> Option<(std::ops::Range<usize>, Option<String>)> {
@@ -197,7 +195,7 @@ pub(super) fn compact_plan(
         .collect();
     let mut fight_count = 0;
     let mut group_rows = std::collections::HashSet::new();
-    let scene_lines: std::collections::HashSet<_> = scenes.iter().copied().collect();
+    let scene_lines: std::collections::HashSet<_> = scenes.iter().map(String::as_str).collect();
     let only_planned_links = !own
         && !lines.is_empty()
         && lines.iter().all(|line| {
@@ -539,8 +537,7 @@ mod tests {
         groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
         beside: bool,
     ) -> String {
-        let model = plan::PlanModel::build(body, fights, groups, None);
-        compact_plan_for_reading(body, fights, groups, &model.scene_lines(), beside)
+        compact_plan_for_reading(body, fights, groups, beside)
     }
 
     #[test]
@@ -635,7 +632,8 @@ mod tests {
             source,
             "the reader resolves links in the source note"
         );
-        let rendered = crate::world::with_links(&raw, &Default::default());
+        let rendered =
+            crate::world::with_named_links(&raw, &Default::default(), &Default::default());
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
 
