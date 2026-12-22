@@ -953,9 +953,7 @@ impl MovedLinks<'_> {
     }
 
     fn timeline(&self, campaign: &Campaign, edits: &mut PlannedEdits) {
-        let Some(folder) = &self.index.timeline_folder else {
-            return;
-        };
+        let folder = sessions_folder(campaign, self.index);
         let file = folder.join(timeline::FILE);
         if matches!(file.try_exists(), Ok(false)) {
             return;
