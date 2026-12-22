@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
     Arrival, Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run,
-    RunGroup, arrival_name, roll_block_first, view::STAT_BLOCK_UNREAD,
+    RunGroup, roll_block_first, view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
