@@ -204,7 +204,7 @@ pub(crate) fn view(
     }
     let body = match root.app.lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
-        Showing::Entry(position) => super::entry::render(root, position, width, window, cx),
+        Showing::Entry(position) => super::entry::render(root, position, window, cx),
         Showing::Generated | Showing::Choice | Showing::Nothing => {
             let choices = reader::link_choices(root, reader::Host::Lookup, &index, cx);
             let help = (query.is_empty() && choices.is_none()).then(|| {
@@ -218,7 +218,7 @@ pub(crate) fn view(
                 .flush()
                 .children(choices)
                 .children(help)
-                .messages(super::entry::gone_lines(root, window, cx))
+                .messages(super::entry::results(root, None, Vec::new(), cx))
                 .into_any_element()
         }
     };
@@ -708,8 +708,7 @@ fn creation(
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                app.lookup
-                    .create_named(&kind, &mut app.world_page.creations);
+                app.lookup.create_named(&kind, &mut app.world_page.files);
             }))
     });
     let types = kit::world_type::menu_for(
@@ -723,8 +722,7 @@ fn creation(
         cx,
         move |root, kind, _, _| {
             let app = &mut root.app;
-            app.lookup
-                .create_named(&kind, &mut app.world_page.creations);
+            app.lookup.create_named(&kind, &mut app.world_page.files);
             match &app.lookup.here.create_error {
                 Some(reason) => kit::Answer::Refused(reason.clone().into()),
                 None => kit::Answer::Took,
@@ -784,7 +782,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
     );
     let save = |root: &mut SplatRoot| {
         let app = &mut root.app;
-        app.lookup.save_generated(&mut app.world_page.creations);
+        app.lookup.save_generated(&mut app.world_page.files);
     };
     let parts = kit::npc_card::npc_parts(
         ("lookup-npc-name".into(), "lookup-npc-reroll".into()),

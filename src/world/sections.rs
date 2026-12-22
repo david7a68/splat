@@ -44,7 +44,6 @@ pub(super) const EVENT: &str = sections!(
     "Secrets",
 );
 
-// Canvas puts the first words in the first empty section. Keep Party plan first.
 pub const STORYLINE: &str = sections!(
     "Party plan",
     "Waiting for",

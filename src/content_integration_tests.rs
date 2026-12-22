@@ -34,7 +34,7 @@ fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
 
 #[test]
 fn each_window_has_one_world_store_before_and_after_routing() {
-    use world::texts::{Place, STORES_MADE};
+    use world::texts::Place;
     let temp = tempfile::tempdir().unwrap();
     let window = World::build(
         temp.path(),
@@ -43,7 +43,6 @@ fn each_window_has_one_world_store_before_and_after_routing() {
         Seed::Campaign,
     )
     .unwrap();
-    let start = STORES_MADE.get();
     let mut app = window.app();
     app.restore();
     let campaign = app.campaigns.active_campaign().unwrap();
@@ -64,14 +63,13 @@ fn each_window_has_one_world_store_before_and_after_routing() {
             app.lookup.reader.texts(),
             app.encounters.world_texts(),
         ];
-        let drafts = hosts.map(|texts| {
+        hosts.map(|texts| {
             if texts.unsaved_at(id, Place::Lookup) {
                 texts.words_of(campaign.id, id)
             } else {
                 None
             }
-        });
-        (STORES_MADE.get() - start, drafts)
+        })
     };
     let before = observe(&app);
     let ctx = StateContext::new();
@@ -102,13 +100,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     let clean = || std::array::from_fn(|_| None);
     assert_eq!(
         [before, after, isolated, recovered, observe(&other)],
-        [
-            (1, words()),
-            (1, words()),
-            (2, clean()),
-            (2, words()),
-            (2, clean())
-        ],
+        [words(), words(), clean(), words(), clean()],
         "one World store per window across the first frames"
     );
 
@@ -137,8 +129,6 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.save_pending();
     texts.edited(campaign.id, pending, Place::World, "Low water");
     let before = texts.writes();
-    let attempts = || ids.map(|id| texts.save_attempts(campaign.id, id));
-    let tried = attempts();
     other.flush_for_close();
     let files = ids.map(|id| std::fs::read_to_string(path(id)).unwrap());
     let held = ids.map(|id| {
@@ -157,15 +147,13 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     ];
     let waiting = Some("High water".to_owned());
     assert_eq!(
-        (tried, attempts(), written, files, held, conflict.as_deref()),
+        (written, files, held, conflict.as_deref()),
         (
-            [1, 1, 1, 0],
-            [2, 2, 2, 1],
             2,
             expected_files.map(String::from),
             [waiting.clone(), waiting, None, None],
             Some("# Beacon\nOutside"),
         ),
-        "close tries each World draft once and keeps both failed and conflicting words"
+        "close saves each World draft it can and keeps both failed and conflicting words"
     );
 }

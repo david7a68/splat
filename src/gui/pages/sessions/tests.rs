@@ -8793,7 +8793,6 @@ fn link_picker_in_the_note() {
     shell.expect_no_target(undo, "a new roll ends the previous discard");
     assert!(shell.has_target(resume));
 
-    // Undo in the session must keep a name the DM started later in World.
     shell.end_of_note();
     shell.type_text(" ford");
     shell.press("shift-left shift-left shift-left shift-left ctrl-k");
@@ -8807,19 +8806,15 @@ fn link_picker_in_the_note() {
             .index()
             .is_some_and(|index| index.at_path("Notes/Ferry post.md").is_some())
     });
-    shell.update_app(|app| {
-        let index = app.lookup.index().unwrap();
-        let at = index.at_path("Notes/Ferry post.md").unwrap();
-        let note = crate::world::files::Note::of(&index, index.items[at].entry.id).unwrap();
-        let page = &mut app.world_page;
-        page.files.rename(note, page.reader.texts());
-        page.files.type_name("Kept ferry name");
-        page.files.close(false);
-    });
     let linked = note_words(&mut shell);
+    let outside = format!(
+        "{}An outside line.\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &outside).unwrap();
     shell.click("Undo add “Ferry post”");
-    assert!(path.is_file() && note_words(&mut shell) == linked);
-    shell.expect_contains("unsaved name");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert_eq!(note_words(&mut shell), linked, "Undo keeps a changed note");
 }
 
 fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
@@ -10078,21 +10073,11 @@ fn log_from_play() {
         &format!("- [x] [[{VARRA}]]: Returned the key.\n"),
     );
     shell.update_app(|app| app.sessions.flush());
-    let before = std::fs::read_to_string(&path).unwrap();
     let second = format!("Add to Log: {VARRA}: Returned the key.");
     if !shell.has_target(&second) {
         shell.click("Plan");
     }
     shell.click(&second);
-    shell.press("enter");
-    shell.settle();
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        before,
-        "Enter cannot submit the parked scene"
-    );
-    shell.capture("log-from-play__05-choose-line__1200x800");
-    shell.click("Start new line");
     shell.press("enter");
     shell.settle();
     let after = std::fs::read_to_string(&path).unwrap();

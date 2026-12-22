@@ -241,10 +241,7 @@ fn creature_stat_block_and_its_dice() {
     );
     // In a run, the armed action's tile row says what to do now and offers what can follow; a
     // press on a follow-up goes to the run.
-    let armed = crate::rolls::actions_of(&dragon.body)[0]
-        .1
-        .link
-        .clone();
+    let armed = crate::rolls::actions_of(&dragon.body)[0].1.link.clone();
     shell.update_and_notify(|root| {
         let ctx = &root.ctx;
         let armed = crate::rolls::ArmedView {

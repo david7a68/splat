@@ -63,6 +63,7 @@ impl Document {
     }
 }
 
+#[derive(Clone)]
 pub struct Placement(Arc<FileAct>);
 
 impl Placement {

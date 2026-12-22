@@ -1,18 +1,15 @@
 //! The entry Lookup shows: Lookup's own `world::Reader`,
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
-use crate::design::outcome::{Messages, Press};
 use crate::gui::pages::reader::entry;
 use crate::gui::pages::world::reader::{Host, render_reader, session_header};
 use crate::gui::theme::S;
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, NoteFile};
-use crate::world::FooterAct;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 pub(super) fn render(
     root: &mut SplatRoot,
     position: usize,
-    width: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -29,50 +26,9 @@ pub(super) fn render(
     let app = &mut root.app;
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
-    app.lookup.reader.check_disk(&index, Some(&campaign));
-    let history =
-        kit::messages::Footer::new(("lookup-reader-footer", id.as_u128() as u64), window, cx);
-    let lines = {
-        let frame = &history.frame;
-        let mut messages = Messages::new();
-        app.world_page
-            .creations
-            .messages(frame, &mut messages, item, &index, &app.lookup.reader);
-        app.lookup.reader.footer(
-            frame,
-            &mut messages,
-            item,
-            &index,
-            Some(&campaign),
-            (
-                app.encounters.run().and_then(|run| run.save_problem()),
-                app.world_page.creations.checking(),
-            ),
-        );
-        messages.into_plain()
-    };
-    let lines = Host::Lookup.receipts(root, lines);
-    let press = kit::messages::handler(cx, move |root, press, window, cx| {
-        footer_press(root, press, Some(id), window, cx);
-    });
-    let deleted =
-        super::super::trackers::history::results(root, id, &root.pages.lookup.undo_scope(), cx);
-    let footer = if root.app.page == crate::Page::Screen {
-        super::super::screen::embed(root, deleted);
-        super::super::screen::embedded_results(root, window, cx, history, lines, press)
-    } else {
-        let mut footer = kit::messages::lines_in(
-            history,
-            &root.pages.lookup.undo_scope(),
-            lines,
-            root.pages.lookup.jump.footer_room(width),
-            window,
-            cx,
-            press,
-        );
-        footer.extend(deleted);
-        footer
-    };
+    let scope = root.pages.lookup.undo_scope();
+    let deleted = super::super::trackers::history::results(root, id, &scope, cx);
+    let footer = results(root, Some(id), deleted, cx);
     let lock = root
         .app
         .lookup
@@ -141,62 +97,20 @@ fn without_campaign(
     pane(root, id).child(body).into_any_element()
 }
 
-pub(super) fn gone_lines(
+/// The results of Lookup's reader, then `others`. With no entry on show, the unsaved words of
+/// a note that is gone still have their place here. On the DM screen, the screen draws them.
+pub(super) fn results(
     root: &mut SplatRoot,
-    window: &mut Window,
+    open: Option<uuid::Uuid>,
+    others: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let campaign = root.app.lookup.campaign().map(|campaign| campaign.id);
-    let history = kit::messages::Footer::new("lookup-footer", window, cx);
-    let lines = {
-        let frame = &history.frame;
-        let mut messages = Messages::new();
-        root.app
-            .lookup
-            .reader
-            .gone_log_messages(frame, &mut messages, campaign);
-        messages.into_plain()
-    };
-    let lines = Host::Lookup.receipts(root, lines);
-    super::super::screen::embedded_results(
-        root,
-        window,
-        cx,
-        history,
-        lines,
-        kit::messages::handler(cx, |root, press, window, cx| {
-            footer_press(root, press, None, window, cx);
-        }),
-    )
-}
-
-fn footer_press(
-    root: &mut SplatRoot,
-    press: Press<FooterAct>,
-    open: Option<uuid::Uuid>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if press.id == FooterAct::UndoLinks {
-        root.undo_links(Host::Lookup, press.ticket, cx);
-        return;
+    let scope = root.pages.lookup.undo_scope();
+    let mut lines = crate::gui::pages::world::note_acts(root, Host::Lookup, open, &scope, cx);
+    lines.extend(others);
+    if root.app.page == crate::Page::Screen {
+        super::super::screen::embed(root, lines);
+        return Vec::new();
     }
-    if let FooterAct::UndoCreation(id) = press.id {
-        root.undo_creation(id, press.ticket, cx);
-        return;
-    }
-    let Some(campaign) = root.app.lookup.campaign().cloned() else {
-        return;
-    };
-    let owner = (campaign.id, press.id.clone(), press.ticket_order());
-    let (nav, effect) = root.app.lookup.reader.footer_press(
-        press,
-        open,
-        &campaign,
-        Some(&root.app.world_page.reader),
-    );
-    if let Some(nav) = nav {
-        root.app.lookup.follow_nav(nav);
-    }
-    root.reader_effect(Host::Lookup, owner, effect, window, cx);
+    lines
 }
