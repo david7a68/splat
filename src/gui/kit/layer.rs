@@ -161,7 +161,9 @@ fn placed(
         .child(super::on_prepaint(move |bounds, window, cx| {
             let trigger = bounds.intersect(&window.content_mask().bounds);
             let room = room(window);
-            let anchor = if trigger.is_empty() {
+            // A menu at a point has an empty trigger; one out of view has a negative size.
+            let hidden = trigger.size.width < px(0.) || trigger.size.height < px(0.);
+            let anchor = if hidden {
                 super::menu::stand_in(&placed_id, window, cx)
             } else {
                 Some(Anchor { trigger, room })
