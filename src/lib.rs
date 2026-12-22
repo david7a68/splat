@@ -495,7 +495,7 @@ impl Splat {
 
     fn road_fight(&mut self) -> sessions::page::RoadFight {
         sessions::page::RoadFight {
-            source: self.encounters.run().map(encounter_run::Run::source),
+            source: self.encounters.run().map(|run| run.source),
             targets: self.encounters.plan_kept().names,
             runs: self.encounters.saved_runs(),
         }
@@ -893,7 +893,7 @@ impl Splat {
         if run.page.focus == Some(encounter_run::FocusTarget::Side) {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }
-        if run.page.take_close_lookup() && run.page.hide_panel() {
+        if std::mem::take(&mut run.page.wants_side_closed) && run.page.hide_panel {
             self.sessions.notes_open = false;
             self.notes_gave_way = false;
             self.lookup.make_room_for_run();
@@ -1293,13 +1293,16 @@ impl Splat {
         if let Some(draft) = draft {
             run.prep_refusal = draft.map(PrepRefusal::Draft);
         }
-        if run.page.take_unend() {
+        if std::mem::take(&mut run.page.wants_unend) {
             run.unend(&mut self.timeline);
             ctx.request_repaint();
         }
-        let sign_in = run.page.take_sign_in();
-        let (new_group, packages, group) = run.page.take_group_requests();
-        let file = run.page.take_lookup();
+        let page = &mut run.page;
+        let sign_in = std::mem::take(&mut page.wants_sign_in);
+        let packages = std::mem::take(&mut page.wants_packages);
+        let (group, file) = (page.wants_group_editor.take(), page.wants_lookup.take());
+        let new_group = std::mem::take(&mut page.wants_new_group);
+        let new_group = new_group.then(|| page.group_search.clone());
         if let Some(file) = file
             && let Some(index) = self.lookup.index()
             && let Ok(position) = index.at_entry_file(&file)
@@ -1322,8 +1325,8 @@ impl Splat {
         }
     }
 
-    /// Does an act of the plan that belongs to another page. Gives back an act of the session.
-    fn plan_act(&mut self, act: PlanAct) -> Option<PlanAct> {
+    /// A press in the plan that another page answers.
+    pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
         let session = self.sessions.selected_id();
         match act {
@@ -1364,9 +1367,7 @@ impl Splat {
             PlanAct::BackToRun => self.page = Page::Run,
             PlanAct::ReadEntry(id) => self.open_in_lookup(id),
             PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
-            act => return Some(act),
         }
-        None
     }
 
     fn edit_plan_group(&mut self, path: &str) {

@@ -1,5 +1,5 @@
 //! The open entry: its tools, its file, the reader or the editor, and what needs the DM's choice.
-use super::{AddedTo, forms, newest_step, results};
+use super::{forms, results};
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
@@ -159,21 +159,9 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
             if let Some(why) = root.app.add_from_reader(&index, &add) {
                 return root.app.library.report_error(why);
             }
-            let Some(step) = newest_step(root) else {
-                return;
-            };
-            let state = &mut root.pages.library;
-            state.added.clear();
-            state.added_to = Some(AddedTo::Fight(step.clone()));
-            let words = format!("Added “{name}” to the fight.");
-            let label = format!("Undo add {name}");
-            state.added.done("", words, label, move |root| {
-                let same = newest_step(root).as_ref() == Some(&step);
-                let run = root.app.encounters.run_mut().filter(|_| same);
-                run.ok_or("The fight went on. Undo this in the fight.")?
-                    .undo();
-                Ok(())
-            });
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.say_added("library", &name);
+            }
         }
     }
 }

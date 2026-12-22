@@ -122,6 +122,8 @@ pub struct Encounters {
     pub row_acts: Acts<Encounters>,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
+    /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
+    parked: HashMap<Uuid, (Acts<Encounters>, RunDeletions, settings::Settings)>,
     save_failed: Option<String>,
     pub expanded: Option<String>,
     pub row_focus: Option<String>,
@@ -202,6 +204,7 @@ impl Encounters {
             creature: None,
             row_acts: Acts::default(),
             acts: Acts::default(),
+            parked: HashMap::new(),
             save_failed: None,
             expanded: None,
             row_focus: None,
@@ -266,13 +269,19 @@ impl Encounters {
             .active
             .as_ref()
             .is_some_and(|old| old.id == campaign.id);
+        self.show(None, None);
         if !same {
             self.recent.clear();
-            self.settings = Default::default();
+            let (acts, runs, settings) = self.parked.remove(&campaign.id).unwrap_or_default();
+            let kept = (
+                std::mem::replace(&mut self.acts, acts),
+                std::mem::replace(&mut self.deleted_run, runs),
+                std::mem::replace(&mut self.settings, settings),
+            );
+            if let Some(old) = &self.active {
+                self.parked.insert(old.id, kept);
+            }
         }
-        self.show(None, None);
-        self.acts.clear();
-        self.deleted_run = RunDeletions::default();
         self.reveal_run = None;
         self.snapshot = None;
         self.basis = None;
@@ -335,7 +344,7 @@ impl Encounters {
             Some((Ok(snapshot), basis)) => {
                 self.install(snapshot, basis);
                 if let Some(active) = self.active.clone().filter(|_| !first) {
-                    self.read_run_list(&active, None);
+                    self.read_run_list(&active, false);
                 }
             }
             Some((Err(error), basis)) => {

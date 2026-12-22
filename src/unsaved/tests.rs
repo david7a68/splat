@@ -2,7 +2,7 @@ use super::*;
 use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Shell};
 use crate::unsaved::matches_key;
-use pages::{run::test_open::open_saved, sessions::tests::new_session_on_page};
+use pages::{run::tests_open::open_saved, sessions::tests::new_session_on_page};
 
 const CHANGES: &str = "Save or discard your changes to change campaigns.";
 

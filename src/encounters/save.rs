@@ -67,12 +67,6 @@ impl Doc<Team> {
                 "{other} uses the identity of {name}. Reload before deleting it."
             ));
         }
-        if disk::read(&campaign.path, &self.path)? != self.baseline {
-            let name = &self.name;
-            return Err(format!(
-                "{name} changed on disk. Reload before deleting it."
-            ));
-        }
         self.change(campaign, None)
     }
 
@@ -227,12 +221,12 @@ impl Encounters {
             return Err(None);
         }
         draft.save(&campaign, snapshot)?;
-        let entry = Entry::parse(&draft.path, &draft.source)?;
-        let row = snapshot.template(&entry, Some(&draft.source));
+        let entry = draft.entry()?;
+        let row = snapshot.template(entry, Some(&draft.source));
         snapshot.templates.put(row);
         snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run
-            && run.follow_prep(entry.id, &splat::content::list_formats::prose(&entry))
+            && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
         {
             run.autosave();
         }

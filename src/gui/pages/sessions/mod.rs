@@ -3,7 +3,6 @@
 mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
-mod footer;
 mod form;
 pub(crate) use form::editing_field;
 mod header;
@@ -32,8 +31,6 @@ use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
-
-pub(crate) use plan::act as plan_act;
 
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
@@ -225,7 +222,6 @@ pub(crate) fn with_plan<R>(
 ) -> Option<R> {
     let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
-    app.sessions.deleted_run = app.encounters.deleted_run.clone();
     let kept = app.encounters.plan_kept();
     let (fights, groups, fight_of_run) = (&kept.fights, &kept.groups, &kept.fight_of_run);
     let fights_revision = app.encounters.plan_fights_revision();
@@ -269,11 +265,11 @@ pub(crate) fn with_plan<R>(
         group_blocked,
         group_open,
         arrivals_open,
-        arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
+        arrivals_source: encounters.run().map(|run| run.source),
         blocked,
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source();
+            let source = encounters.run()?.source;
             kept.names.run_fight(source).map(|at| fights[at].id)
         }),
     };
@@ -492,10 +488,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             sessions.gv_save_note();
         }
     }
-}
-
-pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::PlanAct) {
-    plan::act(root, act);
 }
 
 pub(crate) fn render_notes_panel(

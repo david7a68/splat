@@ -123,11 +123,10 @@ impl Sessions {
         if self.gv_explicit_play() != Some(played) {
             return None;
         }
-        if self.played_draft(played).is_some() {
+        if self.session_draft(played).is_some() {
             return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
         }
-        self.load_played_plan(played);
-        self.played_plan.as_mut()?.snapshot()
+        self.read_snapshot(played)
     }
 
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
@@ -335,7 +334,7 @@ impl Sessions {
         Ok(())
     }
 
-    pub(super) fn add_to_note(&mut self, words: &str, name: String) -> bool {
+    pub fn add_to_note(&mut self, words: &str, name: String) -> bool {
         let mut end = 0;
         let said = format!("Added “{name}” to the notes.");
         let added = self.insert_line(said, format!("Undo add {name}"), |body| {
@@ -376,7 +375,7 @@ impl Sessions {
         self.insert_line(said, format!("Undo add {name}"), |body| {
             insert_in_plan(body, &line)
         })?;
-        self.scenes.reveal_added = self.draft.as_ref().map(|draft| draft.revision());
+        self.reveal_added();
         Ok(())
     }
 
@@ -387,8 +386,7 @@ impl Sessions {
         beside: bool,
         events: usize,
     ) -> Option<NotePreviews> {
-        let model = self.plan_model(index, plan);
-        self.note_previews(index, &model, plan, beside, events)
+        self.note_previews(index, plan, beside, events)
     }
 
     pub fn gv_open_entry(&mut self, id: Uuid) {
