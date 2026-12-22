@@ -220,7 +220,10 @@ impl Library {
                 None
             }
             Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
-            _ => Some(DiskChange::Missing),
+            _ => {
+                let text = owner.root().and_then(|root| read_disk(root, &path).ok()?);
+                Some(DiskChange::at_path(text))
+            }
         };
         let at = match at {
             Some(at) if disk.is_none() => at,
